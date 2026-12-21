@@ -26,8 +26,9 @@ import {
   type Storage,
 } from "./support/worker-harness";
 
-// The Move to Live run against a loopback portal that keeps Live and Staged state: an upload is pending in
-// Staged once finalized, and a move publishes the named upload's rows to Live.
+// The Move to Live run against a loopback portal that keeps Live and Staged state. Staged is a sparse list:
+// it holds the rows somebody staged before the window, the foreign rows, and the run's own rows once an
+// upload is finalized. A move publishes the named upload's rows to Live.
 
 const JOURNAL_KEY = "qualificationProbeMoveToLive";
 const SPACING_MS = tcgplayerLaneDefaults.store.delay;
@@ -50,9 +51,10 @@ const listings = (): Listing[] => [
   { id: "8527463", name: "Onyx", quantity: 4, price: 20 },
   { id: "8527473", name: "Jasper", quantity: 6, price: 149 },
   { id: "7000002", name: "Single", quantity: 1, price: 99 },
+  { id: "7000004", name: "Agate", quantity: 5, price: 250 },
 ];
 const exportPrice = (minor: number) => `${Math.floor(minor / 100)}.${String(minor % 100).padStart(2, "0")}00`;
-const line = (item: Listing, quantity: number, add: number, price: number) =>
+const line = (item: Pick<Listing, "id" | "name">, quantity: number, add: number | string, price: number) =>
   [
     item.id,
     "Harness Line Quartz",
@@ -75,7 +77,34 @@ const csv = (lines: readonly string[]) => `${[header.join(","), ...lines].join("
 const baselineCsv = csv(listings().map((item) => line(item, item.quantity, 0, item.price)));
 const firstUploadId = 73_110_001;
 /** Anything a seller row, an issued identifier or a file name would leave behind. */
-const privateValues = /Harness|8527463|8527473|7000001|7000002|7000003|C-4401|7311000|founder-move/;
+const privateValues = /Harness|8527463|8527473|700000\d|C-4401|7311000|founder-move/;
+
+/**
+ * A row Staged holds that the run did not stage: its pending delta and the price waiting for it. A row Live
+ * also holds shows its Live quantity plus the delta as its total; any other row shows its own quantity.
+ */
+type Foreign = { item: Listing; add: number; price: number; addCell?: string };
+const custom: Listing = { id: "C-4401", name: "Bespoke", quantity: 3, price: 500 };
+function foreignRows(options: PortalOptions): Foreign[] {
+  const live = new Map(listings().map((item) => [item.name, item]));
+  const of = (name: string, price?: number, add = 0): Foreign => ({
+    item: live.get(name)!,
+    add,
+    price: price ?? live.get(name)!.price,
+  });
+  const ghost: Foreign = { item: { id: "7000009", name: "Ghost", quantity: 2, price: 500 }, add: 0, price: 500 };
+  const kind = options.foreign ?? "default";
+  // By default: a price waiting for a Live row, a Live row staged with nothing pending, and a row Live lacks.
+  const decoy = of("Decoy", 350, options.otherPending === true ? 2 : 0);
+  // A delta the total does not count, or a delta cell that is not a number.
+  if (options.otherPending === "total-equals-live") decoy.addCell = "2";
+  if (options.otherPending === "unreadable") decoy.addCell = "x";
+  const rows: Foreign[] = kind === "none" ? [] : kind === "staged-only" ? [ghost] : [decoy, of("Single"), ghost];
+  if (kind === "preferred") rows.push(of("Onyx", 25));
+  if (options.customListing)
+    rows.push({ item: custom, add: options.customListing === "pending" ? 2 : 0, price: custom.price });
+  return rows;
+}
 
 type Reply = (res: ServerResponse, req: IncomingMessage) => void;
 const json =
@@ -113,8 +142,18 @@ type Fault = Readonly<{
 }>;
 type PortalOptions = Readonly<{
   faults?: readonly Fault[];
-  /** A move publishes every pending upload, not only the one it names. */
-  moveScope?: "named" | "all";
+  /**
+   * What a move publishes: only the upload it names, every upload of the run waiting in Staged, or everything
+   * waiting in Staged, the foreign rows too.
+   */
+  moveScope?: "named" | "uploads" | "everything";
+  /** A moved row leaves Staged, or stays there with nothing pending. */
+  afterMove?: "leave" | "stay";
+  /**
+   * The rows Staged holds before the window. "preferred" adds one of the two preferred canary rows,
+   * "staged-only" is one row Live does not hold, and "none" is an empty Staged list.
+   */
+  foreign?: "default" | "preferred" | "staged-only" | "none";
   /** The move answer lists every row it published, or only the named upload's. */
   acknowledge?: "published" | "named";
   /** The first move publishes only the first row of its upload; the rest stays pending in Staged. */
@@ -125,19 +164,25 @@ type PortalOptions = Readonly<{
   staleLiveReads?: number;
   /** Staged reads after a finalize or a move that still show what Staged held before it. */
   staleStagedReads?: number;
-  /** Another row is waiting in Staged that the run never staged. */
-  otherPending?: boolean;
-  /** A row with nothing pending whose Staged total is not its Live quantity. */
+  /**
+   * A foreign row Live holds has a quantity delta waiting in Staged. Its total counts the delta, or
+   * ("total-equals-live") still shows the Live quantity; "unreadable" is a delta cell that is not a number.
+   */
+  otherPending?: boolean | "total-equals-live" | "unreadable";
+  /** A foreign row with nothing pending whose Staged total is not its Live quantity. */
   stagedTotalOff?: boolean;
   /** The 1-based Staged reads that show such a row, as a sale between a Live and a Staged read would. */
   stagedTotalOffReads?: readonly number[];
   /**
-   * The seller also holds a custom listing. Both exports carry it; "pending" has a delta waiting in Staged
-   * and "staged-only" is left out of Live.
+   * The seller also holds a custom listing that Staged holds. "clean" and "pending" are on Live too, the
+   * second with a delta waiting in Staged; "staged-only" is left out of Live.
    */
   customListing?: "clean" | "pending" | "staged-only";
-  /** Staged leaves out a row Live holds, holds a row Live does not, or shows a row with an empty total. */
-  stagedDefect?: "row-missing" | "row-extra" | "total-blank";
+  /**
+   * Staged no longer holds a foreign row, holds a row nobody staged before the window, shows a foreign row
+   * with an empty total, or shows one with another price.
+   */
+  stagedDefect?: "row-missing" | "row-extra" | "total-blank" | "cell-changed";
   /** The 1-based Staged read from which the defect shows; the first when absent. */
   stagedDefectFrom?: number;
   /** Runs while the hop's request is in flight, before the portal answers it. */
@@ -174,18 +219,22 @@ async function startPortal(time: ClockState, options: PortalOptions) {
   const uploads: PortalUpload[] = [];
   const seen: Seen[] = [];
   const counts = new Map<string, number>();
+  const foreign = foreignRows(options);
+  /** The run's own rows Staged holds: waiting there, or kept there after a compensation or a move. */
+  const own = new Set<string>();
   const pendingFor = (id: string) =>
     uploads
       .filter((upload) => upload.finalized && !upload.moved)
       .flatMap((upload) => upload.rows.filter((row) => row.id === id));
-  const custom: Listing = { id: "C-4401", name: "Bespoke", quantity: 3, price: 500 };
   const liveCsv = () => {
     for (const entry of lagging.splice(0)) {
       if (entry.remaining === 0) entry.apply();
       else lagging.push({ ...entry, remaining: entry.remaining - 1 });
     }
     return csv([
-      ...[...truth.values()].map((item) => line(item, shown.get(item.id)!.quantity, 0, shown.get(item.id)!.price)),
+      ...[...truth.values()]
+        .filter((item) => shown.has(item.id))
+        .map((item) => line(item, shown.get(item.id)!.quantity, 0, shown.get(item.id)!.price)),
       ...(options.customListing && options.customListing !== "staged-only"
         ? [line(custom, custom.quantity, 0, custom.price)]
         : []),
@@ -204,29 +253,36 @@ async function startPortal(time: ClockState, options: PortalOptions) {
   const lagStaged = () => {
     if (options.staleStagedReads) staleStaged = { remaining: options.staleStagedReads, text: currentStagedCsv() };
   };
-  const currentStagedCsv = () => {
-    const defect = (counts.get("stagedRead") ?? 0) >= (options.stagedDefectFrom ?? 1) ? options.stagedDefect : null;
-    const lines = [...truth.values()]
-      .filter((item) => !(defect === "row-missing" && item.name === "Decoy"))
-      .map((item) => {
-        const pending = pendingFor(item.id);
-        let add = pending.reduce((sum, row) => sum + row.add, 0);
-        let total = item.quantity + add;
-        if (options.otherPending && item.name === "Decoy") {
-          add += 2;
-          total += 2;
-        }
-        const off = options.stagedTotalOff || options.stagedTotalOffReads?.includes(counts.get("stagedRead") ?? 0);
-        if (off && item.name === "Decoy") total += 1;
-        const cells = line(item, total, add, pending.at(-1)?.price ?? item.price).split(",");
-        if (defect === "total-blank" && item.name === "Decoy") cells[header.indexOf("Total Quantity")] = "";
-        return cells.join(",");
-      });
-    if (options.customListing === "clean" || options.customListing === "staged-only")
-      lines.push(line(custom, custom.quantity, 0, custom.price));
-    if (options.customListing === "pending") lines.push(line(custom, custom.quantity + 2, 2, custom.price));
-    if (defect === "row-extra") lines.push(line({ ...custom, id: "7000003", name: "Stray" }, 2, 0, 250));
+  /** Staged as the page exports it; `plain` leaves out the defects a scenario asks a read to show. */
+  const currentStagedCsv = (plain = false) => {
+    const read = counts.get("stagedRead") ?? 0;
+    const defect = !plain && read >= (options.stagedDefectFrom ?? 1) ? (options.stagedDefect ?? null) : null;
+    const off = !plain && (options.stagedTotalOff || options.stagedTotalOffReads?.includes(read));
+    const lines: string[] = [];
+    for (const row of foreign) {
+      const decoy = row.item.name === "Decoy";
+      if (defect === "row-missing" && decoy) continue;
+      const total = (truth.get(row.item.id) ?? row.item).quantity + row.add + (off && decoy ? 1 : 0);
+      const price = row.price + (defect === "cell-changed" && decoy ? 1 : 0);
+      const cells = line(row.item, total, row.addCell ?? row.add, price).split(",");
+      if (defect === "total-blank" && decoy) cells[header.indexOf("Total Quantity")] = "";
+      lines.push(cells.join(","));
+    }
+    for (const id of own) {
+      const item = truth.get(id)!;
+      const pending = pendingFor(id);
+      const add = pending.reduce((sum, row) => sum + row.add, 0);
+      lines.push(line(item, item.quantity + add, add, pending.at(-1)?.price ?? item.price));
+    }
+    if (defect === "row-extra") lines.push(line({ id: "7000003", name: "Stray" }, 2, 0, 250));
     return csv(lines);
+  };
+  // The operator's two page exports, taken before the window.
+  const liveBaseline = liveCsv();
+  const stagedBaseline = currentStagedCsv(true);
+  const showLive = (item: Listing) => {
+    const value = { quantity: item.quantity, price: item.price };
+    lagging.push({ remaining: options.staleLiveReads ?? 0, apply: () => shown.set(item.id, value) });
   };
   let published = 0;
   const publish = (upload: PortalUpload) => {
@@ -238,8 +294,25 @@ async function startPortal(time: ClockState, options: PortalOptions) {
       const item = truth.get(row.id)!;
       item.quantity += row.add;
       item.price = row.price;
-      const value = { quantity: item.quantity, price: item.price };
-      lagging.push({ remaining: options.staleLiveReads ?? 0, apply: () => shown.set(row.id, value) });
+      showLive(item);
+      // A moved row leaves Staged unless another upload still holds it there.
+      if (options.afterMove !== "stay" && !pendingFor(row.id).length) own.delete(row.id);
+    }
+  };
+  /** The portal publishes every foreign row too: its price and delta reach Live, and a row Live lacked joins it. */
+  const publishForeign = () => {
+    for (const row of foreign.splice(0)) {
+      let item = truth.get(row.item.id);
+      if (!item && /^\d+$/.test(row.item.id)) {
+        item = { ...row.item };
+        truth.set(item.id, item);
+      }
+      if (item) {
+        item.quantity += row.add;
+        item.price = row.price;
+        showLive(item);
+      }
+      if (options.afterMove === "stay") foreign.push({ ...row, add: 0 });
     }
   };
   const act: Record<PortalHop, (form: URLSearchParams) => Reply> = {
@@ -272,16 +345,20 @@ async function startPortal(time: ClockState, options: PortalOptions) {
       if (!upload) return json({ success: false });
       lagStaged();
       upload.finalized = true;
+      for (const row of upload.rows) own.add(row.id);
       return json({ success: true });
     },
     move: (form) => {
       const named = uploads.find((candidate) => candidate.id === form.get("stagedPricingUploadId"));
       if (!named || !named.finalized || named.moved) return json({ Success: [], Update: [], Warning: [], Error: [] });
       const moved =
-        options.moveScope === "all" ? uploads.filter((upload) => upload.finalized && !upload.moved) : [named];
+        (options.moveScope ?? "named") === "named"
+          ? [named]
+          : uploads.filter((upload) => upload.finalized && !upload.moved);
       const listed = (options.acknowledge === "published" ? moved : [named]).flatMap((upload) => [...upload.rows]);
       lagStaged();
       for (const upload of moved) publish(upload);
+      if (options.moveScope === "everything") publishForeign();
       return json({
         Success: listed.map((row) => ({ ProductConditionId: Number(row.id) })),
         Update: [],
@@ -318,18 +395,50 @@ async function startPortal(time: ClockState, options: PortalOptions) {
     }
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  /** Something outside the run changes a Live row at once: a sale, a restock or a new price. */
+  const changeLive = (id: string, quantity: number, price?: number) => {
+    const item = truth.get(id)!;
+    item.quantity += quantity;
+    item.price = price ?? item.price;
+    shown.set(id, { quantity: item.quantity, price: item.price });
+  };
   return {
     origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     seen,
     uploads,
+    liveBaseline,
+    stagedBaseline,
     hops: () => seen.map((item) => item.hop),
     of: (hop: PortalHop) => seen.filter((item) => item.hop === hop),
     writes: () => seen.filter((item) => item.method !== "GET").map((item) => item.hop),
     live: () => [...truth.values()].map((item) => ({ id: item.id, quantity: item.quantity, price: item.price })),
+    /** The rows waiting in Staged that the run did not stage. */
+    foreign: () => foreign.map((row) => ({ id: row.item.id, add: row.add, price: row.price })),
+    /** The run's own rows Staged holds. */
+    ownStaged: () => [...own].sort(),
     pending: () => uploads.filter((upload) => upload.finalized && !upload.moved).length,
-    /** Net pending delta in Staged over every row. */
+    /** Net pending delta in Staged over every row of the run. */
     pendingDelta: () =>
       [...truth.keys()].reduce((sum, id) => sum + pendingFor(id).reduce((rows, row) => rows + row.add, 0), 0),
+    sell: (id: string, units = 1) => changeLive(id, -units),
+    restock: (id: string) => changeLive(id, 1),
+    reprice: (id: string, price: number) => changeLive(id, 0, price),
+    /** Somebody stages a Live row the run did not stage: it waits in Staged from now on. */
+    stage: (id: string, price?: number) => {
+      const item = truth.get(id)!;
+      foreign.push({ item, add: 0, price: price ?? item.price });
+    },
+    /** Somebody stages a quantity delta for a foreign row. */
+    delta: (id: string, add: number) => {
+      foreign.find((row) => row.item.id === id)!.add = add;
+    },
+    /** A foreign row is no longer in Staged. */
+    unstage: (id: string) => {
+      foreign.splice(
+        foreign.findIndex((row) => row.item.id === id),
+        1,
+      );
+    },
     close: () =>
       new Promise<void>((done) => {
         server.close(() => done());
@@ -345,18 +454,20 @@ async function scenario(options: PortalOptions = {}) {
   const portal = await startPortal(time.state, options);
   closers.push(portal.close);
   const storage = options.storage ?? { data: {}, failGet: false, failSet: false };
+  /** What the options page sends for a step: its phrase and the operator's Live and Staged page exports. */
+  const armed = (name: MoveRunStep) => ({
+    type: "run-move-step",
+    step: name,
+    confirmation: moveRunConfirmations[name],
+    baseline: portal.liveBaseline,
+    stagedBaseline: portal.stagedBaseline,
+  });
   const start = async () => {
     const worker = await loadWorker(portal.origin, time.clock, storage);
     const port = worker.connect();
-    /** The options page's step control: the step, its typed phrase and the Live baseline over the open port. */
+    /** The options page's step control: the step, its typed phrase and the two baselines over the open port. */
     const begin = (name: MoveRunStep, overrides: Record<string, unknown> = {}) => {
-      port.send({
-        type: "run-move-step",
-        step: name,
-        confirmation: moveRunConfirmations[name],
-        baseline: baselineCsv,
-        ...overrides,
-      });
+      port.send({ ...armed(name), ...overrides });
       return port.next().then((message) => {
         expect(message.type).toBe("move-step-result");
         return message.result as Result;
@@ -370,7 +481,7 @@ async function scenario(options: PortalOptions = {}) {
       receipt: async () => (await worker.send({ type: "move-receipt" })).receipt,
     };
   };
-  return { time: time.state, portal, storage, worker: await start(), restart: start };
+  return { time: time.state, portal, storage, armed, worker: await start(), restart: start };
 }
 type Scenario = Awaited<ReturnType<typeof scenario>>;
 const settle = () => new Promise((done) => setTimeout(done, 40));
@@ -451,167 +562,209 @@ afterEach(async () => {
 afterAll(removeProbeBuild);
 
 describe("Move to Live qualification run against a loopback portal", () => {
-  it("stages the canary, moves it, restores each row with its own move and leaves a receipt that converts", async () => {
-    const s = await scenario();
-    await throughCanaryMove(s);
-    expect(s.portal.live()).toEqual([
-      { id: "7000001", quantity: 9, price: 333 },
-      { id: "8527463", quantity: 3, price: 21 },
-      { id: "8527473", quantity: 5, price: 150 },
-      { id: "7000002", quantity: 1, price: 99 },
-    ]);
-    await restoreBoth(s);
-    expect(s.portal.hops()).toEqual([...stageCanaryHops, ...moveHops, ...stageRestoreHops, ...moveHops, ...moveHops]);
-    expectNoRepeatedWrite(s);
-    // Three moves, each naming one upload the run staged itself, in the founder app's form and the product's type.
-    const moves = s.portal.of("move");
-    expect(moves.map((item) => item.body)).toEqual(
-      [0, 1, 2].map((index) => `scope=3&connectionId=&stagedPricingUploadId=${firstUploadId + index}&type=Pricing`),
-    );
-    for (const item of moves)
-      expect(item.headers["content-type"]).toBe("application/x-www-form-urlencoded; charset=UTF-8");
-    // The canary is both rows at quantity -1 and price +$0.01; each restore is one row at +1 and its baseline price.
-    const rows = s.portal.uploads.map((upload) => upload.rows);
-    expect(rows).toEqual([
-      [
-        { id: "8527463", add: -1, price: 21 },
-        { id: "8527473", add: -1, price: 150 },
-      ],
-      [{ id: "8527463", add: 1, price: 20 }],
-      [{ id: "8527473", add: 1, price: 149 }],
-    ]);
-    // Requests start at least the store throttle apart, across steps too.
-    const starts = s.portal.seen.map((item) => item.startedMono);
-    for (let index = 1; index < starts.length; index += 1)
-      expect(starts[index]! - starts[index - 1]!).toBeGreaterThanOrEqual(SPACING_MS);
-    expect(SPACING_MS).toBe(2000);
-    // Every request ran under its own time limit and none ran out; the worker was held awake during each step.
-    expect(s.time.deadlines.map((deadline) => deadline.ms)).toEqual(
-      s.portal.hops().map((hop) => (hop.endsWith("Read") ? 180_000 : hop === "move" ? 30_000 : 20_000)),
-    );
-    expect(s.time.deadlines.some((deadline) => deadline.armed || deadline.fired)).toBe(false);
-    expect(s.time.repeats).toHaveLength(5);
-    expect(s.time.repeats.every((repeat) => !repeat.active && repeat.ms === 20_000)).toBe(true);
+  it.each([
+    ["leave", "left-staged", "rows-leave-staged", []],
+    ["stay", "tracks-live", "rows-stay-tracking-live", ["8527463", "8527473"]],
+  ] as const)(
+    "stages the canary, moves it, restores each row with its own move and leaves a receipt that converts, when moved rows %s Staged",
+    async (afterMove, stagedAfter, stagedAfterMove, ownStaged) => {
+      const s = await scenario({ afterMove });
+      const foreign = s.portal.foreign();
+      expect(foreign).toEqual([
+        { id: "7000001", add: 0, price: 350 },
+        { id: "7000002", add: 0, price: 99 },
+        { id: "7000009", add: 0, price: 500 },
+      ]);
+      await throughCanaryMove(s);
+      expect(s.portal.live()).toEqual([
+        { id: "7000001", quantity: 9, price: 333 },
+        { id: "8527463", quantity: 3, price: 21 },
+        { id: "8527473", quantity: 5, price: 150 },
+        { id: "7000002", quantity: 1, price: 99 },
+        { id: "7000004", quantity: 5, price: 250 },
+      ]);
+      expect(s.portal.ownStaged()).toEqual(ownStaged);
+      await restoreBoth(s);
+      // The rows somebody else staged are still waiting, untouched, and Live never showed them.
+      expect(s.portal.foreign()).toEqual(foreign);
+      expect(s.portal.ownStaged()).toEqual(ownStaged);
+      expect(s.portal.hops()).toEqual([...stageCanaryHops, ...moveHops, ...stageRestoreHops, ...moveHops, ...moveHops]);
+      expectNoRepeatedWrite(s);
+      // Three moves, each naming one upload the run staged itself, in the founder app's form and the product's type.
+      const moves = s.portal.of("move");
+      expect(moves.map((item) => item.body)).toEqual(
+        [0, 1, 2].map((index) => `scope=3&connectionId=&stagedPricingUploadId=${firstUploadId + index}&type=Pricing`),
+      );
+      for (const item of moves)
+        expect(item.headers["content-type"]).toBe("application/x-www-form-urlencoded; charset=UTF-8");
+      // The canary is both rows at quantity -1 and price +$0.01; each restore is one row at +1 and its baseline price.
+      const rows = s.portal.uploads.map((upload) => upload.rows);
+      expect(rows).toEqual([
+        [
+          { id: "8527463", add: -1, price: 21 },
+          { id: "8527473", add: -1, price: 150 },
+        ],
+        [{ id: "8527463", add: 1, price: 20 }],
+        [{ id: "8527473", add: 1, price: 149 }],
+      ]);
+      // No upload ever named a row Staged held before the window.
+      for (const item of s.portal.of("upload")) expect(item.body).not.toMatch(/700000\d/);
+      // Requests start at least the store throttle apart, across steps too.
+      const starts = s.portal.seen.map((item) => item.startedMono);
+      for (let index = 1; index < starts.length; index += 1)
+        expect(starts[index]! - starts[index - 1]!).toBeGreaterThanOrEqual(SPACING_MS);
+      expect(SPACING_MS).toBe(2000);
+      // Every request ran under its own time limit and none ran out; the worker was held awake during each step.
+      expect(s.time.deadlines.map((deadline) => deadline.ms)).toEqual(
+        s.portal.hops().map((hop) => (hop.endsWith("Read") ? 180_000 : hop === "move" ? 30_000 : 20_000)),
+      );
+      expect(s.time.deadlines.some((deadline) => deadline.armed || deadline.fired)).toBe(false);
+      expect(s.time.repeats).toHaveLength(5);
+      expect(s.time.repeats.every((repeat) => !repeat.active && repeat.ms === 20_000)).toBe(true);
 
-    const receipt = await s.worker.receipt();
-    expect(decodeMoveCaptureReceipt(receipt)).toEqual(receipt);
-    const closed = decodeMoveCaptureReceipt(receipt);
-    expect(closed.endState).toBe("restored");
-    expect(closed.requestSpacingMs).toBe(SPACING_MS);
-    expect(closed.hops.map((hop) => hop.hop)).toEqual(s.portal.hops());
-    expect(closed.hops.every((hop) => hop.status === 200 && hop.redirected === "no")).toBe(true);
-    expect(closed.hops.filter((hop) => hop.hop === "liveRead").every((hop) => hop.records === 4)).toBe(true);
-    expect(closed.stagedTotalTracksLive).toEqual({ beforeAnyWrite: "yes", rowsCompared: 4, rowsDiffering: 0 });
-    const acknowledgement = (uploadSkus: number) => ({
-      shape: "outcome-lists",
-      lists: [
-        { key: "Success", items: uploadSkus, uploadSkus, itemFields: [{ key: "ProductConditionId", kind: "number" }] },
-        { key: "Update", items: 0, uploadSkus: 0, itemFields: [] },
-        { key: "Warning", items: 0, uploadSkus: 0, itemFields: [] },
-        { key: "Error", items: 0, uploadSkus: 0, itemFields: [] },
-      ],
-      skuField: "ProductConditionId",
-      foreignItems: 0,
-    });
-    const applied = {
-      verdict: "applied",
-      reads: 1,
-      // The Live read that showed the move started one spacing after the move did, which took 700 ms.
-      visibleAfterAckMs: { readStarted: SPACING_MS - latency.move, readCompleted: SPACING_MS - latency.move + 900 },
-      quantity: "basis-plus-delta",
-      price: "upload-price",
-      rowsChangedElsewhere: 0,
-    };
-    expect(closed.moves).toMatchObject([
-      {
-        upload: "canary",
-        rows: 2,
-        acknowledgement: acknowledgement(2),
-        live: applied,
-        otherPendingUpload: "none-pending",
-      },
-      {
-        upload: "restore",
-        rows: 1,
-        acknowledgement: acknowledgement(1),
-        live: applied,
-        otherPendingUpload: "stayed-staged",
-      },
-      {
-        upload: "restore",
-        rows: 1,
-        acknowledgement: acknowledgement(1),
-        live: applied,
-        otherPendingUpload: "none-pending",
-      },
-    ]);
-    expect(closed.moves.every((move) => move.stagedAfter === "tracks-live" && move.answer?.status === 200)).toBe(true);
-
-    // The receipt converts to the record the product decodes, and that record decodes again from plain JSON.
-    const { qualification, review } = moveToLiveQualificationFromCapture(JSON.parse(JSON.stringify(receipt)));
-    expect(decodeTcgplayerMoveToLiveQualification(JSON.parse(JSON.stringify(qualification)))).toEqual(qualification);
-    expect(qualification).toMatchObject({
-      source: "founder-session",
-      providerBuild: "unobserved",
-      scope: "named-upload",
-      quantity: "additive-at-move",
-      stagedTotalTracksLive: true,
-      form: [
-        { key: "scope", value: { kind: "literal", value: "3" } },
-        { key: "connectionId", value: { kind: "literal", value: "" } },
-        { key: "stagedPricingUploadId", value: { kind: "upload-id" } },
-        { key: "type", value: { kind: "literal", value: "Pricing" } },
-      ],
-      hops: { move: { maximumDurationMs: 700 }, liveRead: { maximumDurationMs: 900 } },
-      acknowledgement: {
-        status: 200,
-        contentType: "application/json",
-        outcomeLists: ["Success", "Update", "Warning", "Error"],
-        refusalLists: ["Update", "Warning", "Error"],
+      const receipt = await s.worker.receipt();
+      expect(decodeMoveCaptureReceipt(receipt)).toEqual(receipt);
+      const closed = decodeMoveCaptureReceipt(receipt);
+      expect(closed.schemaVersion).toBe(2);
+      expect(closed.endState).toBe("restored");
+      expect(closed.requestSpacingMs).toBe(SPACING_MS);
+      expect(closed.hops.map((hop) => hop.hop)).toEqual(s.portal.hops());
+      expect(closed.hops.every((hop) => hop.status === 200 && hop.redirected === "no")).toBe(true);
+      expect(closed.hops.filter((hop) => hop.hop === "liveRead").every((hop) => hop.records === 5)).toBe(true);
+      // Two of the three foreign rows are on Live, and both showed their Live quantity as their Staged total.
+      expect(closed.stagedTotalTracksLive).toEqual({ beforeAnyWrite: "yes", rowsCompared: 2, rowsDiffering: 0 });
+      const acknowledgement = (uploadSkus: number) => ({
+        shape: "outcome-lists",
+        lists: [
+          {
+            key: "Success",
+            items: uploadSkus,
+            uploadSkus,
+            itemFields: [{ key: "ProductConditionId", kind: "number" }],
+          },
+          { key: "Update", items: 0, uploadSkus: 0, itemFields: [] },
+          { key: "Warning", items: 0, uploadSkus: 0, itemFields: [] },
+          { key: "Error", items: 0, uploadSkus: 0, itemFields: [] },
+        ],
         skuField: "ProductConditionId",
-      },
-      liveVisibleWithinMs: SPACING_MS - latency.move,
-      liveReadback: { header, maxRecords: 8 },
-    });
-    expect(review).toEqual({
-      moves: 3,
-      liveReads: 8,
-      stepsArmedAgain: 0,
-      rowsChangedElsewhere: 0,
-      listsNeverFilled: 3,
-    });
+        foreignItems: 0,
+      });
+      const applied = {
+        verdict: "applied",
+        reads: 1,
+        // The Live read that showed the move started one spacing after the move did, which took 700 ms.
+        visibleAfterAckMs: { readStarted: SPACING_MS - latency.move, readCompleted: SPACING_MS - latency.move + 900 },
+        quantity: "basis-plus-delta",
+        price: "upload-price",
+        rowsChangedElsewhere: 0,
+      };
+      // Across every move the three foreign rows stayed in Staged and unchanged on Live. Two of them held
+      // something a move would have shown on Live: a waiting price, and a row Live does not hold.
+      const untouched = { rows: 3, waiting: 2, live: "unchanged", staged: "unchanged" };
+      expect(closed.moves).toMatchObject([
+        {
+          upload: "canary",
+          rows: 2,
+          acknowledgement: acknowledgement(2),
+          live: applied,
+          otherPendingUpload: "none-pending",
+          foreign: untouched,
+          stagedAfter,
+        },
+        {
+          upload: "restore",
+          rows: 1,
+          acknowledgement: acknowledgement(1),
+          live: applied,
+          otherPendingUpload: "stayed-staged",
+          foreign: untouched,
+          stagedAfter,
+        },
+        {
+          upload: "restore",
+          rows: 1,
+          acknowledgement: acknowledgement(1),
+          live: applied,
+          otherPendingUpload: "none-pending",
+          foreign: untouched,
+          stagedAfter,
+        },
+      ]);
+      expect(closed.moves.every((move) => move.answer?.status === 200)).toBe(true);
 
-    // Nothing private reaches a result, the receipt or the status. The journal alone keeps the upload identifiers.
-    const status = await s.worker.status();
-    expect(status).toEqual({
-      state: "idle",
-      uploads: [
-        { purpose: "canary", rows: 2, stage: "verified", move: "applied", superseded: false },
-        { purpose: "restore", rows: 1, stage: "verified", move: "applied", superseded: false },
-        { purpose: "restore", rows: 1, stage: "verified", move: "applied", superseded: false },
-      ],
-      unresolvedUploads: 0,
-      hops: 30,
-      window: "restored",
-    });
-    expect(JSON.stringify([receipt, status])).not.toMatch(privateValues);
-    const journal = s.storage.data[JOURNAL_KEY] as { uploads: { id: string }[] };
-    expect(Object.keys(s.storage.data)).toEqual([JOURNAL_KEY]);
-    expect(journal.uploads.map((upload) => upload.id)).toEqual([0, 1, 2].map((index) => String(firstUploadId + index)));
-    expect(
-      JSON.stringify({ ...journal, uploads: journal.uploads.map((upload) => ({ ...upload, id: null })) }),
-    ).not.toMatch(privateValues);
+      // The receipt converts to the record the product decodes, and that record decodes again from plain JSON.
+      const { qualification, review } = moveToLiveQualificationFromCapture(JSON.parse(JSON.stringify(receipt)));
+      expect(decodeTcgplayerMoveToLiveQualification(JSON.parse(JSON.stringify(qualification)))).toEqual(qualification);
+      expect(qualification).toMatchObject({
+        source: "founder-session",
+        providerBuild: "unobserved",
+        scope: "named-upload",
+        quantity: "additive-at-move",
+        stagedTotalTracksLive: true,
+        stagedAfterMove,
+        form: [
+          { key: "scope", value: { kind: "literal", value: "3" } },
+          { key: "connectionId", value: { kind: "literal", value: "" } },
+          { key: "stagedPricingUploadId", value: { kind: "upload-id" } },
+          { key: "type", value: { kind: "literal", value: "Pricing" } },
+        ],
+        hops: { move: { maximumDurationMs: 700 }, liveRead: { maximumDurationMs: 900 } },
+        acknowledgement: {
+          status: 200,
+          contentType: "application/json",
+          outcomeLists: ["Success", "Update", "Warning", "Error"],
+          refusalLists: ["Update", "Warning", "Error"],
+          skuField: "ProductConditionId",
+        },
+        liveVisibleWithinMs: SPACING_MS - latency.move,
+        liveReadback: { header, maxRecords: 10 },
+      });
+      expect(review).toEqual({
+        moves: 3,
+        foreignRows: 3,
+        foreignRowsWaiting: 2,
+        liveReads: 8,
+        stepsArmedAgain: 0,
+        rowsChangedElsewhere: 0,
+        listsNeverFilled: 3,
+      });
 
-    // A window that is over stays over: no step sends another write.
-    const sent = s.portal.writes().length;
-    expect(await s.worker.step("stage-canary")).toEqual(refusal("canary-already-staged"));
-    expect(await s.worker.step("move-canary")).toEqual(refusal("canary-already-moved"));
-    expect(await s.worker.step("move-restore")).toEqual(refusal("no-restore-upload-ready"));
-    expect(await s.worker.step("stage-restore")).toEqual(
-      complete("stage-restore", ["clean", "clean"], 0, null, "restored"),
-    );
-    expect(s.portal.writes()).toHaveLength(sent);
-  });
+      // Nothing private reaches a result, the receipt or the status. The journal alone keeps the upload identifiers.
+      const status = await s.worker.status();
+      expect(status).toEqual({
+        state: "idle",
+        uploads: [
+          { purpose: "canary", rows: 2, stage: "verified", move: "applied", superseded: false },
+          { purpose: "restore", rows: 1, stage: "verified", move: "applied", superseded: false },
+          { purpose: "restore", rows: 1, stage: "verified", move: "applied", superseded: false },
+        ],
+        unresolvedUploads: 0,
+        hops: 30,
+        window: "restored",
+      });
+      expect(JSON.stringify([receipt, status])).not.toMatch(privateValues);
+      const journal = s.storage.data[JOURNAL_KEY] as { schemaVersion: number; uploads: { id: string }[] };
+      expect(Object.keys(s.storage.data)).toEqual([JOURNAL_KEY]);
+      expect(journal.schemaVersion).toBe(2);
+      expect(journal.uploads.map((upload) => upload.id)).toEqual(
+        [0, 1, 2].map((index) => String(firstUploadId + index)),
+      );
+      // Neither baseline is kept: the journal holds one digest over both and no seller row.
+      expect(
+        JSON.stringify({ ...journal, uploads: journal.uploads.map((upload) => ({ ...upload, id: null })) }),
+      ).not.toMatch(privateValues);
+
+      // A window that is over stays over: no step sends another write.
+      const sent = s.portal.writes().length;
+      expect(await s.worker.step("stage-canary")).toEqual(refusal("canary-already-staged"));
+      expect(await s.worker.step("move-canary")).toEqual(refusal("canary-already-moved"));
+      expect(await s.worker.step("move-restore")).toEqual(refusal("no-restore-upload-ready"));
+      expect(await s.worker.step("stage-restore")).toEqual(
+        complete("stage-restore", ["clean", "clean"], 0, null, "restored"),
+      );
+      expect(s.portal.writes()).toHaveLength(sent);
+    },
+  );
 
   it("ships an options page that arms each step's button only with that step's phrase", async () => {
     const html = (await readFile(join(buildDir, "options.html"), "utf8")).replace(/\s+/g, " ");
@@ -626,14 +779,17 @@ describe("Move to Live qualification run against a loopback portal", () => {
       expect(html).toContain(`(type ${moveRunConfirmations[step]})`);
       expect(runtime).toContain(`"${moveRunConfirmations[step]}"`);
     }
-    // A step's button is enabled only while the Live export is chosen and exactly its own phrase is typed.
+    // A step's button is enabled only while both exports are chosen and exactly its own phrase is typed.
     expect(page).toContain(
-      "button.disabled = !(port && moveBaseline.files?.length === 1 && moveConfirmation.value === button.dataset.phrase);",
+      "button.disabled = !( port && moveBaseline.files?.length === 1 && moveStagedBaseline.files?.length === 1 && moveConfirmation.value === button.dataset.phrase );",
     );
     expect(page).toContain(
-      'port?.postMessage({ type: "run-move-step", step: button.dataset.step, confirmation: typed, baseline: text });',
+      'port?.postMessage({ type: "run-move-step", step: button.dataset.step, confirmation: typed, baseline: text, stagedBaseline: stagedText, });',
     );
+    expect(html).toContain('<input id="moveBaseline" type="file" accept=".csv,text/csv"');
+    expect(html).toContain('<input id="moveStagedBaseline" type="file" accept=".csv,text/csv"');
     expect(html).toContain("No write is ever sent twice.");
+    expect(html).toContain("no step stages over them");
     // The worker spells out the run's two paths and loads only when they are the product's own.
     expect(worker).toContain(`const LIVE_READ_PATH = "${livePath}";`);
     expect(worker).toContain(`const MOVE_PATH = "${writePaths.move}";`);
@@ -658,35 +814,43 @@ describe("Move to Live qualification run against a loopback portal", () => {
         ...moveRunSteps.filter((other) => other !== step).map((other) => moveRunConfirmations[other]),
       ])
         expect(await s.worker.step(step, { confirmation })).toEqual(refusal("confirmation-required"));
-      expect(
-        await s.worker.send({
-          type: "run-move-step",
-          step,
-          confirmation: moveRunConfirmations[step],
-          baseline: baselineCsv,
-        }),
-      ).toEqual({
-        state: "stopped",
-        reason: "options-page-required",
-      });
+      expect(await s.worker.send(s.armed(step))).toEqual({ state: "stopped", reason: "options-page-required" });
     }
     expect(await s.worker.step("stage-canary", { step: "move-everything" })).toEqual(refusal("unknown-step"));
     expect(await s.worker.step("stage-canary", { baseline: undefined })).toEqual(refusal("baseline-required"));
     expect(await s.worker.step("stage-canary", { baseline: "TCGplayer Id\r\n1\r\n" })).toEqual(
       refusal("baseline-unreadable"),
     );
+    // The Staged export names the rows the run must never touch, so no step runs without a readable one. An
+    // export with no row is not accepted as a read, so an empty Staged list cannot start a window.
+    expect(await s.worker.step("stage-canary", { stagedBaseline: undefined })).toEqual(
+      refusal("staged-baseline-required"),
+    );
+    expect(await s.worker.step("stage-canary", { stagedBaseline: " \r\n" })).toEqual(
+      refusal("staged-baseline-required"),
+    );
+    expect(await s.worker.step("stage-canary", { stagedBaseline: "TCGplayer Id\r\n1\r\n" })).toEqual(
+      refusal("staged-baseline-unreadable"),
+    );
+    expect(await s.worker.step("stage-canary", { stagedBaseline: csv([]) })).toEqual(
+      refusal("staged-baseline-unreadable"),
+    );
     const oneEligible = csv(listings().map((item) => line(item, item.name === "Onyx" ? 4 : 1, 0, item.price)));
     expect(await s.worker.step("stage-canary", { baseline: oneEligible })).toEqual(
       refusal("two-eligible-rows-required"),
     );
+    // A row Staged holds is never a canary row: with all but one eligible row waiting there, none is left.
+    const allStaged = csv(
+      listings()
+        .filter((item) => item.name !== "Agate")
+        .map((item) => line(item, item.quantity, 0, item.price)),
+    );
+    expect(await s.worker.step("stage-canary", { stagedBaseline: allStaged })).toEqual(
+      refusal("two-eligible-rows-required"),
+    );
     // A port that is not the options page's is closed and cannot run a step.
     const stray = s.worker.connect("another-port");
-    stray.send({
-      type: "run-move-step",
-      step: "stage-canary",
-      confirmation: moveRunConfirmations["stage-canary"],
-      baseline: baselineCsv,
-    });
+    stray.send(s.armed("stage-canary"));
     await settle();
     expect(s.portal.seen).toEqual([]);
     expect(s.storage.data).toEqual({});
@@ -702,9 +866,13 @@ describe("Move to Live qualification run against a loopback portal", () => {
     expect(await s.worker.step("stage-canary")).toEqual(complete("stage-canary", pending, 1, "move-canary"));
     expect(await s.worker.step("stage-canary")).toEqual(refusal("canary-already-staged"));
     expect(await s.worker.step("move-restore")).toEqual(refusal("no-restore-upload-ready"));
-    // Another baseline cannot be swapped in once an upload exists: restore returns to the first one.
+    // Another baseline cannot be swapped in once an upload exists: restore returns to the first Live export,
+    // and the first Staged export names the rows no step may see changed.
     const other = csv(listings().map((item) => line(item, item.quantity + 1, 0, item.price)));
     expect(await s.worker.step("move-canary", { baseline: other })).toEqual(refusal("baseline-changed"));
+    const otherStaged = s.portal.stagedBaseline.replace("3.5000", "3.5100");
+    expect(otherStaged).not.toBe(s.portal.stagedBaseline);
+    expect(await s.worker.step("move-canary", { stagedBaseline: otherStaged })).toEqual(refusal("baseline-changed"));
     expect(s.portal.hops()).toEqual(stageCanaryHops);
     expect(await s.worker.step("move-canary")).toEqual(complete("move-canary", onLive, 0, "stage-restore"));
     expect(await s.worker.step("move-canary")).toEqual(refusal("canary-already-moved"));
@@ -751,12 +919,26 @@ describe("Move to Live qualification run against a loopback portal", () => {
     expect(COOLDOWN_MS).toBe(10_000);
   });
 
-  it("stops before any write when Staged holds a row the run did not stage or does not track Live", async () => {
+  it("stops before any write when a foreign row's Staged total is not its Live quantity or Live left the baseline", async () => {
+    // Only a price may wait for a foreign row. A quantity delta waiting for one stops the window whether its
+    // Staged total counts the delta or still shows the Live quantity: a move that published it would read as
+    // a sale or a restock afterwards.
     const waiting = await scenario({ otherPending: true });
-    expect(await waiting.worker.step("stage-canary")).toEqual(
-      stopped("stage-canary", "staged-has-other-pending-rows", "stagedRead", "no", ["clean", "clean"]),
+    for (const scene of [await scenario({ otherPending: "total-equals-live" }), waiting]) {
+      expect(await scene.worker.step("stage-canary")).toEqual(
+        stopped("stage-canary", "foreign-quantity-pending", "stagedRead", "no", ["clean", "clean"]),
+      );
+      expect(scene.portal.writes()).toEqual([]);
+      expect(decodeMoveCaptureReceipt(await scene.worker.receipt()).stagedTotalTracksLive.beforeAnyWrite).toBe(
+        "unobserved",
+      );
+    }
+    // A delta cell that is not a number is not read as nothing waiting.
+    const unreadable = await scenario({ otherPending: "unreadable" });
+    expect(await unreadable.worker.step("stage-canary")).toEqual(
+      stopped("stage-canary", "staged-row-unreadable", "stagedRead", "no", ["clean", "clean"]),
     );
-    expect(waiting.portal.writes()).toEqual([]);
+    expect(unreadable.portal.writes()).toEqual([]);
     // A Live export older than a sale on a canary row is not the baseline restore would return to.
     const stale = csv(listings().map((item) => line(item, item.name === "Onyx" ? 5 : item.quantity, 0, item.price)));
     expect(await waiting.worker.step("stage-canary", { baseline: stale })).toEqual(
@@ -770,12 +952,203 @@ describe("Move to Live qualification run against a loopback portal", () => {
     expect(off.portal.writes()).toEqual([]);
     expect(decodeMoveCaptureReceipt(await off.worker.receipt()).stagedTotalTracksLive).toEqual({
       beforeAnyWrite: "no",
-      rowsCompared: 4,
+      rowsCompared: 2,
       rowsDiffering: 1,
     });
+    // With no foreign row on Live there is no Staged total to compare with a Live quantity at all.
+    const unobservable = await scenario({ foreign: "staged-only" });
+    expect(await unobservable.worker.step("stage-canary")).toEqual(
+      stopped("stage-canary", "staged-total-unobservable", "stagedRead", "no", ["clean", "clean"]),
+    );
+    expect(unobservable.portal.writes()).toEqual([]);
+    expect(decodeMoveCaptureReceipt(await unobservable.worker.receipt()).stagedTotalTracksLive).toEqual({
+      beforeAnyWrite: "unobserved",
+      rowsCompared: null,
+      rowsDiffering: null,
+    });
+    // An empty Staged list has no export the run accepts as a read, so no window starts on it.
+    const empty = await scenario({ foreign: "none" });
+    expect(await empty.worker.step("stage-canary")).toEqual(refusal("staged-baseline-unreadable"));
+    expect(empty.portal.seen).toEqual([]);
   });
 
-  it("stops every step before it writes while a row with nothing pending does not show its Live quantity", async () => {
+  it("never stages a row Staged holds: it picks other canary rows, and stops when one was staged since the export", async () => {
+    // One of the two preferred rows has a price waiting in Staged, so the canary is the first two eligible
+    // Live rows Staged does not hold.
+    const s = await scenario({ foreign: "preferred" });
+    await throughCanaryMove(s);
+    await restoreBoth(s);
+    expect(s.portal.uploads.map((upload) => upload.rows)).toEqual([
+      [
+        { id: "8527473", add: -1, price: 150 },
+        { id: "7000004", add: -1, price: 251 },
+      ],
+      [{ id: "8527473", add: 1, price: 149 }],
+      [{ id: "7000004", add: 1, price: 250 }],
+    ]);
+    for (const item of s.portal.of("upload")) expect(item.body).not.toContain("8527463");
+    expect(s.portal.foreign()).toEqual([
+      { id: "7000001", add: 0, price: 350 },
+      { id: "7000002", add: 0, price: 99 },
+      { id: "7000009", add: 0, price: 500 },
+      { id: "8527463", add: 0, price: 25 },
+    ]);
+    const receipt = await s.worker.receipt();
+    expect(decodeMoveCaptureReceipt(receipt).moves.map((move) => move.foreign)).toEqual(
+      [0, 1, 2].map(() => ({ rows: 4, waiting: 3, live: "unchanged", staged: "unchanged" })),
+    );
+    expect(moveToLiveQualificationFromCapture(receipt).review).toMatchObject({ foreignRows: 4, foreignRowsWaiting: 3 });
+    expectNoRepeatedWrite(s);
+
+    // A canary row somebody staged after the export, even with nothing pending, is theirs: nothing is sent.
+    const since = await scenario();
+    since.portal.stage("8527463");
+    expect(await since.worker.step("stage-canary")).toEqual(
+      stopped("stage-canary", "staged-not-clean", "stagedRead", "no", ["clean", "clean"]),
+    );
+    const repriced = await scenario();
+    repriced.portal.stage("8527473", 160);
+    expect(await repriced.worker.step("stage-canary")).toEqual(
+      stopped("stage-canary", "staged-not-clean", "stagedRead", "no", ["clean", "unrecognized"]),
+    );
+    // So is any other row staged since: the run no longer knows every row a move could publish.
+    const other = await scenario();
+    other.portal.stage("7000004", 260);
+    expect(await other.worker.step("stage-canary")).toEqual(
+      stopped("stage-canary", "foreign-rows-changed", "stagedRead", "no", ["clean", "clean"]),
+    );
+    for (const scene of [since, repriced, other]) {
+      expect(scene.portal.writes()).toEqual([]);
+      expect(await scene.worker.status()).toMatchObject({ uploads: [] });
+    }
+  });
+
+  it("stops every later step before it writes when a foreign row changed in Staged or on Live, and lets a sale pass", async () => {
+    // A unit of a foreign row sells between steps and another during the move: its Live quantity drops and
+    // its Staged total follows. Nothing else about it changed, so the window goes on and converts.
+    const sold = await scenario({
+      during: (hop) => {
+        if (hop === "move") sold.portal.sell("7000001");
+      },
+    });
+    expect(await sold.worker.step("stage-canary")).toEqual(complete("stage-canary", pending, 1, "move-canary"));
+    sold.portal.sell("7000001");
+    expect(await sold.worker.step("move-canary")).toEqual(complete("move-canary", onLive, 0, "stage-restore"));
+    expect(await sold.worker.step("stage-restore")).toMatchObject({ state: "step-complete", uploadsStaged: 2 });
+    expect(await sold.worker.step("move-restore")).toMatchObject({ state: "step-complete", next: "move-restore" });
+    expect(await sold.worker.step("move-restore")).toEqual(
+      complete("move-restore", ["clean", "clean"], 0, null, "restored"),
+    );
+    expect(sold.portal.live()[0]).toEqual({ id: "7000001", quantity: 5, price: 333 });
+    const receipt = await sold.worker.receipt();
+    expect(
+      decodeMoveCaptureReceipt(receipt).moves.map((move) => [move.foreign.live, move.live.rowsChangedElsewhere]),
+    ).toEqual([0, 1, 2].map(() => ["unchanged", 1]));
+    expect(moveToLiveQualificationFromCapture(receipt).review).toMatchObject({ rowsChangedElsewhere: 1 });
+
+    // Anything else stops the next armed step on its fresh reads, before it writes, whichever step it is.
+    const changes: readonly [string, (s: Scenario) => void, string][] = [
+      ["restocked on Live", (s) => s.portal.restock("7000001"), "foreign-live-rows-changed"],
+      ["repriced on Live", (s) => s.portal.reprice("7000001", 340), "foreign-live-rows-changed"],
+      ["published by somebody", (s) => s.portal.reprice("7000001", 350), "foreign-live-rows-changed"],
+      ["no longer in Staged", (s) => s.portal.unstage("7000002"), "foreign-rows-changed"],
+      ["joined in Staged by another row", (s) => s.portal.stage("7000004", 260), "foreign-rows-changed"],
+      ["given a quantity delta in Staged", (s) => s.portal.delta("7000001", 1), "foreign-rows-changed"],
+    ];
+    for (const [label, change, reason] of changes) {
+      // With the canary waiting in Staged: neither its move nor its compensation is sent.
+      const staged = await scenario();
+      expect(await staged.worker.step("stage-canary")).toEqual(complete("stage-canary", pending, 1, "move-canary"));
+      change(staged);
+      for (const step of ["move-canary", "stage-restore"] as const)
+        expect(await staged.worker.step(step), label).toEqual(stopped(step, reason, "stagedRead", "no", pending));
+      expect(staged.portal.writes(), label).toEqual(stageHops);
+      // With the canary on Live: no restore is staged. With the restores staged: neither is moved.
+      const live = await scenario();
+      await throughCanaryMove(live);
+      const afterMove = live.portal.writes().length;
+      change(live);
+      expect(await live.worker.step("stage-restore"), label).toEqual(
+        stopped("stage-restore", reason, "stagedRead", "no", onLive),
+      );
+      expect(live.portal.writes(), label).toHaveLength(afterMove);
+      const restoring = await scenario();
+      await throughCanaryMove(restoring);
+      await restoring.worker.step("stage-restore");
+      change(restoring);
+      expect(await restoring.worker.step("move-restore"), label).toEqual(
+        stopped("move-restore", reason, "stagedRead", "no", ["restore-pending", "restore-pending"]),
+      );
+      expect(restoring.portal.of("move"), label).toHaveLength(1);
+      expect(await restoring.worker.status(), label).toMatchObject({ window: "open" });
+    }
+  });
+
+  it("stops when a move publishes a foreign row, never moves again and leaves the rest to the manual path", async () => {
+    for (const afterMove of ["leave", "stay"] as const) {
+      // The portal publishes everything waiting in Staged, whatever upload the move names.
+      const s = await scenario({ moveScope: "everything", afterMove });
+      expect(await s.worker.step("stage-canary")).toEqual(complete("stage-canary", pending, 1, "move-canary"));
+      const result = await s.worker.step("move-canary");
+      expect(result, afterMove).toEqual(stopped("move-canary", "other-upload-moved", "liveRead", "yes", pending));
+      // Live shows the foreign row's waiting price and the row Live did not hold.
+      expect(s.portal.live()).toContainEqual({ id: "7000001", quantity: 9, price: 350 });
+      expect(s.portal.live()).toContainEqual({ id: "7000009", quantity: 2, price: 500 });
+      const receipt = await s.worker.receipt();
+      expect(decodeMoveCaptureReceipt(receipt).moves, afterMove).toMatchObject([
+        {
+          upload: "canary",
+          live: { verdict: "applied", rowsChangedElsewhere: 2 },
+          foreign: { rows: 3, waiting: 2, live: "moved", staged: "not-read" },
+          stagedAfter: "not-read",
+        },
+      ]);
+      expect(await s.worker.status(), afterMove).toMatchObject({
+        uploads: [{ purpose: "canary", move: "sent" }],
+        window: "open",
+        stop: result,
+      });
+      expect(await s.worker.step("move-canary"), afterMove).toEqual(refusal("canary-already-moved"));
+      // The armed path does not go on: the foreign rows are no longer what the two exports held, so no step
+      // writes. Their Live values and the canary are returned by hand. Where published rows leave Staged, the
+      // list is now empty, and an export with no row is not accepted as a read at all.
+      const sent = s.portal.writes().length;
+      for (let turn = 0; turn < 2; turn += 1)
+        expect(await s.worker.step("stage-restore"), afterMove).toEqual(
+          afterMove === "leave"
+            ? stopped("stage-restore", "staged-read-unreadable", "stagedRead", "no", null)
+            : stopped("stage-restore", "foreign-live-rows-changed", "stagedRead", "no", onLive),
+        );
+      expect(await s.worker.step("move-restore"), afterMove).toEqual(refusal("no-restore-upload-ready"));
+      expect(s.portal.writes(), afterMove).toHaveLength(sent);
+      expect(s.portal.of("move"), afterMove).toHaveLength(1);
+      expectNoRepeatedWrite(s);
+      expect(JSON.stringify([result, receipt, await s.worker.status()])).not.toMatch(privateValues);
+      expect(() => moveToLiveQualificationFromCapture(receipt), afterMove).toThrow(/^move-to-live-capture-/);
+    }
+
+    // A foreign row that leaves Staged across a move, with Live unchanged, stops the step too: Staged no
+    // longer holds what the run was told it must not touch.
+    const left = await scenario({
+      during: (hop) => {
+        if (hop === "move") left.portal.unstage("7000001");
+      },
+    });
+    expect(await left.worker.step("stage-canary")).toEqual(complete("stage-canary", pending, 1, "move-canary"));
+    expect(await left.worker.step("move-canary")).toEqual(
+      stopped("move-canary", "foreign-rows-changed", "stagedRead", "yes", onLive),
+    );
+    expect(decodeMoveCaptureReceipt(await left.worker.receipt()).moves).toMatchObject([
+      { foreign: { rows: 3, waiting: 2, live: "unchanged", staged: "changed" }, stagedAfter: "left-staged" },
+    ]);
+    expect(await left.worker.step("move-canary")).toEqual(refusal("canary-already-moved"));
+    expect(await left.worker.step("stage-restore")).toEqual(
+      stopped("stage-restore", "foreign-rows-changed", "stagedRead", "no", onLive),
+    );
+    expect(left.portal.of("move")).toHaveLength(1);
+  });
+
+  it("stops every step before it writes while a foreign row does not show its Live quantity as its Staged total", async () => {
     // The Staged reads a sale fell before: the move of the canary, the staging of the restore and a restore
     // move each wait for reads that agree. Armed again, each goes on, and the window still converts.
     const s = await scenario({ stagedTotalOffReads: [3, 6, 9] });
@@ -822,26 +1195,35 @@ describe("Move to Live qualification run against a loopback portal", () => {
     expect(stays.portal.writes()).toEqual(stageHops);
   });
 
-  it("compares every row of both exports, custom listings included, before any write", async () => {
-    // A custom listing with nothing pending is part of both exports and holds nothing up.
-    const custom = await scenario({ customListing: "clean" });
-    await throughCanaryMove(custom);
-    await restoreBoth(custom);
-    expect(decodeMoveCaptureReceipt(await custom.worker.receipt()).stagedTotalTracksLive).toEqual({
-      beforeAnyWrite: "yes",
-      rowsCompared: 5,
-      rowsDiffering: 0,
-    });
-    moveToLiveQualificationFromCapture(await custom.worker.receipt());
-    // One with a delta waiting in Staged is another upload's row: a move might publish it.
+  it("compares every foreign row with both exports, custom listings included, before any write", async () => {
+    // A custom listing waiting in Staged with nothing pending is a foreign row like any other, on Live or not.
+    for (const [customListing, rowsCompared] of [
+      ["clean", 3],
+      ["staged-only", 2],
+    ] as const) {
+      const s = await scenario({ customListing });
+      await throughCanaryMove(s);
+      await restoreBoth(s);
+      const receipt = await s.worker.receipt();
+      expect(decodeMoveCaptureReceipt(receipt).stagedTotalTracksLive).toEqual({
+        beforeAnyWrite: "yes",
+        rowsCompared,
+        rowsDiffering: 0,
+      });
+      expect(moveToLiveQualificationFromCapture(receipt).review).toMatchObject({
+        foreignRows: 4,
+        foreignRowsWaiting: customListing === "clean" ? 2 : 3,
+      });
+    }
     const cases: readonly [PortalOptions, string][] = [
-      [{ customListing: "pending" }, "staged-has-other-pending-rows"],
-      // A Staged export that lacks a row Live holds, or holds one Live does not, is not the whole inventory.
-      [{ stagedDefect: "row-missing" }, "live-rows-not-in-staged"],
-      [{ stagedDefect: "row-extra" }, "staged-rows-not-on-live"],
-      // Named apart: a Live export that leaves custom listings out is a portal fact, not a short export.
-      [{ customListing: "staged-only" }, "staged-custom-rows-not-on-live"],
-      // A row whose total cannot be read cannot be shown to have nothing pending.
+      // One with a quantity delta waiting in Staged could reach Live with a move.
+      [{ customListing: "pending" }, "foreign-quantity-pending"],
+      // A Staged list that lacks a row the Staged export held, holds one it did not, or shows one with
+      // another price is not the foreign set the run was given.
+      [{ stagedDefect: "row-missing" }, "foreign-rows-changed"],
+      [{ stagedDefect: "row-extra" }, "foreign-rows-changed"],
+      [{ stagedDefect: "cell-changed" }, "foreign-rows-changed"],
+      // A row whose total cannot be read cannot be shown to follow Live.
       [{ stagedDefect: "total-blank" }, "staged-row-unreadable"],
     ];
     for (const [options, reason] of cases) {
@@ -853,14 +1235,10 @@ describe("Move to Live qualification run against a loopback portal", () => {
       expect(JSON.stringify([result, await s.worker.receipt()]), reason).not.toMatch(privateValues);
     }
     // The same holds at every later step: with the canary staged, no move leaves on such a read.
-    for (const stagedDefect of ["row-missing", "row-extra", "total-blank"] as const) {
+    for (const stagedDefect of ["row-missing", "row-extra", "cell-changed", "total-blank"] as const) {
       const s = await scenario({ stagedDefect, stagedDefectFrom: 3 });
       expect(await s.worker.step("stage-canary")).toEqual(complete("stage-canary", pending, 1, "move-canary"));
-      const reason = {
-        "row-missing": "live-rows-not-in-staged",
-        "row-extra": "staged-rows-not-on-live",
-        "total-blank": "staged-row-unreadable",
-      }[stagedDefect];
+      const reason = stagedDefect === "total-blank" ? "staged-row-unreadable" : "foreign-rows-changed";
       expect(await s.worker.step("move-canary"), stagedDefect).toEqual(
         stopped("move-canary", reason, "stagedRead", "no", pending),
       );
@@ -870,13 +1248,15 @@ describe("Move to Live qualification run against a loopback portal", () => {
       expect(s.portal.of("move"), stagedDefect).toHaveLength(0);
       expect(s.portal.writes(), stagedDefect).toEqual(stageHops);
     }
-    // A row that changes outside the canary while an upload is staged leaves that upload unproven: never moved.
-    const late = await scenario({ stagedDefect: "row-missing", stagedDefectFrom: 2 });
-    expect(await late.worker.step("stage-canary")).toEqual(
-      stopped("stage-canary", "non-canary-row-changed", "stagedRead", "yes", pending),
-    );
-    expect(await late.worker.step("move-canary")).toEqual(refusal("canary-not-movable"));
-    expect(late.portal.of("move")).toHaveLength(0);
+    // A foreign row that changes while an upload is being staged leaves that upload unproven: never moved.
+    for (const stagedDefect of ["row-missing", "row-extra", "cell-changed"] as const) {
+      const late = await scenario({ stagedDefect, stagedDefectFrom: 2 });
+      expect(await late.worker.step("stage-canary"), stagedDefect).toEqual(
+        stopped("stage-canary", "non-canary-row-changed", "stagedRead", "yes", pending),
+      );
+      expect(await late.worker.step("move-canary"), stagedDefect).toEqual(refusal("canary-not-movable"));
+      expect(late.portal.of("move"), stagedDefect).toHaveLength(0);
+    }
   });
 
   it("stops at the first staged write that is not answered as qualified and never sends the next one", async () => {
@@ -1129,7 +1509,7 @@ describe("Move to Live qualification run against a loopback portal", () => {
   });
 
   it("stops when a move publishes an upload it did not name, and never moves that upload again", async () => {
-    const s = await scenario({ moveScope: "all" });
+    const s = await scenario({ moveScope: "uploads" });
     await throughCanaryMove(s);
     expect(await s.worker.step("stage-restore")).toEqual(
       complete("stage-restore", ["restore-pending", "restore-pending"], 2, "move-restore"),
@@ -1156,7 +1536,7 @@ describe("Move to Live qualification run against a loopback portal", () => {
     expect(() => moveToLiveQualificationFromCapture(receipt)).toThrow("move-to-live-capture-scope");
 
     // A portal that also lists the other upload's row is stopped by the acknowledgement itself.
-    const listed = await scenario({ moveScope: "all", acknowledge: "published" });
+    const listed = await scenario({ moveScope: "uploads", acknowledge: "published" });
     await throughCanaryMove(listed);
     await listed.worker.step("stage-restore");
     expect(await listed.worker.step("move-restore")).toEqual(
@@ -1364,12 +1744,7 @@ describe("Move to Live qualification run against a loopback portal", () => {
     const closed = await scenario({
       during: (hop) => (hop === "initialize" ? closed.worker.port.close() : undefined),
     });
-    closed.worker.port.send({
-      type: "run-move-step",
-      step: "stage-canary",
-      confirmation: moveRunConfirmations["stage-canary"],
-      baseline: baselineCsv,
-    });
+    closed.worker.port.send(closed.armed("stage-canary"));
     await arrived(closed, "initialize");
     await settle();
     // The initialize was in flight when the page closed: it counts as sent and nothing follows it.
@@ -1379,12 +1754,7 @@ describe("Move to Live qualification run against a loopback portal", () => {
       stop: stopped("stage-canary", "options-page-closed", "initialize", "yes", ["clean", "clean"]),
     });
     const again = closed.worker.connect();
-    again.send({
-      type: "run-move-step",
-      step: "stage-canary",
-      confirmation: moveRunConfirmations["stage-canary"],
-      baseline: baselineCsv,
-    });
+    again.send(closed.armed("stage-canary"));
     expect((await again.next()).result).toEqual(refusal("canary-already-staged"));
   });
 
@@ -1395,12 +1765,7 @@ describe("Move to Live qualification run against a loopback portal", () => {
         if (hop !== "liveRead" || nth !== 1) return;
         const other = s.worker.connect();
         for (const type of ["run-batch", "run-read-only", "run-move-step"]) {
-          other.send({
-            type,
-            step: "stage-canary",
-            confirmation: moveRunConfirmations["stage-canary"],
-            baseline: baselineCsv,
-          });
+          other.send({ ...s.armed("stage-canary"), type });
           results.push(await other.next());
         }
       },
@@ -1418,7 +1783,15 @@ describe("Move to Live qualification run against a loopback portal", () => {
     const stores: readonly Storage[] = [
       { data: {}, failGet: true, failSet: false },
       { data: {}, failGet: false, failSet: true },
-      { data: { [JOURNAL_KEY]: { schemaVersion: 1, uploads: [], note: "Harness" } }, failGet: false, failSet: false },
+      { data: { [JOURNAL_KEY]: { schemaVersion: 2, uploads: [], note: "Harness" } }, failGet: false, failSet: false },
+      // A journal an earlier build wrote, however well formed: that build read Staged as a copy of Live.
+      {
+        data: {
+          [JOURNAL_KEY]: { schemaVersion: 1, baselineDigest: null, uploads: [], open: null, stop: null, receipt: null },
+        },
+        failGet: false,
+        failSet: false,
+      },
     ];
     // One worker at a time: every worker in this process reads the same chrome global.
     for (const storage of stores) {

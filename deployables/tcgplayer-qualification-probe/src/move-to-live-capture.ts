@@ -76,9 +76,17 @@ function designedWindow(hops: readonly MoveRunHopRecord[]): boolean {
   return window.test(hops.map((hop) => one(hop.step, hop.hop, hop.upload, hop.outcome)).join(""));
 }
 
-/** What a reviewer of the converted qualification should look at; counts only. */
+/** What a reviewer of the converted qualification should look at; counts and classes only. */
 export type MoveCaptureReview = Readonly<{
   moves: number;
+  /** Rows Staged held that the run did not stage: every move left them in Staged and unchanged on Live. */
+  foreignRows: number;
+  /**
+   * The fewest of them, at any move, whose Staged price or pending delta was not their Live value. Only such
+   * a row would have shown on Live had a move published it; with none the foreign rows prove nothing more
+   * than the window's own second upload does.
+   */
+  foreignRowsWaiting: number;
   liveReads: number;
   /** Times a step's fresh reads stopped it before any write and it was armed again. */
   stepsArmedAgain: number;
@@ -95,11 +103,13 @@ export type MoveCaptureReview = Readonly<{
  * states its rule:
  *
  * 1. scope "named-upload": the first restore move left the other row's pending restore upload in Staged, and
- *    the second restore move then found that row still waiting and moved it.
+ *    the second restore move then found that row still waiting and moved it. Every move also left every
+ *    foreign row, the rows Staged held before the window, waiting in Staged and unchanged on Live.
  * 2. quantity "additive-at-move": the canary move lowered and a restore move raised Live by the upload's delta.
  * 3. stagedTotalTracksLive: before any write, and at the fresh reads of every step that then wrote, every
- *    row without a pending delta showed its Live quantity as its Staged total, and after every move the
- *    moved rows did again.
+ *    foreign row that Live holds showed its Live quantity as its Staged total.
+ * 3a. stagedAfterMove: after every move the moved rows left Staged, or after every move they stayed there
+ *    with nothing pending and their Live quantity as their total. A window that showed both does not convert.
  * 4. hops: the longest move and the longest Live read the window measured.
  * 5. liveVisibleWithinMs: the longest time from a move's acknowledgement to the start of the Live read that
  *    showed it. A Live read started that long after the acknowledgement, or later, showed every moved row.
@@ -149,6 +159,8 @@ export function moveToLiveQualificationFromCapture(
   )
     fail("canary-move");
   for (const move of moves) {
+    // A move that published a row it did not name is the opposite of what the record states.
+    if (move.otherPendingUpload === "moved" || move.foreign.live === "moved") fail("scope");
     const proven =
       move.answer?.status === 200 &&
       move.answer.redirected === "no" &&
@@ -161,15 +173,21 @@ export function moveToLiveQualificationFromCapture(
       move.live.quantity === "basis-plus-delta" &&
       move.live.price === "upload-price" &&
       move.live.rowsChangedElsewhere !== null &&
-      move.stagedAfter === "tracks-live";
+      (move.stagedAfter === "tracks-live" || move.stagedAfter === "left-staged");
     if (!proven) fail("move-unproven");
-    if (move.otherPendingUpload === "moved" || move.otherPendingUpload === "unobserved") fail("scope");
+    if (move.otherPendingUpload === "unobserved") fail("scope");
+    // Every foreign row was still waiting in Staged and read on Live as before the move.
+    if (move.foreign.rows < 1 || move.foreign.live !== "unchanged" || move.foreign.staged !== "unchanged")
+      fail("foreign-rows");
   }
   if (moves.length !== 3 || moves.slice(1).some((move) => move.rows !== 1)) fail("restore-move");
   // The first restore move left the other row's upload waiting in Staged, and the second restore move found
   // that row still waiting at its own fresh reads before it moved it.
   if (moves[1]!.otherPendingUpload !== "stayed-staged" || moves[2]!.otherPendingUpload !== "none-pending")
     fail("scope");
+  // One foreign set for the whole window, and one way a moved row stands in Staged afterwards.
+  if (moves.some((move) => move.foreign.rows !== moves[0]!.foreign.rows)) fail("foreign-rows");
+  if (moves.some((move) => move.stagedAfter !== moves[0]!.stagedAfter)) fail("staged-after-move-varies");
   const tracking = receipt.stagedTotalTracksLive;
   if (tracking.beforeAnyWrite !== "yes" || !tracking.rowsCompared || tracking.rowsDiffering !== 0) fail("staged-total");
 
@@ -228,6 +246,8 @@ export function moveToLiveQualificationFromCapture(
     scope: "named-upload" as const,
     quantity: "additive-at-move" as const,
     stagedTotalTracksLive: true as const,
+    stagedAfterMove:
+      moves[0]!.stagedAfter === "left-staged" ? ("rows-leave-staged" as const) : ("rows-stay-tracking-live" as const),
     form: receipt.form,
     hops: {
       move: { maximumDurationMs: longest(moveHops.map((hop) => hop.durationMs)) },
@@ -269,6 +289,8 @@ export function moveToLiveQualificationFromCapture(
     qualification: decoded,
     review: Object.freeze({
       moves: moves.length,
+      foreignRows: moves[0]!.foreign.rows,
+      foreignRowsWaiting: moves.reduce((min, move) => Math.min(min, move.foreign.waiting), moves[0]!.foreign.waiting),
       liveReads: liveReads.length,
       // Every Live read is a step's first request or a read after a move; the designed window has five steps.
       stepsArmedAgain: liveReads.length - moves.reduce((sum, move) => sum + move.live.reads, 0) - 5,
