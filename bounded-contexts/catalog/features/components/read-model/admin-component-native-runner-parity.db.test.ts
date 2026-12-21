@@ -712,7 +712,12 @@ it.skipIf(!config)(
         note("e-steps", await recoverUntilSettled(probe));
         expect(await generation(native)).toEqual({ state: "rebuilding", rebuilding: true, projection_revision: 1 });
         expect((await checkpoint(native)).pos).toBe(String(cmpB - 1));
+        // The incumbent's own rebuild quarantines cmp_b's stream again and so
+        // refuses to complete; its next sync resumes the rebuilding generation
+        // and completes, as its sync does on the target the native replay left
+        // rebuilding.
         for (const [db, c] of [
+          [inc, otherControl],
           [inc, otherControl],
           [native, control],
         ] as const)
@@ -725,8 +730,8 @@ it.skipIf(!config)(
               (error: unknown) => (error instanceof Error ? error.message : "rejected"),
             ),
           );
-        note("e-generation-incumbent", JSON.stringify(await generation(inc)));
-        note("e-generation-native", JSON.stringify(await generation(native)));
+        expect(await generation(native)).toEqual({ state: "active", rebuilding: false, projection_revision: 1 });
+        expect(await generation(inc)).toEqual(await generation(native));
         await parity();
         console.info("e: a replay over stalled facts stops natively and completes on handback");
 
@@ -751,4 +756,39 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  // The stream and type filters pass over two facts.
+  "a=applied 22 20",
+  "a-incumbent=processed 20",
+  // The dependency wait: the native pass stops on it as transient, the
+  // incumbent throws it; both resume once the field projection applies it.
+  "w-native=page refused",
+  "w-incumbent=dependency wait",
+  "w-resume=applied 23 1",
+  "w-resume-incumbent=processed 1",
+  "b-incumbent=1",
+  "b-native=applied 25 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-current=current",
+  "f-after=applied 25 0",
+  "g-steps=reset,completed",
+  "g-after=applied 25 0",
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 26 0",
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 27 0",
+  "r-native=page refused",
+  "r-incumbent=1",
+  "r-resume=applied 28 0",
+  "e-steps=reset,recovery database error",
+  "e-incumbent=Projection group 'catalog.catalog-admin-component-detail-projection' cannot complete rebuild with blocked streams.",
+  "e-incumbent=completed",
+  "e-incumbent=completed",
+  "z-native=page refused",
+  "z-incumbent=dependency wait",
+];
