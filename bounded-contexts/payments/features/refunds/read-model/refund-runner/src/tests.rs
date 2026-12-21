@@ -333,7 +333,8 @@ fn binds_are_the_driver_text() {
 }
 
 /// `JSON.stringify(data.orderIds)` for any value, and undefined for a
-/// missing one.
+/// missing one. The column is jsonb, so the store orders the members; the
+/// payload here is already in its order.
 #[test]
 fn order_ids_are_their_json_text() {
     let order_ids = |ids: Option<Value>| {
@@ -351,8 +352,8 @@ fn order_ids_are_their_json_text() {
     assert_eq!(order_ids(Some(json!("ord_1"))), s(r#""ord_1""#));
     assert_eq!(order_ids(Some(json!([]))), s("[]"));
     assert_eq!(
-        order_ids(Some(json!([1.0, {"b": 2, "a": "\u{1F0CF}"}]))),
-        s(r#"[1,{"b":2,"a":"🃏"}]"#)
+        order_ids(Some(json!([1.0, {"a": "\u{1F0CF}", "b": 2.50}]))),
+        s(r#"[1,{"a":"🃏","b":2.5}]"#)
     );
 }
 

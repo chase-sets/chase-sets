@@ -577,11 +577,10 @@ it.skipIf(!config)(
         console.info("d: PostgreSQL rejections quarantine the same streams; retries match");
 
         // Binds this port does not build stall the native group without
-        // writing: an array amount, an object reason and an object remedy id.
-        // The incumbent applies each on handback (PostgreSQL rejects the
-        // array literal for numeric, so that one quarantines there).
+        // writing: an array reason, an object reason and an object remedy id.
+        // The incumbent applies each on handback.
         const stalls: [string, string, Record<string, unknown>][] = [
-          ["c", "rfd_s1", requested("rfd_s1", { amount: ["1.00"] })],
+          ["c", "rfd_s1", requested("rfd_s1", { reason: ["a", "b,c"] })],
           ["o", "rfd_s2", requested("rfd_s2", { reason: { code: "r" } })],
           ["r", "rfd_s3", requested("rfd_s3", { causation: { remedyId: { id: "rem" } } })],
         ];
@@ -606,6 +605,7 @@ it.skipIf(!config)(
           await ts();
           await parity();
         }
+        expect(await page("rfd_s1")).toMatchObject({ reason: '{"a","b,c"}' });
         expect(await page("rfd_s2")).toMatchObject({ reason: '{"code":"r"}' });
         expect(await page("rfd_s3")).toMatchObject({ remedy_id: '{"id":"rem"}' });
         console.info("c, o, r: unported binds stall the native group; the incumbent applies them on handback");
