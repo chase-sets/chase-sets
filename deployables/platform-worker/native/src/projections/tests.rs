@@ -737,6 +737,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_customer_feedback_case_runner::REPLAY.subscription,
             chase_sets_customer_feedback_case_runner::STREAM_PREFIXES,
         ),
+        // The Customer Feedback case attention group reads its own context.
+        (
+            "case-attention",
+            chase_sets_customer_feedback_attention_runner::REPLAY.subscription,
+            chase_sets_customer_feedback_attention_runner::STREAM_PREFIXES,
+        ),
     ] {
         let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
         assert_eq!(group.replay.subscription, subscription, "{name}");
