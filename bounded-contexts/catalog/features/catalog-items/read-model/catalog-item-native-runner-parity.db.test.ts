@@ -60,13 +60,7 @@ const eventTypes = [
   "catalog.catalog-item.tags-set",
 ];
 const roles = ["item_source_reader", "item_target_writer", "item_lease_writer"] as const;
-const schemas = [
-  "item_events",
-  "item_native",
-  "item_control",
-  "item_incumbent",
-  "incumbent_control",
-] as const;
+const schemas = ["item_events", "item_native", "item_control", "item_incumbent", "incumbent_control"] as const;
 
 function configuration() {
   const url = process.env.CATALOG_ITEM_RUNNER_URL,
@@ -277,7 +271,8 @@ async function rows(db: PgQueryable) {
 }
 async function outboxCount(db: PgQueryable) {
   return (await db.query<{ n: number }>("SELECT count(*)::int AS n FROM realtime_projection_outbox")).rows[0]!.n;
-}async function ledger(db: PgQueryable) {
+}
+async function ledger(db: PgQueryable) {
   return (
     await db.query(
       "SELECT projection_key,event_id,stream_id,stream_version,global_position,event_type,status,output_global_positions FROM event_subscription_applications ORDER BY global_position",
@@ -702,4 +697,37 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  // The stream and type filters pass over two facts.
+  "a=applied 43 41",
+  "b-incumbent=1",
+  "b-native=applied 45 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-current=current",
+  "f-after=applied 45 0",
+  "g-steps=reset,completed",
+  "g-after=applied 45 0",
+  // Three throws, five rejections, q5's creation, the revision q1 defers and i_b's change.
+  "d=applied 56 11",
+  'd-blocked=[["catalog.item-q1",1],["catalog.item-q2",0],["catalog.item-q4",0],["catalog.item-q5",0],["catalog.item-q6",0],["catalog.item-q7",0],["catalog.item-q8",0],["catalog.itemx-q3",0]]',
+  "d-retry=still blocked",
+  "d-retry-none=already resolved",
+  "d-retry-incumbent=still-blocked",
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 57 0",
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 58 0",
+  "u-native=page refused",
+  "u-incumbent=1",
+  "u-resume=applied 59 0",
+  "r-native=page refused",
+  "r-incumbent=1",
+  "r-resume=applied 60 0",
+  "e-steps=reset,recovery database error",
+  "e-incumbent=Projection group 'catalog.catalog-item-projection' cannot complete rebuild with blocked streams.",
+];
