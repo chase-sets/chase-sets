@@ -37,8 +37,9 @@ conflicting staged part), `products` that `for...of` cannot iterate, and a
 null product. Since the handler rolls back on a throw, those are decided
 before any bind this port stalls on. So do PostgreSQL's rejections: an item
 with no `catalog_items` row (the foreign key), a product with no `productId`
-and one with no `selectedOptions` (both NOT NULL). A string `products` iterates its characters as the
-incumbent does, so it reaches the NOT NULL rejection too.
+and one with no `selectedOptions` (both NOT NULL). A string `products`
+iterates its characters as the incumbent does, so it reaches the NOT NULL
+rejection too.
 
 Catalog defines this group in code with no owned tables and no reset
 strategy. Its reset deletes only this subscription's staged parts, so a
