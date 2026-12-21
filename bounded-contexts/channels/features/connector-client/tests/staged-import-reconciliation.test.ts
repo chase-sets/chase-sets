@@ -183,8 +183,17 @@ describe("the floor timing law for a reconciliation read in a later worker", () 
     expect(() => assertStagedImportTimingTransition(done, { ...done, state: "released" })).not.toThrow();
   });
 
+  it("admits an intent with a started mutation in a new epoch for one recovery read", () => {
+    const before = timing({ state: "intent", lastStart: 500_000, lastCompletion: null, requestIndex: 3 });
+    expect(() => assertStagedImportTimingTransition(before, intent({ requestIndex: 3 }))).not.toThrow();
+  });
+
   it.each([
-    ["from an intent that never completed", timing({ state: "intent", lastCompletion: null }), intent()],
+    [
+      "from an intent with no request",
+      timing({ state: "intent", lastCompletion: null, requestIndex: 0 }),
+      intent({ requestIndex: 0 }),
+    ],
     [
       "from an unstarted admission",
       timing({ state: "admitted", lastStart: null, lastCompletion: null, requestIndex: 0 }),
