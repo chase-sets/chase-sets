@@ -678,7 +678,8 @@ it.skipIf(!config)(
           [
             "component",
             "components",
-            () => appendTo("catalog.component-cmp_a", "catalog.component.revised", { ...text("cmp_a"), name: "Card Back" }),
+            () =>
+              appendTo("catalog.component-cmp_a", "catalog.component.revised", { ...text("cmp_a"), name: "Card Back" }),
             '"name": "Card Back"',
           ],
           [
