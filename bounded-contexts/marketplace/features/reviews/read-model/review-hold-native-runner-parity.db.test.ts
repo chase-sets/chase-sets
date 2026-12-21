@@ -617,4 +617,32 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  "a=applied 7 5",
+  "a-holds=[[\"ord_1\",[]],[\"ord_2\",[\"sr \\\"q\\\"\",\"c\\\\d\",null,\"7\",\"\"]],[\"ord_3\",[]]]",
+  "a-held=[[\"rv_1\",false,true],[\"rv_2\",false,true],[\"rv_3\",true,false],[\"rv_4\",true,false],[\"rv_5\",false,false]]",
+  "a-summaries=3",
+  "b-incumbent=1",
+  "b-native=applied 9 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  "f-generation={\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":1}",
+  "f-current=current",
+  "f-after=applied 9 0",
+  "g-steps=reset,completed",
+  "g-after=applied 9 0",
+  "d=applied 15 6",
+  "d-blocked=[[\"marketplace.review-hold-ord_q1\",1],[\"marketplace.review-hold-ord_q2\",0],[\"marketplace.review-hold-ord_q3\",0],[\"marketplace.review-hold-ord_q4\",0]]",
+  "d-retry=still blocked",
+  "d-retry-none=already resolved",
+  "d-retry-incumbent=still-blocked",
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 16 0",
+  "o-row=[\"{\\\"a\\\":2,\\\"b\\\":1}\"]",
+  "e-steps=reset,recovery database error",
+  "e-incumbent=Projection group 'marketplace.marketplace-review-hold-projection' cannot complete rebuild with blocked streams.",
+  "e-generation={\"state\":\"rebuilding\",\"rebuilding\":true,\"projection_revision\":1}",
+  "e-ledger=[13,13,\"marketplace.review-hold-ord_o\",\"transient\"]",
+];
