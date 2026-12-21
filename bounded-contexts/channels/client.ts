@@ -125,6 +125,7 @@ export type {
   ConnectorStatus,
   ConnectorCommand,
   ConnectorBackgroundPorts,
+  ConnectorPairingFailure,
 } from "./features/connector-client/domain/connector-background-contract";
 export {
   composeChannelOrderFulfillmentInbound,
