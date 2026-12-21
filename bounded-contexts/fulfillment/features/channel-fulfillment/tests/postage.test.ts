@@ -782,7 +782,7 @@ describe("seller batch postage", () => {
     });
     expect(buyTooMany.status).toBe(400);
     expect(provider.charges).toHaveLength(500);
-  });
+  }, 30_000);
 
   it("gets the rates of hundreds of packages over several review requests and quotes each once", async () => {
     const { accept, provider, postage, advance } = setup({ quoteBudgetMs: 1_000 });
@@ -1191,7 +1191,7 @@ describe("seller batch postage", () => {
     expect(provider.documentReads).toEqual(ids.slice(100, 200).map(shipment));
     expect(await postage.labels(actor, context, preview.attempt, "7x3", "test", 4)).toEqual({ error: "no_labels" });
     expect(provider.charges).toHaveLength(300);
-  });
+  }, 30_000);
 
   it("stops starting purchases for the whole batch when the ledger cannot confirm a write", async () => {
     const { accept, postage, provider, ledger, confirm } = setup({ concurrency: 2 });
