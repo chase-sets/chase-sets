@@ -11,7 +11,16 @@ import {
   tcgplayerMoveToLiveGrammarVersion,
   type TcgplayerMoveToLiveQualification,
 } from "./channels";
-import { decodeMoveCaptureReceipt, type MoveCaptureReceipt } from "./move-to-live-receipt";
+import {
+  decodeMoveCaptureReceipt,
+  type HopOutcome,
+  type MoveCaptureReceipt,
+  type MoveRunHop,
+  type MoveRunHopRecord,
+  type MoveRunStep,
+  type UploadPurpose,
+} from "./move-to-live-receipt";
+import { moveRunLimits } from "./move-to-live-run";
 
 function fail(message: string): never {
   throw new Error(`move-to-live-capture-${message}`);
@@ -28,6 +37,43 @@ export function moveCaptureDigest(receipt: MoveCaptureReceipt): string {
   return createHash("sha256").update(canonical(receipt)).digest("hex");
 }
 
+/**
+ * Whether the requests are the designed window's and nothing else, in order: each step's fresh Live and
+ * Staged reads, the three qualified staging hops of each upload, each move, and the reads that proved them.
+ * A step armed twice, a compensation upload, a move without its staged upload or a request out of place
+ * does not match.
+ */
+function designedWindow(hops: readonly MoveRunHopRecord[]): boolean {
+  const one = (step: MoveRunStep, hop: MoveRunHop, upload: UploadPurpose | null, outcome: HopOutcome) =>
+    `${step}/${hop}/${upload ?? "none"}/${outcome};`;
+  const read = (step: MoveRunStep, hop: "liveRead" | "stagedRead") => one(step, hop, null, "read");
+  const before = (step: MoveRunStep) => read(step, "liveRead") + read(step, "stagedRead");
+  const polls = (step: MoveRunStep, hop: "liveRead" | "stagedRead", most: number) =>
+    `(?:${read(step, hop)}){1,${most}}`;
+  const staging = (step: MoveRunStep, upload: UploadPurpose) =>
+    (["initialize", "upload", "finalize"] as const).map((hop) => one(step, hop, upload, "qualified")).join("");
+  const moving = (step: MoveRunStep, upload: UploadPurpose) =>
+    before(step) +
+    one(step, "move", upload, "outcome-lists") +
+    polls(step, "liveRead", moveRunLimits.maxLivePolls) +
+    polls(step, "stagedRead", moveRunLimits.maxStagedPolls);
+  const window = new RegExp(
+    [
+      "^",
+      before("stage-canary"),
+      staging("stage-canary", "canary"),
+      polls("stage-canary", "stagedRead", moveRunLimits.maxStagedPolls),
+      moving("move-canary", "canary"),
+      before("stage-restore"),
+      `(?:${staging("stage-restore", "restore")}){2}`,
+      polls("stage-restore", "stagedRead", moveRunLimits.maxStagedPolls),
+      `(?:${moving("move-restore", "restore")}){2}`,
+      "$",
+    ].join(""),
+  );
+  return window.test(hops.map((hop) => one(hop.step, hop.hop, hop.upload, hop.outcome)).join(""));
+}
+
 /** What a reviewer of the converted qualification should look at; counts only. */
 export type MoveCaptureReview = Readonly<{
   moves: number;
@@ -40,8 +86,9 @@ export type MoveCaptureReview = Readonly<{
 
 /**
  * Convert a closed Move to Live receipt to the exact qualification the product decodes, and re-decode it
- * before returning. Only a window that ended restored, in which every hop was answered as expected and
- * every move was proven on Live, converts. Each derived value states its rule:
+ * before returning. Only a window that ended restored, in which every hop was answered as expected, every
+ * move was proven on Live and the requests are exactly the designed window's, converts. Each derived value
+ * states its rule:
  *
  * 1. scope "named-upload": the first restore move left the other row's pending restore upload in Staged, and
  *    the second restore move then found that row still waiting and moved it.
@@ -144,9 +191,26 @@ export function moveToLiveQualificationFromCapture(
   }
   const refusalLists = outcomeLists.filter((key) => !filled.has(key));
   if (!refusalLists.length) fail("refusal-lists");
+  // Every upload a move named was staged through the qualified hops in this window, and nothing else was
+  // sent: the requests are the designed window's, in its order.
+  if (!designedWindow(receipt.hops)) fail("hops");
   const moveHops = receipt.hops.filter((hop) => hop.hop === "move");
   const liveReads = receipt.hops.filter((hop) => hop.hop === "liveRead");
   if (moveHops.length !== moves.length || !liveReads.length) fail("hops");
+  // Each move observation is the record of its own request and of the Live reads that followed it.
+  for (const [index, move] of moves.entries()) {
+    const hop = moveHops[index]!;
+    const at = receipt.hops.indexOf(hop);
+    let reads = 0;
+    while (receipt.hops[at + 1 + reads]?.hop === "liveRead") reads += 1;
+    if (
+      move.upload !== hop.upload ||
+      move.answer!.byteSize !== hop.byteSize ||
+      move.answer!.durationMs !== hop.durationMs ||
+      move.live.reads !== reads
+    )
+      fail("hops");
+  }
   const longest = (durations: readonly number[]) => durations.reduce((max, value) => Math.max(max, value), 1);
   const qualification = {
     schemaVersion: 1 as const,

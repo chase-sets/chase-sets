@@ -5,6 +5,7 @@ import {
   acknowledgeTcgplayerStagedImportHop,
   buildTcgplayerStagedImportEnvelope,
   decodeTcgplayerStagedImportQualification,
+  parseStrictJson,
   parseTcgplayerLiveMoveRead,
   parseTcgplayerStagedImportReadback,
   recordedTcgplayerStagedImportQualification,
@@ -164,11 +165,15 @@ type LiveRead = Readonly<{
   rows: ReadonlyMap<string, LiveRow>;
   order: readonly string[];
   repeated: ReadonlySet<string>;
+  /** Every row of the export as its cells read, custom listings included: what Staged is compared against. */
+  all: ReadonlyMap<string, StagedRow>;
 }>;
 type StagedRow = Readonly<{
   total: number | null;
   add: number | null;
   price: number | null;
+  /** Its quantities are whole numbers and its price is whole cents or an empty cell. */
+  readable: boolean;
   source: TcgplayerStagedImportReadbackRow;
 }>;
 type Canary = Readonly<{ id: string; quantity: number; price: number }>;
@@ -179,6 +184,10 @@ type Snapshot = Readonly<{
   othersPending: number;
   othersCompared: number;
   othersDiffering: number;
+  /** Rows outside the canary that only one of the two exports holds. */
+  othersUnmatched: number;
+  /** Rows outside the canary whose quantity or price cells cannot be read in either export. */
+  othersUnreadable: number;
 }>;
 
 const decodeText = (bytes: Uint8Array): string | null => {
@@ -207,32 +216,50 @@ function readLive(text: string): LiveRead | null {
     else order.push(id);
     rows.set(id, { quantity: row.totalQuantity, price: row.priceAmountMinor });
   }
-  return { rows, order, repeated };
+  // The same export read row by row. The product's Live readback sets custom listings aside; Staged holds
+  // them, so they are read here to be compared like any other row.
+  const all = exportRows(text, tcgplayerLiveExportAuthority.header, {
+    maxBytes: tcgplayerLiveMoveReadbackCeilings.maxBytes,
+    maxRows: tcgplayerLiveMoveReadbackCeilings.maxRecords,
+  });
+  if (!all || order.some((id) => !all.has(id))) return null;
+  return { rows, order, repeated, all };
 }
 const integer = (value: string | undefined, blank: number | null): number | null =>
   value === undefined || value === "" ? blank : /^-?\d{1,9}$/.test(value) ? Number(value) : null;
-/** A Staged export as the product's Staged readback parses it, under the qualified header. SKU rows only. */
-function readStaged(text: string, header: readonly string[]): ReadonlyMap<string, StagedRow> | null {
+/**
+ * Every row of an export under its exact header, as the product's Staged readback parses one: SKU rows and
+ * custom listing rows alike. A repeated id, a row of another width or an export past its limits is no read.
+ */
+function exportRows(
+  text: string,
+  header: readonly string[],
+  limits: Readonly<{ maxBytes?: number; maxRows?: number }> = {},
+): ReadonlyMap<string, StagedRow> | null {
   let parsed;
   try {
-    parsed = parseTcgplayerStagedImportReadback(text, { expectedHeader: header });
+    parsed = parseTcgplayerStagedImportReadback(text, { ...limits, expectedHeader: header });
   } catch {
     return null;
   }
   if (parsed.completeness !== null) return null;
   const rows = new Map<string, StagedRow>();
   for (const row of parsed.rows) {
-    // A custom listing row is not addressable by SKU and has no Live counterpart in the Live readback.
-    if (!/^\d+$/.test(row.id)) continue;
+    const total = integer(row.sellerColumns[TOTAL], null);
+    const add = integer(row.sellerColumns[ADD], 0);
+    const price = minorOrNull(row.sellerColumns[PRICE]);
     rows.set(row.id, {
-      total: integer(row.sellerColumns[TOTAL], null),
-      add: integer(row.sellerColumns[ADD], 0),
-      price: minorOrNull(row.sellerColumns[PRICE]),
+      total,
+      add,
+      price,
+      readable: total !== null && add !== null && (price !== null || row.sellerColumns[PRICE] === ""),
       source: row,
     });
   }
   return rows;
 }
+/** A Staged export under the qualified header. */
+const readStaged = (text: string, header: readonly string[]) => exportRows(text, header);
 /** Data records of an export: its line count less the header, never less than the logical records. */
 const recordsOf = (text: string) =>
   Math.max(0, text.split("\n").length - 1 - (text.endsWith("\n") || text === "" ? 1 : 0));
@@ -301,7 +328,9 @@ const otherAcknowledgement: MoveAcknowledgementRecord = Object.freeze({
 export function classifyMoveAcknowledgement(text: string, uploadSkus: readonly string[]): MoveAcknowledgementRecord {
   let body: unknown;
   try {
-    body = JSON.parse(text);
+    // The product's move executor reads its answer this way: a body with a repeated member has no one
+    // reading, so it is no acknowledgement there and none here.
+    body = parseStrictJson(text);
   } catch {
     return otherAcknowledgement;
   }
@@ -663,20 +692,35 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
     let othersPending = 0;
     let othersCompared = 0;
     let othersDiffering = 0;
+    let othersUnmatched = 0;
+    let othersUnreadable = 0;
+    // Every row outside the canary, custom listings included, is compared: an export that lacks a row, or
+    // holds one the other does not, is not a whole inventory to judge a write from.
     for (const [id, row] of staged) {
       if (ids.has(id)) continue;
-      const liveRow = live.rows.get(id);
+      const liveRow = live.all.get(id);
+      if (!liveRow) othersUnmatched += 1;
+      else if (!row.readable || !liveRow.readable) othersUnreadable += 1;
       // A pending delta, or a Staged price that is not the Live price, is another upload's row waiting.
-      if (row.add !== 0 || (liveRow && row.price !== null && liveRow.price !== null && row.price !== liveRow.price))
-        othersPending += 1;
-      else if (liveRow) {
+      else if (row.add !== 0 || row.price !== liveRow.price) othersPending += 1;
+      else {
         othersCompared += 1;
-        if (row.total !== liveRow.quantity) othersDiffering += 1;
+        if (row.total !== liveRow.total) othersDiffering += 1;
       }
     }
+    for (const id of live.all.keys()) if (!ids.has(id) && !staged.has(id)) othersUnmatched += 1;
     context.states = states;
     journal.receipt!.endState = windowState(states);
-    return { live, staged, states, othersPending, othersCompared, othersDiffering };
+    return {
+      live,
+      staged,
+      states,
+      othersPending,
+      othersCompared,
+      othersDiffering,
+      othersUnmatched,
+      othersUnreadable,
+    };
   }
   /** Reads Staged until it shows what an upload or a move should leave there, or the reads run out. */
   async function stagedUntil(context: Context, live: LiveRead, settled: (seen: Snapshot) => boolean) {
@@ -689,10 +733,17 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
     const { live } = await liveRead(context);
     return snapshot(context, live, await stagedRead(context));
   }
-  /** No step writes while a row it does not own is waiting in Staged: a move must never publish it. */
+  /**
+   * No step writes unless Live and Staged hold the same rows, every one of them readable, and no row the
+   * run does not own is waiting in Staged: a move must never publish it.
+   */
   const othersClear = (seen: Snapshot) => {
+    if (seen.othersUnmatched) stop("staged-rows-not-matching-live");
+    if (seen.othersUnreadable) stop("staged-row-unreadable");
     if (seen.othersPending) stop("staged-has-other-pending-rows");
   };
+  /** After an upload: a row outside the canary that no longer reads as it did before it. */
+  const othersChanged = (seen: Snapshot) => seen.othersPending + seen.othersUnmatched + seen.othersUnreadable > 0;
 
   async function acknowledge(hop: "initialize" | "upload" | "finalize", sent: Awaited<ReturnType<typeof send>>) {
     const { answer, record } = sent;
@@ -752,7 +803,10 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
     // The qualified upload answer returns the upload's identifier and the count of rows it accepted.
     let body: Record<string, unknown>;
     try {
-      body = JSON.parse(new TextDecoder().decode(sent.answer.bytes)) as Record<string, unknown>;
+      body = parseStrictJson(new TextDecoder("utf-8", { fatal: true }).decode(sent.answer.bytes)) as Record<
+        string,
+        unknown
+      >;
     } catch {
       return stop("upload-acknowledgement-refused");
     }
@@ -975,7 +1029,7 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
       const staged = (seen: Snapshot) => seen.states.every((state) => state === "canary-pending");
       const after = await stagedUntil(context, before.live, staged);
       if (!staged(after)) stop("canary-not-visible-in-staged");
-      if (after.othersPending) stop("non-canary-row-changed");
+      if (othersChanged(after)) stop("non-canary-row-changed");
       upload.stage = "verified";
       return after;
     },
@@ -1068,7 +1122,7 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
       const shown = (seen: Snapshot) => seen.states.every((state, index) => state === want[index]);
       const after = await stagedUntil(context, before.live, shown);
       if (!shown(after)) stop("restore-not-visible-in-staged");
-      if (after.othersPending) stop("non-canary-row-changed");
+      if (othersChanged(after)) stop("non-canary-row-changed");
       for (const upload of staged) upload.stage = "verified";
       if (compensate.length) retireCanary();
       return after;

@@ -79,6 +79,8 @@ export {
   tcgplayerLiveMoveMaxMembers,
   tcgplayerLiveMoveReadbackCeilings,
 } from "./features/connector-client/domain/tcgplayer-live-move-readback-verdict";
+// The executors' JSON reading, so the probe refuses the acknowledgements they refuse.
+export { parseStrictJson } from "./features/connector-client/domain/strict-json";
 export { createConnectorRetentionStore } from "./features/connector-client/domain/connector-retention-store";
 export {
   decodeTcgplayerStagedImportFieldClassification,

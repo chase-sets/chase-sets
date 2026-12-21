@@ -6,6 +6,7 @@ export {
   decodeTcgplayerMoveToLiveQualification,
   decodeTcgplayerStagedImportQualification,
   deriveTcgplayerStagedImportReadbackVerdict,
+  parseStrictJson,
   parseTcgplayerLiveMoveRead,
   parseTcgplayerStagedImportReadback,
   preflightTcgplayerStagedImport,

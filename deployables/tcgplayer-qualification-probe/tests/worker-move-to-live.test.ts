@@ -75,7 +75,7 @@ const csv = (lines: readonly string[]) => `${[header.join(","), ...lines].join("
 const baselineCsv = csv(listings().map((item) => line(item, item.quantity, 0, item.price)));
 const firstUploadId = 73_110_001;
 /** Anything a seller row, an issued identifier or a file name would leave behind. */
-const privateValues = /Harness|8527463|8527473|7000001|7000002|7311000|founder-move/;
+const privateValues = /Harness|8527463|8527473|7000001|7000002|7000003|C-4401|7311000|founder-move/;
 
 type Reply = (res: ServerResponse, req: IncomingMessage) => void;
 const json =
@@ -129,6 +129,12 @@ type PortalOptions = Readonly<{
   otherPending?: boolean;
   /** A row with nothing pending whose Staged total is not its Live quantity. */
   stagedTotalOff?: boolean;
+  /** The seller also holds a custom listing, which both exports carry; "pending" has a delta waiting in Staged. */
+  customListing?: "clean" | "pending";
+  /** Staged leaves out a row Live holds, holds a row Live does not, or shows a row with an empty total. */
+  stagedDefect?: "row-missing" | "row-extra" | "total-blank";
+  /** The 1-based Staged read from which the defect shows; the first when absent. */
+  stagedDefectFrom?: number;
   /** Runs while the hop's request is in flight, before the portal answers it. */
   during?: (hop: PortalHop, nth: number) => unknown;
   storage?: Storage;
@@ -167,14 +173,16 @@ async function startPortal(time: ClockState, options: PortalOptions) {
     uploads
       .filter((upload) => upload.finalized && !upload.moved)
       .flatMap((upload) => upload.rows.filter((row) => row.id === id));
+  const custom: Listing = { id: "C-4401", name: "Bespoke", quantity: 3, price: 500 };
   const liveCsv = () => {
     for (const entry of lagging.splice(0)) {
       if (entry.remaining === 0) entry.apply();
       else lagging.push({ ...entry, remaining: entry.remaining - 1 });
     }
-    return csv(
-      [...truth.values()].map((item) => line(item, shown.get(item.id)!.quantity, 0, shown.get(item.id)!.price)),
-    );
+    return csv([
+      ...[...truth.values()].map((item) => line(item, shown.get(item.id)!.quantity, 0, shown.get(item.id)!.price)),
+      ...(options.customListing ? [line(custom, custom.quantity, 0, custom.price)] : []),
+    ]);
   };
   let staleStaged: { remaining: number; text: string } | null = null;
   const stagedCsv = (): string => {
@@ -189,9 +197,11 @@ async function startPortal(time: ClockState, options: PortalOptions) {
   const lagStaged = () => {
     if (options.staleStagedReads) staleStaged = { remaining: options.staleStagedReads, text: currentStagedCsv() };
   };
-  const currentStagedCsv = () =>
-    csv(
-      [...truth.values()].map((item) => {
+  const currentStagedCsv = () => {
+    const defect = (counts.get("stagedRead") ?? 0) >= (options.stagedDefectFrom ?? 1) ? options.stagedDefect : null;
+    const lines = [...truth.values()]
+      .filter((item) => !(defect === "row-missing" && item.name === "Decoy"))
+      .map((item) => {
         const pending = pendingFor(item.id);
         let add = pending.reduce((sum, row) => sum + row.add, 0);
         let total = item.quantity + add;
@@ -200,9 +210,15 @@ async function startPortal(time: ClockState, options: PortalOptions) {
           total += 2;
         }
         if (options.stagedTotalOff && item.name === "Decoy") total += 1;
-        return line(item, total, add, pending.at(-1)?.price ?? item.price);
-      }),
-    );
+        const cells = line(item, total, add, pending.at(-1)?.price ?? item.price).split(",");
+        if (defect === "total-blank" && item.name === "Decoy") cells[header.indexOf("Total Quantity")] = "";
+        return cells.join(",");
+      });
+    if (options.customListing === "clean") lines.push(line(custom, custom.quantity, 0, custom.price));
+    if (options.customListing === "pending") lines.push(line(custom, custom.quantity + 2, 2, custom.price));
+    if (defect === "row-extra") lines.push(line({ ...custom, id: "7000003", name: "Stray" }, 2, 0, 250));
+    return csv(lines);
+  };
   let published = 0;
   const publish = (upload: PortalUpload) => {
     published += 1;
@@ -744,6 +760,57 @@ describe("Move to Live qualification run against a loopback portal", () => {
     });
   });
 
+  it("compares every row of both exports, custom listings included, before any write", async () => {
+    // A custom listing with nothing pending is part of both exports and holds nothing up.
+    const custom = await scenario({ customListing: "clean" });
+    await throughCanaryMove(custom);
+    await restoreBoth(custom);
+    expect(decodeMoveCaptureReceipt(await custom.worker.receipt()).stagedTotalTracksLive).toEqual({
+      beforeAnyWrite: "yes",
+      rowsCompared: 5,
+      rowsDiffering: 0,
+    });
+    moveToLiveQualificationFromCapture(await custom.worker.receipt());
+    // One with a delta waiting in Staged is another upload's row: a move might publish it.
+    const cases: readonly [PortalOptions, string][] = [
+      [{ customListing: "pending" }, "staged-has-other-pending-rows"],
+      // A Staged export that lacks a row Live holds, or holds one Live does not, is not the whole inventory.
+      [{ stagedDefect: "row-missing" }, "staged-rows-not-matching-live"],
+      [{ stagedDefect: "row-extra" }, "staged-rows-not-matching-live"],
+      // A row whose total cannot be read cannot be shown to have nothing pending.
+      [{ stagedDefect: "total-blank" }, "staged-row-unreadable"],
+    ];
+    for (const [options, reason] of cases) {
+      const s = await scenario(options);
+      const result = await s.worker.step("stage-canary");
+      expect(result, reason).toEqual(stopped("stage-canary", reason, "stagedRead", "no", ["clean", "clean"]));
+      expect(s.portal.writes(), reason).toEqual([]);
+      expect(await s.worker.status(), reason).toMatchObject({ uploads: [] });
+      expect(JSON.stringify([result, await s.worker.receipt()]), reason).not.toMatch(privateValues);
+    }
+    // The same holds at every later step: with the canary staged, no move leaves on such a read.
+    for (const stagedDefect of ["row-missing", "row-extra", "total-blank"] as const) {
+      const s = await scenario({ stagedDefect, stagedDefectFrom: 3 });
+      expect(await s.worker.step("stage-canary")).toEqual(complete("stage-canary", pending, 1, "move-canary"));
+      const reason = stagedDefect === "total-blank" ? "staged-row-unreadable" : "staged-rows-not-matching-live";
+      expect(await s.worker.step("move-canary"), stagedDefect).toEqual(
+        stopped("move-canary", reason, "stagedRead", "no", pending),
+      );
+      expect(await s.worker.step("stage-restore"), stagedDefect).toEqual(
+        stopped("stage-restore", reason, "stagedRead", "no", pending),
+      );
+      expect(s.portal.of("move"), stagedDefect).toHaveLength(0);
+      expect(s.portal.writes(), stagedDefect).toEqual(stageHops);
+    }
+    // A row that changes outside the canary while an upload is staged leaves that upload unproven: never moved.
+    const late = await scenario({ stagedDefect: "row-missing", stagedDefectFrom: 2 });
+    expect(await late.worker.step("stage-canary")).toEqual(
+      stopped("stage-canary", "non-canary-row-changed", "stagedRead", "yes", pending),
+    );
+    expect(await late.worker.step("move-canary")).toEqual(refusal("canary-not-movable"));
+    expect(late.portal.of("move")).toHaveLength(0);
+  });
+
   it("stops at the first staged write that is not answered as qualified and never sends the next one", async () => {
     const wrongShape = json({ Success: true, Messages: ["Harness says no"] });
     const cases: readonly [Fault, string, readonly WriteHop[]][] = [
@@ -841,6 +908,15 @@ describe("Move to Live qualification run against a loopback portal", () => {
       ],
       [foreign, true, "move-acknowledgement-refused", "foreign row"],
       [missing, true, "move-acknowledgement-refused", "missing row"],
+      // The product executor refuses a body with a repeated member, so it is no acknowledgement here either.
+      [
+        json(
+          '{"Success":[{"ProductConditionId":8527463},{"ProductConditionId":8527473}],"Update":[],"Warning":[],"Error":[{"ProductConditionId":8527463}],"Error":[]}',
+        ),
+        true,
+        "move-acknowledgement-refused",
+        "repeated member",
+      ],
       [text('{"Success":[],"Update":[]}', "text/plain"), true, "move-refused", "content type"],
     ];
     for (const [reply, effect, reason, label] of cases) {

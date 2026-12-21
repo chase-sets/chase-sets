@@ -311,6 +311,10 @@ describe("move acknowledgement classes", () => {
       '{"sessionToken":[]}',
       '{"Success":[{"anti-forgery":"x"}]}',
       '{"Success":[{"csrfToken":"x"}]}',
+      // A repeated member, in any spelling and at any depth, has no one reading: the product refuses it too.
+      '{"Success":[],"Update":[],"Success":[{"ProductConditionId":8527463},{"ProductConditionId":8527473}]}',
+      '{"Succ\\u0065ss":[],"Success":[{"ProductConditionId":8527463},{"ProductConditionId":8527473}]}',
+      '{"Success":[{"ProductConditionId":8527463,"ProductConditionId":8527473}]}',
       JSON.stringify(Object.fromEntries(Array.from({ length: 9 }, (_, index) => [`List${index}`, []]))),
     ])
       expect(classifyMoveAcknowledgement(body, skus), body).toEqual(other);
@@ -537,6 +541,41 @@ describe("Move to Live receipt and its qualification", () => {
         (r) => (live(r.moves[0]!).visibleAfterAckMs = { readStarted: 59_000, readCompleted: 79_000 }),
       ],
       ["a form the product does not admit", "qualification-form-mapping-changed", (r) => (r.form = r.form.slice(1))],
+      // The requests must be the designed window's: every moved upload staged through the qualified hops.
+      [
+        "moves without any staged upload",
+        "hops",
+        (r) => (r.hops = r.hops.filter((hop) => hop.hop === "move" || hop.hop === "liveRead")),
+      ],
+      [
+        "a restore move whose upload was never staged",
+        "hops",
+        (r) => (r.hops = r.hops.filter((_, index) => index < 16 || index > 18)),
+      ],
+      ["a step that was armed twice", "hops", (r) => (r.hops = [...r.hops.slice(0, 2), ...r.hops])],
+      [
+        "a compensation upload",
+        "hops",
+        (r) => {
+          for (const index of [16, 17, 18]) (r.hops[index] as Mutable<MoveRunHopRecord>).upload = "compensation";
+        },
+      ],
+      [
+        "requests out of order",
+        "hops",
+        (r) => (r.hops = [...r.hops.slice(0, 6), ...r.hops.slice(11, 20), ...r.hops.slice(6, 11), ...r.hops.slice(20)]),
+      ],
+      [
+        "more reads after a move than the run makes",
+        "hops",
+        (r) => (r.hops = [...r.hops.slice(0, 10), ...Array.from({ length: 4 }, () => r.hops[9]!), ...r.hops.slice(10)]),
+      ],
+      [
+        "a move observation that is not its request's",
+        "hops",
+        (r) => ((r.moves[1]!.answer as Mutable<NonNullable<MoveObservation["answer"]>>).byteSize = 97),
+      ],
+      ["Live reads the requests do not show", "hops", (r) => (live(r.moves[0]!).reads = 2)],
     ];
     for (const [label, code, edit] of refused)
       expect(() => moveToLiveQualificationFromCapture(changed(edit)), label).toThrow(`move-to-live-capture-${code}`);
