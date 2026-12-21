@@ -656,8 +656,10 @@ it.skipIf(!config)(
         );
         note("h-native-estimates", String((await rows(native)).estimates.length));
         note("h-handback", await incumbentSync(native, control));
+        note("h-incumbent-again", await incumbentSync());
         expect(await collections(native)).toEqual(await collections(inc));
         note("h-handback-generation", JSON.stringify(await generation(native)));
+        note("h-incumbent-generation", JSON.stringify(await generation(inc)));
         console.info("h: a reset with blocked streams leaves both rebuilds unfinished");
       });
       console.info("receipts", JSON.stringify(receipts));
