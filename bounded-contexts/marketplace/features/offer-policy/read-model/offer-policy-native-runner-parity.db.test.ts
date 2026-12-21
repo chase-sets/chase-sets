@@ -763,18 +763,18 @@ const RECEIPTS = [
   "h-rebuild=recovery stalled",
   // Codec refusals, boundary payloads, a PostgreSQL rejection and the
   // moving streams; bop_q1's pause is deferred behind its refusal.
-  "d=applied 56 36",
-  'd-blocked=[["marketplace.offer-off_q",0],["marketplace.offer-policy-bop_a",0],["marketplace.offer-policy-bop_b",0],["marketplace.offer-policy-bop_q1",1],["marketplace.offer-policy-bop_q2",0],["marketplace.offer-policy-bop_q3",0],["marketplace.offer-policy-bop_v01",0],["marketplace.offer-policy-bop_v03",0],["marketplace.offer-policy-bop_v04",0],["marketplace.offer-policy-bop_v05",0],["marketplace.offer-policy-bop_v08",0],["marketplace.offer-policy-bop_v09",0],["marketplace.offer-policy-bop_v10",0],["marketplace.offer-policy-bop_v12",0],["marketplace.offer-policy-bop_v14",0],["marketplace.offer-policy-bop_v16",0],["marketplace.offer-policy-bop_v18",0],["marketplace.offer-policy-bop_v19",0],["marketplace.offer-policy-bop_v21",0],["marketplace.offer-policy-bop_v22",0],["marketplace.offer-policy-bop_v23",0],["marketplace.offer-policy-bop_v24",0],["marketplace.offer-policy-bop_v25",0],["marketplace.offer-policy-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",0]]',
+  "d=applied 65 45",
+  'd-blocked=[["marketplace.offer-off_q",0],["marketplace.offer-policy-bop_a",0],["marketplace.offer-policy-bop_b",0],["marketplace.offer-policy-bop_q1",1],["marketplace.offer-policy-bop_q2",0],["marketplace.offer-policy-bop_q3",0],["marketplace.offer-policy-bop_v01",0],["marketplace.offer-policy-bop_v03",0],["marketplace.offer-policy-bop_v04",0],["marketplace.offer-policy-bop_v05",0],["marketplace.offer-policy-bop_v08",0],["marketplace.offer-policy-bop_v09",0],["marketplace.offer-policy-bop_v10",0],["marketplace.offer-policy-bop_v12",0],["marketplace.offer-policy-bop_v14",0],["marketplace.offer-policy-bop_v16",0],["marketplace.offer-policy-bop_v18",0],["marketplace.offer-policy-bop_v19",0],["marketplace.offer-policy-bop_v21",0],["marketplace.offer-policy-bop_v22",0],["marketplace.offer-policy-bop_v23",0],["marketplace.offer-policy-bop_v24",0],["marketplace.offer-policy-bop_v25",0],["marketplace.offer-policy-bop_w00",0],["marketplace.offer-policy-bop_w01",0],["marketplace.offer-policy-bop_w02",0],["marketplace.offer-policy-bop_w05",0],["marketplace.offer-policy-bop_w07",0],["marketplace.offer-policy-bop_w08",0],["marketplace.offer-policy-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",0]]',
   "d-retry=still blocked",
   "d-retry-none=already resolved",
   "d-retry-incumbent=still-blocked",
   // Each stall is a refused page on the native side.
   "c-native=page refused",
   "c-incumbent=1",
-  "c-resume=applied 57 0",
+  "c-resume=applied 66 0",
   "o-native=page refused",
   "o-incumbent=1",
-  "o-resume=applied 58 0",
+  "o-resume=applied 67 0",
   "e-steps=reset,recovery database error",
   "e-incumbent=Projection group 'marketplace.marketplace-offer-policy-projection' cannot complete rebuild with blocked streams.",
 ];
