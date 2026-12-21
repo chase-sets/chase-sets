@@ -76,3 +76,7 @@ retries, and the object and array stalls with their handback. The cutover
 needs the runbook's readiness fingerprint and handback rehearsal like any
 other group. The group is not required during bootstrap; its readers are the
 forecast ledger's own queries in `queries.ts`.
+
+An `evaluatedAt` without a time zone is read in the writing session's
+`TimeZone`, on both sides. Before handoff, confirm the native target role and
+the incumbent's pool resolve the same `TimeZone` default.
