@@ -42,8 +42,7 @@ mod config;
 #[cfg(windows)]
 #[path = "../projections/pipe.rs"]
 mod pipe;
-#[path = "../projections/shared.rs"]
-mod shared;
+use chase_sets_platform_worker::shared;
 #[cfg(test)]
 #[path = "../projections/tests.rs"]
 mod tests;
