@@ -245,7 +245,11 @@ fn the_statement_and_message_are_the_incumbent_text() {
 
 #[test]
 fn another_type_or_a_non_object_payload_is_not_read() {
-    let row = fact("support.support-request.escalated", request(json!("ord_1")), None);
+    let row = fact(
+        "support.support-request.escalated",
+        request(json!("ord_1")),
+        None,
+    );
     assert_eq!(lookup(&row), Ok(None));
     for kind in [OPENED, RESOLVED] {
         for payload in [json!(null), json!([]), json!("x"), json!(1)] {
@@ -337,7 +341,10 @@ fn a_resolution_follows_the_incumbent_defaults() {
             payload["resolution"] = resolution;
         }
         let data = template_data(RESOLVED, payload);
-        (data["resolutionType"].clone(), data["resolutionSummary"].clone())
+        (
+            data["resolutionType"].clone(),
+            data["resolutionSummary"].clone(),
+        )
     };
     for resolution in [
         None,
@@ -386,7 +393,11 @@ fn a_resolution_follows_the_incumbent_defaults() {
 #[test]
 fn references_and_absent_members_follow_the_incumbent() {
     let statement = plan(
-        &fact(OPENED, json!({ "supportRequestId": 7, "orderId": 12.5 }), None),
+        &fact(
+            OPENED,
+            json!({ "supportRequestId": 7, "orderId": 12.5 }),
+            None,
+        ),
         "b@x.test",
         None,
         NOW,
@@ -394,9 +405,11 @@ fn references_and_absent_members_follow_the_incumbent() {
     .unwrap();
     assert_eq!(statement.values[0], "support:support_request_opened:7");
     assert!(statement.values[6].contains(r#""title":"Support request 7 opened for order 12.5""#));
-    assert!(statement.values[6].contains(
-        r#""templateData":{"supportRequestId":7,"supportReference":7,"orderId":12.5},"#
-    ));
+    assert!(
+        statement.values[6].contains(
+            r#""templateData":{"supportRequestId":7,"supportReference":7,"orderId":12.5},"#
+        )
+    );
     let statement = plan(
         &fact(OPENED, json!({ "orderId": "ord_1" }), None),
         "b@x.test",
@@ -404,9 +417,13 @@ fn references_and_absent_members_follow_the_incumbent() {
         NOW,
     )
     .unwrap();
-    assert_eq!(statement.values[1], "support:support_request_opened:undefined");
+    assert_eq!(
+        statement.values[1],
+        "support:support_request_opened:undefined"
+    );
     assert!(
-        statement.values[6].contains(r#""title":"Support request undefined opened for order ord_1""#)
+        statement.values[6]
+            .contains(r#""title":"Support request undefined opened for order ord_1""#)
     );
     assert!(statement.values[6].contains(r#""templateData":{"orderId":"ord_1"},"#));
     for (id, reference) in [
@@ -415,10 +432,7 @@ fn references_and_absent_members_follow_the_incumbent() {
         (format!("acc_{ULID}"), "acc_01JZ8Q4V6X3K9M2N5P7R8S9T0W"),
         ("sup_seed".to_owned(), "sup_seed"),
     ] {
-        let data = template_data(
-            OPENED,
-            json!({ "supportRequestId": id, "orderId": "o" }),
-        );
+        let data = template_data(OPENED, json!({ "supportRequestId": id, "orderId": "o" }));
         assert_eq!(data["supportReference"], json!(reference), "{id}");
     }
 }

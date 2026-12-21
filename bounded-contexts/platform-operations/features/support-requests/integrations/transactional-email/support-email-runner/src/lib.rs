@@ -20,7 +20,8 @@ mod tests;
 
 pub const SUBSCRIPTION: &str = "platform-operations.support-request-transactional-email-projection";
 pub const PROJECTION: &str = "support-request-transactional-email-projection";
-pub const CHECKPOINT: &str = "support-request-transactional-email-projection:platform-operations:v1";
+pub const CHECKPOINT: &str =
+    "support-request-transactional-email-projection:platform-operations:v1";
 pub const LEASE: &str =
     "projection-group:platform-operations.support-request-transactional-email-projection";
 pub const OPENED: &str = "support.support-request.opened";

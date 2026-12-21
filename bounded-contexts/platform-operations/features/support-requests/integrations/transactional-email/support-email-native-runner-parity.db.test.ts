@@ -418,7 +418,6 @@ it.skipIf(!config)(
       };
 
       await withProbe(config, fixture.passwords, async (probe) => {
-      await withProbe(config, fixture.passwords, async (probe) => {
         note("empty", await probe());
         // An opened request over a ULID order with a padded email, an account
         // and a trace borrows its own display reference; an order without an
