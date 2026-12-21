@@ -93,7 +93,7 @@ const composedSources = {
     "18c137e6be5fcd9492b53deb24631ad64542e1126e96acbc1e7a928ff8b2ddc2",
   "infrastructure/event-core-postgres/index.ts": "f573ef2f50ac4717ea37bf8098b92a3e4ece6c8405a4c794af0592a2c9111924",
   "infrastructure/event-core-postgres/schema.ts": "8fb05cb27f304dc5c43b0992f3b3ad1e98e2891407d15abec8139c63048551dc",
-  "infrastructure/notification-outbox/index.ts": "24ff5dd032a3c3fa6b2b91efb97ec06e4a73e28bb1e615de9a771a90c8b1e537",
+  "infrastructure/notification-outbox/index.ts": "ddadf606f9bb6d8f12dd30f7b8247ca0fd8e0544364c2ae7060f40881a23ff29",
   "infrastructure/platform-policy/schema.ts": "144796507d5469fb3a2fece7a539081cecd200a8708b509362f00d801cc95be7",
   "infrastructure/platform-runtime/durable-job-store.ts":
     "ac23dd1e6b52b5ea3bc9b752c4f8616c26ecf21cb866a8c5019e068c143b583b",
