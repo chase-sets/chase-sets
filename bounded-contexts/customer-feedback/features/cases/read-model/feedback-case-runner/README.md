@@ -7,8 +7,9 @@ Feedback, subscription
 revision 1, checkpoint
 `customer-feedback-feedback-case-projection:customer-feedback:v1`), its
 leased truncating reset and replay and the operator's blocked-stream retry.
-Its settings are checked against Customer Feedback's worker-graph contract and
-`context.json`, and its statements against the incumbent's text. This crate
+Its tests pin its settings to Customer Feedback's worker-graph contract and
+`context.json`, its handler set to the case runtime's, and its statements to
+the incumbent's text, with a fingerprint of the whole incumbent handler file. This crate
 has no worker selection, grant, readiness, wake, session or serving change.
 
 The shared runner owns the sessions, lease, transaction, application ledger
@@ -56,7 +57,9 @@ outside the group refuses it.
 ## Differences from the incumbent
 
 Each of these stalls the group without writing, so it needs a handback to
-pass; the incumbent applies it:
+pass; the incumbent applies the fact, or quarantines it when PostgreSQL
+refuses a statement the native side never reaches (the stall is found before
+the first statement runs):
 
 - a payload that is not an object (the incumbent's page read refuses it
   itself);
@@ -90,3 +93,7 @@ handback lag delays them, not only reads:
   triaged, assigned or redacted;
 - the attention queue and staff digest (`attention/read-model/queries.ts`)
   and the attention route's delivery metrics join or count the cases.
+
+While a reset truncates and replays, the case table is partial, so a command
+on a case not yet replayed reports `case-not-found` and redaction protection
+finds no case; the incumbent's reset has the same window.

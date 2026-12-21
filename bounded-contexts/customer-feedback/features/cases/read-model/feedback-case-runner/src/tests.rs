@@ -1,6 +1,9 @@
 use super::*;
 use serde_json::json;
 
+const INCUMBENT_LENGTH: usize = 11213;
+const INCUMBENT_FNV: u64 = 0x2789_3029_1b68_7f51;
+
 const AT: &str = "2026-12-01T00:00:00.000Z";
 const ACTED: &str = "2026-11-30T12:00:00.000Z";
 const STREAM: &str = "customer-feedback.feedback-case-abc";
@@ -362,4 +365,118 @@ fn the_timeline_keeps_every_member_of_the_fact() {
     // A missing actor or time binds null; PostgreSQL refuses it on both sides.
     let [_, timeline] = planned(UNASSIGNED, json!({ "caseId": "fbc_1" }));
     assert_eq!(timeline.values[3..5], [None, None]);
+}
+
+/// The replay is the incumbent subscription as Customer Feedback's worker
+/// graph contract records it.
+#[test]
+fn the_replay_matches_the_worker_graph_contract() {
+    let contract: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/worker-graph.contract.json"
+    ))
+    .unwrap();
+    let found: Vec<&Value> = contract["runners"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["projectionName"] == json!(PROJECTION))
+        .collect();
+    assert_eq!(found.len(), 1);
+    let s = found[0];
+    assert_eq!(s["subscriptionName"], json!(REPLAY.subscription));
+    assert_eq!(s["handlerKind"], json!("projection"));
+    assert_eq!(s["sourceContextName"], json!(REPLAY.source));
+    assert_eq!(s["targetContextName"], json!(REPLAY.target));
+    assert_eq!(s["subscriptionVersion"], json!(REPLAY.version));
+    assert_eq!(s["checkpointKey"], json!(REPLAY.checkpoint));
+    assert_eq!(s["errorPolicy"], json!("strict-per-stream"));
+    assert_eq!(
+        s["checkpointBatchSize"],
+        json!(REPLAY.checkpoint_stride.get())
+    );
+    assert!(matches!(REPLAY.cascades, Cascades::Disabled));
+    for unset in [
+        "projectionCascadeChunkSize",
+        "projectionTransactionTimeoutMs",
+        "projectionStatementTimeoutMs",
+    ] {
+        assert_eq!(s[unset], json!("<undefined>"), "{unset}");
+    }
+    assert_eq!(s["inlineApply"], json!(false));
+    assert_eq!(s["streamPrefixes"], json!(STREAM_PREFIXES));
+    assert_eq!(s["eventTypes"], json!(EVENT_TYPES));
+    let mut handlers: Vec<&str> = s["handlers"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    handlers.sort_unstable();
+    assert_eq!(handlers, EVENT_TYPES);
+}
+
+/// `context.json` declares the group: its two owned tables, truncated on
+/// reset, at the default revision. The handler set is the case runtime's own,
+/// over the context's pool.
+#[test]
+fn the_context_declares_the_truncated_group() {
+    let context: Value = serde_json::from_str(include_str!("../../../../../context.json")).unwrap();
+    let groups: Vec<&Value> = context["projectionGroups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|g| g["projectionName"] == json!(PROJECTION))
+        .collect();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0]["ownedTables"], json!(OWNED_TABLES));
+    assert_eq!(groups[0]["resetStrategy"], json!("truncate-owned-tables"));
+    assert_eq!(groups[0]["sourceContextNames"], json!([REPLAY.source]));
+    assert!(groups[0].get("projectionRevision").is_none());
+    assert!(groups[0].get("handlerKind").is_none());
+    assert_eq!(REPLAY.revision, 1);
+    let runtime = include_str!("../../../api/runtime.ts");
+    assert!(runtime.contains(
+        r#"      createProjectionHandlerSet({
+        projectionName: "customer-feedback-feedback-case-projection",
+        handlers: buildFeedbackCaseProjectionHandlers(deps.db),
+      }),"#
+    ));
+}
+
+/// FNV-1a over the text, a stable fingerprint of the incumbent file.
+fn fnv(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// Every statement is the incumbent's text: the insert, the timeline insert,
+/// `update`'s template and each type's assignments. The whole handler file is
+/// pinned too, so a change to any statement, bind or default fails until the
+/// port is revisited.
+#[test]
+fn the_statements_are_the_incumbent_text() {
+    let projection = include_str!("../../projection.ts").replace("\r\n", "\n");
+    assert!(projection.contains(&format!("        `{OPENED_SQL}`,\n")));
+    assert!(projection.contains(&format!("    `{TIMELINE_SQL}`,\n")));
+    let template = "    `UPDATE customer_feedback_feedback_cases\n     SET ${assignments}, updated_at = $2, last_stream_version = $3\n     WHERE case_id = $1\n       AND last_stream_version < $3`,\n";
+    assert!(projection.contains(template));
+    let head = "UPDATE customer_feedback_feedback_cases\n     SET ";
+    let tail = ", updated_at = $2, last_stream_version = $3\n     WHERE case_id = $1\n       AND last_stream_version < $3";
+    for (sql, _) in &STATEMENTS[1..STATEMENTS.len() - 1] {
+        let assignments = sql
+            .strip_prefix(head)
+            .and_then(|rest| rest.strip_suffix(tail))
+            .unwrap();
+        assert!(
+            projection.contains(&format!("`{assignments}`"))
+                || projection.contains(&format!("\"{assignments}\"")),
+            "{assignments}"
+        );
+    }
+    assert_eq!(
+        (projection.len(), fnv(&projection)),
+        (INCUMBENT_LENGTH, INCUMBENT_FNV),
+        "projection.ts changed: revisit the port"
+    );
 }
