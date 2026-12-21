@@ -508,6 +508,19 @@ it.skipIf(!config)(
           );
         }
         const kept = (await rows(native)).map(({ stamped, ...r }) => r);
+        // A pending email another writer altered is rewritten by the replay:
+        // its message and correlation return and its attempt limit is raised
+        // back, while its earlier schedule is kept.
+        const tamper = async (targets: readonly PgQueryable[]) => {
+          for (const db of targets)
+            await db.query(
+              `UPDATE notification_outbox SET message_json='{"tampered":true}',correlation_id='tampered',max_attempts=3
+                WHERE outbox_id=(SELECT min(outbox_id) FROM notification_outbox WHERE status='pending' AND projection_name=$1)`,
+              [identity],
+            );
+          expect((await rows(native)).map(({ stamped, ...r }) => r)).not.toEqual(kept);
+        };
+        await tamper([native, inc]);
         note("f-steps", await recoverUntilSettled(probe));
         let settled = "completed";
         await leased(otherControl, "order-email-incumbent", (ctx) =>
@@ -526,6 +539,7 @@ it.skipIf(!config)(
         console.info("f: replay in place settles revision 1 over the kept rows");
 
         // An operator's rebuild replays even a current group over its rows.
+        await tamper([native]);
         note("g-steps", await recoverUntilSettled(probe, await probe({ step: "rebuild" })));
         expect((await rows(native)).map(({ stamped, ...r }) => r)).toEqual(kept);
         note("g-after", await probe());
@@ -536,8 +550,8 @@ it.skipIf(!config)(
         // deferred), each quarantining its stream while another stream keeps
         // moving. The recipient is read before the message, so an object order
         // id on the same fact quarantines rather than stalls. The enqueue
-        // binds only text the outbox accepts, so no PostgreSQL rejection is
-        // reachable from a stored fact.
+        // binds only text the outbox accepts; none of these facts reaches a
+        // PostgreSQL rejection (an id too long for the delivery index would).
         await order("ord_q1", 5);
         await order("ord_q1", "q@x.test", { totalAmount: "1.00" });
         await order("ord_q2", true);

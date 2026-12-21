@@ -54,7 +54,7 @@ A replay only keeps a sent email unsent while its row exists. The shared
 outbox retention sweep deletes `sent` and `failed` rows 30 days after their
 last update, so a recovery or rebuild that reaches an older fact inserts a new
 pending email and the dispatcher sends it again. The incumbent does the same;
-[#13265](https://github.com/chase-sets/chase-sets/issues/13265) tracks the fix.
+[#13265 Keep a projection replay from emailing people again after the outbox sweep removes sent deliveries](https://github.com/chase-sets/chase-sets/issues/13265) tracks the fix.
 Until it lands, a native recovery of this group (including a cutover
 rehearsal's) must not run over history older than the sweep horizon.
 
@@ -65,8 +65,8 @@ string, throws in the recipient read, which quarantines the stream on both
 sides. The recipient is read after `skipWhen` and before the message, as
 `defineTransactionalEmail` does. Each of these stalls the group without
 writing, so it needs a handback to pass; the incumbent applies the fact (or,
-for an object with its own non-callable `toString`, quarantines it, as the
-template literal throws):
+for an object with its own non-callable `toString`, alone or inside an array
+order id, quarantines it, as the template literal or `join` throws):
 
 - A payload that is not an object (the incumbent's page read refuses it
   itself).
@@ -98,5 +98,6 @@ bootstrap. Its rows are read by the notification dispatcher, which is not part
 of this group; the dispatcher must see the same rows whichever runner wrote
 them, which the parity test establishes.
 
-Enabling the group needs the native target role to hold INSERT and UPDATE on
-`notification_outbox` and USAGE on its id sequence, as the parity test grants.
+Enabling the group needs the native target role to hold SELECT, INSERT and
+UPDATE on `notification_outbox` (the upsert reads the row it replaces) and
+USAGE on its id sequence, as the parity test grants.
