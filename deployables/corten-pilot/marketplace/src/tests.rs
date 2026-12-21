@@ -5989,6 +5989,8 @@ async fn anyone_reads_an_item_with_its_best_listing_and_its_market() {
         "the market summary styles only its price: {html}"
     );
     assert!(page.contains("Best available listing $389.00 Card Vault \u{b7} 2 available"), "{page}");
+    assert!(html.contains("intent-links"), "the market intent rail has a named hierarchy hook: {html}");
+    assert!(html.contains(r#"id="item-choice-intent-buy""#), "the current buy intent remains addressable: {html}");
     // The book: the buyable listings in the API's order, the lowest marked, the limit shown.
     assert!(page.contains("3 active listings"), "{page}");
     let (vault, chase) = (page.find("$389.00 Lowest price").unwrap(), page.find("$412.50").unwrap());
@@ -7840,15 +7842,14 @@ async fn an_item_with_more_than_one_picture_shows_one_at_a_time_picked_by_its_th
 }
 
 #[tokio::test]
-async fn an_item_with_no_picture_and_no_fallback_shows_the_game_neutral_placeholder() {
+async fn an_item_with_no_picture_and_no_fallback_shows_a_neutral_catalog_imagery_state() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/items/unpictured", None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    let placeholder = "http://localhost:7753/fake-cdn/assets/product-image-placeholder.svg";
-    assert!(html.contains(&format!(r#"src="{placeholder}""#)), "{html}");
-    assert!(html.contains(r#"alt="Default product image""#), "{html}");
-    assert!(html.contains(&format!(r#"<meta property="og:image" content="{placeholder}""#)), "{html}");
-    assert!(!html.contains("Image coming soon") && !html.contains("item-detail__gallery"), "{html}");
+    assert!(html.contains("Image coming soon") && html.contains("Catalog imagery has not been added"), "{html}");
+    assert!(!html.contains("product-image-placeholder") && !html.contains("Default product image"), "{html}");
+    assert!(!html.contains("property=\"og:image\""), "a missing Catalog rendition has no social image: {html}");
+    assert!(!html.contains("item-detail__gallery"), "{html}");
     // One picture and no fallback: the picture alone, without the placeholder.
     let (status, _, html) = pilot.send(get("/items/one-picture", None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");

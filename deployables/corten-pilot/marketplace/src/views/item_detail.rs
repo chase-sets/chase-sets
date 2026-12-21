@@ -20,7 +20,7 @@ use platform::{
 use serde_json::{Value, json};
 
 use super::{
-    DEFAULT_PRODUCT_IMAGE, on_marketplace,
+    on_marketplace,
     save_dialog::{SaveDialog, SaveToListId},
 };
 use crate::{
@@ -146,16 +146,10 @@ pub fn item_shots(t: ItemMsg, item: &Item) -> Vec<Shot> {
     shots
 }
 
-/// The default picture, on marketplace's origin.
-fn default_image() -> Image {
-    Image { src: on_marketplace(DEFAULT_PRODUCT_IMAGE), srcset: None, width: None, height: None }
-}
-
-/// What the page shows as the item's picture: its own ([`item_picture`]), else the default
-/// picture (`discoveryAssetUrls.defaultProductImage`) when the item has no fallback of its own. An
-/// item whose fallback is only for loading shows none.
+/// What the page shows as the item's picture. An item whose fallback is only for loading, or which
+/// has no Catalog rendition at all, shows the neutral no-image state instead of a synthetic image.
 fn item_image(item: &Item) -> Option<Image> {
-    item_picture(item).or_else(|| item.image_fallback.is_none().then(default_image))
+    item_picture(item)
 }
 
 /// The item's own picture (`selectItemImage`): its catalog-detail rendition, else its first
@@ -1045,7 +1039,10 @@ fn Intent<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'
         analytics::railIntent(changed, market.as_str(), workflow, selection, screen.rail_viewer(), "desktop_rail")
     };
     html! {
-        <nav class={SegmentedLinks { width: SegmentedWidth::Fill }} aria-label={t.page_choose_market_intent()}>
+        <nav
+            class={(SegmentedLinks { width: SegmentedWidth::Fill }, IntentLinks)}
+            aria-label={t.page_choose_market_intent()}
+        >
             <a
                 id={(ItemChoiceId, "-intent-buy")}
                 data-keep-place
