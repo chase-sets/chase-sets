@@ -157,6 +157,8 @@ groups! {
         streams: chase_sets_catalog_field_runner::STREAM_PREFIXES;
     "catalog-template" => chase_sets_catalog_display_template_runner,
         streams: chase_sets_catalog_display_template_runner::STREAM_PREFIXES;
+    "blueprint" => chase_sets_catalog_blueprint_runner,
+        streams: chase_sets_catalog_blueprint_runner::STREAM_PREFIXES;
     "cart" => chase_sets_checkout_cart_runner,
         streams: chase_sets_checkout_cart_runner::STREAM_PREFIXES;
     "checkout-session" => chase_sets_checkout_session_runner,

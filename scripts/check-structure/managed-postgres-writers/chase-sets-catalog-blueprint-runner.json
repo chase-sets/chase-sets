@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/catalog/features/blueprints/read-model/blueprint-runner",
+  "holds": "The Catalog blueprint runner holds Catalog's blueprint upsert and updates and their admin realtime invalidations, and reads the shared Fact.",
+  "manifest": "3619409b581993ecac9f6143e6407c05fc7072db53a61bd90a4319c3ddcc8735",
+  "consumers": {
+    "examples/catalog_blueprint_runner_parity.rs": "9da7c064a80f9fc190f4e1422d3a3f71e03dbc227375f61c22be8ef4407660f0",
+    "src/lib.rs": "8f0b6aacdfdd7f20f9cb7746b22d2fbca489abc8112aea86dc132de732907dfe",
+    "src/postgres.rs": "1d42733f1687d92f5782389ae969f792f908ab34583541ce43bc0cc73f2ab71e",
+    "src/tests.rs": "67004e3c81f620c9b5f55f9c1502b42202eb06252916300e275ec21441852ed2",
+    "src/text.rs": "14ba4cd79d3e9e9f7dd83840ac9973953f9bc3879d34cff746b09e5d8fa88fd6"
+  }
+}
