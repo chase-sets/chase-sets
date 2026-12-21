@@ -56,6 +56,9 @@ infrastructure/**/target
 !bounded-contexts/catalog/features/blueprints/read-model/blueprint-runner/**/*.rs
 !bounded-contexts/catalog/features/blueprints/read-model/blueprint-runner/**/Cargo.toml
 !bounded-contexts/catalog/features/blueprints/read-model/blueprint-runner/**/Cargo.lock
+!bounded-contexts/catalog/features/catalog-items/read-model/catalog-item-runner/**/*.rs
+!bounded-contexts/catalog/features/catalog-items/read-model/catalog-item-runner/**/Cargo.toml
+!bounded-contexts/catalog/features/catalog-items/read-model/catalog-item-runner/**/Cargo.lock
 !bounded-contexts/catalog/features/categories/read-model/admin-category-runner/**/*.rs
 !bounded-contexts/catalog/features/categories/read-model/admin-category-runner/**/Cargo.toml
 !bounded-contexts/catalog/features/categories/read-model/admin-category-runner/**/Cargo.lock
@@ -375,6 +378,7 @@ bounded-contexts/catalog/features/alias-equivalence/read-model/alias-runner/**/t
 bounded-contexts/catalog/features/attention-queue/read-model/attention-dismissal-runner/**/target
 bounded-contexts/catalog/features/blueprints/read-model/admin-blueprint-runner/**/target
 bounded-contexts/catalog/features/blueprints/read-model/blueprint-runner/**/target
+bounded-contexts/catalog/features/catalog-items/read-model/catalog-item-runner/**/target
 bounded-contexts/catalog/features/categories/read-model/admin-category-runner/**/target
 bounded-contexts/catalog/features/categories/read-model/category-runner/**/target
 bounded-contexts/catalog/features/components/read-model/admin-component-runner/**/target
