@@ -81,11 +81,7 @@ type Group = keyof typeof groups;
 const groupNames = Object.keys(groups) as Group[];
 const key = (g: Group) => `${groups[g].projection}:${g}:v${groups[g].version}`;
 const leaseName = (g: Group) => "projection-group:channels." + groups[g].projection;
-const roles = [
-  "channel_facts_source_reader",
-  "channel_facts_target_writer",
-  "channel_facts_lease_writer",
-] as const;
+const roles = ["channel_facts_source_reader", "channel_facts_target_writer", "channel_facts_lease_writer"] as const;
 const schemas = [
   "channel_facts_events",
   "channel_facts_native",
@@ -460,10 +456,14 @@ it.skipIf(!config)(
           ...payload,
         });
       const availability = (account: string, type: string, payload: Record<string, unknown> = {}) =>
-        append("marketplace.seller-listing-availability-" + account, "marketplace.seller-listing-availability." + type, {
-          accountId: account,
-          ...payload,
-        });
+        append(
+          "marketplace.seller-listing-availability-" + account,
+          "marketplace.seller-listing-availability." + type,
+          {
+            accountId: account,
+            ...payload,
+          },
+        );
       const ts = (g: Group, db = inc, c = otherControl) =>
         leased(g, c, "channel-facts-incumbent", (ctx) =>
           incumbent(g, db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }),
@@ -552,8 +552,14 @@ it.skipIf(!config)(
           externalKey: "100",
           selectedOptions: [],
         });
-        await catalog("cat_1", "external-catalog-item-reference-linked", { providerKey: "scryfall", externalKey: "s1" });
-        await catalog("cat_1", "external-catalog-item-reference-linked", { providerKey: "scryfall", externalKey: "s2" });
+        await catalog("cat_1", "external-catalog-item-reference-linked", {
+          providerKey: "scryfall",
+          externalKey: "s1",
+        });
+        await catalog("cat_1", "external-catalog-item-reference-linked", {
+          providerKey: "scryfall",
+          externalKey: "s2",
+        });
         await catalog("cat_1", "external-catalog-item-reference-unlinked", {
           providerKey: "scryfall",
           externalKey: "s1",
@@ -586,7 +592,7 @@ it.skipIf(!config)(
         await hold("hld_none", "released");
         await allocation("itm_1", {
           mode: "partitioned",
-          partitions: [{ channel: "ebay", share: 0.1, "\u00e9": [1e21, -0, 1.5e-7, true, null, "\u2028\"\\"] }],
+          partitions: [{ channel: "ebay", share: 0.1, "\u00e9": [1e21, -0, 1.5e-7, true, null, '\u2028"\\'] }],
         });
         await allocation("itm_1", { mode: "shared-pool", partitions: [] });
         await allocation("itm_2", { mode: "shared-pool", partitions: null });
@@ -717,9 +723,10 @@ it.skipIf(!config)(
         }
         await parity();
         // The replay below would stall on these facts again, so they leave the history.
-        await source.query("UPDATE event_store_events SET event_type='fixture.passed' WHERE global_position=ANY($1::bigint[])", [
-          uncoerced,
-        ]);
+        await source.query(
+          "UPDATE event_store_events SET event_type='fixture.passed' WHERE global_position=ANY($1::bigint[])",
+          [uncoerced],
+        );
         console.info("s: an uncoerced bind stalls the group, and the incumbent takes over");
 
         // The handlers' throws (a Catalog fact on another stream, a null
@@ -784,7 +791,67 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
-      expect(receipts).toEqual({ catalog: ["UNPINNED"], inventory: ["UNPINNED"], marketplace: ["UNPINNED"] });
+      expect(receipts).toEqual({ catalog: ["empty=applied 0 0",
+"a=applied 56 12",
+"b-incumbent=1",
+"b-native=applied 62 1",
+"f-steps=reset,completed",
+"f-incumbent=completed",
+"f-generation={\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":1}",
+"f-current=current",
+"f-after=applied 62 0",
+"g-steps=reset,completed",
+"g-after=applied 62 0",
+"s=page refused",
+"s-incumbent=1",
+"d=applied 80 5",
+"d-blocked=[[\"catalog.item-q2\",0],[\"catalog.item-q3\",1],[\"catalog.product-q1\",0]]",
+"d-retry=still blocked",
+"d-retry-none=already resolved",
+"d-retry-incumbent=still-blocked",
+"e-steps=reset,recovery stalled",
+"e-incumbent=Projection group 'channels.channel-catalog-publication-facts' cannot complete rebuild with blocked streams.",
+"e-generation={\"state\":\"rebuilding\",\"rebuilding\":true,\"projection_revision\":1}"], inventory: ["empty=applied 0 0",
+"a=applied 56 21",
+"b-incumbent=1",
+"b-native=applied 62 1",
+"f-steps=reset,completed",
+"f-incumbent=completed",
+"f-generation={\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":1}",
+"f-current=current",
+"f-after=applied 62 0",
+"g-steps=reset,completed",
+"g-after=applied 62 0",
+"s=page refused",
+"s-incumbent=1",
+"d=applied 80 5",
+"d-blocked=[[\"inventory.channel-stock-allocation-q2\",0],[\"inventory.channel-stock-allocation-q3\",0],[\"inventory.item-q1\",1]]",
+"d-retry=still blocked",
+"d-retry-none=already resolved",
+"d-retry-incumbent=still-blocked",
+"e-steps=reset,recovery stalled",
+"e-incumbent=Projection group 'channels.channel-inventory-publication-facts' cannot complete rebuild with blocked streams.",
+"e-generation={\"state\":\"rebuilding\",\"rebuilding\":true,\"projection_revision\":1}"], marketplace: ["empty=applied 0 0",
+"a=applied 56 22",
+"b-incumbent=1",
+"b-native=applied 62 1",
+"f-steps=reset,completed",
+"f-incumbent=completed",
+"f-generation={\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":1}",
+"f-current=current",
+"f-after=applied 62 0",
+"g-steps=reset,completed",
+"g-after=applied 62 0",
+"s=page refused",
+"s-incumbent=1",
+"d=applied 80 5",
+"d-blocked=[[\"marketplace.listing-q1\",1],[\"marketplace.listing-q2\",0],[\"marketplace.seller-listing-availability-q3\",0]]",
+"d-retry=still blocked",
+"d-retry-none=already resolved",
+"d-retry-incumbent=still-blocked",
+"e-steps=reset,recovery stalled",
+"e-incumbent=Projection group 'channels.channel-marketplace-publication-facts' cannot complete rebuild with blocked streams.",
+"e-generation={\"state\":\"rebuilding\",\"rebuilding\":true,\"projection_revision\":1}"] });
     } finally {
       await closeMultiContextTestPools(pools);
     }
