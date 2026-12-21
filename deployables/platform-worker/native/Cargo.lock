@@ -380,6 +380,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-catalog-product-contents-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-catalog-provider-scope-mapping-runner"
 version = "0.1.0"
 dependencies = [
@@ -1150,6 +1162,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-marketplace-offer-policy-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-marketplace-review-account-runner"
 version = "0.1.0"
 dependencies = [
@@ -1272,6 +1296,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-payments-wallet-funding-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-platform-policy-projection-runner"
 version = "0.1.0"
 dependencies = [
@@ -1319,6 +1355,7 @@ dependencies = [
  "chase-sets-catalog-field-runner",
  "chase-sets-catalog-item-runner",
  "chase-sets-catalog-measures-runner",
+ "chase-sets-catalog-product-contents-runner",
  "chase-sets-catalog-provider-scope-mapping-runner",
  "chase-sets-catalog-reference-data-runner",
  "chase-sets-catalog-scope-registry-runner",
@@ -1374,6 +1411,7 @@ dependencies = [
  "chase-sets-inventory-turnaround-publication-runner",
  "chase-sets-inventory-turnaround-runner",
  "chase-sets-marketplace-catalog-item-runner",
+ "chase-sets-marketplace-offer-policy-runner",
  "chase-sets-marketplace-review-account-runner",
  "chase-sets-marketplace-review-source-runner",
  "chase-sets-marketplace-seller-metrics-runner",
@@ -1384,6 +1422,7 @@ dependencies = [
  "chase-sets-payments-dispute-evidence-runner",
  "chase-sets-payments-order-input-runner",
  "chase-sets-payments-refund-runner",
+ "chase-sets-payments-wallet-funding-runner",
  "chase-sets-platform-policy-projection-runner",
  "chase-sets-platform-runtime",
  "chase-sets-pricing-catalog-input-runner",

@@ -147,11 +147,13 @@ describe("one Staged CSV, not independent provider pages", () => {
     await expect(readStagedExport(csv(text), columns)).rejects.toThrow("staged-import-readback-invalid-record");
     expect(await measureStagedExportOnce(fixture(csv(text)).ports)).toMatchObject({ rows: 1 });
   });
-  it("reports a header-only export as incomplete rather than as an empty inventory", async () => {
+  it("reads a framed header-only export as an empty Staged list, and an empty body as no observation", async () => {
+    // Staged lists only staged rows, so a seller with nothing staged has none. Issue: https://github.com/chase-sets/chase-sets/issues/12625
     expect(await readStagedExport(csv(header), columns)).toEqual({
       rows: [],
-      completeness: { kind: "incomplete", reason: "missing" },
+      completeness: { kind: "complete", expectedRows: 0 },
     });
+    await expect(readStagedExport(csv(""), columns)).rejects.toThrow("staged-import-readback-invalid-record");
   });
   it("tells a changed header apart from a torn read", async () => {
     await expect(readStagedExport(csv("TCGplayer Id,Title,Other\r\n" + row), columns)).rejects.toThrow(

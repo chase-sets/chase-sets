@@ -212,9 +212,13 @@ export function createSellerConnectorRoutes(services: ConnectorFeedServices) {
         const target = { accountId: actor.accountId, connectionId: c.req.param("id") };
         const identify = (identity: ConnectorIdentity) => c.set("connectorIdentity", identity);
         if (action === "code") {
-          const value = connectorRecord(await body(c.req.raw), []);
-          if (Object.keys(value).length) throw new ConnectorPairingError("invalid-request");
-          return c.json(await services.createPairingCode(target, actor, identify));
+          // `{}` replaces any pairing; `{"keepPaired":true}` refuses with 409 while a current member's is live.
+          const value = connectorRecord(await body(c.req.raw), ["keepPaired"]);
+          if (value.keepPaired !== undefined && value.keepPaired !== true)
+            throw new ConnectorPairingError("invalid-request");
+          return c.json(
+            await services.createPairingCode(target, actor, identify, { keepPaired: value.keepPaired === true }),
+          );
         }
         const value = connectorRecord(await body(c.req.raw), ["pairingId", "revision"]);
         if (typeof value.revision !== "number") throw new ConnectorPairingError("invalid-request");

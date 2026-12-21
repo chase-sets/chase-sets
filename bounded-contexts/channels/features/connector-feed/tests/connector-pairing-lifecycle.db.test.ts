@@ -618,6 +618,71 @@ describeDb("connector-pairing-lifecycle", () => {
     });
   });
 
+  it("keepPaired refuses a live pairing without revoking it and still replaces a request or a closed pairing", async () => {
+    const paired = await pair();
+    const keep = { keepPaired: true } as const;
+    await expect(feed().createPairingCode(target, seller, undefined, keep)).rejects.toMatchObject({ code: "conflict" });
+    expect(await oauth.resolveToken(paired.tokens.access_token)).not.toBeNull();
+    expect(await feed().detail(target)).toMatchObject({ pairingId: paired.pairing.pairingId, state: "paired" });
+    await feed().unpair(target, paired.pairing.pairingId, 2, seller);
+    const first = await feed().createPairingCode(target, seller, undefined, keep);
+    expect(await feed().detail(target)).toMatchObject({ pairingId: first.pairingId, state: "code" });
+    const second = await feed().createPairingCode(target, seller, undefined, keep);
+    expect(second.pairingId).not.toBe(first.pairingId);
+    expect(await feed().detail(target)).toMatchObject({ pairingId: second.pairingId, state: "code" });
+  });
+
+  it("orphaned-pairing: a pairing whose grantor left is reported and a current member replaces it with keepPaired", async () => {
+    const paired = await pair();
+    const keep = { keepPaired: true } as const;
+    const successor = { ...seller, userId: "usr_successor" };
+    await pools.auth.query(
+      `INSERT INTO auth_identity_user_memberships
+      (membership_id, user_id, account_id, role_key, role_permissions, status)
+      VALUES ('membership_successor', $1, $2, 'seller', '["channels.manage","channels.view"]', 'active')`,
+      [successor.userId, successor.accountId],
+    );
+    const live = { pairingId: paired.pairing.pairingId, state: "paired" };
+    expect(await feed().detail(target)).toMatchObject({ ...live, grantorActive: true });
+    // While the grantor is a member, no member's kept request replaces the pairing.
+    await expect(feed().createPairingCode(target, successor, undefined, keep)).rejects.toMatchObject({
+      code: "conflict",
+    });
+    expect(await oauth.resolveToken(paired.tokens.access_token)).not.toBeNull();
+    await pools.auth.query("UPDATE auth_identity_user_memberships SET status = 'revoked' WHERE user_id = $1", [
+      seller.userId,
+    ]);
+    // The pairing stays live for ingest, and the detail says its grantor is gone.
+    expect(await feed().detail(target)).toMatchObject({ ...live, grantorActive: false });
+    expect(await feed().readAuthority(target)).toMatchObject({ inbound: "live", claimReportAllowed: false });
+    expect(
+      await feed().withAuthority(
+        { token: paired.tokens.access_token, connectionId: target.connectionId, operation: "ingest" },
+        async (value) => value.inbound,
+      ),
+    ).toBe("live");
+    // The departed grantor cannot ask, and a current member's kept request replaces the pairing.
+    await expect(feed().createPairingCode(target, seller, undefined, keep)).rejects.toMatchObject({
+      code: "authorization-refused",
+    });
+    expect(await oauth.resolveToken(paired.tokens.access_token)).not.toBeNull();
+    const replacement = await feed().createPairingCode(target, successor, undefined, keep);
+    expect(replacement.pairingId).not.toBe(paired.pairing.pairingId);
+    expect(await oauth.resolveToken(paired.tokens.access_token)).toBeNull();
+    expect(await feed().detail(target)).toMatchObject({
+      pairingId: replacement.pairingId,
+      state: "code",
+      grantorActive: null,
+    });
+    expect(
+      (await pools.channels.query("SELECT user_id, state FROM channel_connector_pairings ORDER BY created_sequence"))
+        .rows,
+    ).toEqual([
+      { user_id: seller.userId, state: "closed" },
+      { user_id: successor.userId, state: "code" },
+    ]);
+  });
+
   it("failed revocation cannot falsely close or publish a replacement, then recovery revokes before close", async () => {
     const paired = await pair();
     const failed: ConnectorOAuthService = {

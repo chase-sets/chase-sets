@@ -287,6 +287,7 @@ export const stagedHoldReasons = [
   "duplicate",
   "session",
   "lease",
+  "liveSnapshot",
 ] as const;
 export type StagedHoldReason = (typeof stagedHoldReasons)[number];
 /**
@@ -296,9 +297,13 @@ export type StagedHoldReason = (typeof stagedHoldReasons)[number];
  * Issue: https://github.com/chase-sets/chase-sets/issues/12625
  */
 export const stagedSatisfiedReason = "staged-satisfied";
+/**
+ * Holds that pause every automatic change on the connection. A pending change in Staged holds only the listings it
+ * is on: TCGplayer's Staged inventory is a sparse list in which other rows may wait with their own changes.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12625
+ */
 export const connectionWideStagedHolds: readonly StagedHoldReason[] = [
   "overflow",
-  "pending",
   "incomplete",
   "signIn",
   "unavailable",

@@ -3,6 +3,7 @@ import {
   parseConnectorCommand,
   type ConnectorBackgroundPorts,
   type ConnectorCommand,
+  type ConnectorPairingFailure,
   type ConnectorStatus,
 } from "./connector-background-contract";
 import {
@@ -20,11 +21,14 @@ import {
   type ExtensionProfileState,
 } from "./extension-records";
 import {
+  authorizationFlowFailure,
   createPairingSession,
   pairingCode,
+  pairingRefusal,
   pairingSessionKey,
   parsePairingSession,
   pollWindow,
+  workRefusedSessionKey,
 } from "./connector-pairing";
 import { TCGPLAYER_CONNECTOR_EXTENSION_ID, TCGPLAYER_CONNECTOR_REDIRECT_URI } from "./identity";
 
@@ -37,6 +41,18 @@ const claimMarginMs = 30_000;
 const retryAlarm = "connector-revocation-retry";
 const retentionAlarm = "connector-retention-deadline";
 const pairingStates = ["unpaired", "re-pair-required", "revoked"];
+// A failed Pair leaves the profile unpaired, or awaiting cleanup when a deletion failed.
+const failureStates = [...pairingStates, "cleanup-pending"];
+
+/** A Pair attempt that ended for a reason the seller can act on. */
+class PairingFailed extends Error {
+  constructor(readonly reason: ConnectorPairingFailure) {
+    super(reason);
+  }
+}
+type PairingStart =
+  | Readonly<{ fence: ExtensionFence; session: Awaited<ReturnType<typeof createPairingSession>> }>
+  | Readonly<{ failure: ConnectorPairingFailure }>;
 
 export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
   const origin = new URL(ports.transport.platformOrigin);
@@ -57,6 +73,11 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
   let clamped = false;
   let stagedHold: Pick<ConnectorStatus, "connectionId" | "stagedHold"> | undefined;
   let historyPromptFor: string | null | undefined;
+  // In memory only: why the last Pair did not finish, shown until the next Pair starts.
+  let pairingFailure: ConnectorPairingFailure | null = null;
+  // The connection whose pairing the platform last refused a claim or report, kept in the session so
+  // a restarted worker still says so. Undefined until it is read from there.
+  let workRefused: string | null | undefined;
   let retrySeconds = 30;
   let retentionDeadline: number | null = null;
   let revoking = false;
@@ -106,7 +127,31 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
       pauseReason: null,
     };
   }
-  function dto(profile: ExtensionProfile | null): ConnectorStatus {
+  async function refusedConnection(): Promise<string | null> {
+    if (workRefused !== undefined) return workRefused;
+    try {
+      const value = (await ports.session.get([workRefusedSessionKey]))[workRefusedSessionKey];
+      workRefused = typeof value === "string" ? value : null;
+      return workRefused;
+    } catch {
+      // Unreadable is unknown: the status reads as paired and the next claim's answer records it again.
+      return null;
+    }
+  }
+  /** Records the connection the platform refuses work for, or null once it accepts a claim or the pairing ends. */
+  async function recordWorkRefused(connectionId: string | null) {
+    // A marker that could not be read is unknown, not clear, so it is written rather than assumed.
+    await refusedConnection();
+    if (workRefused === connectionId) return;
+    workRefused = connectionId;
+    try {
+      if (connectionId === null) await ports.session.remove([workRefusedSessionKey]);
+      else await ports.session.set({ [workRefusedSessionKey]: connectionId });
+    } catch {
+      // The marker only words the status. A lost write is recorded again by the next claim's answer.
+    }
+  }
+  function dto(profile: ExtensionProfile | null, refused = false): ConnectorStatus {
     return {
       state: profile?.state ?? "upgrade-required",
       connectionId: profile?.connectionId ?? null,
@@ -117,10 +162,17 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
       ...(profile?.state === "paired-idle" && historyPromptFor !== undefined
         ? { needsHistoryAccess: profile.connectionId === historyPromptFor }
         : {}),
+      ...(pairingFailure && profile && failureStates.includes(profile.state) ? { pairingFailure } : {}),
+      ...(refused ? { workRefused: true as const } : {}),
     };
   }
   async function status() {
-    return dto(await read());
+    const profile = await read();
+    const refused =
+      profile?.state === "paired-idle" &&
+      profile.connectionId !== null &&
+      (await refusedConnection()) === profile.connectionId;
+    return dto(profile, refused);
   }
   async function display() {
     const value = await status();
@@ -238,7 +290,8 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
     try {
       // Custody removes a failed deletion's null tombstone without restoring authority.
       await custody.inspect();
-      await ports.session.remove([pairingSessionKey]);
+      await ports.session.remove([pairingSessionKey, workRefusedSessionKey]);
+      workRefused = null;
     } catch {
       await retention(null, true);
       return;
@@ -301,11 +354,12 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
       revoking = false;
     }
   }
-  async function pair() {
-    const pending = await serial(async () => {
+  async function pair(): Promise<ConnectorPairingFailure | null> {
+    const pending = await serial(async (): Promise<PairingStart | null> => {
       const profile = await read();
       if (!profile || !pairingStates.includes(profile.state)) return null;
       if ((await advance(profile, "pairing-pending")) !== "committed") return null;
+      pairingFailure = null;
       await stopWork();
       const fence = (await custody.capture(null)).fence;
       try {
@@ -315,12 +369,18 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
         return { fence, session };
       } catch {
         const pending = await current(fence);
-        if (pending) await cleanup(pending, "unpaired", "unpair");
+        if (!pending) {
+          await display();
+          return null;
+        }
+        pairingFailure = "unavailable";
+        await cleanup(pending, "unpaired", "unpair");
         await display();
-        return null;
+        return { failure: "unavailable" };
       }
     });
-    if (!pending) return;
+    if (!pending) return null;
+    if ("failure" in pending) return pending.failure;
     try {
       const query = new URLSearchParams({
         response_type: "code",
@@ -330,15 +390,22 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
         code_challenge_method: "S256",
         state: pending.session.state,
       });
-      const callback = await ports.identity.launchWebAuthFlow({
-        url: `${origin.origin}/channel-connector/oauth/authorize?${query}`,
-        interactive: true,
-      });
+      let callback: string;
+      try {
+        callback = await ports.identity.launchWebAuthFlow({
+          url: `${origin.origin}/channel-connector/oauth/authorize?${query}`,
+          interactive: true,
+        });
+      } catch (error) {
+        throw new PairingFailed(authorizationFlowFailure(error));
+      }
       const input = await serial(async () => {
         if (!(await current(pending.fence))) return null;
         const session = parsePairingSession((await ports.session.get([pairingSessionKey]))[pairingSessionKey]);
         if (session.state !== pending.session.state || session.verifier !== pending.session.verifier)
           throw new Error("pairing-refused");
+        const refusal = pairingRefusal(callback, session, redirectUri);
+        if (refusal) throw new PairingFailed(refusal);
         const code = pairingCode(callback, session, ports.clock.now(), redirectUri);
         await ports.session.remove([pairingSessionKey]);
         return {
@@ -349,16 +416,21 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
           code_verifier: session.verifier,
         };
       });
-      if (!input) return;
+      if (!input) return null;
       const started = new Date(ports.clock.now()).toISOString();
-      const response = await ports.transport.request(
-        new Request(`${origin.origin}/channel-connector/oauth/token`, {
-          method: "POST",
-          redirect: "error",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(input),
-        }),
-      );
+      let response: Response;
+      try {
+        response = await ports.transport.request(
+          new Request(`${origin.origin}/channel-connector/oauth/token`, {
+            method: "POST",
+            redirect: "error",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(input),
+          }),
+        );
+      } catch {
+        throw new PairingFailed("network");
+      }
       if (!response.ok) throw new Error("pairing-refused");
       const tokens: unknown = await response.json();
       await serial(async () => {
@@ -373,15 +445,21 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
         if (result !== "committed") throw new Error("pairing-refused");
         pairing += 1;
         clamped = false;
+        // A new pairing starts with nothing refused, whatever the last one to this connection was told.
+        await recordWorkRefused(null);
         await work((await read())!);
         await display();
       });
-    } catch {
-      await serial(async () => {
+      return null;
+    } catch (error) {
+      const reason: ConnectorPairingFailure = error instanceof PairingFailed ? error.reason : "refused";
+      return serial(async () => {
         const profile = await current(pending.fence);
-        if (!profile) return;
+        if (!profile) return null;
+        pairingFailure = reason;
         await cleanup(profile, "unpaired", "unpair");
         await display();
+        return reason;
       });
     }
   }
@@ -511,6 +589,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
     if ((await custody.advance(profile, { ...empty("re-pair-required"), pauseReason })) !== "committed") return;
     await stopWork();
     await ports.alarms.clear(retryAlarm);
+    await recordWorkRefused(null);
     await display();
     const next = await read();
     if (next?.state === "re-pair-required") await sweep(next, "unpair", true);
@@ -640,6 +719,12 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
         stagedHold = result.stagedHold
           ? { connectionId: profile.connectionId, stagedHold: result.stagedHold }
           : undefined;
+      // A refused claim or report means the platform gives this pairing no work, which the status
+      // says until a claim is accepted. Nothing else changes: the credential and the schedule stay.
+      if (result.outcome === "authorization-refused" && !result.inboundOnly)
+        await recordWorkRefused(profile.connectionId);
+      else if (result.inboundOnly || (result.outcome === "ok" && result.pollWindowSeconds !== undefined))
+        await recordWorkRefused(null);
       if (result.outcome === "upgrade-required") {
         rawUpgradeRequired = true;
       } else if (result.outcome === "protocol-violation" || result.outcome === "unsupported-operation") {
