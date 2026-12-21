@@ -803,6 +803,13 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_payments_fraud_alert_runner::REPLAY.subscription,
             chase_sets_payments_fraud_alert_runner::STREAM_PREFIXES,
         ),
+        // The Platform Operations support request email group reads its own
+        // context's durable support. streams.
+        (
+            "support-email",
+            chase_sets_support_request_email_runner::REPLAY.subscription,
+            chase_sets_support_request_email_runner::STREAM_PREFIXES,
+        ),
     ] {
         let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
         assert_eq!(group.replay.subscription, subscription, "{name}");
