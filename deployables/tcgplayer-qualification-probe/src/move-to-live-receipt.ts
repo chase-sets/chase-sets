@@ -34,7 +34,13 @@ const liveVerdicts = ["applied", "unchanged", "mismatch", "unread", "not-read"] 
 const quantityClasses = ["basis-plus-delta", "other", "unobserved"] as const;
 const priceClasses = ["upload-price", "other", "unobserved"] as const;
 const otherUploadClasses = ["stayed-staged", "moved", "none-pending", "unobserved"] as const;
-const stagedAfterClasses = ["tracks-live", "differs", "not-read"] as const;
+/**
+ * Where the moved rows stand in Staged after their move. Staged is a sparse list of staged rows, so a moved
+ * row may leave it (left-staged) or stay with nothing pending and its Live quantity as its total (tracks-live).
+ */
+const stagedAfterClasses = ["left-staged", "tracks-live", "differs", "not-read"] as const;
+const foreignLiveClasses = ["unchanged", "moved", "changed", "unobserved"] as const;
+const foreignStagedClasses = ["unchanged", "changed", "not-read"] as const;
 
 export type MoveFormField = Readonly<{
   key: string;
@@ -93,10 +99,23 @@ export type MoveObservation = Readonly<{
   }>;
   /** What became of the other canary row's pending restore upload, which this move did not name. */
   otherPendingUpload: (typeof otherUploadClasses)[number];
+  /**
+   * The rows Staged held that the run did not stage, across this move. Counts and classes only.
+   * rows: how many there were at the fresh reads before the move. waiting: how many of them held a Staged
+   * price or pending delta that was not their Live value, so a move that published them would show.
+   * live: moved when at least one shows its Staged value on Live after the move, changed when one differs
+   * in another way. staged: whether Staged still held every one of them unchanged after the move.
+   */
+  foreign: Readonly<{
+    rows: number;
+    waiting: number;
+    live: (typeof foreignLiveClasses)[number];
+    staged: (typeof foreignStagedClasses)[number];
+  }>;
   stagedAfter: (typeof stagedAfterClasses)[number];
 }>;
 export type MoveCaptureReceipt = Readonly<{
-  schemaVersion: 1;
+  schemaVersion: 2;
   kind: "tcgplayer-move-to-live-capture";
   /** Nothing the worker may read names the portal's build, so none is recorded. */
   providerBuild: null;
@@ -107,7 +126,7 @@ export type MoveCaptureReceipt = Readonly<{
   form: readonly MoveFormField[];
   hops: readonly MoveRunHopRecord[];
   moves: readonly MoveObservation[];
-  /** Before any write: every row with no pending delta, Staged total against Live quantity. */
+  /** Before any write: every row Staged held that Live also holds, Staged total against Live quantity. */
   stagedTotalTracksLive: Readonly<{
     beforeAnyWrite: "yes" | "no" | "unobserved";
     rowsCompared: number | null;
@@ -251,6 +270,7 @@ function decodeMove(value: unknown): MoveObservation {
     "acknowledgement",
     "live",
     "otherPendingUpload",
+    "foreign",
     "stagedAfter",
   ]);
   let answer: MoveObservation["answer"] = null;
@@ -280,6 +300,8 @@ function decodeMove(value: unknown): MoveObservation {
   }
   // Only a move the Live read proved carries a visibility time.
   if ((verdict === "applied") !== (visibleAfterAckMs !== null)) fail("visibility");
+  const foreign = object(row.foreign, ["rows", "waiting", "live", "staged"]);
+  const foreignRows = count(foreign.rows, 10_000_000);
   return Object.freeze({
     upload: oneOf(row.upload, ["canary", "restore"] as const),
     rows: count(row.rows, 2, 1),
@@ -294,6 +316,12 @@ function decodeMove(value: unknown): MoveObservation {
       rowsChangedElsewhere: live.rowsChangedElsewhere === null ? null : count(live.rowsChangedElsewhere, 10_000_000),
     }),
     otherPendingUpload: oneOf(row.otherPendingUpload, otherUploadClasses),
+    foreign: Object.freeze({
+      rows: foreignRows,
+      waiting: count(foreign.waiting, foreignRows),
+      live: oneOf(foreign.live, foreignLiveClasses),
+      staged: oneOf(foreign.staged, foreignStagedClasses),
+    }),
     stagedAfter: oneOf(row.stagedAfter, stagedAfterClasses),
   });
 }
@@ -331,7 +359,7 @@ export function decodeMoveCaptureReceipt(input: unknown): MoveCaptureReceipt {
     "stagedTotalTracksLive",
     "endState",
   ]);
-  if (row.schemaVersion !== 1 || row.kind !== "tcgplayer-move-to-live-capture") fail("version");
+  if (row.schemaVersion !== 2 || row.kind !== "tcgplayer-move-to-live-capture") fail("version");
   // A build identifier nobody observed is not accepted from the file either.
   if (row.providerBuild !== null) fail("provider-build");
   if (typeof row.stagedCaptureDigest !== "string" || !/^[a-f0-9]{64}$/.test(row.stagedCaptureDigest)) fail("digest");
@@ -345,7 +373,7 @@ export function decodeMoveCaptureReceipt(input: unknown): MoveCaptureReceipt {
   )
     fail("tracking");
   return Object.freeze({
-    schemaVersion: 1,
+    schemaVersion: 2,
     kind: "tcgplayer-move-to-live-capture",
     providerBuild: null,
     capturedAt: instant(row.capturedAt),
