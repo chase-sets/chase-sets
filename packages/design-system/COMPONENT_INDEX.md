@@ -6,8 +6,8 @@ This index is generated from the root `@chase-sets/design-system` export surface
 
 Export retention and removal rules live in [EXPORT_POLICY.md](EXPORT_POLICY.md). Zero-consumer entries are not silently approved: each one has a review condition in the audit allowlist.
 
-- Runtime exports indexed: 322
-- Source modules covered: 125
+- Runtime exports indexed: 323
+- Source modules covered: 126
 - Example consumers scan: production files under `bounded-contexts/` and `deployables/`, excluding tests
 
 | Component/export | Module | One-line purpose | Example consumer file |
@@ -158,6 +158,7 @@ Export retention and removal rules live in [EXPORT_POLICY.md](EXPORT_POLICY.md).
 | `MarketplaceFacetStrip` | `packages/design-system/src/patterns/app-shells/facets.tsx` | Marketplace Facet Strip is a reusable workflow pattern; its typed props and module contract define composition, focus ownership, and state behavior. | `No production consumer yet.` |
 | `MarketplaceNotice` | `packages/design-system/src/components/checkout/marketplace.tsx` | Marketplace Notice is a shared interface component; its typed props and module contract define composition, focus ownership, and state behavior. | `bounded-contexts/channels/features/connection-attention/ui/health-panel.tsx` |
 | `MarketplaceProductCard` | `packages/design-system/src/patterns/app-shells/product-cards.tsx` | Marketplace Product Card is a reusable workflow pattern; its typed props and module contract define composition, focus ownership, and state behavior. | `bounded-contexts/discovery/features/search/ui/agent-product-cards-view.tsx` |
+| `MarketplaceState` | `packages/design-system/src/components/commerce/marketplace-state.tsx` | Marketplace State is a shared interface component; its typed props and module contract define composition, focus ownership, and state behavior. | `bounded-contexts/checkout/features/cart/ui/cart-page.tsx` |
 | `MarketplaceStatusTimeline` | `packages/design-system/src/components/commerce/panels.tsx` | Marketplace Status Timeline is a shared interface component; its typed props and module contract define composition, focus ownership, and state behavior. | `bounded-contexts/fulfillment/features/shipments/ui/shipment-detail-page.tsx` |
 | `MarketplaceTemplateGallery` | `packages/design-system/src/components/commerce/panels.tsx` | Marketplace Template Gallery is a shared interface component; its typed props and module contract define composition, focus ownership, and state behavior. | `No production consumer yet.` |
 | `MarketStatusBadge` | `packages/design-system/src/patterns/app-shells/commerce-atoms.tsx` | Market Status Badge is a reusable workflow pattern; its typed props and module contract define composition, focus ownership, and state behavior. | `No production consumer yet.` |
