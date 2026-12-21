@@ -258,6 +258,25 @@
 .form {
   grid-template-columns: minmax(0, 1fr);
 }
+/* Manual sync, the fallback behind a disclosure: its summary is one line as tall as a control
+   (--control-height), and what it folds keeps the card's rhythm. */
+.fold {
+  min-width: 0;
+}
+.fold > summary {
+  padding-block: max(0px, (var(--control-height) - 1.5em) / 2);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.fold > summary::marker {
+  color: var(--color-primary);
+}
+.fold-body {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
 /* The automatic-sales switch: its words beside a switch the size of a thumb's travel. */
 .sales-switch {
   display: flex;

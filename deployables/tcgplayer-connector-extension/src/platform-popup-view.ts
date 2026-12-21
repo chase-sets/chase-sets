@@ -15,6 +15,17 @@ export const pairingFailureMessages: Readonly<Record<ConnectorPairingFailure, st
   unavailable: "The extension couldn't start pairing. Close this window, open it again, then try again.",
 };
 
+/**
+ * What the seller reads while paired but refused work by Chase Sets, which happens once the person
+ * who paired is no longer on the seller account. Pair stays hidden: this browser still holds the old
+ * pairing until Chase Sets ends it, which the connection page's action does.
+ */
+export const workRefusedView = {
+  state: "Needs pairing again",
+  detail:
+    "Chase Sets isn't giving this browser work, so TCGplayer sync has stopped. This usually means the person who paired it is no longer on your seller account. On Chase Sets, open your TCGplayer connection and choose Pair this browser's extension, then come back here and pair again.",
+} as const;
+
 const sellerStates: Readonly<Record<string, string>> = {
   unpaired: "Not paired",
   "pairing-pending": "Pairing...",
@@ -40,6 +51,7 @@ export function sellerView(value: unknown): SellerView {
   const status = answer?.ok === true ? record(answer.status) : null;
   const state = typeof status?.state === "string" ? status.state : null;
   if (!state || !Object.hasOwn(sellerStates, state)) return { state: "Unavailable", detail: null, canPair: false };
+  if (state === "paired-idle" && status?.workRefused === true) return { ...workRefusedView, canPair: false };
   const failure = status?.pairingFailure;
   const detail =
     typeof failure === "string" && Object.hasOwn(pairingFailureMessages, failure)

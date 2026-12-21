@@ -10520,6 +10520,22 @@ pub struct ConnectorPairing {
     pub code_expires_at: Option<String>,
     /// The last time the paired extension checked in.
     pub last_seen_at: Option<String>,
+    /// While paired, whether who paired it is still on the seller's account (`None` otherwise, and
+    /// from a Channels that does not say).
+    pub grantor_active: Option<bool>,
+}
+
+impl ConnectorPairing {
+    /// Paired by someone Channels says is no longer on the account: Channels gives that extension
+    /// no work, so sync has stopped until someone on the account pairs again.
+    pub fn orphaned(&self) -> bool {
+        self.state == "paired" && self.grantor_active == Some(false)
+    }
+
+    /// Paired and working, so asking to pair again would undo it.
+    pub fn holds(&self) -> bool {
+        self.state == "paired" && !self.orphaned()
+    }
 }
 
 /// The pairing request Channels opened (`GeneratedPairingCode`). Only its end is kept: the
@@ -10913,8 +10929,8 @@ pub trait ChannelCalls {
     async fn connector_pairing(&self, id: &str) -> Result<ConnectorPairing, ApiError>;
     /// Open a ten-minute request for the seller's extension to pair with a connection
     /// (`channels.manage`; Channels refuses one that is not active or paused). It replaces an
-    /// earlier request or a pairing that is no longer live, and Channels refuses it with 409 while
-    /// the extension is paired.
+    /// earlier request, a pairing that is no longer live or one whose grantor has left the account,
+    /// and Channels refuses it with 409 while someone on the account has the extension paired.
     async fn request_connector_pairing(&self, id: &str) -> Result<PairingRequest, ApiError>;
     /// The providers this seller may connect in this deployment's environment (none without
     /// `channels.manage`).
@@ -10991,7 +11007,8 @@ impl ChannelCalls for Caller<'_> {
     }
 
     async fn request_connector_pairing(&self, id: &str) -> Result<PairingRequest, ApiError> {
-        // Channels refuses with 409, under the connection's lock, while the extension is paired.
+        // Channels refuses with 409, under the connection's lock, while someone on the account has
+        // the extension paired.
         let path = format!("{CHANNEL_CONNECTIONS}/{}/connector-pairing/code", segment(id));
         let body = serde_json::json!({ "keepPaired": true });
         Ok(self.write(self.request(Method::POST, &path, CHANNELS).json(&body)).await?.0)

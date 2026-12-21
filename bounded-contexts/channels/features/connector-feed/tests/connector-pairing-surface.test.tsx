@@ -32,6 +32,7 @@ describe("connector-pairing-surface", () => {
           revision: 2,
           codeExpiresAt: "2026-09-14T12:10:00.000Z",
           lastSeenAt: null,
+          grantorActive: state === "paired" ? true : null,
         },
       });
       expect(screen.getByText("Connector pairing")).toBeTruthy();
@@ -63,6 +64,7 @@ describe("connector-pairing-surface", () => {
           revision: 2,
           codeExpiresAt: "2026-09-14T12:10:00Z",
           lastSeenAt: null,
+          grantorActive: true,
         },
       },
       false,
@@ -76,7 +78,14 @@ describe("connector-pairing-surface", () => {
     renderPanel(
       {
         kind: "loaded",
-        data: { state: "unpaired", pairingId: null, revision: null, codeExpiresAt: null, lastSeenAt: null },
+        data: {
+          state: "unpaired",
+          pairingId: null,
+          revision: null,
+          codeExpiresAt: null,
+          lastSeenAt: null,
+          grantorActive: null,
+        },
       },
       true,
     );
@@ -99,6 +108,7 @@ describe("connector-pairing-surface", () => {
           revision: 1,
           codeExpiresAt: generated.expiresAt,
           lastSeenAt: null,
+          grantorActive: null,
         },
       },
       false,
@@ -126,6 +136,7 @@ describe("connector-pairing-surface", () => {
           revision: 2,
           codeExpiresAt: generated.expiresAt,
           lastSeenAt: null,
+          grantorActive: null,
         },
       },
       false,

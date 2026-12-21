@@ -646,6 +646,8 @@
     "paired": "Your extension is paired.",
     "last_seen": "Last checked in {at}.",
     "not_seen": "It hasn't checked in yet.",
+    "orphaned": "Paired by someone who's no longer on this account, so TCGplayer sync has stopped.",
+    "orphaned_next": "Pair the extension in your browser to start syncing again.",
     "resume": "Resume this connection to pair your extension.",
     "unavailable": "Your extension's pairing could not be loaded. Refresh to try again.",
     "refused": "Pairing could not start. It needs an active connection that you manage.",

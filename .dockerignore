@@ -80,6 +80,9 @@ infrastructure/**/target
 !bounded-contexts/catalog/features/fields/read-model/field-runner/**/*.rs
 !bounded-contexts/catalog/features/fields/read-model/field-runner/**/Cargo.toml
 !bounded-contexts/catalog/features/fields/read-model/field-runner/**/Cargo.lock
+!bounded-contexts/catalog/features/product-contents/read-model/product-contents-runner/**/*.rs
+!bounded-contexts/catalog/features/product-contents/read-model/product-contents-runner/**/Cargo.toml
+!bounded-contexts/catalog/features/product-contents/read-model/product-contents-runner/**/Cargo.lock
 !bounded-contexts/catalog/features/product-measures/read-model/measures-runner/**/*.rs
 !bounded-contexts/catalog/features/product-measures/read-model/measures-runner/**/Cargo.toml
 !bounded-contexts/catalog/features/product-measures/read-model/measures-runner/**/Cargo.lock
@@ -293,6 +296,9 @@ infrastructure/**/target
 !bounded-contexts/payments/features/payments/integrations/order-input/order-input-runner/**/*.rs
 !bounded-contexts/payments/features/payments/integrations/order-input/order-input-runner/**/Cargo.toml
 !bounded-contexts/payments/features/payments/integrations/order-input/order-input-runner/**/Cargo.lock
+!bounded-contexts/payments/features/wallet-funding/read-model/wallet-funding-runner/**/*.rs
+!bounded-contexts/payments/features/wallet-funding/read-model/wallet-funding-runner/**/Cargo.toml
+!bounded-contexts/payments/features/wallet-funding/read-model/wallet-funding-runner/**/Cargo.lock
 !bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner/**/*.rs
 !bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner/**/Cargo.toml
 !bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner/**/Cargo.lock
@@ -392,6 +398,7 @@ bounded-contexts/catalog/features/components/read-model/component-runner/**/targ
 bounded-contexts/catalog/features/dimensions/read-model/dimension-runner/**/target
 bounded-contexts/catalog/features/display-templates/read-model/display-template-runner/**/target
 bounded-contexts/catalog/features/fields/read-model/field-runner/**/target
+bounded-contexts/catalog/features/product-contents/read-model/product-contents-runner/**/target
 bounded-contexts/catalog/features/product-measures/read-model/measures-runner/**/target
 bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner/**/target
 bounded-contexts/catalog/features/reference-data/read-model/reference-data-runner/**/target
@@ -463,6 +470,7 @@ bounded-contexts/ordering/support/account-support/account-runner/**/target
 bounded-contexts/payments/features/payments/integrations/account-risk-source/account-risk-runner/**/target
 bounded-contexts/payments/features/payments/integrations/dispute-evidence/dispute-evidence-runner/**/target
 bounded-contexts/payments/features/payments/integrations/order-input/order-input-runner/**/target
+bounded-contexts/payments/features/wallet-funding/read-model/wallet-funding-runner/**/target
 bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner/**/target
 bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner/**/target
 bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner/**/target

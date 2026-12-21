@@ -90,6 +90,11 @@ export type CoordinatorResult = Readonly<{
   inventoryClear?: true;
   /** The server is waiting on TCGplayer read access the seller has not granted (orders, card details or market prices). */
   needsHistoryAccess?: boolean;
+  /**
+   * With `authorization-refused`: only an answer sent in was refused, after the claim that asked for
+   * it was accepted. Without it, the platform refused the pairing's own claim or report.
+   */
+  inboundOnly?: true;
 }>;
 type Ports = Readonly<{
   historyAccess?(): Promise<"granted" | "required" | undefined>;
@@ -1683,7 +1688,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                 );
                 if (admitted.status === 401) return { outcome: "invalid-credential" };
                 // Refused authorization ends this claim's remaining reads and answers, as an invalid credential does.
-                if (admitted.status === 403) return { outcome: "authorization-refused" };
+                if (admitted.status === 403) return { outcome: "authorization-refused", inboundOnly: true };
               }
             } catch {
               /* A bad history header or lost reply must not suppress an inventory hold. The lease expires on the server. */
@@ -1752,7 +1757,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                   AbortSignal.timeout(10_000),
                 );
                 if (admitted.status === 401) return { outcome: "invalid-credential" };
-                if (admitted.status === 403) return { outcome: "authorization-refused" };
+                if (admitted.status === 403) return { outcome: "authorization-refused", inboundOnly: true };
               }
             } catch {
               /* Like history: never suppress an inventory hold. Unanswered SKUs are claimed again after their lease. */

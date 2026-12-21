@@ -148,6 +148,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "catalog-item-projection",
     sourceContextName: "catalog",
   }),
+  "product-contents": Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-product-contents-projection",
+    sourceContextName: "catalog",
+  }),
   cart: Object.freeze({
     targetContextName: "checkout",
     projectionName: "checkout.cart-projection",
@@ -439,6 +444,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "payments",
     projectionName: "payments-order-input-projection",
     sourceContextName: "ordering",
+  }),
+  "wallet-funding": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "payments-wallet-funding-projection",
+    sourceContextName: "payments",
   }),
   "account-appeal": Object.freeze({
     targetContextName: "platform-operations",
