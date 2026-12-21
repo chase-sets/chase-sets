@@ -6,8 +6,9 @@
 //! environment is only read. stdin carries one JSON document:
 //! `{"groups": [...], "sources": {context: url}, "target": url, "control": url,
 //! "indexing": bool?, "stepLimit": n?}`. stdout carries one JSON document with
-//! each group's outcome, step count, processed events and checkpoints. No URL,
-//! payload, stream or event identifier is ever written.
+//! each group's outcome, step count, processed events and checkpoints, and each
+//! reference table it copied with its row count. No URL, payload, stream or
+//! event identifier is ever written.
 // The host's registry; this tool uses only each group's replay contract and recovery.
 #[allow(dead_code)]
 #[path = "../projections/shared.rs"]
@@ -15,7 +16,7 @@ mod shared;
 
 use chase_sets_projection_runner::postgres::{
     Endpoint, Endpoints, Error, GroupRecovered, GroupRecovery, Recovered, Recovery, Request,
-    read_only_sources,
+    copy_reference_rows, read_only_sources,
 };
 use serde_json::{Map, Value, json};
 use shared::{GROUPS, Group, MULTI_GROUPS, MultiGroup, Sources};
@@ -28,6 +29,25 @@ const OWNER: &str = "native-census";
 /// The schema every deployed context role writes (the worker's host targets).
 const SCHEMA: &str = "public";
 const DEFAULT_STEP_LIMIT: u64 = 100_000;
+/// Tables a seed or the API writes outside any event stream that a group's
+/// rows reference by foreign key, by group: the census copies them from the
+/// group's own (read-only) source context, which is also its target context,
+/// before it rebuilds the group into the empty target. Groups whose parent rows
+/// come from another projection group name that group first instead.
+const REFERENCE: &[(&str, &[&str])] = &[(
+    "product-contents",
+    &[
+        "catalog_product_content_types",
+        "catalog_product_content_inclusion_policies",
+    ],
+)];
+
+fn reference(name: &str) -> &'static [&'static str] {
+    REFERENCE
+        .iter()
+        .find(|(group, _)| *group == name)
+        .map_or(&[], |(_, tables)| tables)
+}
 
 /// A context URL's endpoint: its role and database, as the host derives them.
 struct Binding {
@@ -188,13 +208,35 @@ async fn census(input: Value) -> Option<Value> {
     // Before any session: every source session from here on refuses writes.
     read_only_sources();
     let mut results = Vec::new();
+    let mut copied: Vec<Value> = Vec::new();
     for (name, group) in names.iter().zip(&selected) {
         let mut request = Request::Rebuild;
         let mut steps = 0u64;
         let mut processed = 0u64;
         let mut entry = Map::new();
         entry.insert("group".into(), json!(name));
+        let mut refused = None;
+        for table in reference(name) {
+            if copied.iter().any(|c| c["table"] == *table) {
+                continue;
+            }
+            // Only a single-source group writing its own context names one.
+            let Selected::Single(g) = group else {
+                return None;
+            };
+            let from = source(g.replay.source)?.endpoint();
+            match copy_reference_rows(from, target.endpoint(), table).await {
+                Ok(rows) => copied.push(json!({"table": table, "rows": rows})),
+                Err(error) => {
+                    refused = Some(error);
+                    break;
+                }
+            }
+        }
         let outcome = loop {
+            if let Some(error) = refused {
+                break json!({"outcome": "failed", "error": error_name(error)});
+            }
             if steps == limit {
                 break json!({"outcome": "step-limit"});
             }
@@ -256,7 +298,28 @@ async fn census(input: Value) -> Option<Value> {
         entry.insert("processed".into(), json!(processed));
         results.push(Value::Object(entry));
     }
-    Some(json!({"target": target_context, "groups": results}))
+    Some(json!({"target": target_context, "groups": results, "reference": copied}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_reference_belongs_to_a_registered_group_of_its_own_context() {
+        for (name, tables) in REFERENCE {
+            let Some(Selected::Single(group)) = Selected::find(name) else {
+                panic!("{name} is not a registered single-source group");
+            };
+            assert_eq!(group.replay.source, group.replay.target, "{name}");
+            assert!(!tables.is_empty(), "{name}");
+            for (i, table) in tables.iter().enumerate() {
+                assert!(!tables[..i].contains(table), "{name} names {table} twice");
+            }
+        }
+        assert_eq!(reference("product-contents").len(), 2);
+        assert!(reference("catalog-item").is_empty());
+    }
 }
 
 #[tokio::main(flavor = "current_thread")]
