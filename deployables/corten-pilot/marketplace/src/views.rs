@@ -396,7 +396,7 @@ pub const SUPPORT: &[Component] = &[
 /// editor's choice as it changes, and the kit's Stats for the preview's and activity's counts.
 pub const REPRICING: &[Component] = &[RepricingPage, repricing_page::handlers::COMPONENT, platform::ui::stats::Stats];
 /// The pricing recommendations (`/account/repricing`) and the kit's Stats for its signals.
-pub const RECOMMENDATIONS: &[Component] = &[RecommendationsPage, platform::ui::stats::Stats];
+pub const RECOMMENDATIONS: &[Component] = &[RecommendationsPage, platform::ui::stats::Stats, EmptyState];
 /// Pricing health (`/account/desk/pricing-health`).
 pub const PRICING_HEALTH: &[Component] = &[PricingHealthPage];
 pub const CHANNELS: &[Component] = &[ChannelsPage];
