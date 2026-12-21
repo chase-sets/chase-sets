@@ -355,7 +355,37 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
       revoking = false;
     }
   }
-  async function pair(): Promise<ConnectorPairingFailure | null> {
+  /**
+   * Before Pair, a profile whose work the platform refuses asks it once more, as a work wake does.
+   * When someone on the account pairs again from the connection page, the platform ends the pairing
+   * this browser holds, and only its answer to a claim says so. Without asking, the profile stays
+   * paired until its next wake and Pair does nothing. A pairing the platform has not ended stays as
+   * it is, and a profile whose work is not refused asks nothing.
+   */
+  async function settleRefused(connectionId?: string) {
+    const captured = await serial(async () => {
+      const profile = await read();
+      if (
+        !profile ||
+        !["paired-idle", "paused"].includes(profile.state) ||
+        profile.connectionId === null ||
+        (connectionId !== undefined && profile.connectionId !== connectionId) ||
+        (await refusedConnection()) !== profile.connectionId ||
+        !(await sweep(profile, "work"))
+      )
+        return null;
+      return profile;
+    });
+    if (!captured || !ports.transport.coordinate) return;
+    try {
+      await coordinate("work", captured);
+    } catch {
+      // Unanswered is unknown: the pairing stays, and Pair does nothing until a wake's answer ends it.
+    }
+  }
+  /** Pair, for the connection the page named when it asked (`connectionId`), or for the popup and the action click. */
+  async function pair(connectionId?: string): Promise<ConnectorPairingFailure | null> {
+    await settleRefused(connectionId);
     const pending = await serial(async (): Promise<PairingStart | null> => {
       const profile = await read();
       if (!profile || !pairingStates.includes(profile.state)) return null;

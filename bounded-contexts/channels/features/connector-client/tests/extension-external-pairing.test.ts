@@ -10,6 +10,7 @@ import {
   externalPairingMessageType,
 } from "../domain/connector-external-pairing";
 import { TCGPLAYER_CONNECTOR_REDIRECT_URI } from "../domain/identity";
+import { extensionCredentialKey } from "./extension-test-support";
 
 const origin = binding.issuer;
 const request = { type: externalPairingMessageType, connectionId: "connection_A" };
@@ -22,6 +23,10 @@ const page: ConnectorExternalSender = {
   documentLifecycle: "active",
 };
 const paired = { state: "paired-idle", connectionId: "connection_A" } as ConnectorStatus;
+const elsewhere = { outcome: "paired-elsewhere" } as const;
+/** How the platform answers the claims of a pairing whose grantor left, and of one it has ended. */
+const workRefused = { outcome: "authorization-refused" } as const;
+const pairingEnded = { outcome: "invalid-credential" } as const;
 
 function receiver(overrides: Partial<Parameters<typeof createExternalPairing>[0]> = {}) {
   const ports = {
@@ -119,14 +124,18 @@ describe("extension-external-pairing", () => {
   it.each([
     ["paired to this connection", paired, { outcome: "paired" }],
     ["paused on this connection", { ...paired, state: "paused" }, { outcome: "paired" }],
-    ["paired to another connection", { ...paired, connectionId: "connection_B" }, { outcome: "not-started" }],
+    ["paired to another connection", { ...paired, connectionId: "connection_B" }, { outcome: "paired-elsewhere" }],
+    ["paused on another connection", { ...paired, state: "paused", connectionId: "connection_B" }, elsewhere],
+    ["refused work on another connection", { ...paired, connectionId: "connection_B", workRefused: true }, elsewhere],
     ["paired but refused work", { ...paired, workRefused: true }, { outcome: "not-started" }],
     ["still unpaired", { state: "unpaired", connectionId: null }, { outcome: "not-started" }],
     ["pairing elsewhere", { state: "pairing-pending", connectionId: null }, { outcome: "not-started" }],
     ["needing an update", { state: "upgrade-required", connectionId: null }, { outcome: "not-started" }],
   ] as const)("answers a Pair that ended %s", async (_name, status, reply) => {
-    const { receive } = receiver({ status: vi.fn(async () => status as ConnectorStatus) });
+    const { receive, ports } = receiver({ status: vi.fn(async () => status as ConnectorStatus) });
     await expect(receive(request, page)).resolves.toEqual(reply);
+    // Pair is told which connection the page asked for, and nothing else.
+    expect(ports.pair).toHaveBeenCalledExactlyOnceWith("connection_A");
   });
 
   it("answers an unknown reason or a thrown Pair as not started, never the error", async () => {
@@ -216,13 +225,101 @@ describe("extension-external-pairing", () => {
     expect(signedOut.ports.transport.request).not.toHaveBeenCalled();
     expect(await signedOut.background.status()).toMatchObject({ state: "unpaired" });
 
-    const elsewhere = backgroundFixture("paired-idle");
+    const held = backgroundFixture("paired-idle");
     const other = { type: externalPairingMessageType, connectionId: "connection_B" };
-    expect(await elsewhere.external(other, { ...page, url: `${origin}/account/channels/connection_B` })).toEqual({
-      outcome: "not-started",
-    });
-    expect(elsewhere.ports.identity.launchWebAuthFlow).not.toHaveBeenCalled();
-    expect(await elsewhere.background.status()).toMatchObject({ state: "paired-idle", connectionId: "connection_A" });
+    expect(await held.external(other, { ...page, url: `${origin}/account/channels/connection_B` })).toEqual(elsewhere);
+    expect(held.ports.identity.launchWebAuthFlow).not.toHaveBeenCalled();
+    expect(held.ports.transport.coordinate).not.toHaveBeenCalled();
+    expect(await held.background.status()).toMatchObject({ state: "paired-idle", connectionId: "connection_A" });
+  });
+
+  /** Paired by someone who has left the account: the platform has refused this pairing's last claim. */
+  async function orphaned() {
+    const f = backgroundFixture("paired-idle", { coordinate: vi.fn(async () => workRefused) });
+    await f.alarm("connector-work");
+    expect(await f.background.status()).toMatchObject({ state: "paired-idle", workRefused: true });
+    const coordinate = vi.mocked(f.ports.transport.coordinate!);
+    coordinate.mockClear();
+    return { f, coordinate };
+  }
+
+  it("pairs again from the page once the platform has ended a pairing it refused work", async () => {
+    const { f, coordinate } = await orphaned();
+    // The seller's press opened a pairing request, which ended the pairing this browser holds.
+    coordinate.mockResolvedValue(pairingEnded);
+    expect(await f.external(request, page)).toEqual({ outcome: "paired" });
+    // It asked the platform first, as a work wake does, and paired only after that answer.
+    expect(coordinate).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ connectionId: "connection_A", reason: "work" }),
+    );
+    expect(coordinate.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(f.ports.identity.launchWebAuthFlow).mock.invocationCallOrder[0]!,
+    );
+    expect(f.ports.identity.launchWebAuthFlow).toHaveBeenCalledTimes(1);
+    expect(await f.background.status()).toMatchObject({ state: "paired-idle", connectionId: "connection_A" });
+    expect(await f.background.status()).not.toHaveProperty("workRefused");
+    // The one platform request is the new pairing's code exchange.
+    expect(f.ports.transport.request).toHaveBeenCalledTimes(1);
+    expect(new URL(vi.mocked(f.ports.transport.request).mock.calls[0]![0].url).pathname).toBe(
+      "/channel-connector/oauth/token",
+    );
+  });
+
+  it.each([
+    ["still refuses its work", workRefused],
+    ["accepts its work again", { outcome: "ok", pollWindowSeconds: 30 }],
+    ["gives no answer", { outcome: "unknown" }],
+  ] as const)("keeps a refused pairing the platform %s and does not pair", async (_name, answer) => {
+    const { f, coordinate } = await orphaned();
+    coordinate.mockResolvedValue(answer);
+    const { accessToken, refreshToken } = f.fake.rows()[extensionCredentialKey] as Record<string, unknown>;
+    expect(await f.external(request, page)).toEqual(
+      answer.outcome === "ok" ? { outcome: "paired" } : { outcome: "not-started" },
+    );
+    expect(coordinate).toHaveBeenCalledTimes(1);
+    expect(f.ports.identity.launchWebAuthFlow).not.toHaveBeenCalled();
+    expect(f.ports.transport.request).not.toHaveBeenCalled();
+    // The credential it holds is the one it held: only its poll window may have been served again.
+    expect(f.fake.rows()[extensionCredentialKey]).toMatchObject({ accessToken, refreshToken });
+    expect(await f.background.status()).toMatchObject({ state: "paired-idle", connectionId: "connection_A" });
+  });
+
+  it("keeps a refused pairing when asking the platform fails", async () => {
+    const { f, coordinate } = await orphaned();
+    coordinate.mockRejectedValue(new Error("cc_at_secret"));
+    const before = f.fake.rows();
+    expect(await f.external(request, page)).toEqual({ outcome: "not-started" });
+    expect(f.ports.identity.launchWebAuthFlow).not.toHaveBeenCalled();
+    expect(f.fake.rows()).toEqual(before);
+  });
+
+  it("never asks the platform about a working pairing, or about one to another connection", async () => {
+    const working = backgroundFixture("paired-idle");
+    const before = working.fake.rows();
+    expect(await working.external(request, page)).toEqual({ outcome: "paired" });
+    expect(working.ports.transport.coordinate).not.toHaveBeenCalled();
+    expect(working.ports.sweep.run).not.toHaveBeenCalled();
+    expect(working.ports.identity.launchWebAuthFlow).not.toHaveBeenCalled();
+    expect(working.fake.rows()).toEqual(before);
+
+    // The refused pairing is to connection_A, so connection_B's page cannot have it asked about or replaced.
+    const { f, coordinate } = await orphaned();
+    coordinate.mockResolvedValue(pairingEnded);
+    const other = { type: externalPairingMessageType, connectionId: "connection_B" };
+    expect(await f.external(other, { ...page, url: `${origin}/account/channels/connection_B` })).toEqual(elsewhere);
+    expect(coordinate).not.toHaveBeenCalled();
+    expect(f.ports.identity.launchWebAuthFlow).not.toHaveBeenCalled();
+    expect(await f.background.status()).toMatchObject({ state: "paired-idle", workRefused: true });
+  });
+
+  it("does not ask about a refused pairing when its cleanup sweep fails", async () => {
+    const { f, coordinate } = await orphaned();
+    coordinate.mockResolvedValue(pairingEnded);
+    vi.mocked(f.ports.sweep.run).mockResolvedValue({ ok: false, nextDeadline: null });
+    await f.external(request, page);
+    expect(coordinate).not.toHaveBeenCalled();
+    expect(f.ports.identity.launchWebAuthFlow).not.toHaveBeenCalled();
+    expect(await f.background.status()).toMatchObject({ state: "paused", pauseReason: "cleanup-failed" });
   });
 
   it("starts nothing for a page on another origin or a command sent as an external message", async () => {

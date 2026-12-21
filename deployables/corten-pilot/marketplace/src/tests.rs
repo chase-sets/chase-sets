@@ -26315,9 +26315,11 @@ async fn extension_pairing_asks_this_browsers_extension_only_in_the_answer_to_th
     assert!(call.contains(r#""conn_active""#), "{call}");
     assert_eq!(call.matches('"').count(), 4, "the extensions and the connection, nothing else: {call}");
     assert!(!call.contains(PAIRING_CODE) && !html.contains(PAIRING_CODE), "{html}");
-    for hidden in
-        ["Pairing with the Chase Sets extension in this browser.", "The extension in this browser hasn&#39;t finished pairing."]
-    {
+    for hidden in [
+        "Pairing with the Chase Sets extension in this browser.",
+        "The extension in this browser hasn&#39;t finished pairing.",
+        "The extension in this browser is already paired to a different connection",
+    ] {
         let tag = tag_of(&html, hidden);
         assert!(tag.contains(" hidden") && tag.contains(r#"role="status""#), "{tag}");
     }
@@ -26329,6 +26331,7 @@ async fn extension_pairing_asks_this_browsers_extension_only_in_the_answer_to_th
     let (_, _, html) = pilot.send(get("/account/channels/conn_ext_waiting", Some("channeler"))).await;
     assert!(!html.contains(HAND_OFF), "{html}");
     assert!(!html.contains("Pairing with the Chase Sets extension in this browser."), "{html}");
+    assert!(!html.contains("already paired to a different connection"), "{html}");
     assert!(html.contains(&check("conn_ext_waiting")) && text(&html).contains(CHECK_LABEL), "{html}");
     // Nor does an answer that opened no request.
     for refused in ["conn_ext_refused", "conn_ext_paired", "conn_ext_raced", "conn_ext_down", "conn_paused"] {

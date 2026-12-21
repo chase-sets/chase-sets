@@ -57,13 +57,16 @@ export type ConnectorExternalSender = Readonly<{
 /**
  * Everything the connection page learns from asking the extension to pair. `paired` means this
  * browser now holds a working pairing for the connection asked for; `failed` says why Pair did not
- * finish, as the popup would; `not-started` means the extension did not try (it is paired
- * elsewhere, busy, or was asked too often); `refused` means the message or its sender was not
- * accepted. No code, token or other secret is ever part of it.
+ * finish, as the popup would; `paired-elsewhere` means the extension did not try because it holds
+ * a pairing to another connection, which it does not name; `not-started` means it did not try for
+ * any other reason (it is busy, was asked too often, or holds a pairing the platform refuses work
+ * but has not ended); `refused` means the message or its sender was not accepted. No code, token
+ * or other secret is ever part of it.
  */
 export type ConnectorExternalPairingReply =
   | Readonly<{ outcome: "paired" }>
   | Readonly<{ outcome: "failed"; reason: ConnectorPairingFailure }>
+  | Readonly<{ outcome: "paired-elsewhere" }>
   | Readonly<{ outcome: "not-started" }>
   | Readonly<{ outcome: "refused" }>;
 type Sender = Readonly<{ id?: string; origin?: string }>;

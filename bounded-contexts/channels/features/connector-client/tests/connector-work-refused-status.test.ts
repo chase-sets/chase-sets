@@ -96,6 +96,38 @@ describe("connector-work-refused-status", () => {
     expect(await f.background.status()).not.toHaveProperty("workRefused");
   });
 
+  it("the popup's Pair asks the platform first and pairs once it has ended the refused pairing", async () => {
+    const { f, coordinate } = pairedFixture({ coordinate: vi.fn(async () => refused) });
+    await f.alarm("connector-work");
+    coordinate.mockClear();
+    // Still refused and not ended: Pair asks, is told the same, and leaves the pairing as it is.
+    const before = f.fake.rows();
+    await f.command("start-pairing");
+    expect(coordinate).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ connectionId: "connection_A", reason: "work" }),
+    );
+    expect(f.ports.identity.launchWebAuthFlow).not.toHaveBeenCalled();
+    expect(f.fake.rows()).toEqual(before);
+    expect(await f.background.status()).toMatchObject({ state: "paired-idle", workRefused: true });
+    // Someone on the account pressed Pair on the connection page, so Chase Sets ended the pairing.
+    coordinate.mockResolvedValue({ outcome: "invalid-credential" });
+    await f.command("start-pairing");
+    expect(f.ports.identity.launchWebAuthFlow).toHaveBeenCalledTimes(1);
+    expect(await f.background.status()).toMatchObject({ state: "paired-idle", connectionId: "connection_A" });
+    expect(await f.background.status()).not.toHaveProperty("workRefused");
+  });
+
+  it("Pair on a working pairing asks the platform nothing and changes nothing", async () => {
+    const { f, coordinate } = pairedFixture();
+    const before = f.fake.rows();
+    await f.command("start-pairing");
+    await f.click();
+    expect(coordinate).not.toHaveBeenCalled();
+    expect(f.ports.sweep.run).not.toHaveBeenCalled();
+    expect(f.ports.identity.launchWebAuthFlow).not.toHaveBeenCalled();
+    expect(f.fake.rows()).toEqual(before);
+  });
+
   it("a marker left by an earlier pairing is dropped when a new pairing commits", async () => {
     const f = backgroundFixture("unpaired");
     await f.session.ports.local.set({ [workRefusedSessionKey]: "connection_A" });
