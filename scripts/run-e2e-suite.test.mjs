@@ -268,6 +268,8 @@ describe("run e2e suite", () => {
   });
 
   it("pins the product identity to the Channels client contract", () => {
+    // The Move to Live names, the lane defaults, the recorded Staged qualification and the strict JSON reader
+    // are what the founder's qualification probe shares with the product through its one Channels module.
     expect(Object.keys(channelsClient).sort()).toEqual([
       "TCGPLAYER_CONNECTOR_EXTENSION_ID",
       "TCGPLAYER_CONNECTOR_EXTENSION_KEY",
@@ -291,17 +293,29 @@ describe("run e2e suite", () => {
       "createTcgplayerStagedImportExecutor",
       "createTcgplayerStagedImportReleaseGate",
       "createTcgplayerTrackingWriteBackExecutor",
+      "decodeTcgplayerMoveToLiveQualification",
       "decodeTcgplayerStagedImportFieldClassification",
       "decodeTcgplayerStagedImportQualification",
       "decodeTcgplayerStagedImportReadback",
       "deriveTcgplayerStagedImportReadbackVerdict",
       "isLiveExportAuthorityRequest",
       "measureStagedExportOnce",
+      "parseStrictJson",
+      "parseTcgplayerLiveMoveRead",
       "parseTcgplayerStagedImportReadback",
       "preflightTcgplayerStagedImport",
+      "recordedTcgplayerStagedImportQualification",
       "stagedImportMembershipDigest",
       "stagedImportQualifiedReadPath",
+      "tcgplayerLaneDefaults",
       "tcgplayerLiveExportAuthority",
+      "tcgplayerLiveMoveMaxMembers",
+      "tcgplayerLiveMoveReadbackCeilings",
+      "tcgplayerMoveToLiveAcknowledgementMaxBytes",
+      "tcgplayerMoveToLiveAdmittedFormKeys",
+      "tcgplayerMoveToLiveAuthority",
+      "tcgplayerMoveToLiveGrammarVersion",
+      "tcgplayerMoveToLiveVisibilityCeilingMs",
       "tcgplayerOrderLimits",
       "tcgplayerSaleKey",
       "tcgplayerStagedImportCandidateClassification",

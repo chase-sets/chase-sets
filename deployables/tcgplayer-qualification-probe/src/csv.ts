@@ -1,5 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { strictPrice, strictUploadPrice } from "./staged-rows";
+import { preferredCanaryIds, strictPrice, strictUploadPrice } from "./staged-rows";
 
 export { strictPrice, strictUploadPrice };
 
@@ -77,7 +77,7 @@ export function eligibleRows(table: CsvTable): readonly CsvRow[] {
 }
 export function preferredOrFirstTwo(table: CsvTable): readonly CsvRow[] {
   const eligible = eligibleRows(table);
-  const preferred = ["8527463", "8527473"]
+  const preferred = preferredCanaryIds
     .map((id) => eligible.find((row) => row["TCGplayer Id"] === id))
     .filter((row): row is CsvRow => row !== undefined);
   return preferred.length === 2 ? preferred : eligible.slice(0, 2);

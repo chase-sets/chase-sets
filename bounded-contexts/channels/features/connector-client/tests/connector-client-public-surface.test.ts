@@ -122,6 +122,19 @@ describe("connector-client-public-surface", () => {
       "TcgplayerPullSummary",
       "TcgplayerSaleLine",
       "createTcgplayerScheduler",
+      "tcgplayerLaneDefaults",
+      "recordedTcgplayerStagedImportQualification",
+      "decodeTcgplayerMoveToLiveQualification",
+      "tcgplayerMoveToLiveAcknowledgementMaxBytes",
+      "tcgplayerMoveToLiveAdmittedFormKeys",
+      "tcgplayerMoveToLiveAuthority",
+      "tcgplayerMoveToLiveGrammarVersion",
+      "tcgplayerMoveToLiveVisibilityCeilingMs",
+      "TcgplayerMoveToLiveQualification",
+      "parseTcgplayerLiveMoveRead",
+      "tcgplayerLiveMoveMaxMembers",
+      "tcgplayerLiveMoveReadbackCeilings",
+      "parseStrictJson",
     ].sort();
     expect(exports(source)).toEqual(expected);
     expect(exports(`${source}\nexport { reducer } from './private';`)).not.toEqual(expected);
