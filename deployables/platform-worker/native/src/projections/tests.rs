@@ -1014,6 +1014,17 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&valuation::ESTIMATES, valuation::ESTIMATES_ORDER),
         ])
     );
+    use chase_sets_ordering_review_opportunity_runner as opportunity;
+    assert_eq!(
+        members("review-opportunity"),
+        expect(&[
+            (&opportunity::ORDERING, opportunity::ORDERING_ORDER),
+            (&opportunity::FULFILLMENT, opportunity::FULFILLMENT_ORDER),
+            (&opportunity::SUPPORT, opportunity::SUPPORT_ORDER),
+            (&opportunity::MARKETPLACE, opportunity::MARKETPLACE_ORDER),
+        ])
+    );
+    assert_eq!(opportunity::SUPPORT.source, "platform-operations");
     // Only the market group reads the indexing decision.
     assert_eq!(
         shared::MULTI_GROUPS
