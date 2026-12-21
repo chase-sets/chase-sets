@@ -147,6 +147,7 @@
     "MarketplaceFacetStrip",
     "MarketplaceNotice",
     "MarketplaceProductCard",
+    "MarketplaceState",
     "MarketplaceStatusTimeline",
     "MarketplaceTemplateGallery",
     "MarketStatusBadge",
