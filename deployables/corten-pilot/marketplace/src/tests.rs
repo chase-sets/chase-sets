@@ -4853,7 +4853,7 @@ async fn an_empty_cart_offers_to_keep_shopping() {
     assert!(page.contains("Your buy cart is empty"), "{page}");
     assert!(page.contains("Checkout protection stays visible"), "{page}");
     assert!(
-        html.contains(r#"class="cart-item__empty cart-item__cart-empty""#),
+        html.contains(r#"class="cart-item__cart-empty" data-state="empty""#),
         "the empty cart keeps the focused empty-state treatment: {html}"
     );
     assert!(html.contains(r#"href="http://localhost:7753/search">Keep shopping<"#), "{html}");
@@ -29275,3 +29275,4 @@ async fn a_commit_or_fix_to_a_connector_check_is_not_sent() {
     assert!(text(&html).contains("Nothing in it can be applied."), "{}", text(&html));
     assert!(!import_calls(&pilot).iter().any(|c| c.method == Method::POST), "neither is sent");
 }
+
