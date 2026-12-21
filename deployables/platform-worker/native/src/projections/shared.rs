@@ -202,6 +202,8 @@ groups! {
         streams: chase_sets_ordering_postage_policy_runner::STREAM_PREFIXES;
     "fraud-alert" => chase_sets_payments_fraud_alert_runner,
         streams: chase_sets_payments_fraud_alert_runner::STREAM_PREFIXES;
+    "order-email" => chase_sets_ordering_order_email_runner,
+        streams: chase_sets_ordering_order_email_runner::STREAM_PREFIXES;
     "economics" => chase_sets_pricing_economics_override_runner,
         streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;
     "forecast-ledger" => chase_sets_pricing_forecast_ledger_runner,
@@ -220,6 +222,8 @@ groups! {
         streams: chase_sets_settlement_protection_coverage_runner::STREAM_PREFIXES;
     "payouts" => chase_sets_settlement_payout_runner,
         streams: chase_sets_settlement_payout_runner::STREAM_PREFIXES;
+    "payout-email" => chase_sets_settlement_payout_email_runner,
+        streams: chase_sets_settlement_payout_email_runner::STREAM_PREFIXES;
     "auth-account" => chase_sets_auth_identity_account_runner,
         streams: &[];
     "auth-capability" => chase_sets_auth_identity_account_capability_runner,
@@ -254,6 +258,8 @@ groups! {
         streams: &[];
     "fulfill-account" => chase_sets_fulfillment_account_runner,
         streams: &[];
+    "shipment-email" => chase_sets_fulfillment_shipment_email_runner,
+        streams: chase_sets_fulfillment_shipment_email_runner::STREAM_PREFIXES;
     "inv-catalog" => chase_sets_inventory_catalog_item_runner,
         streams: &[];
     "cart-catalog" => chase_sets_checkout_catalog_item_runner,
@@ -314,6 +320,8 @@ groups! {
     "metrics-support" => chase_sets_marketplace_seller_metrics_runner,
         selects: Support,
         streams: &[];
+    "offer-payment" => chase_sets_marketplace_offer_payment_authorization_runner,
+        streams: chase_sets_marketplace_offer_payment_authorization_runner::STREAM_PREFIXES;
     "offer-policy" => chase_sets_marketplace_offer_policy_runner,
         streams: chase_sets_marketplace_offer_policy_runner::STREAM_PREFIXES;
     "review-hold" => chase_sets_marketplace_review_hold_runner,
@@ -330,6 +338,10 @@ groups! {
         streams: chase_sets_payments_refund_runner::STREAM_PREFIXES;
     "wallet-funding" => chase_sets_payments_wallet_funding_runner,
         streams: chase_sets_payments_wallet_funding_runner::STREAM_PREFIXES;
+    "payment-email" => chase_sets_payments_payment_email_runner,
+        streams: chase_sets_payments_payment_email_runner::STREAM_PREFIXES;
+    "refund-email" => chase_sets_payments_refund_email_runner,
+        streams: chase_sets_payments_refund_email_runner::STREAM_PREFIXES;
     "account-appeal" => chase_sets_account_appeal_runner,
         streams: &[];
     "terms-attention" => chase_sets_commercial_terms_attention_runner,
@@ -338,6 +350,8 @@ groups! {
         streams: &[];
     "return-label" => chase_sets_support_return_label_runner,
         streams: &[];
+    "support-email" => chase_sets_support_request_email_runner,
+        streams: chase_sets_support_request_email_runner::STREAM_PREFIXES;
     "price-fulfill" => chase_sets_pricing_fulfillment_input_runner,
         streams: &[];
     "price-market" => chase_sets_pricing_market_input_runner,
