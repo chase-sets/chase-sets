@@ -614,7 +614,9 @@ it.skipIf(!config)(
           note(
             "z-blocked",
             JSON.stringify(
-              (await quarantineDetail(native)).blocked.map((b) => String(b.stream_id)).filter((id) => id.endsWith("pay_z")),
+              (await quarantineDetail(native)).blocked
+                .map((b) => String(b.stream_id))
+                .filter((id) => id.endsWith("pay_z")),
             ),
           );
         }
@@ -659,11 +661,11 @@ it.skipIf(!config)(
         // pay_z again. Resuming, it completes the rebuild with the stream
         // blocked, as a second sync on its own target does.
         let handback = "completed";
-        await leased(control, "payment-email-incumbent", (ctx) => syncProjectionGroup(incumbent(native, source).group, ctx)).catch(
-          (error: unknown) => {
-            handback = error instanceof Error ? error.message : "rejected";
-          },
-        );
+        await leased(control, "payment-email-incumbent", (ctx) =>
+          syncProjectionGroup(incumbent(native, source).group, ctx),
+        ).catch((error: unknown) => {
+          handback = error instanceof Error ? error.message : "rejected";
+        });
         note("e-handback", handback);
         const hq = await quarantineDetail(native);
         const isZh = (r: Record<string, unknown>) => String(r.stream_id).endsWith("pay_z");
@@ -673,15 +675,18 @@ it.skipIf(!config)(
         );
         note("e-handback-generation", JSON.stringify(await generation(native)));
         const hl = await ledger(native);
-        note("e-handback-ledger", JSON.stringify([hl.length, hl.filter((r) => String(r.stream_id).endsWith("pay_z")).map((r) => r.status)]));
+        note(
+          "e-handback-ledger",
+          JSON.stringify([hl.length, hl.filter((r) => String(r.stream_id).endsWith("pay_z")).map((r) => r.status)]),
+        );
         // The incumbent's second sync on its own target resumes its refused
         // rebuild the same way, so both targets settle alike.
         let incumbentAgain = "completed";
-        await leased(otherControl, "payment-email-incumbent", (ctx) => syncProjectionGroup(incumbent(inc, source).group, ctx)).catch(
-          (error: unknown) => {
-            incumbentAgain = error instanceof Error ? error.message : "rejected";
-          },
-        );
+        await leased(otherControl, "payment-email-incumbent", (ctx) =>
+          syncProjectionGroup(incumbent(inc, source).group, ctx),
+        ).catch((error: unknown) => {
+          incumbentAgain = error instanceof Error ? error.message : "rejected";
+        });
         expect(incumbentAgain).toBe(handback);
         expect(await generation(native)).toEqual(await generation(inc));
         expect(await rows(native)).toEqual(await rows(inc));
