@@ -53,7 +53,8 @@ stops at it again and needs the same handback.
 `review-hold-native-runner-parity.db.test.ts` runs the example binary against
 the incumbent on separate schemas of one disposable database over the same
 stored facts and seeded review pages. It compares the hold pages, the review
-pages' held flags, the review summaries, the ledger and quarantine through
+pages' held flags, the review summaries, the opportunity work the trigger
+marks, the ledger and quarantine through
 every transition type, a release by stored null against a missing start time,
 version-guarded replays, filtered facts, handback in both directions, reset
 and replay, and an operator rebuild. The cutover needs the runbook's readiness
@@ -63,4 +64,7 @@ required during bootstrap.
 Enabling the group needs the native target role to hold SELECT, INSERT,
 UPDATE and TRUNCATE on `marketplace_review_hold_pages`, SELECT and UPDATE on
 `marketplace_review_pages` and SELECT, INSERT and UPDATE on
-`marketplace_review_summary_pages`, as the parity test grants.
+`marketplace_review_summary_pages`, and SELECT, INSERT and UPDATE on
+`marketplace_review_opportunity_work`, which the opportunity trigger on the
+hold and review pages writes in the same transaction, as the parity test
+grants.

@@ -146,6 +146,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await native.query(`GRANT SELECT,INSERT,UPDATE,TRUNCATE ON marketplace_review_hold_pages TO review_hold_target_writer;
         GRANT SELECT,UPDATE ON marketplace_review_pages TO review_hold_target_writer;
         GRANT SELECT,INSERT,UPDATE ON marketplace_review_summary_pages TO review_hold_target_writer;
+        GRANT SELECT,INSERT,UPDATE ON marketplace_review_opportunity_work TO review_hold_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_cascade_progress TO review_hold_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_poison_events,event_projection_blocked_streams TO review_hold_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO review_hold_target_writer`);
@@ -251,6 +252,13 @@ async function rows(db: PgQueryable) {
         `SELECT account_id,average_rating_as_seller::text AS seller_average,review_count_as_seller,rating_count_as_seller,rating_1_count_as_seller,
           rating_5_count_as_seller,average_rating_as_buyer::text AS buyer_average,review_count_as_buyer,rating_count_as_buyer,rating_4_count_as_buyer,
           updated_at::text AS updated_at FROM marketplace_review_summary_pages ORDER BY account_id`,
+      )
+    ).rows,
+    // The opportunity trigger on the hold and review pages marks each changed
+    // order in the same transaction.
+    opportunities: (
+      await db.query(
+        "SELECT order_id,generation::text AS generation,published_generation::text AS published FROM marketplace_review_opportunity_work ORDER BY order_id",
       )
     ).rows,
   };
@@ -412,7 +420,7 @@ it.skipIf(!config)(
       // Each comparison names the receipts so far, so a mismatch shows what
       // the native runner reported.
       async function parity() {
-        const seen = receipts.join(" ") + " DIAG " + JSON.stringify((await native.query("SELECT error_message FROM event_projection_poison_events")).rows);
+        const seen = receipts.join(" ");
         // The quarantine first: it names a refused statement, which the rows
         // would only show as missing.
         expect(await quarantineDetail(native), seen).toEqual(await quarantineDetail(inc));
