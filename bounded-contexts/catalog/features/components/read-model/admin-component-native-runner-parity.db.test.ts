@@ -508,7 +508,6 @@ it.skipIf(!config)(
       const receipts: string[] = [];
       const note = (label: string, receipt: string) => {
         receipts.push(label + "=" + receipt);
-        console.info("receipt", label, receipt);
         return receipt;
       };
       // Recovery steps until one settles or refuses, starting after `first`.
@@ -726,6 +725,8 @@ it.skipIf(!config)(
               (error: unknown) => (error instanceof Error ? error.message : "rejected"),
             ),
           );
+        note("e-generation-incumbent", JSON.stringify(await generation(inc)));
+        note("e-generation-native", JSON.stringify(await generation(native)));
         await parity();
         console.info("e: a replay over stalled facts stops natively and completes on handback");
 
