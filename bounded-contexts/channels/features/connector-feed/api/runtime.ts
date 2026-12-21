@@ -255,12 +255,24 @@ export function createConnectorFeedRuntime(
       };
     });
   }
-  async function createPairingCode(input: ConnectionQuery, seller: Seller, identify: Identify = ignoreIdentity) {
+  /**
+   * Open a ten-minute pairing request, closing any earlier pairing of the connection. With
+   * `keepPaired`, a connection whose extension is live-paired is refused with `conflict` under the
+   * same connection lock instead, so a page drawn before the extension paired cannot undo it.
+   */
+  async function createPairingCode(
+    input: ConnectionQuery,
+    seller: Seller,
+    identify: Identify = ignoreIdentity,
+    options: Readonly<{ keepPaired?: boolean }> = {},
+  ) {
     await sellerAllowed(seller, input);
     return transact(input, async (db, state) => {
       identify({ connectionId: input.connectionId, pairingId: null });
       if (state.status !== "active" && state.status !== "paused")
         throw new ConnectorPairingError("authorization-refused");
+      if (options.keepPaired && (await readAuthorityLocked(db, input, state)).inbound === "live")
+        throw new ConnectorPairingError("conflict");
       const previous = await latest(db, input.connectionId);
       if (previous) await close(db, previous);
       const pairingId = `pair_${randomUUID()}`;

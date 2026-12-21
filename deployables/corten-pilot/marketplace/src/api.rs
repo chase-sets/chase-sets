@@ -10509,6 +10509,27 @@ pub struct AutomaticSales {
     pub open_attention: u64,
 }
 
+/// A connection's browser-extension pairing (`ConnectorPairingDetail`), read only by a seller with
+/// `channels.manage`. Channels decides the state; the page only draws it.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ConnectorPairing {
+    /// `unpaired`, `code` (waiting for the extension to finish), `expired` or `paired`.
+    pub state: String,
+    /// When the waiting request ends.
+    pub code_expires_at: Option<String>,
+    /// The last time the paired extension checked in.
+    pub last_seen_at: Option<String>,
+}
+
+/// The pairing request Channels opened (`GeneratedPairingCode`). Only its end is kept: the
+/// extension finds the request through the seller's own sign-in, so its code is never read here.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairingRequest {
+    pub expires_at: String,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketCoverage {
@@ -10888,6 +10909,13 @@ pub trait ChannelCalls {
     async fn automatic_sales(&self, id: &str) -> Result<AutomaticSales, ApiError>;
     /// Turn automatic sales on or off (`orders.manage`): the committed switch, read again.
     async fn set_automatic_sales(&self, id: &str, enabled: bool) -> Result<AutomaticSales, ApiError>;
+    /// A connection's browser-extension pairing (`channels.manage`).
+    async fn connector_pairing(&self, id: &str) -> Result<ConnectorPairing, ApiError>;
+    /// Open a ten-minute request for the seller's extension to pair with a connection
+    /// (`channels.manage`; Channels refuses one that is not active or paused). It replaces an
+    /// earlier request or a pairing that is no longer live, and Channels refuses it with 409 while
+    /// the extension is paired.
+    async fn request_connector_pairing(&self, id: &str) -> Result<PairingRequest, ApiError>;
     /// The providers this seller may connect in this deployment's environment (none without
     /// `channels.manage`).
     async fn channel_providers(&self) -> Result<Vec<ChannelProvider>, ApiError>;
@@ -10955,6 +10983,17 @@ impl ChannelCalls for Caller<'_> {
     async fn set_automatic_sales(&self, id: &str, enabled: bool) -> Result<AutomaticSales, ApiError> {
         let body = serde_json::json!({ "enabled": enabled });
         let path = format!("{CHANNEL_CONNECTIONS}/{}/automatic-sales", segment(id));
+        Ok(self.write(self.request(Method::POST, &path, CHANNELS).json(&body)).await?.0)
+    }
+
+    async fn connector_pairing(&self, id: &str) -> Result<ConnectorPairing, ApiError> {
+        self.read(&format!("{CHANNEL_CONNECTIONS}/{}/connector-pairing", segment(id)), CHANNELS).await
+    }
+
+    async fn request_connector_pairing(&self, id: &str) -> Result<PairingRequest, ApiError> {
+        // Channels refuses with 409, under the connection's lock, while the extension is paired.
+        let path = format!("{CHANNEL_CONNECTIONS}/{}/connector-pairing/code", segment(id));
+        let body = serde_json::json!({ "keepPaired": true });
         Ok(self.write(self.request(Method::POST, &path, CHANNELS).json(&body)).await?.0)
     }
 
