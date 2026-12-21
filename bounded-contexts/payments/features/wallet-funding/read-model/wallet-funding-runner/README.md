@@ -33,8 +33,9 @@ transaction:
 Every throw in the fold (a `TypeError` from a null spread target or
 `Object.values(null)`, `.some` of a value that is not an array, a malformed
 attention entry, an amount that is not a two-place decimal string at most
-9999999999.99, a sum above it) and every PostgreSQL rejection (a quote with no
-account) quarantines the stream on both sides and writes nothing. The plan is
+9999999999.99, a sum above it) and every permanent PostgreSQL rejection (a
+quote with no account) quarantines the stream on both sides and writes
+nothing. A transient SQLSTATE retries, as the incumbent's does. The plan is
 `plan` in `src/lib.rs`; the read and write run in `src/postgres.rs`.
 
 The reset is the group's `truncate-owned-tables` over its one table, through
@@ -56,7 +57,8 @@ pass; the incumbent applies it:
 - a bind that is an array or object (node-postgres sends a PostgreSQL array
   literal or `JSON.stringify` text in JavaScript's member order);
 - a stream id whose slice splits a surrogate pair;
-- a stored number beyond the double range (`1e400`), which does not parse.
+- a number beyond the double range (`1e400`) in a stored state or a fact
+  payload, which does not parse.
 
 Payments writes none of these. The census before wiring should look for them.
 
@@ -64,10 +66,26 @@ Payments writes none of these. The census before wiring should look for them.
 
 `wallet-funding-native-runner-parity.db.test.ts` runs the example binary
 against the incumbent on separate schemas of one disposable database over the
-same stored facts. It compares every column but `updated_at`, the checkpoint,
-the ledger and quarantine through every fold branch, property keys, binds,
+same stored facts. It compares every column but `updated_at`, the ledger and
+quarantine through every fold branch, property keys, binds,
 the stream slice and filters, handback in both directions, truncate and
 replay, operator rebuild, a foreign-key dependent, the handler's throws and
-PostgreSQL rejections with their retries, and the stalls. The cutover needs
-the runbook's readiness fingerprint and handback rehearsal like any other
-group.
+PostgreSQL rejections with their retries, and the stalls. The native
+checkpoint is pinned through the receipts; the two sides' checkpoints are not
+compared.
+
+The cutover needs the runbook's readiness fingerprint and handback rehearsal
+like any other group. Three reads depend on this table, so a native
+stall or handback lag delays them:
+
+- `fundingIdForProcessorReference` (`read-model/queries.ts`) is the webhook
+  fallback for a webhook with no `wfp_` id; with no page the webhook is not
+  handled;
+- `reconcile` (`api/runtime.ts`) chooses its candidates from page state, so a
+  stale page can hide a funding with a pending refund;
+- `listWalletFundings` (`read-model/queries.ts`) lists an account's
+  fundings.
+
+The table is UNLOGGED (`support/runtime-support/unlogged-projection-migrations.ts`),
+so a crash or failover empties it and the group recovers by truncate and
+replay through the native recovery.

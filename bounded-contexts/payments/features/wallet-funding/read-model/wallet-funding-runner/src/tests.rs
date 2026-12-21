@@ -197,6 +197,21 @@ fn the_fold_is_the_incumbent_text() {
         (
             include_str!("../../../domain/domain.ts"),
             &[
+                r##"import {
+  addMoney,
+  compareMoney,
+  normalizeMoneyAmount,
+  PaymentsDomainError,
+} from "../../../support/runtime-support/common";
+"##,
+                r##"  normalizeRefundOperation,
+  refundAttentionKey,
+  refundObservationConflict,
+  type WalletFundingRefundAttention,
+  type WalletFundingRefundOperation,
+  type WalletFundingRefundObservation,
+} from "./refund-operation";
+"##,
                 r##"export const initialWalletFundingState: WalletFundingState = {
   quote: null,
   status: null,
@@ -335,6 +350,10 @@ fn the_fold_is_the_incumbent_text() {
     return -cents;
   }
   return cents;
+}
+"##,
+                r##"export function tryMoneyToCents(value: string): bigint | null {
+  return parseMoneyCents(value);
 }
 "##,
                 r##"export function moneyToCents(value: string): bigint {

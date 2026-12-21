@@ -692,11 +692,13 @@ it.skipIf(!config)(
         note("s-setup", await probe());
         await ts();
         await parity();
+        const stalledAt: Record<string, number> = {};
         for (const [label, id, type, data] of stalls) {
           const ledgerBefore = await ledger(native);
           const blockedBefore = (await quarantineDetail(native)).blocked;
           const before = (await rows(native)).find((p) => p.funding_id === id);
           const position = await fund(type, id, data);
+          stalledAt[label] = position;
           note(label + "-native", await probe());
           expect((await checkpoint(native)).pos).toBe(String(position - 1));
           const stalled = await ledger(native);
@@ -722,6 +724,11 @@ it.skipIf(!config)(
         for (const db of [native, inc])
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
         note("e-steps", await recoverUntilSettled(probe));
+        // The native replay stops at the first unported fact, not at the
+        // blocked streams: its ledger and checkpoint show where.
+        const atC = (await ledger(native)).find((r) => Number(r.global_position) === stalledAt.c);
+        note("e-native-c", atC ? String(atC.status) : "none");
+        note("e-native-checkpoint", String(Number((await checkpoint(native))?.pos ?? Number.NaN) - stalledAt.c!));
         let incumbentRebuild = "completed";
         await leased(otherControl, "wallet-funding-incumbent", (ctx) =>
           syncProjectionGroup(incumbent(inc, source).group, ctx),
