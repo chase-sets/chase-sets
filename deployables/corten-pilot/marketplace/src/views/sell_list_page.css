@@ -135,9 +135,6 @@
 .tinted {
   background: var(--color-surface-2);
 }
-.empty {
-  justify-items: start;
-}
 .badges {
   display: flex;
   flex-wrap: wrap;

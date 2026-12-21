@@ -4853,7 +4853,7 @@ async fn an_empty_cart_offers_to_keep_shopping() {
     assert!(page.contains("Your buy cart is empty"), "{page}");
     assert!(page.contains("Checkout protection stays visible"), "{page}");
     assert!(
-        html.contains(r#"class="cart-item__empty cart-item__cart-empty""#),
+        html.contains(r#"class="empty-state__empty-state" aria-label="Your buy cart is empty" data-state="empty"#),
         "the empty cart keeps the focused empty-state treatment: {html}"
     );
     assert!(html.contains(r#"href="http://localhost:7753/search">Keep shopping<"#), "{html}");
