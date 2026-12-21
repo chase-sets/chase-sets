@@ -8,9 +8,11 @@ revision 1, checkpoint
 `customer-feedback-csat-invitation-projection:customer-feedback:v1`), its
 leased truncating reset and replay and the operator's blocked-stream retry.
 Its tests pin its settings to Customer Feedback's worker-graph contract and
-`context.json`, its handler set to the CSAT runtime's, its statements to the
-incumbent's text and its retention decode to `privacy/domain/policy.ts`,
-with a fingerprint of both whole files. This crate has no worker selection,
+`context.json`, its handler set and its no-`at` policy resolution to the
+CSAT runtime's, its statements to the incumbent's text, its retention decode
+to `privacy/domain/policy.ts` (with a fingerprint of both whole files), and
+its policy read to `listActivePolicyDocuments`' filter and order and
+`pickEffectiveCandidate`'s window. This crate has no worker selection,
 grant, readiness, wake, session or serving change.
 
 The shared runner owns the sessions, lease, transaction, application ledger
@@ -79,12 +81,14 @@ pass; the incumbent applies the fact or quarantines it:
   an array or object invitation id or time in the audit id's template;
 - a retention field written as a string or an array, which `Number` coerces
   and this port does not;
-- a policy window bound outside the years 100 through 9999;
+- a policy window bound outside the years 100 through 9999, or `infinity`;
 - a number beyond the double range (`1e400`) in a fact payload, which does
   not parse.
 
 The invitation decider and the policy commands write none of these. The
-census before wiring should look for them.
+census before wiring should look for them. The parity test exercises the
+array and object binds and the string retention field; an `infinity` bound
+and a policy number beyond the double range are not exercised.
 
 Two timing differences do not change what is written for any stored fact
 and document: the incumbent's resolver may serve a candidate set it read up
@@ -99,8 +103,8 @@ replay at a different time on either side.
 against the incumbent on separate schemas of one disposable database over the
 same stored facts and policy documents. It compares every column of both
 tables, the ledger and quarantine through every fact type, the redaction
-scopes and holds, the default and an active policy's audit cutoff, replays
-and stale versions, handback in both directions, truncate and replay,
+scopes and holds, the default and an active policy's audit cutoff, replays,
+handback in both directions, truncate and replay,
 operator rebuild, a foreign-key dependent, the handler's throws, a refused
 policy and PostgreSQL rejections with their retries, and the stalls. The
 native checkpoint is pinned through the receipts; the two sides'

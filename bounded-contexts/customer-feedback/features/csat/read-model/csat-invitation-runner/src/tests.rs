@@ -1,5 +1,7 @@
 use super::*;
-use crate::policy::{Candidate, DEFAULT_STRUCTURAL_AUDIT_DAYS, Outcome, decode, resolve};
+use crate::policy::{
+    ACTIVE_SQL, Candidate, DEFAULT_STRUCTURAL_AUDIT_DAYS, Outcome, decode, resolve,
+};
 use serde_json::json;
 
 const INCUMBENT_LENGTH: usize = 11731;
@@ -438,4 +440,121 @@ fn the_statements_are_the_incumbent_text() {
         (POLICY_LENGTH, POLICY_FNV),
         "policy.ts changed: revisit the retention decode"
     );
+}
+
+/// The replay is the incumbent subscription as Customer Feedback's worker
+/// graph contract records it.
+#[test]
+fn the_replay_matches_the_worker_graph_contract() {
+    let contract: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/worker-graph.contract.json"
+    ))
+    .unwrap();
+    let found: Vec<&Value> = contract["runners"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["projectionName"] == json!(PROJECTION))
+        .collect();
+    assert_eq!(found.len(), 1);
+    let s = found[0];
+    assert_eq!(s["subscriptionName"], json!(REPLAY.subscription));
+    assert_eq!(s["handlerKind"], json!("projection"));
+    assert_eq!(s["sourceContextName"], json!(REPLAY.source));
+    assert_eq!(s["targetContextName"], json!(REPLAY.target));
+    assert_eq!(s["subscriptionVersion"], json!(REPLAY.version));
+    assert_eq!(s["checkpointKey"], json!(REPLAY.checkpoint));
+    assert_eq!(s["errorPolicy"], json!("strict-per-stream"));
+    assert_eq!(
+        s["checkpointBatchSize"],
+        json!(REPLAY.checkpoint_stride.get())
+    );
+    assert!(matches!(REPLAY.cascades, Cascades::Disabled));
+    for unset in [
+        "projectionCascadeChunkSize",
+        "projectionTransactionTimeoutMs",
+        "projectionStatementTimeoutMs",
+    ] {
+        assert_eq!(s[unset], json!("<undefined>"), "{unset}");
+    }
+    assert_eq!(s["inlineApply"], json!(false));
+    assert_eq!(s["streamPrefixes"], json!(STREAM_PREFIXES));
+    assert_eq!(s["eventTypes"], json!(EVENT_TYPES));
+    let mut handlers: Vec<&str> = s["handlers"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    handlers.sort_unstable();
+    assert_eq!(handlers, EVENT_TYPES);
+}
+
+/// `context.json` declares the group: its two owned tables, truncated on
+/// reset, at the default revision. The handler set is the CSAT runtime's own,
+/// over the context's pool, and resolves the retention policy with no `at`,
+/// so at the current instant.
+#[test]
+fn the_context_declares_the_truncated_group() {
+    let context: Value = serde_json::from_str(include_str!("../../../../../context.json")).unwrap();
+    let groups: Vec<&Value> = context["projectionGroups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|g| g["projectionName"] == json!(PROJECTION))
+        .collect();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0]["ownedTables"], json!(OWNED_TABLES));
+    assert_eq!(groups[0]["resetStrategy"], json!("truncate-owned-tables"));
+    assert_eq!(groups[0]["sourceContextNames"], json!([REPLAY.source]));
+    assert!(groups[0].get("projectionRevision").is_none());
+    assert!(groups[0].get("handlerKind").is_none());
+    assert_eq!(REPLAY.revision, 1);
+    let runtime = include_str!("../../../api/runtime.ts").replace("\r\n", "\n");
+    assert!(runtime.contains(
+        r#"      createProjectionHandlerSet({
+        projectionName: "customer-feedback-csat-invitation-projection",
+        handlers: buildCsatInvitationProjectionHandlers(deps.db, {
+          resolveRetentionPolicy,
+        }),
+      }),"#
+    ));
+    assert!(runtime.contains(
+        r#"  const resolveRetentionPolicy = async (at?: string): Promise<CustomerFeedbackRetentionPolicyValue> =>
+    deps.policies
+      ? (await deps.policies.resolvePolicy(customerFeedbackRetentionPolicy, at ? { at } : undefined)).value
+      : customerFeedbackRetentionPolicy.defaultValue;"#
+    ));
+}
+
+/// The candidates are `listActivePolicyDocuments`' rows in its order, and
+/// the pick is `pickEffectiveCandidate`'s half-open window.
+#[test]
+fn the_policy_read_is_the_incumbent_resolver() {
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let queries = words(include_str!(
+        "../../../../../../../infrastructure/platform-policy/queries.ts"
+    ));
+    let tail = "FROM platform_policy_documents WHERE policy_key = $1 AND status = 'active' ORDER BY effective_from DESC, updated_at DESC, document_id DESC";
+    assert!(words(ACTIVE_SQL).ends_with(tail));
+    let listed = queries
+        .split(
+            "export async function listActivePolicyDocuments(db: PgQueryable, policyKey: string)",
+        )
+        .nth(1)
+        .unwrap();
+    assert!(listed.split("export ").next().unwrap().contains(tail));
+    let resolver = words(include_str!(
+        "../../../../../../../infrastructure/platform-policy/resolver.ts"
+    ));
+    assert!(resolver.contains(&words(
+        r#"const atMs = Date.parse(at);
+  for (const candidate of candidates) {
+    const fromMs = Date.parse(candidate.effectiveFrom);
+    const untilMs = candidate.effectiveUntil === null ? null : Date.parse(candidate.effectiveUntil);
+    if (fromMs <= atMs && (untilMs === null || atMs < untilMs)) {
+      return candidate;
+    }
+  }"#
+    )));
 }

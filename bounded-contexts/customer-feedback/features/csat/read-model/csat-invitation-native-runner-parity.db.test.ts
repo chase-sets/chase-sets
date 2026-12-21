@@ -364,10 +364,18 @@ it.skipIf(!config)(
         });
         return Number(fact!.globalPosition);
       }
-      const at = "2026-12-01T00:00:00.000Z";
-      const acted = "2026-11-30T12:00:00.000Z";
-      // Before the default seven-year structural audit window.
-      const old = "2001-01-01T00:00:00.000Z";
+      // Times relative to today, so the audit cutoffs below hold on any run
+      // date: `at` is inside the default seven-year structural audit window
+      // and `old` is outside it but inside the 10000-day window.
+      const day = 86_400_000;
+      const midnight = Math.floor(Date.now() / day) * day;
+      const iso = (ms: number) => new Date(ms).toISOString();
+      const at = iso(midnight - day);
+      const acted = iso(midnight - day - day / 2);
+      const old = iso(midnight - 3000 * day);
+      // A stored time read back through to_jsonb renders in the session's time
+      // zone, so compare instants.
+      const sameInstant = (value: unknown) => expect(Date.parse(String(value))).toBe(Date.parse(at));
       const stream = (id: string) => "customer-feedback.csat-invitation-" + id;
       const fact = (type: string, id: string, data: Record<string, unknown> = {}, streamId = stream(id)) =>
         appendTo(streamId, "customer-feedback." + type, { invitationId: id, ...data } as JsonObject);
@@ -421,7 +429,9 @@ it.skipIf(!config)(
       }
       async function retire(...ids: string[]) {
         for (const db of [native, inc])
-          await db.query("UPDATE platform_policy_documents SET status='retired' WHERE document_id=ANY($1::text[])", [ids]);
+          await db.query("UPDATE platform_policy_documents SET status='retired' WHERE document_id=ANY($1::text[])", [
+            ids,
+          ]);
       }
       const ts = (db = inc, c = otherControl, owner = "csat-incumbent") =>
         leased(c, owner, (ctx) => incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }));
@@ -462,7 +472,7 @@ it.skipIf(!config)(
           samplingDecision: { sampled: true, rate: 0.25, policySchemaVersion: 2 },
           samplingPolicySchemaVersion: 2,
           issuedAt: at,
-          expiresAt: "2026-12-31T00:00:00.000Z",
+          expiresAt: iso(midnight + 30 * day),
         });
         await fact("invitation.presented", "inv_a", { presentedAt: at });
         await fact("invitation.presented", "inv_a", { presentedAt: acted });
@@ -532,12 +542,12 @@ it.skipIf(!config)(
           comment: null,
           rating: 2,
           follow_up_consent: true,
-          presented_at: "2026-12-01T00:00:00+00:00",
           sampling_decision: { sampled: true, rate: 0.25, policySchemaVersion: 2 },
           privacy_hold: { holdId: "h_inv_a", reason: "legal", actorId: "usr_1", placedAt: at, releasedAt: at },
           subject_account_id: "acc_1",
           last_stream_version: 9,
         });
+        sameInstant((await invitation("inv_a"))?.presented_at);
         expect(await invitation("inv_b")).toMatchObject({
           state: "revoked",
           public_reference: null,
@@ -551,7 +561,11 @@ it.skipIf(!config)(
           follow_up_consent: false,
         });
         expect(await invitation("inv_c")).toMatchObject({ state: "expired", source_entity_id: "[redacted]" });
-        expect(await invitation("inv_d")).toMatchObject({ state: "eligible", subject_kind: "buyer", last_stream_version: 3 });
+        expect(await invitation("inv_d")).toMatchObject({
+          state: "eligible",
+          subject_kind: "buyer",
+          last_stream_version: 3,
+        });
         expect(await invitation("7")).toMatchObject({ state: "presented" });
         expect(await invitation("inv_none")).toBeUndefined();
         expect(await invitation("inv_z")).toBeUndefined();
@@ -711,7 +725,8 @@ it.skipIf(!config)(
         ];
         const stalledAt: Record<string, number> = {};
         for (const [label, append, policies] of stalls) {
-          if (policies.length) await policy("pol_text", { ...retention, structuralAuditDays: "7" }, "2020-01-01T00:00:00.000Z");
+          if (policies.length)
+            await policy("pol_text", { ...retention, structuralAuditDays: "7" }, "2020-01-01T00:00:00.000Z");
           const ledgerBefore = await ledger(native);
           const blockedBefore = (await quarantineDetail(native)).blocked;
           const before = await rows(native);
@@ -733,7 +748,7 @@ it.skipIf(!config)(
           await parity();
           if (policies.length) await retire(...policies);
         }
-        expect(await invitation("inv_s1")).toMatchObject({ presented_at: "2026-12-01T00:00:00+00:00" });
+        sameInstant((await invitation("inv_s1"))?.presented_at);
         expect((await rows(native)).audit.find((a) => a.audit_id === "inv_s2:hold-released:" + at)).toMatchObject({
           actor_id: '{"id":"usr"}',
         });
@@ -780,5 +795,38 @@ it.skipIf(!config)(
   600_000,
 );
 
-// Pinned after the first run against both servers.
-const RECEIPTS: string[] = [];
+// Identical on PostgreSQL 18 and 16.
+const RECEIPTS = [
+  "empty=applied 0 0",
+  "a=applied 28 26",
+  "b-incumbent=1",
+  "b-native=applied 30 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-current=current",
+  "f-after=applied 30 0",
+  "g-steps=reset,completed",
+  "g-after=applied 30 0",
+  "h-rebuild=recovery stalled",
+  "p=applied 32 2",
+  "d=applied 46 14",
+  'd-blocked=[["customer-feedback.csat-invitation-inv_q1",1],["customer-feedback.csat-invitation-inv_q2",0],["customer-feedback.csat-invitation-inv_q3",0],["customer-feedback.csat-invitation-inv_q4",0],["customer-feedback.csat-invitation-inv_q5",0],["customer-feedback.csat-invitation-inv_q6",0],["customer-feedback.csat-invitation-inv_q7",0]]',
+  "d-retry=still blocked",
+  "d-retry-none=already resolved",
+  "d-retry-incumbent=still-blocked",
+  "s-setup=applied 50 4",
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 51 0",
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 52 0",
+  "u-native=page refused",
+  "u-incumbent=1",
+  "u-resume=applied 53 0",
+  "e-steps=reset,recovery database error",
+  "e-native-c=transient",
+  "e-native-checkpoint=-1",
+  "e-incumbent=Projection group 'customer-feedback.customer-feedback-csat-invitation-projection' cannot complete rebuild with blocked streams.",
+];
