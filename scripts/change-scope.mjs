@@ -262,6 +262,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/catalog/features/attention-queue/read-model/attention-dismissal-runner",
   "bounded-contexts/catalog/features/blueprints/read-model/admin-blueprint-runner",
   "bounded-contexts/catalog/features/blueprints/read-model/blueprint-runner",
+  "bounded-contexts/catalog/features/catalog-items/read-model/catalog-item-runner",
   "bounded-contexts/catalog/features/categories/read-model/admin-category-runner",
   "bounded-contexts/catalog/features/categories/read-model/category-runner",
   "bounded-contexts/catalog/features/components/read-model/admin-component-runner",
