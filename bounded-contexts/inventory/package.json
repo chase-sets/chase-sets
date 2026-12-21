@@ -40,7 +40,7 @@
     "@chase-sets/primitives": "workspace:*",
     "@chase-sets/product-selection": "workspace:*",
     "@chase-sets/tcgplayer-market-observations": "workspace:*",
-    "hono": "^4.13.13"
+    "hono": "^4.13.16"
   },
   "devDependencies": {
     "@chase-sets/catalog": "workspace:*"
