@@ -52,19 +52,19 @@ pub const DELETE_SQL: &str =
     "DELETE FROM catalog_resolved_product_measures WHERE catalog_item_id = $1";
 /// `replaceResolvedProductMeasures`'s statement for each product.
 pub const UPSERT_SQL: &str = r#"INSERT INTO catalog_resolved_product_measures (
-           product_id,
-           catalog_item_id,
-           selected_options,
-           measure_snapshot,
-           missing_reason,
-           updated_at
-         ) VALUES ($1, $2, $3, $4, NULL, now())
-         ON CONFLICT (product_id) DO UPDATE SET
-           catalog_item_id = EXCLUDED.catalog_item_id,
-           selected_options = EXCLUDED.selected_options,
-           measure_snapshot = EXCLUDED.measure_snapshot,
-           missing_reason = EXCLUDED.missing_reason,
-           updated_at = EXCLUDED.updated_at"#;
+         product_id,
+         catalog_item_id,
+         selected_options,
+         measure_snapshot,
+         missing_reason,
+         updated_at
+       ) VALUES ($1, $2, $3, $4, NULL, now())
+       ON CONFLICT (product_id) DO UPDATE SET
+         catalog_item_id = EXCLUDED.catalog_item_id,
+         selected_options = EXCLUDED.selected_options,
+         measure_snapshot = EXCLUDED.measure_snapshot,
+         missing_reason = EXCLUDED.missing_reason,
+         updated_at = EXCLUDED.updated_at"#;
 
 /// The statement and its binds: `None` is SQL NULL, otherwise the text
 /// node-postgres sends for the incumbent's value.

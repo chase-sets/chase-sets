@@ -567,9 +567,10 @@ it.skipIf(!config)(
         console.info("d: throws and PostgreSQL rejections quarantine the same streams; retries match");
 
         // An array item id (a PostgreSQL array literal) and an object product
-        // id (its JSON.stringify text): the incumbent writes each; the native
-        // runner stalls the group without writing, and the incumbent applies
-        // each on handback.
+        // id (its JSON.stringify text): the incumbent applies each (the
+        // literal deletes no item's rows; the object id is written); the
+        // native runner stalls the group without writing, and the incumbent
+        // applies each on handback.
         const stalledAt: Record<string, number> = {};
         for (const [label, append, check] of [
           [
@@ -579,8 +580,11 @@ it.skipIf(!config)(
                 catalogItemId: ["ci_3"],
                 products: [],
               }),
-            async (db: PgQueryable) =>
-              expect((await rows(db)).measures.some((r) => r.catalog_item_id === "ci_3")).toBe(true),
+            // The array literal matches no item, so ci_3's rows stay as they were.
+            async (db: PgQueryable, before: Awaited<ReturnType<typeof rows>>) =>
+              expect((await rows(db)).measures.filter((r) => r.catalog_item_id === "ci_3")).toEqual(
+                before.measures.filter((r) => r.catalog_item_id === "ci_3"),
+              ),
           ],
           [
             "o",
@@ -589,7 +593,7 @@ it.skipIf(!config)(
                 catalogItemId: "ci_3",
                 products: [{ productId: { p: 1 }, selectedOptions: [] }],
               }),
-            async (db: PgQueryable) =>
+            async (db: PgQueryable, _before: Awaited<ReturnType<typeof rows>>) =>
               expect((await rows(db)).measures.filter((r) => r.catalog_item_id === "ci_3")).toMatchObject([
                 { product_id: '{"p":1}', selected_options: "[]" },
               ]),
@@ -614,7 +618,7 @@ it.skipIf(!config)(
           note(label + "-resume", await probe());
           await ts();
           await parity();
-          await check(native);
+          await check(native, rowsBefore);
         }
         console.info("c, o: array and object binds stall the native group; the incumbent applies them on handback");
 
