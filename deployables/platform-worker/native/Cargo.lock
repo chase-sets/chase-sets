@@ -651,6 +651,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-customer-feedback-case-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-customer-feedback-csat-invitation-runner"
 version = "0.1.0"
 dependencies = [
@@ -1414,6 +1426,7 @@ dependencies = [
  "chase-sets-collections-saved-list-valuation-runner",
  "chase-sets-commercial-terms-account-runner",
  "chase-sets-commercial-terms-attention-runner",
+ "chase-sets-customer-feedback-case-runner",
  "chase-sets-customer-feedback-csat-invitation-runner",
  "chase-sets-discovery-category-runner",
  "chase-sets-discovery-feed-row-runner",

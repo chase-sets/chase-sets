@@ -362,6 +362,8 @@ groups! {
         streams: chase_sets_auth_session_runner::STREAM_PREFIXES;
     "csat-invitation" => chase_sets_customer_feedback_csat_invitation_runner,
         streams: chase_sets_customer_feedback_csat_invitation_runner::STREAM_PREFIXES;
+    "feedback-case" => chase_sets_customer_feedback_case_runner,
+        streams: chase_sets_customer_feedback_case_runner::STREAM_PREFIXES;
 }
 
 /// One subscription of a group that reads several sources: its replay contract,
