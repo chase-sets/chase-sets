@@ -1112,6 +1112,7 @@
   "ssb.ui.page.provider.units.and.requests": "{providerKey} units / requests",
   "ssb.ui.page.preview.sample.caption": "Bounded Scope Sync Batch preview sample",
   "ssb.ui.page.confirm.and.enqueue": "Confirm and enqueue",
+  "ssb.ui.page.excluded.units": "Units with no equivalent: {units}",
   "ssb.ui.page.state": "State",
   "ssb.ui.page.attempts": "Attempts",
   "ssb.ui.page.unit.reason": "Reason: {reason}",

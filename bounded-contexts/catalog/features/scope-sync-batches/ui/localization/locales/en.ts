@@ -83,6 +83,7 @@ export const catalogScopeSyncBatchesEnglishTranslations = {
   "catalog.features.scopeSyncBatches.ui.page.provider.units.and.requests": "{providerKey} units / requests",
   "catalog.features.scopeSyncBatches.ui.page.preview.sample.caption": "Bounded Scope Sync Batch preview sample",
   "catalog.features.scopeSyncBatches.ui.page.confirm.and.enqueue": "Confirm and enqueue",
+  "catalog.features.scopeSyncBatches.ui.page.excluded.units": "Units with no equivalent: {units}",
   "catalog.features.scopeSyncBatches.ui.page.state": "State",
   "catalog.features.scopeSyncBatches.ui.page.attempts": "Attempts",
   "catalog.features.scopeSyncBatches.ui.page.unit.reason": "Reason: {reason}",
