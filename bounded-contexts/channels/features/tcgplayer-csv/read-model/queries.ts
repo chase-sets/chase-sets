@@ -279,9 +279,13 @@ export async function readTcgplayerConditionMappingInputs(
 
 export async function readSnapshotRowsById(
   db: PgQueryable,
-  input: Readonly<{ snapshotId: string; maxRows: number }>,
+  input: Readonly<{ snapshotId: string; maxRows: number; externalKeys?: readonly string[] }>,
 ): ReturnType<typeof readSnapshotRows> {
-  assertClosedRecord(input, ["snapshotId", "maxRows"], "snapshot rows by ID input");
+  assertClosedRecord(
+    input,
+    ["snapshotId", "maxRows", ...(input.externalKeys ? ["externalKeys"] : [])],
+    "snapshot rows by ID input",
+  );
   assertBoundedText(input.snapshotId, "snapshotId");
   assertSafeInteger(input.maxRows, 1, tcgplayerLocalSnapshotRowCeiling, "maxRows");
   const identity = await db.query<{ connection_id: string; surface: "live" | "staged" }>(
@@ -292,9 +296,10 @@ export async function readSnapshotRowsById(
   return row ? readSnapshotRows(db, { ...input, connectionId: row.connection_id, surface: row.surface }) : null;
 }
 
+/** With `externalKeys` only those rows are returned, while completeness still covers the whole stored snapshot. */
 async function readSnapshotRows(
   db: PgQueryable,
-  input: ReadLatestSnapshotRowsInput & Readonly<{ snapshotId?: string }>,
+  input: ReadLatestSnapshotRowsInput & Readonly<{ snapshotId?: string; externalKeys?: readonly string[] }>,
 ): Promise<Readonly<{
   snapshot: ChannelInventorySnapshot;
   rows: readonly ChannelInventorySnapshotRow[];
@@ -331,9 +336,20 @@ async function readSnapshotRows(
     row_number: number;
   }>(
     `SELECT external_key,condition_text,total_quantity,pending_quantity_delta,price_amount_text,price_amount_minor,reference_columns,row_number
-     FROM channel_inventory_snapshot_rows WHERE snapshot_id=$1 ORDER BY row_number LIMIT $2`,
-    [snapshot.snapshot_id, input.maxRows + 1],
+     FROM channel_inventory_snapshot_rows
+     WHERE snapshot_id=$1 AND ($3::text[] IS NULL OR external_key=ANY($3::text[])) ORDER BY row_number LIMIT $2`,
+    [snapshot.snapshot_id, input.maxRows + 1, input.externalKeys ?? null],
   );
+  const storedRowCount = input.externalKeys
+    ? number(
+        (
+          await db.query<{ count: string | number }>(
+            "SELECT count(*) AS count FROM channel_inventory_snapshot_rows WHERE snapshot_id=$1",
+            [snapshot.snapshot_id],
+          )
+        ).rows[0]?.count,
+      )
+    : null;
   const mappedSnapshot: ChannelInventorySnapshot = {
     snapshotId: snapshot.snapshot_id,
     snapshotGeneration: number(snapshot.snapshot_generation),
@@ -366,12 +382,13 @@ async function readSnapshotRows(
     capturedAt: mappedSnapshot.capturedAt,
     capturedAtSource: mappedSnapshot.capturedAtSource,
   }));
+  const total = storedRowCount ?? mappedRows.length;
   return {
     snapshot: mappedSnapshot,
     rows: mappedRows,
     membershipCompleteness:
-      !overflow && mappedRows.length === mappedSnapshot.parsedRowCount
-        ? { kind: "complete", total: mappedRows.length }
+      !overflow && total === mappedSnapshot.parsedRowCount
+        ? { kind: "complete", total }
         : { kind: "bounded-incomplete", reason: "parsed-row-count-mismatch" },
   };
 }

@@ -40,6 +40,7 @@ import { buildChannelOutboundOperationReactionHandlers } from "../../outbound-sy
 import { createConnectorTransportRoutes } from "../api/transport-routes";
 import type { ConnectorTransportServices } from "../api/transport";
 import { connectorTransportPolicy, type ConnectorPolicy } from "../domain/policy";
+import { channelOutboundKillSwitchPolicy } from "../../reconciliation/domain/policy";
 
 const baseUrl = process.env.TEST_DATABASE_URL;
 if (!baseUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is required for connector transport DB tests.");
@@ -394,6 +395,42 @@ export function transportDatabase(
             transportContext,
           )
         : await runtime.createPolicyDocument(channelHealthPolicy, params, transportContext);
+      const events = await store.readStream({
+        streamId: `platform-policy.document-${result.documentId}`,
+        fromVersion: result.version,
+      });
+      const handlers = services.projectors.find(
+        (projector) => projector.projectionName === "platform-policy-document-projection",
+      )?.handlers;
+      if (!handlers) throw new Error("missing-owned-policy-projector");
+      for (const event of events) {
+        const handler = handlers[event.eventType];
+        if (handler) await handler(toTransportEvent(event));
+      }
+    },
+    /** Publishes the operator stop for exactly these connections; an empty list releases every one. */
+    async operatorStop(connectionIds: readonly string[]) {
+      const store = createPostgresEventStore({ pool: pools.channels });
+      const runtime = createPolicyRuntime({ eventStore: store, db: pools.channels });
+      const existing = await pools.channels.query<{ document_id: string }>(
+        "SELECT document_id FROM platform_policy_documents WHERE policy_key=$1",
+        [channelOutboundKillSwitchPolicy.policyKey],
+      );
+      const params = {
+        status: "active" as const,
+        value: { heldProviderKeys: [], heldConnectionIds: [...connectionIds].sort() },
+        effectiveFrom: "2026-01-01T00:00:00Z",
+        effectiveUntil: null,
+        actorUserId: seller.userId,
+      };
+      const result = existing.rows[0]
+        ? await runtime.revisePolicyDocument(
+            channelOutboundKillSwitchPolicy,
+            existing.rows[0].document_id,
+            params,
+            transportContext,
+          )
+        : await runtime.createPolicyDocument(channelOutboundKillSwitchPolicy, params, transportContext);
       const events = await store.readStream({
         streamId: `platform-policy.document-${result.documentId}`,
         fromVersion: result.version,

@@ -6,6 +6,7 @@ import {
   manualAttentionQuerySql,
   readManualAttentionContributions,
 } from "../../manual-sync/read-model/attention-query";
+import { SNAPSHOT_AGE_MEMBER_ID } from "../../reconciliation/domain/snapshot-age";
 import { ChannelAttentionError, type ChannelConnectionAttention } from "../domain/contracts";
 import { readConnectorAttentionContributions } from "./connector-contribution";
 import { readOrderAttentionBatch } from "./order-contributions";
@@ -15,7 +16,8 @@ const openHealthSql = `SELECT health.connection_id, reason, (reason->'opening'->
   WHERE health.account_id=$1 AND reason->>'state' <> 'closed'
     AND NOT (reason->>'reasonCode'='drift' AND EXISTS (
       SELECT 1 FROM channel_reconciliation_state AS run WHERE run.connection_id=health.connection_id
-        AND run.account_id=health.account_id AND run.drift_generation->>'fingerprint'=reason->>'fingerprint'
+        AND run.account_id=health.account_id AND run.provider_key<>'tcgplayer'
+        AND run.drift_generation->>'fingerprint'=reason->>'fingerprint'
         AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(run.drift_generation->'members') AS member
           WHERE member->>'kind' IN ('foreign-edit','structural'))))
     AND NOT EXISTS (SELECT 1 FROM channel_connection_attention AS attention
@@ -23,6 +25,22 @@ const openHealthSql = `SELECT health.connection_id, reason, (reason->'opening'->
         AND attention.reason_code=reason->>'reasonCode'
         AND attention.reason_generation=(reason->>'generation')::bigint
         AND attention.fingerprint=reason->>'fingerprint' AND attention.resolved_at IS NOT NULL)`;
+
+/** Listings that need a look: open channel edits and structural differences, never the snapshot's own age. */
+const openDriftMemberSql = `member->>'settlement'='open' AND member->>'kind' IN ('foreign-edit','structural')
+          AND member->>'identity'<>'${SNAPSHOT_AGE_MEMBER_ID}'`;
+
+/**
+ * TCGplayer health says only whether its Live evidence is usable, so its listing differences open no health
+ * reason and are attention of their own.
+ */
+const openListingDriftSql = `SELECT run.connection_id, run.updated_at AS opened_at
+  FROM channel_reconciliation_state AS run
+  JOIN channel_connections AS connection ON connection.connection_id=run.connection_id
+    AND connection.account_id=run.account_id AND connection.status<>'disconnected'
+  WHERE run.account_id=$1 AND run.provider_key='tcgplayer' AND run.drift_generation IS NOT NULL
+    AND EXISTS (SELECT 1 FROM jsonb_array_elements(run.drift_generation->'members') AS member
+      WHERE ${openDriftMemberSql})`;
 
 export async function readConnectionAttention(
   db: PgQueryable,
@@ -34,10 +52,12 @@ export async function readConnectionAttention(
     connectionId === null
       ? `
     WITH manual AS (${manualAttentionQuerySql}), health AS (${openHealthSql}),
+    drift AS (${openListingDriftSql}),
     eligible AS (SELECT connection_id, observed_at::timestamptz AS opened_at,
       CASE WHEN clamp_state='recovery' OR run_state='application-unknown' THEN $3::int ELSE $4::int END AS severity_rank FROM manual
       UNION ALL SELECT connection_id, opened_at,
         CASE WHEN reason->>'state'='failing' THEN $2::int ELSE $3::int END AS severity_rank FROM health
+      UNION ALL SELECT connection_id,opened_at,$3::int FROM drift
       UNION ALL SELECT connection_id,opened_at,$3::int FROM channel_order_attention WHERE account_id=$1 AND resolved_at IS NULL)
     SELECT connection_id FROM eligible GROUP BY connection_id
     ORDER BY max(severity_rank) DESC, min(opened_at), connection_id LIMIT 100`
@@ -84,20 +104,24 @@ export async function readConnectionAttention(
           fingerprint: string | null;
           affected_count: number | null;
           drift_visible: boolean | null;
+          drift_observed_at: Date | string | null;
         }>(
           `
       SELECT connection.connection_id,attention.reason_code,attention.reason_generation::text,attention.fingerprint,
         CASE WHEN run.drift_generation IS NULL THEN NULL ELSE (
           SELECT count(*)::int FROM jsonb_array_elements(run.drift_generation->'members') AS member
-          WHERE member->>'settlement'='open' AND member->>'kind' IN ('foreign-edit','structural')
+          WHERE ${openDriftMemberSql}
         ) END AS affected_count,
-        CASE WHEN run.drift_generation IS NULL THEN NULL ELSE EXISTS (
+        CASE WHEN run.drift_generation IS NULL OR connection.provider_key='tcgplayer' THEN NULL ELSE EXISTS (
           SELECT 1 FROM jsonb_array_elements(run.drift_generation->'members') AS member
-          WHERE member->>'kind' IN ('foreign-edit','structural')) END AS drift_visible
+          WHERE member->>'kind' IN ('foreign-edit','structural')) END AS drift_visible,
+        CASE WHEN connection.provider_key='tcgplayer' AND connection.status<>'disconnected'
+          THEN run.updated_at END AS drift_observed_at
       FROM channel_connections AS connection
       LEFT JOIN channel_connection_health AS health ON health.connection_id=connection.connection_id AND health.account_id=connection.account_id
       LEFT JOIN channel_reconciliation_state AS run ON run.connection_id=connection.connection_id AND run.account_id=connection.account_id
-        AND health.reasons @> jsonb_build_array(jsonb_build_object('reasonCode','drift','fingerprint',run.drift_generation->>'fingerprint'))
+        AND (connection.provider_key='tcgplayer'
+          OR health.reasons @> jsonb_build_array(jsonb_build_object('reasonCode','drift','fingerprint',run.drift_generation->>'fingerprint')))
       LEFT JOIN channel_connection_attention AS attention ON attention.connection_id=connection.connection_id
         AND attention.account_id=connection.account_id AND attention.resolved_at IS NOT NULL
         AND health.reasons @> jsonb_build_array(jsonb_build_object('reasonCode',attention.reason_code,'generation',attention.reason_generation,'fingerprint',attention.fingerprint))
@@ -137,14 +161,15 @@ export async function readConnectionAttention(
   });
   return ids.map((id) => {
     const snapshot = health.get(id);
-    const affected = resolutions.rows.find((row) => row.connection_id === id)?.affected_count;
+    const run = resolutions.rows.find((row) => row.connection_id === id);
+    const affected = run?.affected_count;
+    const driftObservedAt = affected && run?.drift_observed_at ? new Date(run.drift_observed_at).toISOString() : null;
     return {
       connectionId: id,
       healthState: snapshot?.state ?? "unknown",
       health: (snapshot ? openHealthReasonGenerations(snapshot) : []).filter(
         (reason) =>
-          (reason.reasonCode !== "drift" ||
-            resolutions.rows.find((row) => row.connection_id === id)?.drift_visible !== false) &&
+          (reason.reasonCode !== "drift" || run?.drift_visible !== false) &&
           !resolutions.rows.some(
             (row) =>
               row.connection_id === id &&
@@ -162,6 +187,7 @@ export async function readConnectionAttention(
             drift: {
               affectedListingCount: Math.min(affected, 100),
               hasMore: affected > 100 ? (1 as const) : (0 as const),
+              ...(driftObservedAt ? { observedAt: driftObservedAt } : {}),
             },
           }),
     };

@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import type { ChannelInventorySnapshotRow } from "../../tcgplayer-csv/domain/contracts";
 import type { ChannelDriftObservation, ClaimedChannelStateRead, ChannelObservedMaterial } from "../domain/contracts";
+import { localRowCountsAgree } from "../domain/classification";
 
 export const CHANNEL_OBSERVED_MATERIAL_SCHEME = "channels.claimed-live-material/v1";
 
@@ -28,23 +29,15 @@ export function observedMaterialFingerprint(row: ChannelInventorySnapshotRow): s
 export function indexClaimedMaterial(
   connectionId: string,
   source: ClaimedChannelStateRead,
-  maxListings: number,
 ): ClaimedMaterialIndex | null {
   const authority = source.sourceAuthority;
   if (authority.kind !== "complete" && authority.kind !== "present-rows") return null;
-  const localRowTotal = authority.kind === "complete" ? authority.authorityTotal : authority.snapshotRowTotal;
   if (
-    !Number.isSafeInteger(maxListings) ||
-    maxListings < 1 ||
-    source.rows.length > maxListings ||
-    source.appliedChannelListingIds.length > maxListings ||
     source.freshness !== "current" ||
     !connectionId ||
     !source.snapshotId ||
-    !Number.isSafeInteger(localRowTotal) ||
-    localRowTotal < 0 ||
-    authority.collectedCount !== localRowTotal ||
-    source.rows.length !== localRowTotal ||
+    !localRowCountsAgree(authority) ||
+    source.rows.length !== authority.collectedCount ||
     source.rows.some(
       (row) =>
         row.connectionId !== connectionId ||

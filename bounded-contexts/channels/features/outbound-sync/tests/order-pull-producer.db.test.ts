@@ -52,17 +52,15 @@ const startedAt = Date.parse("2026-10-07T12:00:00.000Z");
 
 let authority: unknown = syntheticAuthority;
 let held = false;
-let heldConnections = new Set<string>();
 
 describeDb("order-pull-scheduler-and-claim / order-pull-subject-feed-contract", () => {
   const h = transportDatabase("order_pull_8610", {
     resolveTcgplayerOrderPullAuthority: async () => authority,
-    readChannelHealthHold: async (connectionId) => held || heldConnections.has(connectionId),
+    readChannelHealthHold: async () => held,
   });
   beforeEach(() => {
     authority = syntheticAuthority;
     held = false;
-    heldConnections = new Set();
   });
   const tick = () => h.services.outboundSync.scheduleDueOrderPulls({ registry: channelProviderRegistry });
   const at = (offsetMs: number) => vi.setSystemTime(new Date(startedAt + offsetMs));
@@ -671,7 +669,7 @@ describeDb("order-pull-scheduler-and-claim / order-pull-subject-feed-contract", 
     ]);
   });
 
-  it("AC1 a held prefix of 100 connections cannot starve a later eligible one and is never written", async () => {
+  it("AC1 a stopped prefix of 100 connections cannot starve a later eligible one and is never written", async () => {
     const heldIds = Array.from({ length: 100 }, (_, index) => `connection_held_${String(index).padStart(3, "0")}`);
     // Synthetic connections copy the fixture's provider, environment and pairing; only their identities differ.
     await h.db.query(
@@ -690,7 +688,7 @@ describeDb("order-pull-scheduler-and-claim / order-pull-subject-feed-contract", 
        FROM channel_connector_pairings, generate_series(0, 99) AS i WHERE pairing_id = $1`,
       [h.pairingId],
     );
-    heldConnections = new Set(heldIds);
+    await h.operatorStop(heldIds);
     const empty = await pullState();
     // Concurrent ticks all examine the held prefix; none writes, and none moves the scan backwards.
     expect(await Promise.all([tick(), tick(), tick()])).toEqual([0, 0, 0]);
@@ -704,7 +702,7 @@ describeDb("order-pull-scheduler-and-claim / order-pull-subject-feed-contract", 
       ).rows.map((row) => row.connection_id);
     expect(await scheduledIds()).toEqual([target.connectionId]);
     // The exhausted scan wrapped: a newly released earlier connection is reached on the next lap.
-    heldConnections.delete(heldIds[5]!);
+    await h.operatorStop(heldIds.filter((id) => id !== heldIds[5]));
     expect(await tick()).toBe(1);
     expect(await scheduledIds()).toEqual([heldIds[5], target.connectionId]);
     const scheduled = await pullState();
@@ -714,7 +712,18 @@ describeDb("order-pull-scheduler-and-claim / order-pull-subject-feed-contract", 
     expect(await pullState()).toEqual(scheduled);
   });
 
-  it("AC1 denies unknown, over-budget and absent-bound authority and held connections with zero writes and zero provider calls", async () => {
+  it("AC1 a connection held for its health still pulls its orders and claims no listing write", async () => {
+    await h.enqueue("held_listing");
+    held = true;
+    expect(await tick()).toBe(1);
+    const reservation = await claim({ capabilities: ["publish", "tcgplayer-order-pull"] });
+    expect(reservation?.operations.map((operation) => operation.operationKind)).toEqual(["tcgplayer-order-pull"]);
+    expect(
+      (await h.db.query("SELECT status,attempt_count FROM channel_outbound_operations ORDER BY operation_id")).rows,
+    ).toEqual([{ status: "pending", attempt_count: 0 }]);
+  });
+
+  it("AC1 denies unknown, over-budget and absent-bound authority and stopped connections with zero writes and zero provider calls", async () => {
     const providerCalls: string[] = [];
     const empty = await pullState();
     for (const denied of [
@@ -728,10 +737,10 @@ describeDb("order-pull-scheduler-and-claim / order-pull-subject-feed-contract", 
       expect(await pullState()).toEqual(empty);
     }
     authority = syntheticAuthority;
-    held = true;
+    await h.operatorStop([target.connectionId]);
     expect(await tick()).toBe(0);
     expect(await pullState()).toEqual(empty);
-    held = false;
+    await h.operatorStop([]);
     // Omitted producer: a capable claim receives nothing, so an executor would make no provider call.
     const reservation = await claim();
     for (const operation of reservation?.operations ?? []) providerCalls.push(operation.operationId);

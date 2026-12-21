@@ -26,6 +26,7 @@ function syntheticProducer(connectionIds: readonly string[], options: Readonly<{
   const schedules = new Map<string, SyntheticSchedule>();
   const live = new Set<string>();
   const held = new Set<string>();
+  const failingHealth = new Set<string>();
   const minted: string[] = [];
   const scans: (readonly string[])[] = [];
   const holdReads: string[] = [];
@@ -113,14 +114,17 @@ function syntheticProducer(connectionIds: readonly string[], options: Readonly<{
     readAdditionalOutboundHold: async ({ connectionId }: Readonly<{ connectionId: string }>) => {
       holdReads.push(connectionId);
       return held.has(connectionId)
-        ? { held: true, sources: ["health" as const] }
-        : { held: false, sources: [] as ("health" | "operator-kill")[] };
+        ? { held: true, sources: ["health" as const, "operator-kill" as const] }
+        : failingHealth.has(connectionId)
+          ? { held: true, sources: ["health" as const] }
+          : { held: false, sources: [] };
     },
   };
   return {
     schedules,
     live,
     held,
+    failingHealth,
     minted,
     scans,
     holdReads,
@@ -292,6 +296,14 @@ describe("order-pull schedule failures: inert absence versus a named scheduler e
 });
 
 describe("order-pull schedule scan continuation", () => {
+  it("keeps orders arriving while a connection's health is failing", async () => {
+    const producer = syntheticProducer([synthetic(0), synthetic(1)]);
+    producer.failingHealth.add(synthetic(0));
+    producer.held.add(synthetic(1));
+    expect(await producer.tick()).toBe(1);
+    expect(producer.minted).toEqual([synthetic(0)]);
+  });
+
   it("a held prefix of 100 cannot starve the eligible tail, and denied connections are never written", async () => {
     const ids = Array.from({ length: 101 }, (_, index) => synthetic(index));
     const producer = syntheticProducer(ids);
