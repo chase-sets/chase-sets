@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/settlement/features/protection-coverage/read-model/coverage-runner",
+  "holds": "The Settlement protection coverage runner holds the coverage upsert and guarded updates, the rejection and recovery inserts and the truncating reset, and reads the shared Fact.",
+  "manifest": "6a760919219c33939b336950fa84991889d8be20c3d09322656e09cc2d790fa3",
+  "consumers": {
+    "examples/settlement_protection_coverage_runner_parity.rs": "bc6affa2a9989e2de553bd085a8f801428e46713e9d3f62a1320975e6c00a95f",
+    "src/lib.rs": "fce7ae1dc2c1932d17a390a84386f4f215be73205e0621318c790a190951c8cc",
+    "src/postgres.rs": "1955ece326ef18eb03d14e2eedd13dbb1aa5bf2c9fdf2e94cc32c28a650b1685",
+    "src/tests.rs": "5e686d352de9f9d6580cc7e2832e852990847956465d95aa327bfd394e3e3eb5"
+  }
+}
