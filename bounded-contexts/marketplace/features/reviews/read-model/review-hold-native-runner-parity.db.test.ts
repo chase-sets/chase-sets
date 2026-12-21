@@ -412,7 +412,7 @@ it.skipIf(!config)(
       // Each comparison names the receipts so far, so a mismatch shows what
       // the native runner reported.
       async function parity() {
-        const seen = receipts.join(" ");
+        const seen = receipts.join(" ") + " DIAG " + JSON.stringify((await native.query("SELECT error_message FROM event_projection_poison_events")).rows);
         // The quarantine first: it names a refused statement, which the rows
         // would only show as missing.
         expect(await quarantineDetail(native), seen).toEqual(await quarantineDetail(inc));
