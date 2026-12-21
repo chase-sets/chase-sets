@@ -28,6 +28,7 @@ import {
   pairingSessionKey,
   parsePairingSession,
   pollWindow,
+  workRefusedSessionKey,
 } from "./connector-pairing";
 import { TCGPLAYER_CONNECTOR_EXTENSION_ID, TCGPLAYER_CONNECTOR_REDIRECT_URI } from "./identity";
 
@@ -74,6 +75,9 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
   let historyPromptFor: string | null | undefined;
   // In memory only: why the last Pair did not finish, shown until the next Pair starts.
   let pairingFailure: ConnectorPairingFailure | null = null;
+  // The connection whose pairing the platform last refused a claim or report, kept in the session so
+  // a restarted worker still says so. Undefined until it is read from there.
+  let workRefused: string | null | undefined;
   let retrySeconds = 30;
   let retentionDeadline: number | null = null;
   let revoking = false;
@@ -123,7 +127,29 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
       pauseReason: null,
     };
   }
-  function dto(profile: ExtensionProfile | null): ConnectorStatus {
+  async function refusedConnection(): Promise<string | null> {
+    if (workRefused !== undefined) return workRefused;
+    try {
+      const value = (await ports.session.get([workRefusedSessionKey]))[workRefusedSessionKey];
+      workRefused = typeof value === "string" ? value : null;
+      return workRefused;
+    } catch {
+      // Unreadable is unknown: the status reads as paired and the next claim's answer records it again.
+      return null;
+    }
+  }
+  /** Records the connection the platform refuses work for, or null once it accepts a claim or the pairing ends. */
+  async function recordWorkRefused(connectionId: string | null) {
+    if ((await refusedConnection()) === connectionId) return;
+    workRefused = connectionId;
+    try {
+      if (connectionId === null) await ports.session.remove([workRefusedSessionKey]);
+      else await ports.session.set({ [workRefusedSessionKey]: connectionId });
+    } catch {
+      // The marker only words the status. A lost write is recorded again by the next claim's answer.
+    }
+  }
+  function dto(profile: ExtensionProfile | null, refused = false): ConnectorStatus {
     return {
       state: profile?.state ?? "upgrade-required",
       connectionId: profile?.connectionId ?? null,
@@ -135,10 +161,16 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
         ? { needsHistoryAccess: profile.connectionId === historyPromptFor }
         : {}),
       ...(pairingFailure && profile && failureStates.includes(profile.state) ? { pairingFailure } : {}),
+      ...(refused ? { workRefused: true as const } : {}),
     };
   }
   async function status() {
-    return dto(await read());
+    const profile = await read();
+    const refused =
+      profile?.state === "paired-idle" &&
+      profile.connectionId !== null &&
+      (await refusedConnection()) === profile.connectionId;
+    return dto(profile, refused);
   }
   async function display() {
     const value = await status();
@@ -256,7 +288,8 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
     try {
       // Custody removes a failed deletion's null tombstone without restoring authority.
       await custody.inspect();
-      await ports.session.remove([pairingSessionKey]);
+      await ports.session.remove([pairingSessionKey, workRefusedSessionKey]);
+      workRefused = null;
     } catch {
       await retention(null, true);
       return;
@@ -410,6 +443,8 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
         if (result !== "committed") throw new Error("pairing-refused");
         pairing += 1;
         clamped = false;
+        // A new pairing starts with nothing refused, whatever the last one to this connection was told.
+        await recordWorkRefused(null);
         await work((await read())!);
         await display();
       });
@@ -552,6 +587,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
     if ((await custody.advance(profile, { ...empty("re-pair-required"), pauseReason })) !== "committed") return;
     await stopWork();
     await ports.alarms.clear(retryAlarm);
+    await recordWorkRefused(null);
     await display();
     const next = await read();
     if (next?.state === "re-pair-required") await sweep(next, "unpair", true);
@@ -681,6 +717,12 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
         stagedHold = result.stagedHold
           ? { connectionId: profile.connectionId, stagedHold: result.stagedHold }
           : undefined;
+      // A refused claim or report means the platform gives this pairing no work, which the status
+      // says until a claim is accepted. Nothing else changes: the credential and the schedule stay.
+      if (result.outcome === "authorization-refused" && !result.inboundOnly)
+        await recordWorkRefused(profile.connectionId);
+      else if (result.inboundOnly || (result.outcome === "ok" && result.pollWindowSeconds !== undefined))
+        await recordWorkRefused(null);
       if (result.outcome === "upgrade-required") {
         rawUpgradeRequired = true;
       } else if (result.outcome === "protocol-violation" || result.outcome === "unsupported-operation") {

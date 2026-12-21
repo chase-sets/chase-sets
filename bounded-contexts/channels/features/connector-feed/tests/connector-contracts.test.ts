@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { decodeConnectorPairingDetail, decodeGeneratedPairingCode } from "../domain/codecs";
+import { connectorGrantorActive } from "../domain/contracts";
 
 describe("connector closed detail contract", () => {
   const valid = {
@@ -8,9 +9,20 @@ describe("connector closed detail contract", () => {
     revision: 2,
     codeExpiresAt: "2026-09-14T12:10:00.000Z",
     lastSeenAt: null,
+    grantorActive: true,
   };
+  const unpaired = { state: "unpaired", pairingId: null, revision: null, codeExpiresAt: null, lastSeenAt: null };
   it("accepts complete state without manufacturing last-seen", () => {
     expect(decodeConnectorPairingDetail(valid)).toEqual(valid);
+  });
+  it("accepts a pairing whose grantor left the account, and no grantor when nothing is paired", () => {
+    const orphaned = { ...valid, grantorActive: false };
+    expect(decodeConnectorPairingDetail(orphaned)).toEqual(orphaned);
+    expect(decodeConnectorPairingDetail({ ...unpaired, grantorActive: null })).toEqual({
+      ...unpaired,
+      grantorActive: null,
+    });
+    expect(decodeConnectorPairingDetail({ ...valid, state: "code", grantorActive: null }).grantorActive).toBeNull();
   });
   it.each([
     {},
@@ -23,8 +35,21 @@ describe("connector closed detail contract", () => {
     { ...valid, nested: { unexpected: true } },
     { ...valid, pairingId: null },
     { ...valid, lastSeenAt: undefined },
+    { ...valid, grantorActive: null },
+    { ...valid, grantorActive: undefined },
+    { ...valid, grantorActive: "true" },
+    { ...valid, state: "code", grantorActive: false },
+    { ...unpaired, grantorActive: true },
+    unpaired,
   ])("refuses malformed state instead of rendering paired: %j", (value) => {
     expect(() => decodeConnectorPairingDetail(value)).toThrow();
+  });
+  it("reads a grantor's membership only from a live pairing", () => {
+    expect(connectorGrantorActive({ inbound: "live", claimReportAllowed: true })).toBe(true);
+    expect(connectorGrantorActive({ inbound: "live", claimReportAllowed: false })).toBe(false);
+    for (const inbound of ["absent", "revoked"] as const)
+      for (const claimReportAllowed of [true, false])
+        expect(connectorGrantorActive({ inbound, claimReportAllowed })).toBeNull();
   });
 });
 
