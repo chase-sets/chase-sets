@@ -429,7 +429,10 @@ fn resolved(data: &Map<String, Value>, version: &str) -> Result<Vec<Statement>, 
         vec![
             bind(data.get("supportRequestId"), "supportRequestId")?,
             bind(kind, "resolutionType")?,
-            bind(prop(resolution, "refundAmount", "resolution")?, "refundAmount")?,
+            bind(
+                prop(resolution, "refundAmount", "resolution")?,
+                "refundAmount",
+            )?,
             Some(hold.to_string()),
             bind(prop(resolution, "resolvedAt", "resolution")?, "resolvedAt")?,
             Some(version.to_owned()),

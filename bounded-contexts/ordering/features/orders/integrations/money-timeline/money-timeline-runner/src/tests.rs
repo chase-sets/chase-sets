@@ -346,7 +346,10 @@ fn a_refund_request_writes_one_row_per_order() {
         ])
     );
     assert_eq!(
-        base(json!(["o"]), json!({ "amount": 12.5, "currencyCode": "\u{feff}eur\u{a0}" })),
+        base(
+            json!(["o"]),
+            json!({ "amount": 12.5, "currencyCode": "\u{feff}eur\u{a0}" })
+        ),
         Ok(vec![requested(Some("o"), Some("12.5"), "EUR")])
     );
     assert_eq!(
@@ -406,7 +409,10 @@ fn a_refund_request_writes_one_row_per_order() {
 #[test]
 fn issued_and_failed_refunds_update_every_order_row() {
     assert_eq!(
-        steps(REFUND_ISSUED, json!({ "refundId": "ref_1", "issuedAt": AT })),
+        steps(
+            REFUND_ISSUED,
+            json!({ "refundId": "ref_1", "issuedAt": AT })
+        ),
         Ok(vec![Statement {
             sql: ISSUED_SQL,
             values: vec![s("ref_1"), s(AT), s("3")],
@@ -561,7 +567,9 @@ fn a_resolution_keeps_the_hold_only_for_refunds() {
         );
     }
     assert_eq!(
-        resolved(json!({ "resolutionType": "replacement", "refundAmount": null, "resolvedAt": AT })),
+        resolved(
+            json!({ "resolutionType": "replacement", "refundAmount": null, "resolvedAt": AT })
+        ),
         Ok(vec![resolution(Some("replacement"), None, false, Some(AT))])
     );
     assert_eq!(
