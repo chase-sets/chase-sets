@@ -106,27 +106,39 @@ macro_rules! conflict {
     };
 }
 
-/// The values the incumbent reads from the category row and binds back, read
-/// in the statement itself: the jsonb maps as stored (the category group
-/// writes only string texts, so `JSON.parse` and `JSON.stringify` keep
-/// them), the parent's name as `loadNameMap` reads it, kept only when both
-/// the parent id and its name are non-empty (`a && b`), and `updated_at` as
-/// the JavaScript `Date` node-postgres parses it to: whole milliseconds.
+/// The incumbent's two page upserts, as one statement that reads the
+/// category once and writes the list page row and the detail page row from
+/// that one read, as the incumbent binds one set of values into both. The
+/// values are the ones the incumbent reads from the category row and binds
+/// back, read in the statement itself: the jsonb maps as stored (the category
+/// group writes only string texts, so `JSON.parse` and `JSON.stringify`
+/// keep them), the parent's name as `loadNameMap` reads it, kept only when
+/// both the parent id and its name are non-empty (`a && b`), and
+/// `updated_at` as the JavaScript `Date` node-postgres parses it to: whole
+/// milliseconds.
 macro_rules! refresh {
-    ($table:literal) => {
+    () => {
         concat!(
-            "INSERT INTO ",
-            $table,
-            " ",
+            "WITH category AS (
+  SELECT category.category_id, category.key, category.name_i18n, category.name,
+    category.description_i18n, category.description, category.status, category.parent_category_id,
+    CASE WHEN category.parent_category_id <> '' AND parent.name <> ''
+      THEN jsonb_build_object('categoryId', category.parent_category_id, 'name', parent.name) END,
+    category.display_order, date_trunc('milliseconds', category.updated_at)
+  FROM catalog_categories AS category
+  LEFT JOIN catalog_categories AS parent ON parent.category_id = category.parent_category_id
+  WHERE category.category_id = $1
+), list AS (
+  INSERT INTO catalog_admin_category_list_pages ",
             columns!(),
-            " SELECT category.category_id, category.key, category.name_i18n, category.name,
-      category.description_i18n, category.description, category.status, category.parent_category_id,
-      CASE WHEN category.parent_category_id <> '' AND parent.name <> ''
-        THEN jsonb_build_object('categoryId', category.parent_category_id, 'name', parent.name) END,
-      category.display_order, date_trunc('milliseconds', category.updated_at)
-    FROM catalog_categories AS category
-    LEFT JOIN catalog_categories AS parent ON parent.category_id = category.parent_category_id
-    WHERE category.category_id = $1
+            " SELECT * FROM category
+    ",
+            conflict!(),
+            "
+)
+INSERT INTO catalog_admin_category_detail_pages ",
+            columns!(),
+            " SELECT * FROM category
     ",
             conflict!()
         )
@@ -135,9 +147,8 @@ macro_rules! refresh {
 
 pub const COLUMNS: &str = columns!();
 pub const CONFLICT: &str = conflict!();
-/// The list page refresh, then the detail page refresh.
-pub const REFRESH_LIST_SQL: &str = refresh!("catalog_admin_category_list_pages");
-pub const REFRESH_DETAIL_SQL: &str = refresh!("catalog_admin_category_detail_pages");
+/// The list page refresh and the detail page refresh, from one read.
+pub const REFRESH_SQL: &str = refresh!();
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Stop {

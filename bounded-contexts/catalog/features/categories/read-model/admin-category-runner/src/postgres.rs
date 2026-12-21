@@ -1,7 +1,7 @@
 use crate::{
-    CATEGORY_SQL, CHILDREN_SQL, DELETE_DETAIL_SQL, DELETE_LIST_SQL, PROJECTION, REFRESH_DETAIL_SQL,
-    REFRESH_LIST_SQL, REPLAY, SOURCE_PROJECTION_KEY, STREAM_PREFIXES, Stop, admin_topic,
-    catalog_topic, invalidation, refresh, subscribed,
+    CATEGORY_SQL, CHILDREN_SQL, DELETE_DETAIL_SQL, DELETE_LIST_SQL, PROJECTION, REFRESH_SQL,
+    REPLAY, SOURCE_PROJECTION_KEY, STREAM_PREFIXES, Stop, admin_topic, catalog_topic, invalidation,
+    refresh, subscribed,
 };
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
@@ -55,8 +55,9 @@ const ID_PARAMS: [Type; 1] = [Type::TEXT];
 /// The placeholder types of a statement this port runs.
 fn params(sql: &str) -> Option<&'static [Type]> {
     Some(match sql {
-        CATEGORY_SQL | DELETE_LIST_SQL | DELETE_DETAIL_SQL | CHILDREN_SQL | REFRESH_LIST_SQL
-        | REFRESH_DETAIL_SQL => &ID_PARAMS,
+        CATEGORY_SQL | DELETE_LIST_SQL | DELETE_DETAIL_SQL | CHILDREN_SQL | REFRESH_SQL => {
+            &ID_PARAMS
+        }
         _ => return None,
     })
 }
@@ -159,18 +160,18 @@ async fn prepared(
 }
 
 /// `refreshCatalogAdminCategoryPages`: delete both page rows when the
-/// category has none, otherwise refresh the list page row, then the detail.
+/// category has none, otherwise refresh both from one read of it.
 async fn pages(handler: &Handler<'_>, category: Option<&str>) -> Result<(), Error> {
     let bind = TextBind(category);
     let found = handler
         .query(&prepared(handler, CATEGORY_SQL).await?, &[&bind])
         .await?;
-    let statements = if found.is_empty() {
-        [DELETE_LIST_SQL, DELETE_DETAIL_SQL]
+    let statements: &[&'static str] = if found.is_empty() {
+        &[DELETE_LIST_SQL, DELETE_DETAIL_SQL]
     } else {
-        [REFRESH_LIST_SQL, REFRESH_DETAIL_SQL]
+        &[REFRESH_SQL]
     };
-    for sql in statements {
+    for &sql in statements {
         handler
             .execute(&prepared(handler, sql).await?, &[&bind])
             .await?;
@@ -221,8 +222,7 @@ mod tests {
             DELETE_LIST_SQL,
             DELETE_DETAIL_SQL,
             CHILDREN_SQL,
-            REFRESH_LIST_SQL,
-            REFRESH_DETAIL_SQL,
+            REFRESH_SQL,
         ] {
             assert!(sql.contains("$1") && !sql.contains("$2"), "{sql}");
             assert_eq!(params(sql).map(<[Type]>::len), Some(1), "{sql}");

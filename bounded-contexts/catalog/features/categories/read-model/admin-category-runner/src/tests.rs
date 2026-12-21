@@ -155,11 +155,29 @@ fn the_statements_are_the_incumbent_text() {
         1
     );
     assert_eq!(pages.matches(CONFLICT).count(), 1);
-    for sql in [REFRESH_LIST_SQL, REFRESH_DETAIL_SQL] {
-        assert!(sql.contains(COLUMNS) && sql.ends_with(CONFLICT), "{sql}");
-    }
-    assert!(REFRESH_LIST_SQL.starts_with("INSERT INTO catalog_admin_category_list_pages ("));
-    assert!(REFRESH_DETAIL_SQL.starts_with("INSERT INTO catalog_admin_category_detail_pages ("));
+    // One read of the category feeds both page rows.
+    assert!(REFRESH_SQL.starts_with("WITH category AS (\n  SELECT "));
+    assert_eq!(
+        REFRESH_SQL
+            .matches("FROM catalog_categories AS category")
+            .count(),
+        1
+    );
+    assert_eq!(REFRESH_SQL.matches(" SELECT * FROM category\n").count(), 2);
+    assert_eq!(REFRESH_SQL.matches(COLUMNS).count(), 2);
+    assert_eq!(REFRESH_SQL.matches(CONFLICT).count(), 2);
+    assert!(REFRESH_SQL.ends_with(CONFLICT));
+    let list = REFRESH_SQL
+        .find(&format!(
+            "INSERT INTO catalog_admin_category_list_pages {COLUMNS}"
+        ))
+        .unwrap();
+    let detail = REFRESH_SQL
+        .find(&format!(
+            "INSERT INTO catalog_admin_category_detail_pages {COLUMNS}"
+        ))
+        .unwrap();
+    assert!(list < detail);
     for line in [
         "JSON.stringify(category.name_i18n),",
         "JSON.stringify(category.description_i18n),",

@@ -27,26 +27,28 @@ in order:
    `deprecated` and `archived` refresh the category in their stream
    (`catalog.category-<id>`) and then each category whose parent it is. A
    refresh reads `catalog_categories`: with no row it deletes both page rows,
-   otherwise it upserts the list page row, then the detail page row.
+   otherwise it upserts the list page row and the detail page row.
 3. `withCatalogAdminRealtimeInvalidation`: the `catalog:admin:categories`
    patch keyed by the fact's stream, whatever the refresh found.
 
-The page upsert keeps the incumbent's column list and conflict clause and
-reads its values in the same statement rather than binding them back from
-JavaScript: the texts and status as stored, the jsonb name and description
+The page upserts keep the incumbent's column list and conflict clause and
+run as one statement that reads the category once, as the incumbent binds one
+set of values into both tables. It reads the values in the statement rather
+than binding them back from JavaScript: the texts and status as stored, the jsonb name and description
 maps as stored (the category group writes only string texts, which
 `JSON.parse` and `JSON.stringify` keep), the parent as
 `{categoryId, name}` only when the parent id and the parent's name are both
 non-empty (`a && b`), and `updated_at` truncated to whole milliseconds, as
 node-postgres reads it into a JavaScript `Date`. The plan is `refresh` in
-`src/lib.rs`, the statements are `refresh!` there.
+`src/lib.rs`, the statement is `refresh!` there.
 
 The incumbent's throws quarantine the stream on both sides: a stream outside
 `catalog.category-` for every handler but created. The gate runs first,
 though, and the category projection throws on the same streams, so in
 practice such a fact is never applied by that projection and both admin
-groups hold on it as a dependency wait until an operator resolves the
-category stream. The page tables reference `catalog_categories`, which the
+groups hold on it as a dependency wait. The throw is deterministic, so a
+retry of the category stream never marks the fact applied, and the hold
+stops the whole group, not one stream, on both sides. The page tables reference `catalog_categories`, which the
 refresh has just read, so PostgreSQL's rejections are not expected.
 
 Catalog declares no group for this projection, so the runtime gives it a
@@ -63,9 +65,8 @@ restores page rows changed out of band.
   array as a PostgreSQL array literal, an object as `JSON.stringify` in its
   jsonb key order, which this port does not reproduce), so the group needs a
   handback to pass them.
-- A jsonb name or description map holding a number `JSON.parse` would round,
-  or a category time before 1970 with sub-millisecond digits, would differ.
-  The category projection writes neither.
+- A jsonb name or description map holding a number `JSON.parse` would round
+  would differ. The category projection writes none.
 
 ## Evidence and cutover
 
@@ -83,5 +84,6 @@ over stalled facts, and a fact the category projection quarantined holding
 both groups.
 
 Before wiring, census the stored category facts for the stalling shapes
-above. Wire `category` no later than this group: until the category
+above, and for non-created category facts outside `catalog.category-`, which
+hold both groups indefinitely. Wire `category` no later than this group: until the category
 projection moves natively, this group waits on whichever host applies it.
