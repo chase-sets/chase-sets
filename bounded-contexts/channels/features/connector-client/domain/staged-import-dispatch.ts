@@ -425,7 +425,7 @@ export function assertStagedImportTimingTransition(
   const nextEpochIntent =
     after !== undefined &&
     before.epoch !== after.epoch &&
-    before.state === "completed" &&
+    (before.state === "completed" || (before.state === "intent" && before.requestIndex > 0)) &&
     after.state === "intent" &&
     after.requestIndex === before.requestIndex &&
     after.lastStart !== null &&
@@ -851,8 +851,30 @@ export async function prepareStagedImportDispatch(
           eligible = Math.max(startedAt + intervalMs, completion);
           throw new StagedImportDispatchError("staged-import-read-failed");
         }
+        // A mutation request can have changed Staged even when its response was lost. Record the hop as
+        // completed with the observed transport end so a restart can use the existing one-read reconciliation
+        // path. This does not claim success: the read must still prove the exact post-state. A request that
+        // never reached the provider keeps the old intent behavior and cannot be released from this catch.
+        if (kind === "mutation" && startedAt !== undefined && timing.state === "intent" && !combined.aborted) {
+          try {
+            const completion = clock();
+            if (completion - startedAt <= boundMs && (await ports.fence())) {
+              const completed: StagedImportTiming = {
+                ...timing,
+                state: "completed",
+                lastStart: startedAt,
+                lastCompletion: completion,
+                requestIndex: sent,
+              };
+              assertStagedImportTimingTransition(timing, completed);
+              await ports.save(completed);
+              timing = completed;
+            }
+          } catch {
+            // A stale fence or failed journal write leaves the reservation unknown, never replayable.
+          }
+        }
         stopped = true;
-        // An intent with no completion is never released, including cancellation before the network call.
         if (sent || timing.state === "intent") throw new StagedImportDispatchError("staged-import-outcome-unknown");
         throw error;
       } finally {
@@ -1160,7 +1182,14 @@ export function createStagedImportReconciliationRead(
   const reservation = ports.unit.reservation;
   const journaled = reservation.stagedReconciliation;
   let timing = reservation.stagedImport;
-  if (!journaled || !timing || timing.state !== "completed" || !reservation.pairingId) return null;
+  if (
+    !journaled ||
+    !timing ||
+    !["completed", "intent"].includes(timing.state) ||
+    (reservation.liveMoveReconciliation && timing.state === "intent") ||
+    !reservation.pairingId
+  )
+    return null;
   const reconciliation = parseStagedImportReconciliation(journaled);
   const liveMove = reservation.liveMoveReconciliation
     ? parseStagedImportLiveMoveReconciliation(reservation.liveMoveReconciliation)
