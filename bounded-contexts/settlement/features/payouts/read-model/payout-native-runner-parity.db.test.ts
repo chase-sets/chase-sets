@@ -363,6 +363,7 @@ it.skipIf(!config)(
     try {
       const fixture = await setup(pools.admin, config.marker, config.major);
       const { source, native, control, inc, otherControl } = fixture;
+      console.info("DIAG", JSON.stringify((await native.query("SELECT tgname, tgrelid::regclass::text AS rel, tgenabled FROM pg_trigger WHERE NOT tgisinternal")).rows), JSON.stringify((await native.query("SELECT indexname FROM pg_indexes WHERE tablename='settlement_payout_pages'")).rows));
       const store = createPostgresEventStore({ pool: source });
       const context = {
         tenantId: "tnt_payout_fixture",
