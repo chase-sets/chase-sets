@@ -544,7 +544,7 @@ multi_groups! {
     "list-valuation" => chase_sets_collections_saved_list_valuation_runner,
         sources: [collections, pricing],
         members: [(LISTS, LISTS_ORDER, &[]), (ESTIMATES, ESTIMATES_ORDER, &[])];
-    "review-opportunity" => chase_sets_ordering_review_opportunity_runner,
+    "review-opp" => chase_sets_ordering_review_opportunity_runner,
         sources: [ordering, fulfillment, platform_operations, marketplace],
         members: [
             (ORDERING, ORDERING_ORDER, &[]),

@@ -1016,7 +1016,7 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
     );
     use chase_sets_ordering_review_opportunity_runner as opportunity;
     assert_eq!(
-        members("review-opportunity"),
+        members("review-opp"),
         expect(&[
             (&opportunity::ORDERING, opportunity::ORDERING_ORDER),
             (&opportunity::FULFILLMENT, opportunity::FULFILLMENT_ORDER),
