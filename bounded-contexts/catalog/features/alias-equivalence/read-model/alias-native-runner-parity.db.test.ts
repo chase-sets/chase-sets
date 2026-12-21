@@ -35,15 +35,14 @@ const name = "catalog_alias_runner_parity";
 const identity = "catalog-alias-projection";
 const key = identity + ":catalog:v1";
 const leaseName = "projection-group:catalog." + identity;
-const eventTypes = ["catalog.alias.accepted", "catalog.alias.proposed", "catalog.alias.rejected", "catalog.alias.revoked"];
+const eventTypes = [
+  "catalog.alias.accepted",
+  "catalog.alias.proposed",
+  "catalog.alias.rejected",
+  "catalog.alias.revoked",
+];
 const roles = ["alias_source_reader", "alias_target_writer", "alias_lease_writer"] as const;
-const schemas = [
-  "alias_events",
-  "alias_native",
-  "alias_control",
-  "alias_incumbent",
-  "incumbent_control",
-] as const;
+const schemas = ["alias_events", "alias_native", "alias_control", "alias_incumbent", "incumbent_control"] as const;
 
 function configuration() {
   const url = process.env.CATALOG_ALIAS_RUNNER_URL,
@@ -252,7 +251,11 @@ async function rows(db: PgQueryable) {
 // by every other column and by their relation within the row.
 async function work(db: PgQueryable) {
   return {
-    items: (await db.query("SELECT catalog_item_id AS id,reason,source_event_type,source_stream_id,source_recorded_at::text AS source_recorded_at,status,attempts,last_error,completed_at,available_at=updated_at AND created_at<=updated_at AS stamped FROM catalog_item_alias_recompute_work ORDER BY catalog_item_id")).rows,
+    items: (
+      await db.query(
+        "SELECT catalog_item_id AS id,reason,source_event_type,source_stream_id,source_recorded_at::text AS source_recorded_at,status,attempts,last_error,completed_at,available_at=updated_at AND created_at<=updated_at AS stamped FROM catalog_item_alias_recompute_work ORDER BY catalog_item_id",
+      )
+    ).rows,
     references: (
       await db.query(
         "SELECT reference_record_id AS id,reason,source_event_type,source_stream_id,source_recorded_at::text AS source_recorded_at,status,attempts,last_error,completed_at,available_at=updated_at AND created_at<=updated_at AS stamped FROM catalog_reference_record_alias_recompute_work ORDER BY reference_record_id",
@@ -511,9 +514,7 @@ it.skipIf(!config)(
           ["h_a", "ci_1", "Alias A2", "pending", false],
           ["h_d", "  ci_2\t", "Alias h_d", "pending", false],
         ]);
-        expect(
-          a.references.map((r) => [r.alias_hash, r.reference_record_id, r.review_status, r.last_reason]),
-        ).toEqual([
+        expect(a.references.map((r) => [r.alias_hash, r.reference_record_id, r.review_status, r.last_reason])).toEqual([
           ["h_b", "rr_1", "accepted", null],
           ["h_c", null, "accepted", "7"],
         ]);
@@ -657,7 +658,9 @@ it.skipIf(!config)(
           expect((await checkpoint(native)).pos).toBe(String(at - 1));
           const stalled = await ledger(native);
           expect(stalled.slice(0, ledgerBefore.length)).toEqual(ledgerBefore);
-          expect(stalled.slice(ledgerBefore.length)).toMatchObject([{ global_position: String(at), status: "transient" }]);
+          expect(stalled.slice(ledgerBefore.length)).toMatchObject([
+            { global_position: String(at), status: "transient" },
+          ]);
           // The stall quarantines no stream and leaves the rows unwritten.
           expect((await quarantineDetail(native)).blocked).toEqual(blockedBefore);
           expect(await rows(native)).toEqual(rowsBefore);
