@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { censusSourceUrl, disposableUrl, parseBinaryReport, planCensus } from "../src/native-group-census";
 
@@ -140,5 +141,23 @@ describe("parseBinaryReport", () => {
     expect(() => parseBinaryReport(report([entry("allocation", { checkpoints: ["1"] }), entry("hold")]), plan)).toThrow(
       "unexpected group entry",
     );
+  });
+});
+
+describe("the census workflow", () => {
+  // A recursive `pnpm --filter ... exec` reports any failing child as 1, so the
+  // census's review status (2) would end the job as a failure without a summary.
+  it("runs the census in the worker's directory so its exit status survives", () => {
+    const workflow = readFileSync(
+      new URL("../../../.github/workflows/native-group-census.yml", import.meta.url),
+      "utf8",
+    );
+    const calls = workflow.split("\n").filter((line) => line.includes("src/native-group-census.ts"));
+    expect(calls).toHaveLength(2);
+    for (const call of calls) {
+      expect(call).toContain("pnpm --silent --dir deployables/platform-worker exec tsx src/native-group-census.ts");
+      expect(call).not.toContain("--filter");
+    }
+    expect(workflow).toContain('elif [ "$status" -eq 2 ]; then\n            echo "result=review" >> "$GITHUB_OUTPUT"');
   });
 });

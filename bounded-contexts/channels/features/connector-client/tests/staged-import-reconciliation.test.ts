@@ -214,6 +214,7 @@ describe("the journaled reconciliation evidence", () => {
     return {
       schemaVersion: 1,
       batchDigest: "c".repeat(64),
+      seller: "5".repeat(64),
       uploadAttemptedAt: "2026-12-17T00:00:00.000Z",
       uploadFileName: `chase-sets-staged-${"c".repeat(16)}.csv`,
       expected: await expected(),
@@ -250,6 +251,8 @@ describe("the journaled reconciliation evidence", () => {
       { ...value, uploadFileName: "other.csv" },
       { ...value, read: "unread" },
       { ...value, uploadAttemptedAt: "yesterday" },
+      { ...value, seller: "pairing-1" },
+      (({ seller: _seller, ...rest }) => rest)(value),
       { ...value, expected: { ...value.expected, members: 0 } },
     ])
       expect(() => parseStagedImportReconciliation(broken)).toThrow();
@@ -260,6 +263,7 @@ describe("journaling reconciliation evidence on the bracket's send handle", () =
   const evidence = async (batchDigest = "d".repeat(64)): Promise<StagedImportReconciliation> => ({
     schemaVersion: 1,
     batchDigest,
+    seller: "5".repeat(64),
     uploadAttemptedAt: "2026-12-17T00:00:00.000Z",
     uploadFileName: `chase-sets-staged-${batchDigest.slice(0, 16)}.csv`,
     expected: await expected(),
@@ -283,7 +287,7 @@ describe("journaling reconciliation evidence on the bracket's send handle", () =
       if (!staged) throw new Error("missing-guarded-port");
       await staged.send("synthetic-hop-0", hop());
       await attempt(attempts, async () => staged.remember(await evidence()));
-      await staged.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] });
+      await staged.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] }, "5".repeat(64));
       await attempt(attempts, async () => staged.remember(await evidence("e".repeat(64))));
       await attempt(attempts, async () => staged.remember(await evidence()));
       await attempt(attempts, async () => staged.remember(await evidence()));
@@ -304,7 +308,7 @@ describe("journaling reconciliation evidence on the bracket's send handle", () =
     f.dispatch.mockImplementation(async (unit, _signal, _pull, staged) => {
       if (!staged) throw new Error("missing-guarded-port");
       await staged.send("synthetic-hop-0", hop());
-      await staged.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] });
+      await staged.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] }, "5".repeat(64));
       await staged.send("synthetic-hop-1", hop());
       await attempt(attempts, async () => staged.remember(await evidence()));
       return settled(f, unit);

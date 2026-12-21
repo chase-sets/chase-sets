@@ -96,7 +96,7 @@ async function handle(kinds: readonly Kind[], edits: readonly Edit[] = [], provi
     guard.send(`synthetic-hop-${index}`, hop(), signal);
   const released = () => saves.filter((timing) => timing.state === "released");
   const bind = (signal = new AbortController().signal) =>
-    guard.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] }, signal);
+    guard.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] }, "5".repeat(64), signal);
   return {
     f,
     guard,
@@ -117,7 +117,11 @@ describe("staged-import-pre-mutation-exit (synthetic, no provider authority)", (
     await h.send(0);
     await expect(h.send(1)).rejects.toThrow("staged-import-authority-refused");
     await expect(
-      h.guard.bind({ batchDigest: "e".repeat(64), csvHeader: [], members: [] }, new AbortController().signal),
+      h.guard.bind(
+        { batchDigest: "e".repeat(64), csvHeader: [], members: [] },
+        "5".repeat(64),
+        new AbortController().signal,
+      ),
     ).rejects.toThrow("staged-import-authority-refused");
     expect(h.guard.boundRunId()).toBeNull();
     await h.bind();

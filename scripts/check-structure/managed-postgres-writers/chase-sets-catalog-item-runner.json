@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/catalog/features/catalog-items/read-model/catalog-item-runner",
+  "holds": "The Catalog item runner holds Catalog's catalog item upsert and updates and its external reference and GTIN writes, and reads the shared Fact.",
+  "manifest": "547cc475a4218b9982a93fd7b8eff538b782adc8e177070fb74f62eb31467b9f",
+  "consumers": {
+    "examples/catalog_item_runner_parity.rs": "d922f0e0ea25b0db87ba63dc2e142cad0fc380a715443e1284d801b3c48af902",
+    "src/lib.rs": "a7ebad7884c991ab75b90013152f344866cbc0733385a96895134fe7babe7b11",
+    "src/postgres.rs": "812864a145667d5b51cff95b6126a7cd8259ed396299fa75834dabf2885b6ecb",
+    "src/tests.rs": "19b77b4d0b2b797236f4a8dbc3b2eda177da5994d3f6b19454e8d6ff5d8fbb91",
+    "src/text.rs": "3493ca93d5a16ae33f11999d025b2990a7d6637c40b0641031ecc10cfa00e6ea"
+  }
+}

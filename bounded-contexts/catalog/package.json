@@ -45,7 +45,7 @@
     "@chase-sets/product-measures": "workspace:*",
     "@chase-sets/provider-credentials": "workspace:*",
     "@chase-sets/tcgplayer-market-observations": "workspace:*",
-    "hono": "^4.13.13",
+    "hono": "^4.13.16",
     "react": "^19.2.6",
     "react-dom": "^19.2.6",
     "sharp": "^0.35.5",

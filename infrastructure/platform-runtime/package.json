@@ -101,7 +101,7 @@
     "@react-router/express": "^7.18.5",
     "compression": "^1.8.2",
     "express": "^4.22.3",
-    "hono": "^4.13.13",
+    "hono": "^4.13.16",
     "isbot": "^5",
     "morgan": "^1.12.1",
     "react": "^19.2.5",

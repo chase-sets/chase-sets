@@ -47,6 +47,7 @@ function liveEvidence(read: "pending" | "spent" = "pending"): StagedImportLiveMo
 const stagedEvidence = {
   schemaVersion: 1 as const,
   batchDigest: "d".repeat(64),
+  seller: "5".repeat(64),
   uploadAttemptedAt: "2026-12-17T00:00:00.000Z",
   uploadFileName: `chase-sets-staged-${"d".repeat(16)}.csv`,
   expected: {
@@ -99,7 +100,7 @@ async function moveFixture(
   f.dispatch.mockImplementation(async (unit, _signal, _pull, staged) => {
     if (!staged?.rememberMove || !staged.admitMove) throw new Error("missing-move-ports");
     await staged.send("synthetic-hop-0", hop());
-    await staged.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] });
+    await staged.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] }, "5".repeat(64));
     await staged.remember(stagedEvidence);
     await probe(staged, [
       // A staged write never addresses the move, whatever its method.

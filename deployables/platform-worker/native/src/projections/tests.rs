@@ -636,8 +636,9 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
         blueprint.streams,
         chase_sets_catalog_blueprint_runner::STREAM_PREFIXES
     );
-    // So do the Catalog component, dimension, reference data and scope
-    // registry groups.
+    // So do the Catalog component, dimension, reference data, scope
+    // registry, alias, product measures, admin detail page and catalog item
+    // groups.
     for (name, subscription, streams) in [
         (
             "component",
@@ -658,6 +659,36 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             "scope-registry",
             chase_sets_catalog_scope_registry_runner::REPLAY.subscription,
             chase_sets_catalog_scope_registry_runner::STREAM_PREFIXES,
+        ),
+        (
+            "admin-blueprint",
+            chase_sets_catalog_admin_blueprint_runner::REPLAY.subscription,
+            chase_sets_catalog_admin_blueprint_runner::STREAM_PREFIXES,
+        ),
+        (
+            "admin-category",
+            chase_sets_catalog_admin_category_runner::REPLAY.subscription,
+            chase_sets_catalog_admin_category_runner::STREAM_PREFIXES,
+        ),
+        (
+            "admin-component",
+            chase_sets_catalog_admin_component_runner::REPLAY.subscription,
+            chase_sets_catalog_admin_component_runner::STREAM_PREFIXES,
+        ),
+        (
+            "alias",
+            chase_sets_catalog_alias_runner::REPLAY.subscription,
+            chase_sets_catalog_alias_runner::STREAM_PREFIXES,
+        ),
+        (
+            "measures",
+            chase_sets_catalog_measures_runner::REPLAY.subscription,
+            chase_sets_catalog_measures_runner::STREAM_PREFIXES,
+        ),
+        (
+            "catalog-item",
+            chase_sets_catalog_item_runner::REPLAY.subscription,
+            chase_sets_catalog_item_runner::STREAM_PREFIXES,
         ),
     ] {
         let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
