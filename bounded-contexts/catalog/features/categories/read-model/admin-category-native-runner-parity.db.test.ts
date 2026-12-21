@@ -459,7 +459,9 @@ it.skipIf(!config)(
         [inc, otherControl],
         [native, control],
       ] as const) {
-        await leased(c, "catalog-admin-category-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
+        await leased(c, "catalog-admin-category-setup", (ctx) =>
+          rebuildProjectionGroup(incumbent(db, source).group, ctx),
+        );
         await leased(
           c,
           "catalog-category-setup",
@@ -626,7 +628,11 @@ it.skipIf(!config)(
         ] as const) {
           const ledgerBefore = await ledger(native);
           const pagesBefore = await rows(native);
-          const at = await appendTo("catalog.category-k_" + label, "catalog.category.created", facts("x", { categoryId: id }));
+          const at = await appendTo(
+            "catalog.category-k_" + label,
+            "catalog.category.created",
+            facts("x", { categoryId: id }),
+          );
           stalledAt[label] = at;
           await sources();
           note(label + "-native", await probe());
@@ -690,4 +696,35 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  // The stream and type filters pass over two facts.
+  "a=applied 11 9",
+  "a-incumbent=processed 9",
+  // The dependency wait: the native pass stops on it as transient, the
+  // incumbent throws it; both resume once the category projection applies it.
+  "w-native=page refused",
+  "w-incumbent=dependency wait",
+  "w-resume=applied 12 1",
+  "w-resume-incumbent=processed 1",
+  "b-incumbent=1",
+  "b-native=applied 14 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-current=current",
+  "f-after=applied 14 0",
+  "g-steps=reset,completed",
+  "g-after=applied 14 0",
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 15 0",
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 16 0",
+  "e-steps=reset,recovery database error",
+  "e-incumbent=completed",
+  "e-incumbent=completed",
+  "z-native=page refused",
+  "z-incumbent=dependency wait",
+];

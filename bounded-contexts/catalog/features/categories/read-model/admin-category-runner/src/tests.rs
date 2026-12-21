@@ -93,7 +93,7 @@ fn the_handler_set_is_the_incumbents() {
     let index = include_str!("../../../../../index.ts");
     assert!(!index.contains(PROJECTION));
     assert_eq!(REPLAY.revision, 1);
-    let runtime = include_str!("../../api/runtime.ts");
+    let runtime = include_str!("../../../api/runtime.ts");
     assert!(runtime.contains(
         r#"    createProjectionHandlerSet({
       projectionName: "catalog-admin-category-projection",
