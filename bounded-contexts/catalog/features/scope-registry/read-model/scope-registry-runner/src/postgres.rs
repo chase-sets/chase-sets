@@ -1,5 +1,5 @@
 use crate::{
-    DEPENDENTS_SQL, PARENT_SQL, PROJECTION, Parent, Plan, REPLAY, STATUS_SQL, STREAM_PREFIXES,
+    DEPENDENTS_SQL, PARENT_SQL, Parent, Plan, REPLAY, STATUS_SQL, STREAM_PREFIXES,
     Snapshot, Stop, TRUNCATE, OWNED_TABLES, UPSERT_SQL, build, dependent, dependents_filter,
     parent_ids, plan, scope_kind,
 };
@@ -355,6 +355,6 @@ mod tests {
 
     #[test]
     fn the_projection_names_the_group() {
-        assert_eq!(<Scopes as Projection>::REPLAY.projection, PROJECTION);
+        assert_eq!(<Scopes as Projection>::REPLAY.projection, crate::PROJECTION);
     }
 }

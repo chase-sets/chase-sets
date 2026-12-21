@@ -274,7 +274,13 @@ fn an_expansion_takes_its_lineage_from_the_series() {
     let parent = series_parent();
     let kind = scope_kind(&snapshot.type_key).unwrap();
     assert_eq!(parent_ids(&snapshot.relationships), ["ref_series_scarlet_violet"]);
-    let values = build(&snapshot, kind, Some(&parent), lifecycle, AT).unwrap().unwrap();
+    let mut values = build(&snapshot, kind, Some(&parent), lifecycle, AT).unwrap().unwrap();
+    // Each document is written to jsonb, so its member order is immaterial.
+    let relationships: Value = serde_json::from_str(values[15].take().as_deref().unwrap()).unwrap();
+    assert_eq!(
+        relationships,
+        json!([{ "relationshipType": "part-of", "referenceId": "ref_series_scarlet_violet" }])
+    );
     assert_eq!(
         values,
         [
@@ -297,7 +303,7 @@ fn an_expansion_takes_its_lineage_from_the_series() {
                 "official-set-code": "PAF",
                 "language-editions": ["ja", "en"],
             }))),
-            s(r#"[{"relationshipType":"part-of","referenceId":"ref_series_scarlet_violet"}]"#),
+            None,
             s("draft"),
             s(AT),
         ]
