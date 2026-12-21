@@ -211,6 +211,8 @@ export const catalogSourceObservationsWorkbenchHealthCopyEnglishTranslations = {
     "Check provider reachability, credentials, and upstream health before retrying the pull.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.provider.next.credentials":
     "Configure or rotate provider credentials before operators pull provider data.",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.health.provider.next.extension":
+    "Chase Sets servers never contact this provider directly. Keep the Catalog operator extension paired and signed in, and sync from it.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.provider.next.options":
     "Refresh provider option queries and verify language, series, and set selectors before import.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.provider.next.payload":
@@ -277,6 +279,8 @@ export const catalogSourceObservationsWorkbenchHealthCopyEnglishTranslations = {
     "Configure or rotate credentials, then rerun provider readiness before pulling provider data.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.unit.next.dryRun":
     "Run the profile dry-run and keep Catalog writes blocked until evidence is completed.",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.health.unit.next.extension":
+    "This unit is read only through the paired Catalog operator extension. Keep it paired and signed in; no server credentials apply.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.unit.next.fixtures":
     "Add fixture coverage for this ingestion unit before enabling provider pulls.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.unit.next.ready":

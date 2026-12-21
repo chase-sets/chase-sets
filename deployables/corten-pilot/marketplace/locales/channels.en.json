@@ -172,6 +172,7 @@
   "connections.action.failed": "Connection action failed.",
   "manual_sync.title": "Manual TCGplayer sync",
   "manual_sync.description": "Download the exact Staged batch, upload it in TCGplayer, then ingest the resulting export for verification.",
+  "manual_sync.fallback.summary": "Use manual sync only if automatic sync can't run",
   "manual_sync.staged.title": "Staged: changes were proven and are moving to Live",
   "manual_sync.staged.description": "Your connector proved these changes in TCGplayer Staged. It will move them to Live automatically when the next check is ready.",
   "manual_sync.moving_live.title": "Moving to Live: your Staged changes were proven",
