@@ -50,6 +50,7 @@ export function mount(main, signal) {
       // Corten may reconcile the kept page after NavigationTransition.finished and move the
       // viewport without changing the document height. Re-apply the saved position instead of
       // letting a late framework scroll strand the reader at the top of the result set.
+      suspendRemember = true;
       kickRestore?.();
       return;
     }
