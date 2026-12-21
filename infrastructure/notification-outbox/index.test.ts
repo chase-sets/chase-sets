@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type {
   ClaimedNotificationDelivery,
@@ -6,6 +7,8 @@ import type {
   RenewClaimedNotificationDeliveryInput,
 } from "@chase-sets/outbound-messaging";
 import {
+  NOTIFICATION_OUTBOX_TERMINAL_RETENTION,
+  REPLAYED_AFTER_RETENTION_LAST_ERROR,
   createNotificationOutboxDispatcher,
   createPostgresNotificationOutbox,
   notificationOutboxSchemaSql,
@@ -525,6 +528,43 @@ describe("notification outbox", () => {
     expect(calls[0]?.sql).toContain("SET status = 'failed'");
     expect(calls[0]?.sql).toContain("last_error = $5");
     expect(calls[0]?.values[4]).toBe("attempts exhausted after crash");
+  });
+
+  it("fails a pending delivery created a retention period after its fact instead of claiming it", async () => {
+    const calls: Array<{ sql: string; values: readonly unknown[] }> = [];
+    const db = {
+      query: vi.fn(async (sql: string, values: readonly unknown[] = []) => {
+        calls.push({ sql, values });
+        return { rows: [], rowCount: 0 };
+      }),
+    };
+    const outbox = createPostgresNotificationOutbox({ db });
+
+    await outbox.claimPendingNotificationDeliveries({
+      limit: 50,
+      claimOwnerId: "worker_1",
+      claimTtlMs: 60_000,
+      now: "2026-05-09T00:00:00.000Z",
+    });
+
+    const sql = calls[0]?.sql ?? "";
+    expect(sql).toContain("created_at >= source_occurred_at + $6::interval");
+    expect(sql).toContain("last_error = $7");
+    expect(sql).toContain("AND created_at < source_occurred_at + $6::interval");
+    expect(calls[0]?.values.slice(5)).toEqual([
+      NOTIFICATION_OUTBOX_TERMINAL_RETENTION,
+      REPLAYED_AFTER_RETENTION_LAST_ERROR,
+    ]);
+  });
+
+  it("matches the guard's horizon to the shared retention sweep's", () => {
+    // platform-runtime deletes terminal rows this long after their last update;
+    // a replay past that finds no sent row and inserts a new pending one.
+    const sweep = readFileSync(new URL("../platform-runtime/retention-sweep.ts", import.meta.url), "utf8");
+    const terminal = /name: "terminal-notification-outbox",[\s\S]*?predicateSql: "([^"]*)"/.exec(sweep)?.[1];
+    expect(terminal).toBe(
+      `candidate.status IN ('sent', 'failed') AND candidate.updated_at < now() - interval '${NOTIFICATION_OUTBOX_TERMINAL_RETENTION}'`,
+    );
   });
 });
 
