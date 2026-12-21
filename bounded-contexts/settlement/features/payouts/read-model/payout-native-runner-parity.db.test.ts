@@ -43,18 +43,8 @@ const eventTypes = [
   "settlement.payout.provider-references-recorded",
   "settlement.payout.requested",
 ];
-const roles = [
-  "payout_source_reader",
-  "payout_target_writer",
-  "payout_lease_writer",
-] as const;
-const schemas = [
-  "payout_events",
-  "payout_native",
-  "payout_control",
-  "payout_incumbent",
-  "incumbent_control",
-] as const;
+const roles = ["payout_source_reader", "payout_target_writer", "payout_lease_writer"] as const;
+const schemas = ["payout_events", "payout_native", "payout_control", "payout_incumbent", "incumbent_control"] as const;
 
 function configuration() {
   const url = process.env.SETTLEMENT_PAYOUT_RUNNER_URL,
@@ -498,7 +488,12 @@ it.skipIf(!config)(
         });
         // The amount column binds the requested amount too, so zero requested,
         // fee and net amounts leave the legacy trigger nothing to normalize.
-        expect(a[2]).toMatchObject({ amount: "0.00", requested_amount: "0.00", fee_amount: "0.00", net_amount: "0.00" });
+        expect(a[2]).toMatchObject({
+          amount: "0.00",
+          requested_amount: "0.00",
+          fee_amount: "0.00",
+          net_amount: "0.00",
+        });
         console.info("a: full and minimal payouts through every update, a seed id, a stale redelivery and filters");
 
         // Hand the leased checkpoint to the incumbent on the native target and back.
@@ -595,7 +590,8 @@ it.skipIf(!config)(
         await parity();
         // The incumbent's collision retry runs in the transaction its unique
         // violation aborted; the native runner records its fixed rejection.
-        const collision = "SELECT error_message FROM event_projection_poison_events WHERE projection_key=$1 AND stream_id=$2";
+        const collision =
+          "SELECT error_message FROM event_projection_poison_events WHERE projection_key=$1 AND stream_id=$2";
         expect((await inc.query(collision, [key, stream(C)])).rows).toEqual([
           { error_message: expect.stringContaining("current transaction is aborted") },
         ]);
