@@ -690,6 +690,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_catalog_item_runner::REPLAY.subscription,
             chase_sets_catalog_item_runner::STREAM_PREFIXES,
         ),
+        // The Settlement payout group reads its own context.
+        (
+            "payouts",
+            chase_sets_settlement_payout_runner::REPLAY.subscription,
+            chase_sets_settlement_payout_runner::STREAM_PREFIXES,
+        ),
         // The Payments refund group reads its own context.
         (
             "refunds",
