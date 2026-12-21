@@ -961,7 +961,10 @@ export function CheckoutCartPage({
                   ? t("checkout.features.cart.ui.cartPage.cart.update.pending")
                   : t("checkout.features.cart.ui.cartPage.cart.update.refreshing")
               }
-              description={`${t("checkout.features.cart.ui.cartPage.cart.update.pending.title")}: ${recoveryState.message}`}
+              description={t("checkout.features.cart.ui.cartPage.cart.update.pending.description", {
+                title: t("checkout.features.cart.ui.cartPage.cart.update.pending.title"),
+                message: recoveryState.message,
+              })}
               actions={
                 <LinkButton href={recoveryState.refreshHref} tone="secondary">
                   {t("checkout.features.cart.ui.cartPage.refresh.cart")}
