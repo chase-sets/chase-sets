@@ -5,7 +5,7 @@
   "consumers": {
     "examples/support_request_email_runner_parity.rs": "4cc51e941b541aa10aa6adceb98da754c494b8fae325e8e4ac23f8677e31a4c3",
     "src/lib.rs": "8cc28d7751ec836576cbb7623ca496aa9191963e66d1fdd725ae1d2037a973ed",
-    "src/postgres.rs": "12feb924b8cf8a54e1e5775cbf1aef1df8dd5086a2b87f82ecd234505d96e898",
+    "src/postgres.rs": "c2394a6269be66839f5b7ce4fb0af9f87ba51816f71301dfc9b124f15aa273d0",
     "src/tests.rs": "2c855ff47705b65509bf281330c8063cdad7f1a623767bd20ea432a1b8455b93"
   }
 }

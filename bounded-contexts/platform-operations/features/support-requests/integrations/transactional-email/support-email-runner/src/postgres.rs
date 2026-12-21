@@ -90,8 +90,8 @@ impl ToSql for TextBind<'_> {
 }
 
 /// A row the incumbent's page read refuses itself, or a value this port does
-/// not render, stalls the group. The handlers throw on no stored value before
-/// the enqueue, so nothing here quarantines a stream.
+/// not render, stalls the group. The handlers do not throw before the
+/// enqueue, so nothing here quarantines a stream.
 fn stopped(stop: Stop) -> Error {
     match stop {
         Stop::Data | Stop::Unrendered(_) => Error::State,

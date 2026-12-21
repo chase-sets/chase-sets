@@ -445,19 +445,34 @@ it.skipIf(!config)(
         );
         await open("sup_2", "ord_2");
         await open("sup_3", "ord_3");
-        await request(opened, { supportRequestId: 7, orderId: "ord_4", flowType: 'A "q"\\é' }, stream("sup_4"), "trc é");
+        await request(
+          opened,
+          { supportRequestId: 7, orderId: "ord_4", flowType: 'A "q"\\é' },
+          stream("sup_4"),
+          "trc é",
+        );
         await request(opened, { supportRequestId: "sup_b1", flowType: "item-not-received" }, stream("sup_b1"));
         await open("sup_b2", "ord_missing");
         await open("sup_n", 5);
         await open("sup_t", true);
-        await resolve("sup_" + ulid, "ord_" + ulid, { resolution: { resolutionType: "refund", summary: "Refunded in full" } });
+        await resolve("sup_" + ulid, "ord_" + ulid, {
+          resolution: { resolutionType: "refund", summary: "Refunded in full" },
+        });
         await resolve("sup_r1", "ord_5");
         await resolve("sup_r2", "ord_5", { resolution: { resolutionType: null, summary: null } });
         await resolve("sup_r3", "ord_5", { resolution: "closed" });
         await open("sup_q", 'ord_"q\\');
-        await open("sup_n", "5", { flowType: "damaged" });
-        await request("support.support-request.escalated", { supportRequestId: "sup_n", orderId: "ord_5" }, stream("sup_n"));
-        await request(opened, { supportRequestId: "sup_x", orderId: "ord_5", flowType: "x" }, "supportx.support-request-sup_x");
+        await open("sup_q", 'ord_"q\\', { flowType: "damaged" });
+        await request(
+          "support.support-request.escalated",
+          { supportRequestId: "sup_n", orderId: "ord_5" },
+          stream("sup_n"),
+        );
+        await request(
+          opened,
+          { supportRequestId: "sup_x", orderId: "ord_5", flowType: "x" },
+          "supportx.support-request-sup_x",
+        );
         note("a", await probe());
         await ts();
         await parity();
@@ -536,8 +551,10 @@ it.skipIf(!config)(
         note("g-after", await probe());
         console.info("g: operator rebuild");
 
-        // Nothing the incumbent applies throws: the recipient read binds any
-        // value, and the reference derivation falls back to the raw id. An
+        // Nothing these fixtures apply throws in the incumbent: the recipient
+        // read binds any value, and the reference derivation falls back to the
+        // raw id. (An object or array request id with its own toString can
+        // throw there and quarantine; the port stalls on it instead.) An
         // operator's retry with no blocked stream is refused the same way.
         note("d-retry-none", await probe({ retry: stream("none_blocked") }));
         await parity();
@@ -553,7 +570,12 @@ it.skipIf(!config)(
             "c",
             "sup_c",
             resolved,
-            { supportRequestId: "sup_c", orderId: "ord_5", flowType: "x", resolution: { resolutionType: "refund", summary: [{}] } },
+            {
+              supportRequestId: "sup_c",
+              orderId: "ord_5",
+              flowType: "x",
+              resolution: { resolutionType: "refund", summary: [{}] },
+            },
           ],
           ["n", "sup_nf", opened, { supportRequestId: "sup_nf", orderId: "ord_5", flowType: { kind: "x" } }],
         ] as const) {

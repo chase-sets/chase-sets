@@ -71,8 +71,10 @@ cutover rehearsal's) must not run over history older than the sweep horizon.
 
 ## Differences from the incumbent
 
-Nothing the incumbent applies throws, so neither side quarantines a stream.
-Each of these stalls the native group without writing, so it needs a handback
+Nothing the incumbent applies throws, so neither side quarantines a stream,
+with one exception: an object or array request id holding its own `toString`
+can throw when the incumbent renders it, quarantining the stream, while this
+port stalls on it (the conservative side). Each of these stalls the native group without writing, so it needs a handback
 to pass; the incumbent applies the fact, sending an email or reading nothing,
 depending on the value:
 
@@ -80,10 +82,12 @@ depending on the value:
   itself).
 - An object or array `orderId` (node-postgres binds its JSON text or an array
   literal, which this port does not build).
-- An object or array request id or flow type where it is rendered (the
-  request id in the subject, key and template data; the flow type in the
-  template data), or an object anywhere in the resolution's type or summary
-  (JavaScript writes its members in insertion order).
+- An object or array request id (rendered in the subject, key and template
+  data; an array stalls through the key template).
+- An object flow type, or an array holding an object (rendered in the
+  template data; an array of plain values renders).
+- An object anywhere in the resolution's type or summary (JavaScript writes
+  its members in insertion order).
 - A number beyond the double range (`1e400`) in a payload, which does not
   parse.
 
