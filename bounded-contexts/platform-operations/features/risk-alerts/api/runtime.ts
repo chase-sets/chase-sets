@@ -1,11 +1,9 @@
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { EventStore } from "@chase-sets/event-core/event-store";
-import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { RiskAlertActionRejectedError, type RiskAlertAction } from "./contracts";
-import { buildRiskAlertProjectionHandlers } from "../read-model/projection";
 import { getRiskAlertQueueItem, getRiskAlertQueueMetrics, listRiskAlertQueue } from "../read-model/queries";
 import type { PayoutReviewHoldCrossContextPort } from "./cross-context";
 
@@ -23,7 +21,6 @@ export type RiskAlertServices = Readonly<{
     }>,
     context: EventStoreContext,
   ) => Promise<{ actionId: string; recordedAt: string }>;
-  projectors: readonly ProjectionHandlerSet[];
 }>;
 
 export function createRiskAlertRuntime(
@@ -84,12 +81,5 @@ export function createRiskAlertRuntime(
       recordCommittedEvents(stored, "platform-operations");
       return { actionId, recordedAt };
     },
-    projectors: [
-      createProjectionHandlerSet({
-        projectionName: "platform-operations-risk-alert-action-projection",
-        handlers: buildRiskAlertProjectionHandlers(deps.db),
-        streamPrefixes: ["platform-operations.risk-alert-"],
-      }),
-    ],
   };
 }

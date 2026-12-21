@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/platform-operations/features/risk-alerts/read-model/risk-alert-runner",
+  "holds": "The risk alert runner holds Platform Operations' risk alert account source, velocity source and alert upserts and the operator action update, and reads the shared Fact and Platform Operations' policy documents.",
+  "manifest": "1f9138ef1e7ae035cd4ed8a9ca541f6f52237e1c6880f05314b01b5f3c9e648f",
+  "consumers": {
+    "examples/risk_alert_runner_parity.rs": "5507fd929673fa381a6e46bced790423c4e9c49747c8b7599eba43dbed8b74d2",
+    "src/lib.rs": "daa6aaa3386bedbce366c5d912ae336784b7d2cd4d537f21738cb993bd576084",
+    "src/policy.rs": "c0b0a0af6bb733838e7ef4dc34d93038cc17e8f403e471e54fb7b5607df8a044",
+    "src/postgres.rs": "8d42aad3d93b2f16a739c8cca0dffc83cdcef0c8c6184c6fc28e61fed84d542d",
+    "src/tests.rs": "bdf5f581f6aef2e8f3ef76c0b3dee11d0121ac5ea1878de4327b08c53114d34c"
+  }
+}
