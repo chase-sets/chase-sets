@@ -593,6 +593,15 @@ it.skipIf(!config)(
         }
         note("d-retry-none", await probe({ retry: stream("none_blocked") }));
         await parity();
+        // The incumbent's collision retry runs in the transaction its unique
+        // violation aborted; the native runner records its fixed rejection.
+        const collision = "SELECT error_message FROM event_projection_poison_events WHERE projection_key=$1 AND stream_id=$2";
+        expect((await inc.query(collision, [key, stream(C)])).rows).toEqual([
+          { error_message: expect.stringContaining("current transaction is aborted") },
+        ]);
+        expect((await native.query(collision, [key, stream(C)])).rows).toEqual([
+          { error_message: expect.stringContaining("payout mutation rejected") },
+        ]);
         console.info("d: PostgreSQL rejections and a display reference collision quarantine the same streams");
 
         // An array member (a PostgreSQL array literal) and an object member
@@ -648,7 +657,37 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused page is a stall.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        // The stream and type filters pass over two facts; the stale
+        // redelivery and the update for no page change no row.
+        "a=applied 12 10",
+        "b-incumbent=1",
+        "b-native=applied 14 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 14 0",
+        "g-steps=reset,completed",
+        "g-after=applied 14 0",
+        "h-rebuild=recovery stalled",
+        "d=applied 21 7",
+        `d-blocked=[["settlement.payout-${C}",0],["settlement.payout-pyo_q1",1],["settlement.payout-pyo_q2",0],["settlement.payout-pyo_q3",0],["settlement.payout-pyo_q4",0]]`,
+        "d-retry-pyo_q3=still blocked",
+        "d-retry-incumbent-pyo_q3=still-blocked",
+        `d-retry-${C}=still blocked`,
+        `d-retry-incumbent-${C}=still-blocked`,
+        "d-retry-none=already resolved",
+        "c-native=page refused",
+        "c-incumbent=1",
+        "c-resume=applied 22 0",
+        "o-native=page refused",
+        "o-incumbent=1",
+        "o-resume=applied 23 0",
+        "e-steps=reset,recovery database error",
+        "e-incumbent=Projection group 'settlement.settlement-payout-projection' cannot complete rebuild with blocked streams.",
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
