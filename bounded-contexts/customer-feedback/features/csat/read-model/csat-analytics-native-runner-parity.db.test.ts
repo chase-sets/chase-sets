@@ -428,7 +428,12 @@ it.skipIf(!config)(
         await fact("invitation.presented", "inv_a", { presentedAt: later });
         await fact("invitation.dismissed", "inv_a", { dismissedAt: acted });
         await fact("invitation.expired", "inv_a", { expiredAt: later });
-        await fact("survey.submitted", "inv_a", { surveyVersion: survey, submittedAt: later, rating: 4, comment: "ok" });
+        await fact("survey.submitted", "inv_a", {
+          surveyVersion: survey,
+          submittedAt: later,
+          rating: 4,
+          comment: "ok",
+        });
         // Out of order: a submission on another stream before eligibility, a
         // primitive provenance, a null survey version and a numeric id.
         await fact("survey.submitted", "inv_b", { surveyVersion: null, submittedAt: acted, rating: 5 }, stream("b2"));
@@ -485,11 +490,11 @@ it.skipIf(!config)(
         }
         note("f-steps", await recoverUntilSettled(probe));
         let settled = "completed";
-        await leased(otherControl, "analytics-incumbent", (ctx) => syncProjectionGroup(incumbent(inc, source).group, ctx)).catch(
-          (error: unknown) => {
-            settled = error instanceof Error ? error.message : "rejected";
-          },
-        );
+        await leased(otherControl, "analytics-incumbent", (ctx) =>
+          syncProjectionGroup(incumbent(inc, source).group, ctx),
+        ).catch((error: unknown) => {
+          settled = error instanceof Error ? error.message : "rejected";
+        });
         note("f-incumbent", settled);
         await parity();
         expect((await rows(native)).map((r) => r.invitation_id)).not.toContain("inv_stray");
@@ -598,17 +603,18 @@ it.skipIf(!config)(
         note("e-native-c", atC ? String(atC.status) : "none");
         note("e-native-checkpoint", String(Number((await checkpoint(native))?.pos ?? Number.NaN) - stalledAt.c!));
         let incumbentRebuild = "completed";
-        await leased(otherControl, "analytics-incumbent", (ctx) => syncProjectionGroup(incumbent(inc, source).group, ctx)).catch(
-          (error: unknown) => {
-            incumbentRebuild = error instanceof Error ? error.message : "rejected";
-          },
-        );
+        await leased(otherControl, "analytics-incumbent", (ctx) =>
+          syncProjectionGroup(incumbent(inc, source).group, ctx),
+        ).catch((error: unknown) => {
+          incumbentRebuild = error instanceof Error ? error.message : "rejected";
+        });
         note("e-incumbent", incumbentRebuild);
         const stalledGeneration = { state: "rebuilding", rebuilding: true, projection_revision: 1 };
         expect(await generation(native)).toEqual(stalledGeneration);
         expect(await generation(inc)).toEqual(stalledGeneration);
         const unported = ['{"a"}', "inv_s2", "inv_s3"];
-        const keep = (all: Awaited<ReturnType<typeof rows>>) => all.filter((r) => !unported.includes(String(r.invitation_id)));
+        const keep = (all: Awaited<ReturnType<typeof rows>>) =>
+          all.filter((r) => !unported.includes(String(r.invitation_id)));
         expect(keep(await rows(native))).toEqual(keep(await rows(inc)));
         // Each side took one operator retry above, so retry counts match too.
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
@@ -624,4 +630,42 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  // 10 handled facts under the prefix; one outside it and another type
+  // are passed over.
+  "a=applied 12 10",
+  "b-incumbent=1",
+  "b-native=applied 14 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-current=current",
+  "f-after=applied 14 0",
+  "g-steps=reset,completed",
+  "g-after=applied 14 0",
+  "h-rebuild=recovery stalled",
+  // Throws, PostgreSQL rejections and a moving stream; inv_q1's
+  // presentation is deferred behind its refusal.
+  "d=applied 21 7",
+  'd-blocked=[["customer-feedback.csat-invitation-inv_q1",1],["customer-feedback.csat-invitation-inv_q2",0],["customer-feedback.csat-invitation-inv_q3",0],["customer-feedback.csat-invitation-inv_q4",0],["customer-feedback.csat-invitation-inv_q5",0]]',
+  "d-retry=still blocked",
+  "d-retry-none=already resolved",
+  "d-retry-incumbent=still-blocked",
+  "s-setup=applied 22 1",
+  // Each stall is a refused page on the native side.
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 23 0",
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 24 0",
+  "r-native=page refused",
+  "r-incumbent=1",
+  "r-resume=applied 25 0",
+  "e-steps=reset,recovery database error",
+  // The native replay stops at inv_s1's unported fact, one past its checkpoint.
+  "e-native-c=transient",
+  "e-native-checkpoint=-1",
+  "e-incumbent=Projection group 'customer-feedback.customer-feedback-csat-analytics-projection' cannot complete rebuild with blocked streams.",
+];
