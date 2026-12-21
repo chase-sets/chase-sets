@@ -750,28 +750,29 @@ const RECEIPTS = [
   // A lost marker truncates and replays, settling revision 1.
   "f-steps=reset,completed",
   "f-incumbent=completed",
-  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-generation={\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":1}",
   "f-current=current",
   "f-after=applied 20 0",
   "g-steps=reset,completed",
   "g-after=applied 20 0",
-  // Nine throws, the newer fact's selection throw, three rejections and
-  // ci_3's republication; the newer q13 fact is deferred behind its stream.
-  "d=applied 50 15",
-  'd-blocked=[["catalog.product-contents-q1",0],["catalog.product-contents-q10",0],["catalog.product-contents-q11",0],["catalog.product-contents-q12",0],["catalog.product-contents-q13",1],["catalog.product-contents-q2",0],["catalog.product-contents-q3",0],["catalog.product-contents-q4",0],["catalog.product-contents-q5",0],["catalog.product-contents-q6",0],["catalog.product-contents-q7",0],["catalog.product-contents-q8",0],["catalog.product-contents-q9",0]]',
+  // Twelve throws, the newer fact's selection throw, three rejections and
+  // ci_3's emptying and republication; the newer q13 fact is deferred behind
+  // its stream.
+  "d=applied 58 19",
+  "d-blocked=[[\"catalog.product-contents-q1\",0],[\"catalog.product-contents-q10\",0],[\"catalog.product-contents-q11\",0],[\"catalog.product-contents-q12\",0],[\"catalog.product-contents-q13\",1],[\"catalog.product-contents-q14\",0],[\"catalog.product-contents-q15\",0],[\"catalog.product-contents-q16\",0],[\"catalog.product-contents-q2\",0],[\"catalog.product-contents-q3\",0],[\"catalog.product-contents-q4\",0],[\"catalog.product-contents-q5\",0],[\"catalog.product-contents-q6\",0],[\"catalog.product-contents-q7\",0],[\"catalog.product-contents-q8\",0],[\"catalog.product-contents-q9\",0]]",
   "d-retry=still blocked",
   "d-retry-none=already resolved",
   "d-retry-incumbent=still-blocked",
   // Each stall is a refused page on the native side.
   "c-native=page refused",
   "c-incumbent=1",
-  "c-resume=applied 52 0",
+  "c-resume=applied 60 0",
   "o-native=page refused",
   "o-incumbent=1",
-  "o-resume=applied 54 0",
+  "o-resume=applied 62 0",
   "s-native=page refused",
   "s-incumbent=1",
-  "s-resume=applied 56 0",
+  "s-resume=applied 64 0",
   "e-steps=reset,recovery database error",
   "e-incumbent=Projection group 'catalog.catalog-product-contents-projection' cannot complete rebuild with blocked streams.",
 ];

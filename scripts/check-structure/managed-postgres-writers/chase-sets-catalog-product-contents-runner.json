@@ -4,8 +4,8 @@
   "manifest": "b9aa265c7bc836c05f94965ee4005adbed2a82893f8948e2e1d3a02861d571c9",
   "consumers": {
     "examples/catalog_product_contents_runner_parity.rs": "f410220e3fff9b803cee0033694f81815f4152155815ec401b1ef901d8a85ac7",
-    "src/lib.rs": "7f9505d0da66a449c9231e4aa8ffca93c68b7c5695b507c2dc33319134aa7c13",
-    "src/postgres.rs": "78459b46671d22d1e747c43d22e197f065c4fd8fe992c029cc1bc0a54a8fc59a",
-    "src/tests.rs": "e25233f2d7239199c72418cd108d59c05df3636c9bd7d4da3efd7299902efa56"
+    "src/lib.rs": "fed81a956040ff71676623691ddf2efe9db5b85b00c79d1248b80e53039e31dd",
+    "src/postgres.rs": "69730a0cfc9318041eacc410a6ea06881329255e432041d48241ed6325796278",
+    "src/tests.rs": "e0158154bc29aa21f77f1949d3c5cb6cb3b953c0057429996a76807e25a0cee2"
   }
 }
