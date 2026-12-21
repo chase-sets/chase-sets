@@ -52,13 +52,28 @@ export function mount(main, signal) {
     finish();
     if (!shouldRestore || !position || location.hash) return;
     let attempts = 0;
+    let stableClampedFrames = 0;
+    let previousMaxTop = -1;
     const apply = () => {
-      if (signal.aborted || attempts++ >= 12) return;
+      if (signal.aborted || attempts++ >= 900) return;
       const maxTop = Math.max(0, document.documentElement.scrollHeight - innerHeight);
       const top = Math.min(position.top, maxTop);
       const maxLeft = Math.max(0, document.documentElement.scrollWidth - innerWidth);
-      scrollTo({ left: Math.min(position.left, maxLeft), top, behavior: "instant" });
-      if (Math.abs(scrollY - top) > 2) requestAnimationFrame(apply);
+      if (Math.abs(scrollX - Math.min(position.left, maxLeft)) > 2 || Math.abs(scrollY - top) > 2) {
+        scrollTo({ left: Math.min(position.left, maxLeft), top, behavior: "instant" });
+      }
+      // A kept-place swap can redraw the shell before a near-viewport list has restored its
+      // rows. Do not accept a zero or shortened clamp on the first frame: keep trying while the
+      // document grows, but settle after a stable clamp so genuinely shorter pages do not loop.
+      if (maxTop === previousMaxTop) stableClampedFrames += 1;
+      else stableClampedFrames = 0;
+      previousMaxTop = maxTop;
+      // Keep watching a delayed list for the full restoration budget. A short document can be a
+      // temporary shell, not the final route, and stopping after a few stable frames would lose
+      // the user's place as soon as the rows arrive.
+      const waitingForContent = position.top > maxTop;
+      const settled = !waitingForContent && Math.abs(scrollY - top) <= 2 && stableClampedFrames >= 30;
+      if (!settled) requestAnimationFrame(apply);
     };
     requestAnimationFrame(apply);
   };
