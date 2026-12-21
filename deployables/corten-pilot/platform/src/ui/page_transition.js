@@ -27,13 +27,26 @@ export function mount(main, signal) {
   /** @type {ResizeObserver | null} */
   let restoreObserver = null;
   let restoreGraceTimer = 0;
+  let restoreGraceUntil = 0;
+  let lastUserInputAt = 0;
 
   const remember = () => {
     const entry = navigation.currentEntry;
     if (entry) positions.set(entry, { left: scrollX, top: scrollY });
   };
   const onScroll = () => {
-    if (suspendRemember) {
+    if (suspendRemember || Date.now() < restoreGraceUntil) {
+      // A user scroll should win over the late-reconciliation guard. Framework-driven scrolls do
+      // not have a recent input event, so they are corrected from the saved history position.
+      if (Date.now() - lastUserInputAt < 250) {
+        restoreGraceUntil = 0;
+        kickRestore = null;
+        restoreObserver?.disconnect();
+        restoreObserver = null;
+        suspendRemember = false;
+        remember();
+        return;
+      }
       // Corten may reconcile the kept page after NavigationTransition.finished and move the
       // viewport without changing the document height. Re-apply the saved position instead of
       // letting a late framework scroll strand the reader at the top of the result set.
@@ -80,6 +93,7 @@ export function mount(main, signal) {
       if (signal.aborted || token !== restoreToken || attempts++ >= 900) {
         suspendRemember = false;
         kickRestore = null;
+        restoreGraceUntil = 0;
         if (restoreGraceTimer) clearTimeout(restoreGraceTimer);
         restoreObserver?.disconnect();
         restoreObserver = null;
@@ -107,8 +121,10 @@ export function mount(main, signal) {
         if (!restoreGraceTimer && restoreObserver) {
           // A kept-page reconciliation can resize the result set just after the apparent settle.
           // Keep the observer for a short grace window, but allow normal user scrolling again.
+          restoreGraceUntil = Date.now() + 2000;
           restoreGraceTimer = setTimeout(() => {
             restoreGraceTimer = 0;
+            restoreGraceUntil = 0;
             kickRestore = null;
             restoreObserver?.disconnect();
             restoreObserver = null;
@@ -149,6 +165,15 @@ export function mount(main, signal) {
   };
 
   remember();
+  for (const type of ["pointerdown", "wheel", "touchstart", "keydown"]) {
+    addEventListener(
+      type,
+      () => {
+        lastUserInputAt = Date.now();
+      },
+      { passive: true, signal },
+    );
+  }
   addEventListener("scroll", onScroll, { passive: true, signal });
   navigation.addEventListener(
     "navigate",
