@@ -582,7 +582,9 @@ it.skipIf(!config)(
           await ts();
           await parity();
           const written = (await rows(native)).find((r) => r.source_global_position === String(at));
-          note(label + "-row", written ? JSON.stringify(JSON.parse(String(written.message_json)).body) : "none");
+          if (!written) throw new Error("no delivery after handback");
+          const message = JSON.parse(String(written.message_json)) as { body: string; templateData: { orderIds: string } };
+          note(label + "-row", JSON.stringify([message.body, message.templateData.orderIds]));
         }
         console.info(
           "o, c: rendered objects and arrays stall the native group; the incumbent applies them on handback",
@@ -624,4 +626,40 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  // Four signals; another type and a fact outside the prefix are passed over.
+  "a=applied 6 4",
+  "a-deliveries=4",
+  "b-incumbent=1",
+  "b-native=applied 8 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-current=current",
+  "f-after=applied 8 0",
+  "g-steps=reset,completed",
+  "g-after=applied 8 0",
+  // Four join throws and a moving stream; q1's second signal is deferred behind its refusal.
+  "d=applied 14 6",
+  'd-blocked=[["payments.payment-pay_q1",1],["payments.payment-pay_q2",0],["payments.payment-pay_q3",0],["payments.payment-pay_q4",0]]',
+  "d-retry=still blocked",
+  "d-retry-none=already resolved",
+  "d-retry-incumbent=still-blocked",
+  // Each stall is a refused page on the native side.
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 15 0",
+  // The incumbent renders the object into the body.
+  'o-row=["Stripe early-fraud-warning for payment [object Object].","ord_o"]',
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 16 0",
+  // The incumbent joins the nested array into the order ids.
+  'c-row=["Stripe early-fraud-warning for payment pay_c.","a,b,c"]',
+  "e-steps=reset,recovery database error",
+  "e-incumbent=Projection group 'payments.payments-fraud-alert-projection' cannot complete rebuild with blocked streams.",
+  'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+  // The native replay stops at the first stalled fact again.
+  'e-ledger=[12,13,"payments.payment-pay_o","transient"]',
+];
