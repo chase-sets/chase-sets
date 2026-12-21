@@ -472,6 +472,15 @@ fn an_estimate_upserts_its_decoded_values() {
         .values[7..9],
         [s("12.50"), s("12.50")]
     );
+    // Band amounts are trimmed as the incumbent's text reader does.
+    assert_eq!(
+        writes(
+            ESTIMATED,
+            with(json!({"band": {"lowAmount": " 10 ", "highAmount": "\t15.5 "}}))
+        )[0]
+        .values[7..9],
+        [s("10.00"), s("15.50")]
+    );
 }
 
 #[test]

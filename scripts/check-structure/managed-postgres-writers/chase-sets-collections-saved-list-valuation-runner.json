@@ -7,7 +7,7 @@
     "src/lib.rs": "bed37ba4d3d67c437ce78644c4eb14dcc2e2c76bb896680c894e9479679ea82b",
     "src/money.rs": "3cd88a854961fce36ce6e70aa83f2f7eabeacc9c23aa5c0652ffdb82e18df845",
     "src/postgres.rs": "ca7b1b0aab2ac6130f818cb3a9272f027f5b6ce050c10059c4de91d3aa475d68",
-    "src/tests.rs": "14b64cf8c5b64faa47d9e1a3ac8c9d05f4bb3c3763bace5c067c69428868330c",
+    "src/tests.rs": "e83cd40fde11e77610bb058ccc5a6ad10973cb21d73afc714b9667c895f58311",
     "src/time.rs": "e6f9d980ff1b493acb181e3f5e7763eca0df6c9306e9dcb2071f09e2f8106d5e"
   }
 }
