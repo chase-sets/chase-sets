@@ -5055,7 +5055,9 @@ async fn the_shell_has_the_account_menu_the_bottom_bar_and_a_visitors_cart_hidde
     assert_eq!(cart_badges(&html), [(String::new(), true), (String::new(), true)], "{shell}");
     let (_, _, html) = pilot.send(get("/offline", None)).await;
     assert!(
-        !html.contains("<nav") && html.contains(r#"<body class="page-canvas__canvas"><main id="main-content" tabindex="-1">"#),
+        !html.contains("<nav")
+            && html.contains(r#"<body class="page-canvas__canvas">"#)
+            && html.contains(r#"id="main-content" tabindex="-1""#),
         "the offline page has no shell, nor room for its bar: {html}"
     );
 }
@@ -5075,7 +5077,7 @@ async fn the_shell_has_the_skip_link_the_brand_and_the_header_search() {
         // The skip link is the body's first element, before the bar, and leads to <main>.
         let skip = body.split_once('>').unwrap().1;
         assert!(skip.starts_with(r##"<a class="market-nav__skip" href="#main-content">Skip to main content</a><nav"##), "{skip}");
-        assert!(html.contains(r#"<main id="main-content" tabindex="-1">"#), "{html}");
+        assert!(html.contains(r#"id="main-content" tabindex="-1""#), "{html}");
         // One bar holds the search, and the script names its boxes.
         let nav = shell.split_once("<nav").unwrap().1;
         assert_eq!(shell.matches(r#"role="search""#).count(), 1, "{shell}");
@@ -8588,10 +8590,32 @@ async fn a_category_page_searches_in_it_and_the_landing_offers_categories() {
     assert!(html.contains("Search results in Singles"), "{html}");
     assert!(html.contains(r#"<form id="search-form" class="#) && html.contains(r#"action="/categories/singles-x1""#), "{html}");
     assert!(html.contains(r#"aria-current="page">Singles (7)"#), "{html}");
+    assert!(html.contains(r#"href="/items/card-1"#), "category result links keep their typed route: {html}");
+    assert!(!html.contains(r#"href="/items/card-1" data-no-prefetch"#), "category result links keep prefetch enabled: {html}");
     // `/search` with nothing asked is the landing: the headline, and the categories as chips.
     let (status, _, html) = pilot.send(get("/search", None)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Find trading cards worth "), "{html}");
+    assert!(html.contains(r#"id="marketplace-orientation-rail-title""#), "discovery uses the shared orientation rail: {html}");
+    assert!(html.contains("Browse categories"), "discovery orientation has a clear title: {html}");
+    assert!(html.contains(r#"data-cta="discovery_orientation_browse""#), "discovery orientation keeps the browse path: {html}");
+    assert!(
+        html.contains(r#"href="/search" data-cta="discovery_orientation_browse""#),
+        "the typed public browse route is present: {html}"
+    );
+    assert!(
+        !html.contains(r#"href="/search" data-no-prefetch data-cta="discovery_orientation_browse""#),
+        "the typed public browse route keeps Corten prefetch enabled: {html}"
+    );
+    assert!(
+        html.contains(r#"data-cta="discovery_orientation_categories""#),
+        "discovery orientation keeps the category path: {html}"
+    );
+    assert!(html.contains(r#"data-cta="discovery_orientation_save""#), "discovery orientation keeps the save path: {html}");
+    assert!(
+        html.contains("href=\"#discovery-categories\" data-cta=\"discovery_orientation_categories\""),
+        "category orientation lands on a real anchor: {html}"
+    );
     let chip = html
         .split_once(r#"<a class="search-page__chip" href="/categories/singles-x1">"#)
         .and_then(|(_, rest)| rest.split_once("</a>"))
@@ -8616,11 +8640,20 @@ async fn the_home_page_shows_the_featured_categories_and_the_newest_items_until_
     assert!(html.contains(">Featured categories</h2>"), "{html}");
     assert!(html.contains(">Raw and graded single cards.</p>") && html.contains(">12 items</p>"), "{html}");
     assert!(html.contains(r#"href="/categories/singles-x1">Browse Singles</a>"#), "{html}");
+    assert!(
+        !html.contains(r#"href="/categories/singles-x1" data-no-prefetch"#),
+        "home category links keep Corten prefetch enabled: {html}"
+    );
     assert!(html.contains(">New arrivals</h2>"), "{html}");
     assert!(html.contains(r#"href="/search?sort=newest">Browse all new arrivals</a>"#), "{html}");
+    assert!(
+        !html.contains(r#"href="/search?sort=newest" data-no-prefetch"#),
+        "home shelf links keep Corten prefetch enabled: {html}"
+    );
     assert_eq!(html.matches(">View item</a>").count(), 3, "{html}");
     assert_eq!(html.matches("Default product image").count(), 6, "missing catalog art has an intentional label: {html}");
     assert!(html.contains(r#"href="/items/card-1">View item</a>"#), "{html}");
+    assert!(!html.contains(r#"href="/items/card-1" data-no-prefetch"#), "home item cards keep Corten prefetch enabled: {html}");
     // The shelf is in place of the results, and the address it stands for is the search's.
     assert!(!html.contains(r#"<li id="result-"#), "{html}");
     assert!(html.contains(r#"<link rel="canonical" href="http://localhost:7753/search" "#), "{html}");

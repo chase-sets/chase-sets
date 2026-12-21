@@ -3144,6 +3144,17 @@ describe("platform-worker category host wiring", () => {
     );
     for (const value of ["native", "allocation,allocation", "allocation,picker", "Allocation"])
       expect(() => loadNativeProjectionGroups(value, "native"), value).toThrow("registered native groups, each once");
+    // The review source groups rewrite the same eligibility pages: all three or none.
+    expect(loadNativeProjectionGroups("review-support,allocation,review-orders,review-ships", "native")).toEqual([
+      "review-support",
+      "allocation",
+      "review-orders",
+      "review-ships",
+    ]);
+    for (const value of ["review-orders", "review-orders,review-ships", "allocation,review-support"])
+      expect(() => loadNativeProjectionGroups(value, "native"), value).toThrow(
+        "must list review-orders, review-ships, review-support together",
+      );
     const flat = mainSource.replace(/\s+/gu, "");
     expect(flat).toContain("...(config.nativeProjectionGroups.length>0?{shared:config.nativeProjectionGroups}:{}),");
     // Each group's recovery, retry and pass events name its own host.

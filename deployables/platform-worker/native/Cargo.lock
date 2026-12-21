@@ -238,6 +238,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-catalog-display-template-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-catalog-field-runner"
 version = "0.1.0"
 dependencies = [
@@ -1006,6 +1018,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-marketplace-review-source-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-marketplace-seller-metrics-runner"
 version = "0.1.0"
 dependencies = [
@@ -1127,6 +1151,7 @@ dependencies = [
  "chase-sets-bounded-context-runtime",
  "chase-sets-catalog-attention-dismissal-runner",
  "chase-sets-catalog-category-runner",
+ "chase-sets-catalog-display-template-runner",
  "chase-sets-catalog-field-runner",
  "chase-sets-catalog-provider-scope-mapping-runner",
  "chase-sets-channel-fulfillment-item-facts-runner",
@@ -1181,6 +1206,7 @@ dependencies = [
  "chase-sets-inventory-turnaround-runner",
  "chase-sets-marketplace-catalog-item-runner",
  "chase-sets-marketplace-review-account-runner",
+ "chase-sets-marketplace-review-source-runner",
  "chase-sets-marketplace-seller-metrics-runner",
  "chase-sets-ordering-account-runner",
  "chase-sets-ordering-inventory-supply-runner",

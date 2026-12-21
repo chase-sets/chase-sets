@@ -155,6 +155,8 @@ groups! {
         streams: chase_sets_catalog_category_runner::STREAM_PREFIXES;
     "catalog-field" => chase_sets_catalog_field_runner,
         streams: chase_sets_catalog_field_runner::STREAM_PREFIXES;
+    "catalog-template" => chase_sets_catalog_display_template_runner,
+        streams: chase_sets_catalog_display_template_runner::STREAM_PREFIXES;
     "cart" => chase_sets_checkout_cart_runner,
         streams: chase_sets_checkout_cart_runner::STREAM_PREFIXES;
     "checkout-session" => chase_sets_checkout_session_runner,
@@ -258,6 +260,15 @@ groups! {
     "turnaround-pub" => chase_sets_inventory_turnaround_publication_runner,
         streams: &[];
     "review-account" => chase_sets_marketplace_review_account_runner,
+        streams: &[];
+    "review-orders" => chase_sets_marketplace_review_source_runner,
+        selects: Orders,
+        streams: &[];
+    "review-ships" => chase_sets_marketplace_review_source_runner,
+        selects: Shipments,
+        streams: &[];
+    "review-support" => chase_sets_marketplace_review_source_runner,
+        selects: Support,
         streams: &[];
     "metrics-orders" => chase_sets_marketplace_seller_metrics_runner,
         selects: Orders,

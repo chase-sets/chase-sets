@@ -334,6 +334,8 @@ export async function executorFixture(
   origin: string,
   provider: ReturnType<typeof standInProvider>,
   options: Readonly<{
+    /** The staged-import record the loopback executor runs on; absent, the synthetic record. */
+    qualification?: unknown;
     /** Builds the Move to Live stage from this synthetic record; absent, the executor stops at Staged. */
     moveQualification?: Record<string, unknown>;
     sales?: TcgplayerMoveToLiveStage["sales"];
@@ -389,7 +391,7 @@ export async function executorFixture(
   );
   const basisUrl = `${origin}/Admin/Pricing/DownloadStagedInventoryExportCSV`;
   const executor = createTcgplayerStagedImportExecutor({
-    qualification: syntheticQualification(),
+    qualification: options.qualification ?? syntheticQualification(),
     providerOrigin: origin,
     clock: { now: f.now },
     settle,

@@ -550,6 +550,25 @@ pub enum Place<'a> {
     Home,
 }
 
+/// A discovery destination that keeps Corten's typed route and prefetch policy when a link
+/// needs to choose between the all-results search and a category page.
+#[derive(corten::Href)]
+pub enum SearchDestination<'a> {
+    Search(url::Search),
+    Category(url::Category<'a>),
+}
+
+/// The typed destination for a category chip or shelf link. Keep this separate from
+/// [`category_href`] because forms and canonical URLs still need the serialized string.
+pub fn category_destination<'a>(slug: &'a str, terms: &Terms) -> SearchDestination<'a> {
+    let terms = Terms { category: String::new(), more: 0, ..terms.clone() };
+    if slug.is_empty() {
+        SearchDestination::Search(url::Search { terms })
+    } else {
+        SearchDestination::Category(url::Category { slug, terms })
+    }
+}
+
 impl Place<'_> {
     /// The address of `terms` here.
     pub fn href(&self, terms: &Terms) -> String {
