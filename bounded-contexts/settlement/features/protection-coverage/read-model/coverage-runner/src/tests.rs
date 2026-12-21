@@ -296,9 +296,11 @@ fn a_recovery_inserts_then_adds_its_totals() {
     );
     assert_eq!(statements.len(), 2);
     assert_eq!(statements[0].sql, RECOVERY_SQL);
+    // The evidence column is jsonb, so only the parsed value matters.
+    let evidence_text = statements[0].values[11].as_deref().expect("evidence");
     assert_eq!(
-        statements[0].values[11],
-        s(r#"[{"kind":"photo","id":"p_1"}]"#)
+        serde_json::from_str::<Value>(evidence_text).expect("json"),
+        json!([{ "kind": "photo", "id": "p_1" }])
     );
     assert_eq!(statements[0].values[12], None);
     assert_eq!(statements[0].values[6..9], [s("10.00"), s("1"), s("9.00")]);

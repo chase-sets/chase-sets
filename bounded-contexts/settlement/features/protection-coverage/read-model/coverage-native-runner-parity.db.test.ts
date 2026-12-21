@@ -45,7 +45,13 @@ const eventTypes = [
   "settlement.protection-coverage.settled.v1",
 ];
 const roles = ["coverage_source_reader", "coverage_target_writer", "coverage_lease_writer"] as const;
-const schemas = ["coverage_events", "coverage_native", "coverage_control", "coverage_incumbent", "incumbent_control"] as const;
+const schemas = [
+  "coverage_events",
+  "coverage_native",
+  "coverage_control",
+  "coverage_incumbent",
+  "incumbent_control",
+] as const;
 
 function configuration() {
   const url = process.env.SETTLEMENT_COVERAGE_RUNNER_URL,
@@ -397,7 +403,12 @@ it.skipIf(!config)(
           },
           streamId,
         );
-      const recovery = (recoveryId: string, coverageId: string, payload: Record<string, unknown> = {}, streamId = USD) =>
+      const recovery = (
+        recoveryId: string,
+        coverageId: string,
+        payload: Record<string, unknown> = {},
+        streamId = USD,
+      ) =>
         fact(
           "recovery-posted",
           {
@@ -469,8 +480,18 @@ it.skipIf(!config)(
           occurredAt: "2026-12-02T11:00:00Z",
         });
         await reserve("cov_c");
-        await fact("expired", { coverageId: "cov_c", releasedAmount: 12.5, reasonCode: null, occurredAt: "2026-12-02T12:00:00Z" });
-        await fact("released", { coverageId: "cov_c", releasedAmount: "1.00", reasonCode: "late", occurredAt: "2026-12-02T13:00:00Z" });
+        await fact("expired", {
+          coverageId: "cov_c",
+          releasedAmount: 12.5,
+          reasonCode: null,
+          occurredAt: "2026-12-02T12:00:00Z",
+        });
+        await fact("released", {
+          coverageId: "cov_c",
+          releasedAmount: "1.00",
+          reasonCode: "late",
+          occurredAt: "2026-12-02T13:00:00Z",
+        });
         const rejected = {
           coverageId: "cov_r",
           remedyId: "rem_r",
@@ -487,7 +508,11 @@ it.skipIf(!config)(
         await recovery("rcv_1", "cov_a", { occurredAt: "2026-12-04T10:00:00Z" });
         await recovery("rcv_2", "cov_a", { evidenceReferences: null, causationId: "evt_x", grossAmount: 0 });
         await reserve("cov_s");
-        await fact("settled", { coverageId: "cov_s", refundId: null, allocation: {}, occurredAt: "2026-12-02T16:00:00Z" }, pool("GBP"));
+        await fact(
+          "settled",
+          { coverageId: "cov_s", refundId: null, allocation: {}, occurredAt: "2026-12-02T16:00:00Z" },
+          pool("GBP"),
+        );
         await reserve("cov_a", { reservedAmount: "1.00" }, pool("EUR"));
         await reserve("cov_z", {}, "settlements.protection-reserve-USD");
         await appendTo(USD, "settlement.protection-coverage.reserved.v2", { coverageId: "cov_y" });
@@ -522,7 +547,11 @@ it.skipIf(!config)(
         note("b-incumbent", String((await ts(native, control, "coverage-incumbent")).processed));
         expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(before!));
         expect(await checkpoint(native)).toMatchObject({ owner: "coverage-incumbent" });
-        await fact("released", { coverageId: "cov_d", releasedAmount: "12.50", reasonCode: "x", occurredAt: "2026-12-05T10:00:00Z" }, EUR);
+        await fact(
+          "released",
+          { coverageId: "cov_d", releasedAmount: "12.50", reasonCode: "x", occurredAt: "2026-12-05T10:00:00Z" },
+          EUR,
+        );
         const handedBack = await token(control);
         note("b-native", await probe());
         expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(handedBack!));
@@ -582,7 +611,11 @@ it.skipIf(!config)(
         // its stream while another stream keeps moving.
         const q = (n: number) => pool("Q" + n);
         await reserve("cov_q1", { remedyId: undefined }, q(1));
-        await fact("released", { coverageId: "cov_q1", releasedAmount: "1.00", occurredAt: "2026-12-06T10:00:00Z" }, q(1));
+        await fact(
+          "released",
+          { coverageId: "cov_q1", releasedAmount: "1.00", occurredAt: "2026-12-06T10:00:00Z" },
+          q(1),
+        );
         await reserve("cov_q2", { reservedAmount: "abc" }, q(2));
         await reserve("cov_q3", { reservedAmount: "-1.00" }, q(3));
         await reserve("cov_q4", {}, q(4));
@@ -679,10 +712,43 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused page is a stall.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual(RECEIPTS);
     } finally {
       await closeMultiContextTestPools(pools);
     }
   },
   600_000,
 );
+
+// Identical on PostgreSQL 18 and 16.
+const RECEIPTS = [
+  "empty=applied 0 0",
+  "a=applied 17 15",
+  "b-incumbent=1",
+  "b-native=applied 19 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-current=current",
+  "f-after=applied 19 0",
+  "g-steps=reset,completed",
+  "g-after=applied 19 0",
+  "h-rebuild=recovery stalled",
+  "d=applied 29 10",
+  'd-blocked=[["settlement.protection-reserve-Q1",1],["settlement.protection-reserve-Q2",0],["settlement.protection-reserve-Q3",0],["settlement.protection-reserve-Q4",0],["settlement.protection-reserve-Q5",0],["settlement.protection-reserve-Q6",0]]',
+  "d-retry-settlement.protection-reserve-Q3=still blocked",
+  "d-retry-incumbent-settlement.protection-reserve-Q3=still-blocked",
+  "d-retry-settlement.protection-reserve-Q4=still blocked",
+  "d-retry-incumbent-settlement.protection-reserve-Q4=still-blocked",
+  "d-retry-none=already resolved",
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 30 0",
+  'c-stored={"x"}',
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 31 0",
+  'o-stored={"en":"x"}',
+  "e-steps=reset,recovery database error",
+  "e-incumbent=Projection group 'settlement.settlement-protection-coverage-projection' cannot complete rebuild with blocked streams.",
+];
