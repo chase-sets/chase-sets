@@ -320,7 +320,7 @@ describe("no-provider-work scopes", () => {
     // exclusions are part of what the operator confirms.
     const readyOnly = await mixedFixture({});
     const readyOnlyResult = await readyOnly.resolve();
-    expect(readyOnlyResult.preview.excludedScopes).toEqual([]);
+    expect(readyOnlyResult.preview).not.toHaveProperty("excludedScopes");
     expect(readyOnlyResult.preview.planFingerprint).not.toBe(preview.planFingerprint);
     const dropped = await mixedFixture({
       scope_synthetic_magic_duplicate_a: [...fixture.unitKeys],
@@ -348,8 +348,8 @@ describe("no-provider-work scopes", () => {
       status: "blocked",
       confirmAllowed: false,
       counts: { scopes: 3, readyScopes: 2, blockedScopes: 1 },
-      excludedScopes: [],
     });
+    expect(preview).not.toHaveProperty("excludedScopes");
     expect(plans.map((plan) => plan.scopeRecordId)).toContain("scope_synthetic_magic_duplicate_a");
     expect(preview.blockers).toContainEqual(
       expect.objectContaining({ code: "scope-planning-blocked", scopeRecordId: "scope_synthetic_magic_duplicate_a" }),
@@ -366,7 +366,7 @@ describe("no-provider-work scopes", () => {
         : mapping,
     );
     const { preview, plans } = await fixture.resolve();
-    expect(preview.excludedScopes).toEqual([]);
+    expect(preview).not.toHaveProperty("excludedScopes");
     const plan = plans.find((candidate) => candidate.scopeRecordId === "scope_synthetic_magic_duplicate_a")!;
     expect(plan.participationPreview.units).toContainEqual(
       expect.objectContaining({ unitKey: positive.unit_key, selected: true }),

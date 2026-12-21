@@ -106,7 +106,8 @@ export type ScopeSyncBatchPreview = Readonly<{
     profileVersions: ScopeSyncBatchPlannedScope["profileVersions"];
   }>[];
   blockers: readonly ScopeSyncBatchBlocker[];
-  excludedScopes: readonly ScopeSyncBatchExcludedScope[];
+  /** Present only when at least one scope was excluded, so ordinary previews keep their prior shape. */
+  excludedScopes?: readonly ScopeSyncBatchExcludedScope[];
   resolvedAt: string;
 }>;
 
@@ -250,7 +251,7 @@ export function buildScopeSyncBatchPreview(input: {
       profileVersions: plan.profileVersions,
     })),
     blockers,
-    excludedScopes,
+    ...(excludedScopes.length > 0 ? { excludedScopes } : {}),
     resolvedAt: input.resolvedAt,
   };
 }
