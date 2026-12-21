@@ -690,6 +690,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_catalog_item_runner::REPLAY.subscription,
             chase_sets_catalog_item_runner::STREAM_PREFIXES,
         ),
+        // The Customer Feedback CSAT invitation group reads its own context.
+        (
+            "csat-invitation",
+            chase_sets_customer_feedback_csat_invitation_runner::REPLAY.subscription,
+            chase_sets_customer_feedback_csat_invitation_runner::STREAM_PREFIXES,
+        ),
         // The Settlement payout group reads its own context.
         (
             "payouts",
@@ -702,16 +708,34 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_payments_refund_runner::REPLAY.subscription,
             chase_sets_payments_refund_runner::STREAM_PREFIXES,
         ),
+        // The Settlement protection coverage group reads its own context.
+        (
+            "coverage",
+            chase_sets_settlement_protection_coverage_runner::REPLAY.subscription,
+            chase_sets_settlement_protection_coverage_runner::STREAM_PREFIXES,
+        ),
         // The Payments wallet funding group reads its own context.
         (
             "wallet-funding",
             chase_sets_payments_wallet_funding_runner::REPLAY.subscription,
             chase_sets_payments_wallet_funding_runner::STREAM_PREFIXES,
         ),
+        // The Customer Feedback CSAT analytics group reads its own context.
+        (
+            "csat-analytics",
+            chase_sets_customer_feedback_csat_analytics_runner::REPLAY.subscription,
+            chase_sets_customer_feedback_csat_analytics_runner::STREAM_PREFIXES,
+        ),
         (
             "product-contents",
             chase_sets_catalog_product_contents_runner::REPLAY.subscription,
             chase_sets_catalog_product_contents_runner::STREAM_PREFIXES,
+        ),
+        // The Platform Operations platform feedback group reads its own context.
+        (
+            "ops-feedback",
+            chase_sets_platform_feedback_runner::REPLAY.subscription,
+            chase_sets_platform_feedback_runner::STREAM_PREFIXES,
         ),
         // The Marketplace buyer offer policy group reads its own context.
         (
@@ -724,6 +748,30 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             "review-hold",
             chase_sets_marketplace_review_hold_runner::REPLAY.subscription,
             chase_sets_marketplace_review_hold_runner::STREAM_PREFIXES,
+        ),
+        // The Customer Feedback case group reads its own context.
+        (
+            "feedback-case",
+            chase_sets_customer_feedback_case_runner::REPLAY.subscription,
+            chase_sets_customer_feedback_case_runner::STREAM_PREFIXES,
+        ),
+        // The Customer Feedback case attention group reads its own context.
+        (
+            "case-attention",
+            chase_sets_customer_feedback_attention_runner::REPLAY.subscription,
+            chase_sets_customer_feedback_attention_runner::STREAM_PREFIXES,
+        ),
+        // The Pricing Forecast Ledger group reads its own context.
+        (
+            "forecast-ledger",
+            chase_sets_pricing_forecast_ledger_runner::REPLAY.subscription,
+            chase_sets_pricing_forecast_ledger_runner::STREAM_PREFIXES,
+        ),
+        // The Payments fraud alert group reads its own context.
+        (
+            "fraud-alert",
+            chase_sets_payments_fraud_alert_runner::REPLAY.subscription,
+            chase_sets_payments_fraud_alert_runner::STREAM_PREFIXES,
         ),
     ] {
         let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
@@ -1026,6 +1074,27 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&valuation::ESTIMATES, valuation::ESTIMATES_ORDER),
         ])
     );
+    use chase_sets_ordering_review_opportunity_runner as opportunity;
+    assert_eq!(
+        members("review-opp"),
+        expect(&[
+            (&opportunity::ORDERING, opportunity::ORDERING_ORDER),
+            (&opportunity::FULFILLMENT, opportunity::FULFILLMENT_ORDER),
+            (&opportunity::SUPPORT, opportunity::SUPPORT_ORDER),
+            (&opportunity::MARKETPLACE, opportunity::MARKETPLACE_ORDER),
+        ])
+    );
+    assert_eq!(opportunity::SUPPORT.source, "platform-operations");
+    use chase_sets_ordering_money_timeline_runner as money;
+    assert_eq!(
+        members("money-timeline"),
+        expect(&[
+            (&money::PAYMENTS, money::PAYMENTS_ORDER),
+            (&money::SUPPORT, money::SUPPORT_ORDER),
+            (&money::SETTLEMENT, money::SETTLEMENT_ORDER),
+        ])
+    );
+    assert_eq!(money::SUPPORT.source, "platform-operations");
     // Only the market group reads the indexing decision.
     assert_eq!(
         shared::MULTI_GROUPS
