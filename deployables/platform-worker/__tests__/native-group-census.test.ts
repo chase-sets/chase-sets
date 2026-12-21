@@ -148,7 +148,10 @@ describe("the census workflow", () => {
   // A recursive `pnpm --filter ... exec` reports any failing child as 1, so the
   // census's review status (2) would end the job as a failure without a summary.
   it("runs the census in the worker's directory so its exit status survives", () => {
-    const workflow = readFileSync(new URL("../../../.github/workflows/native-group-census.yml", import.meta.url), "utf8");
+    const workflow = readFileSync(
+      new URL("../../../.github/workflows/native-group-census.yml", import.meta.url),
+      "utf8",
+    );
     const calls = workflow.split("\n").filter((line) => line.includes("src/native-group-census.ts"));
     expect(calls).toHaveLength(2);
     for (const call of calls) {
