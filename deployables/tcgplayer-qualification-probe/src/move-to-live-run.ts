@@ -190,6 +190,12 @@ type ForeignView = Readonly<{
   /** Of those, the rows whose Staged total is not their Live quantity. */
   differing: number;
   /**
+   * Foreign rows Staged holds with a quantity delta waiting, whatever their total shows. A move that
+   * published one would change a Live quantity, which a later read could not tell from a sale, so no step
+   * writes while there is one.
+   */
+  pending: number;
+  /**
    * Why Staged does not hold exactly the foreign rows, each with the baseline's seller columns, or null. A row
    * Live holds may show another total, which is compared with Live instead; any other row beside the canary
    * rows, a missing row or a changed cell is a change.
@@ -339,6 +345,7 @@ function foreignView(
   let liveChanged = false;
   let compared = 0;
   let differing = 0;
+  let pending = 0;
   // A row that is neither a canary row nor one the Staged baseline held was staged by somebody else since.
   for (const id of staged.keys()) if (!canaryIds.has(id) && !baseline.staged.has(id)) changed = true;
   for (const [id, was] of baseline.staged) {
@@ -350,6 +357,9 @@ function foreignView(
       changed = true;
       continue;
     }
+    // Read from the row itself, not inferred from its total: a delta may wait without showing in the total.
+    if (now.add === null) unreadable = true;
+    else if (now.add !== 0) pending += 1;
     if (!wasLive || !nowLive) {
       // A row Live does not hold has no quantity to follow: every seller column is the baseline's.
       if (!sellerEqual(was.source.sellerColumns, now.source.sellerColumns)) changed = true;
@@ -366,6 +376,7 @@ function foreignView(
     rows: baseline.staged.size,
     compared,
     differing,
+    pending,
     staged: changed ? "foreign-rows-changed" : unreadable ? "staged-row-unreadable" : null,
     live: liveChanged ? "foreign-live-rows-changed" : null,
   };
@@ -827,12 +838,14 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
    * No step writes unless Staged holds exactly the foreign rows the Staged baseline held, each with the
    * baseline's seller columns, beside the canary rows, and Live holds those rows as the Live baseline did:
    * the run then knows every row a move could publish besides its own. Nor does it write while a foreign row
-   * Live holds shows a Staged total that is not its Live quantity: the two reads are then not one inventory.
-   * A sale between the reads does this once; the step is armed again.
+   * has a quantity delta waiting: only a price may wait for a foreign row, so that a lower Live quantity is
+   * always a sale. Nor while a foreign row Live holds shows a Staged total that is not its Live quantity: the
+   * two reads are then not one inventory. A sale between the reads does this once; the step is armed again.
    */
   const foreignClear = (seen: Snapshot) => {
     if (seen.foreign.staged) stop(seen.foreign.staged);
     if (seen.foreign.live) stop(seen.foreign.live);
+    if (seen.foreign.pending) stop("foreign-quantity-pending");
     if (seen.foreign.differing) stop("staged-total-not-tracking-live");
   };
   /**
@@ -1144,6 +1157,9 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
       const { foreign } = before;
       if (foreign.staged) stop(foreign.staged);
       if (foreign.live) stop(foreign.live);
+      // Only a price may be waiting for a foreign row. A waiting quantity delta is refused whatever its total
+      // shows: a move that published it would look like a sale or a restock afterwards.
+      if (foreign.pending) stop("foreign-quantity-pending");
       // Every foreign row Live holds must show its Live quantity as its Staged total, or the window cannot
       // qualify that Staged tracks Live; with no such row there is nothing to observe it from. A sale between
       // the two reads shows here too; nothing has been sent.

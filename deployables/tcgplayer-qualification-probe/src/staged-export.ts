@@ -65,6 +65,9 @@ export function compareStaged(
 const sameHeader = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((column, index) => column === b[index]);
 const whole = (value: string | undefined) => (value !== undefined && /^-?\d{1,9}$/.test(value) ? Number(value) : null);
+/** A row's pending quantity delta as the worker reads it: an empty cell is none; anything else is a whole number or unreadable. */
+const pendingDelta = (row: TcgplayerStagedImportReadbackRow) =>
+  row.sellerColumns[ADD] === undefined || row.sellerColumns[ADD] === "" ? 0 : whole(row.sellerColumns[ADD]);
 
 /**
  * The Move to Live window on a sparse Staged export, from the page's own exports. Staged is a list of staged
@@ -78,7 +81,7 @@ export type SparseWindowComparison = Readonly<{
   foreignRowsOnLive: number;
   /** Foreign rows whose Staged price is not their Live price: pending price changes. */
   foreignRowsPendingPrice: number;
-  /** Foreign rows with a pending quantity delta. */
+  /** Foreign rows with a pending quantity delta, or one that cannot be read. The window admits none. */
   foreignRowsPendingQuantity: number;
   /** Foreign rows on Live whose Staged total is not their Live quantity. */
   foreignTotalsNotLive: number;
@@ -111,7 +114,7 @@ export function compareSparseWindow(
   for (const [id, row] of stagedBaseline.rows) {
     if (canaryIds.includes(id)) continue;
     foreignRows += 1;
-    if (row.sellerColumns[ADD] !== "0") foreignRowsPendingQuantity += 1;
+    if (pendingDelta(row) !== 0) foreignRowsPendingQuantity += 1;
     const liveRow = live.rows.get(id);
     if (liveRow) {
       foreignRowsOnLive += 1;
@@ -135,7 +138,7 @@ export function compareSparseWindow(
     const price = minorOrNull(row.sellerColumns[PRICE]);
     if (
       !liveRow ||
-      row.sellerColumns[ADD] !== "0" ||
+      pendingDelta(row) !== 0 ||
       row.sellerColumns[TOTAL] !== liveRow.sellerColumns[TOTAL] ||
       price === null ||
       price !== minorOrNull(liveRow.sellerColumns[PRICE])
@@ -158,6 +161,7 @@ export function compareSparseWindow(
       canaryRowsNotOnLive === 0 &&
       canaryRowsInStagedBaseline === 0 &&
       foreignRowsOnLive > 0 &&
+      foreignRowsPendingQuantity === 0 &&
       foreignTotalsNotLive === 0,
     foreignRowsDiffering,
     rowsAddedOrMissing,
@@ -213,6 +217,28 @@ export function planSparseRestore(
   // A row Staged holds that is neither a canary row nor a baseline row was staged by somebody else since.
   for (const id of stagedCurrent.rows.keys())
     if (!canaryIds.includes(id) && !stagedBaseline.rows.has(id)) return refuse("staged-rows-added");
+  // Every foreign row must still be what somebody staged before the window, so the restore cannot write over
+  // a change made since. In Staged it reads as the baseline did, apart from a total a sale lowered. A row
+  // that left Staged is accepted only when Live shows the price Staged held for it: a move published it.
+  for (const [id, was] of stagedBaseline.rows) {
+    if (pendingDelta(was) !== 0) return refuse("foreign-quantity-pending");
+    const now = stagedCurrent.rows.get(id);
+    if (now) {
+      const differing = sellerDifferences(was.sellerColumns, now.sellerColumns);
+      const wasTotal = whole(was.sellerColumns[TOTAL]);
+      const nowTotal = whole(now.sellerColumns[TOTAL]);
+      if (
+        differing.some((column) => column !== TOTAL) ||
+        (differing.length > 0 && !(wasTotal !== null && nowTotal !== null && nowTotal < wasTotal))
+      )
+        return refuse("staged-rows-changed");
+      continue;
+    }
+    const stagedPrice = minorOrNull(was.sellerColumns[PRICE]);
+    const live = liveCurrent.rows.get(id);
+    if (!live || stagedPrice === null || minorOrNull(live.sellerColumns[PRICE]) !== stagedPrice)
+      return refuse("staged-rows-missing");
+  }
   const rows: Readonly<Record<string, string>>[] = [];
   const counts = { compensationRows: 0, canaryRestoreRows: 0, foreignRestoreRows: 0, restoresWaiting: 0, rowsSold: 0 };
   const restore = (id: string, add: number, price: number) => {
@@ -242,7 +268,7 @@ export function planSparseRestore(
     if (canary) {
       if (basePrice === null || nowPrice === null) return refuse("price-invalid");
       const staged = stagedCurrent.rows.get(id);
-      const pending = staged ? whole(staged.sellerColumns[ADD]) : 0;
+      const pending = staged ? pendingDelta(staged) : 0;
       if (pending === null) return refuse("canary-row-unrecognized");
       if (nowPrice === basePrice + 1) {
         // The canary is on Live. A restore already waiting in Staged only needs its move.

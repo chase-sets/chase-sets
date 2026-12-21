@@ -54,7 +54,7 @@ const listings = (): Listing[] => [
   { id: "7000004", name: "Agate", quantity: 5, price: 250 },
 ];
 const exportPrice = (minor: number) => `${Math.floor(minor / 100)}.${String(minor % 100).padStart(2, "0")}00`;
-const line = (item: Pick<Listing, "id" | "name">, quantity: number, add: number, price: number) =>
+const line = (item: Pick<Listing, "id" | "name">, quantity: number, add: number | string, price: number) =>
   [
     item.id,
     "Harness Line Quartz",
@@ -83,7 +83,7 @@ const privateValues = /Harness|8527463|8527473|700000\d|C-4401|7311000|founder-m
  * A row Staged holds that the run did not stage: its pending delta and the price waiting for it. A row Live
  * also holds shows its Live quantity plus the delta as its total; any other row shows its own quantity.
  */
-type Foreign = { item: Listing; add: number; price: number };
+type Foreign = { item: Listing; add: number; price: number; addCell?: string };
 const custom: Listing = { id: "C-4401", name: "Bespoke", quantity: 3, price: 500 };
 function foreignRows(options: PortalOptions): Foreign[] {
   const live = new Map(listings().map((item) => [item.name, item]));
@@ -95,12 +95,11 @@ function foreignRows(options: PortalOptions): Foreign[] {
   const ghost: Foreign = { item: { id: "7000009", name: "Ghost", quantity: 2, price: 500 }, add: 0, price: 500 };
   const kind = options.foreign ?? "default";
   // By default: a price waiting for a Live row, a Live row staged with nothing pending, and a row Live lacks.
-  const rows: Foreign[] =
-    kind === "none"
-      ? []
-      : kind === "staged-only"
-        ? [ghost]
-        : [of("Decoy", 350, options.otherPending ? 2 : 0), of("Single"), ghost];
+  const decoy = of("Decoy", 350, options.otherPending === true ? 2 : 0);
+  // A delta the total does not count, or a delta cell that is not a number.
+  if (options.otherPending === "total-equals-live") decoy.addCell = "2";
+  if (options.otherPending === "unreadable") decoy.addCell = "x";
+  const rows: Foreign[] = kind === "none" ? [] : kind === "staged-only" ? [ghost] : [decoy, of("Single"), ghost];
   if (kind === "preferred") rows.push(of("Onyx", 25));
   if (options.customListing)
     rows.push({ item: custom, add: options.customListing === "pending" ? 2 : 0, price: custom.price });
@@ -165,8 +164,11 @@ type PortalOptions = Readonly<{
   staleLiveReads?: number;
   /** Staged reads after a finalize or a move that still show what Staged held before it. */
   staleStagedReads?: number;
-  /** A foreign row Live holds has a quantity delta waiting in Staged. */
-  otherPending?: boolean;
+  /**
+   * A foreign row Live holds has a quantity delta waiting in Staged. Its total counts the delta, or
+   * ("total-equals-live") still shows the Live quantity; "unreadable" is a delta cell that is not a number.
+   */
+  otherPending?: boolean | "total-equals-live" | "unreadable";
   /** A foreign row with nothing pending whose Staged total is not its Live quantity. */
   stagedTotalOff?: boolean;
   /** The 1-based Staged reads that show such a row, as a sale between a Live and a Staged read would. */
@@ -261,7 +263,8 @@ async function startPortal(time: ClockState, options: PortalOptions) {
       const decoy = row.item.name === "Decoy";
       if (defect === "row-missing" && decoy) continue;
       const total = (truth.get(row.item.id) ?? row.item).quantity + row.add + (off && decoy ? 1 : 0);
-      const cells = line(row.item, total, row.add, row.price + (defect === "cell-changed" && decoy ? 1 : 0)).split(",");
+      const price = row.price + (defect === "cell-changed" && decoy ? 1 : 0);
+      const cells = line(row.item, total, row.addCell ?? row.add, price).split(",");
       if (defect === "total-blank" && decoy) cells[header.indexOf("Total Quantity")] = "";
       lines.push(cells.join(","));
     }
@@ -424,6 +427,10 @@ async function startPortal(time: ClockState, options: PortalOptions) {
     stage: (id: string, price?: number) => {
       const item = truth.get(id)!;
       foreign.push({ item, add: 0, price: price ?? item.price });
+    },
+    /** Somebody stages a quantity delta for a foreign row. */
+    delta: (id: string, add: number) => {
+      foreign.find((row) => row.item.id === id)!.add = add;
     },
     /** A foreign row is no longer in Staged. */
     unstage: (id: string) => {
@@ -913,12 +920,25 @@ describe("Move to Live qualification run against a loopback portal", () => {
   });
 
   it("stops before any write when a foreign row's Staged total is not its Live quantity or Live left the baseline", async () => {
-    // A quantity delta waiting for a foreign row makes its Staged total differ from Live.
+    // Only a price may wait for a foreign row. A quantity delta waiting for one stops the window whether its
+    // Staged total counts the delta or still shows the Live quantity: a move that published it would read as
+    // a sale or a restock afterwards.
     const waiting = await scenario({ otherPending: true });
-    expect(await waiting.worker.step("stage-canary")).toEqual(
-      stopped("stage-canary", "staged-total-not-tracking-live", "stagedRead", "no", ["clean", "clean"]),
+    for (const scene of [await scenario({ otherPending: "total-equals-live" }), waiting]) {
+      expect(await scene.worker.step("stage-canary")).toEqual(
+        stopped("stage-canary", "foreign-quantity-pending", "stagedRead", "no", ["clean", "clean"]),
+      );
+      expect(scene.portal.writes()).toEqual([]);
+      expect(decodeMoveCaptureReceipt(await scene.worker.receipt()).stagedTotalTracksLive.beforeAnyWrite).toBe(
+        "unobserved",
+      );
+    }
+    // A delta cell that is not a number is not read as nothing waiting.
+    const unreadable = await scenario({ otherPending: "unreadable" });
+    expect(await unreadable.worker.step("stage-canary")).toEqual(
+      stopped("stage-canary", "staged-row-unreadable", "stagedRead", "no", ["clean", "clean"]),
     );
-    expect(waiting.portal.writes()).toEqual([]);
+    expect(unreadable.portal.writes()).toEqual([]);
     // A Live export older than a sale on a canary row is not the baseline restore would return to.
     const stale = csv(listings().map((item) => line(item, item.name === "Onyx" ? 5 : item.quantity, 0, item.price)));
     expect(await waiting.worker.step("stage-canary", { baseline: stale })).toEqual(
@@ -1033,6 +1053,7 @@ describe("Move to Live qualification run against a loopback portal", () => {
       ["published by somebody", (s) => s.portal.reprice("7000001", 350), "foreign-live-rows-changed"],
       ["no longer in Staged", (s) => s.portal.unstage("7000002"), "foreign-rows-changed"],
       ["joined in Staged by another row", (s) => s.portal.stage("7000004", 260), "foreign-rows-changed"],
+      ["given a quantity delta in Staged", (s) => s.portal.delta("7000001", 1), "foreign-rows-changed"],
     ];
     for (const [label, change, reason] of changes) {
       // With the canary waiting in Staged: neither its move nor its compensation is sent.
@@ -1195,8 +1216,8 @@ describe("Move to Live qualification run against a loopback portal", () => {
       });
     }
     const cases: readonly [PortalOptions, string][] = [
-      // One with a delta waiting in Staged does not show its Live quantity as its total.
-      [{ customListing: "pending" }, "staged-total-not-tracking-live"],
+      // One with a quantity delta waiting in Staged could reach Live with a move.
+      [{ customListing: "pending" }, "foreign-quantity-pending"],
       // A Staged list that lacks a row the Staged export held, holds one it did not, or shows one with
       // another price is not the foreign set the run was given.
       [{ stagedDefect: "row-missing" }, "foreign-rows-changed"],

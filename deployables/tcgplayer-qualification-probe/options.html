@@ -69,10 +69,11 @@
   and Staged and stops before writing if they are not what the step expects. No write is ever sent twice. The two rows
   are Live rows that Staged does not hold. The rows Staged already holds are somebody else's staged changes: no step
   stages over them, and every step stops before writing unless Staged and Live still hold them as the two exports below
-  do. After any stop, Stage restore reads Live and Staged again and stages only what returns the two rows to the
-  baseline; Move restore then moves one restore upload at a time. Requests start at least two seconds apart, and an
-  export may take up to three minutes. Each result names the step to arm next. The receipt records only closed classes,
-  counts, member names and timings, never a row, a price, an identifier or a file name.
+  do, with nothing but a price waiting for any of them. After any stop, Stage restore reads Live and Staged again and
+  stages only what returns the two rows to the baseline; Move restore then moves one restore upload at a time. Requests
+  start at least two seconds apart, and an export may take up to three minutes. Each result names the step to arm next.
+  The receipt records only closed classes, counts, member names and timings, never a row, a price, an identifier or a
+  file name.
 </p>
 <label
   >Fresh page export from Export From Live, taken before the first step

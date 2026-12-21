@@ -262,6 +262,16 @@ describe("sparse Staged comparison", () => {
       { foreignRowsPendingQuantity: "1", foreignTotalsNotLive: "1" },
     ],
     [
+      "a foreign row has a quantity delta waiting that its total does not count",
+      change(foreign, "13", ADD, "2"),
+      { foreignRowsPendingQuantity: "1", foreignTotalsNotLive: "0" },
+    ],
+    [
+      "a foreign row's quantity delta cannot be read",
+      change(foreign, "14", ADD, "x"),
+      { foreignRowsPendingQuantity: "1", foreignTotalsNotLive: "0" },
+    ],
+    [
       "a foreign row's total is not its Live quantity",
       change(foreign, "14", TOTAL, "3"),
       { foreignTotalsNotLive: "1" },
@@ -401,6 +411,30 @@ describe("one-time restore for a sparse Staged list", () => {
     expect(left.filter((name) => !name.endsWith(".csv"))).toHaveLength(1);
   });
 
+  it("returns a published foreign row that left Staged, and reads a sale in Staged as no change", async () => {
+    const left = await sparse({ live: change(live, "13", PRICE, "3.5000"), staged: foreign.slice(1) });
+    expect(await script("make-restore.mjs", ...left.restore)).toEqual({
+      code: 0,
+      out: written(
+        "compensationRows=0; canaryRestoreRows=0; foreignRestoreRows=1; restoresWaiting=0; rowsSold=0",
+        "needed",
+        1,
+      ),
+    });
+    expect(await readFile(left.at("restore.csv"), "utf8")).toBe(csv([["13", "Signed", "1.00", "9", "0", "3.33"]]));
+    await rm(dir, { recursive: true, force: true });
+    // A unit of a foreign row sold, and a foreign row with nothing waiting left Staged: nothing to return.
+    const quiet = await sparse({
+      live: change(live, "13", TOTAL, "8"),
+      staged: [change(foreign, "13", TOTAL, "8")[0]!, foreign[2]!],
+    });
+    expect(await script("make-restore.mjs", ...quiet.restore)).toEqual({
+      code: 0,
+      out: "restore=not-needed; compensationRows=0; canaryRestoreRows=0; foreignRestoreRows=0; restoresWaiting=0; rowsSold=1; move=not-needed",
+    });
+    expect(await made()).toEqual([]);
+  });
+
   it.each([
     [
       "a row nobody staged changed price on Live",
@@ -419,6 +453,30 @@ describe("one-time restore for a sparse Staged list", () => {
       "another row was staged",
       { staged: [...foreign, ["15", "", "1.00", "7", "0", "2.1000"] as Row] },
       "staged-rows-added",
+    ],
+    // Somebody staged a newer price for a published foreign row: the restore must not write over it.
+    [
+      "a published foreign row holds a newer price in Staged",
+      { live: change(live, "13", PRICE, "3.5000"), staged: change(foreign, "13", PRICE, "3.7500") },
+      "staged-rows-changed",
+    ],
+    [
+      "a foreign row's title changed in Staged",
+      { staged: change(foreign, "14", TITLE, "Altered") },
+      "staged-rows-changed",
+    ],
+    ["a foreign row's total rose in Staged", { staged: change(foreign, "19", TOTAL, "4") }, "staged-rows-changed"],
+    ["a foreign row was given a quantity delta", { staged: change(foreign, "14", ADD, "1") }, "staged-rows-changed"],
+    [
+      "a foreign row left Staged while Live still shows its baseline price",
+      { staged: foreign.slice(1) },
+      "staged-rows-missing",
+    ],
+    ["a row only Staged held is gone", { staged: foreign.slice(0, 2) }, "staged-rows-missing"],
+    [
+      "a foreign row had a quantity delta waiting before the window",
+      { stagedBaseline: change(foreign, "13", ADD, "1"), staged: change(foreign, "13", ADD, "1") },
+      "foreign-quantity-pending",
     ],
     [
       "a canary row was waiting in Staged before the window",
