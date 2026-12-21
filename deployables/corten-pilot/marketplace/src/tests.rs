@@ -25112,7 +25112,12 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         | "conn_sales_on"
         | "conn_sales_wrong"
         | "conn_sales_down"
-        | "conn_sales_refused" => Some("active"),
+        | "conn_sales_refused"
+        | "conn_ext_paired"
+        | "conn_ext_waiting"
+        | "conn_ext_expired"
+        | "conn_ext_down"
+        | "conn_ext_refused" => Some("active"),
         "conn_paused" => Some("paused"),
         _ => None,
     };
@@ -25163,6 +25168,9 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             }
             if command == "automatic-sales" {
                 return Some(automatic_sales_api(method, id, body));
+            }
+            if let Some(pairing) = command.strip_prefix("connector-pairing") {
+                return Some(connector_pairing_api(method, id, pairing, body));
             }
             match (method, command) {
                 ("GET", "") => Json(connection(id, status)).into_response(),
@@ -25224,6 +25232,36 @@ fn automatic_sales_api(method: &str, id: &str, body: &str) -> Response {
         }
         ("GET", _) => Json(state(false)).into_response(),
         _ => refusal(StatusCode::BAD_REQUEST, "invalid-input", "invalid-input"),
+    }
+}
+
+/// The code a pairing request answers, which the page must never show.
+const PAIRING_CODE: &str = "pairing-code-secret-sentinel-0123456789abc";
+
+/// A connection's extension pairing, as Channels answers it: conn_ext_paired is paired and last
+/// checked in, conn_ext_waiting waits for the extension, conn_ext_expired's request ran out,
+/// conn_ext_down cannot be read or asked (503), and conn_ext_refused is refused a request (403,
+/// as Channels answers a connection that is no longer active). The rest are unpaired. A request
+/// takes exactly an empty object and answers a code that ends at 15:10.
+fn connector_pairing_api(method: &str, id: &str, rest: &str, body: &str) -> Response {
+    let detail = |state: &str, expires: Option<&str>, seen: Option<&str>| {
+        let paired = state != "unpaired";
+        Json(json!({ "state": state, "pairingId": if paired { json!("pair_1") } else { Value::Null },
+                     "revision": if paired { json!(1) } else { Value::Null }, "codeExpiresAt": expires, "lastSeenAt": seen }))
+        .into_response()
+    };
+    let refused = |status: StatusCode, code: &str| (status, Json(json!({ "error": code }))).into_response();
+    match (method, rest, id) {
+        (_, _, "conn_ext_down") => refused(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+        ("GET", "", "conn_ext_paired") => detail("paired", Some("2026-12-21T14:00:00.000Z"), Some("2026-12-21T15:30:00.000Z")),
+        ("GET", "", "conn_ext_waiting") => detail("code", Some("2026-12-21T15:10:00.000Z"), None),
+        ("GET", "", "conn_ext_expired") => detail("expired", Some("2026-12-21T14:00:00.000Z"), None),
+        ("GET", "", _) => detail("unpaired", None, None),
+        ("POST", "/code", "conn_ext_refused") => refused(StatusCode::FORBIDDEN, "authorization-refused"),
+        ("POST", "/code", _) if body == "{}" => Json(json!({ "pairingId": "pair_2", "revision": 1, "code": PAIRING_CODE,
+                                                             "expiresAt": "2026-12-21T15:10:00.000Z" }))
+        .into_response(),
+        _ => refused(StatusCode::BAD_REQUEST, "invalid-request"),
     }
 }
 
@@ -25808,7 +25846,8 @@ async fn channels_lists_the_connections_by_status_and_page_and_shows_a_connectio
         html.contains(r#"value="pause""#) && html.contains(r#"value="disconnect""#) && !html.contains(r#"value="resume""#),
         "{html}"
     );
-    assert!(html.contains("/account/channels/publication/conn_active") && text(&html).contains("Open on marketplace"));
+    assert!(html.contains("/account/channels/publication/conn_active") && text(&html).contains("Browser extension"));
+    assert!(!text(&html).contains("on marketplace for now") && !text(&html).contains("Open on marketplace"), "{html}");
     assert!(!html.contains("Market checks:"));
     let (_, _, html) = pilot.send(get("/account/channels/conn_active", Some("channel_stock"))).await;
     assert!(text(&html).contains("Market checks: 21 of 32 in-stock products in the last 24 hours"), "{html}");
@@ -25976,7 +26015,7 @@ async fn automatic_sales_turns_on_and_off_in_place_or_back_at_the_switch_and_say
     let (status, _, html) = pilot.send(post(refused, "sales_switcher", "enabled=true", false)).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(text(&html).contains("can be turned on only while this connection is active or paused"), "{html}");
-    assert!(text(&html).contains("Open on marketplace"), "the whole connection page: {html}");
+    assert!(text(&html).contains("Browser extension"), "the whole connection page: {html}");
     // Channels failing is a 502 that keeps the panel.
     let (status, _, html) =
         pilot.send(post("/account/channels/conn_sales_down/automatic-sales", "sales_switcher", "enabled=true", true)).await;
@@ -25990,6 +26029,138 @@ async fn automatic_sales_turns_on_and_off_in_place_or_back_at_the_switch_and_say
         assert_eq!(status, StatusCode::FORBIDDEN, "{session}");
     }
     assert_eq!(sales_writes(&pilot).len(), sent);
+}
+
+const PAIR_EXTENSION: &str = "/account/channels/conn_active/extension-pairing";
+/// The action's label, as the page escapes it.
+const PAIR_LABEL: &str = "Pair this browser&#39;s extension";
+
+/// What the page asked Channels for pairing requests: the path and the body.
+fn pairing_requests(pilot: &Pilot) -> Vec<(String, String)> {
+    let calls = pilot.stand.calls.lock().unwrap();
+    calls
+        .iter()
+        .filter(|c| c.method == Method::POST && c.path.ends_with("/connector-pairing/code"))
+        .map(|c| (c.path.clone(), c.body.clone()))
+        .collect()
+}
+
+/// How many times the page read a connection's extension pairing.
+fn pairing_reads(pilot: &Pilot) -> usize {
+    let calls = pilot.stand.calls.lock().unwrap();
+    calls.iter().filter(|c| c.method == Method::GET && c.path.ends_with("/connector-pairing")).count()
+}
+
+#[tokio::test]
+async fn extension_pairing_offers_one_action_on_an_active_unpaired_connection_and_says_what_to_do_next() {
+    let pilot = Pilot::new().await;
+    // Active and unpaired: what pairing does and the one action, which posts and patches.
+    let (status, _, html) = pilot.send(get("/account/channels/conn_active", Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for expected in [
+        "Browser extension",
+        "Pair the Chase Sets extension in this browser so it can work with your TCGplayer account for this connection.",
+        "How pairing works",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(html.contains(PAIR_LABEL), "the one action: {html}");
+    assert!(html.contains(r#"id="extension-pairing""#), "{html}");
+    assert!(html.contains(r#"action="/account/channels/conn_active/extension-pairing" data-patch"#), "{html}");
+    assert!(html.contains("<summary>How pairing works</summary>"), "{html}");
+    assert!(!words.contains("on marketplace for now") && !words.contains("Open on marketplace"), "{words}");
+    assert!(pairing_requests(&pilot).is_empty(), "drawing the page asks nothing");
+
+    // Who may not manage the connection neither reads nor sees the pairing.
+    let reads = pairing_reads(&pilot);
+    for session in ["channel_reader", "channel_stock"] {
+        let (_, _, html) = pilot.send(get("/account/channels/conn_active", Some(session))).await;
+        assert!(!text(&html).contains("Browser extension"), "{session}: {html}");
+    }
+    assert_eq!(pairing_reads(&pilot), reads);
+    // Nor does a connection pending setup.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_pending", Some("channeler"))).await;
+    assert!(!text(&html).contains("Browser extension"), "{html}");
+    assert_eq!(pairing_reads(&pilot), reads);
+
+    // Without a script: Channels is asked with an empty object and the page returns to the panel.
+    let (status, headers, _) = pilot.send(post(PAIR_EXTENSION, "channeler", "", false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/account/channels/conn_active#extension-pairing");
+    assert_eq!(
+        pairing_requests(&pilot),
+        [("/api/channels/connections/conn_active/connector-pairing/code".to_owned(), "{}".to_owned())]
+    );
+    // With a script: the panel in place, saying to finish in the extension, never showing the code.
+    let (status, _, html) = pilot.send(post(PAIR_EXTENSION, "channeler", "", true)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    assert!(html.contains(r#"id="extension-pairing""#), "{html}");
+    assert!(words.contains("Finish pairing in the extension"), "{words}");
+    assert!(
+        words.contains("Click the Chase Sets extension in your browser toolbar, then click Pair this browser before"),
+        "{words}"
+    );
+    assert!(words.contains("Start pairing again") && !html.contains(PAIR_LABEL), "{html}");
+    assert!(!html.contains(PAIRING_CODE), "the request's code is never shown: {html}");
+
+    // Asking needs channels.manage, before Channels is asked.
+    let sent = pairing_requests(&pilot).len();
+    for session in ["channel_reader", "channel_stock"] {
+        let (status, _, _) = pilot.send(post(PAIR_EXTENSION, session, "", false)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{session}");
+    }
+    assert_eq!(pairing_requests(&pilot).len(), sent);
+}
+
+#[tokio::test]
+async fn extension_pairing_shows_channels_state_and_offers_pairing_only_when_nothing_is_paired() {
+    let pilot = Pilot::new().await;
+    let form = |id: &str| format!(r#"action="/account/channels/{id}/extension-pairing""#);
+    // Paired: when it last checked in, and nothing that would replace the pairing.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_ext_paired", Some("channeler"))).await;
+    let words = text(&html);
+    assert!(words.contains("Your extension is paired.") && words.contains("Last checked in"), "{words}");
+    assert!(!html.contains(&form("conn_ext_paired")), "{html}");
+    // Waiting for the extension: what to do and until when, with a fresh start.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_ext_waiting", Some("channeler"))).await;
+    let words = text(&html);
+    assert!(words.contains("Finish pairing in the extension") && words.contains("Pair this browser before"), "{words}");
+    assert!(html.contains(&form("conn_ext_waiting")) && words.contains("Start pairing again"), "{html}");
+    // A request that ran out says so and offers a new one.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_ext_expired", Some("channeler"))).await;
+    let words = text(&html);
+    assert!(words.contains("Your last pairing request ran out of time.") && html.contains(PAIR_LABEL), "{html}");
+    // Paused: resume first.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_paused", Some("channeler"))).await;
+    assert!(text(&html).contains("Resume this connection to pair your extension."), "{html}");
+    assert!(!html.contains(&form("conn_paused")), "{html}");
+    // An unread pairing offers nothing, as asking again would replace a pairing.
+    let (status, _, html) = pilot.send(get("/account/channels/conn_ext_down", Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(text(&html).contains("Your extension's pairing could not be loaded."), "{html}");
+    assert!(!html.contains(&form("conn_ext_down")), "{html}");
+}
+
+#[tokio::test]
+async fn extension_pairing_says_why_it_could_not_start_in_place_or_on_the_page() {
+    let pilot = Pilot::new().await;
+    let refused = "/account/channels/conn_ext_refused/extension-pairing";
+    let (status, _, html) = pilot.send(post(refused, "channeler", "", true)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains(r#"id="extension-pairing""#), "the panel, in place: {html}");
+    assert!(text(&html).contains("It needs an active connection that you manage."), "{html}");
+    let (status, _, html) = pilot.send(post(refused, "channeler", "", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        text(&html).contains("It needs an active connection that you manage.") && text(&html).contains("Browser extension"),
+        "the whole connection page: {html}"
+    );
+    // Channels failing is a 502 that keeps the panel.
+    let (status, _, html) = pilot.send(post("/account/channels/conn_ext_down/extension-pairing", "channeler", "", true)).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(text(&html).contains("Pairing could not start. Try again."), "{html}");
 }
 
 const EBAY_SCREEN: &str = "/account/channels/ebay";

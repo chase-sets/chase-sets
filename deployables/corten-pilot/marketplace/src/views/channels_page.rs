@@ -11,7 +11,6 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::api::segment;
 
 use crate::{
     api::{
@@ -21,11 +20,11 @@ use crate::{
     app::url,
     channels::{
         AutomaticSalesForm, ChannelsScreen, ConnectForm, ConnectionForm, ConnectionScreen, IngestForm, ListPlace, ManualSaid,
-        ManualSyncForm, PublicationForm, PublicationPlace, PublicationSaid, PublicationScreen, STATUSES, SalesPanel, actions,
+        ManualSyncForm, PairingPanel, PublicationForm, PublicationPlace, PublicationSaid, PublicationScreen, STATUSES,
+        SalesPanel, actions,
     },
     ebay::{EbayForm, EbayPlace, EbayScreen, EbayState, MAX_PAIRS, POLICY_TYPES, SetupScreen, SetupState},
     text::{ChannelsMsg, Pilot, pilot},
-    views::on_marketplace,
 };
 
 /// A status's words (`statusLabelKeys`).
@@ -251,6 +250,9 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                     }
                 </div>
             </section>
+            if let Some(panel) = &screen.pairing {
+                <ExtensionPairingPanel p={p} panel={panel} />
+            }
             if let Some(panel) = &screen.sales {
                 <AutomaticSalesPanel p={p} panel={panel} />
             }
@@ -301,18 +303,80 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                     </div>
                 }
             }
-            <section class={Section}>
-                <p class={Muted}>{p.channels_more_on_marketplace()}</p>
-                <p class={Row}>
-                    <a
-                        class={(Button, Secondary)}
-                        href={on_marketplace(&format!("/account/channels/{}", segment(&connection.connection_id)))}
-                    >
-                        {p.channels_open_on_marketplace()}
-                    </a>
-                </p>
-            </section>
         </div>
+
+    }
+}
+
+/// The browser-extension panel, patched in place when the seller asks to pair.
+#[derive(Id)]
+pub struct ExtensionPairingId;
+
+/// A TCGplayer connection's Chase Sets extension, as Channels answers its pairing: paired, with
+/// when it last checked in; waiting for the seller to finish in the extension before the request
+/// ends; or, while the connection is active and nothing is paired, Pair this browser's extension.
+/// How pairing works is behind a disclosure. The action posts and works without a script; with
+/// one, Channels' answer replaces this panel. Nothing is offered when the pairing could not be
+/// read, as asking again replaces a pairing.
+#[component(css = ChannelsPage)]
+pub fn ExtensionPairingPanel<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Patch {
+    let action = url::ChannelExtensionPairing { id: &panel.id }.href();
+    let state = panel.pairing.as_ref().map(|pairing| pairing.state.as_str());
+    let waiting = state == Some("code");
+    html! {
+        <section id={ExtensionPairingId} class={Section} aria-labelledby="extension-pairing-title">
+            <h2 id="extension-pairing-title" class={PartTitle}>{p.extension_pairing_title()}</h2>
+            <div class={Card}>
+                if let Some(error) = &panel.error {
+                    <div class={Banner} data-tone="danger" role="alert"><p>{error}</p></div>
+                }
+                match &panel.pairing {
+                    None => { <p class={Muted}>{p.extension_pairing_unavailable()}</p> }
+                    Some(pairing) if pairing.state == "paired" => {
+                        <p class={Strong}>{p.extension_pairing_paired()}</p>
+                        <p class={Muted}>
+                            match &pairing.last_seen_at {
+                                Some(at) => { {p.extension_pairing_last_seen(&sales_when(p, at))} }
+                                None => { {p.extension_pairing_not_seen()} }
+                            }
+                        </p>
+                    }
+                    Some(pairing) if pairing.state == "code" => {
+                        <div class={Banner} data-tone="info" role="status">
+                            <p class={Strong}>{p.extension_pairing_waiting()}</p>
+                            <p>
+                                match &pairing.code_expires_at {
+                                    Some(at) => { {p.extension_pairing_waiting_until(&sales_when(p, at))} }
+                                    None => { {p.extension_pairing_waiting_soon()} }
+                                }
+                            </p>
+                        </div>
+                    }
+                    Some(pairing) => {
+                        <p>{p.extension_pairing_explain()}</p>
+                        if pairing.state == "expired" {
+                            <p class={Muted}>{p.extension_pairing_expired()}</p>
+                        }
+                    }
+                }
+                if panel.offers_pairing() {
+                    <form class={Inline} method="post" action={&action} data-patch>
+                        if waiting {
+                            <button type="submit" class={(Button, Secondary)}>{p.extension_pairing_again()}</button>
+                        } else {
+                            <button type="submit" class={Button}>{p.extension_pairing_pair()}</button>
+                        }
+                    </form>
+                } else if !panel.active && state.is_some_and(|state| state != "paired") {
+                    <p class={Muted}>{p.extension_pairing_resume()}</p>
+                }
+                <details>
+                    <summary>{p.extension_pairing_how()}</summary>
+                    <p>{p.extension_pairing_how_browser()}</p>
+                    <p>{p.extension_pairing_how_time()}</p>
+                </details>
+            </div>
+        </section>
     }
 }
 
