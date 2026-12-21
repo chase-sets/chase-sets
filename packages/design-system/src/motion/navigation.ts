@@ -74,6 +74,15 @@ export function useNavigationScroll({
   const positions = useRef(new Map<string, ScrollPosition>());
   const currentKey = useRef(locationKey);
   const cancelRestore = useRef<(() => void) | null>(null);
+  const restoring = useRef(false);
+  const expectedRestore = useRef<ScrollPosition | null>(null);
+
+  const cancelPendingRestore = () => {
+    cancelRestore.current?.();
+    cancelRestore.current = null;
+    restoring.current = false;
+    expectedRestore.current = null;
+  };
 
   useEffect(() => {
     if (!enabled || typeof window === "undefined") return;
@@ -82,6 +91,15 @@ export function useNavigationScroll({
     window.history.scrollRestoration = "manual";
 
     const onScroll = () => {
+      if (restoring.current) {
+        const expected = expectedRestore.current;
+        const current = readPosition();
+        if (!expected || Math.abs(current.x - expected.x) > 2 || Math.abs(current.y - expected.y) > 2) {
+          // A person or another component intentionally moved the viewport while a delayed
+          // restoration was pending. Respect that intent instead of snapping back to history.
+          cancelPendingRestore();
+        }
+      }
       positions.current.set(currentKey.current, readPosition());
       while (positions.current.size > Math.max(1, maxEntries)) {
         const oldest = positions.current.keys().next().value;
@@ -103,25 +121,26 @@ export function useNavigationScroll({
 
     positions.current.set(currentKey.current, readPosition());
     currentKey.current = locationKey;
-    cancelRestore.current?.();
-    cancelRestore.current = null;
+    cancelPendingRestore();
 
     if (mode === "none" || navigationType === "replace" || navigationType === "reload") return;
 
     const target = mode === "top" || navigationType !== "pop" ? { x: 0, y: 0 } : positions.current.get(locationKey);
     if (!target) return;
 
+    restoring.current = true;
+    expectedRestore.current = target;
     cancelRestore.current = schedule(settleFrames, () => {
       window.scrollTo({ left: target.x, top: target.y, behavior: "auto" });
-      cancelRestore.current = null;
+      cancelPendingRestore();
     });
 
-    return () => cancelRestore.current?.();
+    return cancelPendingRestore;
   }, [enabled, locationKey, mode, navigationType, settleFrames]);
 
   useEffect(
     () => () => {
-      cancelRestore.current?.();
+      cancelPendingRestore();
     },
     [],
   );

@@ -56,6 +56,34 @@ describe("useNavigationScroll", () => {
     expect(scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 0, behavior: "auto" });
   });
 
+  it("does not fight an intentional scroll before a delayed restore", () => {
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    const callbacks = new Map<number, FrameRequestCallback>();
+    let nextFrame = 1;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      const id = nextFrame++;
+      callbacks.set(id, callback);
+      return id;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      callbacks.delete(id);
+    });
+    const flush = () => {
+      const pending = [...callbacks.entries()];
+      callbacks.clear();
+      for (const [, callback] of pending) callback(0);
+    };
+    Object.defineProperty(window, "scrollY", { configurable: true, value: 420 });
+    const { rerender } = render(<Harness locationKey="home" navigationType="push" settleFrames={2} />);
+
+    act(() => rerender(<Harness locationKey="detail" navigationType="push" settleFrames={2} />));
+    Object.defineProperty(window, "scrollY", { configurable: true, value: 84 });
+    act(() => window.dispatchEvent(new Event("scroll")));
+    flush();
+
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
   it("takes explicit ownership of browser history restoration while mounted", () => {
     const previous = window.history.scrollRestoration;
     const { unmount } = render(<Harness locationKey="home" />);
