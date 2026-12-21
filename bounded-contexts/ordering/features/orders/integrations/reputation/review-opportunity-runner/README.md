@@ -82,10 +82,11 @@ truncates them and the group's replay-only recovery restores them.
 - A bound member that is an array or object stalls the member rather than send
   a different text: node-postgres sends a PostgreSQL array literal or the
   object's `JSON.stringify` text. No source writes one.
-- A fact time matching the validator's pattern whose `Date.parse` this port
-  does not evaluate (an impossible calendar day, hour 24, a minute or second
-  of 60, an offset hour of 24 or more, or a year before 1000) stalls the member rather than guess validity. Real ISO times are
-  evaluated; Marketplace writes only those.
+- A fact time matching the validator's pattern whose `Date.parse` this port does
+  not evaluate (an impossible calendar day, hour 24, a minute or second of 60,
+  an offset hour of 24 or more, or a year before 1000) stalls the member rather
+  than guess validity. Real ISO times are evaluated; Marketplace writes only
+  those.
 - A stall in a later member after an earlier member committed its page leaves
   that page, and the replay-only reset makes this harmless at handback.
 
