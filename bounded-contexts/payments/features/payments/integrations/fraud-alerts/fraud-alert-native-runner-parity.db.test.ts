@@ -583,7 +583,10 @@ it.skipIf(!config)(
           await parity();
           const written = (await rows(native)).find((r) => r.source_global_position === String(at));
           if (!written) throw new Error("no delivery after handback");
-          const message = JSON.parse(String(written.message_json)) as { body: string; templateData: { orderIds: string } };
+          const message = JSON.parse(String(written.message_json)) as {
+            body: string;
+            templateData: { orderIds: string };
+          };
           note(label + "-row", JSON.stringify([message.body, message.templateData.orderIds]));
         }
         console.info(
