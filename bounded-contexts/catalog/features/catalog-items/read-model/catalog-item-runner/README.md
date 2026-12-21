@@ -93,7 +93,9 @@ PostgreSQL rejections with retries, and the stalls. Before wiring, census the
 stored catalog item facts for the stalling shapes above: one such fact stalls
 the group until a handback.
 
-Catalog's admin catalog item projection and Product Measures wait on this
-group (`afterCatalogSourceProjections` and the measures publisher read its
-checkpoint, ledger and blocked streams), and the representative seed drains
-it by name, so its checkpoint and recovery marker are compared too.
+Product Measures waits on this group (its publisher reads the checkpoint,
+ledger and blocked streams) and the representative seed drains it by name, so
+its checkpoint and recovery marker are compared too. Catalog's admin catalog
+item projection reads `catalog_items` directly without waiting on this group,
+so moving this group to a separate native schedule changes how far behind
+those reads can be: wire the two together, or this group first.

@@ -415,8 +415,8 @@ it.skipIf(!config)(
         await leased(c, "catalog-item-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
       async function parity() {
         expect(await rows(native)).toEqual(await rows(inc));
-        // Catalog's admin catalog item projection and Product Measures gate on
-        // this checkpoint and its recovery marker, so both sides must agree.
+        // Product Measures gates on this checkpoint and the seed drains the
+        // group by name, so both sides must agree on it and its recovery marker.
         expect(await progress(native)).toEqual(await progress(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
