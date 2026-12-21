@@ -653,4 +653,41 @@ it.skipIf(!config)(
 
 // Each member's receipt is checkpoint:processed:blocked, Collections then Pricing; their positions start at 1 and
 // 1001, so each checkpoint shows the source its member read.
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0:0:0 0:0:0",
+  // Fourteen list facts, one of them a type the filter drops; four estimates, one dropped.
+  "a=applied 14:13:0 1004:3:0",
+  // Lists, lines and estimates kept.
+  "a-rows=2:2:2",
+  "b-incumbent=2",
+  "b-native=applied 16:1:0 1006:1:0",
+  // A lost marker truncates and replays both members in one step and settles, as the incumbent's sync does; an
+  // operator rebuild does the same.
+  "f-steps=reset,completed 16:15:0 1006:5:0",
+  "f-incumbent=completed",
+  "f-current=current",
+  "f-after=applied 16:0:0 1006:0:0",
+  "g-steps=reset,completed 16:15:0 1006:5:0",
+  "g-after=applied 16:0:0 1006:0:0",
+  // The array bind and the unparsed time stall the native pass; the incumbent applies each on handback.
+  "d-array=page refused",
+  "d-array-incumbent=1",
+  "d-time=page refused",
+  "d-time-incumbent=1",
+  "d-native=applied 18:1:0 1007:0:0",
+  // Three refused estimates block their streams and defer one later estimate.
+  "c=applied 18:0:0 1011:4:3",
+  // Four list streams block and halt Pricing before its estimate.
+  "e=applied 23:5:4",
+  'e-blocked=[["collections.saved-list-list_3",1],["collections.saved-list-list_4",0],["collections.saved-list-list_5",0],["collections.saved-list-list_6",0],["pricing.market-price-prd_7",0],["pricing.market-price-prd_8",1],["pricing.market-price-prd_9",0]]',
+  // Retrying a blocked stream on each member re-applies its fact, which still fails.
+  "r-retry=still blocked",
+  "r-retry=still blocked",
+  "r-retry-none=already resolved",
+  "r-retry-foreign=retry refused",
+  "r-retry-incumbent=still-blocked",
+  "r-retry-incumbent=still-blocked",
+  // The native replay stops at the blocked streams; the incumbent at completion.
+  "h-steps=reset,recovery database error",
+  "h-incumbent=Projection group 'collections.collections-saved-list-valuation-projection' cannot complete rebuild with blocked streams.",
+];
