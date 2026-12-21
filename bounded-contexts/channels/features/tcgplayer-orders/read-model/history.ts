@@ -3,7 +3,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { ConnectorPairingError } from "../../connector-feed/domain/contracts";
 import { changeDispatchWindow } from "../../connector-feed/read-model/dispatch-window";
 import { historyPageSize, type HistoricalOrder, type HistoryResult, type HistoryWork } from "../domain/history";
-import { absorbHistoricalOrder } from "./absorption";
+import { absorbHistoricalOrder, lockSaleAbsorption } from "./absorption";
 import { bindTcgplayerSeller, lockTcgplayerSellerAccount, readTcgplayerSellerBinding } from "./seller-binding";
 
 type Scope = { connectionId: string; accountId: string; pairingId: string };
@@ -134,6 +134,10 @@ export async function recordHistory(
 
 export async function settleHistory(db: PgQueryable, scope: Scope, lease: string, reported: HistoryResult, now: Date) {
   const { connectionId, accountId, pairingId } = scope;
+  // The cutoff lock comes first. A settlement that read the cutoff before the seller's switch
+  // committed would otherwise mark a detail as read after the switch asked for it again, or
+  // absorb it against the cutoff the switch replaced.
+  await lockSaleAbsorption(db, connectionId);
   // The account's seller lock comes before the scan, as in every path that binds a seller, and a
   // closed account imports nothing and is never bound again.
   if ((await lockTcgplayerSellerAccount(db, accountId)) === "closed")

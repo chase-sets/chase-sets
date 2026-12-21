@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type { ChannelsApiEnv } from "../../../api";
 import { automaticSalesRoutes } from "../api/absorption-route";
 import {
+  absorbedLineFacts,
   absorbedSaleFacts,
   classifySaleAbsorption,
   composeAbsorbedOrder,
@@ -204,34 +205,20 @@ describe("sale absorption from order history", () => {
   });
 
   it("never records a sale for a cancelled order and asks the seller only after a recorded sale", () => {
+    const first = { ambiguous: false, cancelled: true, rereadChanged: false, started: false };
+    const order = { cancelled: true, lineCount: 1, leftLines: 0, recordedLineMissing: false, rereadChanged: false };
     for (const absorbed of [null, "sale"] as const) {
       // First seen cancelled: nothing is recorded and nothing needs reversing.
-      expect(saleLineStep({ ambiguous: false, cancelled: true, recordedFactsMatch: null, absorbed })).toBe("leave");
-      expect(
-        orderLevelOutcomes({
-          cancelled: true,
-          lineCount: 1,
-          recordedLines: 0,
-          leftLines: 0,
-          recordedLineMissing: false,
-          absorbed,
-        }),
-      ).toEqual([]);
+      expect(saleLineStep({ ...first, recordedFactsMatch: null, absorbed })).toBe("leave");
+      expect(orderLevelOutcomes({ ...order, recordedLines: 0, absorbed })).toEqual([]);
       // Cancelled after its sale: the sale stays, inventory is not reversed, and the seller is asked.
-      expect(saleLineStep({ ambiguous: false, cancelled: true, recordedFactsMatch: true, absorbed })).toBe("recorded");
-      expect(
-        orderLevelOutcomes({
-          cancelled: true,
-          lineCount: 1,
-          recordedLines: 1,
-          leftLines: 0,
-          recordedLineMissing: false,
-          absorbed,
-        }),
-      ).toEqual([{ state: "sale", reason: "tcgplayer-order-cancelled" }]);
+      expect(saleLineStep({ ...first, recordedFactsMatch: true, absorbed })).toBe("recorded");
+      expect(orderLevelOutcomes({ ...order, recordedLines: 1, absorbed })).toEqual([
+        { state: "sale", reason: "tcgplayer-order-cancelled" },
+      ]);
     }
     // An admitted record without lines cannot show that nothing was sold.
-    const empty = { cancelled: true, lineCount: 0, recordedLines: 0, leftLines: 0, recordedLineMissing: false };
+    const empty = { ...order, lineCount: 0, recordedLines: 0 };
     expect(orderLevelOutcomes({ ...empty, absorbed: null })).toEqual([
       { state: "sale", reason: "tcgplayer-order-cancelled" },
     ]);
@@ -239,7 +226,13 @@ describe("sale absorption from order history", () => {
   });
 
   it("records only what the cutoff admits and never rewrites a recorded line", () => {
-    const fresh = { ambiguous: false, cancelled: false, recordedFactsMatch: null };
+    const fresh = {
+      ambiguous: false,
+      cancelled: false,
+      recordedFactsMatch: null,
+      rereadChanged: false,
+      started: false,
+    };
     expect(saleLineStep({ ...fresh, absorbed: null })).toBe("record");
     expect(saleLineStep({ ...fresh, absorbed: "sale" })).toBe("record");
     for (const absorbed of ["snapshot-interval", "history", "off"] as const) {
@@ -255,7 +248,14 @@ describe("sale absorption from order history", () => {
     expect(saleLineStep({ ...fresh, ambiguous: true, cancelled: true, absorbed: "sale" })).toBe("leave");
     expect(saleLineStep({ ...fresh, ambiguous: true, cancelled: true, absorbed: null })).toBe("identity-gap");
 
-    const left = { cancelled: false, lineCount: 1, recordedLines: 0, leftLines: 1, recordedLineMissing: false };
+    const left = {
+      cancelled: false,
+      lineCount: 1,
+      recordedLines: 0,
+      leftLines: 1,
+      recordedLineMissing: false,
+      rereadChanged: false,
+    };
     expect(orderLevelOutcomes({ ...left, absorbed: "snapshot-interval" })).toEqual([
       { state: "sale", reason: "tcgplayer-order-in-snapshot-interval" },
     ]);
@@ -272,6 +272,65 @@ describe("sale absorption from order history", () => {
       { state: "sale", reason: "tcgplayer-order-cancelled" },
     ]);
     expect(orderLevelOutcomes({ ...missing, absorbed: null })).toEqual([]);
+  });
+
+  it("records no new sale for any line once the order started recording from a read with other lines", () => {
+    const reread = {
+      ambiguous: false,
+      cancelled: false,
+      recordedFactsMatch: null,
+      rereadChanged: true,
+      started: false,
+    };
+    // A line the recording read did not show, a replaced SKU and a replaced product all arrive as
+    // a line without a recorded sale: each is refused, even where the cutoff would admit a sale.
+    expect(saleLineStep({ ...reread, absorbed: "sale" })).toBe("refused");
+    // The line that did sell is still only compared, and never recorded a second time.
+    expect(saleLineStep({ ...reread, recordedFactsMatch: true, absorbed: "sale" })).toBe("recorded");
+    expect(saleLineStep({ ...reread, recordedFactsMatch: false, absorbed: "sale" })).toBe("changed");
+    // Nothing would be recorded for these anyway, so there is nothing to refuse or repair.
+    expect(saleLineStep({ ...reread, cancelled: true, absorbed: "sale" })).toBe("leave");
+    expect(saleLineStep({ ...reread, ambiguous: true, absorbed: "sale" })).toBe("leave");
+    // A line this same read began recording is finished, because Inventory may already hold it.
+    for (const absorbed of ["sale", "off", null] as const)
+      expect(saleLineStep({ ...reread, started: true, absorbed })).toBe("record");
+    expect(saleLineStep({ ...reread, started: true, recordedFactsMatch: true, absorbed: "sale" })).toBe("recorded");
+
+    // The order itself is a gap with attention even when every line it shows is already recorded.
+    const order = { cancelled: false, lineCount: 2, recordedLines: 1, leftLines: 0, recordedLineMissing: false };
+    expect(orderLevelOutcomes({ ...order, rereadChanged: true, absorbed: "sale" })).toEqual([
+      { state: "gap", reason: "tcgplayer-order-recording-refused" },
+    ]);
+    expect(orderLevelOutcomes({ ...order, rereadChanged: false, absorbed: "sale" })).toEqual([]);
+    expect(orderLevelOutcomes({ ...order, rereadChanged: true, cancelled: true, absorbed: "sale" })).toEqual([
+      { state: "sale", reason: "tcgplayer-order-cancelled" },
+    ]);
+  });
+
+  it("compares what a read sold apart from its cancellation, so a cancelled re-read of the same lines is not a change", () => {
+    const first = composeAbsorbedOrder({
+      ...sold,
+      lines: [line, { productId: "34", skuId: "56", quantity: 1, unitPriceAmount: "1.00" }],
+    });
+    const cancelled: TcgplayerOrderObservation = {
+      ...first,
+      cancelled: true,
+      soldAt: "2026-12-01T12:30:00.000+00:00",
+      lines: [...first.lines].reverse(),
+    };
+    expect(absorbedSaleFacts(cancelled)).not.toBe(absorbedSaleFacts(first));
+    expect(absorbedLineFacts(cancelled)).toBe(absorbedLineFacts(first));
+    expect(absorbedLineFacts({ ...first, lines: [line, line] })).not.toBe(
+      absorbedLineFacts({ ...first, lines: [line] }),
+    );
+    for (const changed of [
+      { ...first, lines: [line] },
+      { ...first, lines: [{ ...line, skuId: "57" }, first.lines[1]!] },
+      { ...first, lines: [{ ...line, productId: "35" }, first.lines[1]!] },
+      { ...first, lines: [{ ...line, quantity: 2 }, first.lines[1]!] },
+      { ...first, soldAt: "2026-12-01T12:30:01Z" },
+    ])
+      expect(absorbedLineFacts(changed)).not.toBe(absorbedLineFacts(first));
   });
 
   it("turns automatic sales on once, keeps the cutoff on a repeat, and starts later after a turn-off", async () => {

@@ -48,9 +48,11 @@ export function classifySaleAbsorption(
  * What one order line does when its order is interpreted.
  * "identity-gap": the line has no usable product and SKU. "recorded": its sale exists with these
  * facts. "changed": its sale exists with other facts and is never rewritten. "record": resolve the
- * SKU and record the sale. "leave": record nothing for it.
+ * SKU and record the sale. "leave": record nothing for it. "refused": the order already started
+ * recording from a read with other lines, so this line records nothing and waits for the seller.
+ * A line this same read began recording always finishes: Inventory may already hold its sale.
  */
-export type SaleLineStep = "identity-gap" | "recorded" | "changed" | "record" | "leave";
+export type SaleLineStep = "identity-gap" | "recorded" | "changed" | "record" | "leave" | "refused";
 export function saleLineStep(
   input: Readonly<{
     ambiguous: boolean;
@@ -59,14 +61,25 @@ export function saleLineStep(
     recordedFactsMatch: boolean | null;
     /** Null for an admitted pull record; an order-history read carries what its cutoff allows. */
     absorbed: SaleAbsorptionClass | null;
+    /** The order started recording from a read whose lines differ from this order-history read. */
+    rereadChanged: boolean;
+    /** This read marked the line as recording before an earlier attempt stopped. */
+    started: boolean;
   }>,
 ): SaleLineStep {
   const admitsSale = input.absorbed === null || input.absorbed === "sale";
   // An order-history line that cannot record a sale anyway has no identity to repair.
-  if (input.ambiguous) return input.absorbed !== null && (input.cancelled || !admitsSale) ? "leave" : "identity-gap";
+  if (input.ambiguous)
+    return input.absorbed !== null && (input.cancelled || input.rereadChanged || !admitsSale)
+      ? "leave"
+      : "identity-gap";
   if (input.recordedFactsMatch !== null) return input.recordedFactsMatch ? "recorded" : "changed";
+  if (input.started) return "record";
   // A cancelled order consumed no stock, so a line without a recorded sale never records one.
-  return input.cancelled || !admitsSale ? "leave" : "record";
+  if (input.cancelled) return "leave";
+  // A line the recording read did not show would be counted on top of what was already sold.
+  if (input.rereadChanged) return "refused";
+  return admitsSale ? "record" : "leave";
 }
 
 export type OrderLevelOutcome = Readonly<{ state: "sale" | "gap"; reason: ChannelOrderAttentionReason | null }>;
@@ -74,19 +87,22 @@ export type OrderLevelOutcome = Readonly<{ state: "sale" | "gap"; reason: Channe
  * The outcomes an order carries beside its lines.
  * Cancellation needs the seller only when a sale was recorded, because inventory is never reversed
  * here; an admitted record without lines cannot show that nothing was sold, so it still asks. An
- * order-history read also refuses a recorded line the order no longer shows, raises attention for
- * lines left inside the snapshot interval, and waits without attention while sales are off.
+ * order-history read also refuses a read that differs from the one the order started recording
+ * from, or that no longer shows a recorded line, raises attention for lines left inside the
+ * snapshot interval, and waits without attention while sales are off.
  */
 export function orderLevelOutcomes(
   input: Readonly<{
     cancelled: boolean;
     lineCount: number;
-    /** Lines holding a recorded sale, in this read or an earlier read of the order. */
+    /** Lines holding a recorded sale, or one a read began recording, in this or an earlier read. */
     recordedLines: number;
     /** Lines of an order that is not cancelled which the cutoff left without a sale. */
     leftLines: number;
-    /** A line an earlier read recorded is absent from this read. */
+    /** A line an earlier read recorded or began recording is absent from this read. */
     recordedLineMissing: boolean;
+    /** The order started recording from a read whose lines differ from this order-history read. */
+    rereadChanged: boolean;
     absorbed: SaleAbsorptionClass | null;
   }>,
 ): readonly OrderLevelOutcome[] {
@@ -94,7 +110,7 @@ export function orderLevelOutcomes(
   if (input.cancelled && (input.recordedLines > 0 || (input.absorbed === null && input.lineCount === 0)))
     outcomes.push({ state: "sale", reason: "tcgplayer-order-cancelled" });
   if (input.absorbed === null) return outcomes;
-  if (!input.cancelled && input.recordedLineMissing)
+  if (!input.cancelled && (input.recordedLineMissing || input.rereadChanged))
     outcomes.push({ state: "gap", reason: "tcgplayer-order-recording-refused" });
   if (input.leftLines > 0 && input.absorbed === "snapshot-interval")
     outcomes.push({ state: "sale", reason: "tcgplayer-order-in-snapshot-interval" });
@@ -155,9 +171,17 @@ export function composeAbsorbedOrder(
  * order. Lifecycle status, fees and refunds are history, not sale facts, and never differ here.
  */
 export function absorbedSaleFacts(order: Pick<TcgplayerOrderObservation, "soldAt" | "cancelled" | "lines">): string {
+  return canonicalJson({ cancelled: order.cancelled, sold: absorbedLineFacts(order) });
+}
+
+/**
+ * What a read sold, whether or not the order was cancelled later: the sale instant and the merged
+ * lines in a fixed order. Once an order has started recording, only a read with these same facts
+ * may record another of its lines.
+ */
+export function absorbedLineFacts(order: Pick<TcgplayerOrderObservation, "soldAt" | "lines">): string {
   return canonicalJson({
     soldAt: new Date(order.soldAt).toISOString(),
-    cancelled: order.cancelled,
     lines: mergeRepeatedSaleLines(order.lines)
       .map((line) => canonicalJson(line))
       .sort(),

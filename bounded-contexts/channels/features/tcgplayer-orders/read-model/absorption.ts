@@ -61,6 +61,18 @@ async function readConnectionStatus(db: PgQueryable, accountId: string, connecti
   ).rows[0]?.status;
 }
 
+/**
+ * Serializes a connection's cutoff with the order-history settlements that read it and mark its
+ * roster. The switch and every settlement take it before any roster row, so a settlement either
+ * commits before the switch looks for details to read again, or starts from the committed cutoff.
+ * It is the only lock the switch waits on, and nothing takes it while the switch waits on a row.
+ */
+export async function lockSaleAbsorption(db: PgQueryable, connectionId: string): Promise<void> {
+  await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
+    JSON.stringify(["channels.order-absorption", connectionId]),
+  ]);
+}
+
 /** Null until the seller has turned automatic sales on at least once for the connection. */
 export async function readSaleAbsorption(
   db: PgQueryable,
@@ -90,9 +102,7 @@ export async function setSaleAbsorption(
   input: Readonly<{ accountId: string; connectionId: string; enabled: boolean }>,
   now: Date,
 ): Promise<SaleAbsorptionChange> {
-  await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
-    JSON.stringify(["channels.order-absorption", input.connectionId]),
-  ]);
+  await lockSaleAbsorption(db, input.connectionId);
   const status = await readConnectionStatus(db, input.accountId, input.connectionId);
   if (status === undefined) return { kind: "connection-not-found" };
   const current = await readRow(db, input.connectionId);
@@ -146,7 +156,8 @@ export async function setSaleAbsorption(
 
 /**
  * Turns one order-history detail into a pending sale observation when the cutoff admits it. The
- * caller holds the connection's history scan row, so the ordinal and the identity are stable.
+ * caller holds the connection's cutoff lock and history scan row, so the cutoff read here is the
+ * committed one and the ordinal and the identity are stable.
  *
  * A first read becomes an observation only when it is sold in the snapshot interval or at or
  * after the cutoff, and is not already cancelled: a first-seen cancelled order consumed no stock.

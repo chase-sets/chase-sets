@@ -101,6 +101,11 @@ const absorptionTable = `CREATE TABLE IF NOT EXISTS channel_order_absorption (
     CHECK ((snapshot_captured_at IS NULL) = (interval_from IS NULL)),
     CHECK ((snapshot_captured_at IS NULL) = (snapshot_id IS NULL))
   )`;
+// The line identities an observation began recording, written before Inventory is asked and never
+// cleared. Inventory commits the sale in its own database, so this mark is what later reads of the
+// order are compared with even when the recording read stopped before its own line rows.
+const saleStartedColumn =
+  "ALTER TABLE channel_order_observations ADD COLUMN IF NOT EXISTS sale_started jsonb NOT NULL DEFAULT '[]'";
 const historyOverlap =
   "IF NOT EXISTS channel_order_observations_history_idx ON channel_order_observations (account_id,order_reference) WHERE order_reference IS NOT NULL";
 export const tcgplayerOrdersSchemaSql =
@@ -113,6 +118,7 @@ export const tcgplayerOrdersSchemaSql =
     tcgplayerSellerBindingSchema,
     tcgplayerSellerAccountSchema,
     absorptionTable,
+    saleStartedColumn,
   ].join(";\n") + ";";
 export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
   {
@@ -152,7 +158,7 @@ export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
   },
   {
     migrationId: "20261220_channels_tcgplayer_sale_absorption",
-    description: "Keep each connection's sale absorption cutoff for order-history details.",
-    statements: [absorptionTable],
+    description: "Keep each connection's sale absorption cutoff and each observation's started sale lines.",
+    statements: [absorptionTable, saleStartedColumn],
   },
 ];

@@ -3699,7 +3699,7 @@ export const englishTranslations = {
   "channels.attention.orderBackdated": "This sale was recorded after the expected reporting window.",
   "channels.attention.orderCancelled": "This order was canceled on TCGplayer. Inventory has not been reversed.",
   "channels.attention.orderIdentityAmbiguous": "Order item identities are missing or repeated.",
-  "channels.attention.orderInSnapshotInterval": "This order was placed around your last TCGplayer stock read, before automatic sales started. Its sale was not recorded, so check each item's quantity.",
+  "channels.attention.orderInSnapshotInterval": "This order was sold around your last TCGplayer stock read, so its sale was not recorded automatically. Check each item's quantity.",
   "channels.attention.orderRecordingRefused": "An order sale could not be recorded. Review the existing sale and inventory mapping.",
   "channels.attention.orderReference": "Order {reference}",
   "channels.attention.ordersCount": "Order issues needing attention: {orderCount}.",

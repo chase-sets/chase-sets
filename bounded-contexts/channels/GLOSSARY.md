@@ -247,9 +247,10 @@ Action and never records a sale. Earlier orders stay history only.
 
 A first-seen cancelled order records nothing. A later read of an absorbed order
 that differs in its sale facts never rewrites the recorded sale: a cancellation
-contributes `tcgplayer-order-cancelled` without reversing Inventory, and any
-other change is a retried gap that contributes
-`tcgplayer-order-recording-refused`.
+contributes `tcgplayer-order-cancelled` without reversing Inventory. Once any
+line of an order began recording, a read that shows other lines, such as an
+added line or a replaced product or SKU, records no sale for any line: it is a
+retried gap that contributes `tcgplayer-order-recording-refused`.
 
 ## Seller Market Evidence
 

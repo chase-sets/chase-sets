@@ -106,7 +106,7 @@ export const channelsEnglishTranslations = {
     "An order sale could not be recorded. Review the existing sale and inventory mapping.",
   "channels.attention.orderCancelled": "This order was canceled on TCGplayer. Inventory has not been reversed.",
   "channels.attention.orderInSnapshotInterval":
-    "This order was placed around your last TCGplayer stock read, before automatic sales started. Its sale was not recorded, so check each item's quantity.",
+    "This order was sold around your last TCGplayer stock read, so its sale was not recorded automatically. Check each item's quantity.",
   "channels.attention.orderBackdated": "This sale was recorded after the expected reporting window.",
   "channels.attention.ordersCount": "Order issues needing attention: {orderCount}.",
   "channels.attention.ordersOverflow": "Order issues needing attention: more than {orderCount}.",

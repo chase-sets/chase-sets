@@ -474,6 +474,189 @@ describeDb("TCGplayer connector sale interpretation", () => {
     expect(await openOrderAttention()).toEqual([]);
     expect((await sales()).map((sale) => sale.payload.requestedQuantity)).toEqual([3]);
   });
+  it("history-absorption: a re-read that adds a line, replaces a SKU or replaces a product records no new sale and raises one attention", async () => {
+    const at = historyClock(2 * 3_600_000);
+    await enableAutomaticSales(at(0));
+    // SKU 102 is linked, so every changed line below could be recorded if the re-read were trusted.
+    await link("102", "Lightly Played");
+    const [line] = order.lines;
+    const { end } = await readHistory(
+      at,
+      10,
+      ["ADDED", "PRODUCT", "SKU"].map((orderNumber) => soldOrder(orderNumber, at(5))),
+    );
+    await runtime().interpretConnection("connection-1");
+    expect(await sales()).toHaveLength(3);
+    const lines = (await effects())[0]!.lines;
+    expect(lines).toHaveLength(3);
+    const inventory = await inventoryEvents();
+    await readHistory(at, end + 3601, [
+      soldOrder("ADDED", at(5), { lines: [line!, { ...line!, skuId: "102" }] }),
+      soldOrder("PRODUCT", at(5), { lines: [{ ...line!, productId: "203" }] }),
+      soldOrder("SKU", at(5), { lines: [{ ...line!, skuId: "102" }] }),
+    ]);
+    const refused = ["ADDED", "PRODUCT", "SKU"].map((order_reference) => ({
+      order_reference,
+      reason: "tcgplayer-order-recording-refused",
+    }));
+    // The gaps are retried on every pass and still record nothing.
+    for (let pass = 0; pass < 2; pass++) {
+      await runtime().interpretConnection("connection-1");
+      expect((await effects())[0]!.lines).toEqual(lines);
+      expect(await inventoryEvents()).toEqual(inventory);
+      expect(await openOrderAttention()).toEqual(refused);
+      expect((await historyObservations()).map((row) => [row.order_reference, row.sequence, row.state])).toEqual(
+        ["ADDED", "PRODUCT", "SKU"].flatMap((reference) => [
+          [reference, 0, "completed"],
+          [reference, 1, "gap"],
+        ]),
+      );
+    }
+    expect((await pools.channels.query("SELECT 1 FROM channel_order_attention")).rows).toHaveLength(3);
+  });
+  it.each(["before-record", "after-record"] as const)(
+    "history-absorption: a read that stopped %s finishes its own line and a changed re-read records nothing on top of it",
+    async (window) => {
+      const at = historyClock(2 * 3_600_000);
+      await enableAutomaticSales(at(0));
+      await link("102", "Lightly Played");
+      const record = recorder();
+      let crashed = false;
+      const crashing: RecordExternalChannelSale = async (command) => {
+        if (window === "before-record" && !crashed) {
+          crashed = true;
+          throw new Error("synthetic-crash");
+        }
+        const result = await record(command);
+        if (!crashed) {
+          crashed = true;
+          throw new Error("synthetic-crash");
+        }
+        return result;
+      };
+      const { end } = await readHistory(at, 10, [soldOrder("STOPPED", at(5))]);
+      await expect(runtime(crashing).interpretConnection("connection-1")).rejects.toThrow("synthetic-crash");
+      // Inventory may hold the sale already, but Channels has no line row or outcome for it yet.
+      expect(await sales()).toHaveLength(window === "after-record" ? 1 : 0);
+      expect((await effects())[0]!.lines).toBeNull();
+      expect((await pools.channels.query("SELECT sale_started FROM channel_order_observations")).rows).toEqual([
+        { sale_started: [JSON.stringify(["202", "101"])] },
+      ]);
+      // The order is read again with its SKU replaced before the stopped read is retried.
+      await readHistory(at, end + 3601, [
+        soldOrder("STOPPED", at(5), { lines: [{ ...order.lines[0]!, skuId: "102" }] }),
+      ]);
+      for (let pass = 0; pass < 2; pass++) {
+        await runtime().interpretConnection("connection-1");
+        expect((await sales()).map((sale) => sale.payload.requestedQuantity)).toEqual([2]);
+        expect((await effects())[0]!.lines).toHaveLength(1);
+        expect(await historyObservations()).toEqual([
+          { order_reference: "STOPPED", sequence: 0, state: "completed" },
+          { order_reference: "STOPPED", sequence: 1, state: "gap" },
+        ]);
+        expect(await openOrderAttention()).toEqual([
+          { order_reference: "STOPPED", reason: "tcgplayer-order-recording-refused" },
+        ]);
+      }
+    },
+  );
+  it.each(["settlement-first", "switch-first"] as const)(
+    "history-absorption: the automatic-sales switch and a detail settlement take the connection's cutoff lock, %s",
+    async (winner) => {
+      const at = historyClock(2 * 3_600_000);
+      const db = pools.channels;
+      await seedLiveSnapshot(1, at(-1800), "connector-captured");
+      const inside = soldOrder("INSIDE", at(-700));
+      const unchanged = "c".repeat(64);
+      const claim = (seconds: number) =>
+        withPgTransaction(db, (tx) => claimHistory(tx, historyScope, "granted", at(seconds)));
+      const page = (await claim(-600))!;
+      await withPgTransaction(db, (tx) =>
+        settleHistory(
+          tx,
+          historyScope,
+          page.lease,
+          { kind: "page", seller: historySeller, references: ["INSIDE"], total: 1, signatures: [unchanged] },
+          at(-588),
+        ),
+      );
+      const detail = (await claim(-577))!;
+      expect(detail.orderNumber).toBe("INSIDE");
+      const settle = (tx: Parameters<typeof settleHistory>[0]) =>
+        settleHistory(
+          tx,
+          historyScope,
+          detail.lease,
+          { kind: "detail", seller: historySeller, order: inside },
+          at(-565),
+        );
+      const enable = (tx: Parameters<typeof setSaleAbsorption>[0]) =>
+        setSaleAbsorption(tx, { accountId: "account-1", connectionId: "connection-1", enabled: true }, at(-560));
+      const [lead, follow] = winner === "settlement-first" ? [settle, enable] : [enable, settle];
+      let entered!: () => void;
+      const working = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      let commit!: () => void;
+      const held = new Promise<void>((resolve) => {
+        commit = resolve;
+      });
+      // The first transaction has done all its writes and stays open, uncommitted.
+      const first = withPgTransaction(db, async (tx) => {
+        await lead(tx);
+        entered();
+        await held;
+      });
+      let followed = false;
+      let second: Promise<void> | null = null;
+      try {
+        await working;
+        second = withPgTransaction(db, async (tx) => {
+          await follow(tx);
+        }).then(() => {
+          followed = true;
+        });
+        let waiting = 0;
+        for (let attempt = 0; attempt < 100 && waiting < 1; attempt++) {
+          waiting = Number(
+            (
+              await db.query<{ count: string }>(`SELECT count(*)::text AS count FROM pg_locks
+            WHERE locktype='advisory' AND NOT granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database())`)
+            ).rows[0]!.count,
+          );
+          if (waiting < 1) await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        // The second transaction is waiting on the cutoff lock: it has read and written nothing.
+        expect(waiting).toBe(1);
+        expect(followed).toBe(false);
+      } finally {
+        commit();
+        await first;
+        await second;
+      }
+      const signatures = async () =>
+        (await db.query("SELECT order_number,recorded_signature FROM channel_order_history_members")).rows;
+      expect((await db.query("SELECT absorb_from FROM channel_order_absorption")).rows).toEqual([
+        { absorb_from: at(-560) },
+      ]);
+      if (winner === "settlement-first") {
+        // The detail was settled as history only, and the switch then saw it and asked for it again.
+        expect(await historyObservations()).toEqual([]);
+        expect(await signatures()).toEqual([{ order_number: "INSIDE", recorded_signature: null }]);
+        expect((await readHistory(at, -565 + 3601, [inside], unchanged)).read).toEqual(["INSIDE"]);
+      } else {
+        // The settlement read the committed cutoff, so the detail needs no second read.
+        expect(await signatures()).toEqual([{ order_number: "INSIDE", recorded_signature: unchanged }]);
+        expect((await readHistory(at, -565 + 3601, [inside], unchanged)).read).toEqual([]);
+      }
+      expect(await historyObservations()).toEqual([{ order_reference: "INSIDE", sequence: 0, state: "pending" }]);
+      await runtime().interpretConnection("connection-1");
+      expect(await sales()).toHaveLength(0);
+      expect(await openOrderAttention()).toEqual([
+        { order_reference: "INSIDE", reason: "tcgplayer-order-in-snapshot-interval" },
+      ]);
+    },
+  );
   it("history-absorption: an unmapped SKU waits as a gap with attention and records once after it is linked", async () => {
     const at = historyClock(2 * 3_600_000);
     await enableAutomaticSales(at(0));
