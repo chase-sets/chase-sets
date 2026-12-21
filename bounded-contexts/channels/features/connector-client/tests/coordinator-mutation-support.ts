@@ -26,6 +26,7 @@ import * as sellerSignIn from "../domain/seller-sign-in";
 import * as stagedHolds from "../../outbound-sync/domain/staged-hold";
 import * as stagedImportFit from "../domain/staged-import-fit";
 import * as stagedImportPolicy from "../../connector-feed/domain/staged-import-dispatch-policy";
+import * as stagedLiveBasis from "../../connector-feed/domain/staged-live-basis";
 import * as pullCodec from "../../outbound-sync/domain/order-pull-codec";
 import * as canary from "../../outbound-sync/domain/ready-to-ship-canary";
 import * as records from "../domain/extension-records";
@@ -201,6 +202,7 @@ export function mutatedStagedImport(
     ? evaluate(edited("../domain/staged-basis.ts", edits.basis), {
         "@chase-sets/tcgplayer-market-observations/live-export": liveExport,
         "../../connector-feed/domain/staged-import-dispatch-policy": stagedImportPolicy,
+        "../../connector-feed/domain/staged-live-basis": stagedLiveBasis,
         "../../outbound-sync/domain/validation": validation,
         "../../tcgplayer-csv/domain/composition": composition,
         "../../tcgplayer-csv/domain/csv": csv,
