@@ -570,6 +570,13 @@ multi_groups! {
             (SUPPORT, SUPPORT_ORDER, &[]),
             (MARKETPLACE, MARKETPLACE_ORDER, &[])
         ];
+    "money-timeline" => chase_sets_ordering_money_timeline_runner,
+        sources: [payments, platform_operations, settlement],
+        members: [
+            (PAYMENTS, PAYMENTS_ORDER, &[]),
+            (SUPPORT, SUPPORT_ORDER, &[]),
+            (SETTLEMENT, SETTLEMENT_ORDER, &[])
+        ];
 }
 
 /// The environment variable that carries a group's indexing decision, `on` or

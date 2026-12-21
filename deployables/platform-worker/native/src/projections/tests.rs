@@ -1079,6 +1079,16 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
         ])
     );
     assert_eq!(opportunity::SUPPORT.source, "platform-operations");
+    use chase_sets_ordering_money_timeline_runner as money;
+    assert_eq!(
+        members("money-timeline"),
+        expect(&[
+            (&money::PAYMENTS, money::PAYMENTS_ORDER),
+            (&money::SUPPORT, money::SUPPORT_ORDER),
+            (&money::SETTLEMENT, money::SETTLEMENT_ORDER),
+        ])
+    );
+    assert_eq!(money::SUPPORT.source, "platform-operations");
     // Only the market group reads the indexing decision.
     assert_eq!(
         shared::MULTI_GROUPS

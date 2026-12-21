@@ -296,6 +296,9 @@ infrastructure/**/target
 !bounded-contexts/ordering/features/orders/integrations/reputation/review-opportunity-runner/**/*.rs
 !bounded-contexts/ordering/features/orders/integrations/reputation/review-opportunity-runner/**/Cargo.toml
 !bounded-contexts/ordering/features/orders/integrations/reputation/review-opportunity-runner/**/Cargo.lock
+!bounded-contexts/ordering/features/orders/integrations/money-timeline/money-timeline-runner/**/*.rs
+!bounded-contexts/ordering/features/orders/integrations/money-timeline/money-timeline-runner/**/Cargo.toml
+!bounded-contexts/ordering/features/orders/integrations/money-timeline/money-timeline-runner/**/Cargo.lock
 !bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner/**/*.rs
 !bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner/**/Cargo.toml
 !bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner/**/Cargo.lock
@@ -503,6 +506,7 @@ bounded-contexts/marketplace/features/reviews/integrations/source/review-source-
 bounded-contexts/marketplace/features/reviews/read-model/review-hold-runner/**/target
 bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/reputation/review-opportunity-runner/**/target
+bounded-contexts/ordering/features/orders/integrations/money-timeline/money-timeline-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner/**/target
 bounded-contexts/ordering/features/postage-policies/read-model/postage-policy-runner/**/target
 bounded-contexts/ordering/support/account-support/account-runner/**/target
