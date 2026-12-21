@@ -555,9 +555,9 @@ const marketWriter = {
     "../../runtime-support/slug-backend/Cargo.toml": "acde3879ec2ec03b201d4c3503e8104b671d829e1bb23eb24ae7f6c818cefd78",
     "../../runtime-support/slug-backend/src/lib.rs": "37f6b757c1cc962751f0ea54cfa59984f3a8ab70536da29ef6e37072aaf7cf19",
     "../../../../../infrastructure/event-core-postgres/native-review-scoring/Cargo.toml":
-      "bba47d3848cafb2a07d4e20e6f58ce5836ad66d1f9d218c69d8f2e4f47e4b4bc",
+      "aa14d981eb33be396c55ee92dc07329be8389eb1db50ba1a729a36c5e9aa3218",
     "../../../../../infrastructure/event-core-postgres/native-review-scoring/src/lib.rs":
-      "1e0bd7b58a892d665a63c4d111861be483e0e93aff4ff3583b4c89afbc38accf",
+      "aaa767dcf9af1692733681e8f586c05b7a03387a38980f9afda2797d5c6cd6e1",
   },
   consumers: {
     "examples/market_projection_runner_parity.rs": "b5f7862e4a8461c0e073afeae0662c8613dcdc1b779968ea14ef3f7366927536",

@@ -3,30 +3,9 @@
 version = 4
 
 [[package]]
-name = "chase-sets-bounded-context-runtime"
-version = "0.1.0"
-dependencies = [
- "chase-sets-event-core-postgres-read-model",
-]
-
-[[package]]
-name = "chase-sets-event-core-postgres-read-model"
-version = "0.1.0"
-
-[[package]]
-name = "chase-sets-projection-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-bounded-context-runtime",
- "ryu-js",
- "serde_json",
-]
-
-[[package]]
 name = "chase-sets-review-scoring-facts"
 version = "0.1.0"
 dependencies = [
- "chase-sets-projection-runner",
  "serde_json",
 ]
 
@@ -87,12 +66,6 @@ checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
 dependencies = [
  "proc-macro2",
 ]
-
-[[package]]
-name = "ryu-js"
-version = "1.0.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1f232fd0249f55adbe7f15bee58bbbd3d40708000b84e6482066d2ba599e08a9"
 
 [[package]]
 name = "serde"

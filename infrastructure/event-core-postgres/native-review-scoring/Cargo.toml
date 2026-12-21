@@ -8,6 +8,3 @@ publish = false
 # JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
 # Source facts are built in the contract's key order, as the tests pin.
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
-
-[dev-dependencies]
-chase-sets-projection-runner = { path = "../../bounded-context-runtime/native-projection-runner" }

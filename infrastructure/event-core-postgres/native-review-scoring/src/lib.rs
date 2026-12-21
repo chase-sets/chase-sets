@@ -169,7 +169,6 @@ pub fn fact(data: &Value) -> Option<Fact> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_projection_runner::js;
 
     const CONTRACT_LENGTH: usize = 6780;
     const CONTRACT_FNV: u64 = 0xffd0_2482_8360_f170;
@@ -193,21 +192,22 @@ mod tests {
             s.disposition,
             s.reason,
             s.policy_version,
-            js::stringify(&s.source_fact_versions),
+            s.source_fact_versions,
             s.operational_signal
         ])
     }
 
     /// Expected rows are the incumbent contract's output for the same
-    /// payloads under Node 24.
+    /// payloads under Node 24. Numbers keep their source form here; each
+    /// runner writes them as JSON.stringify does when it binds them.
     #[test]
     fn normalizes_submitted_reviews_as_the_contract_does() {
-        let included = json!(["included", "normal-completion", POLICY_VERSION, "[]", null]);
+        let included = json!(["included", "normal-completion", POLICY_VERSION, [], null]);
         let legacy = json!([
             "context-only",
             "responsibility-undetermined",
             "legacy-unattributed-resolution-v0",
-            "[]",
+            [],
             "responsibility-missing"
         ]);
         let unknown = pick(&unknown_policy());
@@ -233,7 +233,10 @@ mod tests {
                     "included",
                     "support-request-open",
                     POLICY_VERSION,
-                    "[{\"supportRequestId\":\"s\",\"sourceStreamVersion\":2,\"status\":\"open\"},{\"supportRequestId\":\"u\",\"sourceStreamVersion\":1e+300,\"status\":\"cancelled\"}]",
+                    [
+                        { "supportRequestId": "s", "sourceStreamVersion": 2.0, "status": "open" },
+                        { "supportRequestId": "u", "sourceStreamVersion": 1e300, "status": "cancelled" }
+                    ],
                     "responsibility-missing"
                 ]),
             ),
@@ -281,7 +284,7 @@ mod tests {
                 "context-only",
                 "subject-responsible",
                 POLICY_VERSION,
-                "[{\"supportRequestId\":\"s\",\"sourceStreamVersion\":3,\"status\":\"resolved\"}]",
+                [{ "supportRequestId": "s", "sourceStreamVersion": 3, "status": "resolved" }],
                 "responsibility-unrecognized"
             ])
         );
