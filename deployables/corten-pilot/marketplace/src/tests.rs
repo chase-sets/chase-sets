@@ -26139,7 +26139,7 @@ async fn extension_pairing_shows_channels_state_and_offers_pairing_only_when_not
     // An unread pairing offers nothing, as asking again would replace a pairing.
     let (status, _, html) = pilot.send(get("/account/channels/conn_ext_down", Some("channeler"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(text(&html).contains("Your extension's pairing could not be loaded."), "{html}");
+    assert!(text(&html).contains("pairing could not be loaded. Refresh to try again."), "{html}");
     assert!(!html.contains(&form("conn_ext_down")), "{html}");
 }
 

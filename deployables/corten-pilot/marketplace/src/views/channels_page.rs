@@ -304,7 +304,6 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                 }
             }
         </div>
-
     }
 }
 
