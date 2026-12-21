@@ -8007,6 +8007,7 @@ async fn a_market_change_to_a_result_the_page_drew_draws_its_market_again() {
     assert!(src.starts_with("/search/live?q=pika&slug=singles-x1&item=cat_1&item=cat_2&"), "{src}");
     assert_eq!(src.matches("&item=").count(), 24, "every row the page drew: {src}");
     assert!(html.contains(r#"id="result-market-cat_3""#), "{html}");
+    assert!(html.contains("No active listings"), "a result without supply keeps an explicit market state: {html}");
     let events = pilot.events(get(&src, None), 1).await;
     assert_eq!(events.len(), 1, "one change, one redraw: {events:?}");
     let (event, cursor, data) = &events[0];
