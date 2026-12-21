@@ -7959,10 +7959,7 @@ async fn preview_shows_the_plan_and_confirm_sends_it_back_and_follows_the_batch(
     );
     assert!(html.contains("map_1@3") && html.contains("tcgdex/default@2"), "{html}");
     // A scope with no provider work is shown with the API's reason and does not hold Confirm back.
-    assert!(
-        html.contains("scp_dup") && html.contains("so it has no provider work and is excluded from the batch."),
-        "{html}"
-    );
+    assert!(html.contains("scp_dup") && html.contains("so it has no provider work and is excluded from the batch."), "{html}");
     assert!(
         html.contains(r#"name="intent" value="confirm""#) && html.contains(r#"name="planFingerprint" value="plan_abc""#),
         "{html}"
