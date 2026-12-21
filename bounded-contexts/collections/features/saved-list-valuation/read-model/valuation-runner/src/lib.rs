@@ -335,10 +335,6 @@ pub fn decode(record: &Map<String, Value>) -> Result<Estimate, Stop> {
     if !matches!(record.get("schemaVersion"), Some(Value::Number(n)) if n.as_f64() == Some(1.0)) {
         return Err(Stop::Poison);
     }
-    let object = |value: Option<&Value>| match value {
-        Some(Value::Object(fields)) => Ok(fields),
-        _ => Err(Stop::Poison),
-    };
     let window = object(record.get("window"))?;
     let band = match record.get("band") {
         Some(Value::Null) => None,
@@ -398,6 +394,14 @@ pub fn decode(record: &Map<String, Value>) -> Result<Estimate, Stop> {
         fresh_until: fresh.0,
         disclosure,
     })
+}
+
+/// The decoder's `object`: a JSON object, not null or an array.
+fn object(value: Option<&Value>) -> Result<&Map<String, Value>, Stop> {
+    match value {
+        Some(Value::Object(fields)) => Ok(fields),
+        _ => Err(Stop::Poison),
+    }
 }
 
 /// The decoder's `text`: a string that is not blank, trimmed.

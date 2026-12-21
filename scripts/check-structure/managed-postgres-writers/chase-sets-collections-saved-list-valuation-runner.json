@@ -4,7 +4,7 @@
   "manifest": "26f3f6c70bc8e70d375bf464c7ff607e727f7a55f638171281a46a343b1f21ad",
   "consumers": {
     "examples/collections_saved_list_valuation_runner_parity.rs": "52ad4d3ee0af6c6c0d04fa9a266778fcf67cbbd6b373ea80cec672de9d4eb5e1",
-    "src/lib.rs": "9145a0eb3047fafb44cf7ba802b44623c47c719f08eead11dac981417042c486",
+    "src/lib.rs": "bed37ba4d3d67c437ce78644c4eb14dcc2e2c76bb896680c894e9479679ea82b",
     "src/money.rs": "3cd88a854961fce36ce6e70aa83f2f7eabeacc9c23aa5c0652ffdb82e18df845",
     "src/postgres.rs": "ca7b1b0aab2ac6130f818cb3a9272f027f5b6ce050c10059c4de91d3aa475d68",
     "src/tests.rs": "deaea8c03f70a87307f6559f241d73997a36b6a4f63ef9c0b6970db3e7188bb5",

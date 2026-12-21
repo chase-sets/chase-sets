@@ -413,11 +413,11 @@ it.skipIf(!config)(
       };
       const incumbentSync = async () => {
         let settled = "completed";
-        await leased(otherControl, "valuation-incumbent", (ctx) => syncProjectionGroup(incumbent(inc, sources), ctx)).catch(
-          (error: unknown) => {
-            settled = error instanceof Error ? error.message : "rejected";
-          },
-        );
+        await leased(otherControl, "valuation-incumbent", (ctx) =>
+          syncProjectionGroup(incumbent(inc, sources), ctx),
+        ).catch((error: unknown) => {
+          settled = error instanceof Error ? error.message : "rejected";
+        });
         return settled;
       };
       await withProbe(config, fixture.passwords, async (probe) => {
@@ -446,11 +446,21 @@ it.skipIf(!config)(
         });
         await list("list_1", "line-added", line("line_1", { catalogItemId: "ci_1", productId: "prd_1" }));
         await list("list_1", "line-added", line("line_2", { catalogItemId: "ci_1", productId: "prd_2" }, "3"));
-        await list("list_1", "line-changed", { listId: "list_1", lineId: "line_1", trackedQuantity: 5, changedAt: T(4) });
+        await list("list_1", "line-changed", {
+          listId: "list_1",
+          lineId: "line_1",
+          trackedQuantity: 5,
+          changedAt: T(4),
+        });
         await list("list_1", "line-removed", { listId: "list_1", lineId: "line_2", changedAt: T(5) });
         await list("list_1", "line-added", line("line_2", { catalogItemId: "ci_2", productId: "prd_3" }, 1));
         await list("list_1", "details-changed", { listId: "list_1", title: "Renamed", changedAt: T(6) });
-        await list("list_1", "line-changed", { listId: "list_1", lineId: "line_x", trackedQuantity: 1, changedAt: T(6) });
+        await list("list_1", "line-changed", {
+          listId: "list_1",
+          lineId: "line_x",
+          trackedQuantity: 1,
+          changedAt: T(6),
+        });
         await list("list_1", "created", {
           listId: "list_1",
           ownerAccountId: "acc_1",
@@ -488,7 +498,12 @@ it.skipIf(!config)(
         console.info("a: list, line and estimate writes");
 
         // Hand the group's leased checkpoints to the incumbent on the native target and back.
-        await list("list_1", "line-changed", { listId: "list_1", lineId: "line_2", trackedQuantity: 4, changedAt: T(9) });
+        await list("list_1", "line-changed", {
+          listId: "list_1",
+          lineId: "line_2",
+          trackedQuantity: 4,
+          changedAt: T(9),
+        });
         await estimate("prd_1", priced({ estimateVersion: "3", amount: "14" }));
         note("b-incumbent", String((await ts(native, control, "valuation-incumbent")).processed));
         await ts();
@@ -516,7 +531,9 @@ it.skipIf(!config)(
 
         // An operator's rebuild resets even a current group and replays it, as the incumbent's rebuild does.
         note("g-steps", await recoverUntilSettled(probe, await probe({ step: "rebuild" })));
-        await leased(otherControl, "valuation-incumbent", (ctx) => rebuildProjectionGroup(incumbent(inc, sources), ctx));
+        await leased(otherControl, "valuation-incumbent", (ctx) =>
+          rebuildProjectionGroup(incumbent(inc, sources), ctx),
+        );
         await parity();
         expect(await generation(native)).toEqual(await generation(inc));
         note("g-after", await probe());
@@ -527,13 +544,23 @@ it.skipIf(!config)(
         // reads in its legacy form. Each stalls the native pass without
         // writing; the incumbent applies it on handback and the native runner
         // continues after it.
-        await list("list_1", "line-changed", { listId: "list_1", lineId: ["line_2"], trackedQuantity: 6, changedAt: T(11) });
+        await list("list_1", "line-changed", {
+          listId: "list_1",
+          lineId: ["line_2"],
+          trackedQuantity: 6,
+          changedAt: T(11),
+        });
         note("d-array", await probe());
         note("d-array-incumbent", String((await ts(native, control, "valuation-incumbent")).processed));
         await estimate("prd_1", priced({ estimateVersion: "5", estimatedAt: "2026-12-01", amount: "15" }));
         note("d-time", await probe());
         note("d-time-incumbent", String((await ts(native, control, "valuation-incumbent")).processed));
-        await list("list_1", "line-changed", { listId: "list_1", lineId: "line_2", trackedQuantity: 7, changedAt: T(12) });
+        await list("list_1", "line-changed", {
+          listId: "list_1",
+          lineId: "line_2",
+          trackedQuantity: 7,
+          changedAt: T(12),
+        });
         note("d-native", await probe());
         await ts();
         await parity();
@@ -556,9 +583,17 @@ it.skipIf(!config)(
         // the blocked streams halt Pricing on both.
         await list("list_3", "line-added", { listId: "list_3", lineId: "line_1", trackedQuantity: 1, addedAt: T(3) });
         await list("list_3", "line-added", line("line_2", { catalogItemId: "ci_1", productId: "prd_1" }));
-        await list("list_4", "line-added", { ...line("line_1", { catalogItemId: "ci_1", productId: "prd_1" }, 2.5), listId: "list_4" });
+        await list("list_4", "line-added", {
+          ...line("line_1", { catalogItemId: "ci_1", productId: "prd_1" }, 2.5),
+          listId: "list_4",
+        });
         await list("list_6", "line-added", { ...line("line_1", "prd_text"), listId: "list_6" });
-        await list("list_5", "created", { listId: "list_5", ownerAccountId: "acc_5", visibility: "secret", createdAt: T(1) });
+        await list("list_5", "created", {
+          listId: "list_5",
+          ownerAccountId: "acc_5",
+          visibility: "secret",
+          createdAt: T(1),
+        });
         await estimate("prd_6", priced({ productId: "prd_6" }));
         note("e", await probe());
         await ts();
@@ -578,7 +613,10 @@ it.skipIf(!config)(
         ] as const;
         for (const [stream, key] of blocked) note("r-retry", await probe({ retry: stream, checkpoint: key }));
         note("r-retry-none", await probe({ retry: "collections.saved-list-list_1", checkpoint: keys[0] }));
-        note("r-retry-foreign", await probe({ retry: "collections.saved-list-list_3", checkpoint: "other:collections:v1" }));
+        note(
+          "r-retry-foreign",
+          await probe({ retry: "collections.saved-list-list_3", checkpoint: "other:collections:v1" }),
+        );
         for (const [stream, key] of blocked)
           note(
             "r-retry-incumbent",
