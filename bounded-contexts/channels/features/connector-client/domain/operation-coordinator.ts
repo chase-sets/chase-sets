@@ -33,6 +33,7 @@ import {
   type StagedImportLiveMoveReconciliation,
   type StagedImportReconciliation,
   type StagedImportTiming,
+  type StagedSellerCheck,
 } from "./staged-import-dispatch";
 import { StagedImportDispatchError } from "../../connector-feed/domain/staged-import-dispatch-policy";
 import { stagedHold, stagedUnconfirmed, type StagedHold } from "../../outbound-sync/domain/staged-hold";
@@ -918,9 +919,9 @@ export function createConnectorOperationCoordinator(transport: Ports) {
      * takes its slot from the shared provider budget like every other seller read. Signed out, or signed in as
      * someone else, is recorded for the seller's sign-in recovery. Issue: https://github.com/chase-sets/chase-sets/issues/12625
      */
-    const stagedSameSeller = async (seller: string, signal: AbortSignal): Promise<boolean> => {
+    const stagedSellerCheck = async (seller: string, signal: AbortSignal): Promise<StagedSellerCheck> => {
       const reader = executor?.stagedBasis;
-      if (!reader) return false;
+      if (!reader) return "unavailable";
       const identity = await readStagedSellerIdentity({
         url: reader.identityUrl,
         connectionId: input.connectionId,
@@ -943,11 +944,13 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             },
           ),
       });
-      if (identity.kind === "unavailable") return false;
+      if (identity.kind === "unavailable") return "unavailable";
       const same = identity.kind === "seller" && identity.seller === seller;
       if (!same) await sellerSignIn(input).observe(false, reservation.reservedAt);
-      return same;
+      return same ? "same" : "other";
     };
+    const stagedSameSeller = async (seller: string, signal: AbortSignal): Promise<boolean> =>
+      (await stagedSellerCheck(seller, signal)) === "same";
     if (
       executor?.providerRequests === "tcgplayer-staged-import" &&
       exact.members.some((member) => member.state === "dispatched" || member.state === "outcome-unknown") &&
@@ -1367,7 +1370,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                 ? {
                     send: (requestId, request) => stagedImport.send(requestId, request, signal),
                     bind: (stagedRun, seller) => stagedImport.bind(stagedRun, seller, signal),
-                    sameSeller: (seller) => stagedSameSeller(seller, signal).catch(() => false),
+                    sellerCheck: (seller) => stagedSellerCheck(seller, signal).catch(() => "unavailable" as const),
                     remember: (reconciliation) => stagedImport.remember(reconciliation, signal),
                     rememberMove: (reconciliation) => stagedImport.rememberMove(reconciliation, signal),
                     admitMove: (admission) => stagedImport.admitMove(admission, signal),

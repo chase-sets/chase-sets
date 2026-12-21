@@ -154,8 +154,9 @@ const mutationPaths: Readonly<Record<TcgplayerStagedImportMutationHop, string>> 
 const platformReadMs = 15_000;
 const parsingMs = 5_000;
 const reportMs = 15_000;
-// The seller identity read that follows a bracket's last Staged read: its own timeout plus its lane's spacing.
-const identityMs = stagedSellerIdentityTimeoutMs + 5_000;
+// One seller identity read inside a dispatch. Its timeout starts before the read waits for its slot in the
+// shared request budget, so it bounds the wait and the read together.
+const identityMs = stagedSellerIdentityTimeoutMs;
 // Encoded form-body ceilings, checked against the longest admitted continuation before any write.
 export const tcgplayerStagedImportRequestMaxBytes: Readonly<Record<TcgplayerStagedImportMutationHop, number>> =
   Object.freeze({ initialize: 8_192, upload: 1_048_576, finalize: 8_192 });
@@ -802,8 +803,9 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
             ]
           : [],
         platformReadMs,
-        // The identity read after the final Staged read is charged with the parse it follows.
-        parsingMs: parsingMs + identityMs,
+        // The identity reads before the bind and after the final Staged read are charged with the parses
+        // they follow.
+        parsingMs: parsingMs + 2 * identityMs,
         reportMs,
       };
       prepared.set(unit.reservation.reservationId, { run, fileName, initialize, liveExpected });
@@ -843,6 +845,11 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
       // The exact post-state the bracket must leave, so an ambiguous stop can be proven by one later read.
       const expected = await deriveTcgplayerStagedImportExpectedState(prior.readback, members);
       if (!expected) return tcgplayerStagedImportHoldResult(unit, "basis-diverged");
+      // The basis was read for one seller, and time has passed since. The same seller must be signed in for
+      // the read just taken and the writes that follow, so the server is sent a seller this session still is.
+      const signedIn = await staged.sellerCheck(run.seller);
+      if (signedIn !== "same")
+        return tcgplayerStagedImportHoldResult(unit, signedIn === "other" ? "seller-changed" : "authority-unavailable");
       // The server binds this exact run before the first write; a stated refusal writes nothing.
       try {
         await staged.bind(
@@ -912,7 +919,7 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
       if (verdict.kind !== "applied") return unknown();
       // The reads prove the bracket only for the seller they were read for: the same one must still be signed in
       // after the final read. Anyone else, or no answer, leaves the bracket unknown like an unproven read.
-      if (!(await staged.sameSeller(run.seller))) return unknown();
+      if ((await staged.sellerCheck(run.seller)) !== "same") return unknown();
       const stagedApplied = () =>
         ports.settle(unit, run, { kind: "staged", uploadAttemptedAt, uploadFileName: fileName, readback: verdict });
       const liveExpected = entry.liveExpected;

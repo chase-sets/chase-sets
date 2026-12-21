@@ -38,6 +38,9 @@ export type StagedImportTiming = Readonly<{
   planDigest: string;
 }>;
 export type StagedImportPreparation = Readonly<{ plan: unknown; batchDigest: string; composedRows: number }>;
+/** Whether the signed-in TCGplayer seller is the expected one; `unavailable` says nothing about the session. */
+export type StagedSellerCheck = "same" | "other" | "unavailable";
+
 export type StagedImportSend = Readonly<{
   send(requestId: string, request: Request): Promise<Response>;
   /**
@@ -48,10 +51,10 @@ export type StagedImportSend = Readonly<{
   bind(stagedRun: StagedImportRunBinding, seller: string): Promise<void>;
   /**
    * Reads who is signed in to TCGplayer, through the shared provider budget, and answers whether it is this
-   * seller. False for anyone else, a signed-out session and a read that could not be made. It never throws.
-   * Issue: https://github.com/chase-sets/chase-sets/issues/12625
+   * seller: `other` for anyone else or a signed-out session, `unavailable` for a read that could not be
+   * made. It never throws. Issue: https://github.com/chase-sets/chase-sets/issues/12625
    */
-  sameSeller(seller: string): Promise<boolean>;
+  sellerCheck(seller: string): Promise<StagedSellerCheck>;
   /**
    * Journals the bracket's expected Staged post-state after the bind and before the first write, so an
    * ambiguous stop can later be proven by one read. Issue: https://github.com/chase-sets/chase-sets/issues/12624

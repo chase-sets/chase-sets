@@ -675,11 +675,12 @@ describe("bracketed staged import through the real coordinator", () => {
     expect(f.decisions.map((decision) => decision.kind)).toEqual(["staged"]);
   });
 
-  it("identifies the seller before the basis read and again after the final read, and sends the server that seller", async () => {
+  it("identifies the seller before the basis read, before the bind and after the final read, and sends the server that seller", async () => {
     const f = await executorFixture(origin, provider);
     expect((await f.run()).outcome).toBe("ok");
     const identity = "GET /account/auth-detail?api-version=1.0";
-    expect(provider.state.all).toEqual([identity, ...bracket, identity]);
+    // Before the basis read, between the prior read and the first write, and after the final read.
+    expect(provider.state.all).toEqual([identity, read, read, identity, ...bracket.slice(2), identity]);
     // The identity read carries the browser session and nothing of ours.
     for (const req of f.identityRequests) {
       expect(req.credentials).toBe("include");
@@ -717,6 +718,33 @@ describe("bracketed staged import through the real coordinator", () => {
     expect(f.binds).toEqual([]);
   });
 
+  it.each([
+    ["another seller signed in", () => (provider.state.sellerKey = "another-seller-key")],
+    ["the seller signed out", () => provider.state.identityStatus.set(2, 401)],
+  ])("asks for sign-in, binds nothing and writes nothing when %s after the basis read", async (_label, change) => {
+    const f = await executorFixture(origin, provider);
+    // The second identity read follows the prior read, just before the bind.
+    provider.state.beforeIdentity.set(2, change);
+    const result = await f.run();
+    expect(result.stagedHold?.summary).toContain("TCGplayer needs you to sign in");
+    const identity = "GET /account/auth-detail?api-version=1.0";
+    expect(provider.state.all).toEqual([identity, read, read, identity]);
+    expect(f.binds).toEqual([]);
+    expect(posts()).toEqual([]);
+    expect(f.decisions).toEqual([]);
+  });
+
+  it("holds without a sign-in request, a bind or a write when the seller cannot be read before the bind", async () => {
+    const f = await executorFixture(origin, provider);
+    provider.state.identityStatus.set(2, 503);
+    const result = await f.run();
+    expect(result.stagedHold?.summary).toContain("couldn't check TCGplayer inventory");
+    expect(provider.state.log).toEqual([read, read]);
+    expect(f.binds).toEqual([]);
+    expect(posts()).toEqual([]);
+    expect(f.decisions).toEqual([]);
+  });
+
   it("writes nothing when the server refuses the seller at the bind", async () => {
     const f = await executorFixture(origin, provider);
     f.settings.bindResponse = () => new Response(null, { status: 422 });
@@ -728,8 +756,8 @@ describe("bracketed staged import through the real coordinator", () => {
 
   it("leaves a bracket unknown when another seller is signed in after the final read, then proves it for the bound seller", async () => {
     const f = await executorFixture(origin, provider);
-    // The second identity read follows the final Staged read.
-    provider.state.beforeIdentity.set(2, () => (provider.state.sellerKey = "another-seller-key"));
+    // The third identity read follows the final Staged read.
+    provider.state.beforeIdentity.set(3, () => (provider.state.sellerKey = "another-seller-key"));
     expect((await f.run()).outcome).toBe("unknown");
     expect(provider.state.log).toEqual(bracket);
     expect(f.decisions).toEqual([]);
@@ -751,8 +779,8 @@ describe("bracketed staged import through the real coordinator", () => {
     const f = await executorFixture(origin, provider);
     provider.state.framing.set(3, "no-length");
     expect((await f.run()).outcome).toBe("unknown");
-    // Identity reads: before the basis, then before and after the reconciliation read.
-    provider.state.beforeIdentity.set(3, () => (provider.state.sellerKey = "another-seller-key"));
+    // Identity reads: before the basis and before the bind, then before and after the reconciliation read.
+    provider.state.beforeIdentity.set(4, () => (provider.state.sellerKey = "another-seller-key"));
     await f.restart();
     expect(provider.state.log).toEqual([...bracket, read]);
     expect(f.decisions).toMatchObject([

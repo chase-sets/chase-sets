@@ -80,13 +80,14 @@ record that does not decode registers nothing, so listing work is neither
 advertised nor claimed
 ([#12625 Register the qualified staged-import executor and show Staged status to sellers](https://github.com/chase-sets/chase-sets/issues/12625)).
 The executor names the signed-in TCGplayer seller from the `sp-api` identity
-read, as a connection-salted digest, before the basis read and again after the
-final read, through the shared request budget's `session` lane. A signed-out or
-different seller holds the batch for sign-in before any Staged read, and a
-connection with no confirmed seller holds it without a provider request. A Staged
-read is complete only by its transport framing (a declared length, identity or
-gzip encoding, no range or paging), its structure and the bracket; past the hard
-cap it holds as too many listings. A staged-import send handle refuses every
+read, as a connection-salted digest, before the basis read, again after the
+prior read and before the server binds the run, and again after the final read,
+through the shared request budget's `session` lane. A signed-out or different
+seller holds the batch for sign-in before any Staged read and before any write,
+and a connection with no confirmed seller holds it without a provider request. A
+Staged read is complete only by its transport framing (a declared length,
+identity or gzip encoding, no range or paging), its structure and the bracket;
+past the hard cap it holds as too many listings. A staged-import send handle refuses every
 provider write until the composed run is bound on the server as a
 Connector-Readback Run (posted to the report route as
 `{ reservationId, seller, stagedRun }` after the prior read; the server refuses
