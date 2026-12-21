@@ -557,4 +557,6 @@ fn the_policy_read_is_the_incumbent_resolver() {
     }
   }"#
     )));
+    // With no `at`, the resolver picks at the current instant.
+    assert!(resolver.contains("const at = params.at ?? now().toISOString();"));
 }

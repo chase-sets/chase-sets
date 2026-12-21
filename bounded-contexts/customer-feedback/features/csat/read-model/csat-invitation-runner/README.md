@@ -111,7 +111,14 @@ native checkpoint is pinned through the receipts; the two sides'
 checkpoints are not compared.
 
 The cutover needs the runbook's readiness fingerprint and handback rehearsal
-like any other group. Commands and other readers depend on these tables, so
+like any other group. Beyond the group's own tables, the native role needs
+SELECT on `platform_policy_documents`. That table is the Customer Feedback
+`platform-policy-document-projection`'s, so the cutoff follows the policy as
+of that group's last pass, as the incumbent's resolver does. The retention
+sweep `expired-response-privacy-audit`
+(`support/runtime-support/retention-policy.ts`) also deletes from the audit
+table under the default window; it is a second writer that this group's
+replay does not coordinate with, as today. Commands and other readers depend on these tables, so
 a native stall or handback lag delays them, not only reads:
 
 - the invitation commands and their queries (`csat/read-model/queries.ts`)
