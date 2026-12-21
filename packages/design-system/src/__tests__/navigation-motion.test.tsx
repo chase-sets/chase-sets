@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useNavigationScroll } from "../motion/navigation";
+import { RouterMotionBoundary } from "../motion/react-router";
+import { createMemoryRouter, Outlet, RouterProvider } from "react-router";
 
 function Harness(props: Parameters<typeof useNavigationScroll>[0]) {
   useNavigationScroll(props);
@@ -92,5 +94,61 @@ describe("useNavigationScroll", () => {
     expect(window.history.scrollRestoration).toBe("manual");
     unmount();
     expect(window.history.scrollRestoration).toBe(previous);
+  });
+});
+
+describe("RouterMotionBoundary", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("owns route transitions and scroll restoration from the router location key", async () => {
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    const router = createMemoryRouter(
+      [
+        {
+          element: (
+            <RouterMotionBoundary settleFrames={0}>
+              <Outlet />
+            </RouterMotionBoundary>
+          ),
+          children: [
+            {
+              path: "/catalog",
+              element: <div>Catalog</div>,
+            },
+            {
+              path: "/checkout",
+              element: <div>Checkout</div>,
+            },
+          ],
+        },
+      ],
+      { initialEntries: ["/catalog"] },
+    );
+
+    render(<RouterProvider router={router} />);
+    expect(await screen.findByText("Catalog")).toBeTruthy();
+
+    Object.defineProperty(window, "scrollY", { configurable: true, value: 420 });
+    window.dispatchEvent(new Event("scroll"));
+
+    await act(async () => {
+      await router.navigate("/checkout");
+    });
+
+    expect(await screen.findByText("Checkout")).toBeTruthy();
+    expect(scrollTo).toHaveBeenCalledWith({ left: 0, top: 0, behavior: "auto" });
+
+    Object.defineProperty(window, "scrollY", { configurable: true, value: 84 });
+    window.dispatchEvent(new Event("scroll"));
+    await act(async () => {
+      await router.navigate(-1);
+    });
+
+    expect(await screen.findByText("Catalog")).toBeTruthy();
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 420, behavior: "auto" });
+    expect(document.querySelector('[data-ui-transition-state="entering"]')).toBeTruthy();
   });
 });

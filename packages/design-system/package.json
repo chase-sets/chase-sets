@@ -46,6 +46,7 @@
     "./motion/config": "./src/motion/config.ts",
     "./motion/navigation": "./src/motion/navigation.ts",
     "./motion/primitives": "./src/motion/primitives.tsx",
+    "./motion/react-router": "./src/motion/react-router.tsx",
     "./navigation": "./src/components/actions/navigation.tsx",
     "./navigation-menu": "./src/components/actions/navigation-menu.tsx",
     "./number-field": "./src/components/forms/number-field.tsx",

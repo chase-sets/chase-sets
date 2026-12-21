@@ -6,8 +6,8 @@ This index is generated from the root `@chase-sets/design-system` export surface
 
 Export retention and removal rules live in [EXPORT_POLICY.md](EXPORT_POLICY.md). Zero-consumer entries are not silently approved: each one has a review condition in the audit allowlist.
 
-- Runtime exports indexed: 322
-- Source modules covered: 125
+- Runtime exports indexed: 323
+- Source modules covered: 126
 - Example consumers scan: production files under `bounded-contexts/` and `deployables/`, excluding tests
 
 | Component/export | Module | One-line purpose | Example consumer file |
@@ -239,6 +239,7 @@ Export retention and removal rules live in [EXPORT_POLICY.md](EXPORT_POLICY.md).
 | `Reveal` | `packages/design-system/src/motion/primitives.tsx` | Reveal is a shared interface component; its typed props and module contract define composition, focus ownership, and state behavior. | `No production consumer yet.` |
 | `ReviewCard` | `packages/design-system/src/components/commerce/account.tsx` | Review Card is a shared interface component; its typed props and module contract define composition, focus ownership, and state behavior. | `bounded-contexts/marketplace/features/reviews/ui/account-review-summary-page.tsx` |
 | `ReviewContext` | `packages/design-system/src/components/commerce/account.tsx` | Review Context is a shared interface component; its typed props and module contract define composition, focus ownership, and state behavior. | `bounded-contexts/marketplace/features/reviews/ui/review-scoring-context.tsx` |
+| `RouterMotionBoundary` | `packages/design-system/src/motion/react-router.tsx` | The single React Router integration point for route motion and scroll ownership. | `bounded-contexts/catalog/support/shell-support/shell/layout.tsx` |
 | `ScrollArea` | `packages/design-system/src/primitives/layout.tsx` | Scroll Area is a low-level composition primitive; its typed props and module contract define composition, focus ownership, and state behavior. | `No production consumer yet.` |
 | `SearchFilterPanel` | `packages/design-system/src/components/commerce/search.tsx` | Search Filter Panel is a shared interface component; its typed props and module contract define composition, focus ownership, and state behavior. | `No production consumer yet.` |
 | `SearchInput` | `packages/design-system/src/components/forms/text-input.tsx` | Search Input is a shared interface component; its typed props and module contract define composition, focus ownership, and state behavior. | `No production consumer yet.` |
