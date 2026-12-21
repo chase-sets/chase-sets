@@ -41,8 +41,13 @@ const partRecorded = "catalog.catalog-item.product-measures-publication-part-rec
 const resolved = "catalog.catalog-item.product-measures-resolved";
 const eventTypes = [completed, partRecorded, resolved];
 const roles = ["measures_source_reader", "measures_target_writer", "measures_lease_writer"] as const;
-const schemas = ["measures_events", "measures_native", "measures_control", "measures_incumbent", "incumbent_control"] as const;
-
+const schemas = [
+  "measures_events",
+  "measures_native",
+  "measures_control",
+  "measures_incumbent",
+  "incumbent_control",
+] as const;
 
 function configuration() {
   const url = process.env.CATALOG_MEASURES_RUNNER_URL,
@@ -148,7 +153,6 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   return { source, native, control, inc, otherControl, passwords };
 }
 
-
 // The worker builds Catalog's own measures subscription from its handler set
 // and Catalog's code-defined group; the runner reads its source from a
 // separate schema here so the native side can hold a read-only source role.
@@ -202,7 +206,6 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
   expect(group).toMatchObject({ projectionRevision: 1 });
   return { runner, group: group! };
 }
-
 
 async function leased<T>(control: PgQueryable, owner: string, work: (context: ProjectionRunContext) => Promise<T>) {
   const result = await tryRunWithRenewedLease(
@@ -444,7 +447,9 @@ it.skipIf(!config)(
         await ts();
         await parity();
         const a = await rows(native);
-        expect(a.measures.filter((r) => r.catalog_item_id === "ci_1").map((r) => r.product_id)).toEqual(["ci_1::d1:o2"]);
+        expect(a.measures.filter((r) => r.catalog_item_id === "ci_1").map((r) => r.product_id)).toEqual([
+          "ci_1::d1:o2",
+        ]);
         expect(a.measures.filter((r) => r.catalog_item_id === "ci_2")).toHaveLength(260);
         expect(a.measures.every((r) => r.stamped && r.missing_reason === null)).toBe(true);
         expect(JSON.parse(a.measures[0]!.measure_snapshot as string)).toMatchObject({ unitWeightOunces: 0.07 });
@@ -654,4 +659,33 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  // A resolved fact, four parts and a completion, a republication, an
+  // unfinished part; one fact outside the prefix and one of another type are
+  // passed over.
+  "a=applied 10 8",
+  "b-incumbent=1",
+  "b-native=applied 12 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-current=current",
+  "f-after=applied 12 0",
+  "g-steps=reset,completed",
+  "g-after=applied 12 0",
+  // Three throws, the shared staging's two refusals, two rejections and ci_3's republication.
+  "d=applied 20 8",
+  'd-blocked=[["catalog.product-measures-q1",0],["catalog.product-measures-q2",0],["catalog.product-measures-q3",0],["catalog.product-measures-q4",0],["catalog.product-measures-q5",0],["catalog.product-measures-q6",0],["catalog.product-measures-q7",0]]',
+  "d-retry=still blocked",
+  "d-retry-none=already resolved",
+  "d-retry-incumbent=still-blocked",
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 21 0",
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 22 0",
+  "e-steps=reset,recovery database error",
+  "e-incumbent=Projection group 'catalog.catalog-product-measures-projection' cannot complete rebuild with blocked streams.",
+];
