@@ -109,7 +109,10 @@ export function mount(main, signal) {
       )
         return;
       restoreToken += 1;
-      remember();
+      // On a traversal, currentEntry may already be the destination entry. Remembering here
+      // would replace its saved browse position with the transient top-of-page shell position.
+      // The outgoing entry was captured on the original push navigation and by scroll events.
+      if (event.navigationType !== "traverse") remember();
       pendingTransition = true;
       if (event.navigationType === "traverse") {
         pendingTraverse = true;
