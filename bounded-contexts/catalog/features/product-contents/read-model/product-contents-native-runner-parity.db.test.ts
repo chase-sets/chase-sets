@@ -608,7 +608,10 @@ it.skipIf(!config)(
         await resolve(stream(q(6)), fact("  ", []));
         await resolve(stream(q(7)), fact(q(7), [], { containerSelectedOptions: "x" }));
         await resolve(stream(q(8)), fact(q(8), [], { containerSelectedOptions: [pair("d1", "o1"), pair("d1", "o2")] }));
-        await resolve(stream(q(9)), fact(q(9), [line("l_q9", "ci_3", { contentTypeDisplayName: null, contentTypeId: 7 })]));
+        await resolve(
+          stream(q(9)),
+          fact(q(9), [line("l_q9", "ci_3", { contentTypeDisplayName: null, contentTypeId: 7 })]),
+        );
         await resolve(stream(q(10)), fact(q(10), [line("l_q10", "ci_3", { contentTypeId: "ct_missing" })]));
         await resolve(stream(q(11)), fact(q(11), [line("l_q11", "ci_missing")]));
         await resolve(stream(q(12)), fact(q(12), [line("l_q12", "ci_3", { quantity: "many" })]));
@@ -643,8 +646,7 @@ it.skipIf(!config)(
             "c",
             () => resolve(stream("k_c"), fact("k_c", [], { containerProductId: ["p"] })),
             // The literal matches no product, so the rows stay as they were.
-            async (db: PgQueryable, before: Awaited<ReturnType<typeof rows>>) =>
-              expect(await rows(db)).toEqual(before),
+            async (db: PgQueryable, before: Awaited<ReturnType<typeof rows>>) => expect(await rows(db)).toEqual(before),
           ],
           [
             "o",
@@ -730,4 +732,38 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  // Seven resolved facts under the prefix; one outside it and every
+  // replacement are passed over.
+  "a=applied 16 7",
+  "b-incumbent=1",
+  "b-native=applied 20 1",
+  // A lost marker truncates and replays, settling revision 1.
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  "f-generation={\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":1}",
+  "f-current=current",
+  "f-after=applied 20 0",
+  "g-steps=reset,completed",
+  "g-after=applied 20 0",
+  // Nine throws, the newer fact's selection throw, three rejections and
+  // ci_3's republication; the newer q13 fact is deferred behind its stream.
+  "d=applied 50 15",
+  "d-blocked=[[\"catalog.product-contents-q1\",0],[\"catalog.product-contents-q10\",0],[\"catalog.product-contents-q11\",0],[\"catalog.product-contents-q12\",0],[\"catalog.product-contents-q13\",1],[\"catalog.product-contents-q2\",0],[\"catalog.product-contents-q3\",0],[\"catalog.product-contents-q4\",0],[\"catalog.product-contents-q5\",0],[\"catalog.product-contents-q6\",0],[\"catalog.product-contents-q7\",0],[\"catalog.product-contents-q8\",0],[\"catalog.product-contents-q9\",0]]",
+  "d-retry=still blocked",
+  "d-retry-none=already resolved",
+  "d-retry-incumbent=still-blocked",
+  // Each stall is a refused page on the native side.
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 52 0",
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 54 0",
+  "s-native=page refused",
+  "s-incumbent=1",
+  "s-resume=applied 56 0",
+  "e-steps=reset,recovery database error",
+  "e-incumbent=Projection group 'catalog.catalog-product-contents-projection' cannot complete rebuild with blocked streams.",
+];

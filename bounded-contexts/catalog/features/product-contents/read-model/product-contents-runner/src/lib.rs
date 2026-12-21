@@ -276,7 +276,8 @@ pub fn page(rows: Vec<(i64, String, Value, Value)>, from: i64) -> Result<Vec<Sto
         .enumerate()
         .map(|(i, (version, kind, payload, metadata))| {
             let contiguous = i64::try_from(i).is_ok_and(|i| from.checked_add(i) == Some(version));
-            if !contiguous || !payload.is_object() || !(metadata.is_object() || metadata.is_null()) {
+            if !contiguous || !payload.is_object() || !(metadata.is_object() || metadata.is_null())
+            {
                 return Err(Stop::History);
             }
             Ok(Stored {

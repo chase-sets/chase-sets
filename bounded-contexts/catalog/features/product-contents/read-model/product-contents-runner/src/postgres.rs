@@ -1,7 +1,7 @@
 use crate::{
-    DELETE_SQL, LOCK_SQL, OWNED_TABLES, REPLAY, RESOLVED, STREAM_PAGE, STREAM_PREFIXES,
-    STREAM_SQL, Statement, Stop, Stored, TRUNCATE, UPSERT_SQL, data, delete, lines, page, target,
-    upsert, writes,
+    DELETE_SQL, LOCK_SQL, OWNED_TABLES, REPLAY, RESOLVED, STREAM_PAGE, STREAM_PREFIXES, STREAM_SQL,
+    Statement, Stop, Stored, TRUNCATE, UPSERT_SQL, data, delete, lines, page, target, upsert,
+    writes,
 };
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
@@ -154,7 +154,9 @@ async fn history(handler: &mut Handler<'_>, stream: &str) -> Result<Vec<Stored>,
     let mut stored = Vec::new();
     let mut from: i64 = 1;
     loop {
-        let rows = handler.query(&stmt, &[&stream, &from, &STREAM_PAGE]).await?;
+        let rows = handler
+            .query(&stmt, &[&stream, &from, &STREAM_PAGE])
+            .await?;
         let full = rows.len() as i64 == STREAM_PAGE;
         let decoded = rows
             .iter()
