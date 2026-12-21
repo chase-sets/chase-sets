@@ -623,7 +623,8 @@ it.skipIf(!config)(
         console.info("z: a refused order id literal quarantines on handback");
 
         // A lost recovery marker with blocked streams and the stalled facts in
-        // the history: both replay and complete no rebuild.
+        // the history: neither rebuild completes, the native replay stopping
+        // at the first stall. A later sync on each target then completes.
         for (const db of [native, inc])
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
         note("e-steps", await recoverUntilSettled(probe));
@@ -656,10 +657,11 @@ it.skipIf(!config)(
         const [nl, il] = [await ledger(native), await ledger(inc)];
         expect(nl.slice(0, -1)).toEqual(il.slice(0, nl.length - 1));
         note("e-ledger", JSON.stringify([nl.length, il.length, nl.at(-1)?.stream_id, nl.at(-1)?.status]));
-        // Handback: the incumbent's sync on the native target resumes the
-        // rebuild the native step began, applies the stalls and quarantines
-        // pay_z again. Resuming, it completes the rebuild with the stream
-        // blocked, as a second sync on its own target does.
+        // Handback: the reset left no recovery requirement and a current
+        // revision, so the incumbent's sync on the native target drains,
+        // applying the stalls and quarantining pay_z again, and marks the
+        // revision synced. Only rebuildProjectionGroup refuses blocked
+        // streams, so a second sync on its own target completes the same way.
         let handback = "completed";
         await leased(control, "payment-email-incumbent", (ctx) =>
           syncProjectionGroup(incumbent(native, source).group, ctx),
@@ -668,19 +670,18 @@ it.skipIf(!config)(
         });
         note("e-handback", handback);
         const hq = await quarantineDetail(native);
-        const isZh = (r: Record<string, unknown>) => String(r.stream_id).endsWith("pay_z");
         note(
           "e-handback-z",
-          JSON.stringify([...hq.blocked, ...hq.poison].filter(isZh).map((r) => [r.state, r.retry_count ?? null])),
+          JSON.stringify([...hq.blocked, ...hq.poison].filter(isZ).map((r) => [r.state, r.retry_count ?? null])),
         );
         note("e-handback-generation", JSON.stringify(await generation(native)));
         const hl = await ledger(native);
         note(
           "e-handback-ledger",
-          JSON.stringify([hl.length, hl.filter((r) => String(r.stream_id).endsWith("pay_z")).map((r) => r.status)]),
+          JSON.stringify([hl.length, hl.filter(isZ).map((r) => r.status)]),
         );
-        // The incumbent's second sync on its own target resumes its refused
-        // rebuild the same way, so both targets settle alike.
+        // The incumbent's second sync on its own target takes the same path,
+        // so both targets settle alike.
         let incumbentAgain = "completed";
         await leased(otherControl, "payment-email-incumbent", (ctx) =>
           syncProjectionGroup(incumbent(inc, source).group, ctx),
@@ -689,9 +690,12 @@ it.skipIf(!config)(
         });
         expect(incumbentAgain).toBe(handback);
         expect(await generation(native)).toEqual(await generation(inc));
-        expect(await rows(native)).toEqual(await rows(inc));
+        const [hn, hi] = [await rows(native), await rows(inc)];
+        expect(hn.every((r) => r.stamped)).toBe(true);
+        expect(hn).toEqual(hi);
+        expect(await ledger(native)).toEqual(await ledger(inc));
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
-        console.info("e: replay with blocked streams settles the same on both; the stall stops the native replay");
+        console.info("e: a refused rebuild and the native stall both settle on the next incumbent sync");
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused page is a stall.
