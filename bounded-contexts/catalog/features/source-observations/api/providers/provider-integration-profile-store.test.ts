@@ -60,6 +60,7 @@ describe("catalog provider integration profile version store", () => {
       expect(orderBy).toBe("provider_key ASC, profile_version DESC, profile_key ASC");
     }
   });
+
   it("requires a transactional pool for profile writes", async () => {
     const db = {
       query: async () => ({ rows: [] }),
