@@ -594,9 +594,10 @@ export function sharedGroupCascadeBudget(name: NativeSharedGroupName): number | 
  * that reads `source`, if that member cascades.
  */
 export function sharedGroupMemberCascadeBudget(name: NativeSharedGroupName, source: string): number | undefined {
-  const group: Readonly<{ memberCascadeBudgets?: Readonly<Record<string, number>> }> = NATIVE_SHARED_GROUPS[name];
-  const budgets = group.memberCascadeBudgets;
-  return budgets && Object.hasOwn(budgets, source) ? budgets[source] : undefined;
+  const group: NativeSharedGroup = NATIVE_SHARED_GROUPS[name];
+  if (!("memberCascadeBudgets" in group)) return undefined;
+  const budgets = group.memberCascadeBudgets as Readonly<Record<string, number>>;
+  return Object.hasOwn(budgets, source) ? budgets[source] : undefined;
 }
 
 /** Whether a registered group reads several sources through one subscription each. */
