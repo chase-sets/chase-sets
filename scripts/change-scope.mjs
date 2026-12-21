@@ -374,6 +374,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner",
   "bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner",
   "bounded-contexts/settlement/features/protection-coverage/read-model/coverage-runner",
+  "bounded-contexts/settlement/features/payouts/integrations/transactional-email/payout-email-runner",
   "bounded-contexts/settlement/features/payouts/read-model/payout-runner",
   "bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-runner",
   "infrastructure/bounded-context-runtime/native",

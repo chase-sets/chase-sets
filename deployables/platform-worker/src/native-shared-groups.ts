@@ -243,6 +243,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "settlement-payout-projection",
     sourceContextName: "settlement",
   }),
+  "payout-email": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-payout-transactional-email-projection",
+    sourceContextName: "settlement",
+  }),
   "auth-account": Object.freeze({
     targetContextName: "auth",
     projectionName: "auth-identity-account-projection",

@@ -1572,6 +1572,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "chase-sets-public-doc-review-runner",
  "chase-sets-public-presence-waitlist-runner",
+ "chase-sets-settlement-payout-email-runner",
  "chase-sets-settlement-payout-readiness-runner",
  "chase-sets-settlement-payout-runner",
  "chase-sets-settlement-protection-coverage-runner",
@@ -1753,6 +1754,19 @@ dependencies = [
 
 [[package]]
 name = "chase-sets-public-presence-waitlist-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "chrono",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-settlement-payout-email-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",
