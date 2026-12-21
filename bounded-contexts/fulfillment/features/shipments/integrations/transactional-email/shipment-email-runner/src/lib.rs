@@ -281,7 +281,10 @@ pub fn display_reference(id: Option<&Value>) -> Option<Reference<'_>> {
     {
         return Some(Reference::Raw(id.unwrap()));
     }
-    Some(Reference::Derived(format!("{display}-{}", &normalized[18..])))
+    Some(Reference::Derived(format!(
+        "{display}-{}",
+        &normalized[18..]
+    )))
 }
 
 /// A display reference, or the id the incumbent falls back to.

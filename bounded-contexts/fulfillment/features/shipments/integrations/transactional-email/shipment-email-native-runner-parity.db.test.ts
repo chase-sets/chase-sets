@@ -660,8 +660,9 @@ const RECEIPTS = [
   "o-native=page refused",
   "o-incumbent=1",
   "o-resume=applied 19 0",
-  // The incumbent renders the object into the subject and keeps it in the template data.
-  'o-row=["Shipment delivered for order [object Object]","fulfillment:shipment_delivered:[object Object]:t",{"orderReference":{"b":1,"a":2},"trackingNumber":"t"}]',
+  // The incumbent renders the object into the subject and keeps it in the template data, in the
+  // key order the stored jsonb payload reads back with.
+  'o-row=["Shipment delivered for order [object Object]","fulfillment:shipment_delivered:[object Object]:t",{"orderReference":{"a":2,"b":1},"trackingNumber":"t"}]',
   "c-native=page refused",
   "c-incumbent=1",
   "c-resume=applied 20 0",

@@ -176,10 +176,9 @@ fn the_statement_and_message_are_the_incumbent_text() {
             .replace("\r\n", "\n");
     let contracts = include_str!("../../../../../../../../contracts/outbound-messaging/index.ts")
         .replace("\r\n", "\n");
-    let define = include_str!(
-        "../../../../../../../../contracts/outbound-messaging/transactional-email.ts"
-    )
-    .replace("\r\n", "\n");
+    let define =
+        include_str!("../../../../../../../../contracts/outbound-messaging/transactional-email.ts")
+            .replace("\r\n", "\n");
     let display = include_str!("../../../../../../../../contracts/primitives/display-reference.ts")
         .replace("\r\n", "\n");
     let enqueue = slice(&outbox, "    async enqueueNotification(", "\n    },");
@@ -320,15 +319,19 @@ fn absent_members_are_omitted_and_nullish_falls_through() {
         }),
         None,
     ));
-    assert_eq!(statement.values[1], "fulfillment:shipment_delivered:null:false");
+    assert_eq!(
+        statement.values[1],
+        "fulfillment:shipment_delivered:null:false"
+    );
     assert!(
         statement.values[6].contains(r#""title":"Shipment delivered for order null""#),
         "{}",
         statement.values[6]
     );
-    assert!(statement.values[6].contains(
-        r#""templateData":{"orderReference":null,"trackingNumber":false}"#
-    ));
+    assert!(
+        statement.values[6]
+            .contains(r#""templateData":{"orderReference":null,"trackingNumber":false}"#)
+    );
 }
 
 /// `email?.trim() || null`: a blank or absent email writes nothing; a snapshot
@@ -373,7 +376,10 @@ fn display_references_follow_the_incumbent() {
         Some(Reference::Derived(s)) => Some(s),
         _ => None,
     };
-    assert_eq!(derived(&format!("ord_{ULID}")).as_deref(), Some("ORD-7R8S9T0W"));
+    assert_eq!(
+        derived(&format!("ord_{ULID}")).as_deref(),
+        Some("ORD-7R8S9T0W")
+    );
     assert_eq!(
         derived(&format!("shp_{}", ULID.to_lowercase())).as_deref(),
         Some("SHP-7R8S9T0W")
@@ -421,8 +427,14 @@ fn display_references_follow_the_incumbent() {
 fn objects_the_incumbent_renders_stall() {
     let email = snapshot(json!("b@x.test"));
     for (payload, member) in [
-        (json!({ "orderId": {}, "shippingDestinationSnapshot": email }), "orderReference"),
-        (json!({ "orderId": [1], "shippingDestinationSnapshot": email }), "orderReference"),
+        (
+            json!({ "orderId": {}, "shippingDestinationSnapshot": email }),
+            "orderReference",
+        ),
+        (
+            json!({ "orderId": [1], "shippingDestinationSnapshot": email }),
+            "orderReference",
+        ),
         (
             json!({ "orderId": "o", "trackingIdentifier": {}, "shippingDestinationSnapshot": email }),
             "trackingNumber",
