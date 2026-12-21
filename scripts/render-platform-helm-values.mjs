@@ -230,8 +230,10 @@ export const doksWorkerAllocationHostEnv = [
 // binding, Identity's single-source groups on a direct Identity binding, Catalog's single-source groups
 // on the Catalog binding the host always has, and Discovery's Google Shopping feed rows (from Catalog into
 // Discovery, both bindings the host always has). Their read-only censuses came back clean in staging and
-// production on 2026-12-20. Inventory's parents come before the groups whose rows
-// reference them; no Identity read model references another group's table.
+// production on 2026-12-20, and Catalog's reference data, dimension, blueprint, component, display template,
+// alias and admin page groups on 2026-12-21. Inventory's parents come before the groups whose rows reference them,
+// and Catalog's source groups before the admin page groups that wait for them; no Identity read model references
+// another group's table.
 export const doksStagingNativeProjectionGroups = [
   "allocation",
   "storage-location",
@@ -256,6 +258,15 @@ export const doksStagingNativeProjectionGroups = [
   "catalog-field",
   "scope-mapping",
   "dismissal",
+  "reference-data",
+  "dimension",
+  "blueprint",
+  "component",
+  "catalog-template",
+  "alias",
+  "admin-category",
+  "admin-component",
+  "admin-blueprint",
   "feed-row",
 ];
 export const doksStagingWorkerNativeGroupsEnv = [
