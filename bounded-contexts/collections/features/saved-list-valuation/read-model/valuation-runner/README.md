@@ -80,9 +80,10 @@ a bounded cascade budget of 100 as well.
   are not replayed, and the recovery fails on every retry. The incumbent's
   replay quarantines those facts again and also refills the estimates.
   Neither replay completes the rebuild. Handed back, the incumbent resumes
-  the same rebuild on the native target and completes it, as its own next
-  sync does after a failed rebuild, leaving the incumbent's lists, lines,
-  Collections quarantine and generation.
+  the same rebuild on the native target, quarantines the same facts again
+  and refuses to complete it, as its own next sync does, leaving the
+  incumbent's lists, lines, Collections quarantine and rebuilding
+  generation. Only a drain that leaves no stream blocked completes it.
 
 ## Evidence and cutover
 
@@ -97,7 +98,7 @@ band and with trimmed texts, the type filters, handback in both directions,
 truncate and replay after a lost marker, operator rebuild, an array bind and
 an unparsed time that stall the native side and apply on handback, decoder
 throws and PostgreSQL rejections with their retries, a blocked earlier member
-that halts the later one, a replay that stops on blocked streams, and the handback that completes it.
+that halts the later one, a replay that stops on blocked streams, and the handback that refuses to complete it.
 
 The host registers the group as `list-valuation`, off by default; the worker
 binds the Pricing member with the cascade budget of 100 its registry entry
