@@ -66,6 +66,7 @@ Do not ask publishers to re-run the command as the first response. Publishers al
 - Fix a handler bug or missing reference data, then retry the blocked stream from the blocked-stream detail panel. Retry must preserve stream order — apply the first blocked event before later deferred events from the same stream.
 - Mark a poison event ignored only when the owning context documents why the event is irrelevant or safely lossy for that projection.
 - Rebuild the projection group when the projection definition changed or when many blocked streams indicate replay is safer than individual repair.
+- A rebuild never completes while a stream is blocked. Its generation stays `rebuilding`, and every later sync of the group drains and then refuses with "cannot complete rebuild with blocked streams" until a drain leaves no stream blocked. Retry or ignore the blocked streams; the next sync then completes the rebuild.
 
 ## Permissions
 
