@@ -324,7 +324,7 @@
         "channels.channel-listing-reconciliation.run-settled"
       ],
       "order": 40,
-      "projectionHandlerSetNames": ["channel-connection-publication-facts", "channel-listing-state-projection"]
+      "projectionHandlerSetNames": ["channel-owned-publication-state"]
     },
     {
       "sourceContextName": "channels",

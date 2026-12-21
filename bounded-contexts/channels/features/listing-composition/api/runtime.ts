@@ -613,12 +613,11 @@ export function createChannelListingCompositionRuntime(
         handlers: buildChannelInventoryFactsProjectionHandlers(deps.db),
       }),
       createProjectionHandlerSet({
-        projectionName: "channel-connection-publication-facts",
-        handlers: buildChannelConnectionFactsProjectionHandlers(deps.db),
-      }),
-      createProjectionHandlerSet({
-        projectionName: "channel-listing-state-projection",
-        handlers: buildChannelListingStateProjectionHandlers(deps.db),
+        projectionName: "channel-owned-publication-state",
+        handlers: {
+          ...buildChannelConnectionFactsProjectionHandlers(deps.db),
+          ...buildChannelListingStateProjectionHandlers(deps.db),
+        },
       }),
     ],
   };
