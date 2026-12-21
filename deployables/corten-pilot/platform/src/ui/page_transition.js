@@ -22,6 +22,7 @@ export function mount(main, signal) {
   let frame = 0;
   let restoreToken = 0;
   let restoring = false;
+  let ignoreNextScroll = false;
   /** @type {ScrollPosition | null} */
   let appliedPosition = null;
 
@@ -31,15 +32,19 @@ export function mount(main, signal) {
   };
   const onScroll = () => {
     if (restoring) {
-      const expected = appliedPosition;
-      if (expected && Math.abs(scrollX - expected.left) <= 2 && Math.abs(scrollY - expected.top) <= 2) {
-        appliedPosition = null;
+      if (ignoreNextScroll) {
+        ignoreNextScroll = false;
       } else {
-        // A person or another component intentionally moved the viewport. Do not fight it with
-        // the old history position; the next traversal will save the new place normally.
-        restoring = false;
-        appliedPosition = null;
-        restoreToken += 1;
+        const expected = appliedPosition;
+        if (expected && Math.abs(scrollX - expected.left) <= 2 && Math.abs(scrollY - expected.top) <= 2) {
+          appliedPosition = null;
+        } else {
+          // A person or another component intentionally moved the viewport. Do not fight it with
+          // the old history position; the next traversal will save the new place normally.
+          restoring = false;
+          appliedPosition = null;
+          restoreToken += 1;
+        }
       }
     }
     if (frame) return;
@@ -79,6 +84,7 @@ export function mount(main, signal) {
       if (Math.abs(scrollX - Math.min(position.left, maxLeft)) > 2 || Math.abs(scrollY - top) > 2) {
         restoring = true;
         appliedPosition = { left: Math.min(position.left, maxLeft), top };
+        ignoreNextScroll = true;
         scrollTo({ left: Math.min(position.left, maxLeft), top, behavior: "instant" });
       }
       // A kept-place swap can redraw the shell before a near-viewport list has restored its
