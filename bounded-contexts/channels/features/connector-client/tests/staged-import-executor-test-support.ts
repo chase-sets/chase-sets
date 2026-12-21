@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { vi } from "vitest";
+import { parseTcgplayerMoneyToMinorUnits } from "@chase-sets/tcgplayer-market-observations/live-export";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import { tcgplayerLiveExportHeader } from "../../tcgplayer-csv/domain/profile";
 import { marketEvidenceSellerDigest } from "../domain/market-evidence";
@@ -138,7 +139,8 @@ export function syntheticMoveQualification(overrides: Record<string, unknown> = 
 export const positiveMoveAcknowledgement = JSON.stringify({ Moved: [{ SkuId: 101 }], Refused: [] });
 
 type Row = Record<string, string>;
-function row(id: string, title: string, total: number, price: string): Row {
+/** One stand-in export row under the Live export header, with nothing pending. */
+export function row(id: string, title: string, total: number, price: string): Row {
   const cells: Row = Object.fromEntries(header.map((column) => [column, ""]));
   return {
     ...cells,
@@ -207,6 +209,8 @@ export function standInProvider() {
     finalizeBody: positiveAcknowledgement,
     dropFinalize: false,
     applyOnFinalize: true,
+    /** Whether finalize adds a row for an uploaded SKU that Staged does not list, as the sparse Staged list does. */
+    addAbsentOnFinalize: true,
     finalized: 0,
   };
   const csv = (rows: Row[] = state.rows) =>
@@ -316,9 +320,15 @@ export function standInProvider() {
           // Like the page, rows are numbered from one and keyed by the SKU (ProductConditionId).
           for (let index = 0; upload.get(`data[${index}][Id]`) === String(index + 1); index += 1) {
             const sku = upload.get(`data[${index}][ProductConditionId]`);
-            const target = state.rows.find((item) => item["TCGplayer Id"] === sku);
-            if (!target) continue;
             const delta = Number(upload.get(`data[${index}][AddToQuantity]`));
+            let target = state.rows.find((item) => item["TCGplayer Id"] === sku);
+            // Staged is sparse: an upload for a SKU it does not list adds that row, its total tracking Live.
+            const live = state.live.find((item) => item["TCGplayer Id"] === sku);
+            if (!target && live && state.addAbsentOnFinalize) {
+              target = { ...live, "Add to Quantity": "0" };
+              state.rows.push(target);
+            }
+            if (!target) continue;
             target["Total Quantity"] = String(Number(target["Total Quantity"]) + delta);
             target["Add to Quantity"] = String(delta);
             target["TCG Marketplace Price"] = upload.get(`data[${index}][MyPrice]`) ?? "";
@@ -342,6 +352,22 @@ export function standInProvider() {
       return `http://127.0.0.1:${address.port}`;
     },
     stop: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+/**
+ * A member's Live basis as the server answers it from a stored Live export: the row's quantity, price and every
+ * column but the two an upload composes, or `missing` when the export does not list the SKU.
+ */
+export function storedLiveBasis(live: readonly Readonly<Record<string, string>>[], sku: string) {
+  const row = live.find((item) => item["TCGplayer Id"] === sku);
+  if (!row) return { state: "missing" };
+  const { "Add to Quantity": _delta, "TCG Marketplace Price": price, ...referenceColumns } = row;
+  return {
+    state: "fresh",
+    totalQuantity: Number(row["Total Quantity"]),
+    priceAmountMinor: parseTcgplayerMoneyToMinorUnits(price ?? ""),
+    referenceColumns,
   };
 }
 
@@ -457,6 +483,13 @@ export async function executorFixture(
     bindResponse: () => Response.json({}) as Response,
     /** The platform's answer to the move admission; the default admits. */
     admitResponse: () => Response.json({}) as Response,
+    /**
+     * Each member's Live basis as the server answers it, by operation id; by default the stand-in's Live row as a
+     * fresh stored export (or `missing` when Live does not list the SKU).
+     */
+    liveBasis: new Map<string, unknown>(),
+    /** The price Chase Sets last proved for each member's listing, by operation id; by default none. */
+    chaseSetsPrice: new Map<string, number>(),
   };
   const binds: unknown[] = [];
   const admissions: unknown[] = [];
@@ -512,7 +545,14 @@ export async function executorFixture(
     }
     if (new URL(req.url).searchParams.has("basis")) {
       const dispatch = await (await f.request(req)).json();
-      return Response.json({ dispatch, maxRows: 250, members, seller: settings.boundSeller });
+      const answered = members.map((member, i) => ({
+        ...member,
+        liveBasis: settings.liveBasis.has(member.operationId)
+          ? settings.liveBasis.get(member.operationId)
+          : storedLiveBasis(provider.state.live, String(101 + i)),
+        chaseSetsPriceAmountMinor: settings.chaseSetsPrice.get(member.operationId) ?? null,
+      }));
+      return Response.json({ dispatch, maxRows: 250, members: answered, seller: settings.boundSeller });
     }
     return f.request(req);
   });

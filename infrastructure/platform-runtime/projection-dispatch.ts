@@ -38,7 +38,7 @@ export type ProjectionBinding = Readonly<{
 /**
  * A group whose subscriptions read several sources under the group's one lease:
  * each member's binding, in manifest order, all sharing the group's target,
- * projection and revision. None cascades.
+ * projection and revision. A member cascades only by its own `cascadeBudget`.
  */
 export type GroupBinding = Readonly<{
   targetContextName: string;

@@ -21,7 +21,9 @@ export function createStagedImportDispatchPolicyRoutes(
       if (!authorization || !/^Bearer [A-Za-z0-9._~-]+$/.test(authorization))
         throw new ConnectorPairingError("invalid-credential");
       const search = new URL(c.req.url).searchParams;
-      const basis = search.get("basis") === "current";
+      const requested = search.get("basis");
+      const basis = requested === "current" || requested === "sparse-staged" ? requested : null;
+      if (search.has("basis") && !basis) throw new ConnectorPairingError("invalid-request");
       if ([...search.keys()].length !== (basis ? 3 : 2)) throw new ConnectorPairingError("invalid-request");
       if (basis) search.delete("basis");
       response = Response.json(

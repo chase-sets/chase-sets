@@ -814,6 +814,8 @@ describe("bracketed staged import through the real coordinator", () => {
     provider.state.rows[0]!["Total Quantity"] = "1";
     provider.state.rows[0]!["TCG Marketplace Price"] = "1.00";
     const f = await executorFixture(origin, provider);
+    // Staged already holds Chase Sets' own proven change, not someone else's pending price.
+    f.settings.chaseSetsPrice.set("operation-1", 100);
     const result = await f.run();
     expect(result.outcome).toBe("ok");
     expect(result.stagedHold).toBeUndefined();
@@ -1370,6 +1372,7 @@ describe("bracketed staged import through the real coordinator", () => {
             batchDigest: "0".repeat(64),
             seller: "5".repeat(64),
             composedRows: [],
+            absentFromStaged: [],
             members: unit.members.map((member) => ({
               operationId: member.operationId,
               attemptId: member.attemptId,
@@ -1429,6 +1432,8 @@ describe("bracketed staged import through the real coordinator", () => {
     provider.state.rows[0]!["Total Quantity"] = "1";
     provider.state.rows[0]!["TCG Marketplace Price"] = "1.00";
     const f = await executorFixture(origin, provider);
+    // Staged already holds Chase Sets' own proven change, not someone else's pending price.
+    f.settings.chaseSetsPrice.set("operation-1", 100);
     replaceDispatch(f, async (unit) => ({
       outcomes: unit.members.map((member) => {
         if (!("desiredStateSequence" in member)) throw new Error("listing-only");

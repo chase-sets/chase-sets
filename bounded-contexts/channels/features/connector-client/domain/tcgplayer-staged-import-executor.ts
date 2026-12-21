@@ -346,8 +346,12 @@ function basisStillHolds(
   referenceColumns: readonly string[],
 ): boolean {
   const byId = new Map(rows.map((row) => [row.id, row]));
+  const absent = new Set(run.absentFromStaged);
   return run.members.every((member) => {
     const row = byId.get(member.externalKey.replace(/^product:/, ""));
+    // A member composed against Live must still be absent from the sparse Staged list; one staged since is
+    // someone else's change, which the write would overwrite.
+    if (absent.has(member.operationId)) return !row;
     if (!row) return false;
     const columns: Readonly<Record<string, string>> = { ...row.marketColumns, ...row.sellerColumns };
     if (
@@ -390,6 +394,7 @@ function opaqueId(value: unknown): boolean {
 }
 
 function readbackMembers(run: StagedBasisRun): TcgplayerStagedImportReadbackMember[] {
+  const absent = new Set(run.absentFromStaged);
   return run.members.flatMap((member) =>
     member.csvRow
       ? [
@@ -397,6 +402,7 @@ function readbackMembers(run: StagedBasisRun): TcgplayerStagedImportReadbackMemb
             externalKey: member.externalKey,
             basisTotalQuantity: member.basisTotalQuantity,
             basisPriceAmountMinor: member.basisPriceAmountMinor,
+            ...(absent.has(member.operationId) ? { basisAbsentFromStaged: true as const } : {}),
             csvRow: {
               "Add to Quantity": member.csvRow["Add to Quantity"] ?? "",
               "TCG Marketplace Price": member.csvRow["TCG Marketplace Price"] ?? "",
@@ -722,7 +728,10 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
         run.connectionId !== unit.reservation.connectionId ||
         run.pairingId !== unit.reservation.pairingId ||
         run.members.length !== unit.members.length ||
-        unit.members.some((member) => !run.members.some((item) => item.operationId === member.operationId))
+        unit.members.some((member) => !run.members.some((item) => item.operationId === member.operationId)) ||
+        !Array.isArray(run.absentFromStaged) ||
+        new Set(run.absentFromStaged).size !== run.absentFromStaged.length ||
+        run.absentFromStaged.some((id) => !run.members.some((item) => item.operationId === id))
       )
         refuse();
       prepared.delete(unit.reservation.reservationId);

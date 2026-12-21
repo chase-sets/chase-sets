@@ -113,8 +113,7 @@ export function createGroupProjectionDispatch(
       subscription.subscriptionVersion === member.subscriptionVersion &&
       subscription.checkpointKey === member.checkpointKey &&
       subscription.order === member.order &&
-      member.cascadeBudget === undefined &&
-      subscription.projectionCascadeChunkSize === undefined &&
+      subscription.projectionCascadeChunkSize === member.cascadeBudget &&
       samePrefixes(member.streamPrefixes, subscription.streamPrefixes) &&
       !subscription.inlineApply &&
       member.eventTypes.length > 0 &&
@@ -283,8 +282,9 @@ export function createGroupProjectionDispatch(
     check();
     if (reply.kind !== "applied") return { kind: "contended" as const, before, after, processed: 0 };
     // The fence outranks every member's durable writer fence. Each member that
-    // ran reports its checkpoint and applied at most its new positions; one that
-    // did not run has not moved.
+    // ran reports its checkpoint and applied at most its new positions, plus, for
+    // a cascading member, up to its budget of refreshes for the event it stopped
+    // at; one that did not run has not moved.
     if (
       reply.fencingToken <= lastToken ||
       before.members.some(
@@ -304,7 +304,7 @@ export function createGroupProjectionDispatch(
       }
       if (
         ran.checkpoint !== now.position ||
-        BigInt(ran.processed) > now.position - was.position ||
+        BigInt(ran.processed) > now.position - was.position + BigInt(members[i]!.cascadeBudget ?? 0) ||
         (now.position > was.position &&
           (now.writer.owner !== reply.ownerId || now.writer.token !== String(reply.fencingToken)))
       )
