@@ -5,6 +5,7 @@ import {
   pairingFailureMessages,
   popupFrame,
   sellerView,
+  workRefusedView,
 } from "../src/platform-popup-view";
 
 describe("platform-popup-view", () => {
@@ -41,6 +42,25 @@ describe("platform-popup-view", () => {
     expect(sellerView({ ok: true, status: { state: "unpaired", pairingFailure: "toString" } }).detail).toBeNull();
     expect(sellerView({ ok: false })).toEqual({ state: "Unavailable", detail: null, canPair: false });
     expect(sellerView({ ok: true, status: { state: "constructor" } }).state).toBe("Unavailable");
+  });
+
+  it("says a pairing Chase Sets refuses work needs pairing again from the connection page, never Paired", () => {
+    const view = sellerView({ ok: true, status: { state: "paired-idle", workRefused: true } });
+    expect(view).toEqual({ ...workRefusedView, canPair: false });
+    expect(view.state).toBe("Needs pairing again");
+    expect(view.state).not.toMatch(/paired-idle|^Paired$/);
+    expect(view.detail).toContain("TCGplayer sync has stopped");
+    expect(view.detail).toContain("open your TCGplayer connection and choose Pair this browser's extension");
+    expect(view.detail).not.toMatch(/[_{}]|error|code|403|authoriz/i);
+    // Only the background's own true counts, and only while paired.
+    for (const workRefused of [false, "true", 1, null])
+      expect(sellerView({ ok: true, status: { state: "paired-idle", workRefused } }).state).toBe("Paired");
+    expect(sellerView({ ok: true, status: { state: "paused", workRefused: true } }).state).toBe("Paused");
+    expect(sellerView({ ok: true, status: { state: "revoked", workRefused: true } })).toEqual({
+      state: "Pairing ended. Pair again to continue.",
+      detail: null,
+      canPair: true,
+    });
   });
 
   it("sizes the frame to the page's content within the popup's bounds", () => {
