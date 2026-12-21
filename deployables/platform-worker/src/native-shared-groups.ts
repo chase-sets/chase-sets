@@ -86,6 +86,36 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "catalog-field-projection",
     sourceContextName: "catalog",
   }),
+  "catalog-template": Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-display-template-projection",
+    sourceContextName: "catalog",
+  }),
+  blueprint: Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-blueprint-projection",
+    sourceContextName: "catalog",
+  }),
+  component: Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-component-projection",
+    sourceContextName: "catalog",
+  }),
+  dimension: Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-dimension-projection",
+    sourceContextName: "catalog",
+  }),
+  "reference-data": Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-reference-data-projection",
+    sourceContextName: "catalog",
+  }),
+  "scope-registry": Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-scope-registry-projection",
+    sourceContextName: "catalog",
+  }),
   cart: Object.freeze({
     targetContextName: "checkout",
     projectionName: "checkout.cart-projection",

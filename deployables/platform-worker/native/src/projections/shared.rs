@@ -155,6 +155,18 @@ groups! {
         streams: chase_sets_catalog_category_runner::STREAM_PREFIXES;
     "catalog-field" => chase_sets_catalog_field_runner,
         streams: chase_sets_catalog_field_runner::STREAM_PREFIXES;
+    "catalog-template" => chase_sets_catalog_display_template_runner,
+        streams: chase_sets_catalog_display_template_runner::STREAM_PREFIXES;
+    "blueprint" => chase_sets_catalog_blueprint_runner,
+        streams: chase_sets_catalog_blueprint_runner::STREAM_PREFIXES;
+    "component" => chase_sets_catalog_component_runner,
+        streams: chase_sets_catalog_component_runner::STREAM_PREFIXES;
+    "dimension" => chase_sets_catalog_dimension_runner,
+        streams: chase_sets_catalog_dimension_runner::STREAM_PREFIXES;
+    "reference-data" => chase_sets_catalog_reference_data_runner,
+        streams: chase_sets_catalog_reference_data_runner::STREAM_PREFIXES;
+    "scope-registry" => chase_sets_catalog_scope_registry_runner,
+        streams: chase_sets_catalog_scope_registry_runner::STREAM_PREFIXES;
     "cart" => chase_sets_checkout_cart_runner,
         streams: chase_sets_checkout_cart_runner::STREAM_PREFIXES;
     "checkout-session" => chase_sets_checkout_session_runner,

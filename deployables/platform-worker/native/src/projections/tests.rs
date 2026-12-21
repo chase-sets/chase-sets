@@ -610,6 +610,60 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
         field.streams,
         chase_sets_catalog_field_runner::STREAM_PREFIXES
     );
+    // So does the Catalog display template group.
+    let template = shared::GROUPS
+        .iter()
+        .find(|g| g.name == "catalog-template")
+        .unwrap();
+    assert_eq!(
+        template.replay.subscription,
+        chase_sets_catalog_display_template_runner::REPLAY.subscription
+    );
+    assert_eq!(
+        template.streams,
+        chase_sets_catalog_display_template_runner::STREAM_PREFIXES
+    );
+    // So does the Catalog blueprint group.
+    let blueprint = shared::GROUPS
+        .iter()
+        .find(|g| g.name == "blueprint")
+        .unwrap();
+    assert_eq!(
+        blueprint.replay.subscription,
+        chase_sets_catalog_blueprint_runner::REPLAY.subscription
+    );
+    assert_eq!(
+        blueprint.streams,
+        chase_sets_catalog_blueprint_runner::STREAM_PREFIXES
+    );
+    // So do the Catalog component, dimension, reference data and scope
+    // registry groups.
+    for (name, subscription, streams) in [
+        (
+            "component",
+            chase_sets_catalog_component_runner::REPLAY.subscription,
+            chase_sets_catalog_component_runner::STREAM_PREFIXES,
+        ),
+        (
+            "dimension",
+            chase_sets_catalog_dimension_runner::REPLAY.subscription,
+            chase_sets_catalog_dimension_runner::STREAM_PREFIXES,
+        ),
+        (
+            "reference-data",
+            chase_sets_catalog_reference_data_runner::REPLAY.subscription,
+            chase_sets_catalog_reference_data_runner::STREAM_PREFIXES,
+        ),
+        (
+            "scope-registry",
+            chase_sets_catalog_scope_registry_runner::REPLAY.subscription,
+            chase_sets_catalog_scope_registry_runner::STREAM_PREFIXES,
+        ),
+    ] {
+        let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
+        assert_eq!(group.replay.subscription, subscription, "{name}");
+        assert_eq!(group.streams, streams, "{name}");
+    }
     // The review source groups select their group by value and attest the
     // replay that group's entry points run, so a name bound to the wrong group
     // fails here.

@@ -180,6 +180,7 @@
     "bounded-contexts/channels/features/tcgplayer-csv/read-model/projection.ts",
     "bounded-contexts/channels/features/tcgplayer-csv/read-model/queries.ts",
     "bounded-contexts/channels/features/tcgplayer-orders/api/runtime.ts",
+    "bounded-contexts/channels/features/tcgplayer-orders/read-model/absorption.ts",
     "bounded-contexts/channels/features/tcgplayer-orders/read-model/history-summary.ts",
     "bounded-contexts/channels/features/tcgplayer-orders/read-model/history.ts",
     "bounded-contexts/channels/features/tcgplayer-orders/read-model/recorded-facts.ts",
@@ -633,7 +634,7 @@
   ],
   "unprovableForm": ["infrastructure/platform-runtime/realtime-stream-limiter.ts"],
   "unresolvedMemberRoots": {
-    "count": 297,
+    "count": 295,
     "fileCounts": {
       "bounded-contexts/auth/features/sessions/api/route.ts": 1,
       "bounded-contexts/auth/support/ucp-support/connector-oauth.ts": 1,
@@ -679,7 +680,6 @@
       "bounded-contexts/discovery/features/categories/api/route.ts": 2,
       "bounded-contexts/discovery/features/google-shopping-operations/api/route.ts": 8,
       "bounded-contexts/discovery/features/item-detail/api/route.ts": 2,
-      "bounded-contexts/discovery/features/search/api/route.ts": 2,
       "bounded-contexts/discovery/support/market-support/route.ts": 3,
       "bounded-contexts/fulfillment/features/channel-fulfillment/api/pick-route.ts": 1,
       "bounded-contexts/fulfillment/features/return-shipments/api/route.ts": 4,

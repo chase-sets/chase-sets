@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/catalog/features/reference-data/read-model/reference-data-runner",
+  "holds": "The Catalog reference data runner holds Catalog's reference type and record upserts and updates and their admin realtime invalidations, and reads the shared Fact.",
+  "manifest": "8c5b659a1f3aed0b1c29c51b30e9367700563dd6578c43df712866b663473e97",
+  "consumers": {
+    "examples/catalog_reference_data_runner_parity.rs": "dbee48682fdf743b4126aee0048cfccdf5cbc28ba46904bf457881c72714dc2a",
+    "src/lib.rs": "b26de6a11cd57efb21288e376abb4439aeb1f9e58b1562e7e34aa47041abc2ae",
+    "src/postgres.rs": "b4fdcc55acb65b82ad9bea8c2a7f2e594e9180af10052d47e480ce1f91e00604",
+    "src/tests.rs": "6c58f9ce5ea01d9237cf4c03eb24f15c9609ce4d5996bc77cc2771dd68130209",
+    "src/text.rs": "14ba4cd79d3e9e9f7dd83840ac9973953f9bc3879d34cff746b09e5d8fa88fd6"
+  }
+}

@@ -55,3 +55,31 @@ export function ViewTransition({ transitionKey, preset = "page", mode = "wait", 
     </AnimatePresence>
   );
 }
+
+export interface PageTransitionProps {
+  transitionKey: string;
+  children: ReactNode;
+  className?: string;
+}
+
+/** A route-level motion boundary. Scroll restoration stays in useNavigationScroll. */
+export function PageTransition({ transitionKey, children, className }: PageTransitionProps) {
+  const motionSettings = useChaseMotion();
+  const definition = motionSettings.viewPresets.page;
+
+  return (
+    <AnimatePresence initial={false} mode="wait">
+      <motion.div
+        key={transitionKey}
+        data-ui-transition-state="entering"
+        className={className}
+        initial={definition.initial}
+        animate={definition.animate}
+        exit={definition.exit}
+        transition={definition.transition}
+      >
+        {children}
+      </motion.div>
+    </AnimatePresence>
+  );
+}
