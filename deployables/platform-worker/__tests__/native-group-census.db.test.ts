@@ -342,19 +342,25 @@ it.skipIf(!config)(
             display_name: { defaultLocale: "en", values: { en: "Card" } },
             weight: "0.7",
           },
-          { content_type_id: "ct_pack", key: "pack", display_name: { defaultLocale: "en", values: { en: "Pack" } }, weight: null },
+          {
+            content_type_id: "ct_pack",
+            key: "pack",
+            display_name: { defaultLocale: "en", values: { en: "Pack" } },
+            weight: null,
+          },
         ]);
         expect(
           await query(target, "SELECT inclusion_policy_id FROM catalog_product_content_inclusion_policies"),
         ).toEqual([{ inclusion_policy_id: "pol_random" }]);
         const written = await readFile(join(dir, "reference.json"), "utf8");
-        for (const secret of [password, "ct_card", "pol_random", "ci_container", dir]) expect(written).not.toContain(secret);
+        for (const secret of [password, "ct_card", "pol_random", "ci_container", dir])
+          expect(written).not.toContain(secret);
         // The source was only read.
         for (const table of ["catalog_product_content_types", "catalog_product_content_inclusion_policies"])
           await query(sourceAdmin, `ALTER TABLE ${table} NO FORCE ROW LEVEL SECURITY`);
-        expect(
-          (await source.query("SELECT count(*)::int AS n FROM catalog_product_content_types")).rows,
-        ).toEqual([{ n: 2 }]);
+        expect((await source.query("SELECT count(*)::int AS n FROM catalog_product_content_types")).rows).toEqual([
+          { n: 2 },
+        ]);
       } finally {
         await proxy.close();
       }

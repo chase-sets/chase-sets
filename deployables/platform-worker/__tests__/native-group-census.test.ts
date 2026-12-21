@@ -117,9 +117,7 @@ describe("parseBinaryReport", () => {
 
   it("refuses a reference entry other than a distinct plain table name and its row count", () => {
     const groups = [entry("allocation"), entry("hold")];
-    expect(() => parseBinaryReport(JSON.stringify({ target: "inventory", groups }), plan)).toThrow(
-      "unexpected report",
-    );
+    expect(() => parseBinaryReport(JSON.stringify({ target: "inventory", groups }), plan)).toThrow("unexpected report");
     expect(() =>
       parseBinaryReport(JSON.stringify({ target: "inventory", groups, reference: [], extra: 1 }), plan),
     ).toThrow("unexpected report");
