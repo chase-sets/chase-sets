@@ -1306,8 +1306,8 @@ pub fn ResultMarket<'a>(t: SearchMsg, i: ItemMsg, item: &'a SearchItem, terms: &
         <div id={ResultMarketId(&card.catalog_item_id)} class={MarketPart}>
             if let Some(price) = &price {
                 <p class={Price}><span class={Muted}>{t.page_from()}" "</span><span class={Strong}>{price}</span></p>
-              } else {
-                  <p class={Unavailable} role="status">{t.page_no_active_listings()}</p>
+            } else {
+                <p class={Unavailable} role="status">{t.page_no_active_listings()}</p>
             }
             <div class={Intents}>
                 if listings > 0 {
