@@ -220,7 +220,11 @@ fn each_fact_writes_its_snapshot() {
     };
     for kind in EVENT_TYPES {
         let version = if kind == PREVIEWED { "4" } else { "5" };
-        assert_eq!(planned(kind, record(snapshot())), on_card(version), "{kind}");
+        assert_eq!(
+            planned(kind, record(snapshot())),
+            on_card(version),
+            "{kind}"
+        );
     }
     // The operation and preview are checked and not written.
     let previewed = with(
@@ -234,7 +238,17 @@ fn each_fact_writes_its_snapshot() {
     });
     assert_eq!(
         planned(REQUIRED, record(none)),
-        [s("acc_buyer"), s("none"), s("0"), s("false"), None, None, None, None, s("5")]
+        [
+            s("acc_buyer"),
+            s("none"),
+            s("0"),
+            s("false"),
+            None,
+            None,
+            None,
+            None,
+            s("5")
+        ]
     );
     let held = with(
         snapshot(),

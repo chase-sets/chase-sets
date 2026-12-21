@@ -43,7 +43,11 @@ const eventTypes = [
   "marketplace.offer-payment-authorization.payment-method-unavailable",
   "marketplace.offer-payment-authorization.marked-required",
 ];
-const roles = ["offer_payment_authorization_source_reader", "offer_payment_authorization_target_writer", "offer_payment_authorization_lease_writer"] as const;
+const roles = [
+  "offer_payment_authorization_source_reader",
+  "offer_payment_authorization_target_writer",
+  "offer_payment_authorization_lease_writer",
+] as const;
 const schemas = [
   "offer_payment_authorization_events",
   "offer_payment_authorization_native",
@@ -382,7 +386,9 @@ it.skipIf(!config)(
         [inc, otherControl],
         [native, control],
       ] as const)
-        await leased(c, "offer-payment-authorization-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
+        await leased(c, "offer-payment-authorization-setup", (ctx) =>
+          rebuildProjectionGroup(incumbent(db, source).group, ctx),
+        );
       async function parity() {
         expect(await rows(native)).toEqual(await rows(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
@@ -417,7 +423,10 @@ it.skipIf(!config)(
         await lifecycle("authorized", record("acc_a", {}, operation("op_2")));
         await lifecycle("payment-method-unavailable", record("acc_a", { state: "payment-method-unavailable" }));
         await lifecycle("resumed", record("acc_a", { generation: 2, source: bank }, operation("op_3")));
-        await lifecycle("held", record("acc_a", { state: "held", generation: 2, source: bank, latestHeldOrderId: "ord_1" }));
+        await lifecycle(
+          "held",
+          record("acc_a", { state: "held", generation: 2, source: bank, latestHeldOrderId: "ord_1" }),
+        );
         const resumed = { generation: 3, source: balance, latestHeldOrderId: "ord_1" };
         await lifecycle("resumed", record("acc_a", resumed, operation("op_4")));
         await lifecycle("authorized", record("acc_b", { source: bank }));
@@ -647,4 +656,28 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  // Thirteen handled facts under the prefix; the standing facts and the one
+  // outside it are passed over.
+  "a=applied 22 13",
+  "b-incumbent=1",
+  "b-native=applied 26 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-current=current",
+  "f-after=applied 26 0",
+  "g-steps=reset,completed",
+  "g-after=applied 26 0",
+  "h-rebuild=recovery stalled",
+  "d=applied 82 53",
+  // The refused records; the revocation behind acc_q's refusal is deferred.
+  'd-blocked=[["acc_l2",0],["acc_m1",0],["acc_m2",0],["acc_m3",0],["acc_q",1],["acc_s01",0],["acc_s02",0],["acc_s03",0],["acc_s04",0],["acc_s05",0],["acc_s06",0],["acc_s09",0],["acc_s10",0],["acc_s11",0],["acc_s12",0],["acc_s13",0],["acc_s14",0],["acc_s15",0],["acc_s16",0],["acc_s17",0],["acc_s18",0],["acc_s20",0],["acc_s21",0],["acc_s22",0],["acc_s24",0],["acc_s26",0],["acc_s28",0],["acc_s29",0],["acc_s30",0],["acc_x00",0],["acc_x01",0],["acc_x02",0],["acc_x03",0],["acc_x05",0],["acc_x06",0],["acc_x08",0],["acc_x10",0],["acc_x11",0],["acc_x12",0],["acc_x13",0]]',
+  'd-applied=["acc_s00","acc_s07","acc_s08","acc_s19","acc_s23","acc_s25","acc_s27","acc_x04","acc_x07","acc_x09"]',
+  "d-retry=still blocked",
+  "d-retry-none=already resolved",
+  "d-retry-incumbent=still-blocked",
+  "e-steps=reset,recovery stalled",
+  "e-incumbent=Projection group 'marketplace.marketplace.offer-payment-authorization-projection' cannot complete rebuild with blocked streams.",
+];

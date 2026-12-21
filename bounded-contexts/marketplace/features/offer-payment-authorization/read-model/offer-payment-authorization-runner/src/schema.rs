@@ -95,10 +95,7 @@ fn strict(object: &Object, required: &[&str], optional: &[&str]) -> Option<()> {
 }
 
 /// `.nullable()`: the outer `None` is a refusal, the inner one a stored null.
-fn nullable<'a, T>(
-    value: &'a Value,
-    parse: impl Fn(&'a Value) -> Option<T>,
-) -> Option<Option<T>> {
+fn nullable<'a, T>(value: &'a Value, parse: impl Fn(&'a Value) -> Option<T>) -> Option<Option<T>> {
     match value {
         Value::Null => Some(None),
         value => parse(value).map(Some),
@@ -125,10 +122,9 @@ fn hash(value: &Value) -> Option<&str> {
 fn consent_version(value: &Value) -> Option<&str> {
     value.as_str().filter(|s| {
         s.len() <= 64
-            && s.strip_prefix("offer-automatic-charge-v")
-                .is_some_and(|n| {
-                    !n.is_empty() && !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit())
-                })
+            && s.strip_prefix("offer-automatic-charge-v").is_some_and(|n| {
+                !n.is_empty() && !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit())
+            })
     })
 }
 

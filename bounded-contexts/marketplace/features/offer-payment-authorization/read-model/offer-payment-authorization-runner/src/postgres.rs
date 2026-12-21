@@ -1,6 +1,4 @@
-use crate::{
-    OWNED_TABLES, REPLAY, STREAM_PREFIXES, Stop, TRUNCATE, UPSERT_SQL, Values, plan,
-};
+use crate::{OWNED_TABLES, REPLAY, STREAM_PREFIXES, Stop, TRUNCATE, UPSERT_SQL, Values, plan};
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
@@ -139,12 +137,7 @@ mod tests {
         for ty in PARAMS {
             assert!(TextBind::accepts(&ty), "{ty}");
         }
-        for ty in [
-            Type::INT8,
-            Type::JSONB,
-            Type::TEXT_ARRAY,
-            Type::TIMESTAMPTZ,
-        ] {
+        for ty in [Type::INT8, Type::JSONB, Type::TEXT_ARRAY, Type::TIMESTAMPTZ] {
             assert!(!TextBind::accepts(&ty), "{ty}");
         }
     }
