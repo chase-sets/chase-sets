@@ -91,7 +91,7 @@ const reviewedSites = {
 const reviewedSiteContexts = {
   ".github/actions/report-scheduled-workflow-alert/action.yml":
     "5595752c7d1460851b2dbc0fb881dbd62538bb35e4e3508eba1f1220574e0c6c",
-  ".github/workflows/platform-delivery-health.yml": "a7e8dca096779da4db1d32b17bf389aac5a68b9de3c72ee5da3fd7dea593149e",
+  ".github/workflows/platform-delivery-health.yml": "31189e010456a8a37a26f81304b5980e9f466d49ad313d691cf056310c74bf9c",
   ".github/workflows/platform-ephemeral-verification.yml":
     "7f1144d23dcd3cf55046c2541219a6bfcfcca1cfa84d09814c496f710776c9a0",
   ".github/workflows/platform-merge-gate-verification.yml":

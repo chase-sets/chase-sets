@@ -16,6 +16,8 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
   const header = ["TCGplayer Id", "Product Line", "Condition", "Add to Quantity", "TCG Marketplace Price"];
   const externalKey = "product:bound-listing";
   const externalListingId = tcgplayerExternalListingId(externalKey, "Near Mint");
+  /** The TCGplayer seller this connection answers for, as order history or market evidence bound it. */
+  const sellerDigest = "5".repeat(64);
 
   async function claim(): Promise<ClaimedOperationReservation> {
     await h.enqueue("bound-listing");
@@ -28,6 +30,11 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
       externalListingId,
       target.connectionId,
     ]);
+    await h.db.query(
+      `INSERT INTO channel_tcgplayer_seller_bindings (connection_id,account_id,seller_digest,bound_at)
+       VALUES ($1,$2,$3,now()) ON CONFLICT (connection_id) DO NOTHING`,
+      [target.connectionId, target.accountId, sellerDigest],
+    );
     return work!;
   }
   /** The extension's own composed basis run for one member Staged at `basisQuantity`, digested as it digests it. */
@@ -67,6 +74,7 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
     };
     return {
       reservationId: work.reservationId,
+      seller: sellerDigest,
       stagedRun: {
         batchDigest: digest ?? createHash("sha256").update(canonicalJson(document)).digest("hex"),
         csvHeader: header,
@@ -127,6 +135,19 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
         [target.connectionId],
       )
     ).rows;
+
+  // Issue: https://github.com/chase-sets/chase-sets/issues/12625
+  it("refuses to bind a run for a seller the connection does not answer for", async () => {
+    const work = await claim();
+    const bound = binding(work, 0);
+    // Another seller is signed in to TCGplayer: refused as invalid input, before anything is bound.
+    expect((await h.request("report", { ...bound, seller: "6".repeat(64) })).status).toBe(400);
+    expect(await runs()).toEqual([]);
+    // No seller has been confirmed for the connection yet, so the first binding never happens on a write.
+    await h.db.query("DELETE FROM channel_tcgplayer_seller_bindings WHERE connection_id=$1", [target.connectionId]);
+    expect((await h.request("report", bound)).status).toBe(400);
+    expect(await runs()).toEqual([]);
+  });
 
   it("binds once before any write, answers an identical replay, and refuses every other binding", async () => {
     const work = await claim();

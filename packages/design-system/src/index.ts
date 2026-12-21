@@ -8,6 +8,7 @@ export * from "./components/print";
 export * from "./hooks";
 export * from "./icons";
 export * from "./motion/config";
+export * from "./motion/navigation";
 export * from "./motion/primitives";
 export * from "./patterns/admin-resource-shell";
 export * from "./patterns/app-shells";

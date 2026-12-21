@@ -150,14 +150,19 @@ export function assertConnectorClaim(value: unknown): asserts value is Connector
     invalid();
 }
 
-/** A report that binds a connector-composed Staged run before any write; the run grammar is Channels' own. */
+/**
+ * A report that binds a connector-composed Staged run before any write; the run grammar is Channels' own.
+ * `seller` is the signed-in TCGplayer seller the extension read Staged for, as the connection-salted digest
+ * order history and market evidence report. Issue: https://github.com/chase-sets/chase-sets/issues/12625
+ */
 export function isConnectorStagedRunBinding(
   value: unknown,
-): value is Readonly<{ reservationId: string; stagedRun: unknown }> {
+): value is Readonly<{ reservationId: string; seller: string; stagedRun: unknown }> {
   if (typeof value !== "object" || value === null || Array.isArray(value) || !Object.hasOwn(value, "stagedRun"))
     return false;
-  assertClosedRecord(value, ["reservationId", "stagedRun"], "connector staged run binding");
+  assertClosedRecord(value, ["reservationId", "seller", "stagedRun"], "connector staged run binding");
   text(value.reservationId);
+  if (typeof value.seller !== "string" || !/^[0-9a-f]{64}$/.test(value.seller)) invalid();
   return true;
 }
 

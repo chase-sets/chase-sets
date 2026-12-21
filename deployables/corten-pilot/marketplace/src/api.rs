@@ -10489,6 +10489,26 @@ pub struct ChannelConnection {
     pub allowed_actions: Vec<String>,
 }
 
+/// A TCGplayer connection's automatic-sales switch and what its order reads show
+/// (`TcgplayerAutomaticSalesStatus`). Channels decides each; the page only draws them.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AutomaticSales {
+    pub enabled: bool,
+    /// When sales began counting: the cutoff Channels committed.
+    pub absorb_from: Option<String>,
+    /// The last time the paired browser read the seller's TCGplayer orders.
+    pub last_read_at: Option<String>,
+    /// `sign-in`, or `wrong-seller` when another seller is signed in; `None` when no sign-in is needed.
+    pub sign_in: Option<String>,
+    /// Where the seller signs in, while one is needed.
+    pub recovery_url: Option<String>,
+    /// Orders whose sale is waiting to record.
+    pub open_gaps: u64,
+    /// Order issues the seller needs to check.
+    pub open_attention: u64,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketCoverage {
@@ -10864,6 +10884,10 @@ pub trait ChannelCalls {
     async fn channel_connections(&self, status: Option<&str>, cursor: Option<&str>) -> Result<ChannelConnectionPage, ApiError>;
     async fn channel_connection(&self, id: &str) -> Result<ChannelConnection, ApiError>;
     async fn market_coverage(&self, id: &str) -> Result<MarketCoverage, ApiError>;
+    /// A TCGplayer connection's automatic-sales switch and its order reads (`orders.view`).
+    async fn automatic_sales(&self, id: &str) -> Result<AutomaticSales, ApiError>;
+    /// Turn automatic sales on or off (`orders.manage`): the committed switch, read again.
+    async fn set_automatic_sales(&self, id: &str, enabled: bool) -> Result<AutomaticSales, ApiError>;
     /// The providers this seller may connect in this deployment's environment (none without
     /// `channels.manage`).
     async fn channel_providers(&self) -> Result<Vec<ChannelProvider>, ApiError>;
@@ -10922,6 +10946,16 @@ impl ChannelCalls for Caller<'_> {
 
     async fn market_coverage(&self, id: &str) -> Result<MarketCoverage, ApiError> {
         self.read(&format!("{CHANNEL_CONNECTIONS}/{}/market-coverage", segment(id)), CHANNELS).await
+    }
+
+    async fn automatic_sales(&self, id: &str) -> Result<AutomaticSales, ApiError> {
+        self.read(&format!("{CHANNEL_CONNECTIONS}/{}/automatic-sales", segment(id)), CHANNELS).await
+    }
+
+    async fn set_automatic_sales(&self, id: &str, enabled: bool) -> Result<AutomaticSales, ApiError> {
+        let body = serde_json::json!({ "enabled": enabled });
+        let path = format!("{CHANNEL_CONNECTIONS}/{}/automatic-sales", segment(id));
+        Ok(self.write(self.request(Method::POST, &path, CHANNELS).json(&body)).await?.0)
     }
 
     async fn channel_providers(&self) -> Result<Vec<ChannelProvider>, ApiError> {

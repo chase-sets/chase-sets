@@ -3,6 +3,12 @@ import { closedRecord, connectorValue, utcInstant } from "../../connector-client
 export const stagedImportDispatchPolicyKey = "channels.tcgplayer-staged-import-dispatch";
 export const stagedImportDispatchApplicability = "founder-staged-import-all-provider-requests";
 export type TcgplayerStagedImportDispatchPolicy = Readonly<{ minimumRequestStartIntervalSeconds: number }>;
+/**
+ * Most listings one connector-composed Staged batch may carry, whatever the batch policy allows. It is the
+ * founder app's own micro-batch size; its largest upload post is 750 rows, which one batch therefore never nears.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12625
+ */
+export const stagedImportMaxBatchRows = 250;
 export class StagedImportDispatchError extends Error {
   constructor(
     readonly code:

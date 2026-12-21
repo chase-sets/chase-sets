@@ -3,7 +3,7 @@ import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import type { composeConnectorBackground } from "../src/compose";
 import { chromeFixture } from "./chrome-test-support";
 import { startLoopback } from "../__tests__/harness/loopback";
-import { syntheticClaim } from "../__tests__/harness/claim";
+import { syntheticClaim, syntheticUnsupportedClaim } from "../__tests__/harness/claim";
 import { syntheticExecutor } from "../__tests__/harness/executors.harness";
 import { connectorHostRegistry, platformOrigin } from "../__tests__/harness/origins";
 import { createSyntheticPairingCode, synthetic } from "../e2e/loopback-platform";
@@ -136,18 +136,56 @@ describe("connector-coordinator-loopback-production-path", () => {
       });
     },
   );
-  it("product executor registry abandons and pauses unsupported listing work", async () => {
+  it("product executor registry takes listing work for the staged import and holds it, sending nothing, when no Staged basis is served", async () => {
     server = await startLoopback();
-    const { connectorExecutors } = await import("../src/executors");
-    const f = await compose(connectorExecutors);
+    // Loaded with the composition, after its module reset, so both share one module graph as one bundle does.
+    let registry: typeof import("../src/executors") | undefined;
+    const f = await compose(
+      (ports) => registry!.connectorExecutors(ports),
+      async () => {
+        registry = await import("../src/executors");
+        return import("../src/compose");
+      },
+    );
     server.claims.push(syntheticClaim());
     await f.fixture.alarm("connector-work");
+    // Listing work is the staged import's now, so the connector advertises it and is not paused by it.
+    expect(server.claimBodies).toContainEqual({
+      capabilities: ["tcgplayer-live-export", "publish", "update", "delist"],
+      readyToShipCanary: true,
+    });
+    expect((await f.product.background.status()).state).toBe("paired-idle");
+    // This platform serves no Staged basis: the batch is held before any provider request.
     expect(server.portalCalls).toHaveLength(0);
-    expect(server.report().outcomes[0]?.outcome.kind).toBe("abandoned");
+    expect(server.report().outcomes[0]?.outcome).toMatchObject({
+      kind: "abandoned",
+      reason: expect.stringMatching(/^staged-/),
+    });
+    // Nothing left the loopback platform: the qualified hosts are not in this registry, so the transport refuses them.
+    for (const [input] of f.fixture.request.mock.calls)
+      expect(new URL(input instanceof Request ? input.url : String(input)).origin).toBe(platformOrigin);
+  });
+  it("product executor registry abandons and pauses work that no shipped executor selects", async () => {
+    server = await startLoopback();
+    let registry: typeof import("../src/executors") | undefined;
+    const f = await compose(
+      (ports) => registry!.connectorExecutors(ports),
+      async () => {
+        registry = await import("../src/executors");
+        return import("../src/compose");
+      },
+    );
+    // The pairing drills serve this reservation to the shipped dist and expect this pause.
+    server.claims.push(syntheticUnsupportedClaim());
+    await f.fixture.alarm("connector-work");
+    expect(server.portalCalls).toHaveLength(0);
+    expect(server.report().outcomes[0]?.outcome).toEqual({ kind: "abandoned", reason: "claimant-cancelled" });
     expect(await f.product.background.status()).toMatchObject({
       state: "paused",
       pauseReason: "unsupported-operation",
     });
+    for (const [input] of f.fixture.request.mock.calls)
+      expect(new URL(input instanceof Request ? input.url : String(input)).origin).toBe(platformOrigin);
   });
   it("removed coordinator port has zero claims and kills the path witness", async () => {
     server = await startLoopback();

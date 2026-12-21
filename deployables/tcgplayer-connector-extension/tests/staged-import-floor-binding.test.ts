@@ -157,7 +157,7 @@ describe("synthetic staged-import production bootstrap binding, not provider qua
           if (!send) throw new Error("missing-production-send-port");
           // The planned read must be the qualified Staged read; the mutations go anywhere on the origin.
           for (const i of [0, 1, 2]) {
-            if (i === 1) await send.bind({ batchDigest: "b".repeat(64), csvHeader: [], members: [] });
+            if (i === 1) await send.bind({ batchDigest: "b".repeat(64), csvHeader: [], members: [] }, "5".repeat(64));
             await send.send(
               `synthetic-${i}`,
               new Request(`${providerOrigin}${i === 0 ? stagedReadPath : "/request"}`, { redirect: "error" }),

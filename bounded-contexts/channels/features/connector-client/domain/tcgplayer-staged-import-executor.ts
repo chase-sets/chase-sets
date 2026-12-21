@@ -1,5 +1,8 @@
 import { parseTcgplayerMoneyToMinorUnits } from "@chase-sets/tcgplayer-market-observations/live-export";
-import { StagedImportDispatchError } from "../../connector-feed/domain/staged-import-dispatch-policy";
+import {
+  StagedImportDispatchError,
+  stagedImportMaxBatchRows,
+} from "../../connector-feed/domain/staged-import-dispatch-policy";
 import {
   stagedSatisfiedReason,
   type ClaimedOperationOutcome,
@@ -13,7 +16,8 @@ import {
   type ExecutorResult,
   type OperationUnit,
 } from "./operation-protocol";
-import type { StagedBasisReader, StagedBasisRun } from "./staged-basis";
+import type { StagedBasisRun } from "./staged-basis";
+import { stagedSellerIdentityTimeoutMs } from "./staged-seller-identity";
 import {
   boundedResponseBody,
   StagedImportResponseOverflowError,
@@ -46,13 +50,16 @@ import {
   decodeTcgplayerStagedImportQualification,
   recordedTcgplayerStagedImportQualification,
   stagedImportProviderOrigin,
+  stagedImportReadUrls,
   tcgplayerStagedImportAuthority as authority,
   tcgplayerStagedImportContinuationMaxLength,
+  tcgplayerStagedImportHopCeilingMs,
   TcgplayerStagedImportQualificationError,
   type TcgplayerStagedImportAcknowledgement,
   type TcgplayerStagedImportHop,
   type TcgplayerStagedImportMutationHop,
   type TcgplayerStagedImportQualification,
+  type TcgplayerStagedImportReadQualification,
 } from "./tcgplayer-staged-import-qualification";
 import {
   deriveTcgplayerStagedImportExpectedState,
@@ -60,7 +67,7 @@ import {
   deriveTcgplayerStagedImportReconciliationVerdict,
   readStagedExport,
   preflightTcgplayerStagedImport,
-  tcgplayerStagedImportReadbackLimits as limits,
+  TcgplayerStagedImportReadbackError,
   type TcgplayerStagedImportReadback,
   type TcgplayerStagedImportReadbackMember,
   type TcgplayerStagedImportReadbackRow,
@@ -117,8 +124,6 @@ export type TcgplayerStagedImportExecutorPorts = Pick<ConnectorExecutorPorts, "c
      * and supplying any other record for it refuses construction.
      */
     qualification?: unknown;
-    /** Seller binding, pinned header and completeness discriminator for every Staged read. */
-    basis: StagedBasisReader;
     /**
      * Maps a post-mutation decision to the reservation's journaled result against its server-bound run.
      * Decisions reached before any write settle without a run, as Staged holds.
@@ -149,6 +154,9 @@ const mutationPaths: Readonly<Record<TcgplayerStagedImportMutationHop, string>> 
 const platformReadMs = 15_000;
 const parsingMs = 5_000;
 const reportMs = 15_000;
+// One seller identity read inside a dispatch. Its timeout starts before the read waits for its slot in the
+// shared request budget, so it bounds the wait and the read together.
+const identityMs = stagedSellerIdentityTimeoutMs;
 // Encoded form-body ceilings, checked against the longest admitted continuation before any write.
 export const tcgplayerStagedImportRequestMaxBytes: Readonly<Record<TcgplayerStagedImportMutationHop, number>> =
   Object.freeze({ initialize: 8_192, upload: 1_048_576, finalize: 8_192 });
@@ -307,15 +315,19 @@ function unreadVerdict(
 }
 
 /**
- * The qualified host runs only on the reviewed recorded record; injection is for loopback harnesses. The recorded
- * record lacks the seller binding and completeness discriminator a live Staged read needs, so the qualified host
- * refuses after decoding it. Issue: https://github.com/chase-sets/chase-sets/issues/12625
+ * The qualified host runs only on the reviewed recorded record; injection is for loopback harnesses. On either,
+ * a record without the read authority (the seller binding and the completeness rule a Staged read relies on)
+ * builds no executor. Issue: https://github.com/chase-sets/chase-sets/issues/12625
  */
-function qualificationFor(origin: string, injected: unknown): TcgplayerStagedImportQualification {
-  if (origin !== liveOrigin) return decodeTcgplayerStagedImportQualification(injected);
-  if (injected !== undefined) throw new TcgplayerStagedImportQualificationError("injected-qualification-refused");
-  decodeTcgplayerStagedImportQualification(recordedTcgplayerStagedImportQualification);
-  throw new TcgplayerStagedImportQualificationError("read-authority-unobserved");
+function qualificationFor(origin: string, injected: unknown): TcgplayerStagedImportReadQualification {
+  if (origin === liveOrigin && injected !== undefined)
+    throw new TcgplayerStagedImportQualificationError("injected-qualification-refused");
+  const qualification = decodeTcgplayerStagedImportQualification(
+    origin === liveOrigin ? recordedTcgplayerStagedImportQualification : injected,
+  );
+  const { stagedRead } = qualification;
+  if (!stagedRead) throw new TcgplayerStagedImportQualificationError("read-authority-unobserved");
+  return { ...qualification, stagedRead };
 }
 
 /** Exact cents; Staged exports write four decimal places ("0.2000"), and sub-cent digits refuse. */
@@ -608,8 +620,12 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
         : { body, headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" } }),
     });
 
+  /**
+   * One Staged read under the recorded completeness rule: a 200 CSV with a declared length, identity or gzip
+   * encoded, the pinned header, closed rows and a final terminator, within the hard cap. Which seller it
+   * belongs to is not in the export; the identity reads around the bracket bind that.
+   */
   async function read(
-    unit: OperationUnit,
     response: Response,
   ): Promise<
     | Readonly<{ kind: "read"; readback: TcgplayerStagedImportReadback; status: number; contentType: string }>
@@ -619,33 +635,21 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
     if (response.status === 401 || response.status === 403) return { kind: "refused", reason: "sign-in" };
     if (response.status !== 200 || !/^text\/csv(?:\s*;|$)/i.test(contentType))
       return { kind: "refused", reason: "authority-unavailable" };
-    const proof = ports.basis.inspect(response.headers);
-    if (!proof) return { kind: "refused", reason: "missing-completeness-discriminator" };
-    if (proof.connectionId !== unit.reservation.connectionId || proof.pairingId !== unit.reservation.pairingId)
-      return { kind: "refused", reason: "seller-changed" };
-    if (
-      proof.header.length !== qualification.readbackHeader.length ||
-      proof.header.some((column, index) => column !== qualification.readbackHeader[index])
-    )
-      return { kind: "refused", reason: "contract-changed" };
-    if (!Number.isSafeInteger(proof.expectedRows) || proof.expectedRows < 1)
-      return { kind: "refused", reason: "incomplete-readback" };
-    if (proof.expectedRows > limits.maxRows) return { kind: "refused", reason: "overflow-readback" };
     let parsed: TcgplayerStagedImportReadback;
     try {
       parsed = await readStagedExport(response, qualification.readbackHeader);
     } catch (error) {
       if (error instanceof StagedImportResponseOverflowError) return { kind: "refused", reason: "overflow-readback" };
+      if (error instanceof TcgplayerStagedImportReadbackError && error.code === "header-changed")
+        return { kind: "refused", reason: "contract-changed" };
+      // No declared length, or an encoding whose transfer is not checked against one: nothing proves the end.
+      if (error instanceof TcgplayerStagedImportReadbackError && error.code === "unframed")
+        return { kind: "refused", reason: "missing-completeness-discriminator" };
       return { kind: "refused", reason: "incomplete-readback" };
     }
     if (parsed.completeness?.kind === "overflow") return { kind: "refused", reason: "overflow-readback" };
-    // The bracket checks the proof against the observed rows and keeps their count even on refusal.
-    return {
-      kind: "read",
-      readback: { rows: parsed.rows, completeness: { kind: "complete", expectedRows: proof.expectedRows } },
-      status: response.status,
-      contentType,
-    };
+    if (parsed.completeness?.kind !== "complete") return { kind: "refused", reason: "incomplete-readback" };
+    return { kind: "read", readback: parsed, status: response.status, contentType };
   }
 
   async function liveSales(expected: TcgplayerLiveMoveExpectedState) {
@@ -710,7 +714,7 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
     dispatchDeadlineMs: 600_000,
     providerRequests: "tcgplayer-staged-import",
     providerOrigin: origin,
-    stagedBasis: ports.basis,
+    stagedBasis: Object.freeze({ ...stagedImportReadUrls(origin), header: qualification.readbackHeader }),
     async prepare(unit: OperationUnit, run?: StagedBasisRun) {
       if (
         !run ||
@@ -726,7 +730,7 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
       let initialize = "";
       if (run.composedRows.length) {
         try {
-          if (run.composedRows.length > 500) throw new Error("unfit");
+          if (run.composedRows.length > stagedImportMaxBatchRows) throw new Error("unfit");
           // Sized with the longest admitted continuation, so the real bodies can only be smaller or equal.
           const envelope = buildTcgplayerStagedImportEnvelope({
             classification: qualification.classification,
@@ -778,7 +782,8 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
               ...hopOrder.map((hop) => ({
                 requestId: stagedImportRequestId(hop),
                 kind: hop === "priorRead" || hop === "finalRead" ? ("read" as const) : ("mutation" as const),
-                maximumDurationMs: qualification.hops[hop].maximumDurationMs,
+                // A write keeps at least the bound the founder probe gave each request.
+                maximumDurationMs: tcgplayerStagedImportHopCeilingMs(qualification, hop),
               })),
               // The move and its fresh Live read, in the same reservation as the bracket that proved it.
               ...(moveStage && liveExpected
@@ -798,7 +803,9 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
             ]
           : [],
         platformReadMs,
-        parsingMs,
+        // The identity reads before the bind and after the final Staged read are charged with the parses
+        // they follow.
+        parsingMs: parsingMs + 2 * identityMs,
         reportMs,
       };
       prepared.set(unit.reservation.reservationId, { run, fileName, initialize, liveExpected });
@@ -824,7 +831,7 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
           return tcgplayerStagedImportHoldResult(unit, "authority-unavailable");
         throw error;
       }
-      const prior = await read(unit, priorResponse);
+      const prior = await read(priorResponse);
       if (prior.kind === "refused") return tcgplayerStagedImportHoldResult(unit, prior.reason);
       // Confirm the basis immediately before the first mutation; a changed basis writes nothing.
       const preflight = preflightTcgplayerStagedImport(prior.readback, members);
@@ -838,13 +845,17 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
       // The exact post-state the bracket must leave, so an ambiguous stop can be proven by one later read.
       const expected = await deriveTcgplayerStagedImportExpectedState(prior.readback, members);
       if (!expected) return tcgplayerStagedImportHoldResult(unit, "basis-diverged");
+      // The basis was read for one seller, and time has passed since. The same seller must be signed in for
+      // the read just taken and the writes that follow, so the server is sent a seller this session still is.
+      const signedIn = await staged.sellerCheck(run.seller);
+      if (signedIn !== "same")
+        return tcgplayerStagedImportHoldResult(unit, signedIn === "other" ? "seller-changed" : "authority-unavailable");
       // The server binds this exact run before the first write; a stated refusal writes nothing.
       try {
-        await staged.bind({
-          batchDigest: run.batchDigest,
-          csvHeader: Object.keys(run.composedRows[0]!),
-          members: run.members,
-        });
+        await staged.bind(
+          { batchDigest: run.batchDigest, csvHeader: Object.keys(run.composedRows[0]!), members: run.members },
+          run.seller,
+        );
       } catch (error) {
         if (error instanceof StagedImportDispatchError && error.code === "staged-import-bind-invalid")
           return tcgplayerStagedImportHoldResult(unit, "member-projection-mismatch");
@@ -858,6 +869,7 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
       await staged.remember({
         schemaVersion: 1,
         batchDigest: run.batchDigest,
+        seller: run.seller,
         uploadAttemptedAt,
         uploadFileName: fileName,
         expected,
@@ -887,10 +899,7 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
       }
 
       const counts = { preRows: prior.readback.rows.length, postRows: 0, members: members.length };
-      const final = await read(
-        unit,
-        await staged.send(stagedImportRequestId("finalRead"), request(authority.readPath)),
-      );
+      const final = await read(await staged.send(stagedImportRequestId("finalRead"), request(authority.readPath)));
       const verdict: TcgplayerStagedImportReadbackVerdict =
         final.kind === "read"
           ? deriveTcgplayerStagedImportReadbackVerdict({
@@ -908,6 +917,9 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
           : unreadVerdict(final.reason, counts);
       // An unproven final read is not a decision: the reservation stays unknown until one reconciliation read.
       if (verdict.kind !== "applied") return unknown();
+      // The reads prove the bracket only for the seller they were read for: the same one must still be signed in
+      // after the final read. Anyone else, or no answer, leaves the bracket unknown like an unproven read.
+      if ((await staged.sellerCheck(run.seller)) !== "same") return unknown();
       const stagedApplied = () =>
         ports.settle(unit, run, { kind: "staged", uploadAttemptedAt, uploadFileName: fileName, readback: verdict });
       const liveExpected = entry.liveExpected;
@@ -996,6 +1008,9 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
       const unread = { preRows: expected.preRows, postRows: 0, members: expected.members };
       // A read already spent by an earlier pass is never sent again; without its answer nothing is proven.
       if (reconciliation.read === "spent") return decide(unreadVerdict("authority-unavailable", unread));
+      // The one read is spent only on the seller the bracket ran for. Signed out, another seller or no answer
+      // keeps it pending, so signing back in can still prove the bracket.
+      if (!(await staged.sameSeller(reconciliation.seller))) return null;
       let response: Response;
       try {
         response = await staged.read(request(authority.readPath), {
@@ -1010,8 +1025,11 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
           return decide(unreadVerdict("authority-unavailable", unread));
         return null;
       }
-      const observed = await read(unit, response);
+      const observed = await read(response);
       if (observed.kind === "refused") return decide(unreadVerdict(observed.reason, unread));
+      // The read is spent; it proves the bracket only if the same seller is still signed in after it.
+      if (!(await staged.sameSeller(reconciliation.seller)))
+        return decide(unreadVerdict("authority-unavailable", unread));
       return decide(
         await deriveTcgplayerStagedImportReconciliationVerdict({
           expected,

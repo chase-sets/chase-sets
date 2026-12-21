@@ -62,5 +62,31 @@
 /></label>
 <button id="runReadOnly" disabled>Run read only</button
 ><button id="downloadReadOnly">Download read-only receipt</button>
+<h2>Move to Live run</h2>
+<p>
+  This run changes live price and quantity on two listings and then returns them. It needs neither the canary import nor
+  the debugger. Each step below sends its writes only after you type that step's phrase, and each one first reads Live
+  and Staged and stops before writing if they are not what the step expects. No write is ever sent twice. After any
+  stop, Stage restore reads Live and Staged again and stages only what returns the two rows to the baseline; Move
+  restore then moves one restore upload at a time. Requests start at least two seconds apart, and an export may take up
+  to three minutes. Each result names the step to arm next. The receipt records only closed classes, member names and
+  timings, never a row, a price, an identifier or a file name.
+</p>
+<label
+  >Fresh page export from Export From Live, taken before the first step
+  <input id="moveBaseline" type="file" accept=".csv,text/csv"
+/></label>
+<label
+  >Type the phrase of the step to arm it <input id="moveConfirmation" type="text" autocomplete="off" spellcheck="false"
+/></label>
+<button id="moveStageCanary" data-step="stage-canary" data-phrase="STAGE CANARY" disabled>
+  1. Stage canary (type STAGE CANARY)</button
+><button id="moveMoveCanary" data-step="move-canary" data-phrase="MOVE CANARY TO LIVE" disabled>
+  2. Move canary to Live (type MOVE CANARY TO LIVE)</button
+><button id="moveStageRestore" data-step="stage-restore" data-phrase="STAGE RESTORE" disabled>
+  3. Stage restore (type STAGE RESTORE)</button
+><button id="moveMoveRestore" data-step="move-restore" data-phrase="MOVE RESTORE TO LIVE" disabled>
+  4. Move restore to Live (type MOVE RESTORE TO LIVE)</button
+><button id="downloadMove">Download Move to Live receipt</button>
 <pre id="status">Stopped</pre>
 <script type="module" src="options.js"></script>

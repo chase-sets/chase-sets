@@ -81,7 +81,7 @@ async function at(row: Row) {
     withExecutor(f, {
       dispatchOnce: async (_unit, _signal, _pull, stagedImport) => {
         await stagedImport!.send("synthetic-hop-0", hop());
-        await stagedImport!.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] });
+        await stagedImport!.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] }, "5".repeat(64));
         await stagedImport!.send("synthetic-hop-1", hop());
         throw new Error("synthetic-loss-after-mutation");
       },

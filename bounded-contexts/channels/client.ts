@@ -23,7 +23,10 @@ export type {
 export { createConnectorBackground } from "./features/connector-client/domain/connector-background";
 export { buildConnectorManifest } from "./features/connector-client/domain/connector-manifest";
 export { createConnectorOperationCoordinator } from "./features/connector-client/domain/operation-coordinator";
-export { createTcgplayerScheduler } from "./features/connector-client/domain/tcgplayer-scheduler";
+export {
+  createTcgplayerScheduler,
+  tcgplayerLaneDefaults,
+} from "./features/connector-client/domain/tcgplayer-scheduler";
 export { measureStagedExportOnce } from "./features/connector-client/domain/staged-export-measurement";
 export {
   stagedImportMembershipDigest,
@@ -31,6 +34,7 @@ export {
 } from "./features/connector-client/domain/staged-import-dispatch";
 export {
   decodeTcgplayerStagedImportQualification,
+  recordedTcgplayerStagedImportQualification,
   tcgplayerStagedImportGrammarVersion,
 } from "./features/connector-client/domain/tcgplayer-staged-import-qualification";
 export type {
@@ -39,6 +43,11 @@ export type {
 } from "./features/connector-client/domain/tcgplayer-staged-import-qualification";
 // The qualified acknowledgement check, shared with the founder's one-session qualification probe.
 export { acknowledge as acknowledgeTcgplayerStagedImportHop } from "./features/connector-client/domain/tcgplayer-staged-import-executor";
+// The seller extension registers the staged-import executor, which builds only on the recorded qualification.
+export {
+  createTcgplayerStagedImportExecutor,
+  tcgplayerStagedImportRunSettlement,
+} from "./features/connector-client/domain/tcgplayer-staged-import-executor";
 export type {
   StagedImportSend,
   StagedImportPreparation,
@@ -60,6 +69,23 @@ export {
   tcgplayerLiveExportAuthority,
   type TcgplayerLiveExportAuthority,
 } from "./features/connector-client/domain/live-export-authority";
+// The Move to Live qualification record and its Live read, shared with the founder's qualification probe.
+export {
+  decodeTcgplayerMoveToLiveQualification,
+  tcgplayerMoveToLiveAcknowledgementMaxBytes,
+  tcgplayerMoveToLiveAdmittedFormKeys,
+  tcgplayerMoveToLiveAuthority,
+  tcgplayerMoveToLiveGrammarVersion,
+  tcgplayerMoveToLiveVisibilityCeilingMs,
+} from "./features/connector-client/domain/tcgplayer-move-to-live-qualification";
+export type { TcgplayerMoveToLiveQualification } from "./features/connector-client/domain/tcgplayer-move-to-live-qualification";
+export {
+  parseTcgplayerLiveMoveRead,
+  tcgplayerLiveMoveMaxMembers,
+  tcgplayerLiveMoveReadbackCeilings,
+} from "./features/connector-client/domain/tcgplayer-live-move-readback-verdict";
+// The executors' JSON reading, so the probe refuses the acknowledgements they refuse.
+export { parseStrictJson } from "./features/connector-client/domain/strict-json";
 export { createConnectorRetentionStore } from "./features/connector-client/domain/connector-retention-store";
 export {
   decodeTcgplayerStagedImportFieldClassification,
