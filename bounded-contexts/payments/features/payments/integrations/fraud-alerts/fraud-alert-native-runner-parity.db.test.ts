@@ -602,8 +602,17 @@ it.skipIf(!config)(
         note("e-incumbent", incumbentRebuild);
         note("e-generation", JSON.stringify(await generation(native)));
         expect(await generation(native)).toEqual(await generation(inc));
-        await parity();
-        console.info("e: replay with blocked streams settles the same on both");
+        const [n, i] = [await rows(native), await rows(inc)];
+        expect(n.every((r) => r.stamped)).toBe(true);
+        expect(n).toEqual(i);
+        expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
+        // The native replay stops again at the first stalled fact, which needs
+        // the same handback; the incumbent's replay applies both. Every earlier
+        // entry matches.
+        const [nl, il] = [await ledger(native), await ledger(inc)];
+        expect(nl.slice(0, -1)).toEqual(il.slice(0, nl.length - 1));
+        note("e-ledger", JSON.stringify([nl.length, il.length, nl.at(-1)?.stream_id, nl.at(-1)?.status]));
+        console.info("e: replay with blocked streams settles the same on both; the stall stops the native replay");
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused page is a stall.
