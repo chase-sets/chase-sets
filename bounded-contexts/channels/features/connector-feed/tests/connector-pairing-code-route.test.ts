@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createConnectorFeedRuntime } from "../api/runtime";
 import { createSellerConnectorRoutes } from "../api/routes";
+import { decodeConnectorPairingDetail } from "../domain/codecs";
 import { ConnectorPairingError } from "../domain/contracts";
 
 const actor = {
@@ -34,7 +35,9 @@ function harness() {
       headers: { "Content-Type": "application/json" },
       body,
     });
-  return { create, post };
+  const detail = vi.spyOn(service, "detail");
+  const read = () => app.request("http://localhost/connection_test/connector-pairing");
+  return { create, post, detail, read };
 }
 
 describe("seller connector pairing code route", () => {
@@ -59,6 +62,26 @@ describe("seller connector pairing code route", () => {
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: "invalid-request" });
     expect(h.create).not.toHaveBeenCalled();
+  });
+
+  it("answers the pairing with whether its grantor is still on the account", async () => {
+    const h = harness();
+    const orphaned = {
+      state: "paired",
+      pairingId: "pair_test",
+      revision: 2,
+      codeExpiresAt: "2026-12-21T15:10:00.000Z",
+      lastSeenAt: "2026-12-21T15:30:00.000Z",
+      grantorActive: false,
+    } as const;
+    h.detail.mockResolvedValue(orphaned);
+    const response = await h.read();
+    expect(response.status).toBe(200);
+    expect(decodeConnectorPairingDetail(await response.json())).toEqual(orphaned);
+    expect(h.detail).toHaveBeenLastCalledWith(
+      { accountId: actor.accountId, connectionId: "connection_test" },
+      expect.any(Function),
+    );
   });
 
   it("answers a kept live pairing with 409 and no code", async () => {

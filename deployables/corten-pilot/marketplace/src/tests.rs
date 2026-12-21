@@ -5989,6 +5989,8 @@ async fn anyone_reads_an_item_with_its_best_listing_and_its_market() {
         "the market summary styles only its price: {html}"
     );
     assert!(page.contains("Best available listing $389.00 Card Vault \u{b7} 2 available"), "{page}");
+    assert!(html.contains("intent-links"), "the market intent rail has a named hierarchy hook: {html}");
+    assert!(html.contains(r#"id="item-choice-intent-buy""#), "the current buy intent remains addressable: {html}");
     // The book: the buyable listings in the API's order, the lowest marked, the limit shown.
     assert!(page.contains("3 active listings"), "{page}");
     let (vault, chase) = (page.find("$389.00 Lowest price").unwrap(), page.find("$412.50").unwrap());
@@ -7840,15 +7842,14 @@ async fn an_item_with_more_than_one_picture_shows_one_at_a_time_picked_by_its_th
 }
 
 #[tokio::test]
-async fn an_item_with_no_picture_and_no_fallback_shows_the_game_neutral_placeholder() {
+async fn an_item_with_no_picture_and_no_fallback_shows_a_neutral_catalog_imagery_state() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/items/unpictured", None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    let placeholder = "http://localhost:7753/fake-cdn/assets/product-image-placeholder.svg";
-    assert!(html.contains(&format!(r#"src="{placeholder}""#)), "{html}");
-    assert!(html.contains(r#"alt="Default product image""#), "{html}");
-    assert!(html.contains(&format!(r#"<meta property="og:image" content="{placeholder}""#)), "{html}");
-    assert!(!html.contains("Image coming soon") && !html.contains("item-detail__gallery"), "{html}");
+    assert!(html.contains("Image coming soon") && html.contains("Catalog imagery has not been added"), "{html}");
+    assert!(!html.contains("product-image-placeholder") && !html.contains("Default product image"), "{html}");
+    assert!(!html.contains("property=\"og:image\""), "a missing Catalog rendition has no social image: {html}");
+    assert!(!html.contains("item-detail__gallery"), "{html}");
     // One picture and no fallback: the picture alone, without the placeholder.
     let (status, _, html) = pilot.send(get("/items/one-picture", None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
@@ -25121,8 +25122,10 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
         | "conn_ext_expired"
         | "conn_ext_down"
         | "conn_ext_refused"
-        | "conn_ext_raced" => Some("active"),
-        "conn_paused" => Some("paused"),
+        | "conn_ext_raced"
+        | "conn_ext_orphaned"
+        | "conn_ext_orphan_kept" => Some("active"),
+        "conn_paused" | "conn_ext_orphan_paused" => Some("paused"),
         _ => None,
     };
     let transition = |refused: bool, id: &str, to: &str| {
@@ -25250,25 +25253,37 @@ const PAIRING_CODE: &str = "pairing-code-secret-sentinel-0123456789abc";
 /// conn_ext_down cannot be read or asked (503), and conn_ext_refused is refused a request (403,
 /// as Channels answers a connection that is no longer active). conn_ext_raced reads unpaired, then
 /// paired once asked, as if the extension paired in between, and Channels refuses the request with
-/// 409 as it keeps a live pairing. The rest are unpaired. A request takes exactly
-/// `{"keepPaired":true}` and answers a code that ends at 15:10.
+/// 409 as it keeps a live pairing. conn_ext_orphaned, conn_ext_orphan_paused (a paused connection)
+/// and conn_ext_orphan_kept are paired by someone who has left the account; a request replaces
+/// that pairing, but conn_ext_orphan_kept's Channels still keeps it (409). The rest are unpaired.
+/// A request takes exactly `{"keepPaired":true}` and answers a code that ends at 15:10. Only
+/// conn_ext_paired and the three paired by someone who left say whether the grantor is still on
+/// the account, as an older Channels says nothing.
 fn connector_pairing_api(method: &str, id: &str, rest: &str, body: &str, asked: bool) -> Response {
-    let detail = |state: &str, expires: Option<&str>, seen: Option<&str>| {
+    let detail = |state: &str, expires: Option<&str>, seen: Option<&str>, grantor: Option<bool>| {
         let paired = state != "unpaired";
-        Json(json!({ "state": state, "pairingId": if paired { json!("pair_1") } else { Value::Null },
-                     "revision": if paired { json!(1) } else { Value::Null }, "codeExpiresAt": expires, "lastSeenAt": seen }))
-        .into_response()
+        let mut answer = json!({ "state": state, "pairingId": if paired { json!("pair_1") } else { Value::Null },
+                     "revision": if paired { json!(1) } else { Value::Null }, "codeExpiresAt": expires, "lastSeenAt": seen });
+        if let Some(active) = grantor {
+            answer["grantorActive"] = json!(active);
+        }
+        Json(answer).into_response()
     };
     let refused = |status: StatusCode, code: &str| (status, Json(json!({ "error": code }))).into_response();
     match (method, rest, id) {
         (_, _, "conn_ext_down") => refused(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
-        ("GET", "", "conn_ext_paired") => detail("paired", Some("2026-12-21T14:00:00.000Z"), Some("2026-12-21T15:30:00.000Z")),
-        ("GET", "", "conn_ext_waiting") => detail("code", Some("2026-12-21T15:10:00.000Z"), None),
-        ("GET", "", "conn_ext_expired") => detail("expired", Some("2026-12-21T14:00:00.000Z"), None),
-        ("GET", "", "conn_ext_raced") if asked => detail("paired", Some("2026-12-21T14:00:00.000Z"), None),
-        ("GET", "", _) => detail("unpaired", None, None),
+        ("GET", "", "conn_ext_paired") => {
+            detail("paired", Some("2026-12-21T14:00:00.000Z"), Some("2026-12-21T15:30:00.000Z"), Some(true))
+        }
+        ("GET", "", "conn_ext_orphaned" | "conn_ext_orphan_paused" | "conn_ext_orphan_kept") => {
+            detail("paired", Some("2026-12-21T14:00:00.000Z"), Some("2026-12-21T15:30:00.000Z"), Some(false))
+        }
+        ("GET", "", "conn_ext_waiting") => detail("code", Some("2026-12-21T15:10:00.000Z"), None, None),
+        ("GET", "", "conn_ext_expired") => detail("expired", Some("2026-12-21T14:00:00.000Z"), None, None),
+        ("GET", "", "conn_ext_raced") if asked => detail("paired", Some("2026-12-21T14:00:00.000Z"), None, None),
+        ("GET", "", _) => detail("unpaired", None, None, None),
         ("POST", "/code", "conn_ext_refused") => refused(StatusCode::FORBIDDEN, "authorization-refused"),
-        ("POST", "/code", "conn_ext_raced") => refused(StatusCode::CONFLICT, "conflict"),
+        ("POST", "/code", "conn_ext_raced" | "conn_ext_orphan_kept") => refused(StatusCode::CONFLICT, "conflict"),
         ("POST", "/code", _) if body == r#"{"keepPaired":true}"# => {
             Json(json!({ "pairingId": "pair_2", "revision": 1, "code": PAIRING_CODE,
                                                              "expiresAt": "2026-12-21T15:10:00.000Z" }))
@@ -26232,6 +26247,75 @@ async fn extension_pairing_from_a_stale_page_never_replaces_a_pairing_or_pairs_a
     let (status, _, _) = pilot.send(post("/account/channels/conn_missing/extension-pairing", "channeler", "", true)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(pairing_requests(&pilot).len(), 1);
+}
+
+/// What the panel says of a pairing made by someone who has left the account, as the page escapes it.
+const ORPHANED: &str = "Paired by someone who&#39;s no longer on this account, so TCGplayer sync has stopped.";
+
+#[tokio::test]
+async fn extension_pairing_by_someone_who_left_the_account_says_sync_stopped_and_offers_to_pair_again() {
+    let pilot = Pilot::new().await;
+    let form = |id: &str| format!(r#"action="/account/channels/{id}/extension-pairing" data-patch"#);
+    // Sync has stopped, in plain words, with the one action and nothing that reads as healthy.
+    let (status, _, html) = pilot.send(get("/account/channels/conn_ext_orphaned", Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    assert!(words.contains(ORPHANED), "{words}");
+    assert!(words.contains("Pair the extension in your browser to start syncing again."), "{words}");
+    assert!(!words.contains("Your extension is paired.") && !words.contains("Last checked in"), "{words}");
+    assert!(html.contains(&form("conn_ext_orphaned")) && html.contains(PAIR_LABEL), "the one action: {html}");
+    assert!(!words.contains("Start pairing again"), "{words}");
+    assert!(html.contains("<summary>How pairing works</summary>"), "{html}");
+    assert!(pairing_requests(&pilot).is_empty(), "drawing the page asks nothing");
+
+    // Without a script: Channels is asked, keeping only a working pairing, and the page returns to the panel.
+    let action = "/account/channels/conn_ext_orphaned/extension-pairing";
+    let (status, headers, _) = pilot.send(post(action, "channeler", "", false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/account/channels/conn_ext_orphaned#extension-pairing");
+    // With a script: the panel in place, saying to finish in the extension, never showing the code.
+    let (status, _, html) = pilot.send(post(action, "channeler", "", true)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    assert!(html.contains(r#"id="extension-pairing""#), "{html}");
+    assert!(words.contains("Finish pairing in the extension") && !words.contains(ORPHANED), "{words}");
+    assert!(!html.contains(PAIRING_CODE), "the request's code is never shown: {html}");
+    let asked =
+        ("/api/channels/connections/conn_ext_orphaned/connector-pairing/code".to_owned(), r#"{"keepPaired":true}"#.to_owned());
+    assert_eq!(pairing_requests(&pilot), [asked.clone(), asked]);
+
+    // Paused: sync has stopped and resuming comes first, so there is no action and none is asked.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_ext_orphan_paused", Some("channeler"))).await;
+    let words = text(&html);
+    assert!(words.contains(ORPHANED) && words.contains("Resume this connection to pair your extension."), "{words}");
+    assert!(!words.contains("to start syncing again.") && !html.contains(&form("conn_ext_orphan_paused")), "{html}");
+    let paused = "/account/channels/conn_ext_orphan_paused/extension-pairing";
+    let (status, _, html) = pilot.send(post(paused, "channeler", "", true)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(text(&html).contains("so pairing didn&#39;t start.") && text(&html).contains(ORPHANED), "{html}");
+    assert_eq!(pairing_requests(&pilot).len(), 2);
+
+    // A Channels that still keeps that pairing answers 409: the panel says pairing could not
+    // start and still shows what is wrong and the action, never that the extension is paired.
+    let kept = "/account/channels/conn_ext_orphan_kept/extension-pairing";
+    let (status, _, html) = pilot.send(post(kept, "channeler", "", true)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    let words = text(&html);
+    assert!(words.contains("Pairing could not start. Try again.") && words.contains(ORPHANED), "{words}");
+    assert!(!words.contains("already paired") && html.contains(&form("conn_ext_orphan_kept")), "{html}");
+    let (status, _, html) = pilot.send(post(kept, "channeler", "", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(text(&html).contains("Pairing could not start. Try again.") && text(&html).contains(ORPHANED), "{html}");
+    assert_eq!(pairing_requests(&pilot).len(), 4);
+
+    // Asking still needs channels.manage, before Channels is asked.
+    for session in ["channel_reader", "channel_stock"] {
+        let (status, _, _) = pilot.send(post(action, session, "", false)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{session}");
+        let (_, _, html) = pilot.send(get("/account/channels/conn_ext_orphaned", Some(session))).await;
+        assert!(!text(&html).contains(ORPHANED), "{session}: {html}");
+    }
+    assert_eq!(pairing_requests(&pilot).len(), 4);
 }
 
 const EBAY_SCREEN: &str = "/account/channels/ebay";

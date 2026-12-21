@@ -312,8 +312,9 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
 pub struct ExtensionPairingId;
 
 /// A TCGplayer connection's Chase Sets extension, as Channels answers its pairing: paired, with
-/// when it last checked in; waiting for the seller to finish in the extension before the request
-/// ends; or, while the connection is active and nothing is paired, Pair this browser's extension.
+/// when it last checked in; paired by someone no longer on the account, so sync has stopped;
+/// waiting for the seller to finish in the extension before the request ends; or, while the
+/// connection is active and nothing working is paired, Pair this browser's extension.
 /// How pairing works is behind a disclosure. The action posts and works without a script; with
 /// one, Channels' answer replaces this panel. Nothing is offered when the pairing could not be
 /// read, as asking again replaces a pairing.
@@ -331,6 +332,14 @@ pub fn ExtensionPairingPanel<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Patc
                 }
                 match &panel.pairing {
                     None => { <p class={Muted}>{p.extension_pairing_unavailable()}</p> }
+                    Some(pairing) if pairing.orphaned() => {
+                        <div class={Banner} data-tone="warning" role="status">
+                            <p class={Strong}>{p.extension_pairing_orphaned()}</p>
+                            if panel.active {
+                                <p>{p.extension_pairing_orphaned_next()}</p>
+                            }
+                        </div>
+                    }
                     Some(pairing) if pairing.state == "paired" => {
                         <p class={Strong}>{p.extension_pairing_paired()}</p>
                         <p class={Muted}>
@@ -366,7 +375,7 @@ pub fn ExtensionPairingPanel<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Patc
                             <button type="submit" class={Button}>{p.extension_pairing_pair()}</button>
                         }
                     </form>
-                } else if panel.paused && state.is_some_and(|state| state != "paired") {
+                } else if panel.paused && panel.pairing.as_ref().is_some_and(|pairing| !pairing.holds()) {
                     <p class={Muted}>{p.extension_pairing_resume()}</p>
                 }
                 <details>

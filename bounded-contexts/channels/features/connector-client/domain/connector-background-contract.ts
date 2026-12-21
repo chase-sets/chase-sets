@@ -36,6 +36,13 @@ export type ConnectorStatus = Readonly<{
   needsHistoryAccess?: boolean;
   /** Present only while unpaired after a Pair that did not finish. */
   pairingFailure?: ConnectorPairingFailure;
+  /**
+   * Present only while paired after the platform refused this pairing's last claim or report (403),
+   * as it does once the person who paired is no longer on the seller account. The pairing still
+   * sends in what it sees but is given no work, so nothing syncs until someone on the account pairs
+   * again from the connection page. An accepted claim ends it.
+   */
+  workRefused?: true;
 }>;
 type Sender = Readonly<{ id?: string; origin?: string }>;
 type Result = Readonly<{ ok: true; status: ConnectorStatus }> | Readonly<{ ok: false; error: "message-refused" }>;

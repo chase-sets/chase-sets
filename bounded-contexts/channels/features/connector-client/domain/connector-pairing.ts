@@ -3,6 +3,8 @@ import { closedRecord, connectorValue } from "./extension-records";
 import { TCGPLAYER_CONNECTOR_REDIRECT_URI } from "./identity";
 
 export const pairingSessionKey = "channel-connector-pairing";
+/** Session only: the connection whose pairing the platform last refused a claim or report. */
+export const workRefusedSessionKey = "channel-connector-work-refused";
 export const defaultPollWindowSeconds = 60;
 export function pollWindow(value: number = defaultPollWindowSeconds) {
   if (!Number.isInteger(value) || value < 1 || value > 3600) throw new Error("invalid-poll-window");
