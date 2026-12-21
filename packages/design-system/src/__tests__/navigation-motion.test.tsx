@@ -79,7 +79,7 @@ describe("useNavigationScroll", () => {
     act(() => rerender(<Harness locationKey="detail" navigationType="push" settleFrames={2} />));
     Object.defineProperty(window, "scrollY", { configurable: true, value: 84 });
     act(() => rerender(<Harness locationKey="home" navigationType="pop" settleFrames={2} />));
-    act(() => window.dispatchEvent(new Event("scroll")));
+    void act(() => window.dispatchEvent(new Event("scroll")));
     flush();
 
     expect(scrollTo).not.toHaveBeenCalled();
