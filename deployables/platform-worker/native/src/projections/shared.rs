@@ -329,6 +329,8 @@ groups! {
         streams: &[];
     "return-label" => chase_sets_support_return_label_runner,
         streams: &[];
+    "support-email" => chase_sets_support_request_email_runner,
+        streams: chase_sets_support_request_email_runner::STREAM_PREFIXES;
     "price-fulfill" => chase_sets_pricing_fulfillment_input_runner,
         streams: &[];
     "price-market" => chase_sets_pricing_market_input_runner,

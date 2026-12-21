@@ -325,6 +325,9 @@ infrastructure/**/target
 !bounded-contexts/platform-operations/features/support-requests/integrations/source/return-label-runner/**/*.rs
 !bounded-contexts/platform-operations/features/support-requests/integrations/source/return-label-runner/**/Cargo.toml
 !bounded-contexts/platform-operations/features/support-requests/integrations/source/return-label-runner/**/Cargo.lock
+!bounded-contexts/platform-operations/features/support-requests/integrations/transactional-email/support-email-runner/**/*.rs
+!bounded-contexts/platform-operations/features/support-requests/integrations/transactional-email/support-email-runner/**/Cargo.toml
+!bounded-contexts/platform-operations/features/support-requests/integrations/transactional-email/support-email-runner/**/Cargo.lock
 !bounded-contexts/pricing/features/economics/read-model/economics-override-runner/**/*.rs
 !bounded-contexts/pricing/features/economics/read-model/economics-override-runner/**/Cargo.toml
 !bounded-contexts/pricing/features/economics/read-model/economics-override-runner/**/Cargo.lock
@@ -488,6 +491,7 @@ bounded-contexts/platform-operations/features/commercial-terms-attention/read-mo
 bounded-contexts/platform-operations/features/support-requests/integrations/source/affected-line-amount-runner/**/target
 bounded-contexts/platform-operations/features/support-requests/integrations/source/order-source-runner/**/target
 bounded-contexts/platform-operations/features/support-requests/integrations/source/return-label-runner/**/target
+bounded-contexts/platform-operations/features/support-requests/integrations/transactional-email/support-email-runner/**/target
 bounded-contexts/pricing/features/economics/read-model/economics-override-runner/**/target
 bounded-contexts/pricing/features/market-estimates/read-model/market-estimate-runner/**/target
 bounded-contexts/pricing/features/market-trades/integrations/source/shipping-evidence-runner/**/target

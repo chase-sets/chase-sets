@@ -485,6 +485,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "support-return-label-source-projection",
     sourceContextName: "fulfillment",
   }),
+  "support-email": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "support-request-transactional-email-projection",
+    sourceContextName: "platform-operations",
+  }),
   "price-fulfill": Object.freeze({
     targetContextName: "pricing",
     projectionName: "pricing-fulfillment-input-projection",
