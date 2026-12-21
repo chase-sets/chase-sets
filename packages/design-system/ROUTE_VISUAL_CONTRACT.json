@@ -17,6 +17,30 @@
       "deployables/corten-pilot/scripts/smoke-seller-workbench.mjs",
       "deployables/corten-pilot/scripts/smoke-market-support.mjs"
     ],
+    "scriptRequirements": {
+      "deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs": [
+        "page.screenshot",
+        "forcedColors",
+        "reducedMotion",
+        "/search",
+        "/items/",
+        "/account/cart",
+        "/checkout/"
+      ],
+      "deployables/corten-pilot/scripts/smoke-seller-workbench.mjs": [
+        "page.screenshot",
+        "forcedColors",
+        "reducedMotion",
+        "/account/inventory",
+        "/account/listings"
+      ],
+      "deployables/corten-pilot/scripts/smoke-market-support.mjs": [
+        "page.screenshot",
+        "forcedColors",
+        "reducedMotion",
+        "/account/support/"
+      ]
+    },
     "routeCoverage": {
       "landing": ["deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs"],
       "browse": ["deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs"],

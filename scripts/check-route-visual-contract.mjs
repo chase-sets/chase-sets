@@ -50,6 +50,28 @@ if (
   JSON.stringify(["viewport", "theme", "motion", "forcedColors", "state"])
 )
   fail("evidence must require every visual dimension");
+const scriptRequirements = contract.evidence?.scriptRequirements;
+if (!scriptRequirements || typeof scriptRequirements !== "object" || Array.isArray(scriptRequirements)) {
+  fail("evidence must declare source requirements for every capture script");
+}
+if (JSON.stringify(Object.keys(scriptRequirements).sort()) !== JSON.stringify([...expectedCaptureScripts].sort())) {
+  fail("evidence script requirements must cover exactly the maintained capture scripts");
+}
+for (const script of expectedCaptureScripts) {
+  const requirements = scriptRequirements[script];
+  if (
+    !Array.isArray(requirements) ||
+    requirements.length === 0 ||
+    requirements.some((value) => typeof value !== "string" || !value)
+  ) {
+    fail(`capture script ${script} needs non-empty source requirements`);
+  }
+  const source = readFileSync(path.join(repoRoot, script), "utf8");
+  for (const requirement of requirements) {
+    if (!source.includes(requirement))
+      fail(`capture script ${script} is missing required evidence marker ${requirement}`);
+  }
+}
 if (
   !contract.evidence?.routeCoverage ||
   JSON.stringify(Object.keys(contract.evidence.routeCoverage).sort()) !==
