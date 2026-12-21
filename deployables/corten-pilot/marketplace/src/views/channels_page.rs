@@ -12,6 +12,7 @@ use corten::{
     prelude::*,
 };
 
+use super::EmptyState;
 use crate::{
     api::{
         AutomaticSales, ChannelConnection, ChannelPublication, ChannelPublicationSummary, IngestReceipt, ManualSyncPanel,
@@ -132,10 +133,9 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
                         </div>
                     }
                     Some(page) if page.items.is_empty() => {
-                        <div class={Banner} role="status">
-                            <p class={Strong}>{t.connections_empty_title()}</p>
+                        <EmptyState title={t.connections_empty_title()}>
                             <p>{t.connections_empty_description()}</p>
-                        </div>
+                        </EmptyState>
                     }
                     Some(page) => {
                         <ul class={Cards} role="list">
@@ -1048,10 +1048,9 @@ pub fn ChannelPublicationsPage<'a>(t: ChannelsMsg, p: Pilot, connections: &'a [C
             <section class={Section} aria-labelledby="publication-connections">
                 <h2 id="publication-connections" class={PartTitle}>{t.publication_connections()}</h2>
                 if connections.is_empty() {
-                    <div class={Banner} role="status">
-                        <p class={Strong}>{t.publication_empty_title()}</p>
+                    <EmptyState title={t.publication_empty_title()}>
                         <p>{t.publication_empty_description()}</p>
-                    </div>
+                    </EmptyState>
                 } else {
                     <ul class={Cards} role="list">
                         for connection in connections {
