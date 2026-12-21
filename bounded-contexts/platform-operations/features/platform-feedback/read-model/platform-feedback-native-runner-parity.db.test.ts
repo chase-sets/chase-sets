@@ -142,7 +142,9 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
       composeModuleSchemaSql({ schemaSql: [platformFeedbackSchemaSql, realtimeOutboxSchemaSql].join("\n\n") }),
     );
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
-  await source.query("GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO feedback_source_reader");
+  await source.query(
+    "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO feedback_source_reader",
+  );
   // A pass upserts and updates both pages and writes the realtime outbox;
   // replay-only recovery truncates nothing. The reset clears the
   // subscription's ledger, checkpoint and marker.
@@ -436,9 +438,19 @@ it.skipIf(!config)(
           ...data,
         });
       const review = (id: string, data: Record<string, unknown> = {}, streamId = stream(id)) =>
-        appendTo(streamId, type("reviewed"), { feedbackId: id, reviewedByUserId: "usr_op", reviewedAt: later, ...data });
+        appendTo(streamId, type("reviewed"), {
+          feedbackId: id,
+          reviewedByUserId: "usr_op",
+          reviewedAt: later,
+          ...data,
+        });
       const archive = (id: string, data: Record<string, unknown> = {}) =>
-        appendTo(stream(id), type("archived"), { feedbackId: id, archivedByUserId: "usr_op", archivedAt: later, ...data });
+        appendTo(stream(id), type("archived"), {
+          feedbackId: id,
+          archivedByUserId: "usr_op",
+          archivedAt: later,
+          ...data,
+        });
       const noteOn = (id: string, data: Record<string, unknown> = {}, streamId = stream(id)) =>
         appendTo(streamId, type("operator-note-recorded"), {
           feedbackId: id,
