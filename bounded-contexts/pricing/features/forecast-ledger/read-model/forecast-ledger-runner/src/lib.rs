@@ -122,16 +122,19 @@ struct Entry<'a> {
 
 /// The insert for an evaluation's payload; `position` is
 /// `event.globalPosition`.
-pub fn plan_data(data: &Map<String, Value>, position: i64) -> Result<Option<Statement>, Stop> {
+pub fn plan_data<'a>(
+    data: &'a Map<String, Value>,
+    position: i64,
+) -> Result<Option<Statement>, Stop> {
     let entries = priced_ledger_entries(data)?;
     if entries.is_empty() {
         return Ok(None);
     }
-    let all = |read: fn(&Entry<'_>) -> Option<&Value>, name| {
+    let all = |read: fn(&Entry<'a>) -> Option<&'a Value>, name| {
         column(entries.iter().map(|e| read(e)), name)
     };
     let shared = |name: &'static str| column(entries.iter().map(|_| data.get(name)), name);
-    let texts = |read: fn(&Entry<'_>) -> &str| {
+    let texts = |read: for<'e> fn(&'e Entry<'a>) -> &'e str| {
         let mut out = String::from("{");
         for (i, entry) in entries.iter().enumerate() {
             if i > 0 {

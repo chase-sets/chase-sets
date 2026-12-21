@@ -482,15 +482,17 @@ it.skipIf(!config)(
         await ts();
         await parity();
         const a = await rows(native);
-        expect(a.map((r) => r.entry_id).sort()).toEqual([
-          'ev,{2}"\\:lst "q"\\{,}:incumbent:g_1@2',
-          'ev,{2}"\\:lst "q"\\{,}:shadow:g_4@3:',
-          'ev,{2}"\\:lst_6:incumbent:g_5@1',
-          "ev_1:lst_1:incumbent:g_1@1",
-          "ev_1:lst_1:shadow:g_2@1:0",
-          "ev_1:lst_2:incumbent:g_1@1",
-          "ev_3:lst_7:incumbent:g_1@1",
-        ].sort());
+        expect(a.map((r) => r.entry_id).sort()).toEqual(
+          [
+            'ev,{2}"\\:lst "q"\\{,}:incumbent:g_1@2',
+            'ev,{2}"\\:lst "q"\\{,}:shadow:g_4@3:',
+            'ev,{2}"\\:lst_6:incumbent:g_5@1',
+            "ev_1:lst_1:incumbent:g_1@1",
+            "ev_1:lst_1:shadow:g_2@1:0",
+            "ev_1:lst_2:incumbent:g_1@1",
+            "ev_3:lst_7:incumbent:g_1@1",
+          ].sort(),
+        );
         console.info("a: incumbent and shadow entries, quoting, rendering, repeats and filters");
 
         // Hand the leased checkpoint to the incumbent on the native target and back.
