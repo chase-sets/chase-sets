@@ -125,6 +125,8 @@ const pairButton = (page: Page) => page.getByRole("button", { name: "Pair this b
 const trying = (page: Page) => page.getByText("Pairing with the Chase Sets extension in this browser.");
 const unfinished = (page: Page) =>
   page.getByText("The extension in this browser hasn't finished pairing.", { exact: false });
+const elsewhere = (page: Page) =>
+  page.getByText("The extension in this browser is already paired to a different connection", { exact: false });
 const local = "Uses only the local Corten marketplace binary.";
 
 test("seller pairs the extension in this browser with one press @marketplace-seller @browser-e2e-seed", async ({
@@ -196,6 +198,25 @@ test("seller is told to finish in the extension when it does not pair, and check
   });
 });
 
+test("seller is told when this browser's extension is paired to a different connection @marketplace-seller @browser-e2e-seed", async ({
+  page,
+}) => {
+  test.skip(!onCortenMarketplace || onDeployedMarketplace, local);
+  const api = pairingApi();
+  const asked = await stubExtensions(page, { [sellerExtension]: { outcome: "paired-elsewhere" } }, () => undefined);
+  await withLocalMarketplace(page, api.server, async (origin) => {
+    await page.goto(origin + "/account/channels/cards");
+    await pairButton(page).click();
+    await expect(elsewhere(page)).toBeVisible();
+    await expect(unfinished(page)).toBeHidden();
+    await expect(trying(page)).toBeHidden();
+    // The first extension answered, so the platform build is not asked.
+    expect(asked).toEqual([[sellerExtension, pairRequest]]);
+    expect(await page.locator("html").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: test.info().outputPath("extension-elsewhere.png"), fullPage: true });
+  });
+});
+
 test("seller without the extension in this browser sees what to do next @marketplace-seller @browser-e2e-seed", async ({
   page,
 }) => {
@@ -208,6 +229,7 @@ test("seller without the extension in this browser sees what to do next @marketp
     await expect(page.getByText("then click Pair this browser", { exact: false })).toBeVisible();
     await expect(trying(page)).toBeHidden();
     await expect(unfinished(page)).toBeHidden();
+    await expect(elsewhere(page)).toBeHidden();
     await expect(page.getByRole("button", { name: "Check pairing" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Start pairing again" })).toBeVisible();
     expect(api.requests).toEqual(['{"keepPaired":true}']);

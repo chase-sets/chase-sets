@@ -395,17 +395,19 @@ pub fn ExtensionPairingPanel<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Patc
 /// In the answer to the seller's own Pair (`panel.hand_off`), and only there, the script asks the
 /// Chase Sets extension in this browser to finish the request (`handOff` in `channels_page.js`):
 /// the extension runs the same Pair as its own button and answers only how that ended. Paired
-/// reads the panel again; anything else says to finish in the extension, as the banner does. A
-/// page opened or reloaded while a request waits never asks, so only that press starts it.
+/// reads the panel again; an extension paired to a different connection is said to be; anything
+/// else says to finish in the extension, as the banner does. A page opened or reloaded while a
+/// request waits never asks, so only that press starts it.
 #[component(css = ChannelsPage, js = ChannelsPage)]
 fn ExtensionPairingWaiting<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Render {
-    let (trying, unfinished) = refs();
+    let (trying, unfinished, elsewhere) = refs();
     let action = url::ChannelExtensionPairing { id: &panel.id }.href();
     html! {
         <div class={Section}>
             if panel.hand_off {
                 <p class={Muted} role="status" ref={trying} hidden>{p.extension_pairing_trying()}</p>
                 <p role="status" ref={unfinished} hidden>{p.extension_pairing_unfinished()}</p>
+                <p role="status" ref={elsewhere} hidden>{p.extension_pairing_elsewhere()}</p>
             }
             <div class={Row}>
                 if panel.hand_off {
@@ -414,7 +416,7 @@ fn ExtensionPairingWaiting<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Render
                         method="get"
                         action={&action}
                         data-patch
-                        on:connect={js::handOff(target, trying, unfinished, CONNECTOR_EXTENSION_IDS, panel.id.as_str(), signal)}
+                        on:connect={js::handOff(target, trying, unfinished, elsewhere, CONNECTOR_EXTENSION_IDS, panel.id.as_str(), signal)}
                     >
                         <button type="submit" class={Button}>{p.extension_pairing_check()}</button>
                     </form>

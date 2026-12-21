@@ -203,4 +203,12 @@ describe("the connection page and the extension name the same request and extens
     expect(script).toContain("{ type: PAIR_REQUEST, connectionId: connection }");
     expect(script.match(/sendMessage\(/g)).toHaveLength(1);
   });
+
+  it("reads the two answers the page words differently by the names the extension gives them", () => {
+    const pairing = read("bounded-contexts/channels/features/connector-client/domain/connector-external-pairing.ts");
+    expect(pairing).toContain('return status.workRefused === true ? notStarted : { outcome: "paired" };');
+    expect(pairing).toContain('const pairedElsewhere = { outcome: "paired-elsewhere" } as const;');
+    expect(script).toContain('if (outcome === "paired") return "paired";');
+    expect(script).toContain('return outcome === "paired-elsewhere" ? "elsewhere" : "unfinished";');
+  });
 });

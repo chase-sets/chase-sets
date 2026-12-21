@@ -20,6 +20,7 @@ const connectionIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
 const pairedStates: readonly string[] = ["paired-idle", "paused"];
 const refused = { outcome: "refused" } as const;
 const notStarted = { outcome: "not-started" } as const;
+const pairedElsewhere = { outcome: "paired-elsewhere" } as const;
 
 function claims(message: unknown): message is object {
   return (
@@ -72,12 +73,17 @@ export function acceptsExternalPairingSender(
  * its shape and sender are accepted, otherwise by running the same Pair the extension's own button
  * runs. One attempt runs at a time (a second request for the same connection gets the first one's
  * answer), and attempts are capped per window, as each may open the browser's sign-in window.
+ *
+ * Pair is told the connection, so a pairing to it that the platform refuses work is checked with
+ * the platform first and replaced only if the platform has ended it. Any other pairing this
+ * browser holds is left alone: one to this connection that works answers paired, and one to
+ * another connection answers paired-elsewhere.
  */
 export function createExternalPairing(
   ports: Readonly<{
     platformOrigin: string;
     /** The extension's own Pair: null when it finished or did nothing, else why it did not finish. */
-    pair(): Promise<ConnectorPairingFailure | null>;
+    pair(connectionId: string): Promise<ConnectorPairingFailure | null>;
     status(): Promise<ConnectorStatus>;
     now(): number;
   }>,
@@ -87,13 +93,13 @@ export function createExternalPairing(
 
   async function attempt(connectionId: string): Promise<ConnectorExternalPairingReply> {
     try {
-      const failure = await ports.pair();
+      const failure = await ports.pair(connectionId);
       if (failure !== null)
         return connectorPairingFailures.includes(failure) ? { outcome: "failed", reason: failure } : notStarted;
       const status = await ports.status();
-      return status.connectionId === connectionId && pairedStates.includes(status.state) && status.workRefused !== true
-        ? { outcome: "paired" }
-        : notStarted;
+      if (!pairedStates.includes(status.state)) return notStarted;
+      if (status.connectionId !== connectionId) return pairedElsewhere;
+      return status.workRefused === true ? notStarted : { outcome: "paired" };
     } catch {
       return notStarted;
     }

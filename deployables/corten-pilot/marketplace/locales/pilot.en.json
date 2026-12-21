@@ -645,6 +645,7 @@
     "check": "Check pairing",
     "trying": "Pairing with the Chase Sets extension in this browser.",
     "unfinished": "The extension in this browser hasn't finished pairing. Click the Chase Sets extension in your browser toolbar to see why, or to pair from there.",
+    "elsewhere": "The extension in this browser is already paired to a different connection, so it didn't pair with this one. Click the Chase Sets extension in your browser toolbar to see that pairing.",
     "expired": "Your last pairing request ran out of time. Start a new one.",
     "paired": "Your extension is paired.",
     "last_seen": "Last checked in {at}.",
