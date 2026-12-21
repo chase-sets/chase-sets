@@ -192,7 +192,7 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
     checkpointBatchSize: 100,
   });
   expect(runner.checkpointKey).toBe(key);
-  const groups = payments.buildProjectionGroups().filter((g) => g.projectionName === identity);
+  const groups = (payments.projectionGroups ?? []).filter((g) => g.projectionName === identity);
   expect(groups).toHaveLength(1);
   const [group] = resolveModuleProjectionGroups(
     [
