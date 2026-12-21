@@ -125,6 +125,9 @@ infrastructure/**/target
 !bounded-contexts/checkout/features/sessions/read-model/session-runner/**/*.rs
 !bounded-contexts/checkout/features/sessions/read-model/session-runner/**/Cargo.toml
 !bounded-contexts/checkout/features/sessions/read-model/session-runner/**/Cargo.lock
+!bounded-contexts/collections/features/saved-list-valuation/read-model/valuation-runner/**/*.rs
+!bounded-contexts/collections/features/saved-list-valuation/read-model/valuation-runner/**/Cargo.toml
+!bounded-contexts/collections/features/saved-list-valuation/read-model/valuation-runner/**/Cargo.lock
 !bounded-contexts/collections/features/saved-lists/integrations/catalog/catalog-product-runner/**/*.rs
 !bounded-contexts/collections/features/saved-lists/integrations/catalog/catalog-product-runner/**/Cargo.toml
 !bounded-contexts/collections/features/saved-lists/integrations/catalog/catalog-product-runner/**/Cargo.lock
@@ -404,6 +407,7 @@ bounded-contexts/checkout/features/sell-list/read-model/sell-list-runner/**/targ
 bounded-contexts/checkout/features/sessions/integrations/payments/payment-affordance-runner/**/target
 bounded-contexts/checkout/features/sessions/integrations/payments/payment-summary-runner/**/target
 bounded-contexts/checkout/features/sessions/read-model/session-runner/**/target
+bounded-contexts/collections/features/saved-list-valuation/read-model/valuation-runner/**/target
 bounded-contexts/collections/features/saved-lists/integrations/catalog/catalog-product-runner/**/target
 bounded-contexts/collections/features/saved-lists/read-model/picker-runner/**/target
 bounded-contexts/collections/features/saved-lists/read-model/saved-list-runner/**/target

@@ -1088,8 +1088,9 @@ const moveRun = product.createMoveToLiveRun({
       .join(""),
 });
 /**
- * One armed step of the Move to Live run. The step, its typed phrase and the operator's Live baseline come
- * with the message; the run itself decides, from its journal and fresh reads, whether the step may write.
+ * One armed step of the Move to Live run. The step, its typed phrase and the operator's Live and Staged
+ * baselines come with the message; the run itself decides, from its journal and fresh reads, whether the step
+ * may write.
  */
 async function runMoveStep(message, port) {
   await latchReady;
@@ -1108,7 +1109,12 @@ async function runMoveStep(message, port) {
       .catch(() => {}),
   );
   try {
-    return await moveRun.run({ step: message?.step, confirmation: message?.confirmation, baseline: message?.baseline });
+    return await moveRun.run({
+      step: message?.step,
+      confirmation: message?.confirmation,
+      baseline: message?.baseline,
+      stagedBaseline: message?.stagedBaseline,
+    });
   } finally {
     release();
     moveStep = "idle";
