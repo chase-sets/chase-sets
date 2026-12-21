@@ -202,6 +202,8 @@ groups! {
         streams: chase_sets_ordering_postage_policy_runner::STREAM_PREFIXES;
     "fraud-alert" => chase_sets_payments_fraud_alert_runner,
         streams: chase_sets_payments_fraud_alert_runner::STREAM_PREFIXES;
+    "order-email" => chase_sets_ordering_order_email_runner,
+        streams: chase_sets_ordering_order_email_runner::STREAM_PREFIXES;
     "economics" => chase_sets_pricing_economics_override_runner,
         streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;
     "forecast-ledger" => chase_sets_pricing_forecast_ledger_runner,
