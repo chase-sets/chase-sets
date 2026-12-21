@@ -11,6 +11,7 @@ import {
   rebuildSourceObservationIntegrationScopeSummaries,
 } from "./integration-scope-summary";
 import { repairLegacyYgojsonSetNormalizedObservation } from "./projection";
+import { MTGJSON_SET_SUMMARY_FIELDS } from "../domain/mtgjson-set-summary";
 
 const catalogSourceObservationIntegrationScopeSummaryBackfillSql = `INSERT INTO ${sourceObservationIntegrationScopeSummaryTable} (
   provider_key,
@@ -204,6 +205,31 @@ async function repairLegacyYgojsonSetRows(db: BcSchemaMigrationClient): Promise<
   await rebuildSourceObservationIntegrationScopeSummaries(db, keys, new Date().toISOString());
 }
 
+// MTGJSON observations recorded before the adapter kept only the set's identity
+// carry the whole set file (about 2.7 MB per card for Time Spiral). Keep the same
+// allowlisted set fields the adapter and projection now keep. Scope summaries do
+// not read these fields, so they need no rebuild.
+async function trimLegacyMtgjsonSetPayloadRows(db: BcSchemaMigrationClient): Promise<void> {
+  await db.query(
+    `UPDATE catalog_source_observations AS observation
+        SET source_payload = jsonb_set(
+              observation.source_payload,
+              '{set}',
+              (SELECT coalesce(jsonb_object_agg(field.key, field.value), '{}'::jsonb)
+                 FROM jsonb_each(observation.source_payload->'set') AS field(key, value)
+                WHERE field.key = ANY($1::text[]))
+            )
+      WHERE observation.provider_key = 'mtgjson'
+        AND jsonb_typeof(observation.source_payload->'set') = 'object'
+        AND EXISTS (
+              SELECT 1
+                FROM jsonb_object_keys(observation.source_payload->'set') AS field(key)
+               WHERE NOT (field.key = ANY($1::text[]))
+            )`,
+    [[...MTGJSON_SET_SUMMARY_FIELDS]],
+  );
+}
+
 // The stream version the projection last applied to a candidate (`catalog.merge-candidate-<id>`):
 // the version an update or split names as the one the operator saw. Rows written before the
 // column existed take their stream's current version.
@@ -215,6 +241,28 @@ const catalogMergeCandidateStreamVersionBackfillSql = `UPDATE catalog_merge_cand
   FROM event_store_streams AS s
  WHERE s.stream_id = 'catalog.merge-candidate-' || c.candidate_id
    AND c.last_stream_version = 0;`;
+
+// A candidate's completed application (`catalog.merge-candidate.promotion-applied`):
+// the Catalog Item it produced. Rows projected before the columns existed take it
+// from their own stream. A stream records at most one application; should it
+// ever hold more, the latest one wins, as it would on replay.
+const catalogMergeCandidateApplicationColumnsSql = `ALTER TABLE catalog_merge_candidates
+  ADD COLUMN IF NOT EXISTS applied_catalog_item_id text NULL,
+  ADD COLUMN IF NOT EXISTS applied_mode text NULL,
+  ADD COLUMN IF NOT EXISTS application_approval_version bigint NULL,
+  ADD COLUMN IF NOT EXISTS application_plan_fingerprint text NULL;`;
+
+const catalogMergeCandidateApplicationBackfillSql = `UPDATE catalog_merge_candidates AS c
+   SET applied_catalog_item_id = e.payload->>'catalogItemId',
+       applied_mode = e.payload->>'appliedMode',
+       application_approval_version = (e.payload->>'approvalVersion')::bigint,
+       application_plan_fingerprint = e.payload->>'planFingerprint'
+  FROM (SELECT DISTINCT ON (stream_id) stream_id, payload
+          FROM event_store_events
+         WHERE event_type = 'catalog.merge-candidate.promotion-applied'
+         ORDER BY stream_id, stream_version DESC) AS e
+ WHERE e.stream_id = 'catalog.merge-candidate-' || c.candidate_id
+   AND c.applied_catalog_item_id IS NULL;`;
 
 const catalogMergeCandidateScopeIdentityV2WipeSql = `DELETE FROM catalog_merge_candidate_observations;
 DELETE FROM catalog_merge_candidates;
@@ -399,6 +447,10 @@ CREATE TABLE IF NOT EXISTS catalog_merge_candidates (
   updated_at timestamptz NOT NULL DEFAULT now(),
   stale_at timestamptz NULL,
   last_stream_version bigint NOT NULL DEFAULT 0,
+  applied_catalog_item_id text NULL,
+  applied_mode text NULL,
+  application_approval_version bigint NULL,
+  application_plan_fingerprint text NULL,
   CONSTRAINT catalog_merge_candidates_status_check
     CHECK (status IN ('ready', 'has-conflicts', 'stale', 'deferred', 'rejected', 'promoted')),
   CONSTRAINT catalog_merge_candidates_promotion_intent_check
@@ -427,7 +479,11 @@ ALTER TABLE catalog_merge_candidates
   ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now(),
   ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now(),
   ADD COLUMN IF NOT EXISTS stale_at timestamptz NULL,
-  ADD COLUMN IF NOT EXISTS last_stream_version bigint NOT NULL DEFAULT 0;
+  ADD COLUMN IF NOT EXISTS last_stream_version bigint NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS applied_catalog_item_id text NULL,
+  ADD COLUMN IF NOT EXISTS applied_mode text NULL,
+  ADD COLUMN IF NOT EXISTS application_approval_version bigint NULL,
+  ADD COLUMN IF NOT EXISTS application_plan_fingerprint text NULL;
 
 ALTER TABLE catalog_merge_candidates
   ALTER COLUMN identity_fingerprint DROP DEFAULT,
@@ -832,6 +888,23 @@ END $$;`,
       "SET LOCAL lock_timeout = '5s';",
       catalogMergeCandidateStreamVersionColumnSql,
       catalogMergeCandidateStreamVersionBackfillSql,
+    ],
+  },
+  {
+    migrationId: "20261219_catalog_trim_mtgjson_set_payloads",
+    description:
+      "Keep only the set's identity in MTGJSON Source Observation payloads recorded with the whole set file.",
+    dataStep: trimLegacyMtgjsonSetPayloadRows,
+    statements: [],
+  },
+  {
+    migrationId: "20261220_catalog_merge_candidate_promotion_application",
+    description:
+      "Record each Catalog Merge Candidate's completed application so readers never depend on age-swept bulk job records.",
+    statements: [
+      "SET LOCAL lock_timeout = '5s';",
+      catalogMergeCandidateApplicationColumnsSql,
+      catalogMergeCandidateApplicationBackfillSql,
     ],
   },
 ];

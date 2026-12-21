@@ -30,7 +30,6 @@ const binding = { slot, eventId: eventId(1), recordedAt };
 
 describe("Scrydex usage-ledger parity fence", () => {
   const lock = { kind: "lock", sql: usageLedgerSql.lock, params: [`catalog-count:${slot}`] };
-  const read = { kind: "read", sql: usageLedgerSql.read, params: [slot] };
   const append = {
     kind: "append",
     sql: usageLedgerSql.append,
@@ -43,25 +42,65 @@ describe("Scrydex usage-ledger parity fence", () => {
       null,
       null,
       null,
-      JSON.stringify({ totalCredits: 100, remainingCredits: 80, observedAt: recordedAt, attemptState: "checked" }),
+      JSON.stringify({
+        totalCredits: 100,
+        remainingCredits: 80,
+        usedCredits: null,
+        observedAt: recordedAt,
+        attemptState: "checked",
+        attemptedAt: recordedAt,
+      }),
       recordedAt,
     ],
   };
+  const authority = { kind: "read-authority", sql: usageLedgerSql["read-authority"], params: [slot] };
+  const history = { kind: "read-history", sql: usageLedgerSql["read-history"], params: [slot, "0"] };
+  const summary = JSON.stringify({
+    period: null,
+    resetsAt: null,
+    allowance: 100,
+    remaining: 80,
+    consumed: 20,
+    overage: 0,
+    checkedAt: null,
+    failedAt: recordedAt,
+  });
+  const write = {
+    kind: "write-authority",
+    sql: usageLedgerSql["write-authority"],
+    params: [slot, summary, "1", recordedAt],
+  };
 
-  it("admits only the three exact statements in order and typed terminal frames", () => {
+  it("admits only the exact statements in order and typed terminal frames", () => {
     expect(usageLedgerCommand(lock, "start", binding)).toEqual({ kind: "lock", params: lock.params });
-    expect(usageLedgerCommand(read, "locked", binding)).toEqual({ kind: "read", params: read.params });
-    expect(usageLedgerCommand(append, "read", binding)).toEqual({ kind: "append", params: append.params });
-    expect(usageLedgerCommand({ kind: "commit" }, "appended", binding)).toEqual({ kind: "commit" });
+    expect(usageLedgerCommand(append, "locked", binding)).toEqual({ kind: "append", params: append.params });
+    expect(usageLedgerCommand(authority, "appended", binding)).toEqual({
+      kind: "read-authority",
+      params: authority.params,
+    });
+    expect(usageLedgerCommand(history, "authority-read", binding)).toEqual({
+      kind: "read-history",
+      params: history.params,
+    });
+    expect(usageLedgerCommand(write, "history-read", binding)).toEqual({
+      kind: "write-authority",
+      params: write.params,
+    });
+    expect(usageLedgerCommand({ kind: "commit" }, "written", binding)).toEqual({ kind: "commit" });
     expect(usageLedgerCommand({ kind: "rollback" }, "failed", binding)).toEqual({ kind: "rollback" });
+    expect(() => usageLedgerCommand({ kind: "commit" }, "appended", binding)).toThrow();
     expect(() => usageLedgerCommand({ kind: "commit" }, "failed", binding)).toThrow();
     expect(() => usageLedgerCommand({ kind: "result", outcome: "storage" }, "failed", binding)).toThrow();
   });
 
-  it("refuses altered SQL, foreign or malformed parameters and a write before the lock/read", () => {
+  it("refuses altered SQL, foreign or malformed parameters and a write out of order", () => {
     expect(() => usageLedgerCommand({ ...lock, sql: lock.sql + "; SELECT 1" }, "start", binding)).toThrow();
     expect(() => usageLedgerCommand({ ...lock, params: [slot] }, "start", binding)).toThrow();
-    expect(() => usageLedgerCommand({ ...read, params: ["foreign-slot"] }, "locked", binding)).toThrow();
+    expect(() => usageLedgerCommand({ ...authority, params: ["foreign-slot"] }, "appended", binding)).toThrow();
+    expect(() => usageLedgerCommand({ ...authority, kind: "read" }, "appended", binding)).toThrow();
+    for (const through of ["-1", "01", "1.5", 1, null]) {
+      expect(() => usageLedgerCommand({ ...history, params: [slot, through] }, "authority-read", binding)).toThrow();
+    }
     for (const [index, value] of [
       [0, eventId(2)],
       [1, "foreign-slot"],
@@ -69,14 +108,26 @@ describe("Scrydex usage-ledger parity fence", () => {
       [3, "foreign-quote"],
       [8, "[]"],
       [8, "{}"],
+      [8, JSON.stringify({ totalCredits: 100, remainingCredits: 80, observedAt: null, attemptState: "checked" })],
       [9, "2025-12-10T19:00:00.000Z"],
     ] as const) {
       const params = append.params.slice();
       params[index] = value;
-      expect(() => usageLedgerCommand({ ...append, params }, "read", binding)).toThrow();
+      expect(() => usageLedgerCommand({ ...append, params }, "locked", binding)).toThrow();
+    }
+    for (const [index, value] of [
+      [0, "foreign-slot"],
+      [1, "{}"],
+      [2, "0"],
+      [3, "2025-12-10T19:00:00.000Z"],
+    ] as const) {
+      const params = write.params.slice();
+      params[index] = value;
+      expect(() => usageLedgerCommand({ ...write, params }, "history-read", binding)).toThrow();
     }
     expect(() => usageLedgerCommand(append, "start", binding)).toThrow();
-    expect(() => usageLedgerCommand(append, "locked", binding)).toThrow();
+    expect(() => usageLedgerCommand(authority, "locked", binding)).toThrow();
+    expect(() => usageLedgerCommand(write, "authority-read", binding)).toThrow();
   });
 
   it("skips only an absent opt-in and refuses partial or non-disposable inputs", () => {
@@ -150,28 +201,42 @@ const invalidObservedAt = { ...checked, observedAt: "not-an-instant" } as const;
 const ledgerPayload = ({
   remainingCredits,
   totalCredits,
+  usedCredits,
   observedAt,
   attemptState,
   billingPeriod,
+  attemptedAt,
 }: ProviderUsageSnapshot) => ({
   remainingCredits,
   totalCredits,
+  usedCredits: usedCredits ?? null,
   observedAt,
   attemptState,
   billingPeriod,
+  // A read that was never sent is dated when it is retained.
+  attemptedAt: attemptedAt ?? recordedAt,
 });
+// Every read is retained, a repeat included: a repeated read is new evidence of its own.
 const cases = [
-  { snapshot: checked, count: 1, payload: ledgerPayload(checked) },
-  { snapshot: checked, count: 1, payload: ledgerPayload(checked) },
-  { snapshot: checkedAgain, count: 2, payload: ledgerPayload(checkedAgain) },
-  { snapshot: unavailable, count: 3, payload: ledgerPayload(unavailable) },
-  { snapshot: notConfigured, count: 4, payload: ledgerPayload(notConfigured) },
+  { snapshot: checked, payload: ledgerPayload(checked) },
+  { snapshot: checked, payload: ledgerPayload(checked) },
+  { snapshot: checkedAgain, payload: ledgerPayload(checkedAgain) },
+  { snapshot: unavailable, payload: ledgerPayload(unavailable) },
+  { snapshot: notConfigured, payload: ledgerPayload(notConfigured) },
   {
     snapshot: invalidObservedAt,
-    count: 5,
-    payload: { remainingCredits: null, totalCredits: null, observedAt: null, attemptState: "unavailable" },
+    payload: {
+      remainingCredits: null,
+      totalCredits: null,
+      observedAt: null,
+      attemptState: "unavailable",
+      attemptedAt: checked.attemptedAt,
+    },
   },
+  // A missing summary is refolded from the whole history.
+  { snapshot: checkedAgain, payload: ledgerPayload(checkedAgain), dropSummary: true },
 ] as const;
+const written = ["lock", "append", "read-authority", "read-history", "write-authority", "commit"];
 
 describe.skipIf(config === undefined)("Scrydex usage-ledger same-target parity", () => {
   it("retains the same usage rows, rolls back a rejected append, and pins the production difference", async () => {
@@ -186,14 +251,22 @@ describe.skipIf(config === undefined)("Scrydex usage-ledger same-target parity",
         const lease = await keeper.query("SELECT pg_try_advisory_lock(94, 441819) AS held");
         expect(lease.rows).toEqual([{ held: true }]);
         await assertUsageLedgerParityDatabase(keeper, config.token);
-        await keeper.query(catalogCountHistorySchemaSql);
         ownsHistory = true;
+        await keeper.query(catalogCountHistorySchemaSql);
 
         const history = async () => {
           const { rows } = await keeper.query(
             `SELECT event_kind, account_slot, quote_id, query_key, debit_id, scope_record_id,
                     count_kind, payload, recorded_at = $1::timestamptz AS stamped
                FROM catalog_scope_sync_count_history ORDER BY position`,
+            [recordedAt],
+          );
+          return rows;
+        };
+        const summaries = async () => {
+          const { rows } = await keeper.query<Record<string, unknown>>(
+            `SELECT account_slot, payload, folded_through::text AS folded_through, updated_at = $1::timestamptz AS stamped
+               FROM catalog_scope_sync_count_usage_authority ORDER BY account_slot`,
             [recordedAt],
           );
           return rows;
@@ -223,43 +296,71 @@ describe.skipIf(config === undefined)("Scrydex usage-ledger same-target parity",
           );
         const incumbent = createCountStore(pool, slot, () => recordedAt);
         const expected: unknown[][] = [];
-        for (const { snapshot, count, payload } of cases) {
+        const expectedSummaries: Record<string, unknown>[][] = [];
+        for (const [index, { snapshot, payload, ...options }] of cases.entries()) {
+          if ("dropSummary" in options) await keeper.query("TRUNCATE catalog_scope_sync_count_usage_authority");
           // Both writers take this same redacted object, not two cache implementations.
           await incumbent.retainUsage(snapshot);
           const rows = await history();
-          expect(rows).toHaveLength(count);
+          expect(rows).toHaveLength(index + 1);
           expect(rows.at(-1)).toEqual(row(payload));
           expected.push(rows);
+          const summary = await summaries();
+          expect(summary).toMatchObject([{ account_slot: slot, folded_through: String(index + 1), stamped: true }]);
+          expectedSummaries.push(summary);
         }
-        await keeper.query("TRUNCATE catalog_scope_sync_count_history RESTART IDENTITY");
-        for (const [index, { snapshot, count }] of cases.entries()) {
-          expect(await run(snapshot, index + 1)).toEqual({
-            outcome: "retained",
-            frames:
-              count === expected[index - 1]?.length ? ["lock", "read", "commit"] : ["lock", "read", "append", "commit"],
-          });
+        // The invalid read after the checks closed the authority; the refold kept it closed.
+        expect(expectedSummaries.at(-2)).toEqual(
+          expectedSummaries.at(-1)!.map((summary) => ({ ...summary, folded_through: "6" })),
+        );
+        expect(expectedSummaries.at(-1)).toMatchObject([
+          {
+            payload: {
+              allowance: 100,
+              remaining: 75,
+              consumed: 25,
+              overage: 3,
+              checkedAt: checkedAgain.observedAt,
+              // The latest failure: the not-configured read, dated when it was retained.
+              failedAt: recordedAt,
+            },
+          },
+        ]);
+        await keeper.query(
+          "TRUNCATE catalog_scope_sync_count_history, catalog_scope_sync_count_usage_authority RESTART IDENTITY",
+        );
+        for (const [index, { snapshot, ...options }] of cases.entries()) {
+          if ("dropSummary" in options) await keeper.query("TRUNCATE catalog_scope_sync_count_usage_authority");
+          expect(await run(snapshot, index + 1)).toEqual({ outcome: "retained", frames: written });
           expect(await history()).toEqual(expected[index]);
+          expect(await summaries()).toEqual(expectedSummaries[index]);
         }
         const staged = await history();
+        const stagedSummaries = await summaries();
         await keeper.query(
           `ALTER TABLE catalog_scope_sync_count_history ADD CONSTRAINT ${usageLedgerFailureConstraint} CHECK (event_id <> '${eventId(100)}')`,
         );
         expect(await run(checked, 100, "staging", true)).toEqual({
           outcome: "storage",
-          frames: ["lock", "read", "append", "rollback"],
+          frames: ["lock", "append", "rollback"],
         });
         expect(await history()).toEqual(staged);
+        expect(await summaries()).toEqual(stagedSummaries);
 
         // Known non-parity: native opens no session and emits no transaction frames in production;
         // the incumbent still retains usage there. These labels are only synthetic slots.
         expect(await run(checked, 101, "production")).toEqual({ outcome: "refused", frames: [] });
         expect(await history()).toEqual(staged);
+        expect(await summaries()).toEqual(stagedSummaries);
         const productionSlot = countAccountSlot("production", revision);
         await createCountStore(pool, productionSlot, () => recordedAt).retainUsage(checked);
         expect(await history()).toEqual([...staged, row(ledgerPayload(checked), productionSlot)]);
       } finally {
         try {
-          if (ownsHistory) await keeper.query("DROP TABLE public.catalog_scope_sync_count_history");
+          if (ownsHistory)
+            await keeper.query(
+              "DROP TABLE IF EXISTS public.catalog_scope_sync_count_history, public.catalog_scope_sync_count_usage_authority",
+            );
         } finally {
           keeper.release(new Error("Disposable Scrydex usage-ledger fixture lease finished."));
         }

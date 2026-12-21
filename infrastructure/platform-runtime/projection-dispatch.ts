@@ -9,6 +9,7 @@ import {
   type RecoveryRequest,
   type RetryReply,
 } from "./projection-socket";
+import type { GroupProjectionDispatch } from "./projection-group-dispatch";
 import { createProjectionGroupRunnerName } from "./worker-lease";
 
 export type ProjectionBinding = Readonly<{
@@ -32,6 +33,18 @@ export type ProjectionBinding = Readonly<{
    * that reads every stream of its source. The host attests them.
    */
   streamPrefixes?: readonly string[];
+}>;
+
+/**
+ * A group whose subscriptions read several sources under the group's one lease:
+ * each member's binding, in manifest order, all sharing the group's target,
+ * projection and revision. None cascades.
+ */
+export type GroupBinding = Readonly<{
+  targetContextName: string;
+  projectionName: string;
+  projectionRevision: number;
+  members: readonly ProjectionBinding[];
 }>;
 
 function refuse(): never {
@@ -76,6 +89,22 @@ export class ProjectionDispatchRecoveryRequiredError extends Error {
     super("Projection dispatch needs group recovery; handback required.");
     this.name = "ProjectionDispatchRecoveryRequiredError";
   }
+}
+
+/**
+ * Whether a subscription's durable writer receipt matches its status: the
+ * checkpoint is at the status position and its recovery marker covers it. A
+ * checkpoint that has never moved from 0 needs no marker, as the runtime's and
+ * the native host's recovery checks treat it: no event was applied, so neither a
+ * source with no facts yet nor a crash that truncated the UNLOGGED marker table
+ * leaves anything to recover.
+ */
+export function writerReceiptCurrent(
+  writer: Readonly<{ position: string; marker: string | null }> | undefined,
+  lastGlobalPosition: string,
+): boolean {
+  if (!writer || writer.position !== lastGlobalPosition) return false;
+  return writer.marker === writer.position || (writer.position === "0" && writer.marker === null);
 }
 
 /**
@@ -232,7 +261,13 @@ export function createProjectionDispatch(
   let lastToken = 0n;
   const clock = input.now ?? (() => performance.now());
   let lastHostPassAt = Number.NEGATIVE_INFINITY;
-  type Admission = Readonly<{ signal?: AbortSignal; check?: () => void; requiredPosition?: bigint }>;
+  type Admission = Readonly<{
+    signal?: AbortSignal;
+    check?: () => void;
+    requiredPosition?: bigint;
+    /** The subscription a delegated wake is for: this group's one. */
+    checkpointKey?: string;
+  }>;
   async function execute(admission: Admission) {
     const limit = deadlineSignal(PASS_LIMIT_MS);
     try {
@@ -243,6 +278,7 @@ export function createProjectionDispatch(
   }
   async function executeWithin(admission: Admission, limit: AbortSignal) {
     const signal = AbortSignal.any([...(admission.signal ? [admission.signal] : []), drain.signal, limit]);
+    if (admission.checkpointKey !== undefined && admission.checkpointKey !== binding.checkpointKey) refuse();
     function check() {
       if (signal.aborted) refuse();
       admission.check?.();
@@ -284,8 +320,7 @@ export function createProjectionDispatch(
         revision.storedProjectionRevision !== binding.projectionRevision ||
         !status.initialized ||
         !writer ||
-        writer.position !== writer.marker ||
-        writer.position !== status.lastGlobalPosition
+        !writerReceiptCurrent(writer, status.lastGlobalPosition)
       )
         refuse();
       if (adopt && generation !== undefined && token.activeGeneration !== generation) {
@@ -404,8 +439,9 @@ export function createProjectionDispatch(
   // step. It moves no checkpoint, so the next pass needs nothing adopted. The
   // subscription's blocked and poison counts are refreshed afterwards, as the
   // TypeScript retry refreshes them; that read is best-effort.
-  async function retryStep(signal: AbortSignal, streamId: string): Promise<RetryReply> {
+  async function retryStep(signal: AbortSignal, streamId: string, checkpointKey?: string): Promise<RetryReply> {
     const retry = port.retry ?? refuse();
+    if (checkpointKey !== undefined && checkpointKey !== binding.checkpointKey) refuse();
     const limit = deadlineSignal(PASS_LIMIT_MS);
     try {
       const within = AbortSignal.any([signal, drain.signal, limit.signal]);
@@ -476,9 +512,9 @@ export function createProjectionDispatch(
       return recoverStep(signal, request);
     },
     /** An operator's retry of one blocked stream on the host; call only inside exclusive(). */
-    retryStep: (signal: AbortSignal, streamId: string) => {
+    retryStep: (signal: AbortSignal, streamId: string, checkpointKey?: string) => {
       if (!exclusiveHeld) return Promise.reject<RetryReply>(new ProjectionDispatchBusyError());
-      return retryStep(signal, streamId);
+      return retryStep(signal, streamId, checkpointKey);
     },
     /**
      * Runs work (a leased recovery) after the queued passes, with no pass admitted
@@ -507,7 +543,16 @@ export function createProjectionDispatch(
     },
   });
 }
-export type ProjectionDispatch = ReturnType<typeof createProjectionDispatch>;
+/** A native dispatcher: of a group with one subscription, or of one whose subscriptions read several sources. */
+export type ProjectionDispatch = ReturnType<typeof createProjectionDispatch> | GroupProjectionDispatch;
+
+/** Whether this dispatcher's group subscribes to this source under this checkpoint. */
+export function dispatchSubscribes(dispatch: ProjectionDispatch, sourceContextName: string, checkpointKey: string) {
+  const members = "members" in dispatch.binding ? dispatch.binding.members : [dispatch.binding];
+  return members.some(
+    (member) => member.sourceContextName === sourceContextName && member.checkpointKey === checkpointKey,
+  );
+}
 
 /**
  * Holds each native dispatcher to the live groups and to a group of its own, so

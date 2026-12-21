@@ -183,7 +183,11 @@ pub(super) async fn fenced_sources<T>(
     }
     let mut source = Vec::with_capacity(sources.len());
     for endpoint in sources {
-        source.push(Source(Session::open(*endpoint).await?));
+        let session = Session::open(*endpoint).await?;
+        if super::sources_read_only() {
+            session.read_only().await?;
+        }
+        source.push(Source(session));
     }
     let target = Session::open(target).await?;
     let ctrl = Control(Session::open(control).await?);

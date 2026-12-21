@@ -223,11 +223,11 @@ export function membershipRoutes(
 
   app.get("/", async (c) => {
     const actor = c.var.actor;
-    const { search, status, limit, offset } = c.req.query();
-    // Anyone but a platform admin lists exactly their account's memberships; search is staff's.
+    const { search, status, limit, offset, accountId } = c.req.query();
+    // Anyone but a platform admin lists exactly their account's memberships; search and the account filter are staff's.
     const scoped = actor && actor.roleKey !== PLATFORM_ADMIN_ROLE_KEY;
     const result = await services.listMemberships({
-      ...(scoped ? { accountId: actor.accountId } : { search }),
+      ...(scoped ? { accountId: actor.accountId } : { search, accountId: accountId?.trim() || undefined }),
       status,
       limit: Number(limit) || undefined,
       offset: Number(offset) || undefined,

@@ -1,0 +1,33 @@
+// The probe's one boundary with Channels: the product code the qualification session exercises.
+export {
+  acknowledgeTcgplayerStagedImportHop,
+  buildTcgplayerStagedImportEnvelope,
+  createTcgplayerStagedImportReleaseGate,
+  decodeTcgplayerMoveToLiveQualification,
+  decodeTcgplayerStagedImportQualification,
+  deriveTcgplayerStagedImportReadbackVerdict,
+  parseStrictJson,
+  parseTcgplayerLiveMoveRead,
+  parseTcgplayerStagedImportReadback,
+  preflightTcgplayerStagedImport,
+  recordedTcgplayerStagedImportQualification,
+  stagedImportQualifiedReadPath,
+  tcgplayerLaneDefaults,
+  tcgplayerLiveExportAuthority,
+  tcgplayerLiveMoveMaxMembers,
+  tcgplayerLiveMoveReadbackCeilings,
+  tcgplayerMoveToLiveAcknowledgementMaxBytes,
+  tcgplayerMoveToLiveAdmittedFormKeys,
+  tcgplayerMoveToLiveAuthority,
+  tcgplayerMoveToLiveGrammarVersion,
+  tcgplayerMoveToLiveVisibilityCeilingMs,
+  tcgplayerStagedImportCandidateClassification,
+  tcgplayerStagedImportGrammarVersion,
+} from "@chase-sets/channels/client";
+export type {
+  TcgplayerMoveToLiveQualification,
+  TcgplayerStagedImportAcknowledgementValue,
+  TcgplayerStagedImportField,
+  TcgplayerStagedImportQualification,
+  TcgplayerStagedImportReadbackRow,
+} from "@chase-sets/channels/client";

@@ -75,3 +75,17 @@ network egress. They are not evidence about a live provider or account.
 Each environment has one serialized storage boundary. Pairing and unpairing are
 serialized per environment. A refused or missing handoff remains an explicit
 pairing failure and is not retried or minted again.
+
+## Platform replacement
+
+The connector's `platform` build is the planned in-place replacement for this
+operator package. It deliberately reuses this manifest key and extension ID, so
+Chrome cannot install both profiles side by side. Install the reviewed platform
+artifact over this extension and reload the same ID; do not create a second
+identity. The platform worker boots both the seller connector and this operator
+background against the same trusted storage boundary. A retained schema-version
+1 operator record, including its opaque grant, is read and preserved by the
+existing operator reader. Unknown or invalid records remain `Update required`
+and are not silently discarded. The standalone operator package remains
+available until platform parity, handoff, polling, SetNames and sealed-product
+evidence are complete and an explicit retirement decision is recorded.

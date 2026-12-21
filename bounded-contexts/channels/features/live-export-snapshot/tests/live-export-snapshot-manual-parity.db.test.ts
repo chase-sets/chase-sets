@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { tcgplayerLiveExportHeader } from "@chase-sets/tcgplayer-market-observations/live-export";
 import { module as channelsModule } from "../../../index";
 import { connectionId, describeDb, liveExportDatabase } from "./test-support";
 
@@ -119,4 +120,33 @@ describeDb("live-export-snapshot manual golden parity", () => {
       ).rejects.toThrow("capturedAtSource is invalid");
     },
   );
+
+  it("keeps a mixed numeric/custom Live export complete after persistence", async () => {
+    const services = channelsModule.createServices(h.db, {
+      channelSaleRecorder: async () => {
+        throw new Error("unexpected-sale");
+      },
+    });
+    const at = "2026-10-11T12:00:00.000Z";
+    const header = tcgplayerLiveExportHeader;
+    const row = (id: string) =>
+      header.map((column) => (column === "TCGplayer Id" ? id : column === "Total Quantity" ? "2" : "0"));
+    const result = await services.tcgplayerCsv.ingestTcgplayerExportSnapshot({
+      snapshotId: "cis_mixed_custom",
+      connectionId,
+      surface: "live",
+      csv: [header.join(","), row("123").join(","), row("C-123").join(",")].join("\n"),
+      limits: { maxRecords: 10 },
+      ingestedAt: at,
+      capturedAt: at,
+      capturedAtSource: "ingest",
+    });
+    expect(result).toMatchObject({ kind: "parsed", parsedRowCount: 1 });
+    const read = await services.tcgplayerCsv.readLatestSnapshotRows({ connectionId, surface: "live", maxRows: 10 });
+    if (!read) {
+      throw new Error("expected the mixed custom-row snapshot to be readable");
+    }
+    expect(read.membershipCompleteness).toEqual({ kind: "complete", total: 1 });
+    expect(read.rows).toHaveLength(1);
+  });
 });

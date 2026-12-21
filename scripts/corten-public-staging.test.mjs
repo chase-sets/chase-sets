@@ -52,7 +52,8 @@ describe("Corten public staging, first slice", () => {
       // Then for the native Discovery category host: the production worker gets its env and a 180 s grace.
       // Then for removing admin-web from the base values: production no longer needs to disable it.
       // Then for the native Discovery search host: the production worker gets WORKER_DISCOVERY_SEARCH_HOST=native.
-      "values.production.yaml": "7903530c03e0ba623f0729f81bb7c212730580d9b0637cf3838f958714ff0215",
+      // Then for the native picker and allocation groups: the production worker binds Collections and Inventory.
+      "values.production.yaml": "ea749af55daca0ba8cf7cd2e82571557c9aecf26324ad9c0e522f784c2645af5",
     })) {
       expect(
         createHash("sha256")
@@ -97,7 +98,7 @@ describe("Corten public staging, first slice", () => {
     const production = hosts.filter(({ environment }) => environment === "production");
     expect(production).toHaveLength(12);
     expect(createHash("sha256").update(JSON.stringify(production)).digest("hex")).toBe(
-      "8a59d1c636fc97f665c2452cfb104a80fb4368e557e7b76cd7f3b518cfc45749",
+      "4ad8b21ca496884ec5028c66128085748e48be58659b528fb2af595b0ef07294",
     );
   });
 

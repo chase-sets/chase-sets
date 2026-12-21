@@ -331,7 +331,7 @@ test(operatorExtensionChromiumTestTitle, async () => {
       const requestId = "00000000-0000-4000-8000-000000000023";
       const detail = {
         productLineId: 1,
-        productLineName: "Magic",
+        productLineName: "Magic: The Gathering",
         setId: 321,
         setName: "Synthetic Set",
         setCode: "SYN",
@@ -353,18 +353,47 @@ test(operatorExtensionChromiumTestTitle, async () => {
           throw new Error("Unexpected synthetic credential or redirect posture");
         if (url.origin === "https://mp-search-api.tcgplayer.com") {
           if (headers.has("Authorization")) throw new Error("Unexpected synthetic provider authorization");
-          if (url.pathname === "/v1/search/request" && init.method === "POST" && scope.syntheticSealed.length === 0) {
+          if (
+            url.pathname === "/v1/search/request" &&
+            init.method === "POST" &&
+            (scope.syntheticSealed.length === 0 || scope.syntheticSealed.at(-1) === "search")
+          ) {
             const body = JSON.parse(String(init.body));
-            if (body.filters.term.setName[0] !== detail.setName || body.filters.term.productLineName[0] !== "Magic")
+            if (
+              body.filters.term.setName[0] !== detail.setName ||
+              body.filters.term.productLineName[0] !== detail.productLineName ||
+              (scope.syntheticSealed.length === 0
+                ? body.filters.term.productTypeName !== undefined
+                : body.filters.term.productTypeName?.[0] !== "Sealed Products")
+            )
               throw new Error("Unexpected synthetic search coordinates");
-            scope.syntheticSealed.push("search");
+            scope.syntheticSealed.push(scope.syntheticSealed.length === 0 ? "search" : "facet");
             return Response.json({
               errors: [],
               results: [
                 {
                   resultId: "synthetic",
                   totalResults: 1,
-                  results: [{ ...detail, setUrlName: "synthetic-set" }],
+                  aggregations: {
+                    productTypeName: [
+                      { value: "Sealed Products", urlValue: "sealed-products", count: 1, isActive: false },
+                    ],
+                  },
+                  results: [
+                    {
+                      productLineId: detail.productLineId,
+                      productLineName: detail.productLineName,
+                      setId: detail.setId,
+                      setName: detail.setName,
+                      setUrlName: "synthetic-set",
+                      productId: detail.productId,
+                      productName: detail.productName,
+                      productTypeId: 0,
+                      sealed: false,
+                      productStatusId: detail.productStatusId,
+                      customAttributes: { number: null, releaseDate: "2026-01-01", cardType: null },
+                    },
+                  ],
                 },
               ],
             });
@@ -372,7 +401,7 @@ test(operatorExtensionChromiumTestTitle, async () => {
           if (
             url.pathname === "/v2/product/654/details" &&
             init.method === "GET" &&
-            scope.syntheticSealed.at(-1) === "search"
+            scope.syntheticSealed.at(-1) === "facet"
           ) {
             scope.syntheticSealed.push("detail");
             return Response.json(detail);
@@ -453,7 +482,7 @@ test(operatorExtensionChromiumTestTitle, async () => {
       .poll(() =>
         compatible.evaluate(() => (globalThis as typeof globalThis & { syntheticSealed: string[] }).syntheticSealed),
       )
-      .toEqual(["search", "detail", "post", "settle"]);
+      .toEqual(["search", "facet", "detail", "post", "settle"]);
     const retainedPopup = await openPopup(compatible);
     await expect
       .poll(() => retainedPopup.evaluate('document.querySelector("[role=status]")?.textContent'))

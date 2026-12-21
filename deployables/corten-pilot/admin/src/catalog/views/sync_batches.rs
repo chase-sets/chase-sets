@@ -589,11 +589,18 @@ fn BatchPart<'a>(t: Cat, batch: &'a Batch, manage: bool) -> impl Render {
             }
             <Rows caption={t.ssb_ui_page_units_caption()} head={&head}>
                 for unit in &batch.units {
-                    let retry = manage && matches!(unit.state.as_str(), "failed" | "cancelled");
+                    let ended = matches!(unit.state.as_str(), "failed" | "cancelled");
+                    let retry = manage && ended;
+                    let reason = unit.error_message.as_deref().filter(|m| ended && !m.trim().is_empty());
                     <tr>
                         <td data-label={head[0]} class={Code}>{&unit.scope_record_id}</td>
                         <td data-label={head[1]}>{unit.provider_keys.join(", ")}</td>
-                        <td data-label={head[2]}><TonePill text={&unit.state} tone={unit_tone(&unit.state)} /></td>
+                        <td data-label={head[2]}>
+                            <TonePill text={&unit.state} tone={unit_tone(&unit.state)} />
+                            if let Some(reason) = reason {
+                                <p class={Muted}>{t.ssb_ui_page_unit_reason(reason)}</p>
+                            }
+                        </td>
                         <td data-label={head[3]}>{unit.attempt_count}</td>
                         <td data-label={head[4]}>
                             if retry {

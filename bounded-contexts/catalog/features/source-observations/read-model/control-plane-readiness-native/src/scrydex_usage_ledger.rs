@@ -30,12 +30,14 @@ pub enum ScrydexUsageLedgerError<E> {
     Ledger(CountLedgerWriteError<E>),
 }
 
-/// The only fields the Count ledger retains. Used credits, diagnostics,
-/// attempt time, and freshness windows are readiness-only and never stored.
+/// The only fields the Count ledger retains. Diagnostics and freshness
+/// windows are readiness-only and never stored.
 struct LedgerEntry {
     total_credits: Option<u64>,
     remaining_credits: Option<u64>,
+    used_credits: Option<u64>,
     observed_at: Option<String>,
+    attempted_at: Option<String>,
     billing_period: Option<Box<RawValue>>,
     attempt: CountUsageObservationAttempt,
 }
@@ -54,9 +56,12 @@ impl LedgerEntry {
         Some(Self {
             total_credits: credits(snapshot.total_credits)?,
             remaining_credits: credits(snapshot.remaining_credits)?,
+            used_credits: credits(snapshot.used_credits)?,
             // Timestamp and period validity stay with the writer, which keeps
             // the incumbent's unavailable fallback for an invalid observation.
             observed_at: snapshot.observed_at.clone(),
+            // The writer dates an attempt without a valid instant when it retains it.
+            attempted_at: snapshot.attempted_at.clone(),
             billing_period: match snapshot.billing_period.as_ref().and_then(Option::as_ref) {
                 Some(period) => Some(period_json(period)?),
                 None => None,
@@ -69,9 +74,11 @@ impl LedgerEntry {
         ScrydexCountUsageObservation {
             total_credits: self.total_credits,
             remaining_credits: self.remaining_credits,
+            used_credits: self.used_credits,
             observed_at: self.observed_at.as_deref(),
             billing_period: self.billing_period.as_deref(),
             attempt: self.attempt,
+            attempted_at: self.attempted_at.as_deref(),
         }
     }
 }
@@ -100,8 +107,8 @@ fn period_json(period: &BillingPeriodObservation) -> Option<Box<RawValue>> {
 }
 
 /// Retain one ordinary supervised snapshot. Refusals happen before `open` is
-/// called; once opened, the existing writer owns locking, deduplication, and
-/// commit or rollback. Diagnostic readouts must not be passed here.
+/// called; once opened, the existing writer owns locking, appending every read,
+/// the usage authority summary, and commit or rollback. Diagnostic readouts must not be passed here.
 ///
 /// Not production parity: the incumbent `retainUsage` appends in every
 /// environment, but this native path inherits the writer's staging-only

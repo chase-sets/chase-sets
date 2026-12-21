@@ -37,6 +37,13 @@ function refusalCode(action) {
   throw new Error("expected a whole-game refusal");
 }
 
+const emptyBlockedReasonCounts = () => ({
+  "display-identity-degraded": 0,
+  "display-identity-unavailable": 0,
+  "display-identity-outdated": 0,
+  "publication-precondition": 0,
+});
+
 const preview = (overrides = {}) => ({
   planFingerprint: "sha256:fixture-plan",
   scopeCount: 3,
@@ -157,6 +164,12 @@ describe("restart-safe scope convergence", () => {
         if (url.pathname.endsWith("merge-candidates")) return { total: 0, items: [] };
         throw new Error(`unexpected read ${path}`);
       },
+      emptyWholeGameBlockedReasonCounts: () => ({
+        "display-identity-degraded": 0,
+        "display-identity-unavailable": 0,
+        "display-identity-outdated": 0,
+        "publication-precondition": 0,
+      }),
       submitPromoteAllReady: async (_page, scopeRecordId) => {
         submitted.push(scopeRecordId);
         pending = checkpoint({ scopeRecordId, jobId: `job-${scopeRecordId}` });
@@ -164,7 +177,13 @@ describe("restart-safe scope convergence", () => {
       },
       waitForPromoteJob: async () => null,
     });
-    const declarations = ["wholeGameSettle", "wholeGameQuery", "promoteJobsPath", "readReadyCandidateCount"]
+    const declarations = [
+      "wholeGameSettle",
+      "wholeGameQuery",
+      "promoteJobsPath",
+      "readReadyCandidateCount",
+      "readProjectedApplications",
+    ]
       .map((name) => journeyFunction(name).getText(journeySource))
       .join("\n");
     vm.runInContext(ts.transpile(declarations, { target: ts.ScriptTarget.ES2022 }), context);
@@ -377,7 +396,13 @@ describe("whole-game repair regressions", () => {
   it("uses the Corten admin's declared routes for every whole-game page", () => {
     const routes = cortenAdminRoutePaths();
     const paths = [];
-    for (const name of ["wholeGameSettle", "submitPromoteAllReady", "publishThroughCatalogItems"]) {
+    for (const name of [
+      "wholeGameSettle",
+      "submitPromoteAllReady",
+      "publishThroughCatalogItems",
+      "previewWholeGameCatalogItems",
+      "submitWholeGamePublish",
+    ]) {
       const visit = (node) => {
         const address = ts.isTemplateExpression(node) ? node.head.text : ts.isStringLiteralLike(node) ? node.text : "";
         if (address.startsWith("/")) {
@@ -601,6 +626,54 @@ describe("amended AC3 completed application history", () => {
   });
 });
 
+describe("projected applications outlive their age-swept promote jobs", () => {
+  const projected = (candidate_id, applied_catalog_item_id, applied_mode = "create", overrides = {}) =>
+    applied_catalog_item_id === null
+      ? { candidate_id, applied_catalog_item_id: null, applied_mode: null, ...overrides }
+      : {
+          candidate_id,
+          applied_catalog_item_id,
+          applied_mode,
+          application_approval_version: 2,
+          application_plan_fingerprint: "sha256:approved-plan",
+          ...overrides,
+        };
+
+  it("counts a projected application whose job is gone, once, and resolves its legacy approval", () => {
+    const legacy = promoteJob("legacy", [{ candidateId: "swept", status: "promoted", catalogItemId: null }]);
+    const current = promoteJob("current", [applied("kept", "kept-item")], { promotionApplicationVersion: 1 });
+    expect(
+      promotedCatalogItems(
+        [legacy, current],
+        [projected("swept", "swept-item"), projected("kept", "kept-item"), projected("unapplied", null)],
+      ),
+    ).toEqual({
+      catalogItemIds: ["kept-item", "swept-item"],
+      createdCatalogItemIds: new Set(["kept-item", "swept-item"]),
+      promotedOutcomes: 2,
+      promotedWithoutCatalogItem: 0,
+    });
+  });
+
+  it.each([
+    projected("kept", "other-item"),
+    projected("kept", "kept-item", "refresh"),
+    projected("kept", "kept-item", "invented"),
+    projected("", "kept-item"),
+    projected("other", ""),
+    projected("kept", "kept-item", "create", { application_approval_version: 3 }),
+    projected("kept", "kept-item", "create", { application_plan_fingerprint: "sha256:other-plan" }),
+    projected("other", "other-item", "create", { application_approval_version: null }),
+    projected("other", "other-item", "create", { application_approval_version: 0 }),
+    projected("other", "other-item", "create", { application_plan_fingerprint: "" }),
+    projected("other", null, null, { applied_mode: "create" }),
+    projected("other", null, null, { application_plan_fingerprint: "sha256:approved-plan" }),
+  ])("refuses a projected application that disagrees with a report or is malformed %j", (row) => {
+    const current = promoteJob("current", [applied("kept", "kept-item")], { promotionApplicationVersion: 1 });
+    expect(() => promotedCatalogItems([current], [row])).toThrow(/promoted-catalog-item-unresolved/);
+  });
+});
+
 describe("AC7 exact staging admission", () => {
   const workflow = parse(
     readFileSync(new URL("../.github/workflows/catalog-staging-provider-uat.yml", import.meta.url), "utf8"),
@@ -715,6 +788,7 @@ describe("AC8 bounded complete reads", () => {
     lateReads = 0,
     failedJob,
     receiptPath,
+    projected = [],
   } = {}) {
     const file = readFileSync(
       new URL("../deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts", import.meta.url),
@@ -728,12 +802,13 @@ describe("AC8 bounded complete reads", () => {
       "readPromotedCatalogItem",
       "readPublishedCatalogItem",
       "readReadyCandidateCount",
+      "readProjectedApplications",
       "runWholeGameJourney",
       "wholeGameRunIdentity",
       "writeWholeGameReceipt",
     ]);
     const functions = source.statements.filter((node) => ts.isFunctionDeclaration(node) && names.has(node.name?.text));
-    expect(functions).toHaveLength(9);
+    expect(functions).toHaveLength(10);
     const declarations = functions.map((node) => node.getText(source)).join("\n");
     const jobs = [
       promoteJob(
@@ -768,6 +843,8 @@ describe("AC8 bounded complete reads", () => {
     const read = async (_page, path) =>
       rehearsal.readBeforeWholeGameDeadline(deadline, async () => {
         reads.push(path);
+        if (path.includes("merge-candidates?") && path.includes("status=promoted") && projected.length > 0)
+          return { total: projected.length, items: projected };
         if (path.includes("merge-candidates?"))
           return { total: ready.length, items: ready.map((item) => ({ updated_at: "2026-11-11T12:00:00Z", ...item })) };
         if (path.includes("bulk-jobs/active")) {
@@ -815,7 +892,38 @@ describe("AC8 bounded complete reads", () => {
       submitPromoteAllReady: async () => "zero",
       waitForPromoteJob: async () => failedJob ?? zeroJob,
       readWholeGameJson: read,
-      publishThroughCatalogItems: publish,
+      previewWholeGameCatalogItems: async (_page, drafts) => ({
+        preview: {
+          item_ids: drafts.map(({ catalogItemId }) => catalogItemId),
+          total: drafts.length,
+          candidates: drafts.map(({ catalogItemId, blueprintId }) => ({
+            catalog_item_id: catalogItemId,
+            blueprint_id: blueprintId,
+            status: "draft",
+            outcome: "ready",
+            reason_code: null,
+          })),
+        },
+        readyDrafts: drafts,
+        blockedCount: 0,
+        blockedByReasonCode: {
+          "display-identity-degraded": 0,
+          "display-identity-unavailable": 0,
+          "display-identity-outdated": 0,
+          "publication-precondition": 0,
+        },
+      }),
+      submitWholeGamePublish: async (_page, items) =>
+        publish(
+          _page,
+          items.map((catalogItemId) => ({ catalogItemId })),
+        ),
+      emptyWholeGameBlockedReasonCounts: () => ({
+        "display-identity-degraded": 0,
+        "display-identity-unavailable": 0,
+        "display-identity-outdated": 0,
+        "publication-precondition": 0,
+      }),
       waitForWholeGamePublishJob: async () => {
         if (publishStalls) await rehearsal.readBeforeWholeGameDeadline(deadline, () => new Promise(() => {}));
       },
@@ -1059,6 +1167,28 @@ describe("AC8 bounded complete reads", () => {
       vi.useRealTimers();
     }
   });
+  it("actual settle publishes a projected application's draft after its promote job was age-swept", async () => {
+    const probe = settleProbe({
+      itemCount: 0,
+      projected: [
+        {
+          candidate_id: "swept",
+          applied_catalog_item_id: "item-swept",
+          applied_mode: "create",
+          application_approval_version: 2,
+          application_plan_fingerprint: "sha256:approved-plan",
+        },
+      ],
+      initialDrafts: ["item-swept"],
+    });
+    expect(await probe.run(1000)).toMatchObject({
+      state: "settled",
+      settle: { promotedOutcomes: 1, published: 1, draftsRemaining: 0 },
+    });
+    expect(probe.publish.mock.calls.map(([, items]) => items.map(({ catalogItemId }) => catalogItemId))).toEqual([
+      ["item-swept"],
+    ]);
+  });
   it("actual settle refuses a promoted draft it did not create without submitting publication", async () => {
     const probe = settleProbe({
       itemCount: 0,
@@ -1165,6 +1295,8 @@ function receipt(overrides = {}) {
       published: 4,
       readyRemaining: 0,
       draftsRemaining: 0,
+      draftsBlocked: 0,
+      draftsBlockedByReasonCode: emptyBlockedReasonCounts(),
     },
     ...overrides,
   };
@@ -1681,6 +1813,8 @@ describe("AC4 publish preview guard", () => {
       catalog_item_id: `item-${index + 1}`,
       blueprint_id: "bp-1",
       status: "draft",
+      outcome: "ready",
+      reason_code: null,
       source_providers: ["scrydex", "tcgdex"],
       ...mutate(index),
     }));
@@ -1726,6 +1860,14 @@ describe("AC4 publish preview guard", () => {
   it("refuses a preview response that is not complete", () => {
     expect(guard({ ...previewOf(25), total: 40 })).toBe("publish-preview-incomplete");
     expect(guard({ ...previewOf(25), item_ids: previewOf(24).item_ids })).toBe("publish-preview-incomplete");
+  });
+
+  it.each([
+    ["reason-code-mismatch", (index) => (index === 0 ? { reason_code: "publication-precondition" } : {})],
+    ["reason-code-unknown", (index) => (index === 0 ? { outcome: "blocked", reason_code: "unknown-code" } : {})],
+    ["outcome-unknown", (index) => (index === 0 ? { outcome: "skipped" } : {})],
+  ])("refuses %s in a publish preview", (code, mutate) => {
+    expect(guard(previewOf(1, mutate), draftSelection(1))).toBe(`publish-preview-row-1-${code}`);
   });
 });
 
@@ -1881,6 +2023,76 @@ describe("AC5 support-safe receipt schema", () => {
     ).toEqual([]);
   });
 
+  it("accepts a blocked terminal receipt with a closed reason-code breakdown", () => {
+    const blocked = receipt({
+      state: "blocked",
+      settle: {
+        ...receipt().settle,
+        draftsRemaining: 0,
+        draftsBlocked: 2,
+        draftsBlockedByReasonCode: {
+          ...emptyBlockedReasonCounts(),
+          "display-identity-unavailable": 1,
+          "publication-precondition": 1,
+        },
+      },
+    });
+    expect(validateWholeGameReceipt(blocked)).toEqual([]);
+    expect(
+      validateWholeGameReceipt({
+        ...blocked,
+        settle: {
+          ...blocked.settle,
+          draftsBlockedByReasonCode: { ...blocked.settle.draftsBlockedByReasonCode, unknown: 1 },
+        },
+      }),
+    ).toContain("settle.draftsBlockedByReasonCode.keys");
+    expect(
+      validateWholeGameReceipt({
+        ...blocked,
+        settle: { ...blocked.settle, draftsBlocked: 3 },
+      }),
+    ).toContain("settle.draftsBlockedByReasonCode.total");
+  });
+
+  it("rejects invalid blocked terminal state and count combinations", () => {
+    const blocked = receipt({
+      state: "blocked",
+      settle: {
+        ...receipt().settle,
+        draftsRemaining: 0,
+        draftsBlocked: 1,
+        draftsBlockedByReasonCode: {
+          ...emptyBlockedReasonCounts(),
+          "publication-precondition": 1,
+        },
+      },
+    });
+    expect(validateWholeGameReceipt({ ...blocked, journeyScope: "full-game-start" })).toContain(
+      "blocked-state-journey",
+    );
+    expect(validateWholeGameReceipt({ ...blocked, state: "settled" })).toContain("settled-with-remaining-work");
+    expect(
+      validateWholeGameReceipt({
+        ...blocked,
+        settle: { ...blocked.settle, draftsBlocked: null },
+      }),
+    ).toContain("settle.draftsBlocked-nullability");
+    expect(
+      validateWholeGameReceipt({
+        ...blocked,
+        settle: { ...blocked.settle, draftsBlockedByReasonCode: null },
+      }),
+    ).toContain("settle.draftsBlockedByReasonCode");
+    expect(
+      validateWholeGameReceipt({
+        ...blocked,
+        state: "blocked",
+        settle: { ...blocked.settle, readyRemaining: 1 },
+      }),
+    ).toContain("blocked-without-terminal-blocks");
+  });
+
   it("rejects unsafe text, unknown fields and a settled claim with remaining work", () => {
     expect(validateWholeGameReceipt(receipt({ batchId: "https://admin.example/batch" }))).toEqual(
       expect.arrayContaining(["batchId", "support-unsafe-text"]),
@@ -1892,7 +2104,12 @@ describe("AC5 support-safe receipt schema", () => {
     expect(validateWholeGameReceipt(receipt({ settle: { ...receipt().settle, draftsRemaining: 2 } }))).toContain(
       "settled-with-remaining-work",
     );
-    const unknown = { ...receipt().settle, draftsRemaining: null };
+    const unknown = {
+      ...receipt().settle,
+      draftsRemaining: null,
+      draftsBlocked: null,
+      draftsBlockedByReasonCode: null,
+    };
     expect(validateWholeGameReceipt(receipt({ settle: unknown }))).toContain("settled-with-remaining-work");
     expect(validateWholeGameReceipt(receipt({ state: "running", settle: unknown }))).toEqual([]);
     expect(

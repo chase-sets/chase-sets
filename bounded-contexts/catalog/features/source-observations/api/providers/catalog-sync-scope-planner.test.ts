@@ -3,7 +3,9 @@ import { ProviderAdapterRegistry } from "../provider-adapters/registry";
 import type { ProviderAdapter, ProviderImportScope } from "../provider-adapters/provider-adapter";
 import {
   aggregateCatalogSyncProviderParticipationEstimate,
+  catalogProviderProfileContentDigest,
   catalogSyncAcceptedScopeMappingFromRow,
+  catalogSyncProviderConsumesCredits,
   previewCatalogSyncProviderParticipation,
   type CatalogSyncAcceptedScopeMapping,
   type CatalogSyncScope,
@@ -36,6 +38,71 @@ import {
 import { createTcgdexProviderAdapter } from "./tcgdex/adapter";
 
 const BASE_SET_SCOPE_RECORD_ID = "scope_pokemon_base_set";
+
+describe("catalogProviderProfileContentDigest", () => {
+  const version = requireProfile("tcgdex", "pokemon-tcg");
+
+  it("changes when a profile's mapping is corrected in place under the same version", () => {
+    const corrected: CatalogProviderIntegrationProfileVersionRecord = {
+      ...version,
+      profile: {
+        ...version.profile,
+        externalReferenceExtractionRules: {
+          ...version.profile.externalReferenceExtractionRules,
+          rules: version.profile.externalReferenceExtractionRules.rules.slice(1),
+        },
+      },
+    };
+
+    expect(version.profile.externalReferenceExtractionRules.rules.length).toBeGreaterThan(0);
+    expect(corrected.profileVersion).toBe(version.profileVersion);
+    expect(catalogProviderProfileContentDigest(corrected)).not.toBe(catalogProviderProfileContentDigest(version));
+  });
+
+  it("ignores lifecycle, status, display and key order changes that do not change an import", () => {
+    const reordered = Object.fromEntries(Object.entries(version.profile).reverse()) as typeof version.profile;
+    const relabelled: CatalogProviderIntegrationProfileVersionRecord = {
+      ...version,
+      active: !version.active,
+      authoringAudit: { updatedAt: "2026-12-19T00:00:00.000Z" },
+      profile: {
+        ...reordered,
+        displayName: `${version.profile.displayName} (renamed)`,
+        status: version.profile.status === "active" ? "planned" : "active",
+      },
+    };
+
+    expect(catalogProviderProfileContentDigest(relabelled)).toBe(catalogProviderProfileContentDigest(version));
+  });
+
+  it("is planned onto a unit with a child execution scope and left off a blocked one", async () => {
+    const tcgdex = requireProfile("tcgdex", "pokemon-tcg");
+    const unitKey = unitKeyForCatalogProviderProfileVersion(tcgdex);
+    const planned = await previewCatalogSyncProviderParticipation({
+      scope: pokemonBaseSetScope(),
+      acceptedScopeMappings: [tcgdexBaseSetMapping(unitKey)],
+      providerProfileVersions: [tcgdex],
+      providerAdapterRegistry: new ProviderAdapterRegistry([fakeAdapter("tcgdex", vi.fn(fakePlanImport(102)))]),
+    });
+    const blocked = await previewCatalogSyncProviderParticipation({
+      scope: pokemonBaseSetScope(),
+      acceptedScopeMappings: [tcgdexBaseSetMapping(unitKey)],
+      providerProfileVersions: [tcgdex],
+      providerAdapterRegistry: new ProviderAdapterRegistry([]),
+    });
+
+    expect(planned.units[0]?.childExecutionScope).not.toBeNull();
+    expect(planned.units[0]?.profileContentDigest).toBe(catalogProviderProfileContentDigest(tcgdex));
+    expect(blocked.units[0]?.childExecutionScope).toBeNull();
+    expect(blocked.units[0]).not.toHaveProperty("profileContentDigest");
+  });
+
+  it("treats only Scrydex as credit-consuming", () => {
+    expect(catalogSyncProviderConsumesCredits("scrydex")).toBe(true);
+    expect(catalogSyncProviderConsumesCredits("Scrydex")).toBe(true);
+    expect(catalogSyncProviderConsumesCredits("tcgdex")).toBe(false);
+  });
+});
 
 describe("MTGJSON accepted mapping planning parity", () => {
   it.each(["mtg-card-reference-data", "mtg-set-reference-data"])(

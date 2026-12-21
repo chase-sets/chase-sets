@@ -66,7 +66,11 @@ describe("staged-import single-bypass controls (synthetic, no provider authority
     for (const index of [0, 1, 2]) {
       // The run binds before the first planned mutation.
       if (index === 1)
-        await guard.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] }, new AbortController().signal);
+        await guard.bind(
+          { batchDigest: "d".repeat(64), csvHeader: [], members: [] },
+          "5".repeat(64),
+          new AbortController().signal,
+        );
       await guard.send(`synthetic-hop-${index}`, hop(), new AbortController().signal);
     }
     expect(f.starts).toEqual(bypass ? [0, 1000, 2000] : [60000, 120000, 180000]);

@@ -31,8 +31,11 @@ FROM catalog_provider_integration_profile_versions
 WHERE provider_key = $1
 ORDER BY provider_key ASC, profile_version DESC`;
 export const baselineAuthoritySql = {
-  "baseline-usage": `SELECT event_id,payload,recorded_at FROM catalog_scope_sync_count_history
-WHERE account_slot=$1 AND event_kind='usage' ORDER BY position DESC LIMIT 1`,
+  "baseline-usage":
+    "SELECT payload,folded_through::text AS folded_through FROM catalog_scope_sync_count_usage_authority WHERE account_slot=$1",
+  "baseline-usage-history": `SELECT h.position::text AS history_position,h.event_id,h.payload,h.recorded_at
+      FROM catalog_scope_sync_count_history h
+      WHERE h.account_slot=$1 AND h.event_kind='usage' AND h.position > $2::bigint ORDER BY h.position`,
   "baseline-totals": `SELECT
 (SELECT count(*) FROM catalog_scope_sync_count_history WHERE account_slot=$1 AND event_kind='debit'
   AND recorded_at > $2::timestamptz)::text AS debits,
@@ -101,7 +104,7 @@ export async function assertCaptureParityDatabase(db: PgQueryable, token: string
     "SELECT current_user::text AS role, current_setting('server_version_num')::integer / 10000 AS major, " +
       "pg_catalog.shobj_description(oid, 'pg_database') = $2 AS marked, " +
       "NOT EXISTS (SELECT 1 FROM unnest(ARRAY['catalog_scope_sync_count_capture_history'," +
-      " 'catalog_scope_sync_count_history','catalog_scope_sync_batches','catalog_source_observation_integration_durable_jobs'," +
+      " 'catalog_scope_sync_count_history','catalog_scope_sync_count_usage_authority','catalog_scope_sync_batches','catalog_source_observation_integration_durable_jobs'," +
       " 'catalog_source_observation_integration_work_units','catalog_scope_records','catalog_provider_scope_mappings'," +
       " 'catalog_provider_integration_profile_versions']) AS fixture(name)" +
       " WHERE pg_catalog.to_regclass('public.' || fixture.name) IS NOT NULL) AS empty " +
@@ -138,13 +141,22 @@ export type CaptureBaselineBindings = Readonly<{
   scope: string;
   slot: string;
   outcome: "baseline" | "refused" | "storage";
+  /** The folded authority's last complete check. */
   usageObservedAtMs: number;
+  /** The seeded summary's position; the fixture always seeds a readable summary. */
+  usageFoldedThrough: string;
   command?: Readonly<{ admitted: unknown; response: unknown }>;
 }>;
 
 const baselineLease = ["baseline-begin", "lock", "read"] as const;
 const baselineRoster = ["baseline-scope", "baseline-mappings", "baseline-profiles"] as const;
-const baselineAuthority = ["baseline-usage", "baseline-totals", "baseline-allocations", "baseline-effects"] as const;
+const baselineAuthority = [
+  "baseline-usage",
+  "baseline-usage-history",
+  "baseline-totals",
+  "baseline-allocations",
+  "baseline-effects",
+] as const;
 function baselineSequence({ outcome, command }: CaptureBaselineBindings) {
   return [
     ...(command ? (["admission-begin", "lock", "admission-latest", "admission-append", "commit"] as const) : []),
@@ -262,7 +274,7 @@ export function captureBaselineCommand(
   frame: unknown,
   step: BaselineStep,
   request: CaptureParityRequest,
-  binding: Pick<CaptureBaselineBindings, "scope" | "slot" | "usageObservedAtMs" | "command">,
+  binding: Pick<CaptureBaselineBindings, "scope" | "slot" | "usageObservedAtMs" | "usageFoldedThrough" | "command">,
 ) {
   switch (step) {
     case "admission-begin":
@@ -313,6 +325,7 @@ export function captureBaselineCommand(
         return { kind: step, sql: baselineProfilesSql };
       break;
     case "baseline-usage":
+    case "baseline-usage-history":
     case "baseline-totals":
     case "baseline-allocations": {
       // The caller supplies the seeded clock/observation independently. Never derive
@@ -323,9 +336,11 @@ export function captureBaselineCommand(
       const params =
         step === "baseline-usage"
           ? [binding.slot]
-          : step === "baseline-totals"
-            ? [binding.slot, totalsSince]
-            : [binding.slot, null, allocationsSince];
+          : step === "baseline-usage-history"
+            ? [binding.slot, binding.usageFoldedThrough]
+            : step === "baseline-totals"
+              ? [binding.slot, totalsSince]
+              : [binding.slot, null, allocationsSince];
       if (isDeepStrictEqual(frame, { kind: step, sql, params })) {
         return {
           kind: step,
@@ -733,9 +748,25 @@ export async function replayCaptureJournal(
             reply = { kind: "row", payload: (await db.query(command.sql, ["scrydex"])).rows };
             break;
           case "baseline-usage": {
-            const { rows } = await db.query<{ payload: unknown }>(command.sql, command.params);
+            const { rows } = await db.query<{ payload: unknown; folded_through: string }>(command.sql, command.params);
             if (rows.length !== 1) throw refusal(); // The independent seed must actually be present.
-            reply = { kind: "row", payload: rows[0]!.payload };
+            reply = { kind: "row", payload: { payload: rows[0]!.payload, folded_through: rows[0]!.folded_through } };
+            break;
+          }
+          case "baseline-usage-history": {
+            const { rows } = await db.query<{
+              history_position: string;
+              payload: unknown;
+              recorded_at: Date | string;
+            }>(command.sql, command.params);
+            reply = {
+              kind: "row",
+              payload: rows.map(({ history_position, payload, recorded_at }) => ({
+                history_position,
+                payload,
+                recorded_at: new Date(recorded_at).toISOString(),
+              })),
+            };
             break;
           }
           case "baseline-totals": {

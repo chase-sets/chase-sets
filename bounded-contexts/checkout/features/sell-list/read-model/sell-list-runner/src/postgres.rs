@@ -1,12 +1,17 @@
 use crate::{
-    CHECKOUT, CHECKOUT_ORDER, MARKETPLACE, MARKETPLACE_ORDER, Plan, SETTLEMENT, SETTLEMENT_ORDER,
-    Statement as Planned, Stop, Then, checkout, marketplace, settlement,
+    CHECKOUT, CHECKOUT_ORDER, MARKETPLACE, MARKETPLACE_ORDER, OWNED_TABLES, Plan, SETTLEMENT,
+    SETTLEMENT_ORDER, Statement as Planned, Stop, TRUNCATE, Then, checkout, marketplace,
+    settlement,
 };
 use bytes::BytesMut;
-pub use chase_sets_projection_runner::postgres::{Endpoint, Error, GroupApplied, MemberPass};
+pub use chase_sets_projection_runner::postgres::{
+    BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Error, GroupApplied, GroupRecovered,
+    GroupRecovery, MemberPass, Request, Retried, STREAM_ID_LIMIT, StillBlocked,
+};
 use chase_sets_projection_runner::{
     Fact, Replay,
     postgres::{self, Handler, Projection},
+    recovery::Reset,
 };
 use tokio_postgres::Row;
 use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
@@ -28,6 +33,53 @@ pub async fn run_group_fenced(
         target,
         control,
         owner,
+    )
+    .await
+}
+
+/// One leased step of the group's truncating reset and replay over all three
+/// subscriptions (see the shared runner's `recover_group_fenced`).
+pub async fn recover_group_fenced(
+    checkout: Endpoint<'_>,
+    marketplace: Endpoint<'_>,
+    settlement: Endpoint<'_>,
+    target: Endpoint<'_>,
+    control: Endpoint<'_>,
+    owner: &str,
+    request: Request,
+) -> Result<Option<GroupRecovered>, Error> {
+    postgres::recover_group_fenced(
+        (Lines, Offers, Payouts),
+        &[checkout, marketplace, settlement],
+        target,
+        control,
+        owner,
+        request,
+    )
+    .await
+}
+
+/// An operator's retry of one blocked stream of the member whose checkpoint is
+/// `checkpoint` (see the shared runner's `retry_group_fenced`).
+#[allow(clippy::too_many_arguments)]
+pub async fn retry_group_fenced(
+    checkout: Endpoint<'_>,
+    marketplace: Endpoint<'_>,
+    settlement: Endpoint<'_>,
+    target: Endpoint<'_>,
+    control: Endpoint<'_>,
+    owner: &str,
+    checkpoint: &str,
+    stream: &str,
+) -> Result<Option<Retried>, Error> {
+    postgres::retry_group_fenced(
+        (Lines, Offers, Payouts),
+        &[checkout, marketplace, settlement],
+        target,
+        control,
+        owner,
+        checkpoint,
+        stream,
     )
     .await
 }
@@ -105,8 +157,14 @@ struct Lines;
 impl Projection for Lines {
     const REPLAY: Replay = CHECKOUT;
     const ORDER: u32 = CHECKOUT_ORDER;
+    // context.json: the group resets by truncating its owned tables, which the
+    // first member runs for the group.
+    const RESET: Option<Reset> = Some(Reset::TruncateOwnedTables);
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         apply(handler, checkout(row)).await
+    }
+    async fn reset(&self, handler: &mut Handler<'_>) -> Result<(), Error> {
+        postgres::truncate_owned_tables(handler, TRUNCATE, OWNED_TABLES).await
     }
 }
 
@@ -114,6 +172,7 @@ struct Offers;
 impl Projection for Offers {
     const REPLAY: Replay = MARKETPLACE;
     const ORDER: u32 = MARKETPLACE_ORDER;
+    const RESET: Option<Reset> = Some(Reset::TruncateOwnedTables);
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         apply(handler, marketplace(row)).await
     }
@@ -123,6 +182,7 @@ struct Payouts;
 impl Projection for Payouts {
     const REPLAY: Replay = SETTLEMENT;
     const ORDER: u32 = SETTLEMENT_ORDER;
+    const RESET: Option<Reset> = Some(Reset::TruncateOwnedTables);
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         apply(handler, settlement(row)).await
     }

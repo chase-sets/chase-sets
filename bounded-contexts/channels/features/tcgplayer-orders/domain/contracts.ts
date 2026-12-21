@@ -31,6 +31,46 @@ export type TcgplayerPullSummary = Readonly<{
 }>;
 export type TcgplayerOrderRecord = TcgplayerOrderObservation | TcgplayerPullSummary;
 
+/**
+ * The pull class of sale observations composed from the seller's order-history details. The class
+ * has no pull summary, so it is never reconciled as a pull, and a connector inbound record may not
+ * claim it.
+ */
+export const historyAbsorptionPullId = "history-absorption.v1";
+export function isHistoryAbsorptionPull(pullId: unknown): boolean {
+  return pullId === historyAbsorptionPullId;
+}
+
+/**
+ * A connection's sale absorption cutoff. Order-history details sold at or after `absorbFrom`
+ * record sales; a null `absorbFrom` records none. Details sold from `intervalFrom` up to the
+ * cutoff fall in the snapshot capture interval: the applied Live export may or may not already
+ * count them, so they raise attention and never record a sale. Earlier details are history only.
+ */
+export type TcgplayerSaleAbsorption = Readonly<{ absorbFrom: string | null; intervalFrom: string | null }>;
+export type TcgplayerSaleAbsorptionState = Readonly<{
+  enabled: boolean;
+  absorbFrom: string | null;
+  snapshotCapturedAt: string | null;
+  revision: number;
+}>;
+
+/**
+ * What the seller sees beside the automatic-sales switch. `lastReadAt` is the last time the paired
+ * browser read the seller's TCGplayer orders; it never claims that every order was read.
+ * `signIn` is set while that browser must sign in again (`wrong-seller`: as the connected
+ * seller), with the one place to do it. `openGaps` counts orders whose sale is waiting to record and
+ * `openAttention` the order issues the seller must check.
+ */
+export type TcgplayerAutomaticSalesStatus = TcgplayerSaleAbsorptionState &
+  Readonly<{
+    lastReadAt: string | null;
+    signIn: "sign-in" | "wrong-seller" | null;
+    recoveryUrl: string | null;
+    openGaps: number;
+    openAttention: number;
+  }>;
+
 export function assertTcgplayerOrderRecord(value: unknown): asserts value is TcgplayerOrderRecord {
   assertClosedRecord(
     value,

@@ -284,6 +284,69 @@ class SourceObservationProjectionDb implements PgQueryable {
 }
 
 describe("Source Observation projections", () => {
+  it("keeps only the set's identity when projecting a legacy MTGJSON card recorded with the whole set file", async () => {
+    const db = new SourceObservationProjectionDb();
+    const handlers = buildSourceObservationProjectionHandlers(db);
+    const card = { uuid: "0282a355-0000-0000-0000-000000000000", name: "Academy Ruins", number: "269" };
+    const fullSet = {
+      code: "TSP",
+      name: "Time Spiral",
+      releaseDate: "2006-10-06",
+      baseSetSize: 301,
+      cards: Array.from({ length: 301 }, (_, index) => ({ ...card, number: String(index + 1) })),
+      booster: { default: { sheets: {} } },
+      sealedProduct: [{ name: "Time Spiral Booster Box" }],
+      tokens: [],
+    };
+    const legacyPayload = { set: fullSet, card, sourceUrl: "https://mtgjson.com/api/v5/TSP.json" };
+    const chunks = encodeSourceObservationPayloadChunks(legacyPayload);
+    expect(chunks.length).toBeGreaterThan(1);
+    const { sourcePayload: _sourcePayload, ...baseData } = observationData({
+      observationId: "mtgjson_card_en_tsp_269",
+    });
+    const header = {
+      ...baseData,
+      providerKey: "mtgjson",
+      sourcePayloadEncoding: "json-utf8-base64-v1",
+      sourcePayloadChunkCount: chunks.length,
+    };
+
+    await handlers["catalog.source-observation.recorded"]?.(
+      observationEvent("catalog.source-observation.recorded", header as never),
+    );
+    for (const [chunkIndex, encodedPayload] of chunks.entries()) {
+      await handlers["catalog.source-observation.source-payload-chunk-recorded"]?.({
+        streamId: "catalog.source-observation-mtgjson_card_en_tsp_269",
+        data: {
+          observationId: "mtgjson_card_en_tsp_269",
+          sourceRecordHash: "hash",
+          chunkIndex,
+          chunkCount: chunks.length,
+          encodedPayload,
+        },
+        timing: { recordedAt: "2026-05-28T14:05:00.000Z" },
+      } as never);
+    }
+
+    expect(db.observations.get("mtgjson_card_en_tsp_269")?.source_payload).toEqual({
+      set: { code: "TSP", name: "Time Spiral", releaseDate: "2006-10-06", baseSetSize: 301 },
+      card,
+      sourceUrl: "https://mtgjson.com/api/v5/TSP.json",
+    });
+  });
+
+  it("leaves other providers' set payloads untouched", async () => {
+    const db = new SourceObservationProjectionDb();
+    const handlers = buildSourceObservationProjectionHandlers(db);
+    const sourcePayload = { set: { id: "base1", cards: [{ id: "base1-43" }], serie: { id: "base" } } };
+
+    await handlers["catalog.source-observation.recorded"]?.(
+      observationEvent("catalog.source-observation.recorded", { ...observationData(), sourcePayload } as never),
+    );
+
+    expect(db.observations.get("tcgdex_en_base1_043")?.source_payload).toEqual(sourcePayload);
+  });
+
   it("materializes chunked provider evidence only after the complete ordered payload replays", async () => {
     const db = new SourceObservationProjectionDb();
     const handlers = buildSourceObservationProjectionHandlers(db);

@@ -8,7 +8,7 @@ use serde_json::{
 use crate::{
     CountAccountSlot, ObservedCountAuthority, QuoteId, QuoteOwner, ReadRetainedQuoteError,
     RetainedQuoteReads,
-    billing_period::{BillingPeriod, PeriodSnapshot, billing_period},
+    billing_period::PeriodSnapshot,
     count_fingerprint,
     fingerprint::{Fields, canonical_object},
     read_retained_quote,
@@ -16,11 +16,11 @@ use crate::{
         complete_evidence, count_query, hex64, instant_millis, nonempty, one_of, shape, string,
         valid_uuid,
     },
+    usage_authority::{
+        UsageAuthority, UsageAuthorityReads, UsageAuthorityView, read_usage_authority,
+        usage_authority_view,
+    },
 };
-
-pub const USAGE_SNAPSHOT_SQL: &str =
-    "SELECT event_id,payload,recorded_at FROM catalog_scope_sync_count_history
-WHERE account_slot=$1 AND event_kind='usage' ORDER BY position DESC LIMIT 1";
 
 pub const USAGE_TOTALS_SQL: &str = "SELECT
 (SELECT count(*) FROM catalog_scope_sync_count_history WHERE account_slot=$1 AND event_kind='debit'
@@ -50,7 +50,6 @@ pub(crate) const USAGE_LAG_MS: i64 = 1_800_000;
 pub(crate) const ALLOCATION_WINDOW_MS: i64 = 1_800_000;
 const USAGE_FRESHNESS_MS: i64 = 900_000;
 
-pub struct UsageSnapshotQuery<'a>(pub(crate) &'a str);
 pub struct UsageTotalsQuery<'a>(pub(crate) &'a str, pub(crate) Option<i64>);
 pub struct PreparationAllocationsQuery<'a>(pub(crate) &'a str, pub(crate) AllocationScope<'a>);
 pub struct PreparationDebitsQuery<'a>(&'a str, QuoteId<'a>);
@@ -58,12 +57,6 @@ pub struct PreparationDebitsQuery<'a>(&'a str, QuoteId<'a>);
 pub(crate) enum AllocationScope<'a> {
     Recent(i64),
     Quote(QuoteId<'a>),
-}
-
-impl UsageSnapshotQuery<'_> {
-    pub fn bindings(&self) -> [&str; 1] {
-        [self.0]
-    }
 }
 
 impl UsageTotalsQuery<'_> {
@@ -115,12 +108,9 @@ pub struct PreparationDebitRow {
 }
 
 /// Extends the ordinary read with only the fixed retained-ledger SELECTs.
-pub trait PreparationReads: RetainedQuoteReads {
-    fn usage_snapshot(
-        &mut self,
-        query: UsageSnapshotQuery<'_>,
-    ) -> impl Future<Output = Result<Option<Box<RawValue>>, Self::Error>> + Send;
-
+pub trait PreparationReads:
+    RetainedQuoteReads + UsageAuthorityReads<<Self as RetainedQuoteReads>::Error>
+{
     fn usage_totals(
         &mut self,
         query: UsageTotalsQuery<'_>,
@@ -137,13 +127,8 @@ pub trait PreparationReads: RetainedQuoteReads {
     ) -> impl Future<Output = Result<Vec<PreparationDebitRow>, Self::Error>> + Send;
 }
 
-/// The three retained usage ledger reads, without quote or write authority.
-pub trait CountUsageReads<E> {
-    fn retained_usage_snapshot(
-        &mut self,
-        query: UsageSnapshotQuery<'_>,
-    ) -> impl Future<Output = Result<Option<Box<RawValue>>, E>> + Send;
-
+/// The retained usage ledger reads, without quote or write authority.
+pub trait CountUsageReads<E>: UsageAuthorityReads<E> {
     fn retained_usage_totals(
         &mut self,
         query: UsageTotalsQuery<'_>,
@@ -156,13 +141,6 @@ pub trait CountUsageReads<E> {
 }
 
 impl<R: PreparationReads> CountUsageReads<R::Error> for R {
-    fn retained_usage_snapshot(
-        &mut self,
-        query: UsageSnapshotQuery<'_>,
-    ) -> impl Future<Output = Result<Option<Box<RawValue>>, R::Error>> + Send {
-        self.usage_snapshot(query)
-    }
-
     fn retained_usage_totals(
         &mut self,
         query: UsageTotalsQuery<'_>,
@@ -187,17 +165,9 @@ pub async fn read_retained_count_authority<E, R: CountUsageReads<E>>(
     now_ms: impl FnOnce() -> i64,
 ) -> Result<ObservedCountAuthority, ReadRetainedQuoteError<E>> {
     let ledger = read_usage_ledger(reads, slot, || Some(now_ms())).await?;
-    let usage = ledger.payload.as_deref().and_then(usage_snapshot);
-    let nil = from_str("null")?;
-    let headroom = usable_headroom(
-        usage.as_ref(),
-        ledger.totals.as_ref(),
-        &ledger.recent,
-        ledger.at_millis,
-    )
-    .map(|available| available as u32);
+    let headroom = ledger.headroom().map(|available| available as u32);
     Ok(ObservedCountAuthority {
-        fingerprint: count_fingerprint(usage.as_ref().map_or(nil, |snapshot| snapshot.raw))?,
+        fingerprint: ledger.view.fingerprint,
         headroom,
         allowed: headroom.is_some(),
     })
@@ -223,7 +193,7 @@ pub async fn read_preparation_quote<R: PreparationReads>(
     })
     .await?;
     let at_millis = current.at_millis;
-    let current = current.authority(&at)?;
+    let current = current.authority(&at);
     let slot = slot.fingerprint.as_str();
     let held = reads
         .allocations(PreparationAllocationsQuery(
@@ -252,29 +222,64 @@ pub async fn read_preparation_quote<R: PreparationReads>(
 }
 
 struct UsageLedger {
-    payload: Option<Box<RawValue>>,
+    usage: Option<UsageAuthority>,
+    view: UsageAuthorityView,
     totals: Option<UsageTotals>,
     recent: Vec<AllocationRow>,
     at_millis: i64,
 }
 
 impl UsageLedger {
-    fn authority(&self, read_at: &str) -> Result<Value, serde_json::Error> {
-        let usage = self.payload.as_deref().and_then(usage_snapshot);
-        let net = usable_headroom(
-            usage.as_ref(),
+    fn checked_millis(&self) -> Option<i64> {
+        checked_millis(self.usage.as_ref())
+    }
+
+    fn headroom(&self) -> Option<u64> {
+        self.signed_headroom().map(|net| net.max(0) as u64)
+    }
+
+    fn signed_headroom(&self) -> Option<i128> {
+        ledger_headroom(
+            self.checked_millis(),
+            &self.view,
             self.totals.as_ref(),
             &self.recent,
             self.at_millis,
-        );
-        let absent: &RawValue = from_str("null")?;
-        Ok(json!({
+        )
+    }
+
+    fn authority(&self, read_at: &str) -> Value {
+        let net = self.headroom();
+        json!({
             "readAt": read_at,
-            "usageFingerprint": count_fingerprint(usage.as_ref().map_or(absent, |snap| snap.raw))?,
-            "usageObservedAt": usage.as_ref().and_then(|snap| snap.observed_at.as_deref()),
+            "usageFingerprint": self.view.fingerprint,
+            "usageObservedAt": self.usage.as_ref().and_then(|usage| usage.checked_at.as_ref()).map(|at| &at.text),
             "state": if net.is_some() { "allowed" } else { "unknown" },
             "headroom": net,
-        }))
+        })
+    }
+}
+
+pub(crate) fn checked_millis(usage: Option<&UsageAuthority>) -> Option<i64> {
+    usage?.checked_at.as_ref().map(|at| at.millis)
+}
+
+/// The period gate's view of the conservative aggregate: its allowance only
+/// while authority is open, the balance it allows, the newest complete check
+/// and the held period with the aggregate overage.
+pub(crate) fn period_snapshot(
+    usage: Option<&UsageAuthority>,
+    view: &UsageAuthorityView,
+) -> PeriodSnapshot {
+    PeriodSnapshot {
+        allowance: usage
+            .and_then(|usage| usage.allowance)
+            .filter(|_| view.open),
+        balance: view.balance,
+        observed_at: usage
+            .and_then(|usage| usage.checked_at.as_ref())
+            .map(|at| at.text.clone()),
+        period: usage.and_then(UsageAuthority::billing_period),
     }
 }
 
@@ -290,15 +295,9 @@ pub(crate) async fn read_planning_headroom<R: PreparationReads>(
     now_ms: impl FnOnce() -> i64,
 ) -> Result<Option<PlanningHeadroom>, ReadRetainedQuoteError<R::Error>> {
     let ledger = read_usage_ledger(reads, slot, || Some(now_ms())).await?;
-    let usage = ledger.payload.as_deref().and_then(usage_snapshot);
     Ok((|| {
-        let available = usable_headroom(
-            usage.as_ref(),
-            ledger.totals.as_ref(),
-            &ledger.recent,
-            ledger.at_millis,
-        )?;
-        let observed_at_ms = usage?.observed_millis?;
+        let available = ledger.headroom()?;
+        let observed_at_ms = ledger.checked_millis()?;
         (available > 0).then_some(PlanningHeadroom {
             observed_at_ms,
             expires_at_ms: observed_at_ms.checked_add(USAGE_FRESHNESS_MS)?,
@@ -313,19 +312,16 @@ async fn read_usage_ledger<E, R: CountUsageReads<E>>(
     after_usage: impl FnOnce() -> Option<i64>,
 ) -> Result<UsageLedger, ReadRetainedQuoteError<E>> {
     let slot = slot.binding();
-    let raw_usage = reads
-        .retained_usage_snapshot(UsageSnapshotQuery(slot))
+    let usage = read_usage_authority(reads, slot)
         .await
-        .map_err(ReadRetainedQuoteError::Store)?;
+        .map_err(ReadRetainedQuoteError::Store)?
+        .map_err(|_| ReadRetainedQuoteError::InvalidProjection)?;
+    let view = usage_authority_view(usage.as_ref())?;
     let at_millis = after_usage().ok_or(ReadRetainedQuoteError::InvalidProjection)?;
-    let usage = raw_usage.as_deref().and_then(usage_snapshot);
     let totals = reads
         .retained_usage_totals(UsageTotalsQuery(
             slot,
-            usage
-                .as_ref()
-                .and_then(|usage| usage.observed_millis)
-                .and_then(|ms| ms.checked_sub(USAGE_LAG_MS)),
+            checked_millis(usage.as_ref()).and_then(|ms| ms.checked_sub(USAGE_LAG_MS)),
         ))
         .await
         .map_err(ReadRetainedQuoteError::Store)?;
@@ -341,87 +337,17 @@ async fn read_usage_ledger<E, R: CountUsageReads<E>>(
         .await
         .map_err(ReadRetainedQuoteError::Store)?;
     Ok(UsageLedger {
-        payload: raw_usage,
+        usage,
+        view,
         totals,
         recent,
         at_millis,
     })
 }
 
-pub(crate) struct Usage<'a> {
-    pub(crate) raw: &'a RawValue,
-    observed_at: Option<String>,
-    pub(crate) observed_millis: Option<i64>,
-    remaining: Option<u64>,
-    total: Option<u64>,
-    checked: bool,
-    period: Option<BillingPeriod>,
-}
-
-impl Usage<'_> {
-    pub(crate) fn into_period_snapshot(self) -> PeriodSnapshot {
-        PeriodSnapshot {
-            allowance: self.total.filter(|_| self.checked),
-            balance: self.remaining,
-            observed_at: self.observed_at,
-            period: self.period,
-        }
-    }
-}
-
 pub(crate) fn bounded_integer(raw: &RawValue, min: u64, max: u64) -> Option<u64> {
     let value: f64 = raw.get().parse().ok()?;
     (value.fract() == 0.0 && value >= min as f64 && value <= max as f64).then_some(value as u64)
-}
-
-fn nullable_credits(raw: &RawValue) -> Option<Option<u64>> {
-    if raw.get() == "null" {
-        Some(None)
-    } else {
-        bounded_integer(raw, 0, i32::MAX as u64).map(Some)
-    }
-}
-
-pub(crate) fn usage_snapshot(raw: &RawValue) -> Option<Usage<'_>> {
-    let fields: Fields<'_> = from_str(raw.get()).ok()?;
-    if !shape(
-        &fields,
-        &[
-            "remainingCredits",
-            "totalCredits",
-            "observedAt",
-            "attemptState",
-        ],
-        &["billingPeriod"],
-    ) || !one_of(
-        fields["attemptState"],
-        &["checked", "unavailable", "not-configured"],
-    ) {
-        return None;
-    }
-    let observed = fields["observedAt"];
-    let (observed_at, observed_millis) = if observed.get() == "null" {
-        (None, None)
-    } else {
-        let timestamp = string(observed)?;
-        let millis = instant_millis(&timestamp)?;
-        (Some(timestamp), Some(millis))
-    };
-    Some(Usage {
-        raw,
-        observed_at,
-        observed_millis,
-        remaining: nullable_credits(fields["remainingCredits"])?,
-        total: nullable_credits(fields["totalCredits"])?,
-        checked: one_of(fields["attemptState"], &["checked"]),
-        period: match fields
-            .get("billingPeriod")
-            .filter(|raw| raw.get() != "null")
-        {
-            Some(raw) => Some(billing_period(raw)?),
-            None => None,
-        },
-    })
 }
 
 pub(crate) struct Allocation<'a> {
@@ -473,29 +399,22 @@ pub(crate) fn valid_allocation_row(row: &AllocationRow) -> bool {
     valid_allocation(row).is_some()
 }
 
-fn usable_headroom(
-    usage: Option<&Usage<'_>>,
-    totals: Option<&UsageTotals>,
-    recent: &[AllocationRow],
-    at_millis: i64,
-) -> Option<u64> {
-    signed_headroom(usage, totals, recent, at_millis).map(|net| net.max(0) as u64)
-}
-
-pub(crate) fn signed_headroom(
-    usage: Option<&Usage<'_>>,
+/// Retained usage less unreflected debits, batch reservations and unconverted
+/// quote allocations: only while the newest complete check is fresh and the
+/// authority is open with a balance. Unclamped: a negative value means retained
+/// commitments already exceed the usage authority.
+pub(crate) fn ledger_headroom(
+    checked_millis: Option<i64>,
+    view: &UsageAuthorityView,
     totals: Option<&UsageTotals>,
     recent: &[AllocationRow],
     at_millis: i64,
 ) -> Option<i128> {
-    let usage = usage?;
-    let age = at_millis.checked_sub(usage.observed_millis?)?;
-    let remaining = usage.remaining?;
-    let total = usage.total?;
+    let age = at_millis.checked_sub(checked_millis?)?;
+    let balance = view.balance?;
     let totals = totals?;
     if !(0..=USAGE_FRESHNESS_MS).contains(&age)
-        || !usage.checked
-        || remaining > total
+        || !view.open
         || totals.debits > SAFE_INTEGER
         || totals.reserved > SAFE_INTEGER
     {
@@ -511,7 +430,7 @@ pub(crate) fn signed_headroom(
         Some(sum + u128::from(remaining))
     })?;
     let committed = u128::from(totals.debits) + u128::from(totals.reserved) + held;
-    Some(i128::from(remaining) - i128::try_from(committed).ok()?)
+    Some(i128::from(balance) - i128::try_from(committed).ok()?)
 }
 
 fn admission(rows: &[AllocationRow], at: i64) -> Value {

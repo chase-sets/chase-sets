@@ -17,7 +17,7 @@ import { createSealedObservationDispatcher } from "./sealed-products/request";
 
 export type OperatorAdapters = {
   storage: {
-    trust(): Promise<void>;
+    restrictToTrustedContexts(): Promise<void>;
     read(key: string): Promise<unknown>;
     write(key: string, value: OperatorRecord): Promise<void>;
   };
@@ -57,7 +57,7 @@ export function createOperatorBackground(adapters: OperatorAdapters) {
     };
   };
   const ready = adapters.storage
-    .trust()
+    .restrictToTrustedContexts()
     .then(async () => {
       await Promise.all(
         operatorEnvironments.map(async (environment) => {

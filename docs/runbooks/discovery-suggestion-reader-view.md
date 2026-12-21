@@ -81,6 +81,101 @@ views or grants exist or that a rebuild has run in staging. Before installing
 either view, the host must recheck the then-active writer revision and any
 separately dispatched rebuild job or operator runner.
 
+### Staging isolation boundary
+
+Decision for
+[#12317 Choose an enforceable staging isolation boundary for the Discovery suggestion reader](https://github.com/chase-sets/chase-sets/issues/12317):
+keep the reader on the existing managed staging cluster and the authoritative
+Discovery database, and enforce its boundary with privileges, not with the
+database name it may request. No dedicated host, copy, pool or spend.
+
+This changes the accepted direct-reader contract, so it is stated here rather
+than substituted. The managed service admits any login to a sibling database
+whose ACL grants PUBLIC CONNECT, and one such sibling is superuser-owned outside
+the context prefix, so no grant we control can refuse the session. The
+incumbent TypeScript Discovery API, which this reader replaces, already holds
+a login with the same admission and with owner rights in Discovery. For
+Discovery object privileges and the application route, a reader whose only
+privileges are Discovery CONNECT, public schema USAGE and SELECT on the serving
+views is narrower than the path it replaces. It is not narrower in total
+cluster capability: the residuals below apply to both logins. A dedicated,
+operator-run PostgreSQL instance would make the reader stricter than the writer
+on the same data while adding a host, backups, a restore owner and a second
+recovery contract; it is not worth that cost for this boundary.
+
+The boundary the reader must meet, and the proof that replaces a refused
+sibling connection:
+
+1. In Discovery: CONNECT, public schema USAGE and SELECT on the two serving
+   views only. No base or shadow table, column, sequence, function, TEMP or
+   CREATE privilege, and no role membership, direct or inherited. Membership in
+   `pg_read_all_data`, `pg_read_all_stats`, `pg_monitor`,
+   `pg_read_server_files`, `pg_execute_server_program` or any other
+   predefined role is a refusal. The existing provisioning transaction and view
+   installer checks already enforce this. Reader SQL is fully schema-qualified.
+2. In every sibling the managed service admits it to, including `postgres` and
+   `template1`: nothing beyond what PUBLIC holds. PUBLIC must hold no privilege
+   on a relation or sequence outside the system catalogs, no EXECUTE on a
+   SECURITY DEFINER function outside `pg_catalog` (extension functions such as
+   `dblink` included), no large-object privilege, and no foreign server USAGE
+   or PUBLIC user mapping. Admission to a sibling is accepted; reading or
+   changing anything in it is not. A sibling the check cannot inspect counts as
+   a refusal, not as clean.
+3. Transport stays verify-full TLS with SCRAM to the direct endpoint. The
+   credential lives only in its dedicated Secret and is attached only to the
+   native reader.
+
+Accepted residuals, shared with every context login on the cluster:
+
+1. LISTEN and NOTIFY have no per-channel ACL. Any admitted session can listen
+   on any channel of a database it can connect to. Notification payloads on
+   this cluster must therefore carry only wake metadata (context, stream
+   category, positions, event types and topic names, which can include opaque
+   account identifiers), never customer content or credentials. The current
+   event-store and realtime outbox wake envelopes meet this; a change that puts
+   content in a payload needs its own boundary first.
+2. PUBLIC TEMP in siblings lets the session create session-local temporary
+   objects. This is a resource exposure, not a data exposure, and the
+   schema-qualified reader SQL is not subject to temporary-name shadowing.
+
+The sibling rule needs a session in each sibling, because a Discovery session
+cannot read another database's catalog. The provisioner no longer refuses
+sibling admission before creating the role; it still refuses an unreadable
+sibling ACL or PUBLIC CREATE on an admitted sibling. After COMMIT, and before
+it reports `provisioned`, it logs in as the new reader to Discovery, lists the
+databases that reader may CONNECT to, and opens one read-only verify-full
+session per sibling with the same credential to run the rule above as the
+reader (`suggestion-reader-sibling-boundary.ts`). Any refused, unlisted or
+unreachable sibling, or more than 32 of them, gives `committed-unverified`
+with reason `reader-sibling-privilege-refused`: the role exists without views
+and is reconciled read-only, like any other uncertain provisioning outcome.
+Sibling sessions exist only while the reader's Discovery session is open. The
+session in `template1` is brief, but it can make a concurrent `CREATE
+DATABASE` from that template wait or fail, so do not provision while a
+context database is being created.
+
+The bounded local proof is
+`suggestion-reader-sibling-boundary.db.test.ts` on disposable PostgreSQL 18:
+a fresh NOINHERIT login, a sibling with default PUBLIC CONNECT holding a
+table, a sequence, a large object, a foreign server and a SECURITY DEFINER
+function with PUBLIC EXECUTE revoked, plus a second template database standing
+in for `template1` (a test session in the real one would block other tests'
+`CREATE DATABASE`) and a session in `postgres`. The reader's sibling session
+opens, but every read, write, sequence use, large-object read, schema
+`CREATE` and the revoked function fail. The check refuses while each of these
+exists and passes after it is removed: a PUBLIC-executable SECURITY DEFINER
+function, restored PUBLIC EXECUTE, a PUBLIC user mapping, foreign server or
+wrapper USAGE, a table, column or sequence grant, schema or database
+`CREATE`, a large-object grant, `lo_compat_privileges`, and a
+predefined-role membership. TEMP creation and LISTEN on a sibling channel are
+recorded as observed residuals, not failures. The provisioner's ordering and
+fail-closed outcomes are covered by its unit tests. No staging resource or
+grant changes for the proof.
+
+Revoking PUBLIC CONNECT across the staging context databases would narrow every
+context login, not only this one. That is a separate platform change with its
+own preservation evidence, not a precondition for this reader.
+
 ### Measure the staging reader ACL baseline
 
 Before any role change, the Platform host dispatches
@@ -363,7 +458,9 @@ drift or uncertainty. The policy module supplies no rollback command.
 
 Use `Provision the staging Discovery suggestion reader` only after the protected
 read-only preflight reports `clean_absent_reader` and zero sibling databases
-with PUBLIC CONNECT. Reserve the single staging attempt. The workflow fixes the
+with PUBLIC CONNECT. The zero-sibling condition is the provisioner's current
+refusal; the [staging isolation boundary](#staging-isolation-boundary) replaces it
+with a per-sibling privilege check once that change is reviewed and released. Reserve the single staging attempt. The workflow fixes the
 immutable Secret name to `discovery-suggestion-reader-0000000000000001`; a
 dispatcher cannot select another reservation. From
 protected `main`, supply the exact applied writer head, run and attempt, the
@@ -390,8 +487,10 @@ Secret name, UID and resource version, never the credential. If Secret creation
 was attempted but the result is not `provisioned`, do not run again or use a new
 Secret name to retry. Reconcile the reserved Secret's metadata and the exact
 role/ACL state read-only; a SQL rollback does not remove a Secret. A sibling
-PUBLIC CONNECT refusal (`sibling-public-connect`) has no provisioning side
-effects and is not permission to change sibling ACLs. Treat `sibling-acl-unknown`
+PUBLIC CREATE refusal (`sibling-public-create`) has no provisioning side
+effects and is not permission to change sibling ACLs. A committed
+`reader-sibling-privilege-refused` leaves the role without views: reconcile
+it read-only and do not change sibling grants or provision again. Treat `sibling-acl-unknown`
 as missing evidence, not a measured grant. A target PUBLIC CREATE or TEMP grant
 reports `target-public-create` or `target-public-temp`, respectively.
 

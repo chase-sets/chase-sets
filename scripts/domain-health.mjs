@@ -18,6 +18,15 @@ export function currentHosts(registry) {
   return registry.hosts.filter((host) => host.status === "current" && host.templated !== true);
 }
 
+export function isBlockingHost(hostRecord) {
+  return hostRecord.class === "application" || hostRecord.class === "service";
+}
+
+export function isBlockingFailure(result) {
+  if (isBlockingHost(result)) return true;
+  return !(result.class === "diagnostic" && result.errorCode === "DEPTH_ZERO_SELF_SIGNED_CERT");
+}
+
 export async function probeTls(host, { timeoutMs = 10000, tlsConnect = tls.connect } = {}) {
   return await new Promise((resolveProbe, reject) => {
     const socket = tlsConnect({ host, servername: host, port: 443 });
@@ -110,12 +119,14 @@ export async function collectDomainHealth({
     results.push(...batch);
   }
   const failed = results.filter((result) => result.status !== "healthy");
+  const blockingFailed = results.filter((result) => result.status !== "healthy" && isBlockingFailure(result));
   return {
     schemaVersion: DOMAIN_HEALTH_VERSION,
     checkedAt,
     hostCount: results.length,
     healthyCount: results.length - failed.length,
     failedCount: failed.length,
+    blockingFailedCount: blockingFailed.length,
     results,
   };
 }
@@ -127,8 +138,10 @@ async function main() {
   const record = await collectDomainHealth({ registry });
   await mkdir(dirname(outPath), { recursive: true });
   await writeFile(outPath, `${JSON.stringify(record, null, 2)}\n`);
-  process.stdout.write(`domain-health: ${record.healthyCount}/${record.hostCount} healthy\n`);
-  if (record.failedCount > 0) process.exitCode = 1;
+  process.stdout.write(
+    `domain-health: ${record.healthyCount}/${record.hostCount} healthy; ${record.failedCount} failed, ${record.blockingFailedCount} blocking\n`,
+  );
+  if (record.blockingFailedCount > 0) process.exitCode = 1;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

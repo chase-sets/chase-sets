@@ -3,6 +3,7 @@ import { IDBObjectStore } from "fake-indexeddb";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
 import { floorFixture, stagedOrigin } from "./staged-import-floor-test-support";
 import { openConnectorDatabase } from "../integrations/connector-indexeddb";
+import { stagedImportReadCeilingMs } from "../domain/staged-import-fit";
 
 describe("synthetic staged-import floor lifecycle", () => {
   it("a denied window cannot wedge a never-started import when a new lease arrives", async () => {
@@ -46,8 +47,8 @@ describe("synthetic staged-import floor lifecycle", () => {
   it("long requests delay the next start until completion, never overlap or catch up", async () => {
     const f = await floorFixture([70000, 1000, 1000]);
     await createConnectorOperationCoordinator(f.ports).coordinate(f.input);
-    expect(f.starts).toEqual([60000, 130000, 190000]);
-    expect(f.completions).toEqual([130000, 131000, 191000]);
+    expect(f.starts).toEqual([60000, 140000, 200000]);
+    expect(f.completions).toEqual([130000, 141000, 201000]);
   });
   it("absent capture-derived plan disables dispatch before all sends", async () => {
     const f = await floorFixture();
@@ -125,7 +126,8 @@ describe("synthetic staged-import floor lifecycle", () => {
     const request = f.ports.request;
     f.ports.request = async (req) => {
       const response = await request(req);
-      if (new URL(req.url).origin === stagedOrigin) f.advance(1);
+      // The first hop is a Staged read, which may use spare time up to the read ceiling; this one overruns it.
+      if (new URL(req.url).origin === stagedOrigin) f.advance(stagedImportReadCeilingMs);
       return response;
     };
     await createConnectorOperationCoordinator(f.ports).coordinate(f.input);

@@ -10,6 +10,11 @@
 //! goes back to its tab, read after its receipt. A key's create or rotate answers with the page
 //! and its one-time secret (never in an address). A refusal (4xx) is the page with the API's
 //! words.
+//!
+//! Identity answers the first page of each list with how many there are in all, so an account with
+//! thousands of members stays quick. The record an address names (`?user=`, `?membership=`,
+//! `?invitation=`, `?apiKey=`) is read wherever it falls, and a form's write and refusal come back
+//! to the record it acted on.
 use corten::{
     http::{HeaderMap, StatusCode},
     prelude::*,
@@ -71,6 +76,32 @@ pub enum Pick<'a> {
     Membership(&'a str),
     Invitation(&'a str),
     ApiKey(&'a str),
+}
+
+impl Pick<'_> {
+    /// The record a form acts on: its membership, invitation, API key or user, else none.
+    fn of(form: &HubForm) -> Option<Pick<'_>> {
+        fn named(id: &str) -> Option<&str> {
+            (!id.is_empty()).then_some(id)
+        }
+        named(&form.membership_id)
+            .map(Pick::Membership)
+            .or_else(|| named(&form.invitation_id).map(Pick::Invitation))
+            .or_else(|| named(&form.api_key_id).map(Pick::ApiKey))
+            .or_else(|| named(&form.user_id).map(Pick::User))
+    }
+
+    /// The read that includes this record even beyond the first page.
+    fn focus(self) -> api::Focus {
+        let mut focus = api::Focus::default();
+        match self {
+            Pick::User(id) => focus.user = Some(id.to_owned()),
+            Pick::Membership(id) => focus.membership = Some(id.to_owned()),
+            Pick::Invitation(id) => focus.invitation = Some(id.to_owned()),
+            Pick::ApiKey(id) => focus.api_key = Some(id.to_owned()),
+        }
+        focus
+    }
 }
 
 /// Where an account's workspace opens on a tab for one of its records
@@ -191,6 +222,9 @@ fn call(viewer: &Viewer, account: &str, form: &HubForm) -> Option<Result<Call, S
             });
             allow(memberships, write(Method::POST, "/invitations".into(), Some(body), Tab::Team))
         }
+        // The form offers only grantable roles; anything else (an untouched non-grantable current
+        // role submits none) is refused before Identity is called.
+        "change-membership-role" if !GRANTABLE_ROLES.contains(&form.role_key.as_str()) => Some(Err(StatusCode::BAD_REQUEST)),
         "change-membership-role" => allow(
             memberships,
             write(
@@ -303,15 +337,24 @@ pub(crate) async fn page(
     Params(route): Params<url::AccountHub<'_>>,
 ) -> HtmlResult {
     let receipt = Receipt::from_param(route.after_write.as_deref());
-    let shown = Shown { tab: Tab::of(route.tab.as_deref()), receipt, ..Shown::default() };
+    let named = |id: Option<&str>| id.filter(|id| !id.is_empty()).map(str::to_owned);
+    let focus = api::Focus {
+        user: named(route.user.as_deref()),
+        membership: named(route.membership.as_deref()),
+        invitation: named(route.invitation.as_deref()),
+        api_key: named(route.api_key.as_deref()),
+    };
+    let shown = Shown { tab: Tab::of(route.tab.as_deref()), receipt, focus, ..Shown::default() };
     draw(&req, &staff.viewer, &config, &headers, &route.id, shown).await
 }
 
-/// What the page shows besides the hub: its tab, the write it is read after, and what a form left.
+/// What the page shows besides the hub: its tab, the write it is read after, the records it is
+/// read for, and what a form left.
 #[derive(Default)]
 struct Shown {
     tab: Tab,
     receipt: Option<Receipt>,
+    focus: api::Focus,
     secret: Option<Secret>,
     refusal: Option<String>,
     status: Option<StatusCode>,
@@ -320,13 +363,13 @@ struct Shown {
 async fn draw(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, id: &str, shown: Shown) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, shown.receipt.as_ref());
     let mut catching_up = false;
-    let hub = match api::hub(&caller, id).await {
+    let hub = match api::hub(&caller, id, &shown.focus).await {
         Ok(hub) => hub,
         // admin-web's `onPending`: the write is not readable within the receipt's wait, so the
         // page is read without it and says so.
         Err(error) if shown.receipt.is_some() && error.catching_up() => {
             catching_up = true;
-            match api::hub(&config.platform.caller(headers, config.proto, None), id).await {
+            match api::hub(&config.platform.caller(headers, config.proto, None), id, &shown.focus).await {
                 Ok(hub) => hub,
                 Err(error) => return read_failed(req, error, false),
             }
@@ -362,11 +405,14 @@ pub(crate) async fn write(
         None => return Err(corten::Error::status(StatusCode::BAD_REQUEST)),
     };
     let caller = config.platform.caller(&headers, config.proto, None);
+    // The record the form acted on, which the page it comes back to is read for.
+    let pick = Pick::of(&form);
+    let focus = pick.map(Pick::focus).unwrap_or_default();
     let (tab, error) = match call {
         Call::Write { method, rest, body, tab } => match api::write(&caller, method, &rest, body.as_ref()).await {
             Ok(receipt) => {
                 let after_write = receipt.as_ref().map(Receipt::param);
-                return req.redirect(&at(&id, Some(tab.key()), None, after_write));
+                return req.redirect(&at(&id, Some(tab.key()), pick, after_write));
             }
             Err(error) => (tab, error),
         },
@@ -374,17 +420,18 @@ pub(crate) async fn write(
             Ok((secret, receipt)) => {
                 let status = if created { StatusCode::CREATED } else { StatusCode::OK };
                 let shown =
-                    Shown { tab: Tab::ApiAccess, receipt, secret: Some(secret), status: Some(status), ..Shown::default() };
+                    Shown { tab: Tab::ApiAccess, receipt, focus, secret: Some(secret), status: Some(status), ..Shown::default() };
                 return draw(&req, viewer, &config, &headers, &id, shown).await;
             }
             Err(error) => (Tab::ApiAccess, error),
         },
     };
-    refused(&req, viewer, &config, &headers, &id, tab, error).await
+    refused(&req, viewer, &config, &headers, &id, tab, focus, error).await
 }
 
-/// A form the API refused (4xx), as the workspace on its tab with the API's words; a session that
-/// ended signs in again, and anything else is a 502.
+/// A form the API refused (4xx), as the workspace on its tab, read for the record the form acted
+/// on, with the API's words; a session that ended signs in again, and anything else is a 502.
+#[allow(clippy::too_many_arguments)]
 async fn refused(
     req: &Req,
     viewer: &Viewer,
@@ -392,6 +439,7 @@ async fn refused(
     headers: &HeaderMap,
     id: &str,
     tab: Tab,
+    focus: api::Focus,
     error: ApiError,
 ) -> HtmlResult {
     let status = match error.status() {
@@ -402,7 +450,7 @@ async fn refused(
     let p: crate::text::Pilot = req.t();
     let refusal = Some(error.refusal().unwrap_or(p.access_refused()).to_owned());
     let status = if status == StatusCode::CONFLICT { status } else { StatusCode::UNPROCESSABLE_ENTITY };
-    draw(req, viewer, config, headers, id, Shown { tab, refusal, status: Some(status), ..Shown::default() }).await
+    draw(req, viewer, config, headers, id, Shown { tab, focus, refusal, status: Some(status), ..Shown::default() }).await
 }
 
 /// A user's or a key's account, or the list searched for it: admin-web's redirects.

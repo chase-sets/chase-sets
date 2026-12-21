@@ -8,13 +8,14 @@ import { parseHistoryWork, readHistory, type HistoryCache } from "./history-read
 import { admittedSkuRead, readSkus } from "./sku-read";
 import type { ConnectorRequestOptions } from "./connector-background-contract";
 import { parseSkuReadClaim, skuReadLeaseSeconds } from "../../connector-feed/domain/sku-reads";
-import { createProviderBudget, ProviderCoolingDown } from "./provider-budget";
+import { TcgplayerCoolingDown, type createTcgplayerScheduler } from "./tcgplayer-scheduler";
 import { readSellerMarketEvidence } from "./market-evidence-read";
 import { createServerAuthorityFence, ServerAuthorityRefused } from "./server-authority-fence";
 import { parseSellerMarketEvidenceWork } from "../../connector-feed/domain/seller-market-evidence-work";
 import { createSellerSignIn, type SellerSignInPass } from "./seller-sign-in";
 import {
   stagedHoldReasons,
+  stagedSatisfiedReason,
   type StagedHoldReason,
   type ClaimedOperationReservation,
   type ClaimedSubjectOperation,
@@ -32,10 +33,12 @@ import {
   type StagedImportLiveMoveReconciliation,
   type StagedImportReconciliation,
   type StagedImportTiming,
+  type StagedSellerCheck,
 } from "./staged-import-dispatch";
 import { StagedImportDispatchError } from "../../connector-feed/domain/staged-import-dispatch-policy";
 import { stagedHold, stagedUnconfirmed, type StagedHold } from "../../outbound-sync/domain/staged-hold";
 import { prepareStagedBasis, type StagedBasisRun } from "./staged-basis";
+import { readStagedSellerIdentity } from "./staged-seller-identity";
 import { orderPullFitsLease, orderPullProviderReady } from "../../outbound-sync/domain/order-pull-codec";
 import type { ConnectorReport } from "../../connector-feed/domain/transport";
 import { createOperationJournal, type OperationJournal } from "../integrations/connector-indexeddb";
@@ -101,6 +104,15 @@ type Ports = Readonly<{
   request(request: Request, options?: ConnectorRequestOptions): Promise<Response>;
   clock: Readonly<{ now(): number; monotonic?(): number }>;
   wait?(ms: number, signal: AbortSignal): Promise<void>;
+  /**
+   * Holds the browser worker alive and returns the release. Chrome ends an idle extension service worker
+   * 30 seconds after its last event or extension API call, and an in-flight fetch does not count, so a
+   * staged-import reservation holds it from preparation through its report, including floor waits, slow
+   * Staged reads and the reconciliation read. Issue: https://github.com/chase-sets/chase-sets/issues/12625
+   */
+  keepAlive?(): () => void;
+  /** The extension-wide host scheduler. Every connector profile uses this shared scheduler. */
+  scheduler: ReturnType<typeof createTcgplayerScheduler>;
 }>;
 
 /** The held reason of a run-less staged-import outcome, or null. */
@@ -112,18 +124,20 @@ function stagedHoldOf(item: ExecutorResult["outcomes"][number]): StagedHoldReaso
 
 /**
  * A staged-import result that binds no run: every member held before any write, or every member
- * released unchanged because the coordinator's own basis needed no write. It never reports a
- * publication result; anything else needs a run settlement.
+ * left unchanged because the coordinator's own basis needed no write (`staged-satisfied`, or
+ * `released` from a receipt captured by an earlier build). It never reports a publication result;
+ * anything else needs a run settlement.
  */
 function runlessStagedResult(result: ExecutorResult): "hold" | "released" | null {
   if (result.runSettlement || !result.outcomes.length) return null;
   if (result.outcomes.every((item) => stagedHoldOf(item) !== null)) return "hold";
-  if (
-    result.outcomes.every(
-      (item) => !("operationKind" in item) && item.outcome.kind === "abandoned" && item.outcome.reason === "released",
+  for (const reason of ["released", stagedSatisfiedReason] as const)
+    if (
+      result.outcomes.every(
+        (item) => !("operationKind" in item) && item.outcome.kind === "abandoned" && item.outcome.reason === reason,
+      )
     )
-  )
-    return "released";
+      return "released";
   return null;
 }
 
@@ -264,14 +278,12 @@ export function createConnectorOperationCoordinator(transport: Ports) {
               (ports.clock.monotonic?.() ?? platformClock.received.monotonic) - platformClock.received.monotonic,
             ))
       : ports.clock.now();
-  const budget = createProviderBudget({
-    indexedDB: ports.indexedDB,
-    storeStandIn: ports.storeStandIn,
-    now: () => ports.clock.now(),
-    serverNow,
-    wait,
-    request: transport.request,
-  });
+  const budget = transport.scheduler;
+  if ("setRequest" in budget && typeof budget.setRequest === "function") budget.setRequest(transport.request);
+  if ("setWait" in budget && typeof budget.setWait === "function" && ports.wait) budget.setWait(ports.wait);
+  if ("setServerNow" in budget && typeof budget.setServerNow === "function") budget.setServerNow(serverNow);
+  if ("setStoreStandIn" in budget && typeof budget.setStoreStandIn === "function")
+    budget.setStoreStandIn(transport.storeStandIn);
   function serverTime(response: Response) {
     const value = response.headers.get("X-Channel-Server-Time");
     if (value && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value) return value;
@@ -735,6 +747,21 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     state: OperationJournal,
     reservation: OperationReservation,
   ): Promise<CoordinatorResult> {
+    const release =
+      executors.get(reservation.executorKey)?.providerRequests === "tcgplayer-staged-import"
+        ? ports.keepAlive?.()
+        : undefined;
+    try {
+      return await processReservation(input, state, reservation);
+    } finally {
+      release?.();
+    }
+  }
+  async function processReservation(
+    input: CoordinatorInput,
+    state: OperationJournal,
+    reservation: OperationReservation,
+  ): Promise<CoordinatorResult> {
     if (reservation.phase === "acked") return { outcome: "ok" };
     if (reservation.phase === "reported") return report(input, state, reservation);
     if (
@@ -776,7 +803,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           } catch (error) {
             // Another browser worker can install a cooldown between the preflight
             // and the debit. No provider read left this worker in that case.
-            if (!(error instanceof ProviderCoolingDown)) throw error;
+            if (!(error instanceof TcgplayerCoolingDown)) throw error;
             await complete(false);
             throw new RecoveryBudgetExpired("stale-fence");
           }
@@ -887,6 +914,43 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       return { detail: run, write: run, seller, message };
     };
     const executor = executors.get(reservation.executorKey);
+    /**
+     * Whether this seller is the one signed in to TCGplayer, for a staged executor's bracket. The identity read
+     * takes its slot from the shared provider budget like every other seller read. Signed out, or signed in as
+     * someone else, is recorded for the seller's sign-in recovery. Issue: https://github.com/chase-sets/chase-sets/issues/12625
+     */
+    const stagedSellerCheck = async (seller: string, signal: AbortSignal): Promise<StagedSellerCheck> => {
+      const reader = executor?.stagedBasis;
+      if (!reader) return "unavailable";
+      const identity = await readStagedSellerIdentity({
+        url: reader.identityUrl,
+        connectionId: input.connectionId,
+        signal,
+        request: (req) =>
+          budget.run(
+            input.connectionId,
+            "readback",
+            "session",
+            req.signal,
+            (send) => send(req),
+            async () => {
+              if (
+                input.reason === "unpair" ||
+                (await authority(input)) !== "paired-idle" ||
+                canonicalJson(await journal.read(input.connectionId)) !== canonicalJson(state) ||
+                req.signal.aborted
+              )
+                throw new OperationProtocolError("stale-fence");
+            },
+          ),
+      });
+      if (identity.kind === "unavailable") return "unavailable";
+      const same = identity.kind === "seller" && identity.seller === seller;
+      if (!same) await sellerSignIn(input).observe(false, reservation.reservedAt);
+      return same ? "same" : "other";
+    };
+    const stagedSameSeller = async (seller: string, signal: AbortSignal): Promise<boolean> =>
+      (await stagedSellerCheck(seller, signal)) === "same";
     if (
       executor?.providerRequests === "tcgplayer-staged-import" &&
       exact.members.some((member) => member.state === "dispatched" || member.state === "outcome-unknown") &&
@@ -954,6 +1018,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                 );
                 reservation = state.reservations.find((row) => row.reservationId === reservation.reservationId)!;
               },
+              sameSeller: stagedSameSeller,
             })
           : null;
       let reconciled: ExecutorResult | null | undefined;
@@ -1111,7 +1176,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           : budget.run(
               input.connectionId,
               "readback",
-              "publication",
+              // The seller identity read has its own host and lane; every other request is the Staged export.
+              req.url === executor.stagedBasis?.identityUrl ? "session" : "publication",
               req.signal,
               (send) => send(req),
               async () => {
@@ -1126,7 +1192,10 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         canonicalJson(await journal.read(input.connectionId)) === canonicalJson(state),
     };
     let run: StagedBasisRun | undefined;
-    if (executor.providerRequests && !(await budget.ready(input.connectionId, ["publication"])))
+    if (
+      executor.providerRequests &&
+      !(await budget.ready(input.connectionId, ["publication", ...(executor.stagedBasis ? ["session"] : [])]))
+    )
       return { outcome: "ok", waitingForWindow: true };
     let completeBasis: ((uncertain: boolean) => Promise<void>) | undefined;
     if (executor.stagedBasis) {
@@ -1300,7 +1369,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
               stagedImport
                 ? {
                     send: (requestId, request) => stagedImport.send(requestId, request, signal),
-                    bind: (stagedRun) => stagedImport.bind(stagedRun, signal),
+                    bind: (stagedRun, seller) => stagedImport.bind(stagedRun, seller, signal),
+                    sellerCheck: (seller) => stagedSellerCheck(seller, signal).catch(() => "unavailable" as const),
                     remember: (reconciliation) => stagedImport.remember(reconciliation, signal),
                     rememberMove: (reconciliation) => stagedImport.rememberMove(reconciliation, signal),
                     admitMove: (admission) => stagedImport.admitMove(admission, signal),

@@ -3,6 +3,7 @@ import {
   createConnectorBackground,
   createConnectorOperationCoordinator,
   createConnectorRetentionStore,
+  createTcgplayerScheduler,
   type ConnectorExecutor,
   type ConnectorExecutorPorts,
 } from "@chase-sets/channels/client";
@@ -11,14 +12,20 @@ import { chromeSession } from "./adapters/chrome-session";
 import { chromeAlarms } from "./adapters/chrome-alarms";
 import { chromeIdentity } from "./adapters/chrome-identity";
 import { chromeAction, optionalHosts } from "./adapters/chrome-action";
-import { chromeRuntime } from "./adapters/chrome-runtime";
+import { chromeKeepAlive, chromeRuntime } from "./adapters/chrome-runtime";
 import { chromeIndexedDB } from "./adapters/chrome-indexeddb";
 import { connectorTransport } from "./adapters/connector-transport";
 import { connectorHostRegistry } from "./host-registry";
 
 export function composeConnectorBackground({
   executors: register,
-}: Readonly<{ executors: (ports: ConnectorExecutorPorts) => readonly ConnectorExecutor[] }>) {
+  extensionId,
+  redirectUri,
+}: Readonly<{
+  executors: (ports: ConnectorExecutorPorts) => readonly ConnectorExecutor[];
+  extensionId?: string;
+  redirectUri?: string;
+}>) {
   const session = chromeSession();
   const alarms = chromeAlarms();
   const database = chromeIndexedDB();
@@ -46,6 +53,14 @@ export function composeConnectorBackground({
     scheduleDeadline: (when) => alarms.create("connector-retention-deadline", { when }),
   });
   const executors = register({ retentionStore, clock, messageAccess: messaging.access });
+  // One per worker: the seller profile's staged imports and the platform profile's operator polls share it.
+  const keepAlive = chromeKeepAlive();
+  const scheduler = createTcgplayerScheduler({
+    ...database,
+    now: clock.now,
+    storeStandIn: connectorHostRegistry.find(({ origin }) => origin.startsWith("http://127.0.0.1:"))?.origin,
+    request,
+  });
   const coordinator = createConnectorOperationCoordinator({
     ...database,
     executors,
@@ -53,10 +68,12 @@ export function composeConnectorBackground({
     storeStandIn: connectorHostRegistry.find(({ origin }) => origin.startsWith("http://127.0.0.1:"))?.origin,
     request,
     clock,
+    keepAlive,
     historyAccess: orders.access,
     skuAccess: skuReads.access,
     marketEvidenceAccess: readAccess.access,
     buyerMessagesAccess: messaging.access,
+    scheduler,
   });
   const background = createConnectorBackground({
     storage: chromeStorage(),
@@ -69,10 +86,12 @@ export function composeConnectorBackground({
     transport: {
       platformOrigin,
       clientId: import.meta.env.VITE_CONNECTOR_CLIENT_ID,
+      ...(extensionId ? { extensionId } : {}),
+      ...(redirectUri ? { redirectUri } : {}),
       request,
       coordinate: coordinator.coordinate,
     },
     clock,
   });
-  return { background, retentionStore };
+  return { background, retentionStore, scheduler, keepAlive };
 }

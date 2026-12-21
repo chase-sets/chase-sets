@@ -14,7 +14,14 @@ import {
 const probe = resolve("synthetic-retained-quote-probe");
 const token = "a".repeat(64);
 const url = `postgresql://${quoteParityDatabase}:synthetic@127.0.0.1:15432/${quoteParityDatabase}`;
-const scope = { slot: "slot", quoteId: "quote", key: "key", nowMs: 2_700_000, observedMs: 1_800_000 };
+const scope = {
+  slot: "slot",
+  quoteId: "quote",
+  key: "key",
+  nowMs: 2_700_000,
+  checkedMs: 1_800_000,
+  foldedThrough: "7",
+};
 
 describe("Catalog retained quote fixture authority", () => {
   it("skips with no opt-in and admits only a complete marked loopback configuration", () => {
@@ -67,12 +74,18 @@ describe("Catalog retained quote fixture authority", () => {
       ["slot", "key"],
       ["quote"],
       ["slot"],
+      ["slot", "7"],
       ["slot", 0],
       ["slot", null, 900_000],
       ["slot", "quote", null],
       ["slot", "quote", 10_001],
     ]);
-    const read = preparation[5]!;
+    // Without a readable summary there is no history to fold.
+    expect(quoteReadPlan({ ...scope, foldedThrough: null }, "preparation")).toEqual([
+      ...preparation.slice(0, 5),
+      ...preparation.slice(6),
+    ]);
+    const read = preparation[6]!;
     const run = vi.fn().mockResolvedValue([]);
     for (const denied of [
       { ...read.frame, sql: read.frame.sql + " LIMIT 1" },
@@ -91,7 +104,7 @@ describe("Catalog retained quote fixture authority", () => {
     const raw = '{"recorded_at":"2026-02-06T03:45:00-08:00","ended_at":null,"payload":{"remainingCredits":1e400}}';
     const query = vi.fn().mockResolvedValue({ rows: [{ raw }] });
     const db: PgQueryable = { query };
-    const read = quoteReadPlan(scope, "preparation")[5]!;
+    const read = quoteReadPlan(scope, "preparation")[6]!;
     await expect(queryQuoteParityRows(db, { frame: { sql: "SELECT 1", params: [] } })).rejects.toThrow(
       "unknown statement",
     );

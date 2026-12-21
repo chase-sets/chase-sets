@@ -303,4 +303,23 @@ describe("preview Postgres connection demand (#10022)", () => {
       }),
     ).toThrow("Unaccounted preview Postgres client constructor: infrastructure/platform-runtime/health.ts");
   });
+
+  it("leaves the operator-only census out of preview demand only while no scanned source imports it", () => {
+    const census = "deployables/platform-worker/src/native-group-census.ts";
+    expect(readSource(census)).toMatch(/createPgPool/);
+    expect(() => previewPostgresDemand({ readSource })).not.toThrow();
+    expect(() =>
+      previewPostgresDemand({
+        readSource: withSource(
+          "deployables/platform-worker/src/main.ts",
+          (source) => `import { runCensus } from "./native-group-census.js";\n${source}`,
+        ),
+      }),
+    ).toThrow(`Operator-only Postgres client source imported by deployables/platform-worker/src/main.ts: ${census}`);
+    expect(() =>
+      previewPostgresDemand({
+        readSource: withSource(census, (source) => source.replaceAll("createPgPool(", "createPool(")),
+      }),
+    ).toThrow(`Missing operator-only Postgres client source: ${census}`);
+  });
 });

@@ -26,7 +26,11 @@ import {
 } from "@chase-sets/notifications/server";
 import { createPaymentProcessorGateway } from "@chase-sets/payments/server";
 import { createPostageLabelProvider } from "./postage-provider-binding";
-import { aliasSearchContributionEnabled, createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
+import {
+  aliasSearchContributionEnabled,
+  createDiscoverySearchHostPorts,
+  isGoogleShoppingMarketplaceIndexingEnabled,
+} from "@chase-sets/discovery/server";
 import { createSupportEvidenceCleanupHostPort } from "@chase-sets/platform-operations/server";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import { module as settlementModule } from "@chase-sets/settlement";
@@ -465,6 +469,10 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // binding the contexts it reads and writes. A dispatcher that refuses at boot
   // leaves that group on TypeScript.
   ...(config.nativeProjectionGroups.length > 0 ? { shared: config.nativeProjectionGroups } : {}),
+  // The marketplace indexing decision this worker's TypeScript market and feed
+  // row projections would apply; the host of each group that reads it is given
+  // it and attests it.
+  indexing: isGoogleShoppingMarketplaceIndexingEnabled(),
 });
 const discoveryCategoryDispatch = discoveryCategory.state === "native" ? discoveryCategory.dispatch : undefined;
 const discoverySearchDispatch = discoveryCategory.state === "native" ? discoveryCategory.searchDispatch : undefined;
@@ -496,7 +504,8 @@ const projectionOperationRunners = collectProjectionOperationRunners(runtime, {
   // An operator's rebuild of a group its host recovers runs on that host.
   rebuildDispatch: (dispatch, signal, request, progress) => nativeDispatchRecovery(dispatch)(signal, request, progress),
   // So does an operator's retry of one of its blocked streams.
-  retryDispatch: (dispatch, signal, streamId, progress) => nativeDispatchRetry(dispatch)(signal, streamId, progress),
+  retryDispatch: (dispatch, signal, streamId, progress, checkpointKey) =>
+    nativeDispatchRetry(dispatch)(signal, streamId, progress, checkpointKey),
   controlPlane,
   runnerCount: config.projectionOperations.runnerCount,
   claimTtlMs: config.leaseTtlMs * 4,

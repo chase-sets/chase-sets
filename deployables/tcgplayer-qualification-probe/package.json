@@ -1,0 +1,23 @@
+{
+  "name": "@chase-sets/tcgplayer-qualification-probe",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node ./build.mjs",
+    "typecheck": "node ../../scripts/verify-typecheck.mjs --workspace=@chase-sets/tcgplayer-qualification-probe",
+    "test": "vitest run --config ./vitest.config.ts",
+    "convert": "node --import tsx capture-to-qualification.mjs",
+    "convert:move": "node --import tsx move-to-live-capture-to-qualification.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.1",
+    "typescript": "^7.0.0",
+    "vitest": "^4.0.18",
+    "esbuild": "^0.28.1",
+    "tsx": "^4.21.3"
+  },
+  "dependencies": {
+    "@chase-sets/channels": "workspace:*"
+  }
+}

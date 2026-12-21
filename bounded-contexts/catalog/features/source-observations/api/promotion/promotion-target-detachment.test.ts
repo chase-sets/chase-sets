@@ -246,6 +246,98 @@ describe("promotion target detachment", () => {
     expect(evidence.bindings.get(JSON.stringify(["item", "synthetic", "product:legacy"]))).toBeNull();
   });
 
+  async function releasedSourceKey(eventStore: ReturnType<typeof createInMemoryEventStore>["eventStore"]) {
+    const releasedKey = { level: "item" as const, providerKey: "tcgplayer", externalKey: "product:released" };
+    const sourceId = "source-released-then-rebound";
+    await appendSource(eventStore, sourceId, releasedKey.externalKey);
+    const sourceTarget = sourceObservationTargetId(sourceId);
+    await appendItem(eventStore, sourceTarget, []);
+    await eventStore.appendToStream({
+      streamId: promotionTargetBindingStream(releasedKey),
+      expectedVersion: 0,
+      context,
+      events: [
+        {
+          eventType: "catalog.promotion-target.bound",
+          payload: { version: 2, key: releasedKey, targetId: sourceTarget, operationId: "bind", generation: 1 },
+        },
+        {
+          eventType: "catalog.promotion-target.released",
+          payload: {
+            version: 2,
+            key: releasedKey,
+            previousTargetId: sourceTarget,
+            operationId: "release",
+            generation: 2,
+            reason: "operator-detach-promotion-target-reference",
+          },
+        },
+      ],
+    });
+    return { releasedKey, sourceTarget };
+  }
+
+  it("keeps a released source out when a failed attempt left the key bound to the candidate's own target", async () => {
+    const { eventStore } = createInMemoryEventStore();
+    const { releasedKey } = await releasedSourceKey(eventStore);
+    // An earlier attempt acquired (binding the key to its allocated target) and then failed before
+    // writing that target, for example while fetching assets.
+    await eventStore.appendToStream({
+      streamId: promotionTargetBindingStream(releasedKey),
+      expectedVersion: 2,
+      context,
+      events: [
+        {
+          eventType: "catalog.promotion-target.bound",
+          payload: { version: 2, key: releasedKey, targetId: "cat_new_target", operationId: "attempt", generation: 3 },
+        },
+      ],
+    });
+    let nominated: readonly string[] = [];
+    const boundary = createPromotionTargetExclusion({
+      eventStore,
+      ready: async () => undefined,
+      locate: async () => ["catalog.source-observation-source-released-then-rebound"],
+      append: (inputs) => eventStore.appendToStreams!(inputs),
+    });
+    await expect(
+      boundary.acquire({
+        keys: [releasedKey],
+        additionalTargetIds: ["cat_new_target"],
+        context,
+        validateAuthority: async () => undefined,
+        selectTarget: async (evidence) => {
+          nominated = [...evidence.sources.keys()];
+          return "cat_new_target";
+        },
+      }),
+    ).resolves.toMatchObject({ targetId: "cat_new_target" });
+    expect(nominated).toEqual([]);
+  });
+
+  it("re-admits a released source once the key is bound back to its target", async () => {
+    const { eventStore } = createInMemoryEventStore();
+    const { releasedKey, sourceTarget } = await releasedSourceKey(eventStore);
+    await eventStore.appendToStream({
+      streamId: promotionTargetBindingStream(releasedKey),
+      expectedVersion: 2,
+      context,
+      events: [
+        {
+          eventType: "catalog.promotion-target.bound",
+          payload: { version: 2, key: releasedKey, targetId: sourceTarget, operationId: "rebind", generation: 3 },
+        },
+      ],
+    });
+    const evidence = await discoverPromotionTargets({
+      eventStore,
+      keys: [releasedKey],
+      additionalTargetIds: ["cat_new_target"],
+      locate: async () => ["catalog.source-observation-source-released-then-rebound"],
+    });
+    expect([...evidence.sources.keys()]).toEqual(["source-released-then-rebound"]);
+  });
+
   it("re-admits a source when a later closure key locates it without a release", async () => {
     const { eventStore } = createInMemoryEventStore();
     const firstKey = { level: "item" as const, providerKey: "tcgplayer", externalKey: "product:first" };

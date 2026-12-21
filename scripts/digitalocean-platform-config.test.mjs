@@ -264,7 +264,8 @@ function keptSpecsStepRun() {
 }
 
 // The invocation each Corten browser gate in platform-pr.yml makes, as the advisory must repeat it: the
-// gate's system flag, its ordered spec list and its desktop project, reported as JSON.
+// gate's system flag, its ordered spec list and its desktop project, reported as JSON. The advisory adds
+// only its progress reporter, so a list stopped by its budget still shows what ran.
 function keptSpecGateInvocations() {
   const gates = [
     ["corten-marketplace", "marketplace-chromium", "Run the kept marketplace specs against the Corten marketplace"],
@@ -279,7 +280,7 @@ function keptSpecGateInvocations() {
     expect(gate.env?.CHASE_SETS_BROWSER_E2E_SYSTEM, name).toBe(system);
     expect(gate.run, name).toContain(`--project=${project}`);
     const specs = [...gate.run.matchAll(/^\s+(deployables\/\S+\.spec\.ts)(?:\s+\\)?$/gmu)].map(([, path]) => path);
-    return [system, ...specs, `--project=${project}`, "--reporter=json"];
+    return [system, ...specs, `--project=${project}`, "--reporter=json,./scripts/lib/playwright-progress-reporter.ts"];
   });
 }
 
@@ -306,6 +307,34 @@ process.stdout.write("Received: " + marker + "\n  getByText('" + marker + "')\n"
 process.stderr.write("Error: " + marker + "\n");
 const mode = JSON.parse(process.env.STUB_MODES)[system] ?? "pass";
 if (mode === "early") process.exit(42);
+// A list that never finishes, as a hung browser run does: only its budget's timeout ends it. Its
+// progress file shows one passed test, one that failed on every attempt and one still running.
+if (mode === "hang") {
+  const progress = (entry) => appendFileSync(process.env.PLAYWRIGHT_PROGRESS_FILE, JSON.stringify(entry) + "\n");
+  const keys = "deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts";
+  const sessions = "deployables/corten-pilot/e2e/admin/access-sessions.spec.ts";
+  const at = (id, file, line, title) => ({ id, file, line, title });
+  progress({ event: "begin", ...at("a1-lists", keys, 20, "API keys > lists keys"), retry: 0 });
+  progress({ event: "end", ...at("a1-lists", keys, 20, "API keys > lists keys"), retry: 0, status: "passed", durationMs: 2400 });
+  for (const retry of [0, 1, 2]) {
+    progress({ event: "begin", ...at("a1-revokes", keys, 30, "API keys > revokes a key"), retry });
+    progress({ event: "end", ...at("a1-revokes", keys, 30, "API keys > revokes a key"), retry, status: "timedOut", durationMs: 30000 });
+  }
+  progress({ event: "begin", ...at("a1-unlisted", marker + ".ts", 1, marker), retry: 0 });
+  // A title is never printed, even for a listed spec: it could carry workflow commands or page text.
+  progress({ event: "begin", ...at("a1-hostile", keys, 40, "\n::error::" + marker), retry: 0 });
+  progress({ event: "end", ...at("a1-hostile", keys, 40, "\n::error::" + marker), retry: 0, status: "failed", durationMs: 1000 });
+  // Two tests generated at one source line stay apart by id: one finished, one still running.
+  progress({ event: "begin", ...at("a1-loop-a", keys, 50, "API keys > variant a"), retry: 0 });
+  progress({ event: "end", ...at("a1-loop-a", keys, 50, "API keys > variant a"), retry: 0, status: "passed", durationMs: 500 });
+  progress({ event: "begin", ...at("a1-loop-b", keys, 50, "API keys > variant b"), retry: 0 });
+  // An entry without a usable id is ignored.
+  progress({ event: "end", ...at("bad id\n" + marker, keys, 50, "x"), retry: 0, status: "failed", durationMs: 1 });
+  appendFileSync(process.env.PLAYWRIGHT_PROGRESS_FILE, "{not json " + marker + "\n");
+  progress({ event: "begin", ...at("a1-sessions", sessions, 12, "Sessions > signs out other devices"), retry: 0 });
+}
+if (mode === "hang") setInterval(() => {}, 1000);
+if (mode === "hang") await new Promise(() => {});
 const project = (args.find((arg) => arg.startsWith("--project=")) ?? "").slice("--project=".length);
 const spec = "deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts";
 mkdirSync("artifacts/playwright/test-results/api-keys", { recursive: true });
@@ -3981,6 +4010,15 @@ describe("DigitalOcean platform configuration", () => {
     }
   });
 
+  it("pins doctl in every automatic release job to keep provider JSON compatible", () => {
+    const workflow = parse(platformProductionWorkflow);
+    const doctlSteps = Object.values(workflow.jobs)
+      .flatMap((job) => job.steps ?? [])
+      .filter((step) => String(step.uses ?? "").startsWith("digitalocean/action-doctl@"));
+    expect(doctlSteps.length).toBe(6);
+    for (const step of doctlSteps) expect(step.with?.version).toBe("2.19.0");
+  });
+
   it("classifies invited marketplace state independently from public launch", () => {
     const invitedState = {
       resources: [
@@ -6710,6 +6748,11 @@ cat "$GITHUB_OUTPUT"`,
     expect(captureStep).toContain('printf \'%s\' "$rollback_index_json" > "$rollback_index_path"');
     expect(captureStep).toContain('--index-manifest="$rollback_index_path"');
     expect(captureStep).toContain('--platform="linux/amd64"');
+    expect(captureStep).toContain("production-rollback-target-failure.json");
+    expect(captureStep).toContain("trap write_rollback_failure_receipt EXIT");
+    expect(captureStep).toContain("rollback target capture failed before mutation");
+    expect(captureStep).toContain("trap - EXIT");
+    expect(captureStep).toContain("rollback identity mismatch");
     expect(deployStep).toContain("platform:kubernetes-deployment -- deploy");
     expect(rollbackStep).toContain('--revision "${{ steps.rollback_target.outputs.rollback_source_revision }}"');
     expect(rollbackStep).toContain('--rollback-target "artifacts/release-health/production-rollback-target.json"');
@@ -6756,6 +6799,10 @@ cat "$GITHUB_OUTPUT"`,
     expect(platformProductionWorkflow.split("--admission-retry-rollback-target")).toHaveLength(2);
     expect(verifyStep).toContain(`--deploy-attempts "${attemptsPath}"`);
     expect(classifyStep).toContain(`--diagnostics ${attemptsPath}`);
+    expect(classifyStep).toContain("--diagnostics artifacts/release-health/production-rollback-target-failure.json");
+    expect(workflowStep(productionJob, "Upload release health summary")).toContain(
+      "artifacts/release-health/production-rollback-target-failure.json",
+    );
 
     expect(stagingJob).not.toContain("--attempts-out");
     expect(stagingJob).not.toContain("--admission-retry-rollback-target");
@@ -7109,7 +7156,7 @@ cat "$GITHUB_OUTPUT"`,
     expect(deployStagingJob.indexOf("- name: Dispatch advisory staging evidence")).toBeLessThan(
       deployStagingJob.indexOf("- name: Smoke check"),
     );
-    expect(advisoryEvidenceJob).toContain("timeout-minutes: 100");
+    expect(advisoryEvidenceJob).toContain("timeout-minutes: 106");
     expect(advisoryEvidenceJob).toContain("environment: staging");
     expect(advisoryEvidenceJob).not.toContain("group: platform-deploy-staging");
     expect(advisoryEvidenceJob).not.toContain("cancel-in-progress: false");
@@ -7185,13 +7232,20 @@ cat "$GITHUB_OUTPUT"`,
     expect(stagingCriticalFlowStep).toContain(
       'CHASE_SETS_BROWSER_E2E_SYSTEM="$system" PLAYWRIGHT_JSON_OUTPUT_FILE="$report"',
     );
-    expect(stagingCriticalFlowStep).toContain('timeout --kill-after=10s "${remaining}s"');
+    expect(stagingCriticalFlowStep).toContain('timeout --kill-after=10s "${budget}s"');
+    // Each list has its own budget, and the native wait and every budget (plus kill graces) fit in the step.
+    expect(stagingCriticalFlowStep).toContain(
+      "declare -A list_budget_seconds=([corten-marketplace]=180 [corten-admin]=420 [corten-public]=120)",
+    );
+    expect(stagingCriticalFlowStep).toContain("timeout-minutes: 16");
+    expect(130 + 5 + (180 + 10) + (420 + 10) + (120 + 10)).toBeLessThan(16 * 60 - 60);
+    expect(stagingCriticalFlowStep).not.toContain("lists_deadline");
     // The native Discovery host applies the seeded category and search events. The lists wait for it,
-    // bounded and inside their shared deadline, and still run if the wait cannot.
+    // bounded and before their budgets start, and still run if the wait cannot.
     const nativeWait = stagingCriticalFlowStep.indexOf(
       "timeout --kill-after=5s 130s node ./scripts/guest-buy-now-freshness-probe.mjs",
     );
-    expect(nativeWait).toBeGreaterThan(stagingCriticalFlowStep.indexOf("lists_deadline=$(( $(date +%s) + 540 ))"));
+    expect(nativeWait).toBeGreaterThan(stagingCriticalFlowStep.indexOf("declare -A list_budget_seconds="));
     expect(nativeWait).toBeLessThan(stagingCriticalFlowStep.indexOf("run_kept_specs corten-marketplace "));
     expect(stagingCriticalFlowStep).toContain(
       '--convergence-projection-names "discovery-category-projection,discovery-search-item-projection"',
@@ -7200,7 +7254,9 @@ cat "$GITHUB_OUTPUT"`,
     expect(stagingCriticalFlowStep).toContain('--out "$native_gate" >/dev/null 2>&1 || native_status=$?');
     // A timeout kill is reported as an unfinished wait, not as a wait that could not run.
     expect(stagingCriticalFlowStep).toContain('if [ "$native_status" -eq 124 ] || [ "$native_status" -eq 137 ]; then');
-    expect(stagingCriticalFlowStep).toContain('pnpm exec playwright test "$@" --project="$project" --reporter=json');
+    expect(stagingCriticalFlowStep).toContain('pnpm exec playwright test "$@" --project="$project" \\');
+    expect(stagingCriticalFlowStep).toContain("--reporter=json,./scripts/lib/playwright-progress-reporter.ts");
+    expect(stagingCriticalFlowStep).toContain('PLAYWRIGHT_PROGRESS_FILE="$progress"');
     expect(stagingCriticalFlowStep).toContain("MARKETPLACE_E2E_EMAIL");
     expect(stagingCriticalFlowStep).toContain("MARKETPLACE_E2E_PASSWORD");
     expect(stagingCriticalFlowStep).toContain("PLATFORM_ADMIN_EMAIL: ${{ secrets.PLATFORM_ADMIN_EMAIL || '' }}");
@@ -7211,10 +7267,25 @@ cat "$GITHUB_OUTPUT"`,
     );
     expect(stagingCriticalFlowStep).toContain("CATALOG_ADMIN_E2E_EMAIL");
     expect(stagingCriticalFlowStep).toContain("CATALOG_ADMIN_E2E_PASSWORD");
-    expect(stagingCriticalFlowStep).toContain("vars.MARKETPLACE_E2E_EMAIL || ''");
-    expect(stagingCriticalFlowStep).toContain("secrets.MARKETPLACE_E2E_PASSWORD || ''");
-    expect(stagingCriticalFlowStep).toContain("vars.CATALOG_ADMIN_E2E_EMAIL || ''");
-    expect(stagingCriticalFlowStep).toContain("secrets.CATALOG_ADMIN_E2E_PASSWORD || ''");
+    // Staging registration is invitation-only, so without a dedicated buyer or admin login each list signs in
+    // as the platform admin (email and password as one pair) rather than skipping every signed-in case. Admin
+    // tests that write shared records skip on deployed targets (skipDeployedAdminWrites), which makes that safe.
+    expect(stagingCriticalFlowStep).toContain("vars.MARKETPLACE_E2E_EMAIL || secrets.PLATFORM_ADMIN_EMAIL || ''");
+    expect(stagingCriticalFlowStep).toContain(
+      "vars.MARKETPLACE_E2E_EMAIL && secrets.MARKETPLACE_E2E_PASSWORD || !vars.MARKETPLACE_E2E_EMAIL && secrets.PLATFORM_ADMIN_PASSWORD || ''",
+    );
+    expect(stagingCriticalFlowStep).toContain("vars.CATALOG_ADMIN_E2E_EMAIL || secrets.PLATFORM_ADMIN_EMAIL || ''");
+    expect(stagingCriticalFlowStep).toContain(
+      "vars.CATALOG_ADMIN_E2E_EMAIL && secrets.CATALOG_ADMIN_E2E_PASSWORD || !vars.CATALOG_ADMIN_E2E_EMAIL && secrets.PLATFORM_ADMIN_PASSWORD || ''",
+    );
+    expect(stagingCriticalFlowStep).not.toContain("secrets.CATALOG_ADMIN_E2E_PASSWORD || ''");
+    const adminSpecs = readFileSync(
+      new URL("../deployables/corten-pilot/e2e/admin/support/admin-e2e.ts", import.meta.url),
+      "utf8",
+    );
+    expect(adminSpecs).toContain(
+      'export const skipDeployedAdminWrites = process.env.PLAYWRIGHT_SKIP_WEB_SERVER === "true";',
+    );
     expect(stagingCriticalFlowStep).toContain("AWS_ACCESS_KEY_ID");
     expect(stagingCriticalFlowStep).toContain("AWS_SECRET_ACCESS_KEY");
 
@@ -7774,7 +7845,7 @@ cat "$GITHUB_OUTPUT"`,
     expect(executeAdvisoryMarker("owner-fenced-seed-yield/v1").status).toBe(0);
   });
 
-  it("keeps every advisory deadline inside the complete 100-minute job budget", () => {
+  it("keeps every advisory deadline inside the complete 106-minute job budget", () => {
     const job = parse(platformStagingAdvisoryEvidenceWorkflow).jobs["staging-advisory-evidence"];
     const preflightIndex = job.steps.findIndex((step) => step.id === "advisory_preflight");
     const preflight = job.steps[preflightIndex];
@@ -7794,11 +7865,11 @@ cat "$GITHUB_OUTPUT"`,
     const consumer = later.find((step) => step.id === "marketplace_e2e");
     expect(later.find((step) => step.id === "staging-playwright-chromium")["timeout-minutes"]).toBe(2);
     expect(install["timeout-minutes"]).toBe(11);
-    expect(consumer["timeout-minutes"]).toBe(10);
+    expect(consumer["timeout-minutes"]).toBe(16);
     expect(605 + consumer["timeout-minutes"] * 60 + 55).toBeLessThanOrEqual(job["timeout-minutes"] * 60);
     const laterTimeoutTotal = later.reduce((sum, step) => sum + step["timeout-minutes"], 0);
     expect(cap + laterTimeoutTotal).toBeLessThanOrEqual(job["timeout-minutes"]);
-    expect(job["timeout-minutes"]).toBe(100);
+    expect(job["timeout-minutes"]).toBe(106);
     const awaitStep = later.find((step) => step.id === "await_scenario_seed");
     const deadline = Number(awaitStep.run.match(/deadline=\$\(\( \$\(date \+%s\) \+ (\d+) \)\)/u)?.[1]);
     expect(deadline).toBeLessThan(60 * awaitStep["timeout-minutes"] - cleanupBoundSeconds);
@@ -8001,8 +8072,12 @@ cat "$GITHUB_OUTPUT"`,
       "dropped spec": stagingRun.replace("  deployables/corten-pilot/e2e/admin/growth-promo-bar.spec.ts \\\n", ""),
       "missing continuation": stagingRun.replace(firstAdminSpec + " \\\n", firstAdminSpec + "\n"),
       "extra project": stagingRun.replace(
-        '--project="$project" --reporter=json',
-        '--project="$project" --project=admin-web-tablet --reporter=json',
+        '--project="$project" \\\n',
+        '--project="$project" --project=admin-web-tablet \\\n',
+      ),
+      "dropped progress reporter": stagingRun.replace(
+        "--reporter=json,./scripts/lib/playwright-progress-reporter.ts",
+        "--reporter=json",
       ),
       "wrong system flag": stagingRun.replace("run_kept_specs corten-public ", "run_kept_specs corten-marketplace "),
       "wrong project": stagingRun.replace(
@@ -8018,7 +8093,7 @@ cat "$GITHUB_OUTPUT"`,
       expect(mutated, label).not.toBe(stagingRun);
       expect(executeKeptSpecsStep(mutated).calls, label).not.toEqual(expected);
     }
-  });
+  }, 90_000);
 
   it("reports a failed staging list by test and location without printing page text or error bodies", () => {
     const marker = "key_SYNTHETIC_REVIEW_NOT_A_CREDENTIAL";
@@ -8062,6 +8137,35 @@ cat "$GITHUB_OUTPUT"`,
     expect(result.output).toContain("corten-public: 1 passed, 0 failed, 0 flaky, 0 skipped in 4s");
     expect(result.output.match(/::error::Staging kept browser specs failed: corten-admin\n/g)).toHaveLength(1);
   });
+  it("stops a hung list at its own budget and still runs the lists after it in theirs", () => {
+    const run = keptSpecsStepRun().replace("[corten-admin]=420", "[corten-admin]=2");
+    expect(run).not.toBe(keptSpecsStepRun());
+    const result = executeKeptSpecsStep(run, { modes: { "corten-admin": "hang" } });
+    expect(result.status).toBe(1);
+    expect(result.calls.map(([system]) => system)).toEqual(["corten-marketplace", "corten-admin", "corten-public"]);
+    expect(result.output).toContain("corten-admin: no Playwright report");
+    expect(result.output).toContain("  before it ended: 4 finished (2 passed, 2 not passed, 0 skipped)");
+    expect(result.output).toContain(
+      "  unfinished deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts:50: attempt 1 was running",
+    );
+    expect(result.output).not.toContain("a1-");
+    expect(result.output).toContain(
+      "  not passed deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts:30: timedOut after 3 attempt(s), 90s",
+    );
+    expect(result.output).toContain(
+      "  not passed deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts:40: failed after 1 attempt(s), 1s",
+    );
+    expect(result.output).toContain(
+      "  unfinished deployables/corten-pilot/e2e/admin/access-sessions.spec.ts:12: attempt 1 was running",
+    );
+    expect(result.output).not.toContain("API keys");
+    expect(result.output).not.toContain("Sessions >");
+    expect(result.output).not.toContain("SYNTHETIC_MARKER");
+    expect(result.output).toContain("corten-public: 1 passed, 0 failed, 0 flaky, 0 skipped in 4s");
+    expect(result.output).not.toContain("did not start");
+    expect(result.output.match(/::error::Staging kept browser specs failed: corten-admin\n/g)).toHaveLength(1);
+  }, 90_000);
+
   it("keeps running the remaining staging lists when a list ends before writing its report", () => {
     const early = executeKeptSpecsStep(keptSpecsStepRun(), { modes: { "corten-marketplace": "early" } });
     expect(early.status).toBe(1);

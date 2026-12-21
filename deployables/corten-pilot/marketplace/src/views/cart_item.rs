@@ -664,7 +664,7 @@ pub fn CheckoutForm<'a>(snapshot: Option<&'a Snapshot>, label: &'a str, primary:
 #[component(css = CartItem)]
 pub fn EmptyCart(t: CartMsg, missing: bool) -> impl Render {
     html! {
-        <div id={CartCostsId} class={Empty}>
+        <div id={CartCostsId} class={(Empty, CartEmpty)}>
             <p class={NoticeTitle}>{t.page_your_cart_is_empty()}</p>
             if missing {
                 <p class={Muted}>{t.route_cart_missing_after_fresh_write()}</p>

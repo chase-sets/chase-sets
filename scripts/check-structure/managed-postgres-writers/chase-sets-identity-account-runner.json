@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/identity/features/accounts/read-model/account-runner",
+  "holds": "The Identity account runner holds Identity's account upsert, its profile, enforcement, founders window, badge and founder number updates, its badge read and the truncating reset, and reads the shared Fact.",
+  "manifest": "16cc634504253c3a5e78d9e843868c1e5a76499d42da3801fa34a79f6fbfd5dd",
+  "consumers": {
+    "examples/account_runner_parity.rs": "a89391d45f635a78f25db4a3949640c19bc44ef5cb960de72934ef14bfcb1006",
+    "src/lib.rs": "91311cc7cb29361da79bba2d1730ffc966209addf7d4eb2bd0661527b24ec89e",
+    "src/postgres.rs": "fd8bf5c001673727342685d5f8d7569e04d666bda95d0f23055f3977e74f19f5",
+    "src/tests.rs": "c9fd9743451d59838f5745107893dbe57976d0da68067c39ac8c643c82c65ef4"
+  }
+}

@@ -38,6 +38,21 @@ describe("synthetic staged-import production bootstrap binding, not provider qua
         }
         return set(handler, ms, ...args);
       });
+      // The worker keepalive: a 20 second extension API interval must be live during every provider request of
+      // the Staged dispatch and gone once the dispatch ends. Issue: https://github.com/chase-sets/chase-sets/issues/12625
+      const keepAlives = new Set<unknown>();
+      const every = globalThis.setInterval;
+      const clear = globalThis.clearInterval;
+      vi.spyOn(globalThis, "setInterval").mockImplementation((handler, ms, ...args) => {
+        const id = every(handler, ms, ...args);
+        if (ms === 20000) keepAlives.add(id);
+        return id;
+      });
+      vi.spyOn(globalThis, "clearInterval").mockImplementation((id) => {
+        keepAlives.delete(id);
+        clear(id);
+      });
+      const keptAlive: number[] = [];
       const fixture = chromeFixture(retained("paired-idle"));
       vi.stubGlobal("chrome", fixture.chrome);
       vi.stubGlobal("indexedDB", new IDBFactory());
@@ -53,6 +68,7 @@ describe("synthetic staged-import production bootstrap binding, not provider qua
         const url = new URL(request.url);
         if (url.origin === providerOrigin) {
           starts.push(monotonic);
+          keptAlive.push(keepAlives.size);
           monotonic += 1000;
           return new Response("synthetic-only");
         }
@@ -141,7 +157,7 @@ describe("synthetic staged-import production bootstrap binding, not provider qua
           if (!send) throw new Error("missing-production-send-port");
           // The planned read must be the qualified Staged read; the mutations go anywhere on the origin.
           for (const i of [0, 1, 2]) {
-            if (i === 1) await send.bind({ batchDigest: "b".repeat(64), csvHeader: [], members: [] });
+            if (i === 1) await send.bind({ batchDigest: "b".repeat(64), csvHeader: [], members: [] }, "5".repeat(64));
             await send.send(
               `synthetic-${i}`,
               new Request(`${providerOrigin}${i === 0 ? stagedReadPath : "/request"}`, { redirect: "error" }),
@@ -176,6 +192,8 @@ describe("synthetic staged-import production bootstrap binding, not provider qua
       expect(reports).toHaveLength(removed ? 0 : 1);
       expect(binds).toHaveLength(removed ? 0 : 1);
       expect(new Set(nonces).size).toBe(removed ? 0 : 4);
+      expect(keptAlive).toEqual(removed ? [] : [1, 1, 1]);
+      expect(keepAlives.size).toBe(0);
     },
   );
 });

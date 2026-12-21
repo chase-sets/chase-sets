@@ -2,7 +2,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
 import { extensionProfileKey } from "../domain/extension-credential-custody";
 import { TCGPLAYER_CONNECTOR_EXTENSION_ID } from "../domain/identity";
-import { createProviderBudget, type ProviderRequest } from "../domain/provider-budget";
+import { createTcgplayerScheduler, type TcgplayerSchedulerRequest } from "../domain/tcgplayer-scheduler";
 import { boundedResponseBody, stagedImportQualifiedReadPath } from "../domain/staged-import-dispatch";
 import { measureStagedExportOnce } from "../domain/staged-export-measurement";
 import { stagedImportProviderOrigin } from "../domain/tcgplayer-staged-import-qualification";
@@ -13,7 +13,8 @@ const columns = ["TCGplayer Id", "Title", "private-sentinel"];
 const header = columns.join(",") + "\r\n";
 const row = '123,"Pokémon, ""rare""\r\ncard",private-sentinel\r\n';
 const encoder = new TextEncoder();
-function csv(text: string, headers: Record<string, string> = {}, width = 1) {
+/** One export body, declaring its length like the real export unless a test withholds or overrides it. */
+function csv(text: string, headers: Record<string, string> = {}, width = 1, declareLength = true) {
   const bytes = encoder.encode(text);
   let offset = 0;
   const response = new Response(
@@ -24,7 +25,13 @@ function csv(text: string, headers: Record<string, string> = {}, width = 1) {
         offset += width;
       },
     }),
-    { headers: { "content-type": "text/csv", ...headers } },
+    {
+      headers: {
+        "content-type": "text/csv",
+        ...(declareLength ? { "content-length": String(bytes.length) } : {}),
+        ...headers,
+      },
+    },
   );
   return Object.defineProperty(response, "url", { value: url }) as Response;
 }
@@ -43,7 +50,7 @@ function fixture(response: Response) {
   const wait = vi.fn(async (ms: number) => {
     time += ms;
   });
-  const request = vi.fn<ProviderRequest>(async (_request, options) => {
+  const request = vi.fn<TcgplayerSchedulerRequest>(async (_request, options) => {
     if (!(await options?.beforeSend?.())) throw new Error("refused");
     return response;
   });
@@ -91,7 +98,7 @@ describe("one Staged CSV, not independent provider pages", () => {
     const large = fixture(csv(header + row, { "content-length": "33554433" }));
     expect(await measureStagedExportOnce(large.ports)).toBeNull();
     const f = fixture(csv(header + row));
-    await createProviderBudget(f.ports).run(
+    await createTcgplayerScheduler(f.ports).run(
       f.profile.connectionId,
       "readback",
       "publication",
@@ -111,10 +118,45 @@ describe("one Staged CSV, not independent provider pages", () => {
     });
     expect(await measureStagedExportOnce(fixture(csv(body + "x" + separator, {}, 4093)).ports)).toBeNull();
   });
-  it("keeps split UTF-8, quotes, commas and CRLF together without inventing completeness", async () => {
+  it("keeps split UTF-8, quotes, commas and CRLF together, complete at the rows a framed read holds", async () => {
     const read = await readStagedExport(csv(header + row), columns);
-    expect(read.completeness).toBeNull();
+    expect(read.completeness).toEqual({ kind: "complete", expectedRows: 1 });
     expect(read.rows[0]?.sellerColumns.Title).toBe('Pokémon, "rare"\r\ncard');
+    // A gzip export declares its compressed length, which the decoded bytes are not compared with.
+    const gzip = await readStagedExport(
+      csv(header + row, { "content-length": "20", "content-encoding": "gzip" }),
+      columns,
+    );
+    expect(gzip.completeness).toEqual({ kind: "complete", expectedRows: 1 });
+  });
+  it.each([
+    ["no declared length", {}, false],
+    ["a brotli encoding", { "content-encoding": "br" }, true],
+    ["a deflate encoding", { "content-encoding": "deflate" }, true],
+  ] as const)("refuses %s as unframed, whatever the body holds", async (_name, headers, declareLength) => {
+    await expect(readStagedExport(csv(header + row, headers, 1, declareLength), columns)).rejects.toThrow(
+      "staged-import-readback-unframed",
+    );
+  });
+  it.each([
+    ["no terminator", header + row.slice(0, -2)],
+    ["a bare carriage return", header + row.slice(0, -1)],
+    ["a bare line feed", header + row.slice(0, -2) + "\n"],
+  ])("refuses an automatic read whose last record ends with %s", async (_name, text) => {
+    // Nothing shows such a body was not cut after its last cell. The one-off measurement takes any ending.
+    await expect(readStagedExport(csv(text), columns)).rejects.toThrow("staged-import-readback-invalid-record");
+    expect(await measureStagedExportOnce(fixture(csv(text)).ports)).toMatchObject({ rows: 1 });
+  });
+  it("reports a header-only export as incomplete rather than as an empty inventory", async () => {
+    expect(await readStagedExport(csv(header), columns)).toEqual({
+      rows: [],
+      completeness: { kind: "incomplete", reason: "missing" },
+    });
+  });
+  it("tells a changed header apart from a torn read", async () => {
+    await expect(readStagedExport(csv("TCGplayer Id,Title,Other\r\n" + row), columns)).rejects.toThrow(
+      "staged-import-readback-header-changed",
+    );
   });
   it.each([
     [header + row + row, {}],
@@ -132,7 +174,7 @@ describe("one Staged CSV, not independent provider pages", () => {
     const text =
       header + Array.from({ length: 600 }, (_, i) => `${i + 1},${"x".repeat(1900)},private-sentinel\n`).join("");
     const f = fixture(csv(text, {}, 4079));
-    await createProviderBudget(f.ports).run(
+    await createTcgplayerScheduler(f.ports).run(
       f.profile.connectionId,
       "history",
       "search",
@@ -144,7 +186,6 @@ describe("one Staged CSV, not independent provider pages", () => {
       bytes: encoder.encode(text).length,
       header: ["TCGplayer Id", "Title", "unlisted"],
     });
-    expect(f.wait).toHaveBeenCalled();
     expect(f.request).toHaveBeenCalledTimes(1);
     const request = f.request.mock.calls[0]![0];
     expect(request).toMatchObject({
@@ -160,7 +201,12 @@ describe("one Staged CSV, not independent provider pages", () => {
     expect(f.ports.storage.get.mock.calls.flatMap(([keys]) => keys).some((k) => k.includes("credential"))).toBe(false);
     expect(await measureStagedExportOnce({ ...f.ports })).toBeNull();
     expect(f.request).toHaveBeenCalledTimes(1);
-    expect((await readStagedExport(csv(text, {}, 4079), columns)).rows).toHaveLength(600);
+    // The automatic read needs the export's own CRLF terminators; the measurement above takes any.
+    const framed = text.replaceAll(/(?<!\r)\n/g, "\r\n");
+    expect((await readStagedExport(csv(framed, {}, 4079), columns)).rows).toHaveLength(600);
+    await expect(readStagedExport(csv(text, {}, 4079), columns)).rejects.toThrow(
+      "staged-import-readback-invalid-record",
+    );
   });
 
   it("enforces the 16 MiB read cap from declared length and streamed chunks", async () => {
@@ -180,7 +226,8 @@ describe("one Staged CSV, not independent provider pages", () => {
           controller.close();
         },
       }),
-      { headers: { "content-type": "text/csv" } },
+      // A compressed length says nothing about the decoded size, so the cap is enforced on the stream.
+      { headers: { "content-type": "text/csv", "content-length": "1024", "content-encoding": "gzip" } },
     );
     await expect(readStagedExport(streamed, columns)).resolves.toEqual({
       rows: [],

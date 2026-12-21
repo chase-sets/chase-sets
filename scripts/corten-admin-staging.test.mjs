@@ -41,8 +41,8 @@ describe("Corten admin staging deployment", () => {
     const expected = {
       // These production branches exclude staging-only recovery without changing Deploy Production.
       // The marker and deploy notifier also reject recovery digests outside staging-only mode.
-      "reconcile-production-marker": "0530daae1637ad55a11029efe99eb2438540d388a90083a19aab8c9173100fbf",
-      "reconcile-managed-postgres-ca-production": "eba297932f903ce3467f939ea998a906985c6005ad57d1f825375d8c25d09b99",
+      "reconcile-production-marker": "7de5bb7ca1c6180b3d3731f68d95adae2a215a03592a899668a0ed24400f9d87",
+      "reconcile-managed-postgres-ca-production": "328b885a727a8346c1d3d50e8f96e70d62a823efb5dc438ee365405e6f1057e2",
       // Moved for the production admin and public switches (PRODUCTION_ADMIN_APP, PRODUCTION_PUBLIC_APP), the staged Corten
       // images and best-effort PROXIES, then for retiring marketplace-web: no PRODUCTION_MARKETPLACE_APP, and the
       // marketplace signed-in smoke runs whenever production serves a marketplace.
@@ -51,7 +51,7 @@ describe("Corten admin staging deployment", () => {
       // Then for refusing managed PostgreSQL major changes before applying the saved plan.
       // Then for pooled production query URLs outside the landing profile (#12534).
       // Promotion verifies registry manifests without starting a builder.
-      "deploy-production": "eff068011f54a3b74a4549f782b4d14715231f2851411b3293c90d6533771ec8",
+      "deploy-production": "2fe622920dc726545a15c35e0a67ae2da42401fb1832b0788bb3618a22c3034a",
       "notify-production-deploy-incident": "5dc71a8ede89c4398c474610a6649d85999bc9318febeef75fd77630035c40b7",
       "notify-production-rollback-incident": "1e0678d269ac8786b26137cfe55aff92a8b044ba54346b8fba9ca4658a599616",
     };
@@ -81,7 +81,8 @@ describe("Corten admin staging deployment", () => {
       // Then for the native Discovery category host: the production worker gets its env and a 180 s grace.
       // Then for removing admin-web from the base values: production no longer needs to disable it.
       // Then for the native Discovery search host: the production worker gets WORKER_DISCOVERY_SEARCH_HOST=native.
-      "values.production.yaml": "7903530c03e0ba623f0729f81bb7c212730580d9b0637cf3838f958714ff0215",
+      // Then for the native picker and allocation groups: the production worker binds Collections and Inventory.
+      "values.production.yaml": "ea749af55daca0ba8cf7cd2e82571557c9aecf26324ad9c0e522f784c2645af5",
     })) {
       expect(
         createHash("sha256")

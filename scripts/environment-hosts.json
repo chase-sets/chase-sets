@@ -108,11 +108,11 @@
     },
     {
       "host": "marketplace.doks.chasesets.com",
-      "status": "current",
+      "status": "reserved",
       "environment": "production",
       "class": "diagnostic",
       "templated": false,
-      "authorityAnchor": "A6"
+      "reservedFor": "production_marketplace_public_enabled; Terraform creates this diagnostic alias only when the public marketplace proof posture is enabled."
     },
     {
       "host": "marketplace.doks.staging.chasesets.com",

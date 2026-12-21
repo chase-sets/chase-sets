@@ -17,6 +17,7 @@ import { createTransientProjectionError } from "@chase-sets/event-core/projector
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { compareGlobalPosition, EVENT_STORE_READ_PAGE_SIZE_MAX } from "@chase-sets/event-core/storage";
 import type { TransportEvent } from "@chase-sets/event-core/transport";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { isDeepStrictEqual } from "node:util";
 import type {
   ProjectionBlockedStream,
@@ -1888,6 +1889,13 @@ async function drainRunnerPasses(
   runners: readonly ContextSubscriptionRunner[],
   context?: ProjectionRunContext,
 ): Promise<number> {
+  return drainRunnerPassesWith(runners, () => context);
+}
+
+async function drainRunnerPassesWith(
+  runners: readonly ContextSubscriptionRunner[],
+  contextFor: (runner: ContextSubscriptionRunner) => ProjectionRunContext | undefined,
+): Promise<number> {
   let totalProcessed = 0;
   let previousHolds: string | null = null;
 
@@ -1896,6 +1904,7 @@ async function drainRunnerPasses(
     const holds: { readonly key: string; readonly error: unknown }[] = [];
 
     for (const runner of sortSubscriptionRunners(runners)) {
+      const context = contextFor(runner);
       context?.throwIfLeaseLost?.();
       try {
         const result = await runner.runOnce(context);
@@ -1928,13 +1937,81 @@ export async function drainSubscriptionRunners(
   await drainRunnerPasses(runners, context);
 }
 
-export async function drainLocalProjectionHandlerSets(
+/** Runs work while the named projection group's lease is held, as `ProjectionGroupLeaseRunner` does. */
+export type LocalProjectionLeaseRunner = <T>(
+  group: Readonly<{ targetContextName: string; projectionName: string }>,
+  signal: AbortSignal | undefined,
+  work: (context: ProjectionRunContext) => Promise<T>,
+) => Promise<T>;
+
+type LocalProjectionLeaseScope = Readonly<{
+  runWithLease: LocalProjectionLeaseRunner;
+  signal?: AbortSignal;
+  held: ReadonlyMap<string, ProjectionRunContext>;
+}>;
+
+const localProjectionLeaseScope = new AsyncLocalStorage<LocalProjectionLeaseScope>();
+
+/**
+ * Seed code drains and rebuilds its own context's projections directly, outside the worker. Inside this
+ * scope every such drain or rebuild that is not given a run context first takes the lease of each group
+ * it applies, the same `projection-group:<name>` lease the worker and the native host take, and runs each
+ * runner under its own group's context. Without it, a seed and a runner could apply one group at once.
+ */
+export function runWithLocalProjectionLeases<T>(
+  runWithLease: LocalProjectionLeaseRunner,
+  signal: AbortSignal | undefined,
+  work: () => Promise<T>,
+): Promise<T> {
+  return localProjectionLeaseScope.run({ runWithLease, signal, held: new Map() }, work);
+}
+
+function localProjectionGroupKey(runner: Pick<ContextSubscriptionRunner, "targetContextName" | "projectionName">) {
+  return `${runner.targetContextName}.${runner.projectionName}`;
+}
+
+async function withLocalProjectionLeases<T>(
+  runners: readonly ContextSubscriptionRunner[],
+  context: ProjectionRunContext | undefined,
+  work: (contextFor: (runner: ContextSubscriptionRunner) => ProjectionRunContext | undefined) => Promise<T>,
+): Promise<T> {
+  const scope = context === undefined ? localProjectionLeaseScope.getStore() : undefined;
+  if (!scope) return work(() => context);
+  // Take leases in sorted key order so two scoped seeds cannot wait on each other. A nested drain
+  // reuses the leases its enclosing one already holds instead of waiting on itself; it may take a
+  // further group that sorts before a held one, the one exception to that order.
+  const groups = [...new Map(runners.map((runner) => [localProjectionGroupKey(runner), runner])).entries()]
+    .filter(([key]) => !scope.held.has(key))
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+  const held = new Map(scope.held);
+  const contextFor = (runner: ContextSubscriptionRunner) => held.get(localProjectionGroupKey(runner));
+  const acquire = (index: number): Promise<T> => {
+    if (index === groups.length) {
+      return localProjectionLeaseScope.run({ ...scope, held }, () => work(contextFor));
+    }
+    const [key, runner] = groups[index]!;
+    return scope.runWithLease(
+      { targetContextName: runner.targetContextName, projectionName: runner.projectionName },
+      scope.signal,
+      async (leaseContext) => {
+        held.set(key, leaseContext);
+        try {
+          return await acquire(index + 1);
+        } finally {
+          held.delete(key);
+        }
+      },
+    );
+  };
+  return acquire(0);
+}
+
+function createLocalProjectionRunners(
   contextName: string,
   pool: PgTransactionalPool,
   projectionHandlerSets: readonly BcProjectionHandlerSet[],
-  context?: ProjectionRunContext,
-): Promise<void> {
-  const runners = projectionHandlerSets.map((projectionHandlerSet, index) =>
+): ContextSubscriptionRunner[] {
+  return projectionHandlerSets.map((projectionHandlerSet, index) =>
     createSubscriptionRunner(
       contextName,
       pool,
@@ -1942,8 +2019,16 @@ export async function drainLocalProjectionHandlerSets(
       createLocalProjectionSubscription(contextName, projectionHandlerSet, index),
     ),
   );
+}
 
-  await drainSubscriptionRunners(runners, context);
+export async function drainLocalProjectionHandlerSets(
+  contextName: string,
+  pool: PgTransactionalPool,
+  projectionHandlerSets: readonly BcProjectionHandlerSet[],
+  context?: ProjectionRunContext,
+): Promise<void> {
+  const runners = createLocalProjectionRunners(contextName, pool, projectionHandlerSets);
+  await withLocalProjectionLeases(runners, context, (contextFor) => drainRunnerPassesWith(runners, contextFor));
 }
 
 export async function rebuildLocalProjectionHandlerSets(
@@ -1952,20 +2037,15 @@ export async function rebuildLocalProjectionHandlerSets(
   projectionHandlerSets: readonly BcProjectionHandlerSet[],
   context?: ProjectionRunContext,
 ): Promise<void> {
-  const runners = projectionHandlerSets.map((projectionHandlerSet, index) =>
-    createSubscriptionRunner(
-      contextName,
-      pool,
-      pool,
-      createLocalProjectionSubscription(contextName, projectionHandlerSet, index),
-    ),
-  );
-
-  for (const runner of sortSubscriptionRunners(runners)) {
-    context?.throwIfLeaseLost?.();
-    await runner.reset(context);
-  }
-  await drainSubscriptionRunners(runners, context);
+  const runners = createLocalProjectionRunners(contextName, pool, projectionHandlerSets);
+  await withLocalProjectionLeases(runners, context, async (contextFor) => {
+    for (const runner of sortSubscriptionRunners(runners)) {
+      const runnerContext = contextFor(runner);
+      runnerContext?.throwIfLeaseLost?.();
+      await runner.reset(runnerContext);
+    }
+    await drainRunnerPassesWith(runners, contextFor);
+  });
 }
 
 export async function retryLocalProjectionBlockedStream(
@@ -1982,7 +2062,9 @@ export async function retryLocalProjectionBlockedStream(
     createLocalProjectionSubscription(contextName, projectionHandlerSet, 0),
   );
 
-  return runner.retryBlockedStream(streamId, context);
+  return withLocalProjectionLeases([runner], context, (contextFor) =>
+    runner.retryBlockedStream(streamId, contextFor(runner)),
+  );
 }
 
 export async function drainContextProcesses(

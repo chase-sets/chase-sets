@@ -73,6 +73,26 @@ async fn probe(data: Value) -> Option<String> {
         };
         return Some(receipt.into());
     }
+    let request = match data.get("step").and_then(Value::as_str) {
+        Some("recover") => Some(Request::Recover),
+        Some("rebuild") => Some(Request::Rebuild),
+        _ => None,
+    };
+    if let Some(request) = request {
+        let receipt = match recover_fenced(endpoints()?, owner, request).await {
+            Ok(None) => "contended",
+            Ok(Some(Recovered { step, .. })) => match step {
+                Recovery::Current => "current",
+                Recovery::Reset => "reset",
+                Recovery::Replayed { .. } => "replayed",
+                Recovery::Completed { .. } => "completed",
+            },
+            Err(Error::State) => "recovery stalled",
+            Err(Error::Database) => "recovery database error",
+            Err(_) => "recovery refused",
+        };
+        return Some(receipt.into());
+    }
     Some(match run_once(endpoints()?, owner).await {
         Ok(Receipt::Contended) => "contended".into(),
         Ok(Receipt::Applied {

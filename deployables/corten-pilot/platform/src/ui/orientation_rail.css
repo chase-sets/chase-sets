@@ -1,0 +1,131 @@
+.orientation-rail {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl);
+  background: linear-gradient(112deg, var(--color-surface-3), var(--color-surface) 72%);
+}
+.orientation-head {
+  display: grid;
+  gap: var(--space-1);
+}
+.orientation-eyebrow {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.orientation-head h2,
+.orientation-head p {
+  margin: 0;
+}
+.orientation-head h2 {
+  font: 650 1.3rem/1.15 var(--font-display);
+  letter-spacing: -0.025em;
+}
+.orientation-head > p:last-child {
+  color: var(--color-text-secondary);
+  font-size: 0.875rem;
+}
+.orientation-choices {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.orientation-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: start;
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.orientation-choice > svg {
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-top: 0.125rem;
+  color: var(--color-primary);
+}
+.orientation-choice h3,
+.orientation-choice p {
+  margin: 0;
+}
+.orientation-choice h3 {
+  font: 600 1rem/1.3 var(--font-display);
+}
+.orientation-choice p {
+  margin-top: var(--space-1);
+  color: var(--color-text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+.orientation-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height);
+  margin-top: var(--space-1);
+  color: var(--color-primary);
+  font-weight: 600;
+  text-underline-offset: 0.24em;
+}
+@media (max-width: 30rem) {
+  .orientation-rail {
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-3);
+  }
+  .orientation-choices {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-1);
+  }
+  .orientation-choice {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: var(--space-1) var(--space-2);
+  }
+  .orientation-choice > svg {
+    margin-top: 0;
+  }
+  .orientation-choice p {
+    display: none;
+  }
+  .orientation-choice h3 {
+    font-size: 0.75rem;
+    line-height: 1.2;
+  }
+  .orientation-action {
+    min-height: 0;
+    margin-top: 0;
+    font-size: 0.75rem;
+  }
+}
+@media (--md) {
+  .orientation-rail {
+    grid-template-columns: minmax(12rem, 0.32fr) minmax(0, 1fr);
+    align-items: center;
+    padding: var(--space-5);
+  }
+  .orientation-choices {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (forced-colors: active) {
+  .orientation-rail,
+  .orientation-choice {
+    background: Canvas;
+    border-color: CanvasText;
+  }
+
+  .orientation-choice > svg {
+    color: LinkText;
+  }
+}

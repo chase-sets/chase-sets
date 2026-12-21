@@ -17,12 +17,22 @@ import {
   ambiguousLineIndexes,
   assertTcgplayerOrderRecord,
   composeTcgplayerOrderInbound,
+  historyAbsorptionPullId,
+  isHistoryAbsorptionPull,
   pullSummaryGap,
   tcgplayerSaleKey,
   type TcgplayerOrderObservation,
   type TcgplayerOrderRecord,
   type TcgplayerPullSummary,
 } from "../domain/contracts";
+import {
+  absorbedLineFacts,
+  classifySaleAbsorption,
+  orderLevelOutcomes,
+  saleLineStep,
+  type SaleAbsorptionClass,
+} from "../domain/absorption";
+import { readSaleAbsorption } from "../read-model/absorption";
 
 type Dependencies = Readonly<{
   db: PgTransactionalPool;
@@ -37,6 +47,9 @@ type Observation = {
   state: string;
   revision: string;
   received_at: Date | string;
+  sequence: string;
+  line_outcomes: readonly LineOutcome[];
+  sale_started: readonly string[];
 };
 type LineOutcome = Readonly<{
   identity: string;
@@ -44,6 +57,22 @@ type LineOutcome = Readonly<{
   reason: ChannelOrderAttentionReason | null;
   detail: string | null;
 }>;
+/**
+ * How an order-history observation is interpreted. `superseded`: a later read of the order
+ * exists, so this one only finishes the lines it began recording. `recorded`: the lines other
+ * observations of the order hold a sale for or began recording. `changed`: the order started
+ * recording from a read whose lines differ from this one, so this one records no new sale.
+ * `absorbed`: what the connection's cutoff allows right now.
+ */
+type HistoryRule = Readonly<{
+  superseded: boolean;
+  recorded: ReadonlySet<string>;
+  changed: boolean;
+  absorbed: SaleAbsorptionClass;
+}>;
+// One order is read through at most this many other observations. Past it, an order-history read
+// records nothing new instead of guessing what the unread observations recorded.
+const orderObservationBound = 100;
 export type TcgplayerOrderServices = ReturnType<typeof createTcgplayerOrderRuntime>;
 
 export function createTcgplayerOrderRuntime(deps: Dependencies) {
@@ -130,6 +159,8 @@ export function createTcgplayerOrderRuntime(deps: Dependencies) {
               assertTcgplayerOrderRecord(candidate);
               if ((await composeTcgplayerOrderInbound(candidate)).externalReference !== event.externalReference)
                 throw new Error("reference-mismatch");
+              // The history class is composed by Channels from settled details, never admitted.
+              if (isHistoryAbsorptionPull(candidate.pullId)) throw new Error("history-pull-reserved");
               const canary = canaryPageClaim(candidate.pullId);
               if (canary !== null) {
                 const admitted = await db.query(
@@ -170,7 +201,8 @@ export function createTcgplayerOrderRuntime(deps: Dependencies) {
         );
       });
       const pending = await deps.db.query<Observation>(
-        `SELECT provider_event_id,account_id,record,state,revision::text,received_at
+        `SELECT provider_event_id,account_id,record,state,revision::text,received_at,sequence::text,line_outcomes,
+          sale_started
         FROM channel_order_observations WHERE connection_id=$1 AND state IN ('pending','processing','gap')
         ORDER BY attempted_at,sequence LIMIT 100`,
         [connectionId],
@@ -186,10 +218,24 @@ export function createTcgplayerOrderRuntime(deps: Dependencies) {
           );
         });
         const now = new Date().toISOString();
+        const history =
+          observation.record.kind === "order" && isHistoryAbsorptionPull(observation.record.pullId)
+            ? await readHistoryRule(deps.db, connectionId, accountId, observation, observation.record)
+            : null;
         const outcomes =
-          observation.record.kind === "order"
-            ? await interpretOrder(deps, connectionId, accountId, observation.record, now, threshold, fenced)
-            : [];
+          observation.record.kind !== "order"
+            ? []
+            : await interpretOrder(
+                deps,
+                connectionId,
+                accountId,
+                observation,
+                observation.record,
+                now,
+                threshold,
+                fenced,
+                history,
+              );
         await fenced(async (db) => {
           const record = observation.record!;
           await db.query(
@@ -205,7 +251,8 @@ export function createTcgplayerOrderRuntime(deps: Dependencies) {
           );
           if (record.kind === "order")
             await reconcileOrderAttention(db, accountId, connectionId, record.orderNumber, now);
-          if (canaryPageClaim(record.pullId) === null) await reconcilePull(db, connectionId, record.pullId);
+          if (canaryPageClaim(record.pullId) === null && !isHistoryAbsorptionPull(record.pullId))
+            await reconcilePull(db, connectionId, record.pullId);
         });
       }
       return pending.rows.length;
@@ -231,50 +278,140 @@ export function createTcgplayerOrderRuntime(deps: Dependencies) {
   };
 }
 
+async function readHistoryRule(
+  db: PgQueryable,
+  connectionId: string,
+  accountId: string,
+  observation: Observation,
+  order: TcgplayerOrderObservation,
+): Promise<HistoryRule> {
+  const others = await db.query<{
+    pull_id: string | null;
+    sequence: string;
+    record: TcgplayerOrderRecord | null;
+    line_outcomes: readonly LineOutcome[];
+    sale_started: readonly string[];
+  }>(
+    `SELECT pull_id,sequence::text,record,line_outcomes,sale_started FROM channel_order_observations
+     WHERE account_id=$1 AND connection_id=$2 AND order_reference=$3 AND provider_event_id<>$4
+     ORDER BY (pull_id=$5) DESC NULLS LAST,sequence DESC LIMIT $6`,
+    [
+      accountId,
+      connectionId,
+      order.orderNumber,
+      observation.provider_event_id,
+      historyAbsorptionPullId,
+      orderObservationBound + 1,
+    ],
+  );
+  const sold = (row: (typeof others.rows)[number]) =>
+    row.line_outcomes.flatMap((line) => (line.state === "sale" && line.identity !== "order" ? [line.identity] : []));
+  const facts = absorbedLineFacts(order);
+  return {
+    superseded: others.rows.some(
+      (row) => isHistoryAbsorptionPull(row.pull_id) && BigInt(row.sequence) > BigInt(observation.sequence),
+    ),
+    recorded: new Set(others.rows.flatMap((row) => [...sold(row), ...row.sale_started])),
+    // The reads an order started recording from: any observation that began a sale line, and an
+    // admitted pull record holding one, which may predate the started mark. An order-history read
+    // that only found a line already recorded is not one: the read it agreed with is.
+    changed:
+      others.rows.length > orderObservationBound ||
+      others.rows.some(
+        (row) =>
+          (row.sale_started.length > 0 || (!isHistoryAbsorptionPull(row.pull_id) && sold(row).length > 0)) &&
+          (row.record?.kind !== "order" || absorbedLineFacts(row.record) !== facts),
+      ),
+    absorbed: classifySaleAbsorption(await readSaleAbsorption(db, connectionId), order.soldAt),
+  };
+}
+
 async function interpretOrder(
   deps: Dependencies,
   connectionId: string,
   accountId: string,
+  observation: Pick<Observation, "provider_event_id" | "line_outcomes" | "sale_started">,
   order: TcgplayerOrderObservation,
   now: string,
   threshold: number,
   fenced: <T>(run: (db: PgQueryable) => Promise<T>) => Promise<T>,
+  history: HistoryRule | null,
 ): Promise<readonly LineOutcome[]> {
   const outcomes: LineOutcome[] = [];
   const ambiguous = ambiguousLineIndexes(order);
-  if (order.cancelled)
-    outcomes.push({ identity: "order", state: "sale", reason: "tcgplayer-order-cancelled", detail: null });
-  if (!order.lines.length && !order.cancelled)
+  // Only what a superseded read already recorded stays, and its other gaps belong to the later
+  // read. A line it began recording is still finished, because Inventory may already hold it.
+  const superseded = history?.superseded ?? false;
+  const kept = superseded ? observation.line_outcomes.filter((line) => line.state === "sale") : [];
+  const started = new Set(observation.sale_started);
+  if (!superseded && !order.lines.length && !order.cancelled)
     return [{ identity: "order", state: "gap", reason: "tcgplayer-order-identity-ambiguous", detail: null }];
+  const absorbed = history?.absorbed ?? null;
+  let recordedLines = history?.recorded.size ?? 0;
+  let leftLines = 0;
+  const identities = new Set<string>();
   for (const [index, line] of order.lines.entries()) {
     const identity = JSON.stringify([line.productId, line.skuId]);
-    if (ambiguous.has(index)) {
+    identities.add(identity);
+    if (superseded && (!started.has(identity) || kept.some((outcome) => outcome.identity === identity))) continue;
+    const saleKey = ambiguous.has(index) ? null : tcgplayerSaleKey(accountId, connectionId, order.orderNumber, line);
+    const fingerprint = saleKey ? channelSaleFingerprint(saleKey) : null;
+    const soldAt = new Date(order.soldAt).toISOString();
+    const factsFingerprint = hashChannelDesiredState({ ...line, soldAt, currencyCode: "USD" });
+    const prior = fingerprint
+      ? await deps.db.query<{
+          facts_fingerprint: string;
+          backdated: boolean;
+        }>(
+          `SELECT facts_fingerprint,backdated FROM channel_order_lines WHERE connection_id=$1 AND sale_key_fingerprint=$2`,
+          [connectionId, fingerprint],
+        )
+      : null;
+    const step = saleLineStep({
+      ambiguous: saleKey === null,
+      cancelled: order.cancelled,
+      recordedFactsMatch: prior?.rows.length ? prior.rows[0]!.facts_fingerprint === factsFingerprint : null,
+      absorbed,
+      rereadChanged: history?.changed ?? false,
+      started: started.has(identity),
+    });
+    if (step === "identity-gap") {
       outcomes.push({ identity, state: "gap", reason: "tcgplayer-order-identity-ambiguous", detail: null });
       continue;
     }
-    const saleKey = tcgplayerSaleKey(accountId, connectionId, order.orderNumber, line);
-    const fingerprint = channelSaleFingerprint(saleKey);
-    const soldAt = new Date(order.soldAt).toISOString();
-    const factsFingerprint = hashChannelDesiredState({ ...line, soldAt, currencyCode: "USD" });
-    const prior = await deps.db.query<{
-      facts_fingerprint: string;
-      backdated: boolean;
-    }>(
-      `SELECT facts_fingerprint,backdated FROM channel_order_lines WHERE connection_id=$1 AND sale_key_fingerprint=$2`,
-      [connectionId, fingerprint],
-    );
-    if (prior.rows.length) {
+    if (step === "recorded" || step === "changed") {
+      recordedLines += 1;
       outcomes.push(
-        prior.rows[0]!.facts_fingerprint === factsFingerprint
-          ? { identity, state: "sale", reason: prior.rows[0]!.backdated ? "backdated-sale" : null, detail: null }
+        step === "recorded"
+          ? { identity, state: "sale", reason: prior!.rows[0]!.backdated ? "backdated-sale" : null, detail: null }
           : { identity, state: "gap", reason: "tcgplayer-order-recording-refused", detail: null },
       );
+      continue;
+    }
+    if (step === "refused") {
+      outcomes.push({ identity, state: "gap", reason: "tcgplayer-order-recording-refused", detail: null });
+      continue;
+    }
+    if (step === "leave" || saleKey === null || fingerprint === null) {
+      if (!order.cancelled) leftLines += 1;
       continue;
     }
     const target = await resolveTcgplayerOrderSaleTarget(deps.db, { accountId, connectionId, skuId: line.skuId! });
     if (target.kind === "unmappable") {
       outcomes.push({ identity, state: "gap", reason: "tcgplayer-order-unmapped", detail: target.reason });
       continue;
+    }
+    if (!started.has(identity)) {
+      // Inventory commits the sale in its own database. The mark is committed first, so a later
+      // read of the order is compared with this one even if this attempt stops before its rows.
+      await fenced(async (db) => {
+        await db.query(
+          `UPDATE channel_order_observations SET sale_started=sale_started||to_jsonb($2::text)
+          WHERE provider_event_id=$1 AND NOT sale_started @> to_jsonb($2::text)`,
+          [observation.provider_event_id, identity],
+        );
+      });
+      started.add(identity);
     }
     const result = await recordMappedChannelSale(deps.channelSaleRecorder, {
       accountId,
@@ -305,6 +442,7 @@ async function interpretOrder(
       );
       await rememberRecordedSale(db, connectionId, fingerprint, now);
     });
+    recordedLines += 1;
     outcomes.push({
       identity,
       state: "sale",
@@ -312,7 +450,19 @@ async function interpretOrder(
       detail: null,
     });
   }
-  return outcomes;
+  if (superseded) return [...kept, ...outcomes];
+  return [
+    ...orderLevelOutcomes({
+      cancelled: order.cancelled,
+      lineCount: order.lines.length,
+      recordedLines,
+      leftLines,
+      recordedLineMissing: [...(history?.recorded ?? [])].some((identity) => !identities.has(identity)),
+      rereadChanged: history?.changed ?? false,
+      absorbed,
+    }).map((outcome) => ({ identity: "order", detail: null, ...outcome })),
+    ...outcomes,
+  ];
 }
 
 async function reconcilePull(db: PgQueryable, connectionId: string, pullId: string) {

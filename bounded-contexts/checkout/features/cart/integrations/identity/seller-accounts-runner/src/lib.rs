@@ -1,8 +1,8 @@
 //! The leased Checkout seller accounts group: Identity's accounts and
 //! ship-from addresses and Marketplace's reviews into Checkout's seller rows,
-//! both subscriptions under the group's one lease. No bootstrap, wake,
-//! readiness, recovery or blocked-stream retry: the incumbent's replay-only
-//! reset and retry stay those paths, on handback. Each stored fact becomes the
+//! both subscriptions under the group's one lease, with the group's replay-only
+//! reset-and-replay recovery and the operator's blocked-stream retry of either
+//! member. No bootstrap, wake or readiness. Each stored fact becomes the
 //! statements of `buildCheckoutIdentitySellerAccountsProjectionHandlers` or
 //! `buildCheckoutReputationSellerReviewsProjectionHandlers` with the values
 //! node-postgres would bind. See the README for what it does not cover.

@@ -569,6 +569,151 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
         shared::socket_variable("payment-summary"),
         "NATIVE_HOST_PAYMENT_SUMMARY_SOCKET"
     );
+    // The seller metrics runner selects its group by value: each registered
+    // name carries that group's own replay contract.
+    use chase_sets_marketplace_seller_metrics_runner as metrics;
+    // The registry attests the replay its selected group runs, so a name bound
+    // to the wrong group fails here.
+    for (name, replay) in [
+        ("metrics-orders", &metrics::ORDER_REPLAY),
+        ("metrics-ships", &metrics::SHIPMENT_REPLAY),
+        ("metrics-support", &metrics::SUPPORT_REPLAY),
+    ] {
+        let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
+        assert_eq!(group.replay.subscription, replay.subscription, "{name}");
+        assert_eq!(group.replay.checkpoint, replay.checkpoint, "{name}");
+        assert_eq!(group.replay.lease, replay.lease, "{name}");
+    }
+    // The Catalog category group runs its own runner's contract and prefixes.
+    let category = shared::GROUPS
+        .iter()
+        .find(|g| g.name == "catalog-category")
+        .unwrap();
+    assert_eq!(
+        category.replay.subscription,
+        chase_sets_catalog_category_runner::REPLAY.subscription
+    );
+    assert_eq!(
+        category.streams,
+        chase_sets_catalog_category_runner::STREAM_PREFIXES
+    );
+    // So does the Catalog field group.
+    let field = shared::GROUPS
+        .iter()
+        .find(|g| g.name == "catalog-field")
+        .unwrap();
+    assert_eq!(
+        field.replay.subscription,
+        chase_sets_catalog_field_runner::REPLAY.subscription
+    );
+    assert_eq!(
+        field.streams,
+        chase_sets_catalog_field_runner::STREAM_PREFIXES
+    );
+    // So does the Catalog display template group.
+    let template = shared::GROUPS
+        .iter()
+        .find(|g| g.name == "catalog-template")
+        .unwrap();
+    assert_eq!(
+        template.replay.subscription,
+        chase_sets_catalog_display_template_runner::REPLAY.subscription
+    );
+    assert_eq!(
+        template.streams,
+        chase_sets_catalog_display_template_runner::STREAM_PREFIXES
+    );
+    // So does the Catalog blueprint group.
+    let blueprint = shared::GROUPS
+        .iter()
+        .find(|g| g.name == "blueprint")
+        .unwrap();
+    assert_eq!(
+        blueprint.replay.subscription,
+        chase_sets_catalog_blueprint_runner::REPLAY.subscription
+    );
+    assert_eq!(
+        blueprint.streams,
+        chase_sets_catalog_blueprint_runner::STREAM_PREFIXES
+    );
+    // So do the Catalog component, dimension, reference data, scope
+    // registry, alias, product measures, admin detail page and catalog item
+    // groups.
+    for (name, subscription, streams) in [
+        (
+            "component",
+            chase_sets_catalog_component_runner::REPLAY.subscription,
+            chase_sets_catalog_component_runner::STREAM_PREFIXES,
+        ),
+        (
+            "dimension",
+            chase_sets_catalog_dimension_runner::REPLAY.subscription,
+            chase_sets_catalog_dimension_runner::STREAM_PREFIXES,
+        ),
+        (
+            "reference-data",
+            chase_sets_catalog_reference_data_runner::REPLAY.subscription,
+            chase_sets_catalog_reference_data_runner::STREAM_PREFIXES,
+        ),
+        (
+            "scope-registry",
+            chase_sets_catalog_scope_registry_runner::REPLAY.subscription,
+            chase_sets_catalog_scope_registry_runner::STREAM_PREFIXES,
+        ),
+        (
+            "admin-blueprint",
+            chase_sets_catalog_admin_blueprint_runner::REPLAY.subscription,
+            chase_sets_catalog_admin_blueprint_runner::STREAM_PREFIXES,
+        ),
+        (
+            "admin-category",
+            chase_sets_catalog_admin_category_runner::REPLAY.subscription,
+            chase_sets_catalog_admin_category_runner::STREAM_PREFIXES,
+        ),
+        (
+            "admin-component",
+            chase_sets_catalog_admin_component_runner::REPLAY.subscription,
+            chase_sets_catalog_admin_component_runner::STREAM_PREFIXES,
+        ),
+        (
+            "alias",
+            chase_sets_catalog_alias_runner::REPLAY.subscription,
+            chase_sets_catalog_alias_runner::STREAM_PREFIXES,
+        ),
+        (
+            "measures",
+            chase_sets_catalog_measures_runner::REPLAY.subscription,
+            chase_sets_catalog_measures_runner::STREAM_PREFIXES,
+        ),
+        (
+            "catalog-item",
+            chase_sets_catalog_item_runner::REPLAY.subscription,
+            chase_sets_catalog_item_runner::STREAM_PREFIXES,
+        ),
+    ] {
+        let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
+        assert_eq!(group.replay.subscription, subscription, "{name}");
+        assert_eq!(group.streams, streams, "{name}");
+    }
+    // The review source groups select their group by value and attest the
+    // replay that group's entry points run, so a name bound to the wrong group
+    // fails here.
+    {
+        use chase_sets_marketplace_review_source_runner as review;
+        for (name, replay) in [
+            ("review-orders", &review::ORDER_REPLAY),
+            ("review-ships", &review::SHIPMENT_REPLAY),
+            ("review-support", &review::SUPPORT_REPLAY),
+        ] {
+            let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
+            assert_eq!(group.replay.subscription, replay.subscription, "{name}");
+            assert_eq!(group.replay.checkpoint, replay.checkpoint, "{name}");
+            assert_eq!(group.replay.source, replay.source, "{name}");
+            assert_eq!(group.replay.target, "marketplace", "{name}");
+            assert!(group.streams.is_empty(), "{name}");
+            assert!(!group.indexing, "{name}");
+        }
+    }
     for bad in ["", "-a", "a-", "a--b", "A", "a_b", "a.b", &"a".repeat(17)] {
         assert!(!shared::valid_name(bad), "{bad}");
     }
@@ -743,8 +888,729 @@ fn the_allocation_socket_and_its_inventory_binding_come_together() {
 }
 
 #[test]
+fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
+    use chase_sets_projection_runner::Replay;
+    fn group(name: &str) -> &'static shared::MultiGroup {
+        shared::MULTI_GROUPS
+            .iter()
+            .find(|group| group.name == name)
+            .unwrap()
+    }
+    fn members(name: &str) -> Vec<(&'static str, &'static str, u32)> {
+        group(name)
+            .members
+            .iter()
+            .map(|m| (m.replay.source, m.replay.checkpoint, m.order))
+            .collect()
+    }
+    fn expect(replays: &[(&'static Replay, u32)]) -> Vec<(&'static str, &'static str, u32)> {
+        replays
+            .iter()
+            .map(|(r, order)| (r.source, r.checkpoint, *order))
+            .collect()
+    }
+    use chase_sets_checkout_listing_options_runner as options;
+    use chase_sets_checkout_sell_list_runner as sell_list;
+    use chase_sets_checkout_seller_accounts_runner as seller;
+    use chase_sets_payments_account_risk_runner as risk;
+    use chase_sets_settlement_support_hold_runner as hold;
+    assert_eq!(
+        members("seller-accounts"),
+        expect(&[
+            (&seller::IDENTITY, seller::ORDER),
+            (&seller::MARKETPLACE, seller::ORDER)
+        ])
+    );
+    assert_eq!(
+        members("sell-list"),
+        expect(&[
+            (&sell_list::CHECKOUT, sell_list::CHECKOUT_ORDER),
+            (&sell_list::MARKETPLACE, sell_list::MARKETPLACE_ORDER),
+            (&sell_list::SETTLEMENT, sell_list::SETTLEMENT_ORDER),
+        ])
+    );
+    assert_eq!(
+        members("listing-options"),
+        expect(&[
+            (&options::CATALOG, options::CATALOG_ORDER),
+            (&options::MARKETPLACE, options::MARKETPLACE_ORDER),
+            (&options::ORDERING, options::ORDERING_ORDER),
+        ])
+    );
+    assert_eq!(
+        members("payments-risk"),
+        expect(&[
+            (&risk::SETTLEMENT, risk::SETTLEMENT_ORDER),
+            (&risk::PAYMENTS, risk::PAYMENTS_ORDER),
+        ])
+    );
+    // Support's source is Platform Operations; the incumbent runs it last.
+    assert_eq!(
+        members("support-hold"),
+        expect(&[
+            (&hold::PAYMENTS, hold::PAYMENTS_ORDER),
+            (&hold::SETTLEMENT, hold::SETTLEMENT_ORDER),
+            (&hold::SUPPORT, hold::SUPPORT_ORDER),
+        ])
+    );
+    assert_eq!(hold::SUPPORT.source, "platform-operations");
+    use chase_sets_discovery_market_projection_runner as market;
+    assert_eq!(
+        members("market"),
+        expect(&[
+            (&market::IDENTITY, market::IDENTITY_ORDER),
+            (&market::CATALOG, market::CATALOG_ORDER),
+            (&market::INVENTORY, market::INVENTORY_ORDER),
+            (&market::CHECKOUT, market::CHECKOUT_ORDER),
+            (&market::MARKETPLACE, market::MARKETPLACE_ORDER),
+            (&market::ORDERING, market::ORDERING_ORDER),
+        ])
+    );
+    use chase_sets_pricing_shipping_evidence_runner as evidence;
+    assert_eq!(
+        members("ship-evidence"),
+        expect(&[
+            (&evidence::ORDERING, evidence::ORDERING_ORDER),
+            (&evidence::PAYMENTS, evidence::PAYMENTS_ORDER),
+            (&evidence::FULFILLMENT, evidence::FULFILLMENT_ORDER),
+        ])
+    );
+    use chase_sets_public_doc_review_runner as doc_review;
+    assert_eq!(
+        members("doc-review"),
+        expect(&[
+            (&doc_review::POLICIES, doc_review::POLICIES_ORDER),
+            (&doc_review::REVIEWS, doc_review::REVIEWS_ORDER),
+        ])
+    );
+    // Only the market group reads the indexing decision.
+    assert_eq!(
+        shared::MULTI_GROUPS
+            .iter()
+            .filter(|group| group.indexing)
+            .map(|group| group.name)
+            .collect::<Vec<_>>(),
+        ["market"]
+    );
+    assert_eq!(
+        shared::indexing_variable("market"),
+        "NATIVE_HOST_MARKET_INDEXING"
+    );
+    // Each runs its members in strictly the order the worker's group sorts them:
+    // by manifest order, then by source.
+    for group in shared::MULTI_GROUPS {
+        assert!(
+            group
+                .members
+                .windows(2)
+                .all(|w| (w[0].order, w[0].replay.source) < (w[1].order, w[1].replay.source)),
+            "{}",
+            group.name
+        );
+    }
+}
+
+#[cfg(unix)]
+const FEED_ROW_SOCKET: &str = "/private/feed-row.sock";
+#[cfg(windows)]
+const FEED_ROW_SOCKET: &str = r"\\.\pipe\chase-sets-test-feed-row";
+
+/// A host with the Google Shopping feed-row group on and its indexing decision.
+/// It reads Catalog and writes Discovery, both of which every host binds.
+fn feed_row_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
+    config::Config::load(|s| {
+        if let Some((_, value)) = edits.iter().find(|(key, _)| *key == s) {
+            return value.map(String::from);
+        }
+        match s {
+            "DISCOVERY_CATEGORY_SOCKET" => return Some(CATEGORY_SOCKET.into()),
+            "NATIVE_HOST_FEED_ROW_SOCKET" => return Some(FEED_ROW_SOCKET.into()),
+            "NATIVE_HOST_FEED_ROW_INDEXING" => return Some("on".into()),
+            _ => {}
+        }
+        let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
+        if !["CATALOG", "DISCOVERY", "CONTROL"].contains(&group) {
+            return None;
+        }
+        let name = group.to_ascii_lowercase();
+        Some(match key {
+            "URL" => format!("postgresql://{name}_role:fixture@localhost:5433/{name}_db"),
+            "ROLE" => format!("{name}_role"),
+            "DATABASE" => format!("{name}_db"),
+            "SCHEMA" => name,
+            _ => return None,
+        })
+    })
+}
+
+#[test]
+fn the_feed_row_group_comes_with_its_indexing_decision_and_attests_it() {
+    use chase_sets_discovery_feed_row_runner as runner;
+    // Of the single-source groups, only the feed-row group reads the decision.
+    assert_eq!(
+        shared::GROUPS
+            .iter()
+            .filter(|group| group.indexing)
+            .map(|group| group.name)
+            .collect::<Vec<_>>(),
+        ["feed-row"]
+    );
+    let group = shared::GROUPS
+        .iter()
+        .find(|group| group.name == "feed-row")
+        .unwrap();
+    assert_eq!(group.replay.subscription, runner::REPLAY.subscription);
+    assert_eq!(group.replay.checkpoint, runner::KEY);
+    assert!(group.streams.is_empty());
+    assert_eq!(
+        shared::indexing_variable(group.name),
+        "NATIVE_HOST_FEED_ROW_INDEXING"
+    );
+    let on = feed_row_config(&[]).unwrap();
+    assert_eq!(on.shared_socket("feed-row"), Some(FEED_ROW_SOCKET));
+    assert!(on.shared.iter().all(|s| s.indexing));
+    let off = feed_row_config(&[("NATIVE_HOST_FEED_ROW_INDEXING", Some("off"))]).unwrap();
+    assert!(off.shared.iter().all(|s| !s.indexing));
+    // The decision is `on` or `off` and comes with the socket only; a group
+    // that does not read it refuses one.
+    for value in ["On", "", "true", " on"] {
+        assert!(
+            feed_row_config(&[("NATIVE_HOST_FEED_ROW_INDEXING", Some(value))]).is_none(),
+            "{value:?}"
+        );
+    }
+    assert!(feed_row_config(&[("NATIVE_HOST_FEED_ROW_INDEXING", None)]).is_none());
+    assert!(feed_row_config(&[("NATIVE_HOST_FEED_ROW_SOCKET", None)]).is_none());
+    assert!(allocation_config(&[("NATIVE_HOST_ALLOCATION_INDEXING", Some("on"))], false).is_none());
+    // The fingerprint attests the decision after the events, before the
+    // bindings: Catalog, Discovery and control.
+    assert_eq!(shared_setting(group, true).unwrap(), "indexing=on ");
+    assert_eq!(shared_setting(group, false).unwrap(), "indexing=off ");
+    assert_eq!(
+        shared_setting(allocation_group(), true).unwrap(),
+        streams_setting(allocation_group().streams).unwrap()
+    );
+    let binding = on.shared_binding(group).unwrap();
+    assert_eq!(
+        binding,
+        ["catalog", "discovery", "control"]
+            .map(|name| format!("{name}={name}_db.{name}.{name}_role@localhost:5433"))
+            .join(" ")
+    );
+    let line = fingerprint(
+        "build-1",
+        group.replay,
+        &shared_setting(group, true).unwrap(),
+        &binding,
+    )
+    .unwrap();
+    assert!(line.starts_with(
+        "fingerprint v1 build=build-1 source=catalog target=discovery \
+         subscription=discovery.catalog-google-shopping-feed-row-projection@2 \
+         projection=discovery-google-shopping-feed-row-projection@1 \
+         checkpoint=discovery-google-shopping-feed-row-projection:catalog:v2 \
+         lease=projection-group:discovery.discovery-google-shopping-feed-row-projection \
+         events="
+    ));
+    assert!(line.ends_with(&format!(" indexing=on {binding}\n")));
+    assert!(line.len() <= FINGERPRINT_LIMIT);
+}
+
+/// The registered support affected-line-amount group, which reads Ordering and
+/// Payments.
+fn affected_line_group() -> &'static shared::MultiGroup {
+    shared::MULTI_GROUPS
+        .iter()
+        .find(|group| group.name == "affected-line")
+        .unwrap()
+}
+
+#[test]
+fn registered_multi_source_groups_are_well_formed_and_name_their_own_runner() {
+    use chase_sets_support_affected_line_amount_runner as runner;
+    for (i, group) in shared::MULTI_GROUPS.iter().enumerate() {
+        assert!(shared::valid_name(group.name), "{}", group.name);
+        assert!(!["category", "search", "picker"].contains(&group.name));
+        assert!(shared::GROUPS.iter().all(|other| other.name != group.name));
+        assert!(
+            shared::MULTI_GROUPS[..i]
+                .iter()
+                .all(|other| other.name != group.name)
+        );
+        assert!(group.valid(), "{}", group.name);
+        for member in group.members {
+            assert!(streams_setting(member.streams).is_some(), "{}", group.name);
+        }
+        assert_eq!(
+            group.verbs.map(String::from),
+            ["run", "recover", "rebuild", "retry"].map(|verb| format!("{}.{verb}", group.name))
+        );
+    }
+    let group = affected_line_group();
+    assert_eq!(
+        group
+            .members
+            .iter()
+            .map(|m| (m.replay.checkpoint, m.order))
+            .collect::<Vec<_>>(),
+        [
+            (runner::ORDERING_KEY, runner::ORDERING_ORDER),
+            (runner::PAYMENTS_KEY, runner::PAYMENTS_ORDER)
+        ]
+    );
+    assert_eq!(
+        shared::socket_variable(group.name),
+        "NATIVE_HOST_AFFECTED_LINE_SOCKET"
+    );
+    // A group of one, a repeated source or checkpoint, members out of manifest
+    // order, or members of different groups are refused.
+    let member = |replay: &'static chase_sets_projection_runner::Replay, order| shared::Member {
+        replay,
+        order,
+        streams: &[],
+    };
+    let invalid = |members: Vec<shared::Member>| {
+        !shared::MultiGroup {
+            members: Box::leak(members.into_boxed_slice()),
+            ..*group
+        }
+        .valid()
+    };
+    assert!(invalid(vec![member(&runner::ORDERING, 71)]));
+    assert!(invalid(vec![
+        member(&runner::ORDERING, 71),
+        member(&runner::ORDERING, 72)
+    ]));
+    assert!(invalid(vec![
+        member(&runner::ORDERING, 72),
+        member(&runner::PAYMENTS, 71)
+    ]));
+    assert!(invalid(vec![
+        member(&runner::ORDERING, 71),
+        member(&chase_sets_inventory_channel_allocation_runner::REPLAY, 72)
+    ]));
+    assert!(!invalid(vec![
+        member(&runner::ORDERING, 71),
+        member(&runner::PAYMENTS, 71)
+    ]));
+}
+
+#[cfg(unix)]
+const MARKET_SOCKET: &str = "/private/market.sock";
+#[cfg(windows)]
+const MARKET_SOCKET: &str = r"\\.\pipe\chase-sets-test-market";
+
+/// A host with the market group on and its indexing decision: Identity,
+/// Inventory, Checkout, Marketplace and Ordering join Catalog, Discovery and
+/// control, each with a distinct role and schema, with `edits` set or removed.
+fn market_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
+    config::Config::load(|s| {
+        if let Some((_, value)) = edits.iter().find(|(key, _)| *key == s) {
+            return value.map(String::from);
+        }
+        match s {
+            "DISCOVERY_CATEGORY_SOCKET" => return Some(CATEGORY_SOCKET.into()),
+            "NATIVE_HOST_MARKET_SOCKET" => return Some(MARKET_SOCKET.into()),
+            "NATIVE_HOST_MARKET_INDEXING" => return Some("on".into()),
+            _ => {}
+        }
+        let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
+        if ![
+            "CATALOG",
+            "DISCOVERY",
+            "CONTROL",
+            "IDENTITY",
+            "INVENTORY",
+            "CHECKOUT",
+            "MARKETPLACE",
+            "ORDERING",
+        ]
+        .contains(&group)
+        {
+            return None;
+        }
+        let name = group.to_ascii_lowercase();
+        Some(match key {
+            "URL" => format!("postgresql://{name}_role:fixture@localhost:5433/{name}_db"),
+            "ROLE" => format!("{name}_role"),
+            "DATABASE" => format!("{name}_db"),
+            "SCHEMA" => name,
+            _ => return None,
+        })
+    })
+}
+
+#[test]
+fn the_market_group_comes_with_its_indexing_decision_and_attests_it() {
+    let group = shared::MULTI_GROUPS
+        .iter()
+        .find(|group| group.name == "market")
+        .unwrap();
+    let on = market_config(&[]).unwrap();
+    assert_eq!(on.multi_socket("market"), Some(MARKET_SOCKET));
+    assert!(on.multi.iter().all(|m| m.indexing));
+    // Each member reads its own source in member order, and the group writes
+    // Discovery under its lease on control.
+    let endpoints = on.multi_endpoints(group).unwrap();
+    assert_eq!(
+        endpoints.sources.iter().map(|e| e.role).collect::<Vec<_>>(),
+        [
+            "identity_role",
+            "catalog_role",
+            "inventory_role",
+            "checkout_role",
+            "marketplace_role",
+            "ordering_role"
+        ]
+    );
+    assert_eq!(
+        [endpoints.target.role, endpoints.control.role],
+        ["discovery_role", "control_role"]
+    );
+    let off = market_config(&[("NATIVE_HOST_MARKET_INDEXING", Some("off"))]).unwrap();
+    assert!(off.multi.iter().all(|m| !m.indexing));
+    // The decision is `on` or `off` and comes with the socket only; a group
+    // that does not read it refuses one.
+    for value in ["On", "", "true", " on"] {
+        assert!(
+            market_config(&[("NATIVE_HOST_MARKET_INDEXING", Some(value))]).is_none(),
+            "{value:?}"
+        );
+    }
+    assert!(market_config(&[("NATIVE_HOST_MARKET_INDEXING", None)]).is_none());
+    assert!(market_config(&[("NATIVE_HOST_MARKET_SOCKET", None)]).is_none());
+    assert!(
+        affected_line_config(&[("NATIVE_HOST_AFFECTED_LINE_INDEXING", Some("on"))], false)
+            .is_none()
+    );
+    // The fingerprint attests the decision after the members, before the
+    // bindings: Identity, Catalog, Inventory, Checkout, Marketplace, Ordering,
+    // Discovery and control.
+    let binding = on.multi_binding(group).unwrap();
+    assert_eq!(
+        binding,
+        [
+            "identity",
+            "catalog",
+            "inventory",
+            "checkout",
+            "marketplace",
+            "ordering",
+            "discovery",
+            "control"
+        ]
+        .map(|name| format!("{name}={name}_db.{name}.{name}_role@localhost:5433"))
+        .join(" ")
+    );
+    let line = group_fingerprint("build-1", group.members, Some(true), &binding).unwrap();
+    assert!(line.starts_with(
+        "fingerprint v1 build=build-1 target=discovery \
+         projection=discovery-market-projection@2 \
+         lease=projection-group:discovery.discovery-market-projection \
+         source=identity "
+    ));
+    assert!(line.ends_with(&format!(" indexing=on {binding}\n")));
+    assert_eq!(
+        group_fingerprint("build-1", group.members, Some(false), &binding).unwrap(),
+        line.replace(" indexing=on ", " indexing=off ")
+    );
+    assert_eq!(
+        group_fingerprint("build-1", group.members, None, &binding).unwrap(),
+        line.replace(" indexing=on ", " ")
+    );
+}
+
+#[cfg(unix)]
+const AFFECTED_LINE_SOCKET: &str = "/private/affected-line.sock";
+#[cfg(windows)]
+const AFFECTED_LINE_SOCKET: &str = r"\\.\pipe\chase-sets-test-affected-line";
+
+/// A host with the affected-line group on: Ordering, Payments and Platform
+/// Operations join Catalog, Discovery and control, each with a distinct role
+/// and schema, with `edits` set or removed.
+fn affected_line_config(edits: &[(&str, Option<&str>)], marker: bool) -> Option<config::Config> {
+    config::Config::load(|s| {
+        if let Some((_, value)) = edits.iter().find(|(key, _)| *key == s) {
+            return value.map(String::from);
+        }
+        if s == "DISCOVERY_CATEGORY_SOCKET" {
+            return Some(CATEGORY_SOCKET.into());
+        }
+        if s == "NATIVE_HOST_AFFECTED_LINE_SOCKET" {
+            return Some(AFFECTED_LINE_SOCKET.into());
+        }
+        if s == "DISCOVERY_CATEGORY_MARKER" {
+            return marker.then(|| "a".repeat(64));
+        }
+        let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
+        let (group, key) = match (group, key.split_once('_')) {
+            ("PLATFORM", Some(("OPERATIONS", key))) => ("PLATFORM_OPERATIONS", key),
+            _ => (group, key),
+        };
+        if ![
+            "CATALOG",
+            "DISCOVERY",
+            "CONTROL",
+            "ORDERING",
+            "PAYMENTS",
+            "PLATFORM_OPERATIONS",
+        ]
+        .contains(&group)
+        {
+            return None;
+        }
+        let name = group.to_ascii_lowercase();
+        let database = if marker {
+            "category_runner_parity".into()
+        } else {
+            format!("{name}_db")
+        };
+        Some(match key {
+            "URL" => format!("postgresql://{name}_role:fixture@localhost:5433/{database}"),
+            "ROLE" => format!("{name}_role"),
+            "DATABASE" => database,
+            "SCHEMA" => name,
+            _ => return None,
+        })
+    })
+}
+
+#[test]
+fn the_affected_line_socket_and_its_three_bindings_come_together() {
+    let on = affected_line_config(&[], false).unwrap();
+    let group = affected_line_group();
+    assert_eq!(on.multi_socket("affected-line"), Some(AFFECTED_LINE_SOCKET));
+    assert!(on.shared.is_empty() && on.picker.is_none() && on.search.is_none());
+    // Each member reads its own source, both write Platform Operations, and the
+    // group's lease is held on control.
+    let endpoints = on.multi_endpoints(group).unwrap();
+    type Identity<'a> = (&'a str, &'a str, &'a str, Option<&'a str>);
+    fn identity<'a>(e: &chase_sets_projection_runner::postgres::Endpoint<'a>) -> Identity<'a> {
+        (e.role, e.database, e.schema, e.database_comment)
+    }
+    assert_eq!(
+        endpoints.sources.iter().map(identity).collect::<Vec<_>>(),
+        [
+            ("ordering_role", "ordering_db", "ordering", None),
+            ("payments_role", "payments_db", "payments", None),
+        ]
+    );
+    assert_eq!(
+        [identity(&endpoints.target), identity(&endpoints.control)],
+        [
+            (
+                "platform_operations_role",
+                "platform_operations_db",
+                "platform_operations",
+                None
+            ),
+            ("control_role", "control_db", "control", None),
+        ]
+    );
+    let binding = on.multi_binding(group).unwrap();
+    assert_eq!(
+        binding,
+        "ordering=ordering_db.ordering.ordering_role@localhost:5433 \
+         payments=payments_db.payments.payments_role@localhost:5433 \
+         platform-operations=platform_operations_db.platform_operations.platform_operations_role@localhost:5433 \
+         control=control_db.control.control_role@localhost:5433"
+    );
+    // Its fingerprint names the group, each member in order and every binding.
+    let line = group_fingerprint("build-1", group.members, None, &binding).unwrap();
+    assert_eq!(
+        line,
+        format!(
+            "fingerprint v1 build=build-1 target=platform-operations \
+             projection=support-affected-line-amount-projection@1 \
+             lease=projection-group:platform-operations.support-affected-line-amount-projection \
+             source=ordering subscription=support.affected-line-amount-projection@1 \
+             checkpoint=support-affected-line-amount-projection:ordering:v1 order=71 \
+             events=ordering.order.line-item-amounts-published \
+             source=payments subscription=support.affected-line-amount-projection@1 \
+             checkpoint=support-affected-line-amount-projection:payments:v1 order=72 \
+             events=payments.payment-created {binding}\n"
+        )
+    );
+    assert!(group_fingerprint("bad build", group.members, None, &binding).is_none());
+    assert!(group_fingerprint("build-1", &[], None, &binding).is_none());
+    // Without its socket the group is off and none of its bindings is held.
+    let keys: Vec<String> = ["ORDERING", "PAYMENTS", "PLATFORM_OPERATIONS"]
+        .iter()
+        .flat_map(|context| {
+            ["URL", "ROLE", "DATABASE", "SCHEMA"]
+                .map(|key| format!("DISCOVERY_CATEGORY_{context}_{key}"))
+        })
+        .collect();
+    let mut off: Vec<(&str, Option<&str>)> = keys.iter().map(|key| (key.as_str(), None)).collect();
+    off.push(("NATIVE_HOST_AFFECTED_LINE_SOCKET", None));
+    let alone = affected_line_config(&off, false).unwrap();
+    assert!(alone.multi.is_empty());
+    assert!(alone.multi_binding(group).is_none());
+    assert!(alone.multi_endpoints(group).is_none());
+    // The socket without any one of its bindings, or a binding without the
+    // socket, is refused.
+    for key in &keys {
+        assert!(
+            affected_line_config(&[(key, None)], false).is_none(),
+            "{key}"
+        );
+        let mut partial: Vec<_> = keys
+            .iter()
+            .filter(|other| *other != key)
+            .map(|other| (other.as_str(), None))
+            .collect();
+        partial.push(("NATIVE_HOST_AFFECTED_LINE_SOCKET", None));
+        assert!(affected_line_config(&partial, false).is_none(), "{key}");
+    }
+    // Another service's socket, or the parity marker, is refused.
+    assert!(
+        affected_line_config(
+            &[("NATIVE_HOST_AFFECTED_LINE_SOCKET", Some(CATEGORY_SOCKET))],
+            false
+        )
+        .is_none()
+    );
+    assert!(affected_line_config(&[], true).is_none());
+}
+
+#[test]
+fn a_multi_source_retry_frame_names_its_member_and_stream() {
+    let fingerprint = "fingerprint fixture\n";
+    let frame = |rest: &str| format!("affected-line.retry {rest} {fingerprint}");
+    assert_eq!(
+        retry_member(
+            frame("1 6f2d31").as_bytes(),
+            "affected-line.retry",
+            2,
+            fingerprint
+        ),
+        Some((1, "o-1".into()))
+    );
+    assert_eq!(
+        retry_member(
+            frame("0 6f2d31").as_bytes(),
+            "affected-line.retry",
+            2,
+            fingerprint
+        ),
+        Some((0, "o-1".into()))
+    );
+    // A member past the group's, a missing or wide index, or a bad id is refused.
+    for rest in [
+        "2 6f2d31",
+        "6f2d31",
+        "01 6f2d31",
+        "a 6f2d31",
+        "1 6F2D31",
+        "1 ",
+        "1  6f2d31",
+    ] {
+        assert_eq!(
+            retry_member(
+                frame(rest).as_bytes(),
+                "affected-line.retry",
+                2,
+                fingerprint
+            ),
+            None,
+            "{rest}"
+        );
+    }
+    assert_eq!(
+        retry_member(
+            frame("1 6f2d31").as_bytes(),
+            "affected-line.retry",
+            2,
+            "fingerprint other\n"
+        ),
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_multi_source_socket_admits_member_retries_only() {
+    let fingerprint: Arc<str> = Arc::from("fingerprint fixture\n");
+    let verbs = Verbs {
+        recover: "affected-line.recover",
+        rebuild: "affected-line.rebuild",
+        retry: "affected-line.retry",
+        members: 2,
+    };
+    for (frame, expected) in [
+        (
+            "affected-line.retry 1 6f2d31 fingerprint fixture\n",
+            Some(Kind::RetryMember(1, "o-1".into())),
+        ),
+        // The single-member form names no member.
+        ("affected-line.retry 6f2d31 fingerprint fixture\n", None),
+        (
+            "affected-line.recover fingerprint fixture\n",
+            Some(Kind::Recover),
+        ),
+        ("affected-line.run fingerprint fixture\n", Some(Kind::Run)),
+    ] {
+        let (mut a, b) = pair();
+        a.write_all(frame.as_bytes()).await.unwrap();
+        a.shutdown().await.unwrap();
+        let admitted = request(b, "affected-line.run", Some(verbs), fingerprint.clone())
+            .await
+            .map(|(_, kind)| kind);
+        assert_eq!(admitted, expected, "{frame}");
+    }
+}
+
+#[test]
+fn multi_source_replies_name_each_member_that_ran() {
+    let member = |checkpoint, processed| MemberPass {
+        checkpoint_key: "key",
+        checkpoint,
+        processed,
+        blocked: 0,
+    };
+    assert_eq!(
+        reply(Ok(Some(GroupApplied {
+            owner_id: "native-affected-line-0".into(),
+            fencing_token: 9,
+            members: vec![member(41, 3), member(40, 0)],
+        }))),
+        "applied native-affected-line-0 9 2 41 3 40 0\n"
+    );
+    assert_eq!(
+        reply(Ok(Some(GroupApplied {
+            owner_id: "o".into(),
+            fencing_token: 9,
+            members: vec![member(41, 3)],
+        }))),
+        "applied o 9 1 41 3\n"
+    );
+    let recovered = |step| {
+        reply(Ok(Some(GroupStepped::Recovered(GroupRecovered {
+            owner_id: "o".into(),
+            fencing_token: 7,
+            step,
+        }))))
+    };
+    assert_eq!(recovered(GroupRecovery::Current), "recovery o 7 current\n");
+    assert_eq!(recovered(GroupRecovery::Reset), "recovery o 7 reset\n");
+    assert_eq!(
+        recovered(GroupRecovery::Replayed {
+            members: vec![member(41, 300), member(40, 2)]
+        }),
+        "recovery o 7 replayed 2 41 300 40 2\n"
+    );
+    assert_eq!(
+        recovered(GroupRecovery::Completed {
+            members: vec![member(41, 300), member(40, 2)]
+        }),
+        "recovery o 7 completed 2 41 40\n"
+    );
+    assert_eq!(reply::<GroupStepped>(Ok(None)), "contended\n");
+    assert_eq!(reply::<GroupApplied>(Err(Error::Lease)), "failed\n");
+}
+
+#[test]
 fn contention_has_no_applied_receipt() {
-    assert_eq!(reply(Ok(None)), "contended\n");
+    assert_eq!(reply::<Applied>(Ok(None)), "contended\n");
 }
 
 #[cfg(unix)]
@@ -1248,6 +2114,7 @@ async fn each_socket_admits_only_its_own_recovery_step_for_this_host() {
             recover: Box::leak(verb.clone().into_boxed_str()),
             rebuild: Box::leak(rebuild.clone().into_boxed_str()),
             retry: Box::leak(format!("{projection}.retry").into_boxed_str()),
+            members: 1,
         });
         let frames = [
             (
@@ -1415,7 +2282,7 @@ async fn recovery_and_passes_never_share_a_flight_and_keep_arrival_order() {
         order.borrow_mut().push(match step {
             Step::Recover => "recover",
             Step::Rebuild => "rebuild",
-            Step::Retry(_) => "retry",
+            Step::Retry(_) | Step::RetryMember(..) => "retry",
         });
         async move {
             Ok(Some(Stepped::Recovered(Recovered {
@@ -1435,6 +2302,7 @@ async fn recovery_and_passes_never_share_a_flight_and_keep_arrival_order() {
                 recover: "category.recover",
                 rebuild: "category.rebuild",
                 retry: "category.retry",
+                members: 1,
             },
             recover,
         )),

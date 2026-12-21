@@ -16,6 +16,19 @@ export const sealedAnswerLimits = {
   maxProducts: sealedRequestMaxProducts,
 } as const;
 
+// The closed endpoint codes a failed sealed answer may carry.
+export const sealedAnswerEndpointCodes = [
+  "http-not-success",
+  "non-json",
+  "body-cap-exceeded",
+  "timeout",
+  "network-error",
+  "invalid-response",
+  "unavailable",
+  "refused",
+  "invalid-product-line-id",
+] as const;
+
 const manifest = z
   .strictObject({
     kind: z.literal("complete"),
@@ -32,19 +45,7 @@ const failure = z
   .strictObject({
     kind: z.literal("failure"),
     code: z.enum(["provider-request-failed", "provider-response-unqualified", "provider-collection-incomplete"]),
-    endpointCode: z
-      .enum([
-        "http-not-success",
-        "non-json",
-        "body-cap-exceeded",
-        "timeout",
-        "network-error",
-        "invalid-response",
-        "unavailable",
-        "refused",
-        "invalid-product-line-id",
-      ])
-      .nullable(),
+    endpointCode: z.enum(sealedAnswerEndpointCodes).nullable(),
     responseShape: z
       .array(
         z

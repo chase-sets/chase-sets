@@ -3,11 +3,11 @@
   "holds": "Binds the support affected-line-amount group's two subscriptions to the shared group runner.",
   "manifest": "94b8bf9107591434868d41d33df516ada434c73ba56a15e6af532f9e2ff97abf",
   "consumers": {
-    "examples/affected_line_amount_runner_parity.rs": "6aec2f94eee131d7f3d62b8a18cb5be607ae80e0a06091036e400493143dd3f2",
+    "examples/affected_line_amount_runner_parity.rs": "ee833924d4afe62c4ce4c0916ff7bf0f64e6682eb5eb42c10706f67a3965d385",
     "examples/affected_line_decode_census.rs": "655b73f80122b20558c0b1261b6d0e288708fe57ff4f5dc5ee7aea155ff56b85",
-    "src/lib.rs": "4708cc1539f0f79b10b873456a60ac1d5c7b29352b3042971ff11cc555515b44",
+    "src/lib.rs": "daeacd505160241329ee6b9bc657a397bfef1c1698d0f239143b38283ee5954a",
     "src/plan.rs": "4cc02ec085a7e6796cafa820c9c8811c3e1d30fd04b9512367de1d143394c3f9",
-    "src/postgres.rs": "d53cd0c42529a848851ee50ce1934d93243790f227243db9c03ceced78d1d5bb",
+    "src/postgres.rs": "3ef025ba9757fe8939ffe33c452fdf563c57b7f049ca2ec273bd1d9bb82ead90",
     "src/tests.rs": "465bba803580b4ad383a552f75dbc247ec9953232d3dd105b78f73ea9dc02a84"
   }
 }

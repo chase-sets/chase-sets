@@ -29,18 +29,41 @@ function check(ok, what) {
 
 const browser = await chromium.launch();
 
-async function context(javaScriptEnabled, viewport) {
+async function context(javaScriptEnabled, viewport, appearance = {}) {
   const ctx = await browser.newContext({
     storageState: stateFile,
     javaScriptEnabled,
     ...(viewport ? { viewport } : {}),
+    ...(appearance.theme ? { colorScheme: appearance.theme } : {}),
+    ...(appearance.reducedMotion ? { reducedMotion: appearance.reducedMotion } : {}),
+    ...(appearance.forcedColors ? { forcedColors: appearance.forcedColors } : {}),
   });
+  if (appearance.theme) {
+    await ctx.addCookies([
+      { name: "chase_sets_color_mode", value: appearance.theme, url: new URL(base).origin, httpOnly: true },
+    ]);
+  }
   const page = await ctx.newPage();
   page.setDefaultTimeout(30_000);
   const problems = [];
   page.on("console", (m) => m.type() === "error" && page.url().startsWith(base) && problems.push(m.text()));
   page.on("pageerror", (e) => problems.push(String(e)));
   return { ctx, page, problems };
+}
+
+async function inspectPhone(page, problems, label) {
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  check(overflow === 0, `${label}: nothing scrolls sideways at 390 px (${overflow})`);
+  const small = await page
+    .locator("main a, main button, main input:not([type=hidden]), main select, main textarea")
+    .evaluateAll((controls) =>
+      controls
+        .filter((c) => c.getClientRects().length > 0 && c.getBoundingClientRect().height < 40)
+        .map((c) => c.textContent?.trim() || c.getAttribute("name")),
+    );
+  check(small.length === 0, `${label}: every control is at least 40 px tall (${small.join(", ") || "all"})`);
 }
 
 const terminal = (status) => ["resolved", "closed", "cancelled"].includes(status);
@@ -142,26 +165,79 @@ for (const javaScriptEnabled of [true, false]) {
 }
 check(seen > 0, `the seed's cases were read (${seen / 2} of ${cases.length})`);
 
-// A phone.
-{
-  const { ctx, page, problems } = await context(true, { width: 390, height: 844 });
+// Compact phone, phone and tablet establish the responsive contract before the desktop capture.
+for (const viewport of [
+  { name: "phone-compact", width: 320, height: 640 },
+  { name: "phone", width: 390, height: 844 },
+  { name: "tablet", width: 768, height: 1024 },
+]) {
+  const { ctx, page, problems } = await context(true, viewport);
   await page.goto(`${base}/account/support/${cases[0]}`);
   await page.waitForFunction(() => /** @type {any} */ (window).__hydratedAt > 0);
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-  );
-  check(overflow === 0, `nothing scrolls sideways at 390 px (${overflow})`);
-  const small = await page
-    .locator("main a, main button, main input:not([type=hidden]), main select, main textarea")
-    .evaluateAll((controls) =>
-      controls
-        .filter((c) => c.getClientRects().length > 0 && c.getBoundingClientRect().height < 40)
-        .map((c) => c.textContent?.trim() || c.getAttribute("name")),
-    );
-  check(small.length === 0, `every control is at least 40 px tall (${small.join(", ") || "all"})`);
-  await page.screenshot({ path: "../../artifacts/corten-pilot/support-390.png", fullPage: true });
-  check(problems.length === 0, `no console errors (${problems.join(" | ")})`);
+  if (viewport.width < 600) await inspectPhone(page, problems, viewport.name);
+  check((await page.locator("main h1").count()) === 1, `${viewport.name}: one support landmark`);
+  check(problems.length === 0, `${viewport.name}: no console errors (${problems.join(" | ")})`);
+  await page.screenshot({
+    path: `../../artifacts/corten-pilot/support-${viewport.name}.png`,
+    fullPage: true,
+  });
   await ctx.close();
+}
+
+for (const theme of ["light", "dark"]) {
+  for (const reducedMotion of ["reduce", "no-preference"]) {
+    for (const forcedColors of ["none", "active"]) {
+      const label = `matrix ${theme}/${reducedMotion}/${forcedColors}`;
+      const { ctx, page, problems } = await context(
+        true,
+        { width: 390, height: 844 },
+        {
+          theme,
+          reducedMotion,
+          forcedColors,
+        },
+      );
+      await page.goto(`${base}/account/support/${cases[0]}`);
+      await page.waitForFunction(() => /** @type {any} */ (window).__hydratedAt > 0);
+      check((await page.locator("html").getAttribute("data-theme")) === theme, `${label}: theme is ${theme}`);
+      check(
+        await page.evaluate(
+          (expected) => matchMedia("(forced-colors: active)").matches === (expected === "active"),
+          forcedColors,
+        ),
+        `${label}: forced colors is ${forcedColors}`,
+      );
+      check(
+        await page.evaluate(
+          (expected) => matchMedia("(prefers-reduced-motion: reduce)").matches === (expected === "reduce"),
+          reducedMotion,
+        ),
+        `${label}: motion preference is ${reducedMotion}`,
+      );
+      if (forcedColors === "active") {
+        const focusTarget = page.locator("main a:visible, main button:visible").first();
+        check((await focusTarget.count()) === 1, `${label}: support has a keyboard action`);
+        await focusTarget.focus();
+        check(
+          await focusTarget.evaluate((el) => document.activeElement === el),
+          `${label}: support action receives focus`,
+        );
+        const focusStyle = await focusTarget.evaluate((el) => {
+          const style = getComputedStyle(el);
+          return { outlineStyle: style.outlineStyle, outlineWidth: style.outlineWidth };
+        });
+        check(focusStyle.outlineStyle !== "none", `${label}: support focus outline is visible`);
+        check(Number.parseFloat(focusStyle.outlineWidth) > 0, `${label}: support focus outline has width`);
+      }
+      await inspectPhone(page, problems, label);
+      await page.screenshot({
+        path: `../../artifacts/corten-pilot/support-${theme}-${reducedMotion === "reduce" ? "reduced" : "normal"}-${forcedColors === "active" ? "forced" : "normal"}-390.png`,
+        fullPage: true,
+      });
+      check(problems.length === 0, `${label}: no console errors (${problems.join(" | ")})`);
+      await ctx.close();
+    }
+  }
 }
 {
   const { ctx, page } = await context(true, { width: 1280, height: 900 });

@@ -578,6 +578,9 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
                 "Projection read model did not catch up to the requested write receipt before the freshness timeout.",
             );
         }
+        if rest == "access-hub/accounts/acc_big" {
+            return big_account_hub(uri.query());
+        }
         return identity_api(&method, rest, &body);
     }
     if uri.path() == "/api/catalog/alias-review/commands" {
@@ -618,6 +621,39 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         (Method::POST, "/opp_seed/activate") => written(StatusCode::OK, "opp_seed"),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// An account with thousands of members, as Identity answers its workspace: the first page (a row
+/// of each list here) with each list's total, and the membership `mem_far` beyond the first page
+/// when the read names it.
+fn big_account_hub(query: Option<&str>) -> Response {
+    let membership = |id: &str, email: &str| {
+        json!({
+            "membership_id": id, "user_id": format!("usr_{id}"), "user_primary_email": email, "account_id": "acc_big",
+            "role_key": "viewer", "status": "active",
+        })
+    };
+    let mut memberships = vec![membership("mem_first", "first@example.test")];
+    if query.is_some_and(|q| q.split('&').any(|pair| pair == "membershipId=mem_far")) {
+        memberships.insert(0, membership("mem_far", "far@example.test"));
+    }
+    Json(json!({
+        "account": {
+            "account_id": "acc_big", "name": "Platform LLC", "display_name": "Platform", "account_type": "business",
+            "status": "active", "updated_at": "2026-10-01T12:00:00.000Z",
+        },
+        "users": [{ "user_id": "usr_first", "display_name": "First", "primary_email": "first@example.test", "status": "active" }],
+        "memberships": memberships,
+        "invitations": [{
+            "invitation_id": "inv_first", "account_id": "acc_big", "email": "invitee@example.test", "role_key": "viewer",
+            "status": "pending", "expires_at": "2026-11-05T12:00:00.000Z",
+        }],
+        "api_keys": [{ "api_key_id": "key_first", "user_id": "usr_first", "name": "Sync", "key_prefix": "csk_first", "status": "active" }],
+        "audit_events": [],
+        "user_total": 7619, "membership_total": 7619, "invitation_total": 6100, "pending_invitation_total": 6000,
+        "api_key_total": 3, "active_api_key_total": 2,
+    }))
+    .into_response()
 }
 
 /// The Identity API: Access's home with one of each attention kind, each list as one row of 120
@@ -6508,9 +6544,9 @@ async fn an_accounts_workspace_draws_each_tab_from_one_read() {
     assert_eq!(writes, 0, "a refused or unknown form writes nothing");
 }
 
-/// admin-web's workspace reads only `tab`: an address that names a user or a membership (as an
-/// access record's page and the access lists link it) opens the team tab, which draws every user's
-/// card and membership's row, the named record's among them with its forms.
+/// An address that names a user or a membership (as an access record's page and the access lists
+/// link it) opens the team tab, read for that record so it is drawn with its forms wherever it
+/// falls in the account's lists.
 #[tokio::test]
 async fn an_access_records_address_opens_the_team_tab_with_that_records_detail() {
     let pilot = Pilot::new().await;
@@ -6525,7 +6561,135 @@ async fn an_access_records_address_opens_the_team_tab_with_that_records_detail()
         assert!(html.contains(words), "the membership's row: {words}: {html}");
     }
     let paths: Vec<String> = pilot.calls_to("/api/identity/").into_iter().map(|c| c.path).collect();
-    assert_eq!(paths, ["/api/identity/access-hub/accounts/acc_1"; 2], "the record's key is not sent to Identity");
+    assert_eq!(
+        paths,
+        ["/api/identity/access-hub/accounts/acc_1?userId=usr_2", "/api/identity/access-hub/accounts/acc_1?membershipId=mem_1"],
+        "the record's key is sent to Identity, which reads it beyond the first page"
+    );
+}
+
+/// Identity answers an account's workspace a page at a time: the tabs count every membership,
+/// pending invitation and active key, and each list with more says how many it shows of how many
+/// and links the whole list kept to the account, for a viewer who may open it.
+#[tokio::test]
+async fn a_large_accounts_workspace_shows_its_first_page_and_links_the_rest() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/access/accounts/acc_big?tab=team", Some("access-admin"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Team (13619)") && html.contains("API Access (2)"), "{html}");
+    for line in ["Showing 1 of 7619.", "Showing 1 of 6100.", "Showing 1 of 7619 people."] {
+        assert!(html.contains(line), "{line}: {html}");
+    }
+    assert!(html.contains(r#"href="/access/memberships?account=acc_big">See all memberships</a>"#), "{html}");
+    assert!(html.contains(r#"href="/access/invitations?account=acc_big">See all invitations</a>"#), "{html}");
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_big?tab=api-access", Some("access-admin"))).await;
+    assert!(html.contains("Showing 1 of 3."), "{html}");
+    assert!(html.contains(r#"href="/access/api-keys?account=acc_big">See all API keys</a>"#), "{html}");
+
+    let (status, _, html) = pilot.send(get("/access/accounts/acc_big?tab=team", Some("accounts-only"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Showing 1 of 7619."), "{html}");
+    assert!(!html.contains("?account=acc_big"), "no link to a list the viewer cannot open: {html}");
+    assert!(!html.contains(" people."), "no people line for a viewer shown no one's card: {html}");
+
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_1?tab=team", Some("access-admin"))).await;
+    assert!(!html.contains("Showing "), "a workspace that holds every row says nothing more: {html}");
+}
+
+/// A membership beyond the first page that the address names is read and drawn with its forms.
+#[tokio::test]
+async fn a_record_beyond_the_first_page_is_drawn_with_its_forms() {
+    let pilot = Pilot::new().await;
+    let uri = "/access/accounts/acc_big?tab=team&membership=mem_far";
+    let (status, _, html) = pilot.send(get(uri, Some("access-admin"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let paths: Vec<String> = pilot.calls_to("/api/identity/").into_iter().map(|c| c.path).collect();
+    assert_eq!(paths, ["/api/identity/access-hub/accounts/acc_big?membershipId=mem_far"]);
+    for words in [r#"value="mem_far""#, "far@example.test", r#"value="change-membership-role""#, r#"value="revoke-membership""#] {
+        assert!(html.contains(words), "{words}: {html}");
+    }
+    assert!(html.contains("Showing 2 of 7619."), "{html}");
+}
+
+/// A form's write comes back to the record it acted on, so a record beyond the first page stays
+/// on the page; a key's new secret is drawn on a page read for that key.
+#[tokio::test]
+async fn a_records_write_comes_back_to_that_record() {
+    let pilot = Pilot::new().await;
+    for (body, to) in [
+        ("intent=revoke-membership&membershipId=mem_far", "/access/accounts/acc_big?tab=team&membership=mem_far&afterWrite="),
+        ("intent=suspend-user&userId=usr_far", "/access/accounts/acc_big?tab=team&user=usr_far&afterWrite="),
+        ("intent=cancel-invitation&invitationId=inv_far", "/access/accounts/acc_big?tab=team&invitation=inv_far&afterWrite="),
+        ("intent=revoke-api-key&apiKeyId=key_far", "/access/accounts/acc_big?tab=api-access&apiKey=key_far&afterWrite="),
+    ] {
+        let (status, headers, _) = pilot.send(post_as("access-admin", "/access/accounts/acc_big", body, false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+        let location = headers[header::LOCATION].to_str().unwrap();
+        assert!(location.starts_with(to), "{body}: {location}");
+    }
+
+    let body = "intent=rotate-api-key&apiKeyId=key_1";
+    let (status, _, html) = pilot.send(post_as("access-admin", "/access/accounts/acc_1", body, false)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let reads: Vec<String> =
+        pilot.calls_to("/api/identity/access-hub").into_iter().filter(|c| c.method == Method::GET).map(|c| c.path).collect();
+    assert_eq!(reads, ["/api/identity/access-hub/accounts/acc_1?apiKeyId=key_1"]);
+}
+
+/// The memberships, invitations and API keys lists an account's workspace links ask Identity for
+/// that account's rows and keep it through their filters and pages; the other lists have no such
+/// filter.
+#[tokio::test]
+async fn a_list_kept_to_one_account_asks_identity_for_that_account_and_keeps_it() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/access/memberships?account=acc_big", Some("access-staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Account: acc_big"), "{html}");
+    assert!(html.contains(r#"name="account" value="acc_big""#), "the filter form keeps the account: {html}");
+    assert!(html.contains(r#"href="/access/memberships?offset=50&amp;account=acc_big" rel="next""#), "{html}");
+    pilot.send(get("/access/invitations?account=acc_big&status=pending", Some("access-staff"))).await;
+    pilot.send(get("/access/api-keys?account=acc_big", Some("access-staff"))).await;
+    let (_, _, html) = pilot.send(get("/access/users?account=acc_big", Some("access-staff"))).await;
+    assert!(!html.contains("Account: acc_big"), "{html}");
+    let paths: Vec<String> = pilot.calls_to("/api/identity/").into_iter().map(|c| c.path).collect();
+    assert_eq!(
+        paths,
+        [
+            "/api/identity/memberships?limit=50&offset=0&accountId=acc_big",
+            "/api/identity/invitations?limit=50&offset=0&status=pending&accountId=acc_big",
+            "/api/identity/api-keys?limit=50&offset=0&accountId=acc_big",
+            "/api/identity/users?limit=50&offset=0",
+        ]
+    );
+}
+
+/// A membership whose role staff cannot grant shows that role as the current, unsubmittable choice,
+/// so pressing Change Role without picking one never moves it to the first grantable role.
+#[tokio::test]
+async fn a_non_grantable_role_is_shown_but_never_submitted() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/access/accounts/acc_1?tab=team&membership=mem_1", Some("access-admin"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"<option value="custom-auditor" selected disabled>"#), "{html}");
+    assert!(!html.contains(r#"<option value="owner" selected>"#), "{html}");
+
+    for body in [
+        "intent=change-membership-role&membershipId=mem_1",
+        "intent=change-membership-role&membershipId=mem_1&roleKey=custom-auditor",
+        "intent=change-membership-role&membershipId=mem_1&roleKey=platform-admin",
+    ] {
+        let (status, _, _) = pilot.send(post_as("access-admin", "/access/accounts/acc_1", body, false)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    let writes = pilot.calls_to("/api/identity/").into_iter().filter(|c| c.method != Method::GET).count();
+    assert_eq!(writes, 0, "a non-grantable role is refused before Identity");
+
+    let body = "intent=change-membership-role&membershipId=mem_1&roleKey=manager";
+    let (status, _, _) = pilot.send(post_as("access-admin", "/access/accounts/acc_1", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let puts: Vec<String> =
+        pilot.calls_to("/api/identity/").into_iter().filter(|c| c.method == Method::PUT).map(|c| c.path).collect();
+    assert_eq!(puts, ["/api/identity/memberships/mem_1/role"]);
 }
 
 #[tokio::test]
@@ -7650,7 +7814,8 @@ fn sync_batch(status: &str) -> Value {
         "counts": { "queued": 0, "running": 1, "completed": 1, "failed": 1, "cancelled": 0 },
         "units": [
             { "scopeRecordId": "scp_paf", "state": "completed", "syncRunId": "run_1", "providerKeys": ["tcgdex"], "attemptCount": 1, "errorMessage": null, "updatedAt": "2026-10-31T12:00:00.000Z" },
-            { "scopeRecordId": "scp_sv1", "state": "failed", "syncRunId": null, "providerKeys": ["scrydex"], "attemptCount": 2, "errorMessage": "x", "updatedAt": "2026-10-31T12:00:00.000Z" }
+            { "scopeRecordId": "scp_sv1", "state": "failed", "syncRunId": null, "providerKeys": ["scrydex"], "attemptCount": 2, "errorMessage": "provider-response-unqualified", "updatedAt": "2026-10-31T12:00:00.000Z" },
+            { "scopeRecordId": "scp_tm1", "state": "running", "syncRunId": "run_2", "providerKeys": ["tcgdex"], "attemptCount": 2, "errorMessage": "earlier-attempt-reason", "updatedAt": "2026-10-31T12:00:00.000Z" }
         ],
     })
 }
@@ -7738,6 +7903,9 @@ async fn the_sync_batch_page_offers_its_forms_to_who_may_write_and_follows_a_run
         "{html}"
     );
     assert!(html.contains(r#"http-equiv="refresh""#) || html.contains("corten-read-again"), "read again while it runs: {html}");
+    // Why the failed unit ended, and no stale reason on one that is running again.
+    assert!(html.contains("Reason: provider-response-unqualified"), "{html}");
+    assert!(!html.contains("earlier-attempt-reason"), "{html}");
 
     // A settled batch: Already settled, nothing to cancel, not read again.
     let (_, _, html) = pilot.send(get("/catalog/scopes/sync-batches?batchId=ssb_done", Some("staff"))).await;
@@ -7754,6 +7922,7 @@ async fn the_sync_batch_page_offers_its_forms_to_who_may_write_and_follows_a_run
             && !html.contains("Retry unit"),
         "{html}"
     );
+    assert!(html.contains("Reason: provider-response-unqualified"), "a viewer still sees why: {html}");
     let (status, _, _) = pilot.send(get("/catalog/scopes/sync-batches?batchId=gone", Some("staff"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _, _) = pilot.send(get("/catalog/scopes/sync-batches", Some("reader"))).await;

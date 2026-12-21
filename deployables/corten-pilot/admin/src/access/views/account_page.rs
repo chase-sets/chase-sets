@@ -3,6 +3,10 @@
 //! invitations, and a card for each user the viewer may manage), API Access (the keys, a new key's
 //! form, and a key's one-time secret just made) and Audit (the account's Identity events).
 //!
+//! Identity answers the first page of each list (and the record the address names); a list with
+//! more says how many it shows of how many and links the whole list, kept to this account, when
+//! the viewer may open it. The tabs count every membership, pending invitation and active key.
+//!
 //! Each tab is a link to the workspace on it, so without JavaScript a tab loads its page. A
 //! form that asks first (suspend, close, revoke, cancel) opens a `<dialog>` with
 //! `command="show-modal"`, no script. Forms stack on a phone and sit in a row from 40rem; tables
@@ -22,7 +26,7 @@ use crate::{
     access::{
         self,
         account::{self, AUTH_METHODS, CONTACT_METHOD_TYPES, GRANTABLE_ROLES, HubForm, HubScreen, Tab},
-        api::{ApiKey, Hub, Invitation, Membership, User},
+        api::{self, ApiKey, Hub, Invitation, Membership, User},
         people,
         sessions::{self, SessionForm, SessionScreen},
         url,
@@ -93,8 +97,8 @@ pub fn AccountPage<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScre
         let view = crate::commerce::wallet::url::View { account_name: Some(name.to_owned()), ..Default::default() };
         crate::commerce::wallet::url::Wallet { id, view }
     });
-    let team = hub.memberships.len() + hub.invitations.iter().filter(|i| i.status == "pending").count();
-    let keys = hub.api_keys.iter().filter(|k| k.status == "active").count();
+    let team = hub.team_count();
+    let keys = hub.active_key_count();
     html! {
         let links = Tab::ALL.map(|tab| crate::access::account::at(id, Some(tab.key()), None, None));
         let labels = Tab::ALL.map(|tab| match tab {
@@ -145,6 +149,31 @@ pub fn AccountPage<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScre
 /// A form: its intent and fields, posted to the workspace.
 fn action(id: &str) -> url::AccountHub<'_> {
     crate::access::account::at(id, None, None, None)
+}
+
+/// A list's filters kept to one account, as the workspace links the whole list.
+fn of_account(id: &str) -> url::ListQuery {
+    url::ListQuery { account: Some(id.to_owned()), ..Default::default() }
+}
+
+/// Under a list the workspace shows only the first of: how many it shows of how many there are,
+/// and the whole list, kept to this account, when the viewer may open it.
+#[component(css = AccountPage)]
+fn More<'a>(p: Pilot, shown: usize, total: u64, people: bool, label: &'a str, href: Option<&'a str>) -> impl Render {
+    let words = if people {
+        p.access_showing_people(crate::text::pilot::AccessShowingPeople { shown, total }).to_string()
+    } else {
+        p.access_showing(crate::text::pilot::AccessShowing { shown, total }).to_string()
+    };
+    html! {
+        <p class={Muted}>
+            {&words}
+            if let Some(href) = href {
+                {" "}
+                <a href={href}>{label}</a>
+            }
+        </p>
+    }
 }
 
 /// A button that asks first: the dialog it opens says what will happen and sends the form.
@@ -348,6 +377,12 @@ fn Team<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Render {
     let manage = viewer.can("memberships.manage");
     let f = HubForm::FIELDS;
     let invite = dialog_id("create-invitation", id);
+    let lists = viewer.can("memberships.view");
+    let all_memberships = lists.then(|| access::teams::Memberships { query: of_account(id) }.href());
+    let all_invitations = lists.then(|| access::teams::Invitations { query: of_account(id) }.href());
+    let cards: Vec<&User> = hub.users.iter().filter(|u| account::manages_user(viewer, &u.user_id)).collect();
+    // The people line speaks for a viewer whose cards are every user read, not one's own card.
+    let more_people = api::beyond(hub.users.len(), hub.user_total).filter(|_| cards.len() == hub.users.len());
     html! {
         <section class={Card}>
             <h2 class={CardTitle}>{t.account_team()}</h2>
@@ -410,6 +445,16 @@ fn Team<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Render {
                     </KitTable>
                 </div>
             }
+            if let Some(total) = api::beyond(hub.memberships.len(), hub.membership_total) {
+                <More
+                    p={p}
+                    shown={hub.memberships.len()}
+                    total={total}
+                    people={false}
+                    label={p.access_all_memberships()}
+                    href={all_memberships.as_deref()}
+                />
+            }
         </section>
         <section class={Card}>
             <h2 class={CardTitle}>{t.invitations_invitations()}</h2>
@@ -436,9 +481,29 @@ fn Team<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Render {
                     </KitTable>
                 </div>
             }
+            if let Some(total) = api::beyond(hub.invitations.len(), hub.invitation_total) {
+                <More
+                    p={p}
+                    shown={hub.invitations.len()}
+                    total={total}
+                    people={false}
+                    label={p.access_all_invitations()}
+                    href={all_invitations.as_deref()}
+                />
+            }
         </section>
-        for user in hub.users.iter().filter(|u| account::manages_user(viewer, &u.user_id)) {
+        for user in &cards {
             <UserCard t={t} id={id} p={p} user={user} />
+        }
+        if let Some(total) = more_people {
+            <More
+                p={p}
+                shown={cards.len()}
+                total={total}
+                people={true}
+                label={p.access_all_memberships()}
+                href={all_memberships.as_deref()}
+            />
         }
     }
 }
@@ -469,6 +534,14 @@ fn MembershipRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, m: &'a Mem
                             <input type="hidden" name={f.intent} value="change-membership-role">
                             <input type="hidden" name={f.membership_id} value={&m.membership_id}>
                             <select name={f.role_key} aria-label={t.membership_detail_role()}>
+                                // A role staff cannot grant (a platform admin's, say) still shows as the
+                                // current one, but cannot be submitted, so an untouched form never
+                                // silently changes it to the first grantable role.
+                                if !GRANTABLE_ROLES.contains(&m.role_key.as_str()) {
+                                    <option value={&m.role_key} selected={true} disabled={true}>
+                                        {access::role(t, &m.role_key)}
+                                    </option>
+                                }
                                 for role in GRANTABLE_ROLES {
                                     <option value={role} selected={role == m.role_key}>{access::role(t, role)}</option>
                                 }
@@ -686,6 +759,7 @@ fn ApiAccess<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, secret: Opt
     let id = hub.account.account_id.as_str();
     let f = HubForm::FIELDS;
     let users: Vec<&User> = hub.users.iter().filter(|u| account::manages_user(viewer, &u.user_id)).collect();
+    let all_keys = viewer.can("security.manage").then(|| access::people::ApiKeys { query: of_account(id) }.href());
     html! {
         if let Some(secret) = secret {
             <section class={Secret} aria-labelledby="account-hub-secret">
@@ -758,6 +832,16 @@ fn ApiAccess<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, secret: Opt
                         </table>
                     </KitTable>
                 </div>
+            }
+            if let Some(total) = api::beyond(hub.api_keys.len(), hub.api_key_total) {
+                <More
+                    p={p}
+                    shown={hub.api_keys.len()}
+                    total={total}
+                    people={false}
+                    label={p.access_all_api_keys()}
+                    href={all_keys.as_deref()}
+                />
             }
         </section>
     }

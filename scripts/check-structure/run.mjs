@@ -1429,6 +1429,19 @@ export function isAllowedDeployableBoundedContextImport(relativeFile, specifier,
   }
   if (
     normalizedFile.startsWith("deployables/tcgplayer-connector-extension/") &&
+    specifier === "@chase-sets/catalog/client"
+  ) {
+    return true;
+  }
+  if (
+    normalizedFile.startsWith("deployables/tcgplayer-connector-extension/") &&
+    specifier === "@chase-sets/channels/client"
+  ) {
+    return true;
+  }
+  // The founder's one-session staged-import qualification probe reaches Channels through one module.
+  if (
+    normalizedFile === "deployables/tcgplayer-qualification-probe/src/channels.ts" &&
     specifier === "@chase-sets/channels/client"
   ) {
     return true;

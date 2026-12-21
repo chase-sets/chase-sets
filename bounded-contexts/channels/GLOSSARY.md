@@ -229,6 +229,29 @@ order line facts. Channels interprets it through Inventory's external sale
 recorder; it is not an Order or a stock authority. Pull membership and transport
 revisions do not change its immutable per-product-and-SKU sale identity.
 
+## Sale Absorption Cutoff
+
+The **Sale Absorption Cutoff** is the instant, kept per TCGplayer Channel
+Connection, from which order-history details become Channel Sale Observations.
+The seller sets it by turning automatic sales on. It is fixed once at the later
+of that moment and the capture of the connection's newest Live Channel
+Inventory Snapshot whose capture the Connector measured or the operator
+declared. Repeating the command does not move it. Without a cutoff, order
+history is kept and no sale is recorded.
+
+An order sold at or after the cutoff records its sale once per order, product
+and SKU. An order sold in the **Snapshot Capture Interval**, from six minutes
+before that capture up to the cutoff, may or may not already be counted in the
+snapshot: it contributes `tcgplayer-order-in-snapshot-interval` to the Channel
+Action and never records a sale. Earlier orders stay history only.
+
+A first-seen cancelled order records nothing. A later read of an absorbed order
+that differs in its sale facts never rewrites the recorded sale: a cancellation
+contributes `tcgplayer-order-cancelled` without reversing Inventory. Once any
+line of an order began recording, a read that shows other lines, such as an
+added line or a replaced product or SKU, records no sale for any line: it is a
+retried gap that contributes `tcgplayer-order-recording-refused`.
+
 ## Seller Market Evidence
 
 **Seller Market Evidence** is TCGplayer market prices one seller's paired

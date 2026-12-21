@@ -15,6 +15,7 @@ import { notConnectorShadowSql } from "./connector-shadows";
 
 export const importResolutionRowPredicateSql = `row.status = 'rejected'
   AND row.committed_at IS NULL
+  AND NULLIF(row.raw_row->>'importSkipReason', '') IS NULL
   AND (row.resolution_status = 'unresolved' OR row.product_id IS NULL OR batch.source_key = 'saved-list')`;
 
 // The projected fields the source reads from the import-batch read model. Only

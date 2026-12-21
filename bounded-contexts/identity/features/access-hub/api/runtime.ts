@@ -1,10 +1,46 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { getAccessHome, getAccountAccessHub, getUserAccountLink } from "../read-model/queries";
+import {
+  getAccessHome,
+  getAccountAccessHub,
+  getUserAccountLink,
+  type AccountAccessHubFocus,
+} from "../read-model/queries";
+
+/** The longest record ID a workspace read is focused on; anything longer names no record. */
+const MAX_FOCUS_ID_LENGTH = 128;
+
+function focusIds(...values: readonly (string | null | undefined)[]) {
+  const ids = values
+    .map((value) => value?.trim() ?? "")
+    .filter((id) => id.length > 0 && id.length <= MAX_FOCUS_ID_LENGTH);
+  return [...new Set(ids)];
+}
+
+/**
+ * The records an account workspace read includes wherever they fall: the user, membership, invitation and API key
+ * it was opened for, and the reader's own user (with their membership) when they belong to the account.
+ */
+export function accountAccessHubFocus(
+  requested: Readonly<{
+    userId?: string | null;
+    membershipId?: string | null;
+    invitationId?: string | null;
+    apiKeyId?: string | null;
+  }>,
+  readerUserId?: string | null,
+): AccountAccessHubFocus {
+  return {
+    userIds: focusIds(requested.userId, readerUserId),
+    membershipIds: focusIds(requested.membershipId),
+    invitationIds: focusIds(requested.invitationId),
+    apiKeyIds: focusIds(requested.apiKeyId),
+  };
+}
 
 export function createAccessHubRuntime(deps: Readonly<{ db: PgQueryable }>) {
   return {
     getHome: (params?: Parameters<typeof getAccessHome>[1]) => getAccessHome(deps.db, params),
-    getAccount: (accountId: string) => getAccountAccessHub(deps.db, accountId),
+    getAccount: (accountId: string, focus?: AccountAccessHubFocus) => getAccountAccessHub(deps.db, accountId, focus),
     getUserAccountLink: (userId: string) => getUserAccountLink(deps.db, userId),
   };
 }

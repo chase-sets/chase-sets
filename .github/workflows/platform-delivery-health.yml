@@ -1,6 +1,9 @@
 name: Platform Delivery Health
 
 on:
+  workflow_run:
+    workflows: ["Platform Deploy"]
+    types: [completed]
   schedule:
     # Hourly operational posture plus one distinct daily trend publication.
     - cron: "17 * * * *"
@@ -34,6 +37,10 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          # The release-lag receipt verifies production ancestry. A shallow checkout can
+          # make an ancestor marker look divergent when the merge base is unavailable.
+          fetch-depth: 0
 
       - uses: ./.github/actions/setup-pnpm-workspace
 
@@ -58,9 +65,37 @@ jobs:
             --github-summary "$GITHUB_STEP_SUMMARY" \
             --update-issues true
           git fetch --no-tags --prune origin main production
+          scope_output="$RUNNER_TEMP/release-deployment-scope.out"
+          scope_files="$RUNNER_TEMP/release-deployment-scope.files"
+          node scripts/release-deployment-scope.mjs \
+            --event-name workflow_dispatch \
+            --release-commit "$(git rev-parse refs/remotes/origin/main)" \
+            --github-output "$scope_output" \
+            --changed-files-out "$scope_files"
+          deployment_required="$(sed -n 's/^deploy=//p' "$scope_output")"
+          [ "$deployment_required" = true ] || [ "$deployment_required" = false ]
+          export RELEASE_DEPLOYMENT_REQUIRED="$deployment_required"
+          main_sha="$(git rev-parse refs/remotes/origin/main)"
+          # The jq program intentionally receives the SHA through --arg, not shell expansion.
+          # shellcheck disable=SC2016
+            release_active="$(gh api \
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/platform-production.yml/runs?per_page=100" | \
+              jq --arg sha "$main_sha" \
+                '[.workflow_runs[] | select(.head_sha == $sha and (.status as $status | (["queued", "in_progress", "waiting", "requested", "pending"] | index($status) != null))) ] | length > 0')"
+          [ "$release_active" = true ] || [ "$release_active" = false ]
+          export RELEASE_ACTIVE="$release_active"
           node scripts/release-lag-receipt.mjs \
             --out artifacts/release-health/delivery-health/delivery-health.json \
             --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Enforce main-to-production lag SLO
+        if: steps.collect.outcome == 'success'
+        run: |
+          set -euo pipefail
+          if ! jq -e 'type == "object" and (.releaseLag | type == "object") and (.releaseLag.breach | type == "boolean") and (.releaseLag.breach == false)' artifacts/release-health/delivery-health/delivery-health.json >/dev/null; then
+            echo "Main-to-production lag receipt is missing, invalid, or exceeded the 30-minute bound; see the release-lag receipt." >&2
+            exit 1
+          fi
 
       - name: Upload delivery-health record
         if: always()

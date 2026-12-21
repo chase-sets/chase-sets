@@ -177,6 +177,85 @@ describe("Catalog integration control-plane overview", () => {
     expect(JSON.stringify(result)).not.toContain("credit status is available");
   });
 
+  it("lists a failed operator-extension child's value-free detail and drops tokens outside the vocabularies", () => {
+    const failedOutcome = (extensionFailure: unknown) => ({
+      providerKey: "tcgplayer",
+      languageCode: "en",
+      expansionId: null,
+      status: "failed" as const,
+      observed: 0,
+      reapplied: 0,
+      reason: "provider-response-unqualified",
+      extensionFailure: extensionFailure as never,
+    });
+    const resultFor = (extensionFailure: unknown) =>
+      buildCatalogIntegrationControlPlaneOverview({
+        generatedAt,
+        readiness: readinessFixture(),
+        profiles: [],
+        activeJobs: [
+          integrationJobFixture({
+            result: {
+              requested: 1,
+              imported: 0,
+              observed: 0,
+              reapplied: 0,
+              skipped: 0,
+              failed: 1,
+              outcomes: [failedOutcome(extensionFailure)],
+            },
+          }),
+        ],
+      }).unitActivity.units[0]?.recentJobs[0]?.result;
+
+    expect(
+      resultFor({
+        origin: "extension-reported",
+        endpointCode: "invalid-response",
+        responseShape: [
+          {
+            stage: "search-match",
+            path: "results[].results[].productLineName",
+            issue: "invalid_value",
+            received: "string",
+          },
+          { stage: "post", path: "products[].customAttributes.detailNote", issue: "too_big", received: "string" },
+        ],
+      })?.extensionDiagnostics,
+    ).toEqual([
+      "extension-reported",
+      "endpoint invalid-response",
+      "search-match results[].results[].productLineName invalid_value (string)",
+      "post products[].customAttributes.detailNote too_big (string)",
+    ]);
+
+    // A stored token outside the closed vocabularies never reaches the page.
+    expect(
+      resultFor({
+        origin: "Magic: The Gathering",
+        endpointCode: "Bearer abc",
+        responseShape: [
+          {
+            stage: "search",
+            path: "results[].results[].productName.Time Spiral",
+            issue: "invalid_type",
+            received: "string",
+          },
+          { stage: "search", path: "results[].totalResults", issue: "invalid_type", received: "42" },
+          { stage: "detail", path: "setName", issue: "invalid_value", received: "string" },
+        ],
+      })?.extensionDiagnostics,
+    ).toEqual(["detail setName invalid_value (string)"]);
+    // A lowercase code outside the answer contract's closed list is dropped too.
+    expect(resultFor({ origin: "extension-reported", endpointCode: "secret-token" })?.extensionDiagnostics).toEqual([
+      "extension-reported",
+    ]);
+
+    // Jobs that recorded no detail keep their summary unchanged.
+    expect(resultFor(undefined)).not.toHaveProperty("extensionDiagnostics");
+    expect(resultFor({ origin: "unknown", endpointCode: null })).not.toHaveProperty("extensionDiagnostics");
+  });
+
   it("does not report partial usage totals when an outcome has no evidence", () => {
     const overview = buildCatalogIntegrationControlPlaneOverview({
       generatedAt,

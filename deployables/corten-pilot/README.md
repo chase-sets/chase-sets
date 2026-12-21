@@ -266,7 +266,7 @@ registered files.
 
 ## Corten pin
 
-`Cargo.toml` pins Corten to `2e2e6fd0` (Corten `main` on 2026-12-12), whose framework package is
+`Cargo.toml` pins Corten to `2c95a9b3` (Corten `main` after the public-return cache fix), whose framework package is
 `corten-run` (the library is still `corten`). This is the development revision, not a release tag. The
 pin follows Corten's latest `main` (Todd, 2026-11-02), and each move is its own commit that says
 what changed; the workarounds a move lets go follow it in commits of their own. The history of every move is in the
@@ -307,6 +307,19 @@ but keep their own bordered choice rows, which are the design system's `Checkbox
    same thing; a page never shows an API's raw code where marketplace shows words.
 5. A rule the pilot needs but marketplace computes in its web layer is copied into the pilot with
    a comment linking the Chase Sets issue that asks the API to own it.
+
+## Public read reuse
+
+Public browse screens can reuse a short-lived typed read model when the read is anonymous. The page
+is never cached: each request still renders its own shell, theme, locale and viewer state. Use
+`marketplace/src/public_read_cache.rs` for bounded in-process storage, cache only successful public
+Discovery reads, and keep keys tied to the complete API query or slug. A session, authorization
+header, account/cart/checkout data, cookie-sensitive read or mutation bypasses the cache. Both the
+first document and later Corten navigations may warm or consume it, so a phone tab switch does not
+repeat the category and search reads that just rendered Browse. Corten's built-in hover/touch
+prefetch remains the only speculative fetch mechanism; do not add route-specific fetch loops. Add a
+test proving a document warms the read, a navigation reuses it and an authenticated navigation
+bypasses it.
 
 ## Open workarounds
 

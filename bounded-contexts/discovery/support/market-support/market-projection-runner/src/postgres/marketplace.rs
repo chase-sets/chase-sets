@@ -8,6 +8,7 @@ use super::market::{
 use crate::decode::{self, LISTING_STREAM_PREFIX, ListingCreated, field, stream_id};
 use crate::listing_json::listing_json_object;
 use crate::{MARKETPLACE, MARKETPLACE_ORDER, scoring};
+use chase_sets_projection_runner::recovery::Reset;
 use chase_sets_projection_runner::{
     Fact, Replay, js,
     postgres::{Error, Handler, Projection},
@@ -24,6 +25,7 @@ pub struct Marketplace {
 impl Projection for Marketplace {
     const REPLAY: Replay = MARKETPLACE;
     const ORDER: u32 = MARKETPLACE_ORDER;
+    const RESET: Option<Reset> = Some(Reset::ReplayOnly);
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         let data = &row.payload;
         let recorded = || Bind::text(&row.recorded_at);

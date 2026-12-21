@@ -3,7 +3,11 @@
 // journeys make from what the UI and its admin API reads return, so the
 // decisions stay pure and are pinned by scripts/catalog-whole-game-rehearsal.test.mjs.
 // It must not import Playwright or any bounded-context runtime.
-import type { CatalogMergeCandidateApplicationDiagnosticCode, CatalogServices } from "@chase-sets/catalog/server";
+import type {
+  CatalogItemPublicationReasonCode,
+  CatalogMergeCandidateApplicationDiagnosticCode,
+  CatalogServices,
+} from "@chase-sets/catalog/server";
 
 const displayIdentityFailureCode = "promotion-plan-blocked:display-identity-unresolvable";
 
@@ -445,7 +449,24 @@ export type WholeGamePromotedItems = Readonly<{
   promotedWithoutCatalogItem: number;
 }>;
 
-export function promotedCatalogItems(jobs: readonly WholeGamePromoteJob[]): WholeGamePromotedItems {
+/** One promoted candidate's projected application, as the merge-candidate list reports it. */
+export type WholeGameProjectedApplication = Readonly<{
+  candidate_id: string;
+  applied_catalog_item_id?: string | null;
+  applied_mode?: string | null;
+  application_approval_version?: number | null;
+  application_plan_fingerprint?: string | null;
+}>;
+
+/**
+ * Applications come from completed promote jobs and, because completed jobs
+ * are age-swept, from each promoted candidate's projected application. A
+ * projected application must agree with any retained report of it.
+ */
+export function promotedCatalogItems(
+  jobs: readonly WholeGamePromoteJob[],
+  projected: readonly WholeGameProjectedApplication[] = [],
+): WholeGamePromotedItems {
   const applications = new Map<
     string,
     Readonly<{ catalogItemId: string; mode: string; approvalVersion: number; fingerprint: string }>
@@ -496,19 +517,81 @@ export function promotedCatalogItems(jobs: readonly WholeGamePromoteJob[]): Whol
       applications.set(outcome.candidateId, identity);
     }
   }
+  const resolved = new Map(applications);
+  const absent = (value: unknown) => value === null || value === undefined;
+  for (const row of projected) {
+    const facts = [
+      row.applied_catalog_item_id,
+      row.applied_mode,
+      row.application_approval_version,
+      row.application_plan_fingerprint,
+    ];
+    // A candidate promoted before applications were recorded has none of the facts.
+    if (facts.every(absent)) continue;
+    if (
+      typeof row.candidate_id !== "string" ||
+      !row.candidate_id ||
+      typeof row.applied_catalog_item_id !== "string" ||
+      !row.applied_catalog_item_id ||
+      !["create", "refresh", "link-existing"].includes(row.applied_mode ?? "") ||
+      !Number.isSafeInteger(row.application_approval_version) ||
+      (row.application_approval_version as number) <= 0 ||
+      typeof row.application_plan_fingerprint !== "string" ||
+      !row.application_plan_fingerprint
+    )
+      throw new WholeGameRehearsalRefusal("promoted-catalog-item-unresolved");
+    const identity = {
+      catalogItemId: row.applied_catalog_item_id,
+      mode: row.applied_mode as string,
+      approvalVersion: row.application_approval_version as number,
+      fingerprint: row.application_plan_fingerprint,
+    };
+    const reported = resolved.get(row.candidate_id);
+    if (
+      reported &&
+      (reported.catalogItemId !== identity.catalogItemId ||
+        reported.mode !== identity.mode ||
+        reported.approvalVersion !== identity.approvalVersion ||
+        reported.fingerprint !== identity.fingerprint)
+    )
+      throw new WholeGameRehearsalRefusal("promoted-catalog-item-unresolved");
+    resolved.set(row.candidate_id, identity);
+  }
   return {
-    catalogItemIds: [...new Set([...applications.values()].map((identity) => identity.catalogItemId))].sort(),
+    catalogItemIds: [...new Set([...resolved.values()].map((identity) => identity.catalogItemId))].sort(),
     createdCatalogItemIds: new Set(
-      [...applications.values()]
-        .filter((identity) => identity.mode === "create")
-        .map((identity) => identity.catalogItemId),
+      [...resolved.values()].filter((identity) => identity.mode === "create").map((identity) => identity.catalogItemId),
     ),
-    promotedOutcomes: applications.size,
-    promotedWithoutCatalogItem: [...legacyApprovals].filter((candidateId) => !applications.has(candidateId)).length,
+    promotedOutcomes: resolved.size,
+    promotedWithoutCatalogItem: [...legacyApprovals].filter((candidateId) => !resolved.has(candidateId)).length,
   };
 }
 
 export type WholeGamePublishDraft = Readonly<{ catalogItemId: string; blueprintId: string }>;
+
+// Keep this support module independent from Catalog runtime values while making
+// the receipt's blocked-draft breakdown fail closed if the runtime union changes.
+export const wholeGamePublishReasonCodes = [
+  "display-identity-degraded",
+  "display-identity-unavailable",
+  "display-identity-outdated",
+  "publication-precondition",
+] as const satisfies readonly CatalogItemPublicationReasonCode[];
+type WholeGamePublishReasonCodeMissingFromCopy = Exclude<
+  CatalogItemPublicationReasonCode,
+  (typeof wholeGamePublishReasonCodes)[number]
+>;
+const wholeGamePublishReasonCodeCopyIsComplete: [WholeGamePublishReasonCodeMissingFromCopy] extends [never]
+  ? true
+  : false = true;
+export type WholeGamePublishReasonCode = (typeof wholeGamePublishReasonCodes)[number];
+const wholeGamePublishReasonCodeSet = new Set<unknown>(
+  wholeGamePublishReasonCodeCopyIsComplete ? wholeGamePublishReasonCodes : [],
+);
+
+function isWholeGamePublishReasonCode(value: unknown): value is WholeGamePublishReasonCode {
+  return wholeGamePublishReasonCodeSet.has(value);
+}
 
 // AC4 — the publish guard reads the complete preview response, not the rendered rows.
 export type WholeGamePublishPreview = Readonly<{
@@ -518,6 +601,8 @@ export type WholeGamePublishPreview = Readonly<{
     catalog_item_id: string;
     blueprint_id: string | null;
     status: string;
+    outcome: "ready" | "blocked";
+    reason_code: WholeGamePublishReasonCode | null;
     source_providers?: readonly string[];
   }>[];
 }>;
@@ -544,6 +629,17 @@ export function assertPublishPreviewGuard(
       throw new WholeGameRehearsalRefusal(`publish-preview-row-${index + 1}-foreign-blueprint`);
     }
     if (candidate.status !== "draft") throw new WholeGameRehearsalRefusal(`publish-preview-row-${index + 1}-not-draft`);
+    if (candidate.outcome === "ready") {
+      if (candidate.reason_code !== null) {
+        throw new WholeGameRehearsalRefusal(`publish-preview-row-${index + 1}-reason-code-mismatch`);
+      }
+    } else if (candidate.outcome === "blocked") {
+      if (!isWholeGamePublishReasonCode(candidate.reason_code)) {
+        throw new WholeGameRehearsalRefusal(`publish-preview-row-${index + 1}-reason-code-unknown`);
+      }
+    } else {
+      throw new WholeGameRehearsalRefusal(`publish-preview-row-${index + 1}-outcome-unknown`);
+    }
   });
 }
 
@@ -638,7 +734,7 @@ export type WholeGameReceipt = Readonly<{
   runId: string;
   runAttempt: string;
   batchId: string | null;
-  state: "previewed" | "confirmed" | "running" | "cancelled" | "settled" | "failed";
+  state: "previewed" | "confirmed" | "running" | "cancelled" | "settled" | "blocked" | "failed";
   promotionFailure?: WholeGamePromotionFailure;
   preview: Readonly<{
     planFingerprint: string;
@@ -664,6 +760,8 @@ export type WholeGameReceipt = Readonly<{
     published: number;
     readyRemaining: number;
     draftsRemaining: number | null;
+    draftsBlocked: number | null;
+    draftsBlockedByReasonCode: Readonly<Record<WholeGamePublishReasonCode, number>> | null;
     scopeProgress?: readonly WholeGameScopeProgress[];
   }> | null;
 }>;
@@ -695,6 +793,8 @@ const settleCountKeys = [
   "published",
   "readyRemaining",
   "draftsRemaining",
+  "draftsBlocked",
+  "draftsBlockedByReasonCode",
 ];
 const settleKeys = ["batchStatus", "units", "resumed", ...settleCountKeys];
 const scopeProgressKeys = [
@@ -719,7 +819,7 @@ const batchStatuses: readonly WholeGameBatchStatus[] = [
   "partial",
   "failed",
 ];
-const receiptStates = ["previewed", "confirmed", "running", "cancelled", "settled", "failed"];
+const receiptStates = ["previewed", "confirmed", "running", "cancelled", "settled", "blocked", "failed"];
 
 /** Returns every schema violation; an empty list is the only publishable receipt. */
 export function validateWholeGameReceipt(value: unknown): readonly string[] {
@@ -852,8 +952,37 @@ export function validateWholeGameReceipt(value: unknown): readonly string[] {
       const units = record(settle.units, "settle.units", unitStates, errors);
       if (units) for (const state of unitStates) if (!count(units[state])) errors.push(`settle.units.${state}`);
       for (const key of settleCountKeys) {
-        if (key === "draftsRemaining" && settle[key] === null) continue;
+        if (key === "draftsBlockedByReasonCode") continue;
+        if ((key === "draftsRemaining" || key === "draftsBlocked") && settle[key] === null) continue;
         if (!count(settle[key])) errors.push(`settle.${key}`);
+      }
+      if ((settle.draftsRemaining === null) !== (settle.draftsBlocked === null)) {
+        errors.push("settle.draftsBlocked-nullability");
+      }
+      const blockedByReasonCode = settle.draftsBlockedByReasonCode as Record<
+        WholeGamePublishReasonCode,
+        unknown
+      > | null;
+      if (blockedByReasonCode === null) {
+        if (settle.draftsBlocked !== null) errors.push("settle.draftsBlockedByReasonCode");
+      } else {
+        if (settle.draftsBlocked === null) errors.push("settle.draftsBlocked-nullability");
+        const expectedCodes = [...wholeGamePublishReasonCodes].sort();
+        if (
+          typeof blockedByReasonCode !== "object" ||
+          Array.isArray(blockedByReasonCode) ||
+          Object.keys(blockedByReasonCode).sort().join("\u0000") !== expectedCodes.join("\u0000")
+        ) {
+          errors.push("settle.draftsBlockedByReasonCode.keys");
+        } else {
+          let blockedTotal = 0;
+          for (const code of wholeGamePublishReasonCodes) {
+            if (!count(blockedByReasonCode[code])) errors.push(`settle.draftsBlockedByReasonCode.${code}`);
+            else blockedTotal += blockedByReasonCode[code] as number;
+          }
+          if (count(settle.draftsBlocked) && blockedTotal !== settle.draftsBlocked)
+            errors.push("settle.draftsBlockedByReasonCode.total");
+        }
       }
       if (hasProgress) {
         if (!Array.isArray(settle.scopeProgress)) errors.push("settle.scopeProgress");
@@ -890,9 +1019,24 @@ export function validateWholeGameReceipt(value: unknown): readonly string[] {
       !settle ||
       settle.readyRemaining !== 0 ||
       settle.draftsRemaining !== 0 ||
+      settle.draftsBlocked !== 0 ||
       settle.promotedWithoutCatalogItem !== 0
     ) {
       errors.push("settled-with-remaining-work");
+    }
+  }
+  if (receipt.state === "blocked") {
+    if (receipt.journeyScope !== "full-game-settle") errors.push("blocked-state-journey");
+    const settle = receipt.settle as Record<string, unknown> | null;
+    if (
+      !settle ||
+      settle.readyRemaining !== 0 ||
+      settle.draftsRemaining !== 0 ||
+      typeof settle.draftsBlocked !== "number" ||
+      settle.draftsBlocked <= 0 ||
+      settle.promotedWithoutCatalogItem !== 0
+    ) {
+      errors.push("blocked-without-terminal-blocks");
     }
   }
   // These diagnostics already scanned their untrusted strings. Their known schema

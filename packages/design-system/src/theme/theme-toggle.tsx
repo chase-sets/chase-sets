@@ -1,12 +1,9 @@
 import { Monitor, Moon, Sun } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useId } from "react";
 import type { ColorMode } from "./tokens";
 import { cx } from "../utils/cx";
 
 export type ThemePreference = ColorMode;
-type ResolvedTheme = "light" | "dark";
-
-const themeStorageKey = "chase-sets-theme";
 
 const options: Array<{
   value: ColorMode;
@@ -26,62 +23,6 @@ export interface ThemePreferenceControlProps {
   onValueChange: (preference: ColorMode) => void;
   systemLabel?: string;
   value: ColorMode;
-}
-
-export interface ThemeToggleProps extends Omit<ThemePreferenceControlProps, "onValueChange" | "value"> {
-  defaultValue?: ThemePreference;
-  onValueChange?: (preference: ThemePreference) => void;
-  value?: ThemePreference;
-}
-
-function getSystemTheme(): ResolvedTheme {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-    return "light";
-  }
-
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-}
-
-function readStoredThemePreference(): ThemePreference {
-  if (typeof window === "undefined") {
-    return "system";
-  }
-
-  const stored =
-    typeof window.localStorage?.getItem === "function"
-      ? (() => {
-          try {
-            return window.localStorage.getItem(themeStorageKey);
-          } catch {
-            return null;
-          }
-        })()
-      : null;
-
-  return stored === "light" || stored === "dark" || stored === "system" ? stored : "system";
-}
-
-function storeThemePreference(preference: ThemePreference) {
-  if (typeof window === "undefined" || typeof window.localStorage?.setItem !== "function") {
-    return;
-  }
-
-  try {
-    window.localStorage.setItem(themeStorageKey, preference);
-  } catch {
-    // Theme changes should still apply when storage is unavailable.
-  }
-}
-
-function applyThemePreference(preference: ThemePreference) {
-  if (typeof document === "undefined") {
-    return;
-  }
-
-  const resolvedTheme = preference === "system" ? getSystemTheme() : preference;
-  document.documentElement.dataset.themePreference = preference;
-  document.documentElement.dataset.theme = resolvedTheme;
-  document.documentElement.style.colorScheme = resolvedTheme;
 }
 
 export function ThemePreferenceControl({
@@ -129,71 +70,5 @@ export function ThemePreferenceControl({
         );
       })}
     </fieldset>
-  );
-}
-
-export function ThemeToggle({
-  className,
-  defaultValue = "system",
-  onValueChange,
-  value,
-  ...controlProps
-}: ThemeToggleProps) {
-  const controlled = value !== undefined;
-  const [uncontrolledPreference, setUncontrolledPreference] = useState<ThemePreference>(defaultValue);
-  const preference = value ?? uncontrolledPreference;
-
-  useEffect(() => {
-    if (controlled) {
-      return;
-    }
-
-    const storedPreference = readStoredThemePreference();
-    setUncontrolledPreference(storedPreference);
-    applyThemePreference(storedPreference);
-  }, [controlled]);
-
-  useEffect(() => {
-    if (controlled) {
-      return undefined;
-    }
-
-    applyThemePreference(preference);
-
-    if (preference !== "system" || typeof window === "undefined" || typeof window.matchMedia !== "function") {
-      return;
-    }
-
-    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-    const handleSystemThemeChange = () => applyThemePreference("system");
-
-    if (typeof mediaQuery.addEventListener === "function") {
-      mediaQuery.addEventListener("change", handleSystemThemeChange);
-      return () => mediaQuery.removeEventListener("change", handleSystemThemeChange);
-    }
-
-    mediaQuery.addListener(handleSystemThemeChange);
-    return () => mediaQuery.removeListener(handleSystemThemeChange);
-  }, [controlled, preference]);
-
-  function selectThemePreference(nextPreference: ThemePreference) {
-    onValueChange?.(nextPreference);
-
-    if (controlled) {
-      return;
-    }
-
-    storeThemePreference(nextPreference);
-    setUncontrolledPreference(nextPreference);
-    applyThemePreference(nextPreference);
-  }
-
-  return (
-    <ThemePreferenceControl
-      {...controlProps}
-      className={className}
-      value={preference}
-      onValueChange={selectThemePreference}
-    />
   );
 }

@@ -1,8 +1,8 @@
 //! The leased support affected-line-amount group: Ordering's published line
 //! amounts and Payments' payment currencies into Platform Operations, both
-//! subscriptions under the group's one lease. No bootstrap, wake, readiness,
-//! recovery or blocked-stream retry: the incumbent's replay-only reset and retry
-//! stay those paths, on handback.
+//! subscriptions under the group's one lease, with the group's replay-only
+//! reset-and-replay recovery and the operator's blocked-stream retry of either
+//! member. No bootstrap, wake or readiness.
 pub const SUBSCRIPTION: &str = "support.affected-line-amount-projection";
 pub const PROJECTION: &str = "support-affected-line-amount-projection";
 pub const LEASE: &str = "projection-group:platform-operations.support-affected-line-amount-projection";

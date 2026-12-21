@@ -71,17 +71,72 @@ async fn probe(data: Value) -> Option<String> {
         "options_lease_writer",
         &comment,
     )?;
-    Some(
-        match run_group_fenced(
+    let owner = "options-native";
+    let members = |members: Vec<MemberPass>| {
+        members
+            .iter()
+            .map(|m| format!(" {}:{}:{}", m.checkpoint, m.processed, m.blocked))
+            .collect::<String>()
+    };
+    if let Some(stream) = data.get("retry").and_then(Value::as_str) {
+        let checkpoint = data.get("checkpoint")?.as_str()?;
+        let receipt = match retry_group_fenced(
             catalog,
             marketplace,
             ordering,
             target,
             control,
-            "options-native",
+            owner,
+            checkpoint,
+            stream,
         )
         .await
         {
+            Ok(None) => "contended",
+            Ok(Some(Retried { retry, .. })) => match retry.state {
+                BlockedStreamRetryState::Resolved => "resolved",
+                BlockedStreamRetryState::AlreadyResolved => "already resolved",
+                BlockedStreamRetryState::StillBlocked(_) => "still blocked",
+            },
+            Err(_) => "retry refused",
+        };
+        return Some(receipt.into());
+    }
+    let request = match data.get("step").and_then(Value::as_str) {
+        Some("recover") => Some(Request::Recover),
+        Some("rebuild") => Some(Request::Rebuild),
+        _ => None,
+    };
+    if let Some(request) = request {
+        return Some(
+            match recover_group_fenced(
+                catalog,
+                marketplace,
+                ordering,
+                target,
+                control,
+                owner,
+                request,
+            )
+            .await
+            {
+                Ok(None) => "contended".into(),
+                Ok(Some(GroupRecovered { step, .. })) => match step {
+                    GroupRecovery::Current => "current".into(),
+                    GroupRecovery::Reset => "reset".into(),
+                    GroupRecovery::Replayed { members: m } => format!("replayed{}", members(m)),
+                    GroupRecovery::Completed { members: m } => format!("completed{}", members(m)),
+                },
+                Err(Error::State) => "recovery stalled".into(),
+                Err(Error::Identity) => "recovery identity refused".into(),
+                Err(Error::Database) => "recovery database error".into(),
+                Err(Error::Generation) => "recovery generation refused".into(),
+                Err(_) => "recovery refused".into(),
+            },
+        );
+    }
+    Some(
+        match run_group_fenced(catalog, marketplace, ordering, target, control, owner).await {
             Ok(None) => "contended".into(),
             Ok(Some(GroupApplied { members, .. })) => {
                 let mut receipt = String::from("applied");

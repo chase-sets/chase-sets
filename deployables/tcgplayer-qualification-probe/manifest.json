@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Chase Sets staged-import qualification probe",
+  "version": "0.1.0",
+  "description": "Founder-session, load-unpacked observer, one-batch runner, read-only reader and Move to Live run for the staged import grammar.",
+  "permissions": ["debugger", "tabs", "storage"],
+  "host_permissions": ["https://store.tcgplayer.com/*", "https://sp-api.tcgplayer.com/*"],
+  "background": { "service_worker": "worker.js", "type": "module" },
+  "action": { "default_title": "Qualification probe" },
+  "options_page": "options.html",
+  "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'none'" }
+}

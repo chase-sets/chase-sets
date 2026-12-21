@@ -1,5 +1,8 @@
 import { normalizeTcgplayerExportRow } from "@chase-sets/tcgplayer-market-observations/live-export";
-import { decodeStagedImportDispatchPolicyResponse } from "../../connector-feed/domain/staged-import-dispatch-policy";
+import {
+  decodeStagedImportDispatchPolicyResponse,
+  stagedImportMaxBatchRows,
+} from "../../connector-feed/domain/staged-import-dispatch-policy";
 import type { ChannelListingDelistDirective } from "../../listing-composition/domain/contracts";
 import { canonicalJson } from "../../outbound-sync/domain/validation";
 import type { StagedHoldReason } from "../../outbound-sync/domain/contracts";
@@ -7,22 +10,26 @@ import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/compositi
 import { formatTcgplayerMinorUnits } from "../../tcgplayer-csv/domain/csv";
 import { closedRecord } from "./extension-records";
 import type { OperationUnit } from "./operation-protocol";
+import { readStagedSellerIdentity } from "./staged-seller-identity";
+import { stagedImportReadUrlsAuthorized } from "./tcgplayer-staged-import-qualification";
 import {
+  isTcgplayerStagedSkuRowId,
   readStagedExport,
   preflightTcgplayerStagedImport,
-  tcgplayerStagedImportReadbackLimits as limits,
+  TcgplayerStagedImportReadbackError,
+  type TcgplayerStagedImportReadback,
 } from "./tcgplayer-staged-import-readback-verdict";
 
-// No live authority exists yet. A qualification adapter must supply the seller binding,
-// schema and independent completeness discriminator, never a count inferred from CSV.
+/**
+ * What a staged executor's qualification gives the coordinator's basis read: where the Staged export and the
+ * seller identity are read, and the pinned export header. The seller is bound by the identity read and the
+ * read is complete by its framing, structure and the bracket; no row count is supplied from outside.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12625
+ */
 export type StagedBasisReader = Readonly<{
   url: string;
-  inspect(headers: Headers): Readonly<{
-    connectionId: string;
-    pairingId: string;
-    header: readonly string[];
-    expectedRows: number;
-  }> | null;
+  identityUrl: string;
+  header: readonly string[];
 }>;
 
 type Target = Readonly<{
@@ -41,6 +48,11 @@ export type StagedBasisRun = Readonly<{
   pairingId: string;
   reservationId: string;
   batchDigest: string;
+  /**
+   * The signed-in TCGplayer seller the basis was read for, as the connection-salted digest the server holds.
+   * It is not part of the batch digest: the server checks it against its own binding when it binds the run.
+   */
+  seller: string;
   members: readonly (Target &
     Readonly<{
       externalKey: string;
@@ -117,9 +129,9 @@ async function current(ports: Ports) {
     return response.status === 401 ? held("session") : changed();
   }
   // The policy has the same 8 KiB envelope as dispatch; each claimed link adds a bounded row.
-  const text = await boundedText(response, 8192 + Math.min(500, members.length) * 4096);
+  const text = await boundedText(response, 8192 + Math.min(stagedImportMaxBatchRows, members.length) * 4096);
   if (!text) return held("unavailable");
-  const body = closedRecord(JSON.parse(text), ["dispatch", "maxRows", "members"]);
+  const body = closedRecord(JSON.parse(text), ["dispatch", "maxRows", "members", "seller"]);
   const dispatch = decodeStagedImportDispatchPolicyResponse(body.dispatch);
   if (
     dispatch.requestNonce !== requestNonce ||
@@ -129,7 +141,9 @@ async function current(ports: Ports) {
     typeof body.maxRows !== "number" ||
     !Number.isSafeInteger(body.maxRows) ||
     body.maxRows < 1 ||
-    body.maxRows > 500
+    body.maxRows > stagedImportMaxBatchRows ||
+    // The seller this connection answers for, or null while none has been confirmed.
+    (body.seller !== null && (typeof body.seller !== "string" || !/^[a-f0-9]{64}$/.test(body.seller)))
   )
     return changed();
   if (members.length > body.maxRows) return held("batch");
@@ -210,7 +224,14 @@ async function current(ports: Ports) {
   if (unlinked.length) return held("unlinked", unlinked);
   if (duplicates.size) return held("duplicate", [...duplicates]);
   if (invalid.length) return held("invalid", invalid);
-  return { kind: "current" as const, targets, policy: dispatch.policy, maxRows: body.maxRows };
+  return {
+    kind: "current" as const,
+    targets,
+    policy: dispatch.policy,
+    maxRows: body.maxRows,
+    pairingId: dispatch.pairingId,
+    seller: body.seller as string | null,
+  };
 }
 
 type Current = Extract<Awaited<ReturnType<typeof current>>, { kind: "current" }>;
@@ -219,51 +240,81 @@ function same(before: Current, after: Current | Held) {
     after.kind === "current" &&
     before.policy.revision === after.policy.revision &&
     before.maxRows === after.maxRows &&
+    before.pairingId === after.pairingId &&
+    before.seller === after.seller &&
     canonicalJson(before.targets) === canonicalJson(after.targets)
   );
 }
 
+/**
+ * Whether the reads may leave at all: a loopback stand-in, or the real hosts once the recorded qualification
+ * authorizes them, and never the platform origin, which carries the bearer token.
+ */
+function readable(ports: Ports): boolean {
+  const { url, identityUrl } = ports.reader;
+  return (
+    stagedImportReadUrlsAuthorized(url, identityUrl) &&
+    ![url, identityUrl].some((target) => new URL(target).origin === ports.platformOrigin)
+  );
+}
+
+/**
+ * Who is signed in to TCGplayer, before any Staged read. Signed out is taken from this read alone (a 4xx or
+ * no seller key), and a different seller than the one this connection answers for is the same hold: the
+ * bound seller has to sign in. Nothing is read from Staged in either case.
+ */
+async function identify(ports: Ports, seller: string): Promise<Held | null> {
+  const identity = await readStagedSellerIdentity({
+    url: ports.reader.identityUrl,
+    connectionId: ports.unit.reservation.connectionId,
+    signal: ports.signal,
+    request: ports.request,
+  });
+  if (identity.kind === "unavailable") return held("unavailable");
+  if (identity.kind === "signIn" || identity.seller !== seller) {
+    await ports.signedIn?.(false);
+    return held("signIn");
+  }
+  return null;
+}
+
 async function read(ports: Ports) {
   const url = new URL(ports.reader.url);
-  // A live host can only be added with the verified worker authority.
-  if (
-    url.protocol !== "http:" ||
-    url.hostname !== "127.0.0.1" ||
-    url.origin === ports.platformOrigin ||
-    url.username ||
-    url.password ||
-    url.hash
-  )
-    return held("unavailable");
   const response = await ports.request(
-    new Request(url, { method: "GET", redirect: "error", cache: "no-store", signal: ports.signal }),
+    new Request(url, {
+      method: "GET",
+      credentials: "include",
+      redirect: "error",
+      cache: "no-store",
+      signal: ports.signal,
+    }),
   );
-  const { reservation } = ports.unit;
-  if (response.status === 401) {
+  if (response.status === 401 || response.status === 403) {
     await response.body?.cancel().catch(() => {});
     await ports.signedIn?.(false);
     return held("signIn");
   }
   if (!response.body) return incomplete();
   try {
-    const proof = ports.reader.inspect(response.headers);
     if (
       response.status !== 200 ||
       response.redirected ||
       response.url !== url.href ||
-      !/^text\/csv(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "") ||
-      !proof
+      !/^text\/csv(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")
     )
       return incomplete();
-    if (proof.connectionId !== reservation.connectionId || proof.pairingId !== reservation.pairingId) return changed();
-    if (Number(response.headers.get("content-length")) > limits.maxBytes || proof.expectedRows > limits.maxRows)
-      return overflow();
-    if (!Number.isSafeInteger(proof.expectedRows) || proof.expectedRows < 1) return incomplete();
-    const pre = await readStagedExport(response, proof.header).catch(() => null);
-    if (!pre) return incomplete();
+    let pre: TcgplayerStagedImportReadback;
+    try {
+      pre = await readStagedExport(response, ports.reader.header);
+    } catch (error) {
+      // A different header is a changed provider contract, not a partial read of this one.
+      return error instanceof TcgplayerStagedImportReadbackError && error.code === "header-changed"
+        ? held("unavailable")
+        : incomplete();
+    }
     if (pre.completeness?.kind === "overflow") return overflow();
-    if (pre.rows.length !== proof.expectedRows) return incomplete();
-    return { kind: "read" as const, pre, proof };
+    if (pre.completeness?.kind !== "complete") return incomplete();
+    return { kind: "read" as const, pre };
   } finally {
     if (!response.body.locked) await response.body.cancel().catch(() => {});
   }
@@ -271,10 +322,12 @@ async function read(ports: Ports) {
 
 async function compose(
   ports: Ports,
-  targets: readonly Target[],
+  current: Current,
+  seller: string,
   basis: Extract<Awaited<ReturnType<typeof read>>, { kind: "read" }>,
 ) {
-  const { pre, proof } = basis;
+  const { pre } = basis;
+  const { targets } = current;
   // Signed in only once the readback parsed and proved its rows: an empty body or a sign-in page
   // served as CSV is no observation, since it cannot be told apart from an outage reliably.
   await ports.signedIn?.(true);
@@ -288,6 +341,8 @@ async function compose(
     }
   >();
   for (const record of pre.rows) {
+    // A row the import cannot address by SKU is never a target; it stays in the readback for the bracket.
+    if (!isTcgplayerStagedSkuRowId(record.id)) continue;
     const referenceColumns = { ...record.sellerColumns, ...record.marketColumns };
     const stock = normalizeTcgplayerExportRow(referenceColumns);
     if (stock.kind !== "observed") return incomplete();
@@ -327,24 +382,25 @@ async function compose(
   }
   const firstReason = memberReasons.values().next().value;
   if (firstReason) return { ...held(firstReason, [...memberReasons.keys()]), memberReasons };
-  const check = preflightTcgplayerStagedImport(
-    { rows: pre.rows, completeness: { kind: "complete", expectedRows: proof.expectedRows } },
-    projections,
-  );
+  const check = preflightTcgplayerStagedImport(pre, projections);
   if (check.kind !== "proceed") return incomplete();
   const { connectionId, reservationId } = ports.unit.reservation;
   const composedRows = members.flatMap((member) => (member.csvRow ? [member.csvRow] : []));
-  const run = { connectionId, reservationId, pairingId: proof.pairingId, members, composedRows };
+  const run = { connectionId, reservationId, pairingId: current.pairingId, members, composedRows };
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonicalJson(run)));
   const batchDigest = Array.from(new Uint8Array(bytes), (n) => n.toString(16).padStart(2, "0")).join("");
-  return { kind: "composed" as const, run: { ...run, batchDigest } satisfies StagedBasisRun };
+  return { kind: "composed" as const, run: { ...run, batchDigest, seller } satisfies StagedBasisRun };
 }
 
 export async function prepareStagedBasis(ports: Ports) {
   if (!ports.unit.members.length) return { kind: "empty" as const };
   try {
+    if (!readable(ports)) return held("unavailable");
     const first = await current(ports);
     if (first.kind === "held") return first;
+    // No seller has been confirmed for this connection yet, so a first binding never happens on a write.
+    const seller = first.seller;
+    if (seller === null) return held("unavailable");
     const interval = first.policy.value.minimumRequestStartIntervalSeconds * 1000;
     if (ports.remainingMs() <= interval + 30_000) return held("lease");
     const started = ports.monotonic();
@@ -359,9 +415,11 @@ export async function prepareStagedBasis(ports: Ports) {
       !(ports.monotonic() - started >= interval)
     )
       return changed();
+    const stranger = await identify(ports, seller);
+    if (stranger) return stranger;
     const basis = await read(ports);
     if (basis.kind === "held") return basis;
-    const result = await compose(ports, first.targets, basis);
+    const result = await compose(ports, first, seller, basis);
     if (result.kind === "held") return result;
     const after = await current(ports);
     if (after.kind === "held") return after;

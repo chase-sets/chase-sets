@@ -28,7 +28,7 @@ jobs:
   staging-advisory-evidence:
     name: Staging Advisory Evidence
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 106
     environment: staging
     outputs:
       scenario_seed_error: ${{ steps.summarize.outputs.scenario_seed_error }}
@@ -505,7 +505,7 @@ jobs:
         id: marketplace_e2e
         if: steps.advisory_preflight.outcome == 'success' && steps.scenario_seed.outcome == 'success' && steps.await_scenario_seed.outcome == 'success'
         continue-on-error: true
-        timeout-minutes: 10
+        timeout-minutes: 16
         working-directory: infrastructure/digitalocean/platform
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
@@ -514,11 +514,13 @@ jobs:
           PLAYWRIGHT_SKIP_WEB_SERVER: "true"
           PLATFORM_ADMIN_EMAIL: ${{ secrets.PLATFORM_ADMIN_EMAIL || '' }}
           PLATFORM_ADMIN_PASSWORD: ${{ secrets.PLATFORM_ADMIN_PASSWORD || '' }}
-          MARKETPLACE_E2E_EMAIL: ${{ vars.MARKETPLACE_E2E_EMAIL || '' }}
-          MARKETPLACE_E2E_PASSWORD: ${{ secrets.MARKETPLACE_E2E_PASSWORD || '' }}
+          MARKETPLACE_E2E_EMAIL: ${{ vars.MARKETPLACE_E2E_EMAIL || secrets.PLATFORM_ADMIN_EMAIL || '' }}
+          # The platform admin is a paired fallback: a dedicated email without its password stays an explicit error.
+          MARKETPLACE_E2E_PASSWORD: ${{ vars.MARKETPLACE_E2E_EMAIL && secrets.MARKETPLACE_E2E_PASSWORD || !vars.MARKETPLACE_E2E_EMAIL && secrets.PLATFORM_ADMIN_PASSWORD || '' }}
           MARKETPLACE_E2E_SEARCH_QUERY: ${{ vars.MARKETPLACE_E2E_SEARCH_QUERY || 'charizard' }}
-          CATALOG_ADMIN_E2E_EMAIL: ${{ vars.CATALOG_ADMIN_E2E_EMAIL || '' }}
-          CATALOG_ADMIN_E2E_PASSWORD: ${{ secrets.CATALOG_ADMIN_E2E_PASSWORD || '' }}
+          # Admin tests that write shared records skip on deployed targets, so the admin list uses the same paired fallback.
+          CATALOG_ADMIN_E2E_EMAIL: ${{ vars.CATALOG_ADMIN_E2E_EMAIL || secrets.PLATFORM_ADMIN_EMAIL || '' }}
+          CATALOG_ADMIN_E2E_PASSWORD: ${{ vars.CATALOG_ADMIN_E2E_EMAIL && secrets.CATALOG_ADMIN_E2E_PASSWORD || !vars.CATALOG_ADMIN_E2E_EMAIL && secrets.PLATFORM_ADMIN_PASSWORD || '' }}
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright-chromium
         run: |
           set -euo pipefail
@@ -544,16 +546,17 @@ jobs:
           # Corten serves all three staging hosts, so each host runs the same kept spec list as its Corten
           # browser gate in platform-pr.yml, under that gate's system flag; marketplace-web and admin-web
           # contracts are skipped or not run there. Every list runs even when an earlier one fails.
-          # The lists share one deadline inside the step's 10 minutes, so an overrun list is stopped with
-          # time left to report what failed instead of the step timing out silently.
+          # Each list has its own time budget, so an overrun list is stopped with time left to report what
+          # failed, and cannot use up the time of the lists after it. The native wait (at most 135s) and the
+          # three budgets (180s, 420s and 120s, each plus a 10s kill grace) fit inside the step's 16 minutes.
           # Staging pages show live values (an admin spec shows a freshly created API key before revoking it, and
           # builds locators from it), so nothing Playwright prints reaches this log: its output streams are
           # discarded and each list writes a JSON report to its own file. A reader then prints only repo-derived
           # metadata (counts, failed spec lines, projects, titles, statuses) plus a fixed error category, and an
           # error location only when it is one of the list's own spec files. Any reader failure prints a fixed line.
-          lists_deadline=$(( $(date +%s) + 540 ))
+          declare -A list_budget_seconds=([corten-marketplace]=180 [corten-admin]=420 [corten-public]=120)
           # The scenario seed leaves the native Discovery host's groups to the host. Wait, bounded and
-          # inside the lists' shared deadline, for its category and search groups to report caught up
+          # before the lists' budgets start, for its category and search groups to report caught up
           # before the lists search the seeded items. The gate checks its budget between polls, so a hard
           # timeout bounds a hung request. It exits 0 when its budget runs out and nonzero only when it
           # cannot run; the hard timeout ends it with 124 (or 137 after the kill grace), reported as not
@@ -579,23 +582,21 @@ jobs:
           mkdir -p "$reports_dir"
           failed_lists=()
           run_kept_specs() {
-            local system="$1" project="$2" remaining report
+            local system="$1" project="$2" budget report progress
             shift 2
+            budget="${list_budget_seconds[$system]}"
             report="${reports_dir}/${system}.json"
+            progress="${reports_dir}/${system}.progress.jsonl"
             echo "::group::Staging ${system} kept specs"
-            remaining=$(( lists_deadline - $(date +%s) ))
-            if [ "$remaining" -le 0 ]; then
-              echo "Staging ${system} kept specs did not start: the shared deadline had passed." >&2
+            if ! CHASE_SETS_BROWSER_E2E_SYSTEM="$system" PLAYWRIGHT_JSON_OUTPUT_FILE="$report" \
+              PLAYWRIGHT_PROGRESS_FILE="$progress" \
+              timeout --kill-after=10s "${budget}s" \
+              pnpm exec playwright test "$@" --project="$project" \
+              --reporter=json,./scripts/lib/playwright-progress-reporter.ts >/dev/null 2>&1; then
               failed_lists+=("$system")
-            else
-              if ! CHASE_SETS_BROWSER_E2E_SYSTEM="$system" PLAYWRIGHT_JSON_OUTPUT_FILE="$report" \
-                timeout --kill-after=10s "${remaining}s" \
-                pnpm exec playwright test "$@" --project="$project" --reporter=json >/dev/null 2>&1; then
-                failed_lists+=("$system")
-              fi
-              print_kept_spec_report "$system" "$report" "$@" 2>/dev/null ||
-                echo "${system}: the Playwright report was unreadable; details withheld."
             fi
+            print_kept_spec_report "$system" "$report" "$progress" "$@" 2>/dev/null ||
+              echo "${system}: the Playwright report was unreadable; details withheld."
             echo "::endgroup::"
           }
           print_kept_spec_report() {
@@ -603,11 +604,53 @@ jobs:
           import { existsSync, readFileSync } from "node:fs";
           import { relative } from "node:path";
 
-          const [system, reportPath, ...specs] = process.argv.slice(2);
+          const [system, reportPath, progressPath, ...specs] = process.argv.slice(2);
           const lines = [];
           try {
             if (!existsSync(reportPath)) {
               lines.push(`${system}: no Playwright report; the run ended before reporting (deadline, setup failure or crash).`);
+              // The progress lines name what finished and what was still running when the run ended. Only the
+              // list's own spec files and lines, fixed statuses and whole-second durations are printed; never a title.
+              const knownSpecs = new Set(specs);
+              const statuses = new Set(["passed", "failed", "timedOut", "skipped", "interrupted"]);
+              const tests = new Map();
+              const entries = existsSync(progressPath) ? readFileSync(progressPath, "utf8").split("\n") : [];
+              for (const text of entries) {
+                let entry;
+                try {
+                  entry = JSON.parse(text);
+                } catch {
+                  continue;
+                }
+                if (!knownSpecs.has(entry?.file) || !Number.isSafeInteger(entry?.line)) continue;
+                // Tests generated at one source line share it, so the opaque test id keys them; it is never printed.
+                if (typeof entry.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/u.test(entry.id)) continue;
+                const key = entry.id;
+                const where = `${entry.file}:${entry.line}`;
+                const attempts = (Number.isSafeInteger(entry.retry) ? entry.retry : 0) + 1;
+                if (entry.event === "begin")
+                  tests.set(key, { where, attempts, status: null, ms: tests.get(key)?.ms ?? 0 });
+                else if (entry.event === "end" && tests.get(key)?.where === where)
+                  tests.set(key, {
+                    where,
+                    attempts,
+                    status: statuses.has(entry.status) ? entry.status : "unknown",
+                    ms: (tests.get(key).ms ?? 0) + (Number.isFinite(entry.durationMs) ? entry.durationMs : 0),
+                  });
+              }
+              const ended = [...tests.values()].filter((test) => test.status !== null);
+              const tally = (status) => ended.filter((test) => test.status === status).length;
+              lines.push(
+                `  before it ended: ${ended.length} finished (${tally("passed")} passed, ${ended.length - tally("passed") - tally("skipped")} not passed, ${tally("skipped")} skipped)`,
+              );
+              for (const test of tests.values()) {
+                const key = test.where;
+                const seconds = Math.round(test.ms / 1000);
+                if (test.status === null) lines.push(`  unfinished ${key}: attempt ${test.attempts} was running`);
+                else if (test.status !== "passed" && test.status !== "skipped")
+                  lines.push(`  not passed ${key}: ${test.status} after ${test.attempts} attempt(s), ${seconds}s`);
+                else if (seconds >= 60) lines.push(`  slow ${key}: ${test.status} in ${seconds}s`);
+              }
             } else {
               const report = JSON.parse(readFileSync(reportPath, "utf8"));
               const knownSpecs = new Set(specs);

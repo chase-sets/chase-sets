@@ -1,6 +1,7 @@
 # Checkout sell list projection runner
 
-The opt-in `native-postgres` feature runs one leased pass of
+The opt-in `native-postgres` feature runs one leased pass, one leased recovery
+step or an operator's blocked-stream retry of
 `checkout.sell-list-projection`: its Checkout subscription (checkpoint
 `checkout.sell-list-projection:checkout:v1`, order 1), its Marketplace
 subscription (`...:marketplace:v3`, order 23) and its Settlement subscription
@@ -8,9 +9,7 @@ subscription (`...:marketplace:v3`, order 23) and its Settlement subscription
 group's one lease and in the incumbent's order. Its settings are checked
 against Checkout's worker-graph contract and the group in `context.json`, and
 its statements against the incumbent's text. This crate has no worker
-selection, grant, bootstrap, readiness, wake, recovery, blocked-stream retry or
-serving change. The group resets by truncating its four tables; the reset and
-the operator's retry stay with the incumbent, on handback.
+selection, grant, bootstrap, readiness, wake or serving change.
 
 The shared runner owns the sessions, lease, transaction, application ledger
 and quarantine. Each subscribed fact becomes the statements of the incumbent
@@ -37,6 +36,19 @@ pure plans are `checkout_plan`, `marketplace_plan` and `settlement` in
 
 ## Differences from the incumbent
 
+- Recovery is the incumbent's `truncate-owned-tables` `rebuildProjectionGroup`
+  over all three subscriptions (the shared runner's `recover_group_fenced`): a
+  lost marker on any member, a stale revision or an operator's rebuild starts
+  one rebuilding generation, truncates the group's four tables through the
+  shared runner's `truncate_owned_tables` and clears every checkpoint, ledger
+  and marker; replay rounds run Checkout, Marketplace then Settlement until a
+  round finds all three caught up; that round settles the generation once no
+  member has a blocked stream. A blocked stream, or a stalling bind the
+  incumbent applied on handback, leaves the rebuild unfinished. A table outside
+  the four holding a foreign key into them refuses the reset, where the
+  incumbent truncates it too; none exists today.
+- An operator's retry names the member by its checkpoint and retries one of
+  its blocked streams, as the incumbent's retry on that subscription does.
 - A payload that is not an object, or an array or object member bound as text
   (including an object inside the completed line ids), stalls the group
   without writing rather than quarantining its stream. The incumbent's page
@@ -54,7 +66,14 @@ pure plans are `checkout_plan`, `marketplace_plan` and `settlement` in
 the incumbent on separate databases over the same stored facts. It compares
 rows, the three checkpoints, the application ledger and quarantine; it covers
 a handback in both directions, the stalls with the incumbent applying them on
-handback, and quarantines with the later members still running. Before
+handback, and quarantines with the later members still running. It also
+compares recovery: one member's lost marker truncating and replaying all three
+against the incumbent's `syncProjectionGroup` (rows, checkpoints, ledger,
+quarantine and generation), an operator rebuild against
+`rebuildProjectionGroup`, member retries (still blocked on each member,
+nothing blocked, a checkpoint outside the group) against the incumbent's
+retry, and a reset with blocked streams that leaves both rebuilds unfinished.
+Before
 wiring, census the stored Checkout, Marketplace and Settlement payloads for the
 stalling shapes above: one such fact stalls the whole group, all three
 subscriptions, until a handback.

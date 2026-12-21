@@ -204,6 +204,16 @@ const inventoryChannelAllocationDecodeCensusDelta = [
   secretName,
   purpose: "managed-postgres-boundary",
 }));
+// The read-only native group census exports only the context database URLs its planned groups read, behind its confirmation job.
+const nativeGroupCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
+  (secretName) => ({
+    file: ".github/workflows/native-group-census.yml",
+    jobId: "census",
+    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+    secretName,
+    purpose: "managed-postgres-boundary",
+  }),
+);
 // The read-only Discovery offer-standing decode census exports only the Marketplace and Discovery database URLs, behind its confirmation job.
 const discoveryOfferStandingDecodeCensusDelta = [
   "DIGITALOCEAN_ACCESS_TOKEN",
@@ -793,6 +803,18 @@ const discoveryStagingReaderProvisionDelta = discoveryStagingTempPreserveDelta.m
 }));
 // #10224 reviewed delta: the staging evidence window job's and its cleanup observer's grants. Both share the
 // staging boundary and Kubernetes-context grants; only the window's three read-only Stripe steps take the key.
+// The marketplace critical-flows step falls back to the platform admin login when no dedicated
+// buyer login is configured, so it reads each platform-admin secret a second time. The admin
+// list in the same step falls back the same way when no dedicated admin login is configured,
+// a third read of each.
+const advisoryMarketplaceAdminFallbackDelta = ["PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD"].map((secretName) => ({
+  file: ".github/workflows/platform-staging-advisory-evidence.yml",
+  jobId: "staging-advisory-evidence",
+  stepAnchor: "name:Staging marketplace critical flows#14",
+  secretName,
+  purpose: "spaces-evidence",
+}));
+
 const stagingEvidenceWindowDelta = [
   [".github/workflows/platform-staging-evidence-window.yml", "staging-evidence-window", 7],
   [".github/workflows/platform-staging-evidence-window-cleanup.yml", "evidence-window-cleanup", 6],
@@ -1558,6 +1580,9 @@ describe("managed Postgres authority source generator", () => {
         .concat(supportAffectedLineDecodeCensusDelta)
         .concat(platformPolicyDecodeCensusDelta)
         .concat(discoveryMarketDecodeCensusDelta)
+        .concat(nativeGroupCensusDelta)
+        .concat(advisoryMarketplaceAdminFallbackDelta)
+        .concat(advisoryMarketplaceAdminFallbackDelta)
         .map(applyPreviewNativeHostStepInsertions),
     };
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(

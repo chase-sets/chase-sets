@@ -8,7 +8,7 @@ export type TcgplayerStagedImportFieldClass =
   | Readonly<{ kind: "closed-constant"; value: string }>
   | Readonly<{
       kind: "closed-derivation";
-      derivation: "prior-hop-continuation" | "batch-file-name" | "composed-row-count";
+      derivation: "prior-hop-continuation" | "batch-file-name" | "composed-row-count" | "composed-row-index";
     }>;
 
 export type TcgplayerStagedImportField = Readonly<{
@@ -98,7 +98,8 @@ function decodeClass(value: unknown): TcgplayerStagedImportFieldClass {
       if (
         row.derivation !== "prior-hop-continuation" &&
         row.derivation !== "batch-file-name" &&
-        row.derivation !== "composed-row-count"
+        row.derivation !== "composed-row-count" &&
+        row.derivation !== "composed-row-index"
       )
         throw new TcgplayerStagedImportClassificationError("invalid-record");
       return { kind: "closed-derivation", derivation: row.derivation };
@@ -119,7 +120,15 @@ function decodeFields(value: unknown): readonly TcgplayerStagedImportField[] {
     if (credentialShaped(row.key)) throw new TcgplayerStagedImportClassificationError("credential-shaped-field");
     if (keys.has(row.key)) throw new TcgplayerStagedImportClassificationError("duplicate-field");
     keys.add(row.key);
-    return { key: row.key, class: decodeClass(row.class) };
+    const fieldClass = decodeClass(row.class);
+    // A row's position only exists for a repeated field.
+    if (
+      fieldClass.kind === "closed-derivation" &&
+      fieldClass.derivation === "composed-row-index" &&
+      !row.key.includes("[n]")
+    )
+      throw new TcgplayerStagedImportClassificationError("invalid-record");
+    return { key: row.key, class: fieldClass };
   });
 }
 
@@ -173,7 +182,7 @@ const constant = (key: string, value: string): TcgplayerStagedImportField => ({
 });
 const derived = (
   key: string,
-  derivation: "prior-hop-continuation" | "batch-file-name" | "composed-row-count",
+  derivation: "prior-hop-continuation" | "batch-file-name" | "composed-row-count" | "composed-row-index",
 ): TcgplayerStagedImportField => ({ key, class: { kind: "closed-derivation", derivation } });
 
 /** Historical candidate from the captured field names. It is deliberately not founder-session authority. */
@@ -181,13 +190,16 @@ export const tcgplayerStagedImportCandidateClassification: TcgplayerStagedImport
   schemaVersion: 1,
   source: "candidate-unverified",
   observedInputClasses: [...observedInputClasses],
-  initialize: [derived("filename", "batch-file-name"), constant("type", "csv")],
+  initialize: [derived("filename", "batch-file-name"), constant("type", "Pricing")],
   upload: [
-    reference("data[n][Id]", "TCGplayer Id"),
-    // The founder capture names these fields, while the executable mapper's
-    // staged rows expose the profile columns below.  The candidate remains a
-    // hypothesis, but it must be buildable from real composed rows.
-    reference("data[n][ProductConditionId]", "Condition"),
+    // The page numbers its rows from one (its import worker counts each row
+    // before building it), and its ProductConditionId is the SKU, which the
+    // staged export calls "TCGplayer Id". Founder sessions refused the earlier
+    // guesses (the Id column, the Condition text, a "csv" type and rows
+    // numbered from zero) before anything was sent. The candidate remains a hypothesis
+    // until a founder session qualifies it.
+    derived("data[n][Id]", "composed-row-index"),
+    reference("data[n][ProductConditionId]", "TCGplayer Id"),
     reference("data[n][CategoryName]", "Product Line"),
     reference("data[n][SetName]", "Set Name"),
     reference("data[n][ProductName]", "Product Name"),
@@ -200,11 +212,11 @@ export const tcgplayerStagedImportCandidateClassification: TcgplayerStagedImport
     constant("data[n][isPriceValid]", "true"),
     derived("stagedPricingUploadId", "prior-hop-continuation"),
     derived("fileName", "batch-file-name"),
-    constant("type", "csv"),
+    constant("type", "Pricing"),
   ],
   finalize: [
     derived("stagedPricingUploadId", "prior-hop-continuation"),
     derived("productCount", "composed-row-count"),
-    constant("type", "csv"),
+    constant("type", "Pricing"),
   ],
 });

@@ -40,6 +40,9 @@ const dbTestOnlyClientSources = new Set([
   "infrastructure/bounded-context-runtime/test-support.ts",
   "infrastructure/event-core-postgres/postgres-db-test-support.ts",
 ]);
+// Operator-only entry points run by their own workflow against a disposable loopback server, never
+// by a preview release or the browser stack. Nothing scanned may import them (checked below).
+const operatorOnlyClientSources = new Set(["deployables/platform-worker/src/native-group-census.ts"]);
 const playwrightClientSources = [
   recoveryPoolsPath,
   "bounded-contexts/channels/support/seed-support/channel-publication-browser.ts",
@@ -194,14 +197,29 @@ function contextRegistry(readSource, kind) {
 }
 
 function* clientConstructorSources(readSource) {
+  const operatorOnlySeen = new Set();
   for (const root of constructorRoots) {
     for (const absolute of sourceFiles(path.join(repoRoot, root))) {
       const file = path.relative(repoRoot, absolute).replaceAll("\\", "/");
       const source = readSource(file);
+      for (const operatorOnly of operatorOnlyClientSources) {
+        const name = path.posix.basename(operatorOnly, ".ts");
+        if (file !== operatorOnly && new RegExp(`["'][^"']*/${name}(?:\\.(?:js|ts))?["']`).test(source)) {
+          throw new Error(`Operator-only Postgres client source imported by ${file}: ${operatorOnly}`);
+        }
+      }
       if (!/createPgPool|new\s+(?:pg\.)?(?:Pool|Client)/.test(source)) continue;
       const found = constructors(file, source);
-      if (found.length > 0) yield { file, found };
+      if (found.length === 0) continue;
+      if (operatorOnlyClientSources.has(file)) {
+        operatorOnlySeen.add(file);
+        continue;
+      }
+      yield { file, found };
     }
+  }
+  for (const file of operatorOnlyClientSources) {
+    if (!operatorOnlySeen.has(file)) throw new Error(`Missing operator-only Postgres client source: ${file}`);
   }
 }
 

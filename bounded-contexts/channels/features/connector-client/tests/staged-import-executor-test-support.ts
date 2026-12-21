@@ -1,8 +1,11 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { brotliCompressSync, gzipSync } from "node:zlib";
 import { vi } from "vitest";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import { tcgplayerLiveExportHeader } from "../../tcgplayer-csv/domain/profile";
+import { marketEvidenceSellerDigest } from "../domain/market-evidence";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
+import { createTcgplayerScheduler } from "../domain/tcgplayer-scheduler";
 import { browserPayloadDigest, type ExecutorResult, type OperationUnit } from "../domain/operation-protocol";
 import { stagedImportBoundRunId } from "../domain/staged-import-dispatch";
 import { tcgplayerStagedImportCandidateClassification } from "../domain/tcgplayer-staged-import-classification";
@@ -12,6 +15,7 @@ import {
   type TcgplayerStagedImportSettledRun,
 } from "../domain/tcgplayer-staged-import-executor";
 import { tcgplayerStagedImportGrammarVersion } from "../domain/tcgplayer-staged-import-qualification";
+import { tcgplayerStagedImportReadbackLimits } from "../domain/tcgplayer-staged-import-readback-verdict";
 import {
   createTcgplayerMoveToLiveStage,
   tcgplayerMoveToLiveGrammarVersion,
@@ -30,10 +34,37 @@ const noErrors = { key: "errors", value: { kind: "empty-array" } };
 /** The positive acknowledgement body the stand-in returns for upload and finalize. */
 export const positiveAcknowledgement = JSON.stringify({ success: true, errors: [] });
 
-/** A founder-session record shaped exactly like the one the qualification window must produce. */
+/** The read authority a read-only founder window records: every field is the one observed class. */
+export function syntheticStagedRead(overrides: Record<string, unknown> = {}) {
+  const identity = { status: 200, contentType: "json", sellerKey: "present" };
+  return {
+    source: "founder-session-read-only",
+    observedAt: "2026-12-16T00:00:00.000Z",
+    receiptDigest: "a".repeat(64),
+    sellerBinding: { source: "sp-api-account-auth-detail", before: identity, after: identity, sameSeller: "yes" },
+    framing: {
+      status: 200,
+      contentType: "csv",
+      redirected: "no",
+      finalUrl: "same",
+      contentLength: "present",
+      contentEncoding: "gzip",
+      contentRange: "absent",
+      link: "absent",
+      terminator: "crlf",
+    },
+    completeness: { rule: "framing-structure-bracket", ...tcgplayerStagedImportReadbackLimits },
+    ...overrides,
+  };
+}
+
+/** The seller key the stand-in's identity read names, and so the seller a fixture's connection is bound to. */
+export const standInSellerKey = "stand-in-seller-key";
+
+/** A founder-session record shaped exactly like the one the qualification windows must produce. */
 export function syntheticQualification(overrides: Record<string, unknown> = {}) {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     grammarVersion: tcgplayerStagedImportGrammarVersion,
     source: "founder-session",
     providerBuild: "synthetic-build-1",
@@ -47,6 +78,7 @@ export function syntheticQualification(overrides: Record<string, unknown> = {}) 
       finalize: { maximumDurationMs: 30_000 },
       finalRead: { maximumDurationMs: 30_000 },
     },
+    writeHopCeilingFloorMs: 20_000,
     acknowledgement: {
       initialize: {
         status: 200,
@@ -59,6 +91,7 @@ export function syntheticQualification(overrides: Record<string, unknown> = {}) 
     },
     continuation: { kind: "json-field", field: "stagedPricingUploadId", type: "url-safe-token" },
     readbackHeader: header,
+    stagedRead: syntheticStagedRead(),
     ...overrides,
   };
 }
@@ -127,9 +160,22 @@ const csvCell = (value: string) => (/[",\r\n]/.test(value) ? `"${value.replaceAl
 /**
  * Stand-in Staged provider on loopback. It models the readback verdict's Staged semantics:
  * finalize applies uploaded rows (Total += Add to Quantity, Add to Quantity shows the delta, price set).
+ * It also answers the seller identity read, and frames the Staged export as the read-only window observed
+ * it: a declared length and a final CRLF.
  */
 export function standInProvider() {
   const state = {
+    /** The signed-in seller's key; null is a session that names no seller. */
+    sellerKey: standInSellerKey as string | null,
+    identityReads: 0,
+    /** The status of the nth identity read (1-based); 200 by default. */
+    identityStatus: new Map<number, number>(),
+    /** Change the stand-in when the nth identity read (1-based) is about to be served. */
+    beforeIdentity: new Map<number, () => void>(),
+    /** How the nth Staged read (1-based) is served; by default identity-encoded with its length. */
+    framing: new Map<number, "gzip" | "brotli" | "no-length" | "no-terminator" | "other-header">(),
+    /** Every request in arrival order, identity reads included. */
+    all: [] as string[],
     rows: [row("101", privateSentinel, 3, "1.15"), row("102", "unchanged", 1, "1.00")],
     /** The Live surface; Staged Total Quantity tracks it while nothing is pending. */
     live: [row("101", privateSentinel, 3, "1.15"), row("102", "unchanged", 1, "1.00")],
@@ -176,15 +222,44 @@ export function standInProvider() {
     res.end(value);
   };
   const serve = async (req: IncomingMessage, res: ServerResponse) => {
-    state.log.push(`${req.method} ${req.url}`);
+    state.all.push(`${req.method} ${req.url}`);
     state.cookies.push(req.headers.cookie);
     const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+    if (req.method === "GET" && path === "/account/auth-detail") {
+      state.identityReads += 1;
+      state.beforeIdentity.get(state.identityReads)?.();
+      const status = state.identityStatus.get(state.identityReads) ?? 200;
+      json(res, status, JSON.stringify({ seller: state.sellerKey === null ? {} : { sellerKey: state.sellerKey } }));
+      return;
+    }
+    // The store's own requests; the identity read belongs to another host and is counted apart.
+    state.log.push(`${req.method} ${req.url}`);
     if (req.method === "GET" && path === "/Admin/Pricing/DownloadStagedInventoryExportCSV") {
       state.reads += 1;
       state.beforeRead.get(state.reads)?.(state.rows);
       const status = state.readStatus.get(state.reads) ?? 200;
-      res.writeHead(status, { "Content-Type": "text/csv", "X-Stand-In-Rows": String(state.rows.length) });
-      res.end(status === 200 ? csv() : "");
+      const framing = state.framing.get(state.reads);
+      const columns = framing === "other-header" ? [...header].reverse() : header;
+      const lines = [
+        columns.join(","),
+        ...state.rows.map((item) => columns.map((column) => csvCell(item[column] ?? "")).join(",")),
+      ];
+      // Every record ends with CRLF, the last one included.
+      const text = status === 200 ? lines.join("\r\n") + (framing === "no-terminator" ? "" : "\r\n") : "";
+      if (framing === "no-length") {
+        res.writeHead(status, { "Content-Type": "text/csv", "Transfer-Encoding": "chunked" });
+        res.end(text);
+        return;
+      }
+      const body =
+        framing === "gzip" ? gzipSync(text) : framing === "brotli" ? brotliCompressSync(text) : Buffer.from(text);
+      res.writeHead(status, {
+        "Content-Type": "text/csv",
+        "Content-Length": String(body.byteLength),
+        ...(framing === "gzip" ? { "Content-Encoding": "gzip" } : {}),
+        ...(framing === "brotli" ? { "Content-Encoding": "br" } : {}),
+      });
+      res.end(body);
       return;
     }
     if (req.method === "GET" && path === "/Admin/Pricing/DownloadMyExportCSV") {
@@ -237,8 +312,10 @@ export function standInProvider() {
       }
       if (state.applyOnFinalize && state.finalizeStatus === 200)
         for (const upload of state.uploads)
-          for (let index = 0; upload.has(`data[${index}][Id]`); index += 1) {
-            const target = state.rows.find((item) => item["TCGplayer Id"] === upload.get(`data[${index}][Id]`));
+          // Like the page, rows are numbered from one and keyed by the SKU (ProductConditionId).
+          for (let index = 0; upload.get(`data[${index}][Id]`) === String(index + 1); index += 1) {
+            const sku = upload.get(`data[${index}][ProductConditionId]`);
+            const target = state.rows.find((item) => item["TCGplayer Id"] === sku);
             if (!target) continue;
             const delta = Number(upload.get(`data[${index}][AddToQuantity]`));
             target["Total Quantity"] = String(Number(target["Total Quantity"]) + delta);
@@ -331,6 +408,8 @@ export async function executorFixture(
   origin: string,
   provider: ReturnType<typeof standInProvider>,
   options: Readonly<{
+    /** The staged-import record the loopback executor runs on; absent, the synthetic record. */
+    qualification?: unknown;
     /** Builds the Move to Live stage from this synthetic record; absent, the executor stops at Staged. */
     moveQualification?: Record<string, unknown>;
     sales?: TcgplayerMoveToLiveStage["sales"];
@@ -363,9 +442,13 @@ export async function executorFixture(
   }));
   const settings = {
     pairingId: "pairing-1",
-    proofHeader: header as string[],
-    /** Reads (1-based) whose completeness discriminator is withheld. */
-    withholdProof: new Set<number>(),
+    /**
+     * The seller the server has bound to the connection, as the basis read reports it: by default the
+     * stand-in's signed-in seller. Null is a connection with no confirmed seller.
+     */
+    boundSeller: (await marketEvidenceSellerDigest(f.input.connectionId, standInSellerKey)) as string | null,
+    /** Replace the nth identity response (1-based) without contacting the stand-in. */
+    identity: new Map<number, () => Response>(),
     beforeSend: new Map<string, () => void>(),
     /** Replace the nth provider response (1-based, counting the basis read) without contacting the stand-in. */
     respond: new Map<number, () => Response>(),
@@ -376,7 +459,6 @@ export async function executorFixture(
   };
   const binds: unknown[] = [];
   const admissions: unknown[] = [];
-  let proofReads = 0;
   const decisions: TcgplayerStagedImportBracketDecision[] = [];
   const settle = vi.fn(
     (unit: OperationUnit, run: TcgplayerStagedImportSettledRun, decision: TcgplayerStagedImportBracketDecision) => {
@@ -384,9 +466,8 @@ export async function executorFixture(
       return syntheticSettle(unit, run, decision);
     },
   );
-  const basisUrl = `${origin}/Admin/Pricing/DownloadStagedInventoryExportCSV`;
   const executor = createTcgplayerStagedImportExecutor({
-    qualification: syntheticQualification(),
+    qualification: options.qualification ?? syntheticQualification(),
     providerOrigin: origin,
     clock: { now: f.now },
     settle,
@@ -400,22 +481,10 @@ export async function executorFixture(
           }),
         }
       : {}),
-    basis: {
-      url: basisUrl,
-      inspect: (headers) => {
-        proofReads += 1;
-        if (settings.withholdProof.has(proofReads)) return null;
-        const rows = Number(headers.get("x-stand-in-rows"));
-        return {
-          connectionId: f.input.connectionId,
-          pairingId: settings.pairingId,
-          header: settings.proofHeader,
-          expectedRows: rows,
-        };
-      },
-    },
   });
   const providerRequests: Request[] = [];
+  /** The seller identity reads, which go to another host and are not counted among the store's requests. */
+  const identityRequests: Request[] = [];
   const request = vi.fn(async (req: Request) => {
     if (!req.url.startsWith(origin) && new URL(req.url).pathname.endsWith("/report")) {
       const body = await req.clone().json();
@@ -428,6 +497,11 @@ export async function executorFixture(
         return settings.admitResponse();
       }
     }
+    if (req.url.startsWith(origin) && new URL(req.url).pathname === "/account/auth-detail") {
+      identityRequests.push(req.clone());
+      const replacement = settings.identity.get(identityRequests.length);
+      return replacement ? replacement() : fetch(req);
+    }
     if (req.url.startsWith(origin)) {
       providerRequests.push(req.clone());
       const path = new URL(req.url).pathname;
@@ -437,12 +511,19 @@ export async function executorFixture(
     }
     if (new URL(req.url).searchParams.has("basis")) {
       const dispatch = await (await f.request(req)).json();
-      return Response.json({ dispatch, maxRows: 500, members });
+      return Response.json({ dispatch, maxRows: 250, members, seller: settings.boundSeller });
     }
     return f.request(req);
   });
+  const scheduler = createTcgplayerScheduler({
+    indexedDB: f.indexedDB,
+    now: f.now,
+    storeStandIn: origin,
+    wait: async (ms) => f.setNow(f.now() + ms),
+    request,
+  });
   // The stand-in portal is registered as the store's loopback origin, as the extension composition registers it.
-  const ports = { ...f.ports, request, executors: [executor], storeStandIn: origin };
+  const ports = { ...f.ports, request, executors: [executor], storeStandIn: origin, scheduler };
   return {
     ...f,
     provider,
@@ -455,6 +536,7 @@ export async function executorFixture(
     settle,
     executor,
     providerRequests,
+    identityRequests,
     request,
     ports,
     run: () => createConnectorOperationCoordinator(ports).coordinate(f.input),

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { formatTcgplayerMinorUnits, parseTcgplayerFullExport, parseTcgplayerMoneyToMinorUnits } from "../domain/csv";
+import {
+  formatTcgplayerMinorUnits,
+  parseTcgplayerFullExport,
+  parseTcgplayerFullExportWithDiagnostics,
+  parseTcgplayerMoneyToMinorUnits,
+} from "../domain/csv";
 import { tcgplayerLiveExportHeader } from "../domain/profile";
 import { tcgplayerRowRefusalReasons } from "../domain/contracts";
 
@@ -68,6 +73,41 @@ describe("tcgplayer-export-parse-fail-closed", () => {
           referenceColumns: { "Product ID": "unverified" },
         },
       ],
+    });
+  });
+
+  it("skips custom listing rows, reports their count, and refuses duplicate custom ids", () => {
+    const csv = [
+      stagedHeader.join(","),
+      "12345,Near Mint,4,0,4.26",
+      "C-12345,Near Mint,2,0,2.00",
+      "C-67890,Lightly Played,1,0,1.00",
+    ].join("\n");
+    expect(parseTcgplayerFullExport({ csv, surface: "staged" }, { maxRecords: 10 })).toMatchObject({
+      kind: "parsed",
+      parsedRowCount: 1,
+      rows: [{ externalKey: "product:12345" }],
+    });
+    expect(parseTcgplayerFullExportWithDiagnostics({ csv, surface: "staged" }, { maxRecords: 10 })).toEqual({
+      parsed: expect.objectContaining({ parsedRowCount: 1 }),
+      customListingRowCount: 2,
+    });
+    expect(
+      parseTcgplayerFullExport(
+        {
+          csv: [stagedHeader.join(","), "C-12345,Near Mint,1,0,1.00", "C-12345,Near Mint,2,0,2.00"].join("\n"),
+          surface: "staged",
+        },
+        { maxRecords: 10 },
+      ),
+    ).toEqual({ kind: "refused", reason: "duplicate-row-identity" });
+  });
+
+  it("refuses an export made entirely of custom listings as empty", () => {
+    const csv = [stagedHeader.join(","), "C-12345,Near Mint,1,0,1.00"].join("\n");
+    expect(parseTcgplayerFullExport({ csv, surface: "staged" }, { maxRecords: 10 })).toEqual({
+      kind: "refused",
+      reason: "empty-export",
     });
   });
 

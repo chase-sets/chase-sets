@@ -70,8 +70,9 @@ use corten::{
 };
 
 use crate::{
-    api::{ApiError, Platform},
+    api::{ApiError, Platform, SearchCategory, SearchResults},
     auth::Viewer,
+    public_read_cache::PublicReadCache,
     text::Pilot,
     views,
 };
@@ -141,6 +142,10 @@ pub struct Config {
     /// email (`GUEST_PAYMENT_CLAIM_LOCAL_RECOVERY_TOKEN_ENABLED`: `1`, `true`, `yes` or `on`, never where
     /// `NODE_ENV` or `DEPLOYMENT_ENVIRONMENT` is `production`, as marketplace decides).
     pub claim_token_entry: bool,
+    /// Short-lived anonymous Discovery read models. These never hold page markup or account data.
+    pub search_results_cache: PublicReadCache<SearchResults>,
+    pub search_categories_cache: PublicReadCache<Vec<SearchCategory>>,
+    pub search_category_cache: PublicReadCache<Option<SearchCategory>>,
 }
 
 impl Config {
@@ -158,6 +163,9 @@ impl Config {
                 std::env::var("GUEST_PAYMENT_CLAIM_LOCAL_RECOVERY_TOKEN_ENABLED").ok().as_deref(),
                 [std::env::var("NODE_ENV").ok(), std::env::var("DEPLOYMENT_ENVIRONMENT").ok()],
             ),
+            search_results_cache: PublicReadCache::default(),
+            search_categories_cache: PublicReadCache::default(),
+            search_category_cache: PublicReadCache::default(),
         }
     }
 
@@ -214,7 +222,8 @@ pub mod url {
     pub use cart::{Cart, CartCheckout, CartLock, CartQuantity, CartRemove, DeliveredCart};
     pub use categories::Category;
     pub use channels::{
-        ChannelConnection, ChannelManualSync, ChannelManualSyncDownload, ChannelPublication, ChannelPublications, Channels,
+        ChannelAutomaticSales, ChannelConnection, ChannelManualSync, ChannelManualSyncDownload, ChannelPublication,
+        ChannelPublications, Channels,
     };
     pub use checkout::{BuyCheckout, BuyConfirmation};
     pub use checkout_start::CheckoutStart;
@@ -1429,6 +1438,12 @@ pub mod url {
             pub place: crate::channels::ConnectionPlace,
         }
 
+        /// A TCGplayer connection's automatic-sales switch: on or off.
+        #[route("/account/channels/{id}/automatic-sales", post = crate::channels::automatic_sales)]
+        pub struct ChannelAutomaticSales<'a> {
+            pub id: &'a str,
+        }
+
         /// A connection's manual sync writes, but an export's ingest and the download.
         #[route("/account/channels/{id}/manual-sync", post = crate::channels::manual_sync)]
         pub struct ChannelManualSync<'a> {
@@ -1763,12 +1778,13 @@ pub mod url {
             pub action: &'a str,
         }
 
-        /// A label batch's bought labels of one `size` (`4x6` or `7x3`) as one PDF in package
-        /// order, to print (`batch` names it).
+        /// A label batch's bought labels of one `size` (`4x6` or `7x3`) and `mode` (`test` or
+        /// `production`) as one PDF in package order, to print (`batch` names it).
         #[route("/account/sales/shipments/postage/labels", get = crate::batch_documents::labels)]
         pub struct PostageLabels<'a> {
             pub batch: Option<&'a str>,
             pub size: Option<&'a str>,
+            pub mode: Option<&'a str>,
         }
 
         /// The command center (see `command_center`); its actions post to it.
@@ -2112,6 +2128,7 @@ pub(super) fn app_with_middleware<M: corten::middleware::Middleware>(config: Con
         .layer(platform::telemetry::Spans)
         // Probe route matches in tests at the same stage as the production middleware.
         .middleware(middleware)
+        // Dates in the visitor's zone: Corten keeps the browser's time zone in the corten-zone cookie.
         .client_zone()
         // The cart's count in the shell, read beside each whole page (`crate::chrome`).
         .layout_read(crate::chrome::CartCount(shared.clone()))

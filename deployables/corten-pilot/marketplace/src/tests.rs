@@ -653,6 +653,10 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "channeler" => actor(&["channels.view", "channels.manage"]),
             "channel_reader" => actor(&["channels.view"]),
             "channel_stock" => actor(&["channels.view", "inventory.view"]),
+            // TCGplayer automatic sales: `sales_switcher` may turn them on and off, `sales_reader`
+            // may only see them.
+            "sales_switcher" => actor(&["channels.view", "channels.manage", "orders.view", "orders.manage"]),
+            "sales_reader" => actor(&["channels.view", "orders.view"]),
             // A buyer at checkout who may see the wallet and saved addresses and save a card; the
             // `terms_` buyers accept the Terms of Service as `terms_api` says.
             // The `withheld_`, `eligible_`, `held_` and `wallet_` buyers hold the wallets `wallet_of` says.
@@ -3404,6 +3408,9 @@ impl Pilot {
             stripe_publishable_key: Some("pk_stand_in_pilot".into()),
             indexing: true,
             claim_token_entry: false,
+            search_results_cache: Default::default(),
+            search_categories_cache: Default::default(),
+            search_category_cache: Default::default(),
         };
         (stand, config)
     }
@@ -3548,6 +3555,38 @@ async fn a_cold_navigation_keeps_the_same_authenticated_shell_as_a_personalized_
     assert!(html.contains(r#"data-theme="dark""#));
     let key = html.split_once(r#"name="corten-shell" content=""#).unwrap().1.split('"').next().unwrap();
     assert_eq!(headers["corten-shell"], key);
+}
+
+#[tokio::test]
+async fn anonymous_document_warms_public_search_reads_for_navigation_but_a_member_navigation_does_not() {
+    let pilot = Pilot::new().await;
+    let uri = "/categories/singles-x1?q=pika";
+
+    let (status, _, html) = pilot.send(get(uri, None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Singles"), "{html}");
+    let initial_reads = exact_read_count(&pilot, "/api/marketplace/categories")
+        + exact_read_count(&pilot, "/api/marketplace/categories/singles-x1")
+        + prefix_read_count(&pilot, "/api/marketplace/items?");
+    assert_eq!(initial_reads, 3, "anonymous document should populate category and result reads");
+
+    let mut second = get(uri, None);
+    second.headers_mut().insert("corten", "nav".parse().unwrap());
+    let (status, _, _) = pilot.send(second).await;
+    assert_eq!(status, StatusCode::OK);
+    let cached_reads = exact_read_count(&pilot, "/api/marketplace/categories")
+        + exact_read_count(&pilot, "/api/marketplace/categories/singles-x1")
+        + prefix_read_count(&pilot, "/api/marketplace/items?");
+    assert_eq!(cached_reads, initial_reads, "the second anonymous navigation should use cached public reads");
+
+    let mut member = get(uri, Some("buyer"));
+    member.headers_mut().insert("corten", "nav".parse().unwrap());
+    let (status, _, _) = pilot.send(member).await;
+    assert_eq!(status, StatusCode::OK);
+    let fresh_reads = exact_read_count(&pilot, "/api/marketplace/categories")
+        + exact_read_count(&pilot, "/api/marketplace/categories/singles-x1")
+        + prefix_read_count(&pilot, "/api/marketplace/items?");
+    assert!(fresh_reads > cached_reads, "member navigation must not consume the anonymous cache");
 }
 
 #[tokio::test]
@@ -4811,6 +4850,10 @@ async fn an_empty_cart_offers_to_keep_shopping() {
     let page = text(&html);
     assert!(page.contains("Your buy cart is empty"), "{page}");
     assert!(page.contains("Checkout protection stays visible"), "{page}");
+    assert!(
+        html.contains(r#"class="cart-item__empty cart-item__cart-empty""#),
+        "the empty cart keeps the focused empty-state treatment: {html}"
+    );
     assert!(html.contains(r#"href="http://localhost:7753/search">Keep shopping<"#), "{html}");
     assert!(!page.contains("Estimated item subtotal"), "no subtotal or checkout bar: {page}");
 }
@@ -5016,7 +5059,9 @@ async fn the_shell_has_the_account_menu_the_bottom_bar_and_a_visitors_cart_hidde
     assert_eq!(cart_badges(&html), [(String::new(), true), (String::new(), true)], "{shell}");
     let (_, _, html) = pilot.send(get("/offline", None)).await;
     assert!(
-        !html.contains("<nav") && html.contains(r#"<body class="page-canvas__canvas"><main id="main-content" tabindex="-1">"#),
+        !html.contains("<nav")
+            && html.contains(r#"<body class="page-canvas__canvas">"#)
+            && html.contains(r#"id="main-content" tabindex="-1""#),
         "the offline page has no shell, nor room for its bar: {html}"
     );
 }
@@ -5036,7 +5081,7 @@ async fn the_shell_has_the_skip_link_the_brand_and_the_header_search() {
         // The skip link is the body's first element, before the bar, and leads to <main>.
         let skip = body.split_once('>').unwrap().1;
         assert!(skip.starts_with(r##"<a class="market-nav__skip" href="#main-content">Skip to main content</a><nav"##), "{skip}");
-        assert!(html.contains(r#"<main id="main-content" tabindex="-1">"#), "{html}");
+        assert!(html.contains(r#"id="main-content" tabindex="-1""#), "{html}");
         // One bar holds the search, and the script names its boxes.
         let nav = shell.split_once("<nav").unwrap().1;
         assert_eq!(shell.matches(r#"role="search""#).count(), 1, "{shell}");
@@ -8008,6 +8053,17 @@ async fn the_mobile_dock_links_to_the_rail_on_each_side_or_to_the_options() {
     let bar = dock(&html);
     assert_eq!(hrefs(&bar, "Select options"), ["#select-options"], "{bar}");
     assert!(!bar.contains("#rail-title"), "{bar}");
+    let summary_start = html.find(r#"id="market-summary""#).expect("the market summary");
+    let summary = &html[summary_start..summary_start + html[summary_start..].find("</section>").unwrap()];
+    assert!(summary.contains("Choose options") && summary.contains(r##"href="#select-options""##), "{summary}");
+    let (_, _, html) = pilot.send(get("/items/unlisted?dimension.dim_form=chc_raw&dimension.dim_condition=chc_nm", None)).await;
+    let summary_start = html.find(r#"id="market-summary""#).expect("the complete market summary");
+    let summary = &html[summary_start..summary_start + html[summary_start..].find("</section>").unwrap()];
+    assert!(
+        summary.contains(r#"class="item-detail__empty item-detail__market-empty""#),
+        "the unavailable market uses the deliberate empty state: {summary}"
+    );
+    assert!(summary.contains("No active listings") && summary.contains("Sellers have not published inventory"), "{summary}");
 }
 
 #[tokio::test]
@@ -8251,10 +8307,7 @@ async fn search_sends_its_terms_and_draws_results_filters_and_load_more() {
     }
     assert!(!read.contains_key("priceMax"), "a price with a leading zero is no price: {read:?}");
     assert_eq!(html.matches(r#"<li id="result-"#).count(), 24);
-    assert_eq!(
-        html.matches(r#"class="search-page__no-image"><svg class="icon__icon" viewBox="0 0 24 24" aria-hidden="true""#).count(),
-        24
-    );
+    assert_eq!(html.matches(r#"class="search-page__no-image" role="img" aria-label="Default product image""#).count(), 24);
     assert!(html.contains("Showing 24 of 30 results in All Categories"), "{html}");
     // A result links to its item with the dimension filter, Buy first when it has listings.
     assert!(html.contains(r#"href="/items/card-1?dimension.dim_grade=chc_10""#), "{html}");
@@ -8541,10 +8594,32 @@ async fn a_category_page_searches_in_it_and_the_landing_offers_categories() {
     assert!(html.contains("Search results in Singles"), "{html}");
     assert!(html.contains(r#"<form id="search-form" class="#) && html.contains(r#"action="/categories/singles-x1""#), "{html}");
     assert!(html.contains(r#"aria-current="page">Singles (7)"#), "{html}");
+    assert!(html.contains(r#"href="/items/card-1"#), "category result links keep their typed route: {html}");
+    assert!(!html.contains(r#"href="/items/card-1" data-no-prefetch"#), "category result links keep prefetch enabled: {html}");
     // `/search` with nothing asked is the landing: the headline, and the categories as chips.
     let (status, _, html) = pilot.send(get("/search", None)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Find trading cards worth "), "{html}");
+    assert!(html.contains(r#"id="marketplace-orientation-rail-title""#), "discovery uses the shared orientation rail: {html}");
+    assert!(html.contains("Browse categories"), "discovery orientation has a clear title: {html}");
+    assert!(html.contains(r#"data-cta="discovery_orientation_browse""#), "discovery orientation keeps the browse path: {html}");
+    assert!(
+        html.contains(r#"href="/search" data-cta="discovery_orientation_browse""#),
+        "the typed public browse route is present: {html}"
+    );
+    assert!(
+        !html.contains(r#"href="/search" data-no-prefetch data-cta="discovery_orientation_browse""#),
+        "the typed public browse route keeps Corten prefetch enabled: {html}"
+    );
+    assert!(
+        html.contains(r#"data-cta="discovery_orientation_categories""#),
+        "discovery orientation keeps the category path: {html}"
+    );
+    assert!(html.contains(r#"data-cta="discovery_orientation_save""#), "discovery orientation keeps the save path: {html}");
+    assert!(
+        html.contains("href=\"#discovery-categories\" data-cta=\"discovery_orientation_categories\""),
+        "category orientation lands on a real anchor: {html}"
+    );
     let chip = html
         .split_once(r#"<a class="search-page__chip" href="/categories/singles-x1">"#)
         .and_then(|(_, rest)| rest.split_once("</a>"))
@@ -8569,14 +8644,20 @@ async fn the_home_page_shows_the_featured_categories_and_the_newest_items_until_
     assert!(html.contains(">Featured categories</h2>"), "{html}");
     assert!(html.contains(">Raw and graded single cards.</p>") && html.contains(">12 items</p>"), "{html}");
     assert!(html.contains(r#"href="/categories/singles-x1">Browse Singles</a>"#), "{html}");
+    assert!(
+        !html.contains(r#"href="/categories/singles-x1" data-no-prefetch"#),
+        "home category links keep Corten prefetch enabled: {html}"
+    );
     assert!(html.contains(">New arrivals</h2>"), "{html}");
     assert!(html.contains(r#"href="/search?sort=newest">Browse all new arrivals</a>"#), "{html}");
-    assert_eq!(html.matches(">View item</a>").count(), 3, "{html}");
-    assert_eq!(
-        html.matches(r#"class="search-page__no-image"><svg class="icon__icon" viewBox="0 0 24 24" aria-hidden="true""#).count(),
-        3
+    assert!(
+        !html.contains(r#"href="/search?sort=newest" data-no-prefetch"#),
+        "home shelf links keep Corten prefetch enabled: {html}"
     );
+    assert_eq!(html.matches(">View item</a>").count(), 3, "{html}");
+    assert_eq!(html.matches("Default product image").count(), 6, "missing catalog art has an intentional label: {html}");
     assert!(html.contains(r#"href="/items/card-1">View item</a>"#), "{html}");
+    assert!(!html.contains(r#"href="/items/card-1" data-no-prefetch"#), "home item cards keep Corten prefetch enabled: {html}");
     // The shelf is in place of the results, and the address it stands for is the search's.
     assert!(!html.contains(r#"<li id="result-"#), "{html}");
     assert!(html.contains(r#"<link rel="canonical" href="http://localhost:7753/search" "#), "{html}");
@@ -14244,6 +14325,16 @@ const LISTINGS: &str = "/account/listings";
 fn list_calls(pilot: &Pilot, path: &str) -> Vec<String> {
     let calls = pilot.stand.calls.lock().unwrap();
     calls.iter().filter(|c| c.path.starts_with(path)).map(|c| format!("{} {} {}", c.method, c.path, c.body)).collect()
+}
+
+fn exact_read_count(pilot: &Pilot, path: &str) -> usize {
+    let calls = pilot.stand.calls.lock().unwrap();
+    calls.iter().filter(|call| call.method == Method::GET && call.path == path).count()
+}
+
+fn prefix_read_count(pilot: &Pilot, prefix: &str) -> usize {
+    let calls = pilot.stand.calls.lock().unwrap();
+    calls.iter().filter(|call| call.method == Method::GET && call.path.starts_with(prefix)).count()
 }
 
 /// The Listing changes the pilot asked Marketplace to prepare, as it sent them.
@@ -25017,7 +25108,11 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         | "conn_review"
         | "conn_held_review_listings"
         | "conn_staged_applied"
-        | "conn_moving_live" => Some("active"),
+        | "conn_moving_live"
+        | "conn_sales_on"
+        | "conn_sales_wrong"
+        | "conn_sales_down"
+        | "conn_sales_refused" => Some("active"),
         "conn_paused" => Some("paused"),
         _ => None,
     };
@@ -25066,6 +25161,9 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             if let Some(manual) = command.strip_prefix("manual-sync") {
                 return Some(manual_sync_api(method, id, manual, query, body));
             }
+            if command == "automatic-sales" {
+                return Some(automatic_sales_api(method, id, body));
+            }
             match (method, command) {
                 ("GET", "") => Json(connection(id, status)).into_response(),
                 ("GET", "market-coverage") => {
@@ -25089,6 +25187,44 @@ fn channels_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             }
         }
     })
+}
+
+/// A connection's automatic sales, as Channels answers them: `conn_active` and `conn_paused` are
+/// off and never read; `conn_sales_on` is on, read, needs a sign-in and has two orders to check and
+/// one waiting; `conn_sales_wrong` is on with another seller signed in and an address that is not
+/// https; `conn_sales_down` cannot be read or changed (503); `conn_sales_refused` cannot record
+/// sales (409). A change answers the state it asked for.
+fn automatic_sales_api(method: &str, id: &str, body: &str) -> Response {
+    let state = |enabled: bool| {
+        json!({ "enabled": enabled, "absorbFrom": if enabled { json!("2026-12-21T15:00:00.000Z") } else { Value::Null },
+                "snapshotCapturedAt": null, "revision": 1, "lastReadAt": null, "signIn": null, "recoveryUrl": null,
+                "openGaps": 0, "openAttention": 0 })
+    };
+    match (method, id) {
+        (_, "conn_sales_down") => refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "unavailable"),
+        ("POST", "conn_sales_refused") => refusal(StatusCode::CONFLICT, "connection-not-active", "connection-not-active"),
+        ("POST", _) => match serde_json::from_str::<Value>(body).ok().and_then(|sent| sent["enabled"].as_bool()) {
+            Some(enabled) => Json(state(enabled)).into_response(),
+            None => refusal(StatusCode::BAD_REQUEST, "invalid-input", "invalid-input"),
+        },
+        ("GET", "conn_sales_on") => {
+            let mut on = state(true);
+            on["lastReadAt"] = json!("2026-12-21T16:30:00.000Z");
+            on["signIn"] = json!("sign-in");
+            on["recoveryUrl"] = json!("https://seller-portal.example/");
+            on["openAttention"] = json!(2);
+            on["openGaps"] = json!(1);
+            Json(on).into_response()
+        }
+        ("GET", "conn_sales_wrong") => {
+            let mut on = state(true);
+            on["signIn"] = json!("wrong-seller");
+            on["recoveryUrl"] = json!("http://seller-portal.example/");
+            Json(on).into_response()
+        }
+        ("GET", _) => Json(state(false)).into_response(),
+        _ => refusal(StatusCode::BAD_REQUEST, "invalid-input", "invalid-input"),
+    }
 }
 
 /// Channels' eBay Sandbox calls, as it answers them: consent lists two scopes, three with
@@ -25707,6 +25843,153 @@ async fn channels_lists_the_connections_by_status_and_page_and_shows_a_connectio
     assert_eq!(status, StatusCode::OK, "{html}");
     let words = text(&html);
     assert!(words.contains("Publication") && words.contains("missing") && words.contains("2 mappings to review"), "{words}");
+}
+
+const SALES_SWITCH: &str = "/account/channels/conn_active/automatic-sales";
+
+/// What the page sent Channels' automatic-sales switch: the connection's path and the body.
+fn sales_writes(pilot: &Pilot) -> Vec<(String, String)> {
+    let calls = pilot.stand.calls.lock().unwrap();
+    calls
+        .iter()
+        .filter(|c| c.method == Method::POST && c.path.ends_with("/automatic-sales"))
+        .map(|c| (c.path.clone(), c.body.clone()))
+        .collect()
+}
+
+#[tokio::test]
+async fn automatic_sales_shows_one_switch_with_what_it_does_and_its_order_reads_for_who_may_see_orders() {
+    let pilot = Pilot::new().await;
+    let sales_reads = |pilot: &Pilot| {
+        pilot
+            .stand
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c.method == Method::GET && c.path.ends_with("/automatic-sales"))
+            .count()
+    };
+    // Without orders.view the switch is neither read nor shown.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_active", Some("channeler"))).await;
+    assert!(!text(&html).contains("Record TCGplayer sales automatically"), "{html}");
+    assert_eq!(sales_reads(&pilot), 0);
+
+    // Off: one switch, what it does, how it works behind a disclosure, and no reads yet.
+    let (status, _, html) = pilot.send(get("/account/channels/conn_active", Some("sales_switcher"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for expected in [
+        "Automatic sales",
+        "Record TCGplayer sales automatically",
+        "Off. Sales are not recorded automatically.",
+        "Sales after the time you turn this on reduce your Chase Sets stock. Earlier orders stay history only.",
+        "How automatic sales work",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(html.contains(r#"action="/account/channels/conn_active/automatic-sales" data-patch"#), "{html}");
+    assert!(html.contains(r#"name="enabled" value="true""#) && html.contains(r#"aria-checked="false""#), "{html}");
+    assert_eq!(html.matches(r#"role="switch""#).count(), 1, "{html}");
+    assert!(html.contains("<details>") && html.contains("<summary>How automatic sales work</summary>"), "{html}");
+    assert!(!words.contains("Last read of your TCGplayer orders"), "no reads while off: {words}");
+    assert!(!words.to_lowercase().contains("caught up"), "{words}");
+
+    // A reader sees the words without the switch.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_active", Some("sales_reader"))).await;
+    assert!(text(&html).contains("Record TCGplayer sales automatically") && !html.contains(r#"role="switch""#), "{html}");
+
+    // On: since when, the last read, the sign-in with its one recovery, and the orders to check.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_sales_on", Some("sales_switcher"))).await;
+    let words = text(&html);
+    for expected in [
+        "On. Counting sales from",
+        "Last read of your TCGplayer orders",
+        "Sign in to TCGplayer in your paired browser",
+        "Sales are not recorded until it can read your orders again.",
+        "Open TCGplayer",
+        "Orders to check",
+        "Orders waiting to record",
+        "Check orders on Seller Desk",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(!words.contains("Not read yet") && !words.to_lowercase().contains("caught up"), "{words}");
+    assert!(html.contains(r#"name="enabled" value="false""#) && html.contains(r#"aria-checked="true""#), "{html}");
+    assert_eq!(html.matches("data-sales-recovery").count(), 1, "{html}");
+    assert!(html.contains(r#"href="https://seller-portal.example/""#), "{html}");
+    assert!(html.contains(r#"href="/account/desk""#), "{html}");
+
+    // Another seller signed in, never read, and an address that is not https is no link.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_sales_wrong", Some("sales_switcher"))).await;
+    let words = text(&html);
+    assert!(words.contains("signed in to a different TCGplayer seller") && words.contains("Not read yet"), "{words}");
+    assert!(!html.contains("data-sales-recovery") && !words.contains("Orders to check"), "{html}");
+    assert!(!words.contains("Check orders on Seller Desk"), "{words}");
+
+    // A failed read says so and the page still answers.
+    let (status, _, html) = pilot.send(get("/account/channels/conn_sales_down", Some("sales_switcher"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(text(&html).contains("Automatic sales could not be loaded.") && !html.contains(r#"role="switch""#), "{html}");
+
+    // A paused connection shows it; one pending setup neither shows nor reads it.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_paused", Some("sales_switcher"))).await;
+    assert!(text(&html).contains("Record TCGplayer sales automatically"), "{html}");
+    let before = sales_reads(&pilot);
+    let (_, _, html) = pilot.send(get("/account/channels/conn_pending", Some("sales_switcher"))).await;
+    assert!(!text(&html).contains("Record TCGplayer sales automatically"), "{html}");
+    assert_eq!(sales_reads(&pilot), before);
+}
+
+#[tokio::test]
+async fn automatic_sales_turns_on_and_off_in_place_or_back_at_the_switch_and_says_what_was_refused() {
+    let pilot = Pilot::new().await;
+    // Without a script: the other state is sent and the page returns to the switch.
+    let (status, headers, _) = pilot.send(post(SALES_SWITCH, "sales_switcher", "enabled=true", false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/account/channels/conn_active#automatic-sales");
+    assert_eq!(
+        sales_writes(&pilot),
+        [("/api/channels/connections/conn_active/automatic-sales".to_owned(), r#"{"enabled":true}"#.to_owned())]
+    );
+    // With a script: Channels' answer replaces the panel.
+    let (status, _, html) = pilot.send(post(SALES_SWITCH, "sales_switcher", "enabled=false", true)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"id="automatic-sales""#) && html.contains(r#"aria-checked="false""#), "{html}");
+    assert!(text(&html).contains("Off. Sales are not recorded automatically."), "{html}");
+    assert_eq!(sales_writes(&pilot).last().unwrap().1, r#"{"enabled":false}"#);
+    let (_, _, html) = pilot.send(post(SALES_SWITCH, "sales_switcher", "enabled=true", true)).await;
+    assert!(text(&html).contains("On. Counting sales from") && html.contains(r#"aria-checked="true""#), "{html}");
+
+    // A form the page never draws is refused before Channels is asked.
+    let sent = sales_writes(&pilot).len();
+    let (status, _, html) = pilot.send(post(SALES_SWITCH, "sales_switcher", "enabled=maybe", true)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&html).contains("Automatic sales could not be changed. Try again."), "{html}");
+    assert_eq!(sales_writes(&pilot).len(), sent);
+    // A connection that cannot record sales says so, in place and on the page.
+    let refused = "/account/channels/conn_sales_refused/automatic-sales";
+    let (status, _, html) = pilot.send(post(refused, "sales_switcher", "enabled=true", true)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(text(&html).contains("can be turned on only while this connection is active or paused"), "{html}");
+    assert!(html.contains(r#"role="switch""#), "the switch as it is now: {html}");
+    let (status, _, html) = pilot.send(post(refused, "sales_switcher", "enabled=true", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(text(&html).contains("can be turned on only while this connection is active or paused"), "{html}");
+    assert!(text(&html).contains("Open on marketplace"), "the whole connection page: {html}");
+    // Channels failing is a 502 that keeps the panel.
+    let (status, _, html) =
+        pilot.send(post("/account/channels/conn_sales_down/automatic-sales", "sales_switcher", "enabled=true", true)).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(text(&html).contains("Automatic sales could not be changed. Try again."), "{html}");
+
+    // Who may change it: channels.manage and orders.manage, before Channels is asked.
+    let sent = sales_writes(&pilot).len();
+    for session in ["sales_reader", "channeler"] {
+        let (status, _, _) = pilot.send(post(SALES_SWITCH, session, "enabled=true", false)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{session}");
+    }
+    assert_eq!(sales_writes(&pilot).len(), sent);
 }
 
 const EBAY_SCREEN: &str = "/account/channels/ebay";
@@ -28007,7 +28290,7 @@ fn postage_api(action: &str, body: &str) -> Response {
             let lines = |title: &str| json!([{"itemTitle":title,"quantity":2}]);
             Json(json!({
                 "attempt":"123e4567-e89b-42d3-a456-426614174000","packageCount":2,"labelCount":0,"testLabelCount":1,"labelsReady":false,"omittedCount":0,
-                "sheets":[{"size":"4x6","count":1,"testCount":1}],
+                "sheets":[{"size":"4x6","mode":"test","count":1,"testCount":1},{"size":"4x6","mode":"production","count":1,"testCount":0}],
                 "packages":[
                     {"number":1,"shipTo":to,"shipFrom":from,"state":"bought","labelUrl":"https://labels.test/1.pdf","testLabel":true,"orders":[
                         {"externalOrderReference":"SHOP-51","lines":lines("Charizard ex")},
@@ -28020,7 +28303,11 @@ fn postage_api(action: &str, body: &str) -> Response {
             }))
             .into_response()
         }
-        "labels" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174000" && sent["size"] == "4x6" => {
+        "labels"
+            if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174000"
+                && sent["size"] == "4x6"
+                && (sent["mode"] == "test" || sent["mode"] == "production") =>
+        {
             ([("content-type", "application/pdf"), ("x-label-count", "1")], "%PDF-1.4 stand-in sheet").into_response()
         }
         "labels" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174000" => (
@@ -28362,23 +28649,34 @@ async fn printing_a_label_batch_opens_each_label_size_as_one_pdf() {
     let (_, _, page) =
         pilot.send(get(&format!("/account/sales/shipments/postage/documents?batch={batch}"), Some("shipper"))).await;
     let shown = text(&page);
-    assert!(shown.contains("Print 1 4x6 label") && shown.contains("Show each label"), "{shown}");
     assert!(
-        page.contains(&format!("/account/sales/shipments/postage/labels?batch={batch}")) && page.contains("size=4x6"),
+        shown.contains("Print 1 4x6 test label") && shown.contains("Print 1 4x6 live label") && shown.contains("Show each label"),
+        "{shown}"
+    );
+    assert!(
+        page.contains(&format!("/account/sales/shipments/postage/labels?batch={batch}"))
+            && page.contains("size=4x6")
+            && page.contains("mode=test"),
         "{page}"
     );
+    assert!(page.contains("mode=production"), "{page}");
     // Each package's own label stays one click away, under the sheet.
     assert!(page.contains(r#"href="https://labels.test/1.pdf""#), "{page}");
 
     let sheet = |batch: &str, size: &str| {
-        get(&format!("/account/sales/shipments/postage/labels?batch={batch}&size={size}"), Some("shipper"))
+        get(&format!("/account/sales/shipments/postage/labels?batch={batch}&size={size}&mode=test"), Some("shipper"))
     };
     let (status, headers, pdf) = pilot.send(sheet(batch, "4x6")).await;
     assert_eq!(status, StatusCode::OK, "{pdf}");
     assert_eq!(headers["content-type"], "application/pdf");
-    assert_eq!(headers["content-disposition"], r#"inline; filename="labels-4x6.pdf""#);
+    assert_eq!(headers["content-disposition"], r#"inline; filename="labels-4x6-test.pdf""#);
     assert_eq!(headers["cache-control"], "private, no-store");
     assert!(pdf.starts_with("%PDF-"), "{pdf}");
+    let (status, headers, pdf) = pilot
+        .send(get(&format!("/account/sales/shipments/postage/labels?batch={batch}&size=4x6&mode=production"), Some("shipper")))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{pdf}");
+    assert_eq!(headers["content-disposition"], r#"inline; filename="labels-4x6-production.pdf""#);
     let (status, _, none) = pilot.send(sheet(batch, "7x3")).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(
@@ -28393,6 +28691,13 @@ async fn printing_a_label_batch_opens_each_label_size_as_one_pdf() {
     assert!(text(&odd).contains("We couldn’t find that batch."), "{odd}");
     let (status, _, missing) = pilot.send(sheet("123e4567-e89b-42d3-a456-426614174999", "4x6")).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+    let (status, _, missing_mode) =
+        pilot.send(get(&format!("/account/sales/shipments/postage/labels?batch={batch}&size=4x6"), Some("shipper"))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing_mode}");
+    let (status, _, unknown_mode) = pilot
+        .send(get(&format!("/account/sales/shipments/postage/labels?batch={batch}&size=4x6&mode=sandbox"), Some("shipper")))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{unknown_mode}");
 }
 
 /// The Marketplace public projection, deliberately ordered with another seller first.

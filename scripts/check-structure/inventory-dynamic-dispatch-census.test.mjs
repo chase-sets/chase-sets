@@ -1005,12 +1005,13 @@ export type InventoryServices = Existing & { syntheticNew: Existing["holds"] };`
       unrelated: partition.callers.length - retained.length,
     });
     // marketplace-web's route modules held 21 retained callers; they left with that deployable.
-    // The Corten marketplace's header search reads its recent searches with localStorage.getItem (unrelated).
+    // Deleting the TypeScript modules no served page used (header search, search restoration and loader cache,
+    // the agent grant detail page and the standalone theme toggle) removed six unrelated browser-storage callers.
     // The unused Pricing request SKU gateway accounted for one retained reader before its removal.
     // Both platform hosts bind Fulfillment's account-scoped sale location reader.
     // Inventory's connector Live export shadow reads one account-scoped storage location (retained reader).
     expect([partition.callers.length, retained.length, partition.callers.length - retained.length]).toEqual([
-      137, 118, 19,
+      131, 118, 13,
     ]);
     expect(built.diagnostics).toEqual(result.diagnostics);
     expect(built.scanned).toEqual(result.scanned);

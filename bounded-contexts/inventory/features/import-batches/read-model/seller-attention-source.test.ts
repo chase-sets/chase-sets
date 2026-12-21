@@ -55,6 +55,10 @@ describe("createImportResolutionAttentionSourceFromReadModel", () => {
     const items = await createImportResolutionAttentionSourceFromReadModel({ query } as never).load(CONTEXT);
 
     expect(query).toHaveBeenCalledWith(expect.stringContaining("row.resolution_status = 'unresolved'"), ["acct-1"]);
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining("NULLIF(row.raw_row->>'importSkipReason', '') IS NULL"),
+      ["acct-1"],
+    );
     expect(query).toHaveBeenCalledWith(expect.not.stringContaining("source_filename"), ["acct-1"]);
     expect(items[0]?.summary.params).toEqual({ reference: "batch-1", count: 2 });
   });

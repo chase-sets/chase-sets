@@ -499,7 +499,7 @@ button.button {
   .totals {
     scroll-margin-block-end: calc(var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px) + 7rem);
   }
-  .stack:not(:focus-within) .bar,
+  .stack:not(:has(:focus)) .bar,
   .stack:has(.quote:focus, .totals:focus) .bar,
   .stack .bar:focus-within {
     position: sticky;
@@ -601,6 +601,23 @@ summary.savings-title {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-surface-2);
+}
+.cart-empty {
+  max-width: 58rem;
+  margin-inline: auto;
+}
+.cart-empty > p:first-child {
+  font-size: 1.125rem;
+  letter-spacing: -0.01em;
+}
+.cart-empty > p:nth-child(2) {
+  max-width: 42rem;
+}
+.cart-empty .cue {
+  max-width: 48rem;
+}
+.cart-empty > p:last-child {
+  margin-top: var(--space-1);
 }
 .empty p {
   margin: 0;

@@ -259,20 +259,22 @@ const projectionRunner = {
       "59ad24e552945f692ba38aad575d8851043b94449e282a4c2e8e768d33e749f2",
   },
   consumers: {
-    "src/postgres/recovery.rs": "865f560eb6f10032ea664e31f54028c90188c736170b28ac99dbfa7fbebaf6f8",
-    "src/postgres/retry.rs": "a26d8980b5084de19233be2978dbf274c027be6e4a444f0c400a0e32e3771424",
+    "src/postgres/recovery.rs": "a771a2fcf04a7fc967302b84dffef77a53225c781b2ad09d1f3c67b1f5fd8568",
+    "src/postgres/retry.rs": "195965d9a0af458a458f4ea68d3c4beb87b7ee7932175c85adf839ef9bdf8d63",
     "src/pass.rs": "6447d309c740fa7b4c71fe02ca7b698b405611177fd630a7a9239a45f5fa4264",
-    "src/postgres.rs": "24b2b5de920cdc0f9ec753ba4e66c8b3e01269b8f51f3706f202be6df6aded8d",
+    "src/postgres.rs": "2cf7755e71fd1d3e240f148cd933926ddc7181977dfbf5c4effbd4a697b0844e",
     "src/postgres/row.rs": "f69e4ffc24f9bd412e7b0ef05548bb7cf227fcfc4c393927f91dea8f6af00ea2",
     // Stages and assembles Product Measure Publications for a consumer.
     "src/postgres/measures.rs": "cfbb4870c477e639bc22452a2042080c614ff66208d30d24a5331c2eebe28d13",
-    "src/postgres/realtime.rs": "e20f2fcd30aa43efcaa58638929930e81207b3f818ea3fb514c21a17625bd96e",
-    "src/postgres/source.rs": "7f8cbf1cfa4fd69178b50a81c09fc1aa7102bcbd6b62456c768152d19ad7e104",
-    "src/postgres/target.rs": "f0cb51cd9a90d2f93d2cd31635a6fe77f9a05a901b63bf2d342c5102972a3eea",
-    "src/postgres/lease.rs": "9338c83089c035572886ad10399f561e0995d94c8ff3d310feea64e15aabe08a",
+    "src/postgres/realtime.rs": "9d4f56cc830f38fa2f2822738b3870a42afa1b307395896f88ba49e7d9443e97",
+    "src/postgres/source.rs": "7b5059ec0b7026e82a521233c6a00a0606c944455851de8a12c58ad8b7926b7f",
+    "src/postgres/target.rs": "6fd4093a97098f4c0959f6e9ce18ea66504900923f0fc50c6db3f3611e5c3aef",
+    "src/postgres/lease.rs": "0e10b6e4c33066d44a4c76f2e49da8e2804eab46bcc07c99900fd8429a20557e",
     // Runs a group's member subscriptions under its one lease.
-    "src/postgres/group.rs": "f99c836f7efa5cf1f573cb76f6c4f036679ced04992b1a39850e77f52ff45f19",
-    "src/postgres/handler.rs": "8723a6aa3e2c29a8c13ff3f0400688c59b2f238813dc9b36d638811012a87e23",
+    "src/postgres/group.rs": "5f1a65d3471a4f6be750c0fd54bac2715c034dbdf58a41fa417ab8d28df6f035",
+    // Recovers and retries a group's member subscriptions under its one lease.
+    "src/postgres/group_recovery.rs": "38e245506faaf28deb7625a1e344334e89305a039ad86da8141f509941acb9e8",
+    "src/postgres/handler.rs": "3e2cd1223278d903a8d3b9237dd7dde8b862581eb2fda0cfedbcacce8ebec0c8",
   },
 };
 const categoryWriter = {
@@ -301,13 +303,15 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "5b025e1e04acc3b42c39f0c7c4b553c7962a63460a759eba3cb9cd1ebe83241f",
+  manifest: "ed176c0a18e662345dd28f416842cc10451e1793577298fe6fd4281a1026486e",
   consumers: {
-    "src/bin/discovery-projections.rs": "b91a8db940ea06dfba0731e04662778077663c23a080b9d7863d420392c0be71",
-    "src/projections/config.rs": "d3c8dcbceba2adc119944162999c914dba15000788d7278e8fe74dcdc6f15cf3",
+    "src/bin/discovery-projections.rs": "41728971adffc9cf1c60c94951fa4c8574073cd3f767df2e41d4fbce406108c5",
+    "src/projections/config.rs": "d8223300605091f1a1fc2f22794c7c3ff3dd979a31b5ffa62393a8da936f5d4f",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "de4fa611e45a202a2fdd645a0ec3ffa3984b939ede6e064bc2649d7b81111352",
-    "src/projections/tests.rs": "2f51447c39de992a7ababe1924f7e2d37c81a0537cbc20675a521e793450eb13",
+    "src/projections/shared.rs": "0efa509cce078eea624ce235bf43587085723ccc114a91b9555acbca6b1dde3f",
+    "src/projections/tests.rs": "bf8049975b5b2ac80bd05a86e2869c0ba4fee6378ea17607dc592f2562638dbf",
+    // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
+    "src/bin/native-group-census.rs": "6a844adf7d175f129e760a726ba15021c86b39faf0b8502e9ab08bf73bec8102",
   },
 };
 const searchWriter = {
@@ -397,8 +401,8 @@ const feedRowWriter = {
     // The read-only decode census plans facts, builds rows and opens no session.
     "examples/feed_row_decode_census.rs": "bfb0d6f4bd87a1af2644abdf655ee62416e37b6097dd054172454e0f51194b8b",
     "src/envelope.rs": "4a71124ee82744dbb3f7727725d79dea7e304d8cee4cb5bab7bc4ec2da553dfd",
-    "src/lib.rs": "41be2d484101d1e1ffc4834e9bb31a1db92afbed35643c79f2ace45c5a71da31",
-    "src/postgres.rs": "a319443154bb3bfab8b2f8527d618ae0801e64a26f01af96927c1b185b46207d",
+    "src/lib.rs": "8356b3db893eb9544f6b0c202884c15b3eef6e5e88a8bb583fc532e49350c3dd",
+    "src/postgres.rs": "ee3a08f0e622340da26099ac0fc2c34d726f3f26213bcb6234612c640e2f251e",
     "src/postgres/statements.rs": "67905bf95df65768f357269dbe45f0d35b43ec1a739bf3b7dbcd30e9f60b8d6c",
   },
 };
@@ -411,12 +415,12 @@ const standingWriter = {
     "../offer-standing-native/src/lib.rs": "c3e627086a1fd1f4592b069b7a64d37cbb01d9f9abf85ccd19016f5fab923b8b",
   },
   consumers: {
-    "examples/offer_standing_runner_parity.rs": "b390f305b47bc514026f82fe87573b8dde39990ccbfcb9dc2cd68edf1d084b5a",
+    "examples/offer_standing_runner_parity.rs": "1745b694d0c8d627b9ac715937e58ca95617e39a9edcd2d81ea0ed78fd4316c8",
     // The read-only decode census runs the decoder against a stub and opens no session.
     "examples/offer_standing_decode_census.rs": "915eb77aa0ccf77e68070f2909b6ed353d8a913c85f27db1cfcad06aecec1594",
-    "src/lib.rs": "dba85589465118842ed8081736aabbf7fe963410468d4ed001ffb27cb5eded0c",
-    "src/postgres.rs": "e965932346dba64d293d6ca7484b62355f6325ca3db824af23219cb82609adab",
-    "src/tests.rs": "a83eef5f375b1128169cc11963a73096b5b3fbe9e94f9e468283127cc8286323",
+    "src/lib.rs": "33f96415b42d69c28db786bca24c0045555936160393c8d8ec5279f1a576c4da",
+    "src/postgres.rs": "c3fcf48d156efc364aa24c4394124ac5d47bb2ab855c26c46e512a78321fc3b2",
+    "src/tests.rs": "4eb8c27e0efaa5478eaf0a979fd3b729b51f2f8d96024183767c4b053b4c0f03",
   },
 };
 // The item-detail runner holds its statements and reads the shared Fact; it
@@ -548,23 +552,23 @@ const marketWriter = {
     "../../runtime-support/slug-backend/src/lib.rs": "37f6b757c1cc962751f0ea54cfa59984f3a8ab70536da29ef6e37072aaf7cf19",
   },
   consumers: {
-    "examples/market_projection_runner_parity.rs": "624812ab1fd0974cf71406ff129ae4dd5b5138c79337ce1e20c9ef13769f76fb",
+    "examples/market_projection_runner_parity.rs": "b5f7862e4a8461c0e073afeae0662c8613dcdc1b779968ea14ef3f7366927536",
     // The read-only decode census plans facts and opens no session.
     "examples/market_decode_census.rs": "421b275730a1bb4ab04ebc4ee1b9cb3cb0f19f6ceb451f48d577afdbf1ffd7f2",
-    "src/lib.rs": "40a32139c54e5718dcf1c4b332b3625445bf5fb61871a098d3a1a4d800cc8287",
+    "src/lib.rs": "7a34919c8c8a11c73e44cee744312f28d5574cc0622c07278a9da92a3ff9e96d",
     "src/decode.rs": "9e738ef80ba7c73751e8e40c2f61be7d3ea50ce9c3941504b01467fb91186726",
     "src/listing_json.rs": "0c7ebcc8cdd585ed8593326e4267d27584b8fa6e2ed18400552070b26ddd1a1b",
     "src/scoring.rs": "c87ace787b262ca65d9a422f50aac2acc30589b1dba624c9be1df18b6f14b87c",
     "src/tests.rs": "2af438668194bdb133961e68d4ee797bf16a8537ee4f947a6ce54b50d7bbc538",
-    "src/postgres.rs": "99d0a43b23a938cad371a556ac0c056ad37c60d1764553d03e9dfdad03bc7af6",
+    "src/postgres.rs": "2f93c9307d577f266971ff7972057e2dddab0488e67665ff7b61d1b96607e88c",
     "src/postgres/bind.rs": "9af356d306141f98bc903fd0e6bec7825d74901d3dc20380f9b632329cf52d0e",
-    "src/postgres/catalog.rs": "674b9e039e69eab9ccfdee23b0c4fff4bb0b200904ea31cec4b1975838d5167c",
-    "src/postgres/checkout.rs": "3ee903f080ac496f51d1d31558a3bc804bca60488f366630013db70e53e3b6f3",
-    "src/postgres/identity.rs": "2bff34edca6d032b844e29c117c7ebec03d2370d49dbcad5a54a47cdc768f012",
-    "src/postgres/inventory.rs": "911cd4ac2837b43356b8b6053dd03f8fc94f02a2961506a68fac648e35b92016",
+    "src/postgres/catalog.rs": "aae140bbd91ce2e8704e4bf2cfb17811728f1f5e9c221ca6377db22711579902",
+    "src/postgres/checkout.rs": "adbcef116d9ea02de3679c0ff3ae80e76ed79318134855ed6c56d8b0196f25b2",
+    "src/postgres/identity.rs": "fef303a32e36bebff56cf131b3795bc0e847264862b64b126cf78cc4f1b63c73",
+    "src/postgres/inventory.rs": "ce123dc3a3177ab14fcdb623d3d87fc6003d7d9436e04ff6856dc25808f2db83",
     "src/postgres/market.rs": "02cb9bfc57fa599676ccbf89d0d38092194c66470c168a4d1e0806fa3844def0",
-    "src/postgres/marketplace.rs": "983e26f68fa8daef81b7a3292466818fe8f579657134cdda943adc39941187e0",
-    "src/postgres/ordering.rs": "459410717dcdf280e413328c03df568b3a0fd475d7757c3f5025a934fdede133",
+    "src/postgres/marketplace.rs": "e00f4fec5bd458b9c8674d6a78519a5cda39d64de4252bb16738a21b068e8433",
+    "src/postgres/ordering.rs": "70b2102985f7a3238b9b9f368d55fb0fb8e27a5aeab0dbcb2fe3cecf7514dc70",
   },
 };
 // Native projection runners bound only to the shared projection runner, one

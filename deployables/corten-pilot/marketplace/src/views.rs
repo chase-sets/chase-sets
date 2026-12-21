@@ -103,8 +103,8 @@ pub use cart_item::{
     OrderSummary,
 };
 pub use channels_page::{
-    ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage, ChannelsPending, EbayCheckPanel,
-    EbayMatchesPage, EbayPage,
+    AutomaticSalesId, AutomaticSalesPanel, ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage,
+    ChannelsPending, EbayCheckPanel, EbayMatchesPage, EbayPage,
 };
 pub use checkout_page::{BuyConfirmationPage, CheckoutPage, CheckoutRecovery};
 pub use checkout_start_page::CheckoutStartPage;
@@ -177,6 +177,7 @@ pub const COMPONENTS: &[Component] = &[
     theme::TOKENS,
     theme::PageCanvas,
     platform::ui::motion::Motion,
+    platform::ui::motion::page::COMPONENT,
     platform::ui::appearance::AppearanceSheet,
     platform::ui::appearance::handlers::COMPONENT,
     platform::numeric_value::NumericValue,
@@ -185,6 +186,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::brand_mark::BrandMark,
     platform::ui::stack::Stack,
     platform::ui::icon::Icon,
+    platform::ui::orientation::OrientationRail,
     platform::ui::input::Input,
     platform::ui::input_group::InputGroup,
     platform::search::SearchBox,
@@ -599,7 +601,14 @@ pub fn Frame<'a, H: Render, C: Render>(
                 if shell {
                     <MarketNav p={p} req={req} viewer={viewer} />
                 }
-                <main id={MainContentId} tabindex="-1">{children}</main>
+                <main
+                    class={platform::ui::motion::PageTransition {}}
+                    id={MainContentId}
+                    tabindex="-1"
+                    on:connect={platform::ui::motion::page::mount(target, signal)}
+                >
+                    {children}
+                </main>
                 if shell {
                     <MarketPhoneNav p={p} req={req} viewer={viewer} />
                 }

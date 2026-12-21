@@ -21,7 +21,6 @@
     "packages/design-system/src/primitives/tone-icon.tsx": 2,
     "packages/design-system/src/theme/tokens.ts": 24,
     "bounded-contexts/catalog/features/attention-queue/api/contracts.ts": 1,
-    "bounded-contexts/catalog/features/operator-session/domain/extension/background.ts": 2,
     "bounded-contexts/catalog/features/source-observations/api/governance/catalog-integration-data-governance.ts": 1,
     "bounded-contexts/catalog/features/source-observations/api/promotion/promotion-reference-casing-data.ts": 1,
     "bounded-contexts/checkout/features/cart/integrations/reputation/reputation-projection.ts": 11,
@@ -120,7 +119,6 @@
     "deployables/corten-pilot/scripts/export.mjs": 1,
     "deployables/corten-pilot/scripts/smoke-reviews.mjs": 10,
     "deployables/platform-api/__tests__/authoritative-seed-resume-test-support.ts": 1,
-    "deployables/tcgplayer-connector-extension/e2e/pairing-drill-staging.ts": 1,
-    "deployables/tcgplayer-operator-extension/src/background.ts": 1
+    "deployables/tcgplayer-connector-extension/e2e/pairing-drill-staging.ts": 1
   }
 }

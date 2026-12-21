@@ -1,4 +1,5 @@
 use chase_sets_managed_postgres::{ManagedClient, connect};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::task::JoinHandle;
 
@@ -35,6 +36,26 @@ pub trait Projection {
     fn reset(&self, handler: &mut Handler<'_>) -> impl Future<Output = Result<(), Error>> {
         let _ = handler;
         async { Ok(()) }
+    }
+}
+
+/// A borrowed projection is the same projection, so a group's recovery can run
+/// one member pass after another.
+impl<P: Projection> Projection for &P {
+    const REPLAY: Replay = P::REPLAY;
+    const RESET: Option<crate::recovery::Reset> = P::RESET;
+    const STREAM_PREFIXES: &'static [&'static str] = P::STREAM_PREFIXES;
+    const UNHANDLED: &'static [&'static str] = P::UNHANDLED;
+    const ORDER: u32 = P::ORDER;
+    fn apply(
+        &self,
+        handler: &mut Handler<'_>,
+        event: &Fact,
+    ) -> impl Future<Output = Result<(), Error>> {
+        (**self).apply(handler, event)
+    }
+    fn reset(&self, handler: &mut Handler<'_>) -> impl Future<Output = Result<(), Error>> {
+        (**self).reset(handler)
     }
 }
 
@@ -75,6 +96,7 @@ pub async fn truncate_owned_tables(
 }
 
 mod group;
+mod group_recovery;
 mod lease;
 #[cfg(feature = "measures")]
 pub mod measures;
@@ -84,7 +106,11 @@ mod retry;
 pub mod row;
 pub(crate) mod source;
 pub(crate) mod target;
-pub use group::{GroupApplied, GroupPass, MemberPass, Members, run_group_fenced};
+pub use group::{
+    GroupApplied, GroupPass, GroupRebuild, GroupRetry, GroupRound, MemberPass, Members,
+    run_group_fenced,
+};
+pub use group_recovery::{GroupRecovered, GroupRecovery, recover_group_fenced, retry_group_fenced};
 pub use lease::{run_fenced, run_once};
 pub use recovery::{Recovered, Recovery, Request, recover_fenced};
 pub use retry::{
@@ -121,6 +147,25 @@ pub struct Endpoints<'a> {
     pub target: Endpoint<'a>,
     pub control: Endpoint<'a>,
 }
+/// Set by an offline census before its first pass, never by a deployed host:
+/// from then on every source session this process opens refuses writes for
+/// its whole life (default_transaction_read_only), so replaying a deployed
+/// environment's stored facts into a disposable target can only read that
+/// environment. The source reads (pages, the fenced head, streams, audits and
+/// projection checks) are plain reads and an advisory lock, which a read-only
+/// session allows.
+static READ_ONLY_SOURCES: AtomicBool = AtomicBool::new(false);
+
+/// Makes every source session this process opens from now on read-only. There
+/// is no way back: a census process sets it once at start.
+pub fn read_only_sources() {
+    READ_ONLY_SOURCES.store(true, Ordering::SeqCst);
+}
+
+pub(crate) fn sources_read_only() -> bool {
+    READ_ONLY_SOURCES.load(Ordering::SeqCst)
+}
+
 impl Endpoint<'_> {
     /// Startup check only. Every pass reopens and revalidates its sessions.
     pub async fn verify(self) -> Result<(), Error> {
@@ -177,5 +222,28 @@ impl Session {
             .await
             .map_err(|_| Error::Identity)?;
         Ok(s)
+    }
+
+    /// Refuses writes for the rest of this session and confirms it: any
+    /// statement that would write fails with SQLSTATE 25006.
+    /// The setting governs transactions that start after it, so a second
+    /// statement confirms it.
+    async fn read_only(&self) -> Result<(), Error> {
+        let client = self.db.client();
+        client
+            .query_one(
+                "SELECT set_config('default_transaction_read_only','on',false)",
+                &[],
+            )
+            .await
+            .map_err(|_| Error::Identity)?;
+        let row = client
+            .query_one("SELECT current_setting('transaction_read_only')='on'", &[])
+            .await
+            .map_err(|_| Error::Identity)?;
+        if row.try_get::<_, bool>(0).ok() != Some(true) {
+            return Err(Error::Identity);
+        }
+        Ok(())
     }
 }

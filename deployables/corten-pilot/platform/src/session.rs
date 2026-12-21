@@ -73,7 +73,7 @@ impl ColorMode {
     }
 }
 
-// Req has no headers, and a deferred layout read cannot set attributes on <html>.
+// Req has no headers, and a deferred layout read cannot set attributes on <html> (workarounds/open/corten-3481.md).
 // Scope the choice to the request future, never the thread or the shared app state.
 tokio::task_local! {
     static APPEARANCE: (ColorMode, Option<PathAndQuery>);

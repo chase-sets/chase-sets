@@ -4,6 +4,7 @@ import {
   type ChannelExportSchemaPin,
   type ChannelExportSurface,
   type ParsedTcgplayerExport,
+  type TcgplayerExportParseDiagnostics,
   type TcgplayerExportIngestLimits,
   type TcgplayerExportParseResult,
   type TcgplayerParsedExportRow,
@@ -31,6 +32,18 @@ export function parseTcgplayerFullExport(
   }>,
   limits: TcgplayerExportIngestLimits,
 ): TcgplayerExportParseResult {
+  const diagnostics = parseTcgplayerFullExportWithDiagnostics(input, limits);
+  return "parsed" in diagnostics ? diagnostics.parsed : diagnostics;
+}
+
+export function parseTcgplayerFullExportWithDiagnostics(
+  input: Readonly<{
+    csv: string;
+    surface: ChannelExportSurface;
+    pinnedSchema?: ChannelExportSchemaPin | null;
+  }>,
+  limits: TcgplayerExportIngestLimits,
+): TcgplayerExportParseDiagnostics | Readonly<{ kind: "refused"; reason: TcgplayerRowRefusalReason }> {
   try {
     assertTcgplayerExportIngestLimits(limits);
     assertParseInput(input);
@@ -57,11 +70,18 @@ export function parseTcgplayerFullExport(
   }
   const rows: TcgplayerParsedExportRow[] = [];
   const identities = new Set<string>();
+  let customListingRowCount = 0;
   for (const [index, fields] of records.entries()) {
     if (fields.length !== header.length) return { kind: "refused", reason: "row-width-mismatch" };
     const columns = Object.fromEntries(header.map((column, index) => [column, fields[index]!]));
     const stock = normalizeTcgplayerExportRow(columns);
     if (stock.kind === "refused") return stock;
+    if (stock.kind === "custom") {
+      if (identities.has(`custom:${stock.id}`)) return { kind: "refused", reason: "duplicate-row-identity" };
+      identities.add(`custom:${stock.id}`);
+      customListingRowCount += 1;
+      continue;
+    }
     const conditionText = columns.Condition || null;
     // Historical Channels keys encode the SKU, not a Catalog product reference.
     const externalKey = `product:${stock.sku.id}`;
@@ -80,6 +100,7 @@ export function parseTcgplayerFullExport(
       rowNumber: index + 2,
     });
   }
+  if (rows.length === 0) return { kind: "refused", reason: "empty-export" };
   const parsed: ParsedTcgplayerExport = {
     kind: "parsed",
     surface: input.surface,
@@ -89,7 +110,7 @@ export function parseTcgplayerFullExport(
     completeness: "unverified",
     rows,
   };
-  return parsed;
+  return { parsed, customListingRowCount };
 }
 
 export function serializeCsv(header: readonly string[], rows: readonly Readonly<Record<string, string>>[]): string {

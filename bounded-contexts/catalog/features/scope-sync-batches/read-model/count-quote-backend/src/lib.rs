@@ -28,6 +28,7 @@ mod read;
 mod schema;
 mod scrydex_count_wire;
 mod scrydex_usage;
+mod usage_authority;
 
 pub use acquisition_attempt::*;
 pub use acquisition_execution::*;
@@ -54,6 +55,11 @@ pub use preparation::*;
 pub use read::*;
 pub use scrydex_count_wire::*;
 pub use scrydex_usage::*;
+pub use usage_authority::{
+    InvalidUsageHistory, USAGE_AUTHORITY_SQL, USAGE_AUTHORITY_UPSERT_SQL, USAGE_HISTORY_SQL,
+    UsageAuthorityQuery, UsageAuthorityReads, UsageAuthorityRow, UsageAuthorityWrite,
+    UsageHistoryQuery, UsageHistoryRow,
+};
 
 use fingerprint::{Fields, canonical_json, canonical_object, sha256};
 use serde_json::{Error, from_str, json, value::RawValue};

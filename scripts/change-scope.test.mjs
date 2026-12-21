@@ -1904,6 +1904,7 @@ const schedulerVocabularyLookalikePaths = [
 // Accepted inventory delta removes @chase-sets/app-marketplace-web with the deleted marketplace-web deployable.
 // Accepted inventory delta removes @chase-sets/app-public-web with the deleted public-web deployable.
 // Accepted inventory delta removes @chase-sets/app-admin-web with the deleted admin-web deployable.
+// Accepted inventory delta adds @chase-sets/tcgplayer-qualification-probe, the one-session staged-import probe.
 const baseCapturedSchedulerFanoutWorkspaces = [
   "@chase-sets/app-agent-apps",
   "@chase-sets/app-platform-api",
@@ -1976,6 +1977,7 @@ const baseCapturedSchedulerFanoutWorkspaces = [
   "@chase-sets/stripe-connect",
   "@chase-sets/stripe-payments",
   "@chase-sets/tcgplayer-market-observations",
+  "@chase-sets/tcgplayer-qualification-probe",
   "@chase-sets/twilio-messaging",
   "@chase-sets/typescript-compiler-api",
   "@chase-sets/web-notifications",
@@ -2327,13 +2329,15 @@ const hostedDbAdmissionCorpusSeeds = [
   {
     name: "DB-and-E2E overlap",
     // admin-web's Catalog integrations route was the overlap until it retired; the operator extension's
-    // protocol selects Catalog DB tests and the extension's own E2E suite.
+    // protocol selects Catalog DB tests and the extension's own E2E suite. The connector extension's
+    // platform build composes Catalog's operator relay, so it is affected too.
     changedFiles: ["bounded-contexts/catalog/features/operator-session/domain/extension/protocol.ts"],
     eventName: "pull_request",
     expected: { db: true, e2e: true, integrationRisk: false, clusterPreview: false },
     expectedAffectedWorkspaces: [
       "@chase-sets/app-platform-api",
       "@chase-sets/app-platform-worker",
+      "@chase-sets/app-tcgplayer-connector-extension",
       "@chase-sets/app-tcgplayer-operator-extension",
       "@chase-sets/catalog",
       "@chase-sets/discovery",

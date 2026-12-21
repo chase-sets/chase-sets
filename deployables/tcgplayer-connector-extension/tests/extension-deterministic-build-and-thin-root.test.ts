@@ -19,14 +19,17 @@ function assertThinRoot(worker: string) {
   expect(worker).toContain("const database = chromeIndexedDB();");
   expect(worker).toContain("coordinate: coordinator.coordinate,");
   expect(worker.replace(/\s+/g, " ")).toContain(
-    'createConnectorOperationCoordinator({ ...database, executors, platformOrigin, storeStandIn: connectorHostRegistry.find(({ origin }) => origin.startsWith("http://127.0.0.1:"))?.origin, request, clock, historyAccess: orders.access, skuAccess: skuReads.access, marketEvidenceAccess: readAccess.access, buyerMessagesAccess: messaging.access, })',
+    'createConnectorOperationCoordinator({ ...database, executors, platformOrigin, storeStandIn: connectorHostRegistry.find(({ origin }) => origin.startsWith("http://127.0.0.1:"))?.origin, request, clock, keepAlive, historyAccess: orders.access, skuAccess: skuReads.access, marketEvidenceAccess: readAccess.access, buyerMessagesAccess: messaging.access, scheduler, })',
   );
+  expect(worker.split('origin.startsWith("http://127.0.0.1:")')).toHaveLength(3);
   expect(worker).toContain('const orders = optionalHosts(connectorHostRegistry, "order-history", 2);');
   expect(worker).toContain('const skuReads = optionalHosts(connectorHostRegistry, "sku-resolution", 1);');
   expect(worker).toContain(
     'const readAccess = optionalHosts(connectorHostRegistry, ["order-history", "sku-resolution", "market-evidence"], 4);',
   );
   expect(worker).toContain("action: chromeAction(readAccess, messaging, grant),");
+  // One keepalive per worker, shared by staged imports and the platform profile's operator polls.
+  expect(worker).toContain("const keepAlive = chromeKeepAlive();");
   for (const adapter of ["Storage", "Identity", "Runtime"]) expect(worker).toContain(`: chrome${adapter}(),`);
   expect(worker.match(/\bawait\b/g)).toBeNull();
 }
@@ -65,6 +68,8 @@ describe("extension-deterministic-build-and-thin-root", () => {
     for (const mutant of [
       worker.replace("const session = chromeSession();", ""),
       worker.replace('origin.startsWith("http://127.0.0.1:")', "true"),
+      worker.replace("historyAccess: orders.access,", ""),
+      worker.replace("clock,\n    keepAlive,", "clock,"),
       `await sweep.run({ reason: 'boot' });\n${worker}`,
       `${worker}\nchrome.runtime.onInstalled.addListener(() => chrome.storage.local.clear());`,
     ])

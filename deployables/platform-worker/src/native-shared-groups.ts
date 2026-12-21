@@ -4,6 +4,11 @@
  * verbs and owner carry. The names must match the host's registry in
  * native/src/projections/shared.rs; each group's replay contract comes from the
  * worker's own subscription, and the host's fingerprint must attest the same.
+ * A group that reads several sources (one subscription per source, sharing one
+ * target, checkpoint table and lease) lists them in `sourceContextNames`, in the
+ * order the host's registry (`multi_groups!`) binds them. A single-source group
+ * whose runner refreshes a bounded cascade declares that budget in
+ * `cascadeBudget`, which its worker subscription's chunk size must equal.
  */
 export const NATIVE_SHARED_GROUPS = Object.freeze({
   allocation: Object.freeze({
@@ -69,6 +74,76 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
   "scope-mapping": Object.freeze({
     targetContextName: "catalog",
     projectionName: "catalog-provider-scope-mapping-projection",
+    sourceContextName: "catalog",
+  }),
+  "catalog-category": Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-category-projection",
+    sourceContextName: "catalog",
+  }),
+  "catalog-field": Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-field-projection",
+    sourceContextName: "catalog",
+  }),
+  "catalog-template": Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-display-template-projection",
+    sourceContextName: "catalog",
+  }),
+  blueprint: Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-blueprint-projection",
+    sourceContextName: "catalog",
+  }),
+  component: Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-component-projection",
+    sourceContextName: "catalog",
+  }),
+  dimension: Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-dimension-projection",
+    sourceContextName: "catalog",
+  }),
+  "reference-data": Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-reference-data-projection",
+    sourceContextName: "catalog",
+  }),
+  "scope-registry": Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-scope-registry-projection",
+    sourceContextName: "catalog",
+  }),
+  "admin-blueprint": Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-admin-blueprint-detail-projection",
+    sourceContextName: "catalog",
+  }),
+  "admin-category": Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-admin-category-projection",
+    sourceContextName: "catalog",
+  }),
+  "admin-component": Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-admin-component-detail-projection",
+    sourceContextName: "catalog",
+  }),
+  alias: Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-alias-projection",
+    sourceContextName: "catalog",
+  }),
+  measures: Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-product-measures-projection",
+    sourceContextName: "catalog",
+  }),
+  "catalog-item": Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-item-projection",
     sourceContextName: "catalog",
   }),
   cart: Object.freeze({
@@ -146,9 +221,24 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "auth-identity-account-projection",
     sourceContextName: "identity",
   }),
+  "auth-capability": Object.freeze({
+    targetContextName: "auth",
+    projectionName: "auth-identity-account-capability-projection",
+    sourceContextName: "identity",
+  }),
   "auth-invitation": Object.freeze({
     targetContextName: "auth",
     projectionName: "auth-identity-invitation-projection",
+    sourceContextName: "identity",
+  }),
+  "auth-membership": Object.freeze({
+    targetContextName: "auth",
+    projectionName: "auth-identity-membership-projection",
+    sourceContextName: "identity",
+  }),
+  "auth-user": Object.freeze({
+    targetContextName: "auth",
+    projectionName: "auth-identity-user-projection",
     sourceContextName: "identity",
   }),
   "item-facts": Object.freeze({
@@ -216,6 +306,71 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "inventory-catalog-item-projection",
     sourceContextName: "catalog",
   }),
+  "cart-catalog": Object.freeze({
+    targetContextName: "checkout",
+    projectionName: "checkout-catalog-item-projection",
+    sourceContextName: "catalog",
+  }),
+  "list-catalog": Object.freeze({
+    targetContextName: "collections",
+    projectionName: "collections-catalog-product-projection",
+    sourceContextName: "catalog",
+  }),
+  "listing-catalog": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-catalog-item-projection",
+    sourceContextName: "catalog",
+  }),
+  "policy-channels": Object.freeze({
+    targetContextName: "channels",
+    projectionName: "platform-policy-document-projection",
+    sourceContextName: "channels",
+  }),
+  "policy-feedback": Object.freeze({
+    targetContextName: "customer-feedback",
+    projectionName: "platform-policy-document-projection",
+    sourceContextName: "customer-feedback",
+  }),
+  "policy-discovery": Object.freeze({
+    targetContextName: "discovery",
+    projectionName: "platform-policy-document-projection",
+    sourceContextName: "discovery",
+  }),
+  "policy-identity": Object.freeze({
+    targetContextName: "identity",
+    projectionName: "platform-policy-document-projection",
+    sourceContextName: "identity",
+  }),
+  "policy-market": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "platform-policy-document-projection",
+    sourceContextName: "marketplace",
+  }),
+  "policy-ordering": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "platform-policy-document-projection",
+    sourceContextName: "ordering",
+  }),
+  "policy-payments": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "platform-policy-document-projection",
+    sourceContextName: "payments",
+  }),
+  "policy-ops": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "platform-policy-document-projection",
+    sourceContextName: "platform-operations",
+  }),
+  "policy-presence": Object.freeze({
+    targetContextName: "public-presence",
+    projectionName: "platform-policy-document-projection",
+    sourceContextName: "public-presence",
+  }),
+  "policy-settle": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "platform-policy-document-projection",
+    sourceContextName: "settlement",
+  }),
   "turnaround-pub": Object.freeze({
     targetContextName: "inventory",
     projectionName: "inventory-turnaround-publication-projection",
@@ -225,6 +380,38 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "marketplace",
     projectionName: "marketplace-review-account-source-projection",
     sourceContextName: "identity",
+  }),
+  // The review source groups: Ordering, Fulfillment and Platform Operations
+  // (support requests) into Marketplace's review eligibility pages.
+  "review-orders": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-review-order-source-projection",
+    sourceContextName: "ordering",
+  }),
+  "review-ships": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-review-shipment-source-projection",
+    sourceContextName: "fulfillment",
+  }),
+  "review-support": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-review-support-source-projection",
+    sourceContextName: "platform-operations",
+  }),
+  "metrics-orders": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-seller-metrics-order-source-projection",
+    sourceContextName: "ordering",
+  }),
+  "metrics-ships": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-seller-metrics-shipment-source-projection",
+    sourceContextName: "fulfillment",
+  }),
+  "metrics-support": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-seller-metrics-support-source-projection",
+    sourceContextName: "platform-operations",
   }),
   "ordering-supply": Object.freeze({
     targetContextName: "ordering",
@@ -281,6 +468,121 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "pricing-order-input-projection",
     sourceContextName: "ordering",
   }),
+  "price-inventory": Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "pricing-inventory-input-projection",
+    sourceContextName: "inventory",
+  }),
+  "price-catalog": Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "pricing-catalog-input-projection",
+    sourceContextName: "catalog",
+  }),
+  "discovery-offer": Object.freeze({
+    targetContextName: "discovery",
+    projectionName: "discovery.offer-standing-projection",
+    sourceContextName: "marketplace",
+  }),
+  // Catalog into Discovery; its runner refreshes at most one 500-item cascade per pass.
+  "item-detail": Object.freeze({
+    targetContextName: "discovery",
+    projectionName: "discovery-item-detail-projection",
+    sourceContextName: "catalog",
+    cascadeBudget: 500,
+  }),
+  // Catalog into Discovery; its runner refreshes at most one 500-listing cascade per
+  // pass and reads the worker's marketplace indexing decision, which the host attests.
+  "feed-row": Object.freeze({
+    targetContextName: "discovery",
+    projectionName: "discovery-google-shopping-feed-row-projection",
+    sourceContextName: "catalog",
+    cascadeBudget: 500,
+    indexing: true,
+  }),
+  "identity-account": Object.freeze({
+    targetContextName: "identity",
+    projectionName: "identity-account-projection",
+    sourceContextName: "identity",
+  }),
+  consent: Object.freeze({
+    targetContextName: "identity",
+    projectionName: "identity-consent-projection",
+    sourceContextName: "identity",
+  }),
+  "consent-state": Object.freeze({
+    targetContextName: "identity",
+    projectionName: "identity-consent-current-state-projection",
+    sourceContextName: "identity",
+  }),
+  membership: Object.freeze({
+    targetContextName: "identity",
+    projectionName: "identity-membership-projection",
+    sourceContextName: "identity",
+  }),
+  "identity-user": Object.freeze({
+    targetContextName: "identity",
+    projectionName: "identity-user-projection",
+    sourceContextName: "identity",
+  }),
+  "auth-session": Object.freeze({
+    targetContextName: "auth",
+    projectionName: "auth-session-projection",
+    sourceContextName: "auth",
+  }),
+  "affected-line": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "support-affected-line-amount-projection",
+    sourceContextNames: Object.freeze(["ordering", "payments"] as const),
+  }),
+  "seller-accounts": Object.freeze({
+    targetContextName: "checkout",
+    projectionName: "checkout-seller-accounts-projection",
+    sourceContextNames: Object.freeze(["identity", "marketplace"] as const),
+  }),
+  "sell-list": Object.freeze({
+    targetContextName: "checkout",
+    projectionName: "checkout.sell-list-projection",
+    sourceContextNames: Object.freeze(["checkout", "marketplace", "settlement"] as const),
+  }),
+  "listing-options": Object.freeze({
+    targetContextName: "checkout",
+    projectionName: "checkout-marketplace-listing-options-projection",
+    sourceContextNames: Object.freeze(["catalog", "marketplace", "ordering"] as const),
+  }),
+  "payments-risk": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "payments-account-risk-source-projection",
+    sourceContextNames: Object.freeze(["settlement", "payments"] as const),
+  }),
+  "support-hold": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-support-hold-projection",
+    sourceContextNames: Object.freeze(["payments", "settlement", "platform-operations"] as const),
+  }),
+  // Reads the worker's marketplace indexing decision, which the host attests.
+  market: Object.freeze({
+    targetContextName: "discovery",
+    projectionName: "discovery-market-projection",
+    sourceContextNames: Object.freeze([
+      "identity",
+      "catalog",
+      "inventory",
+      "checkout",
+      "marketplace",
+      "ordering",
+    ] as const),
+    indexing: true,
+  }),
+  "ship-evidence": Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "pricing-shipping-evidence-projection",
+    sourceContextNames: Object.freeze(["ordering", "payments", "fulfillment"] as const),
+  }),
+  "doc-review": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "public-doc-review-queue-projection",
+    sourceContextNames: Object.freeze(["commercial-terms", "platform-operations"] as const),
+  }),
 } as const);
 
 export type NativeSharedGroupName = keyof typeof NATIVE_SHARED_GROUPS;
@@ -288,6 +590,36 @@ export type NativeSharedGroup = (typeof NATIVE_SHARED_GROUPS)[NativeSharedGroupN
 
 export function isNativeSharedGroupName(name: string): name is NativeSharedGroupName {
   return Object.hasOwn(NATIVE_SHARED_GROUPS, name);
+}
+
+/** The contexts a registered group reads, in the host's binding order. */
+export function sharedGroupSources(name: NativeSharedGroupName): readonly string[] {
+  const group: NativeSharedGroup = NATIVE_SHARED_GROUPS[name];
+  return "sourceContextNames" in group ? group.sourceContextNames : [group.sourceContextName];
+}
+
+/**
+ * Whether a registered group reads the worker's marketplace indexing decision
+ * (CHASE_SETS_MARKETPLACE_INDEXING); the host is given it and attests it.
+ */
+export function sharedGroupReadsIndexing(name: NativeSharedGroupName) {
+  return "indexing" in NATIVE_SHARED_GROUPS[name];
+}
+
+/** The host's environment variable for a group's indexing decision, `on` or `off`. */
+export function sharedGroupIndexingVariable(name: NativeSharedGroupName) {
+  return `NATIVE_HOST_${contextEnvironmentToken(name)}_INDEXING`;
+}
+
+/** The cascade budget a registered single-source group declares, if it cascades. */
+export function sharedGroupCascadeBudget(name: NativeSharedGroupName): number | undefined {
+  const group: NativeSharedGroup = NATIVE_SHARED_GROUPS[name];
+  return "cascadeBudget" in group ? group.cascadeBudget : undefined;
+}
+
+/** Whether a registered group reads several sources through one subscription each. */
+export function isMultiSourceGroup(name: NativeSharedGroupName) {
+  return "sourceContextNames" in NATIVE_SHARED_GROUPS[name];
 }
 
 // The bindings every host holds: Catalog, Discovery and the control plane.
@@ -300,8 +632,7 @@ const BASE_CONTEXTS: readonly string[] = ["catalog", "discovery", "control"];
 export function hostContexts(picker: boolean, groups: readonly NativeSharedGroupName[]): string[] {
   const contexts: string[] = picker ? ["collections"] : [];
   for (const name of groups) {
-    const group = NATIVE_SHARED_GROUPS[name];
-    for (const context of [group.sourceContextName, group.targetContextName]) {
+    for (const context of [...sharedGroupSources(name), NATIVE_SHARED_GROUPS[name].targetContextName]) {
       if (!BASE_CONTEXTS.includes(context) && !contexts.includes(context)) contexts.push(context);
     }
   }
@@ -324,9 +655,18 @@ export function sharedGroupSocketVariable(name: NativeSharedGroupName) {
 }
 
 /**
+ * Groups that rewrite the same rows and so move between the TypeScript worker
+ * and the native host only together: the review source groups each rewrite
+ * Marketplace's review eligibility pages and notification outbox.
+ */
+export const NATIVE_GROUP_COHORTS: readonly (readonly NativeSharedGroupName[])[] = Object.freeze([
+  Object.freeze(["review-orders", "review-ships", "review-support"] as const),
+]);
+
+/**
  * The shared groups a worker hands to the native host: a comma-separated list of
  * registered names, empty by default. They ride the category host's process, so
- * they need that host.
+ * they need that host. A cohort is listed whole or not at all.
  */
 export function loadNativeProjectionGroups(
   value: string | undefined,
@@ -342,5 +682,10 @@ export function loadNativeProjectionGroups(
   }
   if (names.length > 0 && categoryHost !== "native")
     throw new Error("WORKER_NATIVE_PROJECTION_GROUPS requires WORKER_DISCOVERY_CATEGORY_HOST=native.");
+  for (const cohort of NATIVE_GROUP_COHORTS) {
+    const listed = cohort.filter((name) => names.includes(name));
+    if (listed.length > 0 && listed.length < cohort.length)
+      throw new Error(`WORKER_NATIVE_PROJECTION_GROUPS must list ${cohort.join(", ")} together.`);
+  }
   return Object.freeze(names as NativeSharedGroupName[]);
 }

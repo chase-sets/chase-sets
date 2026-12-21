@@ -13,7 +13,7 @@ const axe = createRequire(evidence.resolve("@axe-core/playwright"))("axe-core");
 const errors = [];
 const violations = [];
 
-async function open(javaScriptEnabled, reducedMotion, theme) {
+async function open(javaScriptEnabled, reducedMotion, theme, forcedColors = "none") {
   const context = await browser.newContext({
     baseURL: origin,
     viewport: { width: 390, height: 844 },
@@ -21,6 +21,7 @@ async function open(javaScriptEnabled, reducedMotion, theme) {
     hasTouch: true,
     javaScriptEnabled,
     reducedMotion,
+    forcedColors,
     colorScheme: theme === "dark" ? "light" : "dark",
     serviceWorkers: "block",
   });
@@ -49,6 +50,7 @@ async function open(javaScriptEnabled, reducedMotion, theme) {
   const page = await context.newPage();
   page.setDefaultTimeout(7000);
   page.on("pageerror", (error) => errors.push(error.message));
+  assert.equal(await page.evaluate(() => matchMedia("(forced-colors: active)").matches), forcedColors === "active");
   return page;
 }
 
@@ -140,6 +142,44 @@ async function checkCheckoutInset(page) {
   }
   await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: {} });
   await cdp.detach();
+}
+
+async function assertCheckoutRouteFrame(page, actionName) {
+  await expect(page.locator("main")).toHaveCount(1);
+  await expect(page.locator("main h1")).toHaveCount(1);
+  await expect(page.locator("main h1")).toBeVisible();
+  assert(
+    (await page.getByRole("main").getByText(actionName, { exact: true }).count()) > 0,
+    `${actionName} action missing`,
+  );
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "checkout route overflow");
+}
+
+async function assertCheckoutRouteWidths(page) {
+  const original = page.viewportSize();
+  assert(original);
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: original.height });
+    await expect(page.locator("main")).toHaveCount(1);
+    await expect(page.locator("main h1")).toBeVisible();
+    assert(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+      `checkout route overflow at ${width}`,
+    );
+  }
+  await page.setViewportSize(original);
+}
+
+async function assertCheckoutForcedColors(page, actionName) {
+  assert(await page.evaluate(() => matchMedia("(forced-colors: active)").matches), "checkout forced-colors mode");
+  const action = page.getByRole("main").locator("button, a").filter({ hasText: actionName }).first();
+  await action.focus();
+  const focusStyle = await action.evaluate((el) => {
+    const style = getComputedStyle(el);
+    return { outlineStyle: style.outlineStyle, outlineWidth: style.outlineWidth };
+  });
+  assert.notEqual(focusStyle.outlineStyle, "none", "checkout keeps a visible forced-colors focus outline");
+  assert(Number.parseFloat(focusStyle.outlineWidth) > 0, "checkout forced-colors focus outline has width");
 }
 
 async function storefront(page, js, theme) {
@@ -343,6 +383,81 @@ async function listingEvidence(page, js, theme) {
   await expect(page.getByRole("link", { name: "Check seller photos" })).toBeVisible();
 }
 
+// Inspect the product detail surface itself, not only the links that lead to it.
+async function itemDetail(page, js, theme, forcedColors = "none") {
+  await visit(page, "/items/charizard?dimension.dim_form=chc_graded&dimension.dim_grade=chc_grade_7");
+  const detail = page.locator('[data-surface-role="item-detail"]');
+  const title = page.getByRole("heading", { level: 1 });
+  const dock = page.locator("#item-dock");
+  await expect(detail).toHaveCount(1);
+  await expect(title).toContainText("Charizard");
+  await expect(page.getByRole("navigation", { name: "Choose market intent" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Market book", exact: true })).toBeVisible();
+  await expect(page.locator("#similar-items")).toBeVisible();
+  assert.equal(
+    await page.evaluate(() => matchMedia("(forced-colors: active)").matches),
+    forcedColors === "active",
+    "item detail forced-colors mode",
+  );
+  if (forcedColors === "active") {
+    const focusTarget = page.locator('#item-dock a:visible, [aria-label="Choose market intent"] a:visible').first();
+    await page.evaluate(() => document.activeElement?.blur());
+    let keyboardFocused = false;
+    for (let attempt = 0; attempt < 40; attempt++) {
+      await page.keyboard.press("Tab");
+      if (await focusTarget.evaluate((element) => document.activeElement === element)) {
+        keyboardFocused = true;
+        break;
+      }
+    }
+    assert(keyboardFocused, "item detail intent control receives keyboard focus");
+    assert(
+      await focusTarget.evaluate((element) => element.matches(":focus-visible")),
+      "item detail focus is keyboard-visible",
+    );
+    const focusStyle = await focusTarget.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { outlineStyle: style.outlineStyle, outlineWidth: style.outlineWidth };
+    });
+    assert.notEqual(focusStyle.outlineStyle, "none", "item detail keeps a visible forced-colors focus outline");
+    assert(Number.parseFloat(focusStyle.outlineWidth) > 0, "item detail forced-colors focus outline has width");
+  }
+
+  for (const [width, height] of [
+    [320, 640],
+    [390, 844],
+    [768, 1024],
+    [1280, 900],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    assert(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+      "item detail overflow at " + width,
+    );
+    const controls = page.locator(
+      '#item-dock a:visible, #item-dock button:visible, [aria-label="Choose market intent"] a:visible, .market-col button:visible',
+    );
+    for (const control of await controls.all()) {
+      const box = await control.boundingBox();
+      if (box && box.width > 0 && box.height > 0) {
+        assert(box.height >= 40 && box.width >= 40, "item detail control is too small at " + width);
+      }
+    }
+    if (width < 1280) {
+      await expect(dock).toBeVisible();
+      await expect(dock.locator("a, button").first()).toBeInViewport({ ratio: 1 });
+    } else {
+      await expect(dock).toBeHidden();
+    }
+    if (js && (width === 390 || width === 1280)) {
+      await auditPanel(page, detail, "Item detail " + width, theme);
+      const suffix = forcedColors === "active" ? "-forced" : "";
+      await capture(page, width === 390 ? "item-detail" + suffix : "item-detail-wide" + suffix, theme);
+    }
+  }
+}
+
 // Exercise the rendered forms against the loopback readiness and session APIs only.
 async function inspectCart(page, js, theme) {
   const first = page.locator("[data-cart-line]").first();
@@ -418,6 +533,16 @@ async function inspectCart(page, js, theme) {
   await toggle.press("Space");
   await expect(reputation).toBeVisible();
   await expect(lower).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const remove = first.getByRole("button", { name: "Remove", exact: true });
+  await remove.focus();
+  await expect(remove).toBeFocused();
+  const stickyBar = await bar.boundingBox();
+  const nav = await page.locator(".market-nav__phone").boundingBox();
+  assert(
+    stickyBar && nav && stickyBar.y + stickyBar.height <= nav.y,
+    "focused cart action remains above phone navigation",
+  );
 }
 
 async function deliveredCart(page, js, theme) {
@@ -1012,10 +1137,13 @@ async function reviewMatches(js, theme) {
   await page.context().close();
 }
 
-async function checkoutAwaitingQuote(js, theme) {
-  const page = await open(js, "reduce", theme);
+async function checkoutAwaitingQuote(js, theme, forcedColors = "none") {
+  const page = await open(js, "reduce", theme, forcedColors);
   await page.context().addCookies([{ name: "chase_sets_session", value: "wallet_unread", url: origin }]);
   await visit(page, "/checkout/buy/session/chk_1");
+  await assertCheckoutRouteFrame(page, "Update totals");
+  await assertCheckoutRouteWidths(page);
+  if (forcedColors === "active") await assertCheckoutForcedColors(page, "Update totals");
   const bar = page.locator(".checkout-page__bar");
   const summary = page.locator(".checkout-page__mobile-summary");
   await expect(page.locator('[data-commit="pay"]')).toHaveCount(0);
@@ -1032,11 +1160,14 @@ async function checkoutAwaitingQuote(js, theme) {
   await page.context().close();
 }
 
-async function checkoutRecordedPayment(js, theme) {
-  const page = await open(js, "reduce", theme);
+async function checkoutRecordedPayment(js, theme, forcedColors = "none") {
+  const page = await open(js, "reduce", theme, forcedColors);
   await page.context().addCookies([{ name: "chase_sets_session", value: "payer", url: origin }]);
   // A different payment method in the URL must not reprice an existing payment.
   await visit(page, "/checkout/buy/session/chk_paid?paymentMethodCategory=bank-account");
+  await assertCheckoutRouteFrame(page, "Continue to payment");
+  await assertCheckoutRouteWidths(page);
+  if (forcedColors === "active") await assertCheckoutForcedColors(page, "Continue to payment");
   const summary = page.locator(".checkout-page__mobile-summary");
   await expect(summary.locator("summary")).toContainText("$638.83");
   await summary.locator("summary").tap();
@@ -1066,8 +1197,10 @@ async function checkoutRecordedPayment(js, theme) {
 try {
   await checkoutRecordedPayment(true, "dark");
   await checkoutRecordedPayment(false, "light");
+  await checkoutRecordedPayment(true, "dark", "active");
   await checkoutAwaitingQuote(true, "dark");
   await checkoutAwaitingQuote(false, "light");
+  await checkoutAwaitingQuote(true, "dark", "active");
   await reviewMatches(false, "dark");
   await reviewMatches(true, "dark");
   await reviewMatches(true, "light");
@@ -1083,6 +1216,7 @@ try {
   ]) {
     const page = await open(js, motion, theme);
     await listingEvidence(page, js, theme);
+    await itemDetail(page, js, theme);
     await storefront(page, js, theme);
     await visit(page, "/search?q=pika");
     const trigger = page.locator("#search-filter-trigger");
@@ -1251,6 +1385,36 @@ try {
     await expect(rail.locator("[data-fee]")).toHaveText("$18.83");
     await page.context().close();
     console.log("Buyer mobile:", theme, motion, js ? "touch and keyboard" : "no script");
+  }
+  {
+    const page = await open(true, "reduce", "light", "active");
+    await visit(page, "/search?q=pika");
+    await expect(page.locator("main")).toBeVisible();
+    await expect(page.locator("#search-words")).toBeVisible();
+    await expect(page.locator("#search-filter-trigger")).toBeVisible();
+    const browseFocus = page.locator("#search-filter-trigger");
+    await browseFocus.focus();
+    await expect(browseFocus).toBeFocused();
+    await expect(browseFocus).toHaveCSS("outline-width", /^(?!0px$)/);
+    await expect(page.locator("main h1")).toHaveCount(1);
+    assert(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+      "browse forced-colors overflow",
+    );
+    await itemDetail(page, true, "light", "active");
+    await page.context().addCookies([{ name: "chase_sets_session", value: "buyer", url: origin }]);
+    await visit(page, "/account/cart");
+    await expect(page.locator("main h1")).toHaveCount(1);
+    const cartFocus = page.getByRole("button", { name: "Remove", exact: true }).first();
+    await cartFocus.focus();
+    await expect(cartFocus).toBeFocused();
+    await expect(cartFocus).toHaveCSS("outline-width", /^(?!0px$)/);
+    assert(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+      "cart forced-colors overflow",
+    );
+    await page.context().close();
+    console.log("Buyer forced colors: browse, cart and item detail focus passed");
   }
   assert.deepEqual(errors, []);
   assert.deepEqual(violations, []);

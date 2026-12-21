@@ -494,6 +494,7 @@ describe("managed Postgres Rust client recognition", () => {
     "src/postgres/realtime.rs",
     "src/postgres/measures.rs",
     "src/postgres/group.rs",
+    "src/postgres/group_recovery.rs",
   ];
   function writerFiles() {
     const files = nativeFiles();
@@ -623,6 +624,8 @@ describe("managed Postgres Rust client recognition", () => {
   const hostConfig = hostDir + "/src/projections/config.rs";
   const hostTests = hostDir + "/src/projections/tests.rs";
   const hostShared = hostDir + "/src/projections/shared.rs";
+  // The census binary that includes the registry to rebuild groups into a disposable target.
+  const hostCensus = hostDir + "/src/bin/native-group-census.rs";
   // The registered writers the host serves through its shared group registry.
   const hostRegistered = () => {
     const manifest = readFileSync(new URL("../../" + hostManifest, import.meta.url), "utf8");
@@ -631,7 +634,7 @@ describe("managed Postgres Rust client recognition", () => {
   function hostFiles() {
     const files = { ...searchWriterFiles(), ...pickerWriterFiles(), ...allocationWriterFiles() };
     for (const writer of hostRegistered()) Object.assign(files, registeredFiles(writer));
-    for (const path of [hostManifest, hostMain, hostConfig, hostTests, hostShared])
+    for (const path of [hostManifest, hostMain, hostConfig, hostTests, hostShared, hostCensus])
       files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
     return files;
   }
@@ -643,7 +646,7 @@ describe("managed Postgres Rust client recognition", () => {
     const ok = scanNativeFixture(files);
     expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
     expect(member(ok, hostManifest)?.class).toBe("rust-bound-writer-manifest");
-    for (const path of [hostMain, hostConfig, hostTests, hostShared])
+    for (const path of [hostMain, hostConfig, hostTests, hostShared, hostCensus])
       expect(member(ok, path)?.class).toBe("rust-validated-seam-writer");
     const other = hostDir + "/src/bin/other.rs";
     const extra = scanNativeFixture({ ...files, [other]: files[hostMain] });
@@ -1786,8 +1789,8 @@ describe("managed Postgres Rust client recognition", () => {
     [runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],
     [
       runnerRelative + "/src/postgres/source.rs",
-      "SELECT performed_by_user_id, for_account_id FROM",
-      "SELECT performed_by_user_id, tenant_id FROM",
+      "SELECT performed_by_user_id, for_account_id, tenant_id FROM",
+      "SELECT performed_by_user_id, tenant_id, for_account_id FROM",
     ],
   ])("refuses the unchanged item ledger writer manifest after changing %s: %s", (target, before, after) => {
     const files = itemLedgerWriterFiles();

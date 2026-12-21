@@ -8,11 +8,17 @@ import {
   type TcgplayerStagedImportExpectedState,
 } from "./tcgplayer-staged-import-readback-verdict";
 import { isLiveExportAuthorityRequest } from "./live-export-authority";
+import { tcgplayerLaneDefaults } from "./tcgplayer-scheduler";
 import {
   isTcgplayerLiveMoveExpectedState,
   type TcgplayerLiveMoveExpectedState,
 } from "./tcgplayer-live-move-readback-verdict";
-import { assertStagedImportFit, decodeStagedImportCapturePlan, stagedImportProtocolCost } from "./staged-import-fit";
+import {
+  assertStagedImportFit,
+  decodeStagedImportCapturePlan,
+  stagedImportProtocolCost,
+  stagedImportReadBound,
+} from "./staged-import-fit";
 import {
   decodeStagedImportDispatchPolicyResponse,
   StagedImportDispatchError,
@@ -32,13 +38,23 @@ export type StagedImportTiming = Readonly<{
   planDigest: string;
 }>;
 export type StagedImportPreparation = Readonly<{ plan: unknown; batchDigest: string; composedRows: number }>;
+/** Whether the signed-in TCGplayer seller is the expected one; `unavailable` says nothing about the session. */
+export type StagedSellerCheck = "same" | "other" | "unavailable";
+
 export type StagedImportSend = Readonly<{
   send(requestId: string, request: Request): Promise<Response>;
   /**
    * Binds the connector-composed Staged run on the server after the prior read; every write waits for it.
+   * `seller` is the signed-in seller the basis was read for; the server refuses one it has not bound.
    * Issue: https://github.com/chase-sets/chase-sets/issues/12623
    */
-  bind(stagedRun: StagedImportRunBinding): Promise<void>;
+  bind(stagedRun: StagedImportRunBinding, seller: string): Promise<void>;
+  /**
+   * Reads who is signed in to TCGplayer, through the shared provider budget, and answers whether it is this
+   * seller: `other` for anyone else or a signed-out session, `unavailable` for a read that could not be
+   * made. It never throws. Issue: https://github.com/chase-sets/chase-sets/issues/12625
+   */
+  sellerCheck(seller: string): Promise<StagedSellerCheck>;
   /**
    * Journals the bracket's expected Staged post-state after the bind and before the first write, so an
    * ambiguous stop can later be proven by one read. Issue: https://github.com/chase-sets/chase-sets/issues/12624
@@ -110,11 +126,13 @@ export function assertStagedImportLiveMoveReconciliationTransition(
 /**
  * What one reconciliation read needs to prove an ambiguous bracket: the bound run, the upload the
  * bracket attempted and the digests of the expected post-state. `read` turns `spent` in the same
- * journal write as the read's floor intent, so a restart never sends a second read.
+ * journal write as the read's floor intent, so a restart never sends a second read. `seller` is the
+ * connection-salted digest of the seller the bracket ran for, so the read is only spent on that seller.
  */
 export type StagedImportReconciliation = Readonly<{
   schemaVersion: 1;
   batchDigest: string;
+  seller: string;
   uploadAttemptedAt: string;
   uploadFileName: string;
   expected: TcgplayerStagedImportExpectedState;
@@ -127,6 +145,7 @@ export function parseStagedImportReconciliation(input: unknown): StagedImportRec
     value = closedRecord(input, [
       "schemaVersion",
       "batchDigest",
+      "seller",
       "uploadAttemptedAt",
       "uploadFileName",
       "expected",
@@ -139,6 +158,8 @@ export function parseStagedImportReconciliation(input: unknown): StagedImportRec
   if (
     typeof value.batchDigest !== "string" ||
     !/^[a-f0-9]{64}$/.test(value.batchDigest) ||
+    typeof value.seller !== "string" ||
+    !/^[a-f0-9]{64}$/.test(value.seller) ||
     !utcInstant(value.uploadAttemptedAt) ||
     value.uploadFileName !== `chase-sets-staged-${value.batchDigest.slice(0, 16)}.csv` ||
     !isTcgplayerStagedImportExpectedState(value.expected) ||
@@ -604,14 +625,14 @@ export async function prepareStagedImportDispatch(
     )
       throw new StagedImportDispatchError("staged-import-policy-unavailable");
   }
-  function fit(wait: number, currentReadComplete = false) {
+  function fitInput(wait: number, currentReadComplete: boolean) {
     const now = clock();
     const remainingRequests = plan.requests.slice(sent);
     const overhead =
       Math.max(0, remainingRequests.length - Number(currentReadComplete)) * plan.platformReadMs +
       plan.parsingMs +
       plan.reportMs;
-    assertStagedImportFit({
+    return {
       costMs: stagedImportProtocolCost(
         policy.policy.value.minimumRequestStartIntervalSeconds * 1000,
         remainingRequests.map((hop) => hop.maximumDurationMs),
@@ -626,7 +647,27 @@ export async function prepareStagedImportDispatch(
         policy.policy.effectiveUntil === null
           ? Infinity
           : Date.parse(policy.policy.effectiveUntil) - Date.parse(policy.policy.resolvedAt) - (now - policyStarted),
-    });
+    };
+  }
+  function fit(wait: number, currentReadComplete = false) {
+    assertStagedImportFit(fitInput(wait, currentReadComplete));
+  }
+  /**
+   * Time the reservation can spare beyond the remaining plan, measured as the hop about to start would be.
+   * It keeps in reserve what follows a long read but is not charged by the hop's own fit: one platform round
+   * trip (the bind or the move admission), this read's parse, and the store lane's longest spacing, which the
+   * shared scheduler applies after a request outlives its in-flight window.
+   * Issue: https://github.com/chase-sets/chase-sets/issues/12625
+   */
+  function spareMs() {
+    const input = fitInput(0, true);
+    return (
+      Math.min(input.remainingMs, input.dispatchDeadlineMs, input.policyRemainingMs - 1) -
+      input.costMs -
+      plan.platformReadMs -
+      plan.parsingMs -
+      tcgplayerLaneDefaults.store.maxDelay
+    );
   }
   let policy = await freshPolicy();
   fresh();
@@ -716,6 +757,7 @@ export async function prepareStagedImportDispatch(
         if (wait) await ports.wait(wait, signal);
         if (clock() < eligible) throw new StagedImportDispatchError("staged-import-fit-refused");
         let actualStart!: number;
+        let boundMs = hop.maximumDurationMs;
         let combined!: AbortSignal;
         const admitted = AbortSignal.any([signal, request.signal]);
         const prepare = async () => {
@@ -731,10 +773,12 @@ export async function prepareStagedImportDispatch(
           fresh();
           fit(0, true);
           actualStart = clock();
+          // A Staged read may run into time the reservation can spare; every other hop keeps its qualified bound.
+          if (kind === "read") boundMs = stagedImportReadBound(hop.maximumDurationMs, spareMs());
           startedAt = actualStart;
           sent += 1;
           if (write) writes += 1;
-          const timeout = AbortSignal.timeout(hop.maximumDurationMs);
+          const timeout = AbortSignal.timeout(boundMs);
           combined = AbortSignal.any([admitted, timeout]);
         };
         const response = await ports.provider(admitted, prepare, (send) =>
@@ -780,7 +824,7 @@ export async function prepareStagedImportDispatch(
           ]),
         );
         const completion = clock();
-        if (combined.aborted || completion - actualStart > hop.maximumDurationMs || !(await ports.fence()))
+        if (combined.aborted || completion - actualStart > boundMs || !(await ports.fence()))
           throw new StagedImportDispatchError("staged-import-outcome-unknown");
         timing = {
           ...timing,
@@ -819,7 +863,7 @@ export async function prepareStagedImportDispatch(
      * Posts the composed run under the report scope, after the bracket's reads and before any write. A refusal the server states before binding is a pre-write refusal; anything else may have
      * bound a run, so the handle stops and the reservation stays outcome-unknown.
      */
-    async bind(stagedRun: StagedImportRunBinding, signal: AbortSignal): Promise<void> {
+    async bind(stagedRun: StagedImportRunBinding, seller: string, signal: AbortSignal): Promise<void> {
       if (
         busy ||
         stopped ||
@@ -827,7 +871,8 @@ export async function prepareStagedImportDispatch(
         bindPosted ||
         signal.aborted ||
         !plan.composedRows ||
-        stagedRun.batchDigest !== plan.batchDigest
+        stagedRun.batchDigest !== plan.batchDigest ||
+        !/^[a-f0-9]{64}$/.test(seller)
       )
         throw new StagedImportDispatchError("staged-import-authority-refused");
       busy = true;
@@ -852,7 +897,7 @@ export async function prepareStagedImportDispatch(
                 method: "POST",
                 redirect: "error",
                 headers: { "Content-Type": "application/json", Authorization: `Bearer ${ports.accessToken}` },
-                body: canonicalJson({ reservationId: plan.reservationId, stagedRun }),
+                body: canonicalJson({ reservationId: plan.reservationId, seller, stagedRun }),
                 signal: AbortSignal.any([signal, timeout]),
               },
             ),
@@ -1070,6 +1115,12 @@ export type StagedImportReconciliationRead = Readonly<{
    * sending anything that is not the bare qualified Staged read, a second call and a spent reconciliation.
    */
   read(request: Request, hop: StagedImportReconciliationHop): Promise<Response>;
+  /**
+   * Whether the seller the bracket ran for is the one signed in to TCGplayer now, read through the shared
+   * provider budget. It spends nothing of the reconciliation and never throws.
+   * Issue: https://github.com/chase-sets/chase-sets/issues/12625
+   */
+  sameSeller(seller: string): Promise<boolean>;
 }>;
 
 /**
@@ -1102,6 +1153,8 @@ export function createStagedImportReconciliationRead(
       reconciliation?: StagedImportReconciliation,
       liveMove?: StagedImportLiveMoveReconciliation,
     ): Promise<void>;
+    /** The signed-in seller check, through the shared provider budget; false when it cannot be made. */
+    sameSeller(seller: string, signal: AbortSignal): Promise<boolean>;
   }>,
 ): StagedImportReconciliationRead | null {
   const reservation = ports.unit.reservation;
@@ -1120,6 +1173,13 @@ export function createStagedImportReconciliationRead(
   return Object.freeze({
     reconciliation,
     ...(liveMove ? { liveMove } : {}),
+    async sameSeller(seller: string): Promise<boolean> {
+      try {
+        return !ports.signal.aborted && (await ports.fence()) && (await ports.sameSeller(seller, ports.signal));
+      } catch {
+        return false;
+      }
+    },
     async read(input: Request, hop: StagedImportReconciliationHop): Promise<Response> {
       const refused = () => new StagedImportDispatchError("staged-import-authority-refused");
       const request = new Request(input);
@@ -1163,10 +1223,13 @@ export function createStagedImportReconciliationRead(
         });
       let policy = await readPolicy();
       const intervalMs = policy.policy.value.minimumRequestStartIntervalSeconds * 1000;
-      deadlineMs = Math.min(
-        600_000,
-        intervalMs + hop.maximumDurationMs + 2 * hop.platformReadMs + hop.parsingMs + hop.reportMs,
-      );
+      const aroundMs = 2 * hop.platformReadMs + hop.parsingMs + hop.reportMs;
+      // A Staged read gets the bracket's read headroom inside the same 600-second envelope; a Live read after a
+      // journaled move keeps its qualified bound. Issue: https://github.com/chase-sets/chase-sets/issues/12625
+      const readMs = liveMove
+        ? hop.maximumDurationMs
+        : stagedImportReadBound(hop.maximumDurationMs, 600_000 - intervalMs - aroundMs - hop.maximumDurationMs);
+      deadlineMs = Math.min(600_000, intervalMs + readMs + aroundMs);
       const fit = (wait: number, policyRead: boolean) => {
         const now = clock();
         const elapsed = now - policyStarted;
@@ -1179,7 +1242,7 @@ export function createStagedImportReconciliationRead(
         assertStagedImportFit({
           costMs: stagedImportProtocolCost(
             intervalMs,
-            [hop.maximumDurationMs],
+            [readMs],
             wait,
             (policyRead ? hop.platformReadMs : 0) + hop.parsingMs + hop.reportMs,
           ),
@@ -1237,7 +1300,7 @@ export function createStagedImportReconciliationRead(
         fit(0, false);
         actualStart = clock();
         sent = true;
-        combined = AbortSignal.any([admitted, AbortSignal.timeout(hop.maximumDurationMs)]);
+        combined = AbortSignal.any([admitted, AbortSignal.timeout(readMs)]);
       };
       const complete = async (completion: number) => {
         timing = {
@@ -1290,7 +1353,7 @@ export function createStagedImportReconciliationRead(
           ]),
         );
         const completion = clock();
-        if (combined.aborted || completion - actualStart > hop.maximumDurationMs || !(await ports.fence()))
+        if (combined.aborted || completion - actualStart > readMs || !(await ports.fence()))
           throw new StagedImportDispatchError("staged-import-outcome-unknown");
         await complete(completion);
         return response;

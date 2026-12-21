@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/auth/support/auth-support/identity-user-runner",
+  "holds": "The Auth identity user runner holds Auth's identity user upsert and updates, its email and phone lookup deletes and upserts, the social login view upsert and its owner read, and reads the shared Fact.",
+  "manifest": "d17fa1f6966ab9e92661305f28ea721879a908f9110136e1ba9f6a7795561436",
+  "consumers": {
+    "examples/auth_user_runner_parity.rs": "5d250fa471df29d731dd76ba737ee4bd5da29424cf06b92681915d71b04fc19d",
+    "src/lib.rs": "a3d9b247195214a20ef8e23f35ddef94f3498e7df1ae0d888ec37ffe3542d1cc",
+    "src/postgres.rs": "6372dd52c4fc300767c685d4fa85c393b1fdbd7ea970da7fd440d8c7157c3eea",
+    "src/tests.rs": "80b4fc06ad8d39b7e6d2ec5fcd777db702c696d19a1c8ae903c0cf2cd1146a88"
+  }
+}

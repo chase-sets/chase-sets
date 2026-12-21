@@ -114,6 +114,8 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "platform-worker": "runtime",
     "tcgplayer-connector-extension": "runtime",
     "tcgplayer-operator-extension": "runtime",
+    // Loaded unpacked by the founder for one qualification session; never deployed.
+    "tcgplayer-qualification-probe": "runtime",
   }),
 
   // Infrastructure workspaces/roots by directory name under infrastructure/.
@@ -297,6 +299,7 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "issue-form-labels.yml": "ci",
     "marketplace-easypost-refund-event-replay.yml": "release",
     "marketplace-provider-proof-status.yml": "ci",
+    "native-group-census.yml": "ci",
     "platform-catalog-assets-apply.yml": "release",
     "platform-catalog-assets-state-repair.yml": "release",
     "platform-seed-packs-apply.yml": "release",

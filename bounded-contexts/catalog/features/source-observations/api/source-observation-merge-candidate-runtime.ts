@@ -66,7 +66,18 @@ import {
  * provider evidence differs from what the reviewer saw.
  */
 export type CatalogMergeCandidatePersistResult = CatalogMergeCandidateMatchBatch &
-  Readonly<{ reviewedEvidenceChangedCandidateIds: readonly string[] }>;
+  Readonly<{
+    reviewedEvidenceChangedCandidateIds: readonly string[];
+    reviewedCatalogItemReferenceRefreshes: readonly ReviewedCatalogItemReferenceRefresh[];
+    reviewedCatalogItemReferenceRefreshesPendingApplication: number;
+  }>;
+
+/** Additive provider references that may be linked without changing a reviewed candidate's decision. */
+export type ReviewedCatalogItemReferenceRefresh = Readonly<{
+  candidateId: string;
+  catalogItemId: string;
+  references: readonly Readonly<{ providerKey: string; externalKey: string }>[];
+}>;
 
 export type SourceObservationMergeCandidateRuntimeDeps = Readonly<{
   deps: CatalogRuntimeDeps;
@@ -125,6 +136,7 @@ export function createSourceObservationMergeCandidateRuntime({
     options: Readonly<{
       preserveUnchangedTerminalCandidates?: boolean;
       preserveTerminalProviderReplays?: boolean;
+      onReviewedCatalogItemReferenceRefresh?: (refresh: ReviewedCatalogItemReferenceRefresh) => Promise<void>;
       signal?: AbortSignal;
     }> = {},
   ): Promise<CatalogMergeCandidatePersistResult> {
@@ -165,7 +177,12 @@ export function createSourceObservationMergeCandidateRuntime({
       generated.candidates.map((candidate) => candidate.snapshot.identity.scopeRecordId),
     );
     if (incomingScopeIds.size === 0) {
-      return { ...generated, reviewedEvidenceChangedCandidateIds: [] };
+      return {
+        ...generated,
+        reviewedEvidenceChangedCandidateIds: [],
+        reviewedCatalogItemReferenceRefreshes: [],
+        reviewedCatalogItemReferenceRefreshesPendingApplication: 0,
+      };
     }
     const discoveredCandidateIds = await listCatalogMergeCandidateIdsForScopeRecords(deps.db, [...incomingScopeIds]);
     const generatedCandidateIds = generated.candidates.map((candidate) => candidate.candidateId);
@@ -269,6 +286,8 @@ export function createSourceObservationMergeCandidateRuntime({
 
     const preservedIds = new Set<string>();
     const reviewedEvidenceChangedCandidateIds: string[] = [];
+    const reviewedCatalogItemReferenceRefreshes: ReviewedCatalogItemReferenceRefresh[] = [];
+    let reviewedCatalogItemReferenceRefreshesPendingApplication = 0;
     if (options.preserveTerminalProviderReplays) {
       const candidates = [];
       for (const candidate of completeGenerated.candidates) {
@@ -281,10 +300,28 @@ export function createSourceObservationMergeCandidateRuntime({
         if (state?.snapshot && replay !== null) {
           // Keep all reviewed members in the ownership check, including children this turn did not replay.
           // Newer evidence for the same members does not rewrite a review decision or block the rest of the
-          // scope; it reaches a promoted Catalog Item only through reapply.
+          // scope; additive external references may reach an applied Catalog Item without changing reviewed
+          // identity or facts.
           // Issue: https://github.com/chase-sets/chase-sets/issues/12756
           preservedIds.add(candidate.candidateId);
-          if (replay === "changed-evidence") reviewedEvidenceChangedCandidateIds.push(candidate.candidateId);
+          if (replay === "changed-evidence") {
+            reviewedEvidenceChangedCandidateIds.push(candidate.candidateId);
+            const catalogItemId = state.promotionApplication?.catalogItemId ?? null;
+            const references = await additiveExternalCatalogItemReferences(
+              deps.eventStore,
+              state.snapshot,
+              candidate.snapshot,
+            );
+            if (catalogItemId && references.length > 0) {
+              reviewedCatalogItemReferenceRefreshes.push({
+                candidateId: candidate.candidateId,
+                catalogItemId,
+                references,
+              });
+            } else if (references.length > 0) {
+              reviewedCatalogItemReferenceRefreshesPendingApplication += references.length;
+            }
+          }
           candidates.push({ ...candidate, snapshot: state.snapshot });
         } else {
           candidates.push(candidate);
@@ -447,7 +484,17 @@ export function createSourceObservationMergeCandidateRuntime({
       await commitAtReadVersions([write], context);
     }
 
-    return { ...completeGenerated, reviewedEvidenceChangedCandidateIds: reviewedEvidenceChangedCandidateIds.sort() };
+    for (const refresh of reviewedCatalogItemReferenceRefreshes) {
+      signal?.throwIfAborted();
+      await options.onReviewedCatalogItemReferenceRefresh?.(refresh);
+    }
+
+    return {
+      ...completeGenerated,
+      reviewedEvidenceChangedCandidateIds: reviewedEvidenceChangedCandidateIds.sort(),
+      reviewedCatalogItemReferenceRefreshes,
+      reviewedCatalogItemReferenceRefreshesPendingApplication,
+    };
   }
 
   function sourceObservationRecordToCandidateRow(observation: SourceObservationRecordInput): SourceObservationListRow {
@@ -1342,6 +1389,37 @@ async function terminalProviderReplay(
     }
   }
   return changed ? "changed-evidence" : "unchanged";
+}
+
+async function additiveExternalCatalogItemReferences(
+  eventStore: CompleteStreamReader,
+  reviewed: CatalogMergeCandidateReviewSnapshot,
+  incoming: CatalogMergeCandidateReviewSnapshot,
+): Promise<readonly Readonly<{ providerKey: string; externalKey: string }>[]> {
+  const key = (reference: Readonly<{ providerKey: string; externalKey: string }>) =>
+    `${reference.providerKey.trim().toLowerCase()}:${reference.externalKey.trim().toLowerCase()}`;
+  const reviewedEvidenceKeys = new Set(
+    (await Promise.all(reviewed.membership.map(async (member) => reviewedNormalizedEvidence(eventStore, member))))
+      .flatMap((evidence) => evidence ?? [])
+      .flatMap((normalized) => {
+        if (!normalized || typeof normalized !== "object" || Array.isArray(normalized)) return [];
+        const references = (normalized as { externalCatalogItemReferences?: unknown }).externalCatalogItemReferences;
+        return Array.isArray(references) ? references : [];
+      })
+      .flatMap((reference) => {
+        if (!reference || typeof reference !== "object" || Array.isArray(reference)) return [];
+        const providerKey = (reference as { providerKey?: unknown }).providerKey;
+        const externalKey = (reference as { externalKey?: unknown }).externalKey;
+        return typeof providerKey === "string" && typeof externalKey === "string" ? [{ providerKey, externalKey }] : [];
+      })
+      .map(key),
+  );
+  const reviewedKeys = new Set([...reviewed.proposedExternalCatalogItemReferences.map(key), ...reviewedEvidenceKeys]);
+  const incomingKeys = new Set(incoming.proposedExternalCatalogItemReferences.map(key));
+  if ([...reviewedKeys].some((referenceKey) => !incomingKeys.has(referenceKey))) {
+    return [];
+  }
+  return incoming.proposedExternalCatalogItemReferences.filter((reference) => !reviewedKeys.has(key(reference)));
 }
 
 /**

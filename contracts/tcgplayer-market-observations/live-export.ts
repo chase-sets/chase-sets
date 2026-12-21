@@ -29,13 +29,29 @@ export type TcgplayerStockObservation = Readonly<{
   askingPriceMinor: number | null;
 }>;
 
+export type TcgplayerCustomListingObservation = Readonly<{
+  kind: "custom";
+  id: string;
+}>;
+
+export function isTcgplayerCustomListingId(value: string): boolean {
+  return /^C-\d+$/.test(value);
+}
+
 // The provider's Live and Staged sheets use the same stock columns. Only
 // enriched input can supply a product ID; the numeric namespaces overlap.
 export function normalizeTcgplayerExportRow(
   fields: Readonly<Record<string, string>>,
   productId?: string,
-): TcgplayerStockObservation | Readonly<{ kind: "refused"; reason: "invalid-input" | "invalid-integer" }> {
+):
+  | TcgplayerStockObservation
+  | TcgplayerCustomListingObservation
+  | Readonly<{ kind: "refused"; reason: "invalid-input" | "invalid-integer" }> {
   const skuId = fields["TCGplayer Id"] ?? "";
+  if (isTcgplayerCustomListingId(skuId)) {
+    if (productId && !/^[1-9]\d*$/.test(productId)) return { kind: "refused", reason: "invalid-input" };
+    return { kind: "custom", id: skuId };
+  }
   if (!/^[1-9]\d*$/.test(skuId) || (productId && !/^[1-9]\d*$/.test(productId))) {
     return { kind: "refused", reason: "invalid-input" };
   }

@@ -8,7 +8,9 @@ const observedAt = "2026-10-18T00:00:00.000Z";
 describe("sealed product reduction and run", () => {
   it.each(salvage.cases.filter((entry) => entry.detail.productLineId === 1 || entry.detail.productLineId === 3))(
     "accepts the bound-line salvage case $unitKey",
-    ({ detail: body }) => {
+    ({ detail: salvaged }) => {
+      // The salvaged Magic case names the line "Magic"; the provider reports "Magic: The Gathering".
+      const body = salvaged.productLineId === 1 ? { ...salvaged, productLineName: "Magic: The Gathering" } : salvaged;
       const posts = reduceSealedProducts(
         [{ productId: body.productId, body }],
         { productLineId: body.productLineId, setId: body.setId, setName: body.setName },
@@ -162,9 +164,15 @@ describe("sealed product reduction and run", () => {
                   {
                     totalResults: 25,
                     resultId: "synthetic",
+                    aggregations: {
+                      productTypeName: [
+                        { value: "Sealed Products", urlValue: "sealed-products", count: 25, isActive: false },
+                      ],
+                    },
                     results: Array.from({ length: request.from === 0 ? 24 : 1 }, (_, index) => ({
                       ...detail(),
                       productId: request.from + index + 1,
+                      productTypeId: 0,
                       setUrlName: "synthetic",
                     })),
                   },

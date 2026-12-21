@@ -10,9 +10,11 @@
     "test": "vitest run --config ./vitest.config.ts",
     "test:watch": "vitest --config ./vitest.config.ts",
     "test:chromium": "vite build --mode connector-local --configLoader runner && playwright test --config ./playwright.config.ts",
-    "pairing-drill:staging": "node --import tsx ../../scripts/connector-pairing-drill-staging.mjs"
+    "pairing-drill:staging": "node --import tsx ../../scripts/connector-pairing-drill-staging.mjs",
+    "build:platform": "vite build --mode platform-local --configLoader runner"
   },
   "dependencies": {
+    "@chase-sets/catalog": "workspace:*",
     "@chase-sets/channels": "workspace:*",
     "@chase-sets/platform-runtime": "workspace:*"
   },
@@ -23,7 +25,7 @@
     "@types/chrome": "^0.1.36",
     "@types/node": "^24.19.1",
     "fflate": "^0.8.3",
-    "hono": "^4.13.13",
+    "hono": "^4.13.16",
     "typescript": "^7.0.0",
     "vite": "8.3.7",
     "vitest": "^4.0.18"

@@ -219,6 +219,38 @@ describe("Catalog Merge Candidate projections", () => {
     expect(query.mock.calls.flatMap((call) => call[0])).not.toContain("catalog_source_observations");
   });
 
+  it("records a completed application's Catalog Item on the candidate row", async () => {
+    const query = vi.fn(async (_sql: string, _params?: readonly unknown[]) => ({ rows: [] }));
+    const handlers = buildCatalogMergeCandidateProjectionHandlers({ query });
+
+    await handlers["catalog.merge-candidate.promotion-applied"]?.({
+      streamId: "catalog.merge-candidate-cand_pokemon_en_base1_043_standard",
+      data: {
+        candidateId: "cand_pokemon_en_base1_043_standard",
+        catalogItemId: "cat_candidate_applied",
+        appliedMode: "create",
+        approvalVersion: 3,
+        planFingerprint: "sha256:plan",
+        jobId: "job_swept",
+        unitId: "cand_pokemon_en_base1_043_standard",
+        appliedAt: "2026-06-24T10:05:00.000Z",
+      },
+      streamVersion: 5,
+      timing: { recordedAt: "2026-06-24T10:05:01.000Z" },
+    } as never);
+
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query.mock.calls[0]?.[0]).toContain("UPDATE catalog_merge_candidates");
+    expect(query.mock.calls[0]?.[0]).toContain("applied_catalog_item_id = $2");
+    expect(query.mock.calls[0]?.[1]).toEqual([
+      "cand_pokemon_en_base1_043_standard",
+      "cat_candidate_applied",
+      "create",
+      3,
+      "sha256:plan",
+    ]);
+  });
+
   it("projects split candidates as separate review rows with separate memberships", async () => {
     const query = vi.fn(async (_sql: string, _params?: readonly unknown[]) => ({ rows: [] }));
     const handlers = buildCatalogMergeCandidateProjectionHandlers({ query });
