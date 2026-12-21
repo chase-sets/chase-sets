@@ -88,4 +88,5 @@ stall or handback lag delays them:
 
 The table is UNLOGGED (`support/runtime-support/unlogged-projection-migrations.ts`),
 so a crash or failover empties it and the group recovers by truncate and
-replay through the native recovery.
+replay: through the native recovery once an environment lists
+`wallet-funding`, and through the incumbent's own recovery until then.
