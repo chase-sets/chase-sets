@@ -418,6 +418,21 @@ fn the_codec_refusals_quarantine() {
         }),
     );
     assert!(plan(&fact(COMMITMENT_CONSUMED, consumed.clone())).is_ok());
+    // Its offerId is any non-empty string, not an identity.
+    for offer_id in ["off.1 with spaces/and a tail".to_owned(), "x".repeat(200)] {
+        let payload = with(consumed.clone(), json!({ "offerId": offer_id }));
+        assert!(
+            plan(&fact(COMMITMENT_CONSUMED, payload)).is_ok(),
+            "{offer_id}"
+        );
+    }
+    assert!(refused(
+        COMMITMENT_CONSUMED,
+        with(consumed.clone(), json!({ "offerId": "" }))
+    ));
+    // Its amounts are any strings.
+    let plain = json!({ "unitItemAmount": "", "itemAmount": "plain", "consumedItemAmount": "1" });
+    assert!(plan(&fact(COMMITMENT_CONSUMED, with(consumed.clone(), plain))).is_ok());
     for bad in [
         json!({ "evaluationEvidence": [] }),
         json!({ "evaluationEvidence": null }),
@@ -508,4 +523,161 @@ fn other_rows_are_skipped_or_stall() {
         assert_eq!(plan(&fact(kind, json!([1]))), Err(Stop::Data), "{kind}");
         assert_eq!(plan(&fact(kind, json!("x"))), Err(Stop::Data), "{kind}");
     }
+}
+
+/// The decode in `schema.rs` ports the incumbent's codec and contracts as
+/// zod 4.6.7 reads them, with the canonical money check. A change to any of
+/// them, or to the locked zod, needs the port revisited.
+#[test]
+fn the_decode_is_the_incumbent_codec() {
+    let pinned: [(&str, &[&str]); 3] = [
+        (
+            include_str!("../../../domain/codec.ts"),
+            &[
+                r##"const preview = buyerOfferPolicyAuditSchema.extend({
+  previewId: z.string().regex(/^[a-f0-9]{64}$/),
+  policyVersion: z.number().int().positive().safe(),
+  terms: buyerOfferPolicyTermsSchema
+    .extend({ itemCommitmentAllowance: z.string().optional() })
+    .transform(({ itemCommitmentAllowance: _retired, ...terms }) => terms),
+  outcomes: z.array(buyerOfferPolicyOutcomeSchema).max(100).optional(),
+});
+const eventSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("marketplace.offer-policy.created"), data: buyerOfferPolicyAuditSchema }),
+  z.strictObject({ type: z.literal("marketplace.offer-policy.previewed"), data: preview }),
+  z.strictObject({
+    type: z.literal("marketplace.offer-policy.authorized"),
+    data: preview.extend({ revision: z.number().int().positive().safe(), consentedAt: z.iso.datetime() }),
+  }),
+  z.strictObject({ type: z.literal("marketplace.offer-policy.paused"), data: buyerOfferPolicyAuditSchema }),
+  z.strictObject({ type: z.literal("marketplace.offer-policy.stopped"), data: buyerOfferPolicyAuditSchema }),
+  // Decode-only historical event; new commands never encode this retired payload.
+  z.strictObject({
+    type: z.literal("marketplace.offer-policy.commitment-consumed"),
+    data: buyerOfferPolicyAuditSchema.extend({
+      offerId: z.string().min(1),
+      offerVersion: z.number().int().positive().safe(),
+      revision: z.number().int().positive().safe(),
+      currency: z.string().regex(/^[A-Z]{3}$/),
+      unitItemAmount: z.string(),
+      quantity: z.number().int().positive().safe(),
+      itemAmount: z.string(),
+      consumedItemAmount: z.string(),
+      evaluationEvidence: z.record(z.string(), z.json()),
+    }),
+  }),
+]);
+"##,
+                r##"  decode(event) {
+    return eventSchema.parse({ type: event.eventType, data: event.payload });
+  },
+"##,
+            ],
+        ),
+        (
+            include_str!("../../../domain/contracts.ts"),
+            &[
+                r##"const identity = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[a-zA-Z0-9_-]+$/);
+const amount = z
+  .string()
+  .max(13)
+  .refine((value): boolean => isCanonicalMoneyAmount(value), "A canonical item amount is required.");
+const version = z.number().int().nonnegative().safe();
+export const buyerOfferPolicySelectionSchema = z.strictObject({
+  offerId: identity,
+  offerVersion: version.positive(),
+  catalogItemId: identity,
+  productId: z.string().min(1).max(1024),
+  selectedOptions: z.array(z.strictObject({ dimensionId: identity, optionId: identity })).max(100),
+  quantity: z.number().int().positive().safe(),
+  maximumUnitItemAmount: amount.refine((value) => value !== "0.00"),
+});
+export const buyerOfferPolicyTermsSchema = z.strictObject({
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  adjustmentBps: z.number().int().min(-2500).max(0).default(0),
+  offers: z.array(buyerOfferPolicySelectionSchema).min(1).max(100),
+});
+export type BuyerOfferPolicyTerms = z.output<typeof buyerOfferPolicyTermsSchema>;
+export type BuyerOfferPolicySelection"##,
+                r##"export const buyerOfferPolicyOutcomeSchema = z.strictObject({
+  offerId: identity,
+  currentUnitItemAmount: amount,
+  result: z.discriminatedUnion("status", [
+    z.strictObject({ status: z.literal("target"), unitItemAmount: amount, evidence: z.record(z.string(), z.json()) }),
+    z.strictObject({ status: z.literal("held"), reason: z.string(), evidence: z.record(z.string(), z.json()) }),
+  ]),
+});
+"##,
+                r##"export const buyerOfferPolicyAuditSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  policyId: identity,
+  buyerAccountId: identity,
+  actorUserId: identity,
+  operationId: identity,
+  requestHash: z.string().regex(/^[a-f0-9]{64}$/),
+  recordedAt: z.iso.datetime(),
+});
+"##,
+            ],
+        ),
+        (
+            include_str!("../../../../../../../contracts/primitives/money.ts"),
+            &[
+                r##"export const MONEY_AMOUNT_MAX_CENTS = 999_999_999_999n;
+"##,
+                r##"const MONEY_DECIMAL_PATTERN = /^\d+(?:\.\d{1,2})?$/;
+"##,
+                r##"function parseMoneyCents(value: string, options: ParseMoneyOptions = {}): bigint | null {
+  const text = value.trim();
+  const pattern = options.allowNegative ? SIGNED_MONEY_DECIMAL_PATTERN : MONEY_DECIMAL_PATTERN;
+  if (!pattern.test(text)) {
+    return null;
+  }
+
+  const negative = text.startsWith("-");
+  const unsigned = negative ? text.slice(1) : text;
+  const [wholePart = "0", fractionalPart = ""] = unsigned.split(".");
+  const wholeCents = BigInt(wholePart) * 100n;
+  const fractionalCents = BigInt(fractionalPart.padEnd(2, "0"));
+  const cents = wholeCents + fractionalCents;
+  if (cents > (options.maxCents ?? MONEY_AMOUNT_MAX_CENTS)) {
+    return null;
+  }
+
+  if (negative && cents > 0n) {
+    return -cents;
+  }
+  return cents;
+}
+"##,
+                r##"export function tryMoneyToCents(value: string): bigint | null {
+  return parseMoneyCents(value);
+}
+"##,
+                r##"export function isCanonicalMoneyAmount(value: string): value is MoneyAmount {
+  return /^\d+\.\d{2}$/.test(value) && tryMoneyToCents(value) !== null && formatCents(moneyToCents(value)) === value;
+}
+"##,
+                r##"function formatCents(cents: bigint): string {
+  const sign = cents < 0n ? "-" : "";
+  const absolute = cents < 0n ? -cents : cents;
+  return `${sign}${absolute / 100n}.${(absolute % 100n).toString().padStart(2, "0")}`;
+}
+"##,
+            ],
+        ),
+    ];
+    for (text, slices) in pinned {
+        for slice in slices {
+            assert!(text.contains(slice), "{slice}");
+        }
+    }
+    let lock = include_str!("../../../../../../../pnpm-lock.yaml");
+    assert!(lock.contains("\n  zod@4.6.7:\n"));
+    assert!(lock.contains("\n  zod@4.6.7: {}\n"));
+    assert_eq!(lock.matches("\n  zod@").count(), 2);
 }

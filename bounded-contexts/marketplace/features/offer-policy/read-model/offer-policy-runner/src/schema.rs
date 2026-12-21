@@ -122,7 +122,8 @@ pub fn decode<'a>(kind: &str, data: &'a Object) -> Option<Decoded<'a>> {
         }
         crate::COMMITMENT_CONSUMED => {
             let positive = |key: &str| safe_integer(get(key)).is_some_and(|v| v > 0);
-            let valid = identity(get("offerId")).is_some()
+            // The retired fact's offerId is `z.string().min(1)`, not an identity.
+            let valid = string(get("offerId")).is_some_and(|s| !s.is_empty())
                 && positive("offerVersion")
                 && positive("revision")
                 && currency(get("currency")).is_some()

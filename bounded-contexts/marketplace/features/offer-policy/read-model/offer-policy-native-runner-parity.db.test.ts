@@ -633,6 +633,34 @@ it.skipIf(!config)(
           const policyId = "bop_v" + String(i).padStart(2, "0");
           await policy("previewed", policyId, { ...preview(terms), ...extra });
         }
+        // Authorized and retired commitment-consumed boundaries, each on its
+        // own policy stream. The consumed fact's offerId is any non-empty
+        // string and its amounts any strings.
+        const authorized = { ...preview(terms), revision: 1, consentedAt: at };
+        const consumed = {
+          offerId: "off_1",
+          offerVersion: 1,
+          revision: 1,
+          currency: "USD",
+          unitItemAmount: "1.00",
+          quantity: 1,
+          itemAmount: "1.00",
+          consumedItemAmount: "1.00",
+          evaluationEvidence: {},
+        };
+        const factBoundaries: [string, Record<string, unknown>][] = [
+          ["authorized", { ...authorized, revision: 0 }],
+          ["authorized", { ...authorized, consentedAt: "2026-12-01T00:00:00+00:00" }],
+          ["authorized", { ...authorized, consentedAt: "2026-02-29T00:00:00Z" }],
+          ["commitment-consumed", { ...consumed, offerId: "off.1 with spaces/and a tail" }],
+          ["commitment-consumed", { ...consumed, offerId: "x".repeat(200) }],
+          ["commitment-consumed", { ...consumed, offerId: "" }],
+          ["commitment-consumed", { ...consumed, unitItemAmount: "", itemAmount: "plain", consumedItemAmount: "1" }],
+          ["commitment-consumed", { ...consumed, evaluationEvidence: [] }],
+          ["commitment-consumed", { ...consumed, currency: "usd" }],
+        ];
+        for (const [i, [type, extra]] of factBoundaries.entries())
+          await policy(type, "bop_w" + String(i).padStart(2, "0"), extra);
         // The longest policy id an identity allows, and one longer.
         await policy("created", "x".repeat(128), { operationId: "op_x" });
         await policy("created", "x".repeat(129), { operationId: "op_x" });

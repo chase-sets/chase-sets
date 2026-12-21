@@ -181,6 +181,8 @@ pub fn plan_data(kind: &str, data: &Map<String, Value>, version: i64) -> Result<
         (PAUSED, _) => json!({ "status": "paused", "preview": null }),
         (STOPPED, _) => json!({ "status": "stopped", "preview": null }),
         (COMMITMENT_CONSUMED, _) => json!({}),
+        // The decode returns a preview for every previewed and authorized
+        // fact; no other type reaches here.
         _ => return Err(Stop::Poison),
     };
     Ok(Statement {

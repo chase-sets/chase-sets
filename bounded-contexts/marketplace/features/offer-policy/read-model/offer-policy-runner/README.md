@@ -22,7 +22,9 @@ would bind, sent as text, and the fact's stream version for the
   amount patterns, safe integers, string lengths in code points (as zod 4.6 counts them), array
   bounds, the outcome union and zod 4's `iso.datetime()` (leap years, seconds
   required, `Z` only). A payload zod refuses makes the handler throw, which
-  quarantines the stream on both sides.
+  quarantines the stream on both sides. A unit test pins the codec, the
+  contracts, the canonical money check and the locked zod version, so a change
+  to any of them fails until the port is revisited.
 - `created` inserts the policy page with the incumbent's initial state, its
   policy and buyer, unless the policy exists.
 - `previewed`, `authorized`, `paused`, `stopped` and the retired
@@ -52,6 +54,11 @@ outside the group refuses it.
   array as a PostgreSQL array literal, an object as `JSON.stringify` in its
   jsonb key order), which this port does not reproduce, so the group needs a
   handback to pass them.
+- A stored number beyond the double range (`1e400`), for example inside
+  evaluation or outcome evidence, becomes `Infinity` for the incumbent, whose
+  `z.json()` refuses it and quarantines the stream. Here the fact does not
+  parse, so the page is refused and the group stalls. A census should look
+  for such numbers too.
 
 ## Evidence and cutover
 
@@ -61,8 +68,10 @@ same stored facts. It compares both tables, the checkpoint, the ledger and
 quarantine through every policy transition, the decoded terms, the version
 guard, repeated creations and memberships, handback in both directions,
 truncate and replay, operator rebuild, a foreign-key dependent, codec
-refusals and boundary payloads decided by the incumbent's own zod,
+refusals and boundary payloads decided by the incumbent's own zod (previewed,
+authorized and the retired commitment-consumed facts),
 PostgreSQL rejections and retries, and the stalls. Before wiring, census the
-stored policy and membership facts for the stalling shapes above: one such
+stored policy and membership facts for the stalling shapes above, including
+out-of-range numbers: one such
 fact stalls the group until a handback. The cutover needs the runbook's
 readiness fingerprint and handback rehearsal like any other group.
