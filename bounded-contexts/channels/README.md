@@ -106,11 +106,24 @@ Closed/sleeping browsers do not execute cleanup: the ruled ceiling is read
 refusal plus first-opportunity deletion, not guaranteed wall-clock erasure.
 Pause, resume and unpair messages are reserved for tests pending the product
 command surface; the action click pairs or opens the platform connection page.
+The connection's own page can ask for that same Pair. The manifest's
+`externally_connectable` names only the build's marketplace origin (loopback
+only in local builds, no extension IDs, no patterns), and the background takes
+one external message, `{ type: "pair-pending-request", connectionId }`. It is
+refused unless it has exactly that shape and comes from a web page that is the
+active top-level document of a tab at `/account/channels/{connectionId}` on
+that origin. An accepted request runs the action click's Pair and nothing else:
+it still needs the signed-in member's own pairing request on the server, and
+the answer is only `paired`, `failed` with the typed pairing failure,
+`not-started` or `refused`, never a code, token, state or cookie. One attempt
+runs at a time, a repeat for the same connection shares its answer, and at
+most five start in five minutes. An already paired extension does nothing and
+answers `not-started`; the page cannot pause, resume or unpair.
 The extension composes the background and real retention factories with
 Chrome-only adapters. The Channels manifest builder closes the MV3 graph: one module worker,
 identity/storage/alarms, a pinned public key, and the configured platform host.
 There is no popup, HTML page, content script, provider host, or product message
-listener. Both storage areas use trusted access before reads or writes. Builds
+listener beyond that one pairing request. Both storage areas use trusted access before reads or writes. Builds
 use explicit Vite modes: `connector-local` uses a loopback
 `VITE_PLATFORM_API_URL` (default `http://localhost:6182`), while
 `connector-staging` and `connector-production` bind the generated marketplace

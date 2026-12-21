@@ -1444,8 +1444,8 @@ pub mod url {
             pub id: &'a str,
         }
 
-        /// Pair this browser's extension: opens the request the seller's extension finishes.
-        #[route("/account/channels/{id}/extension-pairing", post = crate::channels::extension_pairing)]
+        /// Pair this browser's extension: opens the request its extension finishes; `get` is Check pairing, the panel now.
+        #[route("/account/channels/{id}/extension-pairing", get = crate::channels::extension_pairing_state, post = crate::channels::extension_pairing)]
         pub struct ChannelExtensionPairing<'a> {
             pub id: &'a str,
         }
