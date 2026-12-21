@@ -96,17 +96,45 @@ describe("parseBinaryReport", () => {
     processed: 40,
     ...extra,
   });
-  const report = (groups: unknown[], target = "inventory") => JSON.stringify({ target, groups });
+  const report = (groups: unknown[], target = "inventory", reference: unknown = []) =>
+    JSON.stringify({ target, groups, reference });
 
   it("accepts the closed shape in plan order", () => {
     const parsed = parseBinaryReport(
-      report([entry("allocation", { checkpoints: [12, 40] }), entry("hold", { outcome: "failed", error: "stalled" })]),
+      report(
+        [entry("allocation", { checkpoints: [12, 40] }), entry("hold", { outcome: "failed", error: "stalled" })],
+        "inventory",
+        [{ table: "inventory_reference", rows: 3 }],
+      ),
       plan,
     );
-    expect(parsed.map((g) => [g.group, g.outcome, g.error])).toEqual([
+    expect(parsed.groups.map((g) => [g.group, g.outcome, g.error])).toEqual([
       ["allocation", "completed", undefined],
       ["hold", "failed", "stalled"],
     ]);
+    expect(parsed.reference).toEqual([{ table: "inventory_reference", rows: 3 }]);
+  });
+
+  it("refuses a reference entry other than a distinct plain table name and its row count", () => {
+    const groups = [entry("allocation"), entry("hold")];
+    expect(() => parseBinaryReport(JSON.stringify({ target: "inventory", groups }), plan)).toThrow(
+      "unexpected report",
+    );
+    expect(() =>
+      parseBinaryReport(JSON.stringify({ target: "inventory", groups, reference: [], extra: 1 }), plan),
+    ).toThrow("unexpected report");
+    for (const bad of [
+      [{ table: "public.t", rows: 1 }],
+      [{ table: "t", rows: -1 }],
+      [{ table: "t", rows: 1, stream: "x" }],
+      [{ table: "t" }],
+      [
+        { table: "t", rows: 1 },
+        { table: "t", rows: 2 },
+      ],
+      ["t"],
+    ])
+      expect(() => parseBinaryReport(report(groups, "inventory", bad), plan)).toThrow("unexpected reference entry");
   });
 
   it("refuses another target, a skipped or reordered group, and unknown outcomes, errors or fields", () => {

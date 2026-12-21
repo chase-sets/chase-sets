@@ -218,3 +218,153 @@ it.skipIf(!config)(
   },
   300_000,
 );
+
+it.skipIf(!config)(
+  "copies a group's reference rows from its read-only context into the disposable target before rebuilding it",
+  async () => {
+    if (!config) throw new Error("missing census fixture");
+    const admin = config.url;
+    const SOURCE_CATALOG = "census_catalog";
+    const password = (await query<{ p: string }>(admin, "SELECT md5(random()::text) || md5(random()::text) AS p"))[0]!
+      .p;
+    await query(admin, `CREATE ROLE ${SOURCE_CATALOG} LOGIN PASSWORD '${password}'`);
+    await query(admin, `CREATE DATABASE ${SOURCE_CATALOG} OWNER ${SOURCE_CATALOG}`);
+    const sourcePlain = new URL(admin.href);
+    sourcePlain.username = SOURCE_CATALOG;
+    sourcePlain.password = password;
+    sourcePlain.pathname = "/" + SOURCE_CATALOG;
+    const dir = await mkdtemp(join(tmpdir(), "native-group-census-reference-"));
+    let source: (PgTransactionalPool & { end(): Promise<void> }) | undefined;
+    try {
+      source = createPgPool(sourcePlain.href, { max: 2 }) as PgTransactionalPool & { end(): Promise<void> };
+      // The deployed Catalog context: its event store and the rows its seed
+      // writes outside any stream, which resolved product contents reference.
+      await source.query(composeModuleSchemaSql({ schemaSql: "" }));
+      await source.query(`CREATE TABLE catalog_product_content_types (
+          content_type_id text PRIMARY KEY, key text NOT NULL UNIQUE, display_name jsonb NOT NULL,
+          status text NOT NULL DEFAULT 'active', sort_order integer NOT NULL DEFAULT 100,
+          discovery_search_weight numeric NULL, updated_at timestamptz NOT NULL DEFAULT now());
+        CREATE TABLE catalog_product_content_inclusion_policies (
+          inclusion_policy_id text PRIMARY KEY, key text NOT NULL UNIQUE, display_name jsonb NOT NULL,
+          status text NOT NULL DEFAULT 'active', sort_order integer NOT NULL DEFAULT 100,
+          updated_at timestamptz NOT NULL DEFAULT now());
+        INSERT INTO catalog_product_content_types (content_type_id, key, display_name, discovery_search_weight)
+          VALUES ('ct_card', 'card', '{"defaultLocale":"en","values":{"en":"Card"}}', 0.7),
+                 ('ct_pack', 'pack', '{"defaultLocale":"en","values":{"en":"Pack"}}', NULL);
+        INSERT INTO catalog_product_content_inclusion_policies (inclusion_policy_id, key, display_name)
+          VALUES ('pol_random', 'randomized', '{"defaultLocale":"en","values":{"en":"Randomized"}}');`);
+      const store = createPostgresEventStore({ pool: source });
+      await store.appendToStream({
+        streamId: "catalog.product-contents-ci_container",
+        expectedVersion: "any",
+        context: {
+          tenantId: "tnt_census_fixture",
+          audit: { performedByUserId: "usr_audit", forAccountId: "acc_fixture" },
+        } as Append["context"],
+        events: [
+          {
+            eventType: "catalog.product-contents.resolved",
+            payload: {
+              containerCatalogItemId: "ci_container",
+              containerSelectedOptions: null,
+              containerProductId: null,
+              lines: [],
+              resolvedFactHash: "hash_1",
+              resolverVersion: 1,
+              resolvedAt: "2026-12-01T00:00:00.000Z",
+            } as JsonObject,
+          },
+        ],
+      });
+      // Every copied table and the event store are visible only to a read-only
+      // transaction, so a copy over a writable source session would find nothing.
+      const sourceAdmin = new URL(admin.href);
+      sourceAdmin.pathname = "/" + SOURCE_CATALOG;
+      for (const table of [
+        "event_store_events",
+        "catalog_product_content_types",
+        "catalog_product_content_inclusion_policies",
+      ])
+        await query(
+          sourceAdmin,
+          `ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY; ALTER TABLE ${table} FORCE ROW LEVEL SECURITY; CREATE POLICY census_read_only ON ${table} FOR SELECT USING (current_setting('transaction_read_only') = 'on')`,
+        );
+      const certificates = await createCertificates(dir);
+      const proxy = await startTlsProxy(certificates.serverB, { host: "127.0.0.1", port: Number(admin.port) });
+      try {
+        const managedCa = join(dir, "managed", managedPostgresRunnerCaFileName);
+        await mkdir(join(dir, "managed"));
+        await writeFile(managedCa, await readFile(certificates.caB, "utf8"));
+        const sourceUrl = new URL(sourcePlain.href);
+        sourceUrl.hostname = "localhost";
+        sourceUrl.port = String(proxy.port);
+        sourceUrl.search = new URLSearchParams({
+          sslmode: "verify-full",
+          uselibpqcompat: "true",
+          sslrootcert: managedCa,
+        }).toString();
+        const record = await runNativeGroupCensus({
+          environment: "test",
+          groups: ["product-contents"],
+          binary: config.binary,
+          out: join(dir, "reference.json"),
+          env: {
+            DATABASE_URL_CATALOG: sourceUrl.href,
+            PGSSLROOTCERT: managedCa,
+            CENSUS_DISPOSABLE_URL: admin.href,
+          },
+          timeoutMs: 120_000,
+        });
+        expect(record).toMatchObject({
+          target: "catalog",
+          result: "clean",
+          groups: [{ group: "product-contents", outcome: "completed" }],
+          reference: [
+            { table: "catalog_product_content_types", rows: 2 },
+            { table: "catalog_product_content_inclusion_policies", rows: 1 },
+          ],
+          blocked: [],
+          poison: [],
+          ledger: [{ key: "catalog-product-contents-projection:catalog:v1", status: "applied", events: 1 }],
+        });
+        // The target holds the source's rows as its own row type.
+        const target = new URL(admin.href);
+        target.pathname = "/native_census_target";
+        expect(
+          await query(
+            target,
+            "SELECT content_type_id, key, display_name, discovery_search_weight::text AS weight FROM catalog_product_content_types ORDER BY 1",
+          ),
+        ).toEqual([
+          {
+            content_type_id: "ct_card",
+            key: "card",
+            display_name: { defaultLocale: "en", values: { en: "Card" } },
+            weight: "0.7",
+          },
+          { content_type_id: "ct_pack", key: "pack", display_name: { defaultLocale: "en", values: { en: "Pack" } }, weight: null },
+        ]);
+        expect(
+          await query(target, "SELECT inclusion_policy_id FROM catalog_product_content_inclusion_policies"),
+        ).toEqual([{ inclusion_policy_id: "pol_random" }]);
+        const written = await readFile(join(dir, "reference.json"), "utf8");
+        for (const secret of [password, "ct_card", "pol_random", "ci_container", dir]) expect(written).not.toContain(secret);
+        // The source was only read.
+        for (const table of ["catalog_product_content_types", "catalog_product_content_inclusion_policies"])
+          await query(sourceAdmin, `ALTER TABLE ${table} NO FORCE ROW LEVEL SECURITY`);
+        expect(
+          (await source.query("SELECT count(*)::int AS n FROM catalog_product_content_types")).rows,
+        ).toEqual([{ n: 2 }]);
+      } finally {
+        await proxy.close();
+      }
+    } finally {
+      await source?.end();
+      await dropCensusDatabases(admin);
+      await query(admin, `DROP DATABASE IF EXISTS ${SOURCE_CATALOG} WITH (FORCE)`);
+      await query(admin, `DROP ROLE IF EXISTS ${SOURCE_CATALOG}`);
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  300_000,
+);
