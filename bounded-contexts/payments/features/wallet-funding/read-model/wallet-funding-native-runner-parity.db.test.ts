@@ -790,6 +790,9 @@ const RECEIPTS = [
   "r-incumbent=1",
   "r-resume=applied 98 0",
   "e-steps=reset,recovery database error",
+  // The native replay stops at wfp_s1's unported fact, one past its checkpoint.
+  "e-native-c=transient",
+  "e-native-checkpoint=-1",
   "e-incumbent=Projection group 'payments.payments-wallet-funding-projection' cannot complete rebuild with blocked streams.",
 ];
 
