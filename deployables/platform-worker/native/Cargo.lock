@@ -1421,6 +1421,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-payments-refund-email-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "chrono",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-payments-refund-runner"
 version = "0.1.0"
 dependencies = [
@@ -1581,6 +1594,7 @@ dependencies = [
  "chase-sets-payments-fraud-alert-runner",
  "chase-sets-payments-order-input-runner",
  "chase-sets-payments-payment-email-runner",
+ "chase-sets-payments-refund-email-runner",
  "chase-sets-payments-refund-runner",
  "chase-sets-payments-wallet-funding-runner",
  "chase-sets-platform-feedback-runner",
