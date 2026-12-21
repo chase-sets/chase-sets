@@ -78,7 +78,7 @@ function configuration() {
     !isAbsolute(binary) ||
     /^[/\\]{2}/u.test(binary)
   )
-    throw new Error("invalid forecast ledger runner fixture");
+    throw new Error("invalid fraud alert runner fixture");
   return { url: u, marker, binary, major: Number(major) };
 }
 
@@ -117,7 +117,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
         AND NOT EXISTS (SELECT FROM pg_roles WHERE rolname=ANY($3::text[]))
         AND NOT EXISTS (SELECT FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname NOT IN ('public','information_schema')) AS fresh
         FROM pg_database d JOIN pg_roles r ON r.rolname=current_user WHERE d.datname=current_database()`,
-          [name, "forecast-ledger-runner-parity:" + marker, roles, major],
+          [name, "payments-fraud-alert-runner-parity:" + marker, roles, major],
         )
       ).rows,
     ).toEqual([{ fresh: true }]);
@@ -136,7 +136,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
     PgTransactionalPool,
   ];
   await source.query(composeModuleSchemaSql({ schemaSql: "" }));
-  for (const target of [native, inc]) await target.query(composeModuleSchemaSql(pricingModule));
+  for (const target of [native, inc]) await target.query(composeModuleSchemaSql(paymentsModule));
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
   await source.query(
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO fraud_alert_source_reader",
