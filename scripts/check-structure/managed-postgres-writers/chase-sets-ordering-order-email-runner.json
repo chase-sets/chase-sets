@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/ordering/features/orders/integrations/transactional-email/order-email-runner",
+  "holds": "The Ordering order email runner holds Ordering's notification outbox enqueue and reads the shared Fact.",
+  "manifest": "077a741e7db3aa8c0786a7351fb43c7d770ab950c567bae7915bdd3473447e1c",
+  "consumers": {
+    "examples/ordering_order_email_runner_parity.rs": "b4a511d09f3482fef5d1d469b00652bbe3af97280428600408facfb1c809cf81",
+    "src/lib.rs": "9312fba26f443b2f92b38528cc1a74bfd53ad2c01c368034492c5793370980da",
+    "src/postgres.rs": "6e8b505f0960f6e41d866e8d25cdd392f4db8702460c4e1e5e60714079b9a773",
+    "src/tests.rs": "16ced3b4c7ce7ccadb0a119429c775465319cec7ada41ed02724f7a5b175ed15"
+  }
+}

@@ -914,6 +914,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-fulfillment-shipment-email-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "chrono",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-identity-account-runner"
 version = "0.1.0"
 dependencies = [
@@ -1211,6 +1224,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-marketplace-offer-payment-authorization-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-marketplace-offer-policy-runner"
 version = "0.1.0"
 dependencies = [
@@ -1309,6 +1334,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-ordering-order-email-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "chrono",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-ordering-postage-policy-runner"
 version = "0.1.0"
 dependencies = [
@@ -1375,6 +1413,32 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-payments-payment-email-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "chrono",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-payments-refund-email-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "chrono",
  "serde_json",
  "tokio",
  "tokio-postgres",
@@ -1503,6 +1567,7 @@ dependencies = [
  "chase-sets-discovery-search-runner",
  "chase-sets-event-core-postgres-read-model",
  "chase-sets-fulfillment-account-runner",
+ "chase-sets-fulfillment-shipment-email-runner",
  "chase-sets-identity-account-runner",
  "chase-sets-identity-api-key-runner",
  "chase-sets-identity-consent-runner",
@@ -1525,6 +1590,7 @@ dependencies = [
  "chase-sets-inventory-turnaround-publication-runner",
  "chase-sets-inventory-turnaround-runner",
  "chase-sets-marketplace-catalog-item-runner",
+ "chase-sets-marketplace-offer-payment-authorization-runner",
  "chase-sets-marketplace-offer-policy-runner",
  "chase-sets-marketplace-review-account-runner",
  "chase-sets-marketplace-review-hold-runner",
@@ -1533,12 +1599,15 @@ dependencies = [
  "chase-sets-ordering-account-runner",
  "chase-sets-ordering-inventory-supply-runner",
  "chase-sets-ordering-money-timeline-runner",
+ "chase-sets-ordering-order-email-runner",
  "chase-sets-ordering-postage-policy-runner",
  "chase-sets-ordering-review-opportunity-runner",
  "chase-sets-payments-account-risk-runner",
  "chase-sets-payments-dispute-evidence-runner",
  "chase-sets-payments-fraud-alert-runner",
  "chase-sets-payments-order-input-runner",
+ "chase-sets-payments-payment-email-runner",
+ "chase-sets-payments-refund-email-runner",
  "chase-sets-payments-refund-runner",
  "chase-sets-payments-wallet-funding-runner",
  "chase-sets-platform-feedback-runner",
@@ -1558,12 +1627,14 @@ dependencies = [
  "chase-sets-projection-runner",
  "chase-sets-public-doc-review-runner",
  "chase-sets-public-presence-waitlist-runner",
+ "chase-sets-settlement-payout-email-runner",
  "chase-sets-settlement-payout-readiness-runner",
  "chase-sets-settlement-payout-runner",
  "chase-sets-settlement-protection-coverage-runner",
  "chase-sets-settlement-support-hold-runner",
  "chase-sets-support-affected-line-amount-runner",
  "chase-sets-support-order-source-runner",
+ "chase-sets-support-request-email-runner",
  "chase-sets-support-return-label-runner",
  "getrandom 0.4.4",
  "libc",
@@ -1751,6 +1822,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-settlement-payout-email-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "chrono",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-settlement-payout-readiness-runner"
 version = "0.1.0"
 dependencies = [
@@ -1816,6 +1900,19 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-support-request-email-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "chrono",
  "serde_json",
  "tokio",
  "tokio-postgres",
