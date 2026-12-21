@@ -6,6 +6,7 @@ import { marketEvidenceSellerDigest } from "../domain/market-evidence";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
 import { browserPayloadDigest, type ConnectorExecutor } from "../domain/operation-protocol";
 import { stagedImportReadUrls } from "../domain/tcgplayer-staged-import-qualification";
+import { stagedLiveBasisMaxEncodedBytes } from "../../connector-feed/domain/staged-live-basis";
 import { backgroundFixture } from "./connector-background-test-support";
 import { floorFixture, validationRejectedResult } from "./staged-import-floor-test-support";
 import { mutatedStagedImport } from "./coordinator-mutation-support";
@@ -705,6 +706,28 @@ describe("a basis over a sparse Staged list", () => {
     });
     expect((await f.run()).stagedHold?.summary).toContain("couldn't check TCGplayer inventory");
     expect(f.prepare).not.toHaveBeenCalled();
+  });
+
+  it("reads every member's Live basis at the largest encoded size the server sends", async () => {
+    const f = await fixture(sparse);
+    const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+    const padded = (id: string) => {
+      const basis = liveBasisOf([records[0]!, live102], id) as { referenceColumns: Record<string, string> };
+      // Columns of up to 1,024 characters each, as the grammar allows, filling the encoded bound exactly.
+      for (let i = 0; bytes(basis) < stagedLiveBasisMaxEncodedBytes; i++) {
+        const room = stagedLiveBasisMaxEncodedBytes - bytes(basis) - `,"pad${i}":""`.length;
+        basis.referenceColumns = {
+          ...basis.referenceColumns,
+          [`pad${i}`]: "x".repeat(Math.max(0, Math.min(1024, room))),
+        };
+      }
+      expect(bytes(basis)).toBe(stagedLiveBasisMaxEncodedBytes);
+      return basis;
+    };
+    f.settings.liveBasis.set("operation-1", padded("101"));
+    f.settings.liveBasis.set("operation-2", padded("102"));
+    expect(await f.run()).toMatchObject({ outcome: "ok" });
+    expect(f.prepare.mock.calls[0]![1]!.absentFromStaged).toEqual(["operation-2"]);
   });
 
   it("refuses a Live row for another listing", async () => {

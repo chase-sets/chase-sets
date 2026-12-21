@@ -3,7 +3,11 @@ import {
   decodeStagedImportDispatchPolicyResponse,
   stagedImportMaxBatchRows,
 } from "../../connector-feed/domain/staged-import-dispatch-policy";
-import { decodeStagedLiveBasis, type StagedLiveBasis } from "../../connector-feed/domain/staged-live-basis";
+import {
+  decodeStagedLiveBasis,
+  stagedLiveBasisMaxEncodedBytes,
+  type StagedLiveBasis,
+} from "../../connector-feed/domain/staged-live-basis";
 import type { ChannelListingDelistDirective } from "../../listing-composition/domain/contracts";
 import { canonicalJson } from "../../outbound-sync/domain/validation";
 import type { StagedHoldReason } from "../../outbound-sync/domain/contracts";
@@ -136,8 +140,12 @@ async function current(ports: Ports) {
     await response.body?.cancel().catch(() => {});
     return response.status === 401 ? held("session") : changed();
   }
-  // The policy has the same 8 KiB envelope as dispatch; each claimed link adds a bounded row and its Live basis.
-  const text = await boundedText(response, 8192 + Math.min(stagedImportMaxBatchRows, members.length) * 16_384);
+  // The policy has the same 8 KiB envelope as dispatch; each claimed link adds a bounded row and its Live basis,
+  // which the server sends only within the same encoded bound the decoder enforces.
+  const text = await boundedText(
+    response,
+    8192 + Math.min(stagedImportMaxBatchRows, members.length) * (4096 + stagedLiveBasisMaxEncodedBytes),
+  );
   if (!text) return held("unavailable");
   const body = closedRecord(JSON.parse(text), ["dispatch", "maxRows", "members", "seller"]);
   const dispatch = decodeStagedImportDispatchPolicyResponse(body.dispatch);

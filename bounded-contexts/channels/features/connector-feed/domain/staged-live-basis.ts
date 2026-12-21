@@ -37,6 +37,16 @@ export const stagedLiveBasisMaxAgeSeconds = 25_200;
 /** A connector-captured instant this far ahead of the server clock cannot be aged, so it is never fresh. */
 export const stagedLiveBasisFutureSkewSeconds = 300;
 const maxReferenceColumns = 64;
+/**
+ * The most UTF-8 bytes one member's encoded `liveBasis` may take. The extension reads the basis response inside a
+ * byte budget of this plus the 4 KiB it already allows each claimed link, so the server answers a Live row that
+ * would not fit as `stale` rather than send a response the extension must refuse for the whole batch.
+ */
+export const stagedLiveBasisMaxEncodedBytes = 12_288;
+
+function encodedBytes(value: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(value)).byteLength;
+}
 
 function quantity(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000;
@@ -74,12 +84,19 @@ export function resolveStagedLiveBasis(
   if (!input.row) return { state: "missing" };
   // A Live export never carries a pending delta; one that does is not a Live observation.
   if (input.row.pendingQuantityDelta !== 0) return { state: "stale" };
-  return {
+  const basis: StagedLiveBasis = {
     state: "fresh",
     totalQuantity: input.row.totalQuantity,
     priceAmountMinor: input.row.priceAmountMinor,
     referenceColumns: input.row.referenceColumns,
   };
+  // A row the extension's grammar or byte budget would refuse cannot serve as a basis.
+  try {
+    decodeStagedLiveBasis(basis);
+    return basis;
+  } catch {
+    return { state: "stale" };
+  }
 }
 
 /** The closed member grammar the extension accepts; anything else is a changed contract. */
@@ -111,6 +128,7 @@ export function decodeStagedLiveBasis(value: unknown): StagedLiveBasis {
     )
   )
     throw new Error("staged-live-basis-invalid");
+  if (encodedBytes(value) > stagedLiveBasisMaxEncodedBytes) throw new Error("staged-live-basis-invalid");
   return {
     state: "fresh",
     totalQuantity: row.totalQuantity,

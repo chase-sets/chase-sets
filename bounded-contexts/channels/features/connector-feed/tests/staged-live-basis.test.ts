@@ -4,6 +4,7 @@ import {
   decodeStagedLiveBasis,
   resolveStagedLiveBasis,
   stagedLiveBasisFutureSkewSeconds,
+  stagedLiveBasisMaxEncodedBytes,
   stagedLiveBasisMaxAgeSeconds,
   stagedLiveSnapshotFresh,
 } from "../domain/staged-live-basis";
@@ -55,6 +56,37 @@ describe("a sparse Staged basis from the stored Live export", () => {
     ).toEqual({ state: "stale" });
     expect(
       resolveStagedLiveBasis({ snapshot, at, movedSinceCapture: false, row: { ...row, pendingQuantityDelta: 1 } }),
+    ).toEqual({ state: "stale" });
+  });
+
+  it("answers a Live row too large for the extension's byte budget as stale, and the decoder refuses one", () => {
+    const snapshot = { capturedAt: before(60) };
+    // Thirteen columns of 1,000 characters each are inside the column grammar but beyond the encoded bound.
+    const wide = Object.fromEntries(Array.from({ length: 13 }, (_, i) => [`c${i}`, "x".repeat(1000)]));
+    const fits = Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`c${i}`, "x".repeat(1000)]));
+    const encoded = (columns: Record<string, string>) =>
+      new TextEncoder().encode(
+        JSON.stringify({ state: "fresh", totalQuantity: 4, priceAmountMinor: 150, referenceColumns: columns }),
+      ).byteLength;
+    expect(encoded(wide)).toBeGreaterThan(stagedLiveBasisMaxEncodedBytes);
+    expect(encoded(fits)).toBeLessThanOrEqual(stagedLiveBasisMaxEncodedBytes);
+    expect(
+      resolveStagedLiveBasis({ snapshot, at, movedSinceCapture: false, row: { ...row, referenceColumns: wide } }),
+    ).toEqual({ state: "stale" });
+    expect(
+      resolveStagedLiveBasis({ snapshot, at, movedSinceCapture: false, row: { ...row, referenceColumns: fits } }),
+    ).toMatchObject({ state: "fresh" });
+    expect(() =>
+      decodeStagedLiveBasis({ state: "fresh", totalQuantity: 4, priceAmountMinor: 150, referenceColumns: wide }),
+    ).toThrow();
+    // A column the grammar refuses is never sent as fresh either.
+    expect(
+      resolveStagedLiveBasis({
+        snapshot,
+        at,
+        movedSinceCapture: false,
+        row: { ...row, referenceColumns: { "": "x" } },
+      }),
     ).toEqual({ state: "stale" });
   });
 
