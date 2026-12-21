@@ -172,6 +172,7 @@ fn Rating<'a>(
                     <input type="hidden" name={f.weight} value={weight}>
                 }
                 <input type="hidden" name={f.batch} value={&preview.attempt}>
+                <input type="hidden" name={f.quoting} value="1">
                 <input type="hidden" name={f.step} value="review">
                 <button class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}} type="submit">
                     {t.postage_continue()}

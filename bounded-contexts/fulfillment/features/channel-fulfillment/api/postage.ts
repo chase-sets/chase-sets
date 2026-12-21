@@ -210,10 +210,23 @@ function normalizedBatch(payload: LegacyFrozenBatch): FrozenBatch {
 type MemberRequest = Readonly<{ batch: string; subjectId: string; combinedInto: string }>;
 
 const batchPrefix = "fulfillment.channel-postage-batch-";
+/** A whole confirmation in one event, exactly as an API before confirmations in parts records it. */
 const confirmedType = "fulfillment.channel-postage-batch.confirmed";
-/** The rest of a confirmation too large for one event, recorded with it in the same append. */
+/**
+ * The first event of a confirmation recorded in parts. It is deliberately not `confirmed`: an API
+ * that only reads single-event confirmations finds none in the stream, so it neither shows nor buys
+ * any of the batch, and it cannot confirm the batch again because the stream already exists.
+ */
+const confirmedInPartsType = "fulfillment.channel-postage-batch.confirmed-in-parts";
+/** The rest of a confirmation too large for one event, recorded with its first in the same append. */
 const confirmedPartType = "fulfillment.channel-postage-batch.confirmed-part";
 const maxPayloadBytes = 60 * 1024;
+/**
+ * The most orders a single-event confirmation records: what an API before confirmations in parts
+ * could confirm. Up to it, a confirmation that fits one event keeps that API's exact event, so a
+ * rollback or a rolling deploy reads it whole.
+ */
+const legacyConfirmationOrders = 100;
 /** A batch of the most orders a review takes is a few hundred kilobytes, a handful of parts. */
 const maxConfirmationParts = 16;
 /** The rates a review got, kept so its next request and its confirmation do not quote them again. */
@@ -242,11 +255,18 @@ type ConfirmationPart = Readonly<{
 }>;
 
 /**
- * The events that record a confirmation: the first holds the batch and as many of its orders and
- * packages as fit the payload limit, each later one the next of them, in order. Null when it does
- * not fit in `maxConfirmationParts`.
+ * The events that record a confirmation. One the older API could make is its single `confirmed`
+ * event, byte for byte. A larger one is recorded in parts: the first, `confirmed-in-parts`, holds
+ * the batch and as many of its orders and packages as fit the payload limit, each later one the next
+ * of them, in order. Null when it does not fit in `maxConfirmationParts`.
  */
 function confirmationEvents(batch: FrozenBatch) {
+  const legacy = { ...batch, packages: batch.packages.map(storedPackage) };
+  if (
+    batch.recordIds.length <= legacyConfirmationOrders &&
+    Buffer.byteLength(JSON.stringify(legacy)) <= maxPayloadBytes
+  )
+    return [{ eventType: confirmedType, payload: legacy }];
   const { recordIds, separate, packages, ...head } = batch;
   const lists = { recordIds, separate, packages: packages.map(storedPackage) };
   type Part = { recordIds: string[]; separate: string[]; packages: StoredBatchPackage[] };
@@ -278,20 +298,41 @@ function confirmationEvents(batch: FrozenBatch) {
   if (parts.length > maxConfirmationParts) return null;
   return parts.map((items, index) =>
     index === 0
-      ? { eventType: confirmedType, payload: { ...head, parts: parts.length, ...items } }
+      ? { eventType: confirmedInPartsType, payload: { ...head, parts: parts.length, ...items } }
       : { eventType: confirmedPartType, payload: { batch: head.batch, part: index, ...items } },
   );
 }
 
+/** A confirmation whose recorded parts do not add up: what it holds cannot be known for certain. */
+class IncompletePostageConfirmationError extends Error {
+  constructor(readonly batch: string) {
+    super("A confirmed postage batch is missing a part.");
+    this.name = "IncompletePostageConfirmationError";
+  }
+}
+
 /**
- * The confirmation its events record, whole. They are appended together, so a missing part means
- * the batch cannot be read for certain: that throws, and nothing is bought or shown from it.
+ * The confirmation its events record, whole: a single `confirmed` event, or a `confirmed-in-parts`
+ * head and its parts. They are appended together, so a part that is missing, repeated or not
+ * announced means the batch cannot be read for certain: that throws, and nothing is bought or shown
+ * from it.
  */
-function joinedConfirmation(head: StoredConfirmation, parts: readonly ConfirmationPart[]): LegacyFrozenBatch {
-  const { parts: count = 1, ...batch } = head;
+function joinedConfirmation(
+  head: StoredConfirmation,
+  inParts: boolean,
+  parts: readonly ConfirmationPart[],
+): LegacyFrozenBatch {
+  const { parts: announced, ...batch } = head;
+  const count = inParts ? announced : 1;
   const rest = [...parts].filter((part) => part.batch === head.batch).sort((a, b) => a.part - b.part);
-  if (rest.length !== count - 1 || rest.some((part, index) => part.part !== index + 1))
-    throw new Error("A confirmed postage batch is missing a part.");
+  if (
+    !Number.isInteger(count) ||
+    count! < 1 ||
+    (!inParts && announced !== undefined) ||
+    rest.length !== count! - 1 ||
+    rest.some((part, index) => part.part !== index + 1)
+  )
+    throw new IncompletePostageConfirmationError(head.batch);
   return {
     ...batch,
     recordIds: [...head.recordIds, ...rest.flatMap((part) => part.recordIds)],
@@ -878,7 +919,9 @@ export function createChannelPostage(deps: Deps) {
 
   async function readBatch(batch: string, access: PickAccess, context: EventStoreContext) {
     const history = await readCompleteStream(store, { streamId: batchPrefix + batch });
-    const confirmed = history.find((event) => event.eventType === confirmedType);
+    const confirmed = history.find(
+      (event) => event.eventType === confirmedType || event.eventType === confirmedInPartsType,
+    );
     if (!confirmed) return null;
     // Only the seller who confirmed a batch, in the tenant they confirmed it in, can read or continue it.
     if (confirmed.forAccountId !== access.accountId || confirmed.tenantId !== context.tenantId)
@@ -886,7 +929,9 @@ export function createChannelPostage(deps: Deps) {
     const parts = history
       .filter((event) => event.eventType === confirmedPartType)
       .map((event) => event.payload as ConfirmationPart);
-    const frozen = normalizedBatch(joinedConfirmation(confirmed.payload as StoredConfirmation, parts));
+    const frozen = normalizedBatch(
+      joinedConfirmation(confirmed.payload as StoredConfirmation, confirmed.eventType === confirmedInPartsType, parts),
+    );
     // A caller's location scope is checked on every read: each of the batch's orders must still be
     // theirs to see before any label link is shown or any purchase continues.
     const visible = await deps.visible(access, frozen.recordIds);
@@ -1364,7 +1409,12 @@ export function createChannelPostage(deps: Deps) {
     const found: UnfinishedPostageBatch[] = [];
     for (const id of ids) {
       if (found.length >= unfinishedBatchLimit) break;
-      const frozen = await readBatch(id, access, context);
+      // A batch that cannot be read whole is stopped: it is not offered to continue, and it does not
+      // keep the seller's other batches from being listed.
+      const frozen = await readBatch(id, access, context).catch((error: unknown) => {
+        if (error instanceof IncompletePostageConfirmationError) return null;
+        throw error;
+      });
       if (!frozen || frozen === "foreign") continue;
       const state = await progress(frozen, access);
       if (state.done && !state.checkingCount) continue;
@@ -1396,7 +1446,7 @@ export function createChannelPostage(deps: Deps) {
       const confirmed =
         attempt !== undefined &&
         (await readCompleteStream(store, { streamId: batchPrefix + postageBatchId(access.accountId, attempt) })).some(
-          (event) => event.eventType === confirmedType,
+          (event) => event.eventType === confirmedType || event.eventType === confirmedInPartsType,
         );
       const result = await review(
         access,

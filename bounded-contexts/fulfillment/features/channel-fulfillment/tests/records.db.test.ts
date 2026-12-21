@@ -349,7 +349,7 @@ describe("Channel Fulfillment Record committed authority", () => {
       context: seller as never,
       events: [
         {
-          eventType: "fulfillment.channel-postage-batch.confirmed",
+          eventType: "fulfillment.channel-postage-batch.confirmed-in-parts",
           payload: { batch: "parted", parts: 2, recordIds: [first], separate: [], packages: [{ recordId: first }] },
         },
         {

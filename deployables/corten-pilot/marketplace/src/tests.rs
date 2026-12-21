@@ -28623,6 +28623,10 @@ fn postage_api(action: &str, body: &str) -> Response {
             }))
             .into_response()
         }
+        // `6` stands for an API from before reviews could be continued: it refuses an attempt.
+        "preview" if records.contains(&id('6')) && sent.get("attempt").is_some() => {
+            (StatusCode::BAD_REQUEST, Json(json!({"error":{"code":"validation_failed"}}))).into_response()
+        }
         "preview" => Json(preview(&records, 572)).into_response(),
         // A batch of two hundred and fifty letters prints in three sheets of up to a hundred packages.
         "documents" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174222" => Json(json!({
@@ -29095,13 +29099,31 @@ async fn buying_labels_for_hundreds_of_orders_gets_the_rates_over_several_reques
     assert!(!rating.contains(r#"name="step" value="buy""#), "nothing can be bought while rates are missing: {rating}");
     let form = rating.split("<form").find(|form| form.contains(r#"name="step" value="review""#)).expect("the continue form");
     assert!(form.contains(r#"name="batch" value="123e4567-e89b-42d3-a456-426614174444""#), "{form}");
+    assert!(form.contains(r#"name="quoting" value="1""#), "{form}");
     assert_eq!(form.matches(r#"name="order""#).count(), 2, "{form}");
     assert!(rating.contains(r#"<progress"#) && rating.contains(r#"value="120""#), "{rating}");
-    // Sent again with its attempt, the review has every rate.
-    let again = format!("step=review&order={a}&order={four}&batch=123e4567-e89b-42d3-a456-426614174444");
+    // Continued from the API's still-getting-rates answer, the review names its attempt and has every rate.
+    let again = format!("step=review&order={a}&order={four}&batch=123e4567-e89b-42d3-a456-426614174444&quoting=1");
     let (status, _, review) = pilot.send(post(uri, "shipper", &again, true)).await;
     assert_eq!(status, StatusCode::OK, "{review}");
     assert!(text(&review).contains("Buy 2 labels for $5.72"), "{review}");
+    // Any other review names no attempt, even with the batch it came from: the stand-in asserts it.
+    let other = format!("step=review&order={a}&order={four}&batch=123e4567-e89b-42d3-a456-426614174444");
+    let (status, _, fresh) = pilot.send(post(uri, "shipper", &other, false)).await;
+    assert_eq!(status, StatusCode::OK, "{fresh}");
+    assert!(text(&fresh).contains("Getting USPS rates: 120 of 500 packages"), "{fresh}");
+
+    // An API rolled back to before reviews could be continued refuses the attempt. The review is
+    // asked for again without it and shown, with or without a script: Continue is never a dead end.
+    let six = format!("cfr_{}", "6".repeat(64));
+    let continued = format!("step=review&order={a}&order={six}&batch=123e4567-e89b-42d3-a456-426614174444&quoting=1");
+    for script in [false, true] {
+        let (status, _, page) = pilot.send(post(uri, "shipper", &continued, script)).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let shown = text(&page);
+        assert!(shown.contains("Buy 2 labels for $5.72"), "script {script}: {shown}");
+        assert!(!shown.contains("Getting USPS rates"), "script {script}: {shown}");
+    }
 
     // Five hundred orders is a batch; one more is not.
     let ids: Vec<String> = (0..501).map(|i| format!("cfr_{:064x}", i + 1_000)).collect();

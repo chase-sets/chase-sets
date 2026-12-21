@@ -36,6 +36,9 @@ pub struct PostageInput {
     pub step: String,
     /// The reviewed batch's attempt, which names it.
     pub batch: String,
+    /// Set only by the form that continues a review the API said is still getting rates: only then
+    /// is the review's attempt sent with it.
+    pub quoting: String,
     pub digest: String,
     pub record: String,
     /** Where the next page of ready orders starts. */
@@ -290,8 +293,7 @@ pub(crate) async fn act(
         weights.remove(&input.split);
         let mut separate = input.separate.clone();
         separate.push(input.split.clone());
-        let body = review_body(&input, &separate, weights);
-        let Ok((status, value)) = call(&config, &headers, "preview", &body).await else {
+        let Ok((status, value)) = review(&config, &headers, &input, &separate, weights).await else {
             return unavailable(t.postage_rates_unavailable());
         };
         return answer(&req, &viewer, &input, status, value, None);
@@ -302,8 +304,7 @@ pub(crate) async fn act(
     match input.step.as_str() {
         "review" | "buy" if input.order.is_empty() => unavailable(t.postage_select()),
         "review" => {
-            let body = review_body(&input, &input.separate, weights);
-            let Ok((status, value)) = call(&config, &headers, "preview", &body).await else {
+            let Ok((status, value)) = review(&config, &headers, &input, &input.separate, weights).await else {
                 return unavailable(t.postage_rates_unavailable());
             };
             answer(&req, &viewer, &input, status, value, None)
@@ -333,14 +334,27 @@ pub(crate) async fn act(
     }
 }
 
-/// A review of the chosen orders. One sent again from a review names its attempt, so a review still
-/// getting rates continues and one already rated keeps the rates of the packages that did not change.
-fn review_body(input: &PostageInput, separate: &[String], weights: serde_json::Map<String, Value>) -> Value {
-    let mut body = json!({ "recordIds": input.order, "separate": separate, "weights": weights });
-    if attempt_id(&input.batch) {
-        body["attempt"] = json!(input.batch);
+/// Reviews the chosen orders. Continuing a review the API said is still getting rates names its
+/// attempt, so the rates it already has are kept; any other review starts afresh. An API from before
+/// reviews could be continued refuses an attempt as a bad request: the review is then asked for once
+/// more without it and that answer shown, so a rollback never leaves the seller stuck on Continue.
+async fn review(
+    config: &Shared,
+    headers: &HeaderMap,
+    input: &PostageInput,
+    separate: &[String],
+    weights: serde_json::Map<String, Value>,
+) -> Result<(StatusCode, Value), ()> {
+    let fresh = json!({ "recordIds": input.order, "separate": separate, "weights": weights });
+    if input.quoting.is_empty() || !attempt_id(&input.batch) {
+        return call(config, headers, "preview", &fresh).await;
     }
-    body
+    let mut continued = fresh.clone();
+    continued["attempt"] = json!(input.batch);
+    match call(config, headers, "preview", &continued).await? {
+        (StatusCode::BAD_REQUEST, _) => call(config, headers, "preview", &fresh).await,
+        answer => Ok(answer),
+    }
 }
 
 /// The weights the seller entered, by package, as the API takes them: ounces to the tenth, above

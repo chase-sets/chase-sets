@@ -133,8 +133,9 @@ export async function visibleChannelRecords(
  * The ids of a seller's confirmed postage batches in one tenant that still have a package whose
  * purchase is not closed, newest first: never started, waiting, being bought, being checked, or
  * bought but not yet recorded. Batches whose every purchase is closed are left out before the
- * limit, so any number of finished batches never hides an unfinished one. A large confirmation
- * keeps the rest of its packages in parts recorded with it, so every part's packages are looked at.
+ * limit, so any number of finished batches never hides an unfinished one. A confirmation is one
+ * `confirmed` event or, when larger, a `confirmed-in-parts` event and the parts recorded with it, so
+ * every part's packages are looked at.
  */
 export async function unfinishedPostageBatches(
   db: PgQueryable,
@@ -143,12 +144,15 @@ export async function unfinishedPostageBatches(
   const prefix = "fulfillment.channel-postage-batch-";
   const { rows } = await db.query<{ stream_id: string }>(
     `SELECT c.stream_id FROM event_store_events c
-     WHERE c.tenant_id=$1 AND c.event_type='fulfillment.channel-postage-batch.confirmed' AND c.for_account_id=$2
+     WHERE c.tenant_id=$1 AND c.for_account_id=$2
+       AND c.event_type IN ('fulfillment.channel-postage-batch.confirmed',
+                            'fulfillment.channel-postage-batch.confirmed-in-parts')
        AND EXISTS (
          SELECT 1 FROM event_store_events e
           CROSS JOIN LATERAL jsonb_array_elements(e.payload->'packages') pkg
           WHERE e.stream_id=c.stream_id AND e.tenant_id=c.tenant_id
             AND e.event_type IN ('fulfillment.channel-postage-batch.confirmed',
+                                 'fulfillment.channel-postage-batch.confirmed-in-parts',
                                  'fulfillment.channel-postage-batch.confirmed-part')
             AND NOT EXISTS (
               SELECT 1 FROM fulfillment_postage_label_operations o

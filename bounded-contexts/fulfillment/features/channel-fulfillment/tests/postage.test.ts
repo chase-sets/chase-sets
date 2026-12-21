@@ -60,7 +60,45 @@ const acceptedType = "channels.order-fulfillment-observation.accepted";
 const recordPrefix = "fulfillment.channel-fulfillment-record-";
 const labelType = "fulfillment.channel-fulfillment-record.label-attached";
 const confirmedType = "fulfillment.channel-postage-batch.confirmed";
+const confirmedInPartsType = "fulfillment.channel-postage-batch.confirmed-in-parts";
 const confirmedPartType = "fulfillment.channel-postage-batch.confirmed-part";
+/**
+ * How the API before confirmations in parts (2631ea8a48 `readBatch`) finds a batch's confirmation,
+ * pinned: the first `confirmed` event in its stream, read as the whole batch. For a batch it finds
+ * none in, its batch, documents, labels and check routes answer 404, its Choose screen skips it, and
+ * its buy cannot confirm it again: its routes take at most 100 orders and the stream already exists.
+ */
+const olderApiConfirmation = (history: readonly { eventType: string; payload: unknown }[]) =>
+  (history.find((event) => event.eventType === confirmedType)?.payload ?? null) as {
+    recordIds: string[];
+    packages: { recordId: string }[];
+  } | null;
+/** The older API's confirmed event's fields in its order (2631ea8a48 `buy`), and each package's. */
+const olderConfirmationKeys = [
+  "batch",
+  "attempt",
+  "digest",
+  "recordIds",
+  "separate",
+  "totalCents",
+  "currency",
+  "packages",
+  "covered",
+];
+const olderPackageKeys = [
+  "recordId",
+  "externalOrderReference",
+  "tenantId",
+  "version",
+  "mailpiece",
+  "service",
+  "amountCents",
+  "currency",
+  "parcelReasons",
+  "signature",
+  "inputs",
+  "weightOunces",
+];
 const active = new Set(["reserved", "invoking", "ambiguous", "provider-succeeded", "effect-applied"]);
 
 /** The purchase ledger's rules, in memory: one operation per key and one active label per order. */
@@ -502,7 +540,10 @@ function setup(
     const events = await store.readAll();
     return events
       .filter(
-        (event) => event.eventType === confirmedType && event.tenantId === tenantId && event.forAccountId === accountId,
+        (event) =>
+          (event.eventType === confirmedType || event.eventType === confirmedInPartsType) &&
+          event.tenantId === tenantId &&
+          event.forAccountId === accountId,
       )
       .filter((event) => {
         const payload = event.payload as { batch: string };
@@ -510,7 +551,9 @@ function setup(
           .filter(
             (part) =>
               part.streamId === event.streamId &&
-              (part.eventType === confirmedType || part.eventType === confirmedPartType),
+              (part.eventType === confirmedType ||
+                part.eventType === confirmedInPartsType ||
+                part.eventType === confirmedPartType),
           )
           .flatMap((part) => (part.payload as { packages: { recordId: string }[] }).packages);
         return packages.some(
@@ -755,8 +798,10 @@ describe("seller batch postage", () => {
     expect(quotes).toHaveBeenCalledTimes(500);
     // It is recorded in parts, each within the event payload limit, and read back whole and in order.
     const recorded = await readCompleteStream(store, { streamId: `fulfillment.channel-postage-batch-${batch.batch}` });
-    expect(recorded[0]!.eventType).toBe(confirmedType);
+    expect(recorded[0]!.eventType).toBe(confirmedInPartsType);
     expect(recorded.length).toBeGreaterThan(1);
+    // An older API finds no confirmation in it, so it can neither show a part of it as the batch nor buy.
+    expect(olderApiConfirmation(recorded)).toBeNull();
     expect(recorded.slice(1).every((event) => event.eventType === confirmedPartType)).toBe(true);
     expect(recorded.every((event) => Buffer.byteLength(JSON.stringify(event.payload)) <= 60 * 1024)).toBe(true);
     expect(batch.recordIds).toEqual(ids);
@@ -782,6 +827,72 @@ describe("seller batch postage", () => {
     });
     expect(buyTooMany.status).toBe(400);
     expect(provider.charges).toHaveLength(500);
+  }, 30_000);
+
+  it("records a confirmation of up to a hundred orders exactly as the older API does, in one event", async () => {
+    const { accept, store, buyAll } = setup();
+    const ids = [await accept("letter"), await accept("parcel"), await accept("letter")];
+    const { batch } = await buyAll(ids);
+    expect(batch).toMatchObject({ packageCount: 3, boughtCount: 3, done: true });
+    const recorded = await readCompleteStream(store, { streamId: `fulfillment.channel-postage-batch-${batch.batch}` });
+    expect(recorded.map((event) => event.eventType)).toEqual([confirmedType]);
+    // The older API's event byte for byte: its fields in its order, no parts, each package without its orders.
+    const payload = JSON.parse(JSON.stringify(recorded[0]!.payload)) as Record<string, unknown> & {
+      packages: Record<string, unknown>[];
+    };
+    expect(Object.keys(payload)).toEqual(olderConfirmationKeys);
+    expect(payload.packages.map((pkg) => Object.keys(pkg))).toEqual(ids.map(() => olderPackageKeys));
+    // So the older API reads it whole after a rollback or during a rolling deploy.
+    const older = olderApiConfirmation(recorded)!;
+    expect(older.recordIds).toEqual(ids);
+    expect(older.packages.map((pkg) => pkg.recordId)).toEqual(ids);
+  });
+
+  it("confirms more than a hundred orders under a head an older API cannot mistake, and stops one missing a part", async () => {
+    const { accept, store, postage, provider, confirm, buyAll } = setup();
+    const ids: string[] = [];
+    for (let index = 0; index < 101; index++) ids.push(await accept());
+    const { input, preview } = await confirm(ids);
+    expect(preview).toMatchObject({ packageCount: 101, canBuy: true });
+    // The store loses a part of the confirmation: its head announces one more part than it holds.
+    const append = store.appendToStream.bind(store);
+    (store as { appendToStream: typeof append }).appendToStream = (request) =>
+      append(
+        request.events[0]?.eventType === confirmedInPartsType
+          ? {
+              ...request,
+              events: request.events.map((event, index) =>
+                index
+                  ? event
+                  : {
+                      ...event,
+                      payload: { ...(event.payload as object), parts: (event.payload as { parts: number }).parts + 1 },
+                    },
+              ),
+            }
+          : request,
+      );
+    await expect(postage.buy(actor, context, input)).rejects.toThrow("missing a part");
+    const recorded = await readCompleteStream(store, {
+      streamId: `fulfillment.channel-postage-batch-${postageBatchId(seller, preview.attempt)}`,
+    });
+    expect(recorded[0]!.eventType).toBe(confirmedInPartsType);
+    expect(olderApiConfirmation(recorded)).toBeNull();
+    // Nothing is bought or shown from a batch that cannot be read whole, on any later request either.
+    await expect(postage.buy(actor, context, input)).rejects.toThrow("missing a part");
+    await expect(postage.batch(actor, context, preview.attempt)).rejects.toThrow("missing a part");
+    await expect(postage.documents(actor, context, preview.attempt)).rejects.toThrow("missing a part");
+    expect(provider.charges).toHaveLength(0);
+    expect(provider.shipments.size).toBe(0);
+    // Its attempt is never reviewed again as unconfirmed.
+    const again = (await postage.preview(actor, context, ids, [], {}, preview.attempt)) as PostagePreview;
+    expect(again.attempt).not.toBe(preview.attempt);
+    // It is not offered to continue, and it does not keep the seller's other batches from being listed.
+    const other = await accept();
+    provider.setBehavior(() => "lost");
+    const { preview: otherPreview } = await buyAll([other]);
+    const ready = (await postage.ready(actor, context)) as { unfinished: { attempt: string }[] };
+    expect(ready.unfinished.map((batch) => batch.attempt)).toEqual([otherPreview.attempt]);
   }, 30_000);
 
   it("gets the rates of hundreds of packages over several review requests and quotes each once", async () => {
