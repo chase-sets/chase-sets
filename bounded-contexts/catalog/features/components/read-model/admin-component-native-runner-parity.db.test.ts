@@ -588,8 +588,8 @@ it.skipIf(!config)(
           '"code": "opt_gone"',
           '"dimensionName": "dim_gone"',
         ])
-          expect(a!.field_rules + a!.dimension_rules).toContain(part);
-        expect(JSON.parse((await page("cmp_b"))!.dimension_rules)).toEqual([]);
+          expect(String(a!.field_rules) + String(a!.dimension_rules)).toContain(part);
+        expect(JSON.parse(String((await page("cmp_b"))!.dimension_rules))).toEqual([]);
         expect(await quarantineDetail(native)).toEqual({ blocked: [], poison: [] });
         expect(
           (
