@@ -250,6 +250,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-catalog-component-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-catalog-dimension-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-catalog-display-template-runner"
 version = "0.1.0"
 dependencies = [
@@ -284,6 +308,30 @@ dependencies = [
 
 [[package]]
 name = "chase-sets-catalog-provider-scope-mapping-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-catalog-reference-data-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-catalog-scope-registry-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",
@@ -1164,9 +1212,13 @@ dependencies = [
  "chase-sets-catalog-attention-dismissal-runner",
  "chase-sets-catalog-blueprint-runner",
  "chase-sets-catalog-category-runner",
+ "chase-sets-catalog-component-runner",
+ "chase-sets-catalog-dimension-runner",
  "chase-sets-catalog-display-template-runner",
  "chase-sets-catalog-field-runner",
  "chase-sets-catalog-provider-scope-mapping-runner",
+ "chase-sets-catalog-reference-data-runner",
+ "chase-sets-catalog-scope-registry-runner",
  "chase-sets-channel-fulfillment-item-facts-runner",
  "chase-sets-checkout-cart-runner",
  "chase-sets-checkout-catalog-item-runner",
