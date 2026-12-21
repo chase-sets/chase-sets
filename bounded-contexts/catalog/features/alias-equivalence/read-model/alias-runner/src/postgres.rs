@@ -1,6 +1,6 @@
 use crate::{
-    ITEM_LOOKUP_SQL, ITEM_REVIEW_SQL, ITEM_UPSERT_SQL, PROJECTION, Plan, REFERENCE_LOOKUP_SQL,
-    REFERENCE_REVIEW_SQL, REFERENCE_UPSERT_SQL, REPLAY, STREAM_PREFIXES, Statement, Stop, Target,
+    ITEM_ENQUEUE_SQL, ITEM_LOOKUP_SQL, ITEM_REVIEW_SQL, ITEM_UPSERT_SQL, PROJECTION, Plan,
+    REFERENCE_ENQUEUE_SQL, REFERENCE_LOOKUP_SQL, REFERENCE_REVIEW_SQL, REFERENCE_UPSERT_SQL, REPLAY, STREAM_PREFIXES, Statement, Stop, Target,
     admin_topic, catalog_topic, enqueue, invalidation, plan,
 };
 use bytes::BytesMut;
@@ -93,12 +93,14 @@ const ENQUEUE_PARAMS: [Type; 5] = [
     Type::TIMESTAMPTZ,
 ];
 
-fn params(sql: &'static str) -> &'static [Type] {
+/// None for a statement this port does not run, which stalls the group.
+fn params(sql: &'static str) -> Option<&'static [Type]> {
     match sql {
-        ITEM_UPSERT_SQL | REFERENCE_UPSERT_SQL => &UPSERT_PARAMS,
-        ITEM_REVIEW_SQL | REFERENCE_REVIEW_SQL => &REVIEW_PARAMS,
-        ITEM_LOOKUP_SQL | REFERENCE_LOOKUP_SQL => &LOOKUP_PARAMS,
-        _ => &ENQUEUE_PARAMS,
+        ITEM_UPSERT_SQL | REFERENCE_UPSERT_SQL => Some(&UPSERT_PARAMS),
+        ITEM_REVIEW_SQL | REFERENCE_REVIEW_SQL => Some(&REVIEW_PARAMS),
+        ITEM_LOOKUP_SQL | REFERENCE_LOOKUP_SQL => Some(&LOOKUP_PARAMS),
+        ITEM_ENQUEUE_SQL | REFERENCE_ENQUEUE_SQL => Some(&ENQUEUE_PARAMS),
+        _ => None,
     }
 }
 
@@ -229,14 +231,15 @@ async fn route(
     Ok(None)
 }
 
-/// Prepares a statement, refusing a placeholder of another type.
+/// Prepares a statement, refusing an unknown statement or a placeholder of
+/// another type.
 async fn prepared(
     handler: &mut Handler<'_>,
     sql: &'static str,
     values: usize,
 ) -> Result<tokio_postgres::Statement, Error> {
+    let expected = params(sql).ok_or(Error::State)?;
     let stmt = handler.prepare(sql).await?;
-    let expected = params(sql);
     if stmt.params() != expected || values != expected.len() {
         return Err(Error::State);
     }
@@ -297,14 +300,16 @@ mod tests {
 
     #[test]
     fn each_statement_names_its_placeholders() {
-        assert_eq!(params(ITEM_UPSERT_SQL).len(), 21);
-        assert_eq!(params(REFERENCE_UPSERT_SQL).len(), 21);
-        assert_eq!(params(ITEM_REVIEW_SQL).len(), 6);
-        assert_eq!(params(REFERENCE_REVIEW_SQL).len(), 6);
-        assert_eq!(params(ITEM_LOOKUP_SQL).len(), 1);
-        assert_eq!(params(REFERENCE_LOOKUP_SQL).len(), 1);
-        assert_eq!(params(Target::CatalogItem.enqueue_sql()).len(), 5);
-        assert_eq!(params(Target::ReferenceRecord.enqueue_sql()).len(), 5);
+        let len = |sql| params(sql).map(<[Type]>::len);
+        assert_eq!(len(ITEM_UPSERT_SQL), Some(21));
+        assert_eq!(len(REFERENCE_UPSERT_SQL), Some(21));
+        assert_eq!(len(ITEM_REVIEW_SQL), Some(6));
+        assert_eq!(len(REFERENCE_REVIEW_SQL), Some(6));
+        assert_eq!(len(ITEM_LOOKUP_SQL), Some(1));
+        assert_eq!(len(REFERENCE_LOOKUP_SQL), Some(1));
+        assert_eq!(len(Target::CatalogItem.enqueue_sql()), Some(5));
+        assert_eq!(len(Target::ReferenceRecord.enqueue_sql()), Some(5));
+        assert_eq!(len("SELECT 1"), None);
     }
 
     #[test]

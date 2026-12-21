@@ -556,11 +556,23 @@ it.skipIf(!config)(
 
         // A lost recovery marker makes the native step replay over the kept
         // rows (replay-only clears no table) and settle revision 1, as the
-        // incumbent's own sync does on its target. The replay enqueues the
-        // same recompute work again.
-        for (const db of [native, inc])
-          await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
+        // incumbent's own sync does on its target. A tampered alias and
+        // finished recompute work on both targets show the replay ran: it
+        // restores the row and enqueues the same work again as pending.
         const kept = await rows(native);
+        const keptWork = await work(native);
+        const tamper = async (db: PgQueryable) => {
+          await db.query("UPDATE catalog_item_aliases SET review_status='accepted' WHERE alias_hash='h_a'");
+          await db.query(
+            "UPDATE catalog_item_alias_recompute_work SET status='completed',attempts=2,completed_at=now() WHERE catalog_item_id='ci_1'",
+          );
+          expect(await rows(db)).not.toEqual(kept);
+          expect(await work(db)).not.toEqual(keptWork);
+        };
+        for (const db of [native, inc]) {
+          await tamper(db);
+          await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
+        }
         note("f-steps", await recoverUntilSettled(probe));
         let settled = "completed";
         await leased(otherControl, "catalog-alias-incumbent", (ctx) =>
@@ -572,16 +584,21 @@ it.skipIf(!config)(
         await parity();
         note("f-generation", JSON.stringify(await generation(native)));
         expect(await generation(native)).toEqual(await generation(inc));
+        expect(await rows(native)).toEqual(kept);
+        expect(await work(native)).toEqual(keptWork);
         note("f-current", await probe({ step: "recover" }));
         note("f-after", await probe());
         console.info("f: replay in place settles revision 1");
 
-        // An operator's rebuild replays even a current group over its rows.
+        // An operator's rebuild replays even a current group over its rows,
+        // restoring the tampered native alias and work.
+        await tamper(native);
         note("g-steps", await recoverUntilSettled(probe, await probe({ step: "rebuild" })));
         note("g-after", await probe());
         await ts();
         await parity();
-        expect((await rows(native)).items.map((r) => r.alias_hash)).toEqual(kept.items.map((r) => r.alias_hash));
+        expect(await rows(native)).toEqual(kept);
+        expect(await work(native)).toEqual(keptWork);
         console.info("g: operator rebuild");
 
         // The handlers' throws and PostgreSQL's rejections, each on its own

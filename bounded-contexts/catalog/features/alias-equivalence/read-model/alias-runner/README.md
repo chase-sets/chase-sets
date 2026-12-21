@@ -57,7 +57,9 @@ bind this port stalls on.
 
 The reset is the group's `replay-only`: a recovery or rebuild re-applies every
 fact over the kept rows, enqueues the same recompute work again and rewrites
-the same outbox rows. The recompute work itself is processed by the
+the same outbox rows. Re-enqueueing resets recompute work the worker had
+already completed to pending, so a replay schedules those recomputes again,
+as the incumbent's replay does. The recompute work itself is processed by the
 incumbent's worker loop, which this port does not replace.
 
 ## Differences from the incumbent

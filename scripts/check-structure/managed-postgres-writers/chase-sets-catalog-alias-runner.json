@@ -5,7 +5,7 @@
   "consumers": {
     "examples/catalog_alias_runner_parity.rs": "490a7304640ad6752d9c2f4e09ac6d92adec4273973ffab41b5143b6371dc186",
     "src/lib.rs": "b796be2ef05fb2fbc16ecaf99d095742a145ac72915e32c2d47e898aa61c7a95",
-    "src/postgres.rs": "87c0837e33269319b02d2e963ab24a1db72f55438068d07fa791b1fb9de9dba3",
+    "src/postgres.rs": "80917992b6ae81201adbbae0a6c60543fc5ec591e62660e131574fc6d20afa12",
     "src/tests.rs": "2cb317eaf02966c4047587920c21346580adbbf2b3ea04ecce48c0c5930abd03"
   }
 }
