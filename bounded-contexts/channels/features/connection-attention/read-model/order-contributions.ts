@@ -119,14 +119,16 @@ export async function reconcileOrderAttention(
       SET generation=channel_order_attention.generation+1, affected_lines=EXCLUDED.affected_lines,
           opened_at=EXCLUDED.opened_at,resolved_at=NULL
       WHERE (channel_order_attention.resolved_at IS NOT NULL OR channel_order_attention.affected_lines<>EXCLUDED.affected_lines)
-        AND channel_order_attention.reason NOT IN ('backdated-sale','tcgplayer-order-cancelled')`,
+        AND channel_order_attention.reason
+          NOT IN ('backdated-sale','tcgplayer-order-cancelled','tcgplayer-order-in-snapshot-interval')`,
       [accountId, connectionId, orderReference, row.reason, JSON.stringify(lines), now],
     );
   }
   await db.query(
     `UPDATE channel_order_attention SET resolved_at=$4
     WHERE account_id=$1 AND connection_id=$2 AND order_reference=$3 AND resolved_at IS NULL
-      AND reason NOT IN ('backdated-sale','tcgplayer-order-cancelled') AND NOT (reason=ANY($5::text[]))`,
+      AND reason NOT IN ('backdated-sale','tcgplayer-order-cancelled','tcgplayer-order-in-snapshot-interval')
+      AND NOT (reason=ANY($5::text[]))`,
     [accountId, connectionId, orderReference, now, desired.rows.map((row) => row.reason)],
   );
 }

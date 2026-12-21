@@ -285,6 +285,9 @@
       "@chase-sets/design-system/motion/config": [
         "./packages/design-system/src/motion/config.ts"
       ],
+      "@chase-sets/design-system/motion/navigation": [
+        "./packages/design-system/src/motion/navigation.ts"
+      ],
       "@chase-sets/design-system/motion/primitives": [
         "./packages/design-system/src/motion/primitives.tsx"
       ],

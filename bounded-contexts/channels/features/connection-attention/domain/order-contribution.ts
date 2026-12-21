@@ -5,6 +5,7 @@ export const channelOrderAttentionReasons = [
   "tcgplayer-order-identity-ambiguous",
   "tcgplayer-order-recording-refused",
   "tcgplayer-order-cancelled",
+  "tcgplayer-order-in-snapshot-interval",
   "backdated-sale",
 ] as const;
 export type ChannelOrderAttentionReason = (typeof channelOrderAttentionReasons)[number];
