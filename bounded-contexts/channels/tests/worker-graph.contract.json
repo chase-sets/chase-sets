@@ -496,7 +496,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": ["platform-policy.document.created", "platform-policy.document.revised"],
       "streamPrefixes": ["platform-policy.document-"],
-      "order": 7
+      "order": 6
     },
     {
       "subscriptionName": "channels.tcgplayer-csv-projection",
