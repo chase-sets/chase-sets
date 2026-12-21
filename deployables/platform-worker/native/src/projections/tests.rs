@@ -610,6 +610,19 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
         field.streams,
         chase_sets_catalog_field_runner::STREAM_PREFIXES
     );
+    // So does the Catalog display template group.
+    let template = shared::GROUPS
+        .iter()
+        .find(|g| g.name == "catalog-template")
+        .unwrap();
+    assert_eq!(
+        template.replay.subscription,
+        chase_sets_catalog_display_template_runner::REPLAY.subscription
+    );
+    assert_eq!(
+        template.streams,
+        chase_sets_catalog_display_template_runner::STREAM_PREFIXES
+    );
     // The review source groups select their group by value and attest the
     // replay that group's entry points run, so a name bound to the wrong group
     // fails here.
