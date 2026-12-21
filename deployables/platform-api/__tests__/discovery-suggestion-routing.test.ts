@@ -207,7 +207,7 @@ it.each([
     expect(resolveActor.mock.calls.map(([request]) => request.headers.get("Authorization"))).toContain(authorization);
     expect(isActiveGrant).toHaveBeenCalledWith(grantActor.accountId, grantActor.agentGrant?.grantId);
     expect(isActiveGrant.mock.invocationCallOrder[0]).toBeLessThan(suggestItems.mock.invocationCallOrder[0]!);
-    expect(suggestItems.mock.calls).toEqual([["ignored", 1, { signal: expect.any(AbortSignal) }]]);
+    expect(suggestItems.mock.calls).toEqual([["ember", 2, { signal: expect.any(AbortSignal) }]]);
     if (backend === "reader") {
       expect(isActiveGrant.mock.invocationCallOrder[0]).toBeLessThan(send.mock.invocationCallOrder[0]!);
     }
@@ -228,7 +228,7 @@ it.each([
     expect(head.headers.get("content-type")).toContain("application/json");
     expect(await head.text()).toBe("");
     expect(suggestItems.mock.calls).toEqual([
-      ["ignored", 1, { signal: expect.any(AbortSignal) }],
+      ["ember", 2, { signal: expect.any(AbortSignal) }],
       ["ember", 2, { signal: expect.any(AbortSignal) }],
     ]);
 
