@@ -1568,6 +1568,39 @@ describeDb("Channel Reconciliation guarded production path", () => {
     ]);
   });
 
+  it.each([
+    ["completed", false],
+    ["held", true],
+  ] as const)(
+    "claimed-settlement-replay rebuilds a TCGplayer settlement recorded by a %s run without its snapshot",
+    async (state, held) => {
+      const fixture = await materialRuntime();
+      const run = async () => {
+        await fixture.captureCurrent();
+        return fixture.run(true);
+      };
+      const attention = () => fixture.runtime.readChannelDriftAttentionContribution({ connectionId: "connection-1" });
+      await expect(run()).resolves.toMatchObject({ counts: { inSync: 2, foreignEdit: 1 } });
+      expect((await attention())!.resolution).toBeNull();
+      fixture.source = {
+        ...fixture.source,
+        rows: fixture.source.rows.map((row) => ({ ...row, priceAmountMinor: 1000 })),
+      };
+      fixture.held = held;
+      fixture.advanceDay();
+      await expect(run()).resolves.toMatchObject({ state, clean: false, counts: { inSync: 3, foreignEdit: 0 } });
+      const settled = await attention();
+      expect(settled!.resolution).toBe("recovered-automatically");
+      const dropped = await pools.channels.query(
+        "DELETE FROM event_store_aggregate_snapshots WHERE stream_id='channels.channel-reconciliation-connection-1'",
+      );
+      expect(dropped.rowCount).toBe(1);
+      fixture.advanceDay();
+      await expect(run()).resolves.toMatchObject({ state, clean: false, counts: { inSync: 3, foreignEdit: 0 } });
+      expect(await attention()).toEqual(settled);
+    },
+  );
+
   it("claimed-row-authority-accepted-successor and digest-roundtrip retain the exact observed/full-expected pair", async () => {
     const fixture = await materialRuntime();
     const run = async () => {
@@ -5709,13 +5742,14 @@ async function materialRuntime(maxListingsPerRun = CHANNEL_RECONCILIATION_POLICY
   };
   let at = new Date("2026-09-12T06:00:00.000Z");
   let snapshotGeneration = 0;
+  let held = false;
   const runtime = s5Runtime({
     readClaimedChannelState: async () => source,
     resolvePolicy: async () => ({
       value: { ...CHANNEL_RECONCILIATION_POLICY_FALLBACK, maxListingsPerRun },
       revision: 0,
     }),
-    resolveKillSwitch: async () => ({ heldProviderKeys: [], heldConnectionIds: [] }),
+    resolveKillSwitch: async () => ({ heldProviderKeys: held ? ["tcgplayer"] : [], heldConnectionIds: [] }),
     clock: { now: () => at },
   });
   const registry = createChannelProviderRegistry([descriptor("tcgplayer", { execution: "claimed" })]);
@@ -5726,6 +5760,9 @@ async function materialRuntime(maxListingsPerRun = CHANNEL_RECONCILIATION_POLICY
     },
     set source(value: ClaimedChannelStateRead) {
       source = value;
+    },
+    set held(value: boolean) {
+      held = value;
     },
     advanceDay() {
       at = new Date(at.getTime() + 86_400_000);
