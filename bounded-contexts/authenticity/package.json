@@ -23,6 +23,6 @@
     "@chase-sets/localization": "workspace:*",
     "@chase-sets/platform-runtime": "workspace:*",
     "@chase-sets/primitives": "workspace:*",
-    "hono": "^4.13.13"
+    "hono": "^4.13.16"
   }
 }

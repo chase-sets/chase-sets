@@ -30,7 +30,7 @@
     "@chase-sets/market-estimate-display": "workspace:*",
     "@chase-sets/platform-runtime": "workspace:*",
     "@chase-sets/primitives": "workspace:*",
-    "hono": "^4.13.13",
+    "hono": "^4.13.16",
     "react": "^19.2.5"
   },
   "devDependencies": {

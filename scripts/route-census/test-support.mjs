@@ -17,7 +17,7 @@ export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)
 
 // The resolved hono release whose routing helpers the target authority loads;
 // it moves only with the workspace hono floor.
-export const targetHonoVersion = "4.13.13";
+export const targetHonoVersion = "4.13.16";
 
 async function evidence(relativePath) {
   const filePath = await realpath(path.join(repoRoot, relativePath));
