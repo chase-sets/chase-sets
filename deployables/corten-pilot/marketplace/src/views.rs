@@ -212,6 +212,7 @@ pub const INVENTORY: &[Component] = &[
     InventoryPage,
     InventoryItemPage,
     ImportsPage,
+    EmptyState,
     SkuReviewPage,
     platform::ui::badge::Badge,
     crate::ledger::LedgerPage,
