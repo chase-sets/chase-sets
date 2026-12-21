@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import ts from "@chase-sets/typescript-compiler-api";
+import { evaluate } from "./coordinator-mutation-support";
 
 const root = resolve(import.meta.dirname, "../../../../..");
 function rawSend(source: string) {
@@ -19,12 +20,18 @@ function rawSend(source: string) {
   return found;
 }
 describe("staged-import-floor-owner-inventory", () => {
-  it("keeps product registration to live export, host-gated tracking write-back and sealed canary, transport in the thin root, and no raw staged-import send", () => {
+  it("keeps product registration to live export, host-gated tracking write-back, the qualification-gated staged import and sealed canary, transport in the thin root, and no raw staged-import send", () => {
     const registry = readFileSync(resolve(root, "deployables/tcgplayer-connector-extension/src/executors.ts"), "utf8");
     expect(registry).toContain(
-      "    createTcgplayerLiveExportExecutor(ports),\n    ...(orders\n      ? [\n          createTcgplayerTrackingWriteBackExecutor({\n            ...ports,\n            providerOrigin: orders.origin,\n            sellerOrigin: seller?.origin,\n            messageOrigin: messages?.origin,\n            messageAccess: ports.messageAccess,\n          }),\n        ]\n      : []),\n    ...(orders ? [createTcgplayerShipWithoutTrackingExecutor({ ...ports, providerOrigin: orders.origin })] : []),\n    createReadyToShipCanaryExecutor(),\n  ];",
+      "    createTcgplayerLiveExportExecutor(ports),\n    ...(orders\n      ? [\n          createTcgplayerTrackingWriteBackExecutor({\n            ...ports,\n            providerOrigin: orders.origin,\n            sellerOrigin: seller?.origin,\n            messageOrigin: messages?.origin,\n            messageAccess: ports.messageAccess,\n          }),\n        ]\n      : []),\n    ...(orders ? [createTcgplayerShipWithoutTrackingExecutor({ ...ports, providerOrigin: orders.origin })] : []),\n    ...stagedImportExecutors(ports.clock),\n    createReadyToShipCanaryExecutor(),\n  ];",
     );
-    expect(registry).not.toContain("staged-import");
+    // The staged import is built once, from the recorded qualification alone: the registry supplies no record,
+    // no origin and no request port, and registers nothing when that record does not decode.
+    expect(registry).toContain(
+      "  try {\n    return [createTcgplayerStagedImportExecutor({ clock, settle: tcgplayerStagedImportRunSettlement })];\n  } catch {\n    return [];\n  }",
+    );
+    expect(registry.match(/createTcgplayerStagedImportExecutor\(/g)).toHaveLength(1);
+    expect(registry).not.toContain("qualification:");
     const coordinator = readFileSync(resolve(import.meta.dirname, "../domain/operation-coordinator.ts"), "utf8");
     const guard = readFileSync(resolve(import.meta.dirname, "../domain/staged-import-dispatch.ts"), "utf8");
     for (const source of [registry, coordinator, guard]) expect(rawSend(source)).toBe(false);
@@ -39,6 +46,32 @@ describe("staged-import-floor-owner-inventory", () => {
     expect(compose).not.toMatch(/register\([^)]*request/);
     expect(compose).toContain("createConnectorOperationCoordinator({");
     expect(compose).toContain("scheduler,");
+  });
+  it("registers no staged import, and so advertises no listing work, when the recorded qualification does not decode", () => {
+    const registry = readFileSync(resolve(root, "deployables/tcgplayer-connector-extension/src/executors.ts"), "utf8");
+    const named = (key: string, accepts: readonly string[]) => () => ({ key, accepts });
+    const keys = (stagedImport: () => unknown) =>
+      (
+        evaluate(registry, {
+          "@chase-sets/channels/client": {
+            createReadyToShipCanaryExecutor: named("canary", []),
+            createTcgplayerLiveExportExecutor: named("live-export", ["tcgplayer-live-export"]),
+            createTcgplayerShipWithoutTrackingExecutor: named("ship-without-tracking", []),
+            createTcgplayerTrackingWriteBackExecutor: named("tracking-write-back", []),
+            createTcgplayerStagedImportExecutor: stagedImport,
+            tcgplayerStagedImportRunSettlement: {},
+          },
+          "./host-registry": { connectorHostRegistry: [] },
+        }).connectorExecutors as (ports: unknown) => readonly Readonly<{ key: string; accepts: readonly string[] }>[]
+      )({ clock: {} });
+    const listing = named("staged-import", ["publish", "update", "delist"]);
+    expect(keys(listing).map((executor) => executor.key)).toEqual(["live-export", "staged-import", "canary"]);
+    // The executor's construction throws exactly this when the record carries no Staged read authority.
+    const undecoded = keys(() => {
+      throw new Error("staged-import-qualification-read-authority-unobserved");
+    });
+    expect(undecoded.map((executor) => executor.key)).toEqual(["live-export", "canary"]);
+    expect(undecoded.flatMap((executor) => executor.accepts)).toEqual(["tcgplayer-live-export"]);
   });
   it("enrolls the exact DB producer test and excludes it from local non-DB unit tests", () => {
     const pkg = JSON.parse(readFileSync(resolve(root, "bounded-contexts/channels/package.json"), "utf8")) as {

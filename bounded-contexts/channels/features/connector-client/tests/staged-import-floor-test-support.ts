@@ -172,7 +172,7 @@ export async function floorFixture(
     for (let i = 0; i < durations.length; i++) {
       // The server binds the run before the first write.
       if (kinds[i] !== "read" && !kinds.slice(0, i).some((kind) => kind !== "read"))
-        await stagedImport.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] });
+        await stagedImport.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] }, "5".repeat(64));
       await stagedImport.send(`synthetic-hop-${i}`, hop());
     }
     const result = f.result(unit);

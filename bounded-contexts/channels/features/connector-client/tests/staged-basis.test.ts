@@ -1,29 +1,58 @@
 import { createServer } from "node:http";
+import { brotliCompressSync, gzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
+import { marketEvidenceSellerDigest } from "../domain/market-evidence";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
 import { browserPayloadDigest, type ConnectorExecutor } from "../domain/operation-protocol";
+import { stagedImportReadUrls } from "../domain/tcgplayer-staged-import-qualification";
 import { backgroundFixture } from "./connector-background-test-support";
 import { floorFixture, validationRejectedResult } from "./staged-import-floor-test-support";
 import { mutatedStagedImport } from "./coordinator-mutation-support";
 
 const header = ["TCGplayer Id", "Condition", "Title", "Total Quantity", "Add to Quantity", "TCG Marketplace Price"];
 const records = ["101,Near Mint,private-sentinel,3,0,1.15", "102,Near Mint,unchanged,1,0,1.00"];
-let url: string;
+/** The one Staged read a basis makes, as the stand-in logs it: no bearer token and no cookie header of ours. */
+const basisCall = "GET|/Admin/Pricing/DownloadStagedInventoryExportCSV||";
+const sellerKey = "stand-in-seller-key";
+let reader: ReturnType<typeof stagedImportReadUrls>;
 let body: string;
+/** Staged reads only; the identity reads are counted in `identity.reads`. */
 let calls: string[];
 let status: number;
+/** How the Staged export is framed: with its length (the default), without one, or compressed. */
+let framing: "length" | "chunked" | "gzip" | "brotli";
+let identity: { status: number; sellerKey: string | null; reads: number };
 const server = createServer((req, res) => {
-  calls.push([req.method, req.url, req.headers.authorization, req.headers.cookie].join("|"));
-  res.writeHead(status, { "Content-Type": "text/csv" });
-  res.write(body);
-  res.end();
+  const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+  if (path === "/account/auth-detail") {
+    identity.reads += 1;
+    res.writeHead(identity.status, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ seller: identity.sellerKey === null ? {} : { sellerKey: identity.sellerKey } }));
+    return;
+  }
+  calls.push([req.method, path, req.headers.authorization, req.headers.cookie].join("|"));
+  if (framing === "chunked") {
+    res.writeHead(status, { "Content-Type": "text/csv" });
+    res.write(body);
+    res.end();
+    return;
+  }
+  const bytes =
+    framing === "gzip" ? gzipSync(body) : framing === "brotli" ? brotliCompressSync(body) : Buffer.from(body);
+  res.writeHead(status, {
+    "Content-Type": "text/csv",
+    "Content-Length": String(bytes.byteLength),
+    ...(framing === "gzip" ? { "Content-Encoding": "gzip" } : {}),
+    ...(framing === "brotli" ? { "Content-Encoding": "br" } : {}),
+  });
+  res.end(bytes);
 });
 beforeAll(async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("loopback-unavailable");
-  url = `http://127.0.0.1:${address.port}/basis`;
+  reader = stagedImportReadUrls(`http://127.0.0.1:${address.port}`);
 });
 afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -32,7 +61,10 @@ afterAll(async () => {
 async function fixture(rows = records, invalidTargets = false, create = createConnectorOperationCoordinator) {
   calls = [];
   status = 200;
-  body = [header.join(","), ...rows].join("\r\n");
+  framing = "length";
+  identity = { status: 200, sellerKey, reads: 0 };
+  // Every record ends with CRLF, the last one included.
+  body = [header.join(","), ...rows].join("\r\n") + "\r\n";
   const f = await floorFixture([1], ["read"]);
   let first = f.claim.operations[0]!;
   if (invalidTargets && first.payload.kind === "draft") {
@@ -65,10 +97,10 @@ async function fixture(rows = records, invalidTargets = false, create = createCo
     externalListingId: tcgplayerExternalListingId("product:" + (101 + i), "Near Mint") as string | null,
     current: true,
   }));
-  const proof = { connectionId: f.input.connectionId, pairingId: "pairing-1", header, expectedRows: rows.length };
   const settings = {
-    maxRows: 500,
-    proof: proof as typeof proof | null,
+    maxRows: 250,
+    /** The seller the server has bound to the connection; null is a connection with none confirmed. */
+    seller: (await marketEvidenceSellerDigest(f.input.connectionId, sellerKey)) as string | null,
     staleAfterRead: false,
     wrongPairing: false,
     changedAfterWait: false,
@@ -96,14 +128,16 @@ async function fixture(rows = records, invalidTargets = false, create = createCo
   const dispatchOnce = vi.fn<ConnectorExecutor["dispatchOnce"]>(async (unit) =>
     validationRejectedResult(unit, f.settlement),
   );
+  /** Where the executor's qualification says to read; a test may point it elsewhere. */
+  const basisReader = { ...reader, header };
   const executor: ConnectorExecutor = {
     ...f.executor,
     prepare,
     dispatchOnce,
-    stagedBasis: { url, inspect: () => settings.proof },
+    stagedBasis: basisReader,
   };
   const request = vi.fn(async (req: Request) => {
-    if (req.url === url) return fetch(req);
+    if (req.url === reader.url || req.url === reader.identityUrl) return fetch(req);
     if (settings.reportFailure && req.url.endsWith("/report")) return new Response(null, { status: 503 });
     if (req.url.endsWith("/claim")) {
       const entry = (await req.clone().json()).providerWindow;
@@ -122,14 +156,16 @@ async function fixture(rows = records, invalidTargets = false, create = createCo
       if (settings.wrongPairing) dispatch.pairingId = "changed";
       if (settings.staleAfterRead && calls.length) members[0]!.current = false;
       if (settings.oversizedAuthority)
-        return new Response(" ".repeat(20000) + JSON.stringify({ dispatch, maxRows: settings.maxRows, members }));
-      return Response.json({ dispatch, maxRows: settings.maxRows, members });
+        return new Response(
+          " ".repeat(20000) + JSON.stringify({ dispatch, maxRows: settings.maxRows, members, seller: settings.seller }),
+        );
+      return Response.json({ dispatch, maxRows: settings.maxRows, members, seller: settings.seller });
     }
     return f.request(req);
   });
   const coordinator = create({
     ...f.ports,
-    storeStandIn: new URL(url).origin,
+    storeStandIn: new URL(reader.url).origin,
     request,
     wait,
     executors: [executor],
@@ -137,8 +173,8 @@ async function fixture(rows = records, invalidTargets = false, create = createCo
   return {
     ...f,
     members,
-    proof,
     settings,
+    basisReader,
     windows,
     claimLog,
     request,
@@ -231,7 +267,8 @@ describe("automatic Staged reservation preparation", () => {
     const unproven = {
       empty: "",
       signInPage: "<!DOCTYPE html><html><body><form action=/login>Sign in</form></body></html>",
-      shortRows: [header.join(","), records[0]].join("\r\n"),
+      // The last record has no terminator, so nothing shows the body was not cut there.
+      unterminated: [header.join(","), ...records].join("\r\n"),
     };
     const observed = async (create?: typeof createConnectorOperationCoordinator) => {
       const seen: Record<string, (string | null)[]> = {};
@@ -244,8 +281,8 @@ describe("automatic Staged reservation preparation", () => {
     const early = mutatedStagedImport({
       basis: [
         [
-          "    if (!pre) return incomplete();\n",
-          "    await ports.signedIn?.(true);\n    if (!pre) return incomplete();\n",
+          "    let pre: TcgplayerStagedImportReadback;\n",
+          "    await ports.signedIn?.(true);\n    let pre: TcgplayerStagedImportReadback;\n",
         ],
       ],
     });
@@ -288,7 +325,9 @@ describe("automatic Staged reservation preparation", () => {
   it("uses the paired, paced worker to compare every linked SKU and prepares only changed rows", async () => {
     const f = await fixture();
     expect(await f.run()).toMatchObject({ outcome: "ok" });
-    expect(calls).toEqual(["GET|/basis||"]);
+    expect(calls).toEqual([basisCall]);
+    // The seller is identified once, immediately before the one Staged read.
+    expect(identity.reads).toBe(1);
     expect(f.ports.clock.monotonic()).toBe(60_000);
     expect(f.windows).toMatchObject([
       { phase: "begin", cooldownMs: 60_000 },
@@ -314,12 +353,11 @@ describe("automatic Staged reservation preparation", () => {
   it("composes around a seller's C- row instead of holding the export as incomplete", async () => {
     const f = await fixture([...records, "C-4242,Near Mint,seller-photo-listing,0,0,3.00"]);
     expect(await f.run()).toMatchObject({ outcome: "ok" });
-    expect(f.proof.expectedRows).toBe(3);
     expect(f.prepare.mock.calls[0]![1]!.composedRows).toEqual([
       expect.objectContaining({ "TCGplayer Id": "101", "Add to Quantity": "-2" }),
     ]);
     expect(f.dispatchOnce).toHaveBeenCalledOnce();
-    expect(calls).toEqual(["GET|/basis||"]);
+    expect(calls).toEqual([basisCall]);
   });
   it("composes the same basis and delta against a 5,000-row export", async () => {
     const largeRows = [
@@ -328,10 +366,9 @@ describe("automatic Staged reservation preparation", () => {
     ];
     const f = await fixture(largeRows);
     expect(await f.run()).toMatchObject({ outcome: "ok" });
-    expect(f.proof.expectedRows).toBe(5_000);
     expect(f.prepare.mock.calls[0]![1]!.composedRows).toHaveLength(1);
     expect(f.dispatchOnce).toHaveBeenCalledOnce();
-    expect(calls).toEqual(["GET|/basis||"]);
+    expect(calls).toEqual([basisCall]);
   });
   it.each(["changedAfterWait", "earlyWake", "oversizedAuthority"] as const)("never reads after %s", async (reason) => {
     const f = await fixture();
@@ -376,37 +413,43 @@ describe("automatic Staged reservation preparation", () => {
     const f = await fixture(["101,Near Mint,ok,1,0,1", records[1]!]);
     await f.run();
     expect(f.prepare.mock.calls[0]![1]!.composedRows).toEqual([]);
-    expect(calls).toEqual(["GET|/basis||"]);
+    expect(calls).toEqual([basisCall]);
     expect(f.starts).toEqual([]);
   });
-  it.each(["new SKU", "duplicate", "stale sequence", "wrong seller", "cap", "wrong digest"] as const)(
-    "holds all members before a provider request: %s",
-    async (reason) => {
-      const f = await fixture();
-      if (reason === "new SKU") f.members[1]!.externalListingId = null;
-      if (reason === "duplicate") f.members[1]!.externalListingId = f.members[0]!.externalListingId;
-      if (reason === "stale sequence") f.members[1]!.desiredStateSequence = "99";
-      if (reason === "wrong seller") f.settings.wrongPairing = true;
-      if (reason === "cap") f.settings.maxRows = 1;
-      if (reason === "wrong digest") f.members[1]!.payloadDigest = "a".repeat(64);
-      const hold = (await f.run()).stagedHold;
-      expect(hold?.nextAction).toBeTruthy();
-      if (reason === "duplicate") expect(hold?.nextAction).toBe("Review your listings in Chase Sets.");
-      if (reason === "new SKU") {
-        expect(hold?.heldListings).toBe(1);
-        expect(
-          JSON.parse(f.reports[0]!).outcomes.map((item: { outcome: { reason: string } }) => item.outcome.reason),
-        ).toEqual(["claimant-cancelled", "staged-unlinked"]);
-      }
-      expect(calls).toEqual([]);
-      expect(f.prepare).not.toHaveBeenCalled();
-      expect(f.dispatchOnce).not.toHaveBeenCalled();
-      expect(JSON.parse(f.reports[0]!).outcomes).toMatchObject([
-        { outcome: { kind: "abandoned" } },
-        { outcome: { kind: "abandoned" } },
-      ]);
-    },
-  );
+  it.each([
+    "new SKU",
+    "duplicate",
+    "stale sequence",
+    "wrong seller",
+    "cap",
+    "a server limit above one micro-batch",
+    "wrong digest",
+  ] as const)("holds all members before a provider request: %s", async (reason) => {
+    const f = await fixture();
+    if (reason === "new SKU") f.members[1]!.externalListingId = null;
+    if (reason === "duplicate") f.members[1]!.externalListingId = f.members[0]!.externalListingId;
+    if (reason === "stale sequence") f.members[1]!.desiredStateSequence = "99";
+    if (reason === "wrong seller") f.settings.wrongPairing = true;
+    if (reason === "cap") f.settings.maxRows = 1;
+    if (reason === "a server limit above one micro-batch") f.settings.maxRows = 251;
+    if (reason === "wrong digest") f.members[1]!.payloadDigest = "a".repeat(64);
+    const hold = (await f.run()).stagedHold;
+    expect(hold?.nextAction).toBeTruthy();
+    if (reason === "duplicate") expect(hold?.nextAction).toBe("Review your listings in Chase Sets.");
+    if (reason === "new SKU") {
+      expect(hold?.heldListings).toBe(1);
+      expect(
+        JSON.parse(f.reports[0]!).outcomes.map((item: { outcome: { reason: string } }) => item.outcome.reason),
+      ).toEqual(["claimant-cancelled", "staged-unlinked"]);
+    }
+    expect(calls).toEqual([]);
+    expect(f.prepare).not.toHaveBeenCalled();
+    expect(f.dispatchOnce).not.toHaveBeenCalled();
+    expect(JSON.parse(f.reports[0]!).outcomes).toMatchObject([
+      { outcome: { kind: "abandoned" } },
+      { outcome: { kind: "abandoned" } },
+    ]);
+  });
   it.each([
     ["absent", records.slice(0, 1), "couldn't match a listing"],
     ["pending", [records[0]!, "102,Near Mint,b,1,-1,1.00"], "pending quantity changes"],
@@ -421,28 +464,91 @@ describe("automatic Staged reservation preparation", () => {
       Array.from({ length: 100_001 }, (_, i) => i + 101 + ",Near Mint,b,1,0,1.00"),
       "limit of 100,000 listings or a 16 MiB",
     ],
-    ["incomplete", records, "couldn't verify all"],
-    ["schema", records, "couldn't verify all"],
-    ["no proof", records, "couldn't verify all"],
-    ["seller mismatch", records, "seller or listing details changed"],
+    ["no final terminator", records, "couldn't verify all"],
+    ["no declared length", records, "couldn't verify all"],
+    ["another encoding", records, "couldn't verify all"],
+    ["no rows", [], "couldn't verify all"],
+    ["schema", records, "couldn't check TCGplayer inventory"],
     ["desired changed", records, "seller or listing details changed"],
   ] as const)("returns no partial run: %s", async (reason, rows, expected) => {
     const f = await fixture([...rows]);
-    if (reason === "incomplete") f.proof.expectedRows++;
-    if (reason === "schema") f.proof.header = [...header].reverse();
-    if (reason === "no proof") f.settings.proof = null;
-    if (reason === "seller mismatch") f.proof.pairingId = "other";
+    if (reason === "no final terminator") body = body.slice(0, -2);
+    if (reason === "no declared length") framing = "chunked";
+    if (reason === "another encoding") framing = "brotli";
+    if (reason === "schema") body = [[...header].reverse().join(","), ...rows].join("\r\n") + "\r\n";
     if (reason === "desired changed") f.settings.staleAfterRead = true;
     const hold = (await f.run()).stagedHold;
-    if (reason === "incomplete") expect(hold?.nextAction).toContain("No partial inventory");
+    if (reason === "no final terminator") expect(hold?.nextAction).toContain("No partial inventory");
     expect(hold).toMatchObject({
       heldListings: reason === "absent" ? 1 : 2,
       summary: expect.stringContaining(expected),
       nextAction: expect.any(String),
     });
-    expect(calls).toEqual(["GET|/basis||"]);
+    expect(calls).toEqual([basisCall]);
     expect(f.prepare).not.toHaveBeenCalled();
     expect(f.dispatchOnce).not.toHaveBeenCalled();
     expect(JSON.stringify(f.reports)).not.toContain("private-sentinel");
+  });
+  it("accepts a gzip export that declares its length, as the read-only window observed it", async () => {
+    const f = await fixture();
+    framing = "gzip";
+    expect(await f.run()).toMatchObject({ outcome: "ok" });
+    expect(calls).toEqual([basisCall]);
+    expect(f.prepare.mock.calls[0]![1]!).toMatchObject({
+      seller: f.settings.seller,
+      composedRows: [expect.objectContaining({ "TCGplayer Id": "101", "Add to Quantity": "-2" })],
+    });
+  });
+  it.each([
+    ["a 401 identity read", { status: 401 }],
+    ["a 403 identity read", { status: 403 }],
+    ["an identity read that names no seller", { sellerKey: null }],
+    ["another signed-in seller", { sellerKey: "someone-else" }],
+  ])("asks the seller to sign in after %s, before any Staged read", async (_name, answer) => {
+    const f = await fixture();
+    Object.assign(identity, answer);
+    expect((await f.run()).stagedHold).toEqual({
+      heldListings: 2,
+      summary: "All automatic TCGplayer inventory changes are paused. TCGplayer needs you to sign in.",
+      nextAction: "Sign in to TCGplayer. Automatic retries can take up to 6 hours while the connector is running.",
+    });
+    expect(identity.reads).toBe(1);
+    expect(calls).toEqual([]);
+    expect(f.prepare).not.toHaveBeenCalled();
+    // The later work claims report the seller as signed out.
+    f.settings.inventoryHold = "none";
+    await f.run();
+    await f.run();
+    expect(f.claimLog.at(-1)?.observed).toBe(`signed-out ${new Date(f.claim.reservedAt).toISOString()}`);
+  });
+  it("holds without a Staged read when the identity read gives no answer", async () => {
+    const f = await fixture();
+    identity.status = 503;
+    expect((await f.run()).stagedHold?.summary).toContain("couldn't check TCGplayer inventory");
+    expect(identity.reads).toBe(1);
+    expect(calls).toEqual([]);
+    expect(f.claimLog.every(({ observed }) => observed === null)).toBe(true);
+  });
+  it("holds a connection with no confirmed seller before any provider request", async () => {
+    const f = await fixture();
+    f.settings.seller = null;
+    expect((await f.run()).stagedHold?.summary).toContain("couldn't check TCGplayer inventory");
+    expect(identity.reads).toBe(0);
+    expect(calls).toEqual([]);
+    expect(f.prepare).not.toHaveBeenCalled();
+  });
+  it("asks the seller to sign in when the Staged read itself answers 403", async () => {
+    const f = await fixture();
+    status = 403;
+    expect((await f.run()).stagedHold?.summary).toContain("TCGplayer needs you to sign in");
+    expect(calls).toHaveLength(1);
+    expect(f.prepare).not.toHaveBeenCalled();
+  });
+  it("never reads a host pair the recorded qualification does not name", async () => {
+    const f = await fixture();
+    f.basisReader.identityUrl = reader.identityUrl.replace("api-version=1.0", "x=1");
+    expect((await f.run()).stagedHold?.summary).toContain("couldn't check TCGplayer inventory");
+    expect(identity.reads).toBe(0);
+    expect(calls).toEqual([]);
   });
 });

@@ -167,6 +167,16 @@ groups! {
         streams: chase_sets_catalog_reference_data_runner::STREAM_PREFIXES;
     "scope-registry" => chase_sets_catalog_scope_registry_runner,
         streams: chase_sets_catalog_scope_registry_runner::STREAM_PREFIXES;
+    "admin-blueprint" => chase_sets_catalog_admin_blueprint_runner,
+        streams: chase_sets_catalog_admin_blueprint_runner::STREAM_PREFIXES;
+    "admin-category" => chase_sets_catalog_admin_category_runner,
+        streams: chase_sets_catalog_admin_category_runner::STREAM_PREFIXES;
+    "admin-component" => chase_sets_catalog_admin_component_runner,
+        streams: chase_sets_catalog_admin_component_runner::STREAM_PREFIXES;
+    "alias" => chase_sets_catalog_alias_runner,
+        streams: chase_sets_catalog_alias_runner::STREAM_PREFIXES;
+    "measures" => chase_sets_catalog_measures_runner,
+        streams: chase_sets_catalog_measures_runner::STREAM_PREFIXES;
     "cart" => chase_sets_checkout_cart_runner,
         streams: chase_sets_checkout_cart_runner::STREAM_PREFIXES;
     "checkout-session" => chase_sets_checkout_session_runner,

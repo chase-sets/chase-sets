@@ -18,6 +18,8 @@ const reviewedCheapNodeEntrypoints = new Set([
   "deployables/tcgplayer-qualification-probe/build.mjs",
   // Converts one capture receipt file to one qualification JSON file; no build, browser or test runner.
   "deployables/tcgplayer-qualification-probe/capture-to-qualification.mjs",
+  // Converts one Move to Live receipt file to one qualification JSON file; no build, browser or test runner.
+  "deployables/tcgplayer-qualification-probe/move-to-live-capture-to-qualification.mjs",
   "scripts/campaign-market-data-snippets.mjs",
   "scripts/check-buyer-seller-jargon.mjs",
   "scripts/check-design-system-color-utilities.mjs",

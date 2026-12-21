@@ -24,7 +24,8 @@ async function refusal(sends: number, beforeReturn?: () => void) {
       dispatchOnce: async (unit, _signal, _pull, stagedImport) => {
         for (let index = 0; index < sends; index++) {
           // The second hop is the planned mutation; the run binds before it.
-          if (index === 1) await stagedImport!.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] });
+          if (index === 1)
+            await stagedImport!.bind({ batchDigest: "d".repeat(64), csvHeader: [], members: [] }, "5".repeat(64));
           await stagedImport!.send(`synthetic-hop-${index}`, hop());
         }
         beforeReturn?.();

@@ -32,7 +32,7 @@ const deepFrozen = (value: unknown): boolean =>
 describe("recorded founder-session staged-import qualification", () => {
   it("decodes to exactly what the window observed and nothing it did not", () => {
     expect(recorded).toMatchObject({
-      schemaVersion: 1,
+      schemaVersion: 2,
       grammarVersion: "TcgplayerStagedImportGrammar/v3",
       source: "founder-session",
       // The probe cannot read the portal build; the converter states that instead of naming one.
@@ -50,6 +50,33 @@ describe("recorded founder-session staged-import qualification", () => {
       },
     });
     expect(recorded.readbackHeader).toEqual([...tcgplayerLiveExportHeader]);
+    // The read-only window of 2026-12-21: classes only, no value from that session.
+    const identityRead = { status: 200, contentType: "json", sellerKey: "present" };
+    expect(recorded.writeHopCeilingFloorMs).toBe(20_000);
+    expect(recorded.stagedRead).toEqual({
+      source: "founder-session-read-only",
+      observedAt: "2026-12-21T00:33:12.394Z",
+      receiptDigest: "4b75f6168c5127a1ae1abeda1aad39cb2dfd9884c51566e919de03b9870d09b9",
+      sellerBinding: {
+        source: "sp-api-account-auth-detail",
+        before: identityRead,
+        after: identityRead,
+        sameSeller: "yes",
+      },
+      framing: {
+        status: 200,
+        contentType: "csv",
+        redirected: "no",
+        finalUrl: "same",
+        contentLength: "present",
+        contentEncoding: "gzip",
+        contentRange: "absent",
+        link: "absent",
+        terminator: "crlf",
+      },
+      // Only the hard readback cap bounds a read; no verified-size envelope is recorded.
+      completeness: { rule: "framing-structure-bracket", maxBytes: 16_777_216, maxRows: 100_000 },
+    });
     expect(
       Object.fromEntries(Object.entries(ack).map(([hop, value]) => [hop, value.fields.map((f) => f.key)])),
     ).toEqual({
@@ -181,7 +208,7 @@ describe("loopback bracket on the recorded qualification", () => {
 
   it("refuses before any write when the Staged export header differs from the recorded one", async () => {
     const f = await executorFixture(origin, provider, { qualification: loopbackRecord() });
-    provider.state.beforeRead.set(2, () => (f.settings.proofHeader = [...header].reverse()));
+    provider.state.framing.set(2, "other-header");
     const result = await f.run();
     expect(result.outcome).toBe("ok");
     expect(posts()).toEqual([]);

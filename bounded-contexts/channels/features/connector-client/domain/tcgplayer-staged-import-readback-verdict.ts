@@ -109,7 +109,7 @@ export type TcgplayerStagedImportPreflight =
     }>;
 
 export class TcgplayerStagedImportReadbackError extends Error {
-  constructor(readonly code: "invalid-record") {
+  constructor(readonly code: "invalid-record" | "header-changed" | "unframed") {
     super(`staged-import-readback-${code}`);
   }
 }
@@ -264,7 +264,9 @@ function stagedCsv(maxRows: number, expected: readonly string[] | undefined, ret
     record = [];
     if (!header) {
       if (fields.some((name) => !name) || new Set(fields).size !== fields.length) invalid();
-      if (expected && (expected.length !== fields.length || fields.some((name, i) => name !== expected[i]))) invalid();
+      // A well-formed header that is not the pinned one is a changed contract, not a partial read.
+      if (expected && (expected.length !== fields.length || fields.some((name, i) => name !== expected[i])))
+        throw new TcgplayerStagedImportReadbackError("header-changed");
       idIndex = fields.indexOf("TCGplayer Id");
       if (idIndex < 0) invalid();
       header = fields;
@@ -344,11 +346,13 @@ async function scanExport(
   response: Response,
   limits: { maxRows: number; maxBytes: number },
   expected?: readonly string[],
+  framed = false,
 ) {
   const reader = response.body?.getReader();
   if (!reader) invalid();
   try {
     const length = response.headers.get("content-length");
+    const encoding = response.headers.get("content-encoding")?.trim().toLowerCase() || "identity";
     if (
       response.status !== 200 ||
       response.redirected ||
@@ -357,38 +361,58 @@ async function scanExport(
       (length !== null && !/^\d+$/.test(length))
     )
       invalid();
+    // A framed read needs a declared length in an encoding whose transfer the browser checks against it.
+    if (framed && (length === null || (encoding !== "identity" && encoding !== "gzip")))
+      throw new TcgplayerStagedImportReadbackError("unframed");
     if (Number(length) > limits.maxBytes) throw new ExportOverflow();
     const scanner = stagedCsv(limits.maxRows, expected, !!expected);
     const decoder = new TextDecoder("utf-8", { fatal: true });
     let bytes = 0;
+    let tail = "";
+    const write = (text: string) => {
+      scanner.write(text);
+      tail = (tail + text).slice(-2);
+    };
     for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
       try {
         bytes += chunk.value.byteLength;
         if (bytes > limits.maxBytes) throw new ExportOverflow();
         // Do not rely on fetch delivering small chunks.
         for (let i = 0; i < chunk.value.length; i += 16_384) {
-          scanner.write(decoder.decode(chunk.value.subarray(i, i + 16_384), { stream: true }));
+          write(decoder.decode(chunk.value.subarray(i, i + 16_384), { stream: true }));
         }
       } finally {
         chunk.value.fill(0);
       }
     }
-    scanner.write(decoder.decode());
+    write(decoder.decode());
     // Fetch exposes decoded bytes. A compressed representation's length is not comparable.
-    const encoding = response.headers.get("content-encoding")?.toLowerCase();
-    if (length !== null && (!encoding || encoding === "identity") && bytes !== Number(length)) invalid();
+    if (length !== null && encoding === "identity" && bytes !== Number(length)) invalid();
+    // The export ends every record, the last one included, with CRLF; a body that stops elsewhere was cut.
+    if (framed && tail !== "\r\n") invalid();
     return { ...scanner.finish(), bytes };
   } finally {
     await reader.cancel().catch(() => {});
   }
 }
 
+/**
+ * Reads one Staged export under the completeness rule the read-only founder window recorded. No row count is
+ * supplied from outside. The response must declare a Content-Length, be identity or gzip encoded, carry no
+ * Content-Range or Link, and be read to its end without a transport error: the browser fails a body shorter
+ * than its declared length, so a read that ends is a full transfer. The body must then hold the pinned header,
+ * rows of that width with closed quotes and unique IDs, and a final CRLF. Such a read is complete at the rows
+ * it holds; the bracket's two reads still have to agree. Anything else throws (`unframed` for a missing length
+ * or another encoding, `header-changed` for a different header), and a read past the hard cap reports overflow. Issue: https://github.com/chase-sets/chase-sets/issues/12625
+ */
 export async function readStagedExport(
   response: Response,
   expectedHeader: readonly string[],
 ): Promise<TcgplayerStagedImportReadback> {
   try {
-    return parsed((await scanExport(response, tcgplayerStagedImportReadbackLimits, expectedHeader)).rows);
+    const { rows } = await scanExport(response, tcgplayerStagedImportReadbackLimits, expectedHeader, true);
+    if (!rows.length) return Object.freeze({ rows: [], completeness: { kind: "incomplete", reason: "missing" } });
+    return Object.freeze({ rows: Object.freeze(rows), completeness: { kind: "complete", expectedRows: rows.length } });
   } catch (error) {
     if (error instanceof ExportOverflow) return overflow();
     throw error;

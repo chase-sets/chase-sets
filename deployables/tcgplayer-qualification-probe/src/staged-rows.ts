@@ -4,6 +4,8 @@
 export const PRICE = "TCG Marketplace Price";
 export const TOTAL = "Total Quantity";
 export const ADD = "Add to Quantity";
+/** The founder's two preferred canary rows; without both, a canary is the first two eligible rows. */
+export const preferredCanaryIds: readonly string[] = Object.freeze(["8527463", "8527473"]);
 
 /** A price in whole cents. Exports write four decimal places; anything below a cent must be zero. */
 export function strictPrice(value: string): number {

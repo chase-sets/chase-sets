@@ -7,6 +7,10 @@ const run = document.querySelector("#run");
 const readOnlyBaseline = document.querySelector("#readOnlyBaseline");
 const readOnlyConfirmation = document.querySelector("#readOnlyConfirmation");
 const runReadOnly = document.querySelector("#runReadOnly");
+const moveBaseline = document.querySelector("#moveBaseline");
+const moveConfirmation = document.querySelector("#moveConfirmation");
+// Each Move to Live step has its own button, armed only by its own phrase.
+const moveButtons = [...document.querySelectorAll("button[data-step]")];
 const send = (type) => chrome.runtime.sendMessage({ type });
 const render = (value) => {
   status.textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
@@ -15,12 +19,14 @@ const render = (value) => {
 // the worker alive between the batch's requests.
 let port = chrome.runtime.connect({ name: "qualification-probe-options" });
 port.onMessage.addListener((message) => {
-  if (message?.type === "batch-result" || message?.type === "read-only-result") render(message.result);
+  if (message?.type === "batch-result" || message?.type === "read-only-result" || message?.type === "move-step-result")
+    render(message.result);
 });
 port.onDisconnect.addListener(() => {
   port = null;
   run.disabled = true;
   runReadOnly.disabled = true;
+  for (const button of moveButtons) button.disabled = true;
   render("The worker connection closed. A running batch has stopped. Reload this page.");
 });
 setInterval(() => {
@@ -64,6 +70,23 @@ async function startReadOnly() {
   render("Read-only run in progress. Keep this page open: three reads, one minute apart.");
   port?.postMessage({ type: "run-read-only", confirmation: typed, baseline: text });
 }
+const moveReady = () => {
+  for (const button of moveButtons)
+    button.disabled = !(port && moveBaseline.files?.length === 1 && moveConfirmation.value === button.dataset.phrase);
+};
+moveBaseline.addEventListener("change", moveReady);
+moveConfirmation.addEventListener("input", moveReady);
+async function startMoveStep(button) {
+  if (button.disabled || !port) return;
+  for (const other of moveButtons) other.disabled = true;
+  const typed = moveConfirmation.value;
+  moveConfirmation.value = "";
+  // The Live export stays in this browser: it goes to the worker for this one step and is never stored.
+  const text = await moveBaseline.files[0].text();
+  render("Move to Live step running. Keep this page open until its result appears.");
+  port?.postMessage({ type: "run-move-step", step: button.dataset.step, confirmation: typed, baseline: text });
+}
+for (const button of moveButtons) button.addEventListener("click", () => void startMoveStep(button));
 async function downloadReceipt(command = "receipt", name = "tcgplayer-staged-import-capture.json") {
   const response = await send(command);
   if (!response?.receipt) return render(response);
@@ -87,4 +110,7 @@ document
     "click",
     () => void downloadReceipt("read-only-receipt", "tcgplayer-staged-read-only-observation.json"),
   );
+document
+  .querySelector("#downloadMove")
+  .addEventListener("click", () => void downloadReceipt("move-receipt", "tcgplayer-move-to-live-capture.json"));
 chrome.runtime.sendMessage({ type: "status" }).then(render);

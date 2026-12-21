@@ -14,6 +14,21 @@ const mutationHopNames = ["initialize", "upload", "finalize"];
 const IDENTITY_HOST = "https://sp-api.tcgplayer.com";
 const IDENTITY_PATH = "/account/auth-detail?api-version=1.0";
 const readOnlyHopNames = ["identityBefore", "stagedRead", "identityAfter"];
+// The Move to Live run's two paths beyond the staged import: the Live export the product reads back and the
+// move itself. They are spelled out here and must be the bundled product's own, or the worker does not load.
+const LIVE_READ_PATH = "/Admin/Pricing/DownloadMyExportCSV?type=Pricing";
+const MOVE_PATH = "/admin/pricing/movetolive";
+if (LIVE_READ_PATH !== product.moveRunPaths.liveRead || MOVE_PATH !== product.moveRunPaths.move)
+  throw new Error("move-run-paths-changed");
+const MOVE_RUN_KEY = "qualificationProbeMoveToLive";
+const MOVE_RUN_TIMEOUT_MS = Object.freeze({
+  liveRead: 180_000,
+  stagedRead: 180_000,
+  initialize: 20_000,
+  upload: 20_000,
+  finalize: 20_000,
+  move: 30_000,
+});
 const SPACING_MS = 60_000;
 // Every worker request is bounded from its start to the last byte of its answer. Chrome ends an extension
 // service worker 30 seconds after its last event or extension API call, and a fetch in flight does not
@@ -42,6 +57,15 @@ const workerOrigin = harness ? harness.origin : HOST;
 const readOnlyUrls = Object.freeze({
   identity: `${harness ? harness.origin : IDENTITY_HOST}${IDENTITY_PATH}`,
   staged: `${workerOrigin}${WORKER_READ_PATH}`,
+});
+// Every request the Move to Live run may make, by name. Nothing else can be addressed.
+const moveRunUrls = Object.freeze({
+  liveRead: `${workerOrigin}${LIVE_READ_PATH}`,
+  stagedRead: `${workerOrigin}${WORKER_READ_PATH}`,
+  initialize: `${workerOrigin}${PATHS.initialize}`,
+  upload: `${workerOrigin}${PATHS.upload}`,
+  finalize: `${workerOrigin}${PATHS.finalize}`,
+  move: `${workerOrigin}${MOVE_PATH}`,
 });
 const clock = harness?.clock ?? {
   wall: () => Date.now(),
@@ -91,6 +115,8 @@ let readOnlyStop = null;
 let readSent = false;
 let readOnlyLastHop = null;
 let readOnlyReceipt = null;
+// The Move to Live run holds this while one of its armed steps runs, so no other run starts beside it.
+let moveStep = "idle";
 const ports = new Set();
 const now = () => new Date(clock.wall()).toISOString();
 const emptyReceipt = () => ({
@@ -376,7 +402,7 @@ async function start() {
  * activity leaves the request in flight to finish within its own time limit.
  */
 function abort(reason, endInFlight = true) {
-  if (batch !== "running" && readOnly !== "running") return;
+  if (batch !== "running" && readOnly !== "running" && moveStep !== "running") return;
   abortReason ??= reason;
   wakeAbort();
   if (endInFlight) inFlight?.abort();
@@ -683,6 +709,7 @@ async function runBatch(message, port) {
   if (batch === "running") throw new Error("batch-in-progress");
   if (batch === "complete") throw new Error("batch-already-run");
   if (readOnly === "running") throw new Error("read-only-in-progress");
+  if (moveStep === "running") throw new Error("move-run-in-progress");
   if (!attached || !receipt) throw new Error("probe-not-attached");
   // The batch outlives one worker event, so it runs only while the options page holds its port open.
   if (!port || !ports.has(port)) throw new Error("options-page-required");
@@ -948,6 +975,7 @@ async function runReadOnly(message, port) {
   if (latchFailed || readOnlyLatchFailed) throw new Error("latch-unavailable");
   if (readOnly === "running") throw new Error("read-only-in-progress");
   if (batch === "running") throw new Error("batch-in-progress");
+  if (moveStep === "running") throw new Error("move-run-in-progress");
   if (!port || !ports.has(port)) throw new Error("options-page-required");
   if (message?.confirmation !== READ_ONLY_CONFIRMATION) throw new Error("confirmation-required");
   const baseline = readPageBaseline(message?.baseline);
@@ -987,6 +1015,105 @@ async function runReadOnly(message, port) {
     release();
   }
 }
+/**
+ * One request of the Move to Live run, by name: a GET for a read and a form POST for a write, never anything
+ * else. A redirect is not followed. Each request has its own time limit, and Stop or a closed options page
+ * ends it; its failure text never leaves.
+ */
+async function moveRunRequest(kind, body) {
+  if (!Object.hasOwn(moveRunUrls, kind)) throw new Error("request-refused");
+  const read = kind === "liveRead" || kind === "stagedRead";
+  if (read !== (body === null) || (!read && typeof body !== "string")) throw new Error("request-refused");
+  if (abortReason) throw new Error(abortReason);
+  // The batch and the read-only run keep their own floor from this request too.
+  lastWorkerStart = clock.monotonic();
+  const controller = new AbortController();
+  let timedOut = false;
+  const disarm = clock.timer(MOVE_RUN_TIMEOUT_MS[kind], () => {
+    timedOut = true;
+    controller.abort();
+  });
+  inFlight = controller;
+  try {
+    const response = await fetch(moveRunUrls[kind], {
+      method: read ? "GET" : "POST",
+      // The staged hops go as the qualified batch sent them; the move goes as the product executor sends it.
+      ...(read
+        ? {}
+        : {
+            body,
+            headers: {
+              "Content-Type":
+                kind === "move"
+                  ? "application/x-www-form-urlencoded; charset=UTF-8"
+                  : "application/x-www-form-urlencoded",
+            },
+          }),
+      credentials: "include",
+      redirect: "manual",
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    const redirected =
+      response.type === "opaqueredirect" || response.redirected || (response.status >= 300 && response.status < 400);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    return { status: response.status, contentType: response.headers.get("content-type"), redirected, bytes };
+  } catch {
+    throw new Error(
+      timedOut
+        ? `${kind}-timed-out`
+        : controller.signal.aborted
+          ? abortReason || "stopped"
+          : `${kind}-transport-failed`,
+    );
+  } finally {
+    disarm();
+    inFlight = null;
+  }
+}
+const moveRun = product.createMoveToLiveRun({
+  request: moveRunRequest,
+  wait: async (ms) => {
+    await Promise.race([clock.sleep(ms), aborted]);
+    if (abortReason) throw new Error(abortReason);
+  },
+  stopReason: () => abortReason,
+  wall: () => clock.wall(),
+  monotonic: () => clock.monotonic(),
+  load: async () => (await chrome.storage.local.get(MOVE_RUN_KEY))?.[MOVE_RUN_KEY],
+  save: (journal) => chrome.storage.local.set({ [MOVE_RUN_KEY]: journal }),
+  digest: async (bytes) =>
+    [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
+      .map((n) => n.toString(16).padStart(2, "0"))
+      .join(""),
+});
+/**
+ * One armed step of the Move to Live run. The step, its typed phrase and the operator's Live baseline come
+ * with the message; the run itself decides, from its journal and fresh reads, whether the step may write.
+ */
+async function runMoveStep(message, port) {
+  await latchReady;
+  if (batch === "running") throw new Error("batch-in-progress");
+  if (readOnly === "running") throw new Error("read-only-in-progress");
+  if (moveStep === "running") throw new Error("move-run-in-progress");
+  // A step outlives one worker event, so it runs only while the options page holds its port open.
+  if (!port || !ports.has(port)) throw new Error("options-page-required");
+  moveStep = "running";
+  runPort = port;
+  abortReason = null;
+  aborted = new Promise((resolve) => (wakeAbort = resolve));
+  const release = clock.repeat(KEEP_ALIVE_MS, () =>
+    Promise.resolve()
+      .then(() => chrome.runtime.getPlatformInfo())
+      .catch(() => {}),
+  );
+  try {
+    return await moveRun.run({ step: message?.step, confirmation: message?.confirmation, baseline: message?.baseline });
+  } finally {
+    release();
+    moveStep = "idle";
+  }
+}
 const post = (port, message) => {
   try {
     port.postMessage(message);
@@ -1009,6 +1136,11 @@ chrome.runtime.onConnect.addListener((port) => {
         (result) => post(port, { type: "read-only-result", result }),
         (error) => post(port, { type: "read-only-result", result: refused(error) }),
       );
+    if (message?.type === "run-move-step")
+      return void runMoveStep(message, port).then(
+        (result) => post(port, { type: "move-step-result", result }),
+        (error) => post(port, { type: "move-step-result", result: moveRun.refusal(error) }),
+      );
     if (message?.type !== "run-batch") return;
     runBatch(message, port).then(
       (result) => post(port, { type: "batch-result", result }),
@@ -1022,10 +1154,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type === "start") return sendResponse(await start());
     if (message?.type === "stop") return sendResponse(await stop());
     // A batch needs the options page's open port; a one-off message cannot keep the worker alive for it.
-    if (message?.type === "run-batch" || message?.type === "run-read-only")
+    if (message?.type === "run-batch" || message?.type === "run-read-only" || message?.type === "run-move-step")
       return sendResponse({ state: "stopped", reason: "options-page-required" });
     if (message?.type === "receipt") return sendResponse({ receipt });
     if (message?.type === "read-only-receipt") return sendResponse({ receipt: readOnlyReceipt });
+    if (message?.type === "move-receipt") return sendResponse({ receipt: await moveRun.receipt() });
     if (message?.type === "status")
       return sendResponse({
         state: attached ? "capturing" : "stopped",
@@ -1036,6 +1169,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         ...(stopRecord ? { stop: stopRecord } : {}),
         readOnly,
         ...(readOnlyStop ? { readOnlyStop } : {}),
+        moveToLive: await moveRun.status(),
       });
     return sendResponse({ state: "stopped", reason: "unknown-command" });
   })().catch((error) => sendResponse(refused(error)));
