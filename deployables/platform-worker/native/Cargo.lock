@@ -591,6 +591,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-collections-saved-list-valuation-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-commercial-terms-account-runner"
 version = "0.1.0"
 dependencies = [
@@ -1300,6 +1312,7 @@ dependencies = [
  "chase-sets-collections-saved-list-picker-runner",
  "chase-sets-collections-saved-list-runner",
  "chase-sets-collections-saved-list-shared-page-runner",
+ "chase-sets-collections-saved-list-valuation-runner",
  "chase-sets-commercial-terms-account-runner",
  "chase-sets-commercial-terms-attention-runner",
  "chase-sets-discovery-category-runner",
