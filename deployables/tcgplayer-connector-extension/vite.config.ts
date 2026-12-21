@@ -88,6 +88,40 @@ export function connectorManifestInput(mode: ConnectorBuildMode = "connector-loc
       };
 }
 
+const platformAdminMatches = ["https://admin.staging.chasesets.com/*", "https://admin.chasesets.com/*"] as const;
+
+/**
+ * The manifest a build writes. Every build admits external messages from its one platform origin
+ * (the marketplace, where the seller's connection page asks the extension to finish pairing); the
+ * platform builds also admit the two admin origins, for the Catalog operator handoff.
+ */
+export function connectorBuildManifest(mode: ConnectorBuildMode = "connector-local") {
+  const baseManifest = buildConnectorManifest(connectorManifestInput(mode));
+  if (!mode.startsWith("platform-")) return baseManifest;
+  return {
+    ...baseManifest,
+    name: "Chase Sets TCGplayer Platform Extension",
+    key: operatorPublicKey,
+    externally_connectable: {
+      matches: [...new Set([...baseManifest.externally_connectable.matches, ...platformAdminMatches])],
+    },
+    host_permissions: [
+      ...baseManifest.host_permissions,
+      "https://admin.staging.chasesets.com/*",
+      "https://admin.chasesets.com/*",
+      "https://mpapi.tcgplayer.com/*",
+      "https://mp-search-api.tcgplayer.com/*",
+    ].sort(),
+    action: { default_title: "platform", default_popup: "popup.html" },
+    incognito: "not_allowed",
+    sandbox: { pages: ["sandbox.html"] },
+    content_security_policy: {
+      extension_pages: "script-src 'self'; object-src 'none'",
+      sandbox: "sandbox allow-scripts; script-src 'self'; object-src 'none'",
+    },
+  };
+}
+
 export function connectorViteConfig(mode: ConnectorBuildMode = "connector-local"): UserConfig {
   const harness = mode === "harness";
   const platform = mode.startsWith("platform-");
@@ -182,37 +216,13 @@ export function connectorViteConfig(mode: ConnectorBuildMode = "connector-local"
               /127\.0\.0\.1:4617[45]|SYNTHETIC_7940/.test(worker.code))
           )
             throw new Error("connector-product-harness-leak");
-          const baseManifest = buildConnectorManifest(input);
           if (platform) {
             const source = readFileSync(resolve(import.meta.dirname, "src/popup.html"), "utf8");
             this.emitFile({ type: "asset", fileName: "popup.html", source });
             const sandbox = readFileSync(resolve(import.meta.dirname, "src/platform-sandbox.html"), "utf8");
             this.emitFile({ type: "asset", fileName: "sandbox.html", source: sandbox });
           }
-          const manifest = platform
-            ? {
-                ...baseManifest,
-                name: "Chase Sets TCGplayer Platform Extension",
-                key: operatorPublicKey,
-                externally_connectable: {
-                  matches: ["https://admin.staging.chasesets.com/*", "https://admin.chasesets.com/*"],
-                },
-                host_permissions: [
-                  ...baseManifest.host_permissions,
-                  "https://admin.staging.chasesets.com/*",
-                  "https://admin.chasesets.com/*",
-                  "https://mpapi.tcgplayer.com/*",
-                  "https://mp-search-api.tcgplayer.com/*",
-                ].sort(),
-                action: { default_title: "platform", default_popup: "popup.html" },
-                incognito: "not_allowed",
-                sandbox: { pages: ["sandbox.html"] },
-                content_security_policy: {
-                  extension_pages: "script-src 'self'; object-src 'none'",
-                  sandbox: "sandbox allow-scripts; script-src 'self'; object-src 'none'",
-                },
-              }
-            : baseManifest;
+          const manifest = connectorBuildManifest(mode);
           if (!harness) {
             // The access page asks once for every optional TCGplayer origin: orders, card details and market prices.
             const origins = [

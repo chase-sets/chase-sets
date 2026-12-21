@@ -17,13 +17,15 @@ export const pairingFailureMessages: Readonly<Record<ConnectorPairingFailure, st
 
 /**
  * What the seller reads while paired but refused work by Chase Sets, which happens once the person
- * who paired is no longer on the seller account. Pair stays hidden: this browser still holds the old
- * pairing until Chase Sets ends it, which the connection page's action does.
+ * who paired is no longer on the seller account. This browser holds the old pairing until Chase
+ * Sets ends it, which the connection page's action does, and that action then finishes pairing in
+ * this browser. Pair is offered for when it did not: it asks Chase Sets first and pairs only once
+ * the old pairing has ended, so before that action it changes nothing.
  */
 export const workRefusedView = {
   state: "Needs pairing again",
   detail:
-    "Chase Sets isn't giving this browser work, so TCGplayer sync has stopped. This usually means the person who paired it is no longer on your seller account. On Chase Sets, open your TCGplayer connection and choose Pair this browser's extension, then come back here and pair again.",
+    "Chase Sets isn't giving this browser work, so TCGplayer sync has stopped. This usually means the person who paired it is no longer on your seller account. On Chase Sets, open your TCGplayer connection and choose Pair this browser's extension. If this browser still isn't paired after that, click Pair this browser here.",
 } as const;
 
 const sellerStates: Readonly<Record<string, string>> = {
@@ -51,7 +53,7 @@ export function sellerView(value: unknown): SellerView {
   const status = answer?.ok === true ? record(answer.status) : null;
   const state = typeof status?.state === "string" ? status.state : null;
   if (!state || !Object.hasOwn(sellerStates, state)) return { state: "Unavailable", detail: null, canPair: false };
-  if (state === "paired-idle" && status?.workRefused === true) return { ...workRefusedView, canPair: false };
+  if (state === "paired-idle" && status?.workRefused === true) return { ...workRefusedView, canPair: true };
   const failure = status?.pairingFailure;
   const detail =
     typeof failure === "string" && Object.hasOwn(pairingFailureMessages, failure)

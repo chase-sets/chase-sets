@@ -28,6 +28,7 @@
       "support": ["deployables/corten-pilot/scripts/smoke-market-support.mjs"]
     },
     "referenceDirectory": "artifacts/corten-pilot",
+    "scriptRequirements": ["screenshot", "forced-colors", "reduced-motion"],
     "requiredDimensions": ["viewport", "theme", "motion", "forcedColors", "state"]
   },
   "routes": [

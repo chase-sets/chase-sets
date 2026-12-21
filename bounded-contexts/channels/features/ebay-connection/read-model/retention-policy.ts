@@ -18,4 +18,13 @@ export const ebayConnectionRetentionSweeps: readonly BcRetentionSweep[] = [
     intervalMs: 60 * 60 * 1000,
     batchLimit: 500,
   },
+  {
+    // Budget rows only count calls in the last day; they hold a seller binding and counts, no listing data.
+    name: "expired-ebay-listing-census-reservations",
+    tableName: "channels_ebay_listing_census_reservations",
+    predicateSql: "candidate.reserved_at < CURRENT_TIMESTAMP - interval '2 days'",
+    orderBySql: "candidate.reserved_at ASC, candidate.reservation_id ASC",
+    intervalMs: 60 * 60 * 1000,
+    batchLimit: 500,
+  },
 ];

@@ -16,8 +16,11 @@
 //!
 //! A TCGplayer connection's seller (`channels.manage`) pairs the Chase Sets extension in their
 //! browser from the page: Pair this browser's extension (`{id}/extension-pairing`) asks Channels to
-//! open a ten-minute pairing request, and the seller then clicks Pair this browser in the extension, which
-//! finds the request through the same Chase Sets sign-in. The page never sees or shows the request's
+//! open a ten-minute pairing request, which the extension finishes through the same Chase Sets
+//! sign-in. With a script, the answer to that press asks the extension in this browser to finish
+//! at once (one message naming the connection, answered only with how its Pair ended), and the
+//! panel then reads itself again; without the extension, or without a script, the seller clicks
+//! Pair this browser in the extension, and Check pairing reads the panel again. The page never sees or shows the request's
 //! code. It offers the action only while the connection is active and nothing working is paired, as
 //! asking again replaces the current pairing. A pairing made by someone who has since left the
 //! account no longer works (Channels gives it no work), so the page says sync has stopped and
@@ -201,6 +204,14 @@ pub struct SalesPanel {
     pub error: Option<String>,
 }
 
+/// The Chase Sets TCGplayer extensions a connection's page asks to finish a pairing request, in
+/// the order asked and separated by spaces: the seller build, then the platform build. Each id is
+/// pinned by its build's key, so it is the same in every environment (Channels'
+/// `TCGPLAYER_CONNECTOR_EXTENSION_ID` and the platform profile's `operatorExtensionId`). The
+/// script is given them here and names none itself. Each build admits messages only from its own
+/// environment's marketplace origin, so an id reaching another environment's page answers nothing.
+pub const CONNECTOR_EXTENSION_IDS: &str = "ebnhngdhefamkdjajldafonajgkadfhh ghemdloifdkoadnapmigabiekchlholm";
+
 /// A TCGplayer connection's browser-extension pairing, for a seller who may manage it.
 pub struct PairingPanel {
     pub id: String,
@@ -212,6 +223,9 @@ pub struct PairingPanel {
     pub pairing: Option<ConnectorPairing>,
     /// What asking to pair was refused for.
     pub error: Option<String>,
+    /// This is the answer to the seller's own Pair, so the script asks this browser's extension
+    /// to finish the request. Never set on a page that is opened, reloaded or read again.
+    pub hand_off: bool,
 }
 
 impl PairingPanel {
@@ -464,6 +478,7 @@ async fn render_connection_with(
         paused: connection.status == "paused",
         pairing: read.map_err(|read| tracing::warn!("a connection's extension pairing read failed: {read}")).ok(),
         error: None,
+        hand_off: false,
     });
     let screen = ConnectionScreen { connection, manage, locations, error, manual, coverage, said, sales, pairing };
     let page = html! {
@@ -638,8 +653,10 @@ pub(crate) async fn automatic_sales(
 }
 
 /// Pair this browser's extension: Channels opens a ten-minute pairing request, which the seller's
-/// extension finishes when they click Pair this browser in it. With a script, the panel in place saying
-/// what to do next; without one, the connection at the panel. It is asked only when Channels says
+/// extension finishes. With a script, the panel in place saying what to do next, and asking the
+/// extension in this browser to finish now (`hand_off`, set on this answer alone, so only the
+/// seller's press starts it); without one, the connection at the panel, where the seller clicks
+/// Pair this browser in the extension. It is asked only when Channels says
 /// the connection is active and nothing working is paired, and the request itself asks Channels to
 /// keep a live pairing, so a page drawn before the extension paired or the connection paused is
 /// refused with 409 and the panel as it is now, rather than undoing the pairing. A pairing whose
@@ -689,7 +706,8 @@ pub(crate) async fn extension_pairing(
                     code_expires_at: Some(request.expires_at),
                     ..ConnectorPairing::default()
                 };
-                let panel = PairingPanel { id: id.to_owned(), active, paused, pairing: Some(waiting), error: None };
+                let panel =
+                    PairingPanel { id: id.to_owned(), active, paused, pairing: Some(waiting), error: None, hand_off: true };
                 return script.patch(html! { <views::ExtensionPairingPanel p={p} panel={&panel} /> });
             }
             Err(error) => match error.status() {
@@ -722,7 +740,64 @@ pub(crate) async fn extension_pairing(
         return render_connection(&req, &viewer, &config, &headers, id, &here, None, Some(words.to_owned()), status).await;
     };
     // A refused or failed request changed nothing, so the panel shows what was last read.
-    let panel = PairingPanel { id: id.to_owned(), active, paused, pairing, error: Some(words.to_owned()) };
+    let panel = PairingPanel { id: id.to_owned(), active, paused, pairing, error: Some(words.to_owned()), hand_off: false };
+    script.patch_with_status(status, html! { <views::ExtensionPairingPanel p={p} panel={&panel} /> })
+}
+
+/// Check pairing: the panel as Channels has it now. The waiting panel's form asks, as does the
+/// script once this browser's extension says it paired. With a script, the panel in place (502
+/// with the panel saying it could not be loaded when a read failed); without one, or once the
+/// connection no longer shows the panel, the connection's page. It reads only, and never asks the
+/// extension again.
+pub(crate) async fn extension_pairing_state(
+    req: Req,
+    Caller(ChannelsMember(viewer)): Caller<ChannelsMember>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<url::channels::ChannelExtensionPairing<'_>>,
+) -> HtmlResult {
+    if !viewer.actor.can(CHANNELS_MANAGE) {
+        return Err(corten::Error::status(StatusCode::FORBIDDEN));
+    }
+    let id: &str = &route.id;
+    let Some(script) = req.action() else {
+        return req.redirect(&connection_url(id, None).at(views::ExtensionPairingId));
+    };
+    let p: Pilot = req.t();
+    let caller = config.platform.caller(&headers, config.proto, None);
+    let (connection, pairing) = tokio::join!(caller.channel_connection(id), caller.connector_pairing(id));
+    match connection.as_ref().err().or(pairing.as_ref().err()).and_then(ApiError::status) {
+        Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
+        Some(StatusCode::NOT_FOUND) => return Err(corten::Error::status(StatusCode::NOT_FOUND)),
+        _ => {}
+    }
+    let connection = match connection {
+        Ok(connection) if is_sales_connection(&connection) => Some(connection),
+        // Disconnected or pending setup since the page was drawn: its page no longer has the panel.
+        Ok(_) => return req.redirect(&connection_url(id, None)),
+        Err(read) => {
+            tracing::warn!("reading a connection for its extension pairing failed: {read}");
+            None
+        }
+    };
+    let status_is = |status: &str| connection.as_ref().is_some_and(|connection| connection.status == status);
+    let pairing = match (&connection, pairing) {
+        (Some(_), Ok(pairing)) => Some(pairing),
+        (Some(_), Err(read)) => {
+            tracing::warn!("a connection's extension pairing read failed: {read}");
+            None
+        }
+        (None, _) => None,
+    };
+    let status = if pairing.is_some() { StatusCode::OK } else { StatusCode::BAD_GATEWAY };
+    let panel = PairingPanel {
+        id: id.to_owned(),
+        active: status_is("active"),
+        paused: status_is("paused"),
+        pairing,
+        error: None,
+        hand_off: false,
+    };
     script.patch_with_status(status, html! { <views::ExtensionPairingPanel p={p} panel={&panel} /> })
 }
 

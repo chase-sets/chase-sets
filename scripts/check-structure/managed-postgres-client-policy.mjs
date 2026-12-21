@@ -305,15 +305,17 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "d426b749beca6e3a358140e2b19bf03bbbe64f302f109c41ec91bc63b3c50f3a",
+  manifest: "5865c0b1ccd69ae3ee119d898fd9bfb63f5105a26b0604bea479be21486c66d3",
   consumers: {
-    "src/bin/discovery-projections.rs": "41728971adffc9cf1c60c94951fa4c8574073cd3f767df2e41d4fbce406108c5",
+    // Compiles the registry into the host's library; only the pinned binaries reach it.
+    "src/lib.rs": "ef4e8ff9f5e96217a61051ef8f09bc10504a1f355612648671076e806f098c81",
+    "src/bin/discovery-projections.rs": "1037353afa5a280d66f4517445d51b38c17c36206ea04c0b6f501189b8d4a27c",
     "src/projections/config.rs": "d8223300605091f1a1fc2f22794c7c3ff3dd979a31b5ffa62393a8da936f5d4f",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "268984229c4b412ed908a6576e1522530ad0c841c910f8aef912361a29c5cdfb",
-    "src/projections/tests.rs": "32314ad10961538ec9ca0374c3aeddc7f7fef66425160513a3cd4c8b9ce357ef",
+    "src/projections/shared.rs": "333cc40ad6e1b854d8a6e3db8709a5a0326601257123f9e9c2596aa63641821c",
+    "src/projections/tests.rs": "2c375878ce163f7e16d81afcfa3fd0a0045b886281571c0edf3859f0b9c62d72",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
-    "src/bin/native-group-census.rs": "eb8653a5961af94a367eefcd61de8968551bbc7ef7d6da3967c919967d59e951",
+    "src/bin/native-group-census.rs": "771815de5d6a182a5df97cc7f57026d347dc3e913b8a2b8050f06445b147bee0",
   },
 };
 const searchWriter = {
@@ -636,7 +638,7 @@ for (const { crate } of registeredWriters)
   if (postgresCrates.includes(crate)) throw new Error("a registered writer is also listed in postgresCrates: " + crate);
 const driverCrates = [...postgresCrates, ...registeredWriters.map(({ crate }) => crate)];
 const rustDriver = new RegExp(
-  String.raw`\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|chase_sets_projection_runner|` +
+  String.raw`\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|chase_sets_projection_runner|chase_sets_platform_worker|` +
     driverCrates.map((name) => name.replaceAll("-", "_")).join("|") +
     String.raw`|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b|\bNative(?:Suggestion|ItemPage|Similar)Reader\s*::\s*open\b`,
   "u",

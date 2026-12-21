@@ -17,6 +17,28 @@ const composed = composeConnectorBackground({
   executors: connectorExecutors,
   extensionId: operatorExtensionId,
   redirectUri: `https://${operatorExtensionId}.chromiumapp.org/ucp/oauth/callback`,
+  // The connector answers the marketplace connection page's pairing request. Every other external
+  // message is the operator handoff's, which admits only the admin origins.
+  unclaimedExternal: (message, sender, respond) => {
+    if (sender.origin && !platformAdminOrigins.has(sender.origin)) {
+      respond({ outcome: "refused" });
+      return true;
+    }
+    void operator
+      .receiveHandoff(
+        message,
+        {
+          id: sender.id,
+          url: sender.url,
+          origin: sender.origin,
+          frameId: sender.frameId,
+          hasTab: sender.tab !== undefined,
+        },
+        chrome.runtime.id,
+      )
+      .then(respond);
+    return true;
+  },
 });
 const { background, scheduler, keepAlive } = composed;
 const connectorRequest = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -150,26 +172,6 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, respond) => {
   void operator
     .receiveSetNames(message, attribution, chrome.runtime.id)
     .then(async (result) => result ?? operator.receive(message, attribution, chrome.runtime.id))
-    .then(respond);
-  return true;
-});
-chrome.runtime.onMessageExternal.addListener((message: unknown, sender, respond) => {
-  if (sender.origin && !platformAdminOrigins.has(sender.origin)) {
-    respond({ outcome: "refused" });
-    return true;
-  }
-  void operator
-    .receiveHandoff(
-      message,
-      {
-        id: sender.id,
-        url: sender.url,
-        origin: sender.origin,
-        frameId: sender.frameId,
-        hasTab: sender.tab !== undefined,
-      },
-      chrome.runtime.id,
-    )
     .then(respond);
   return true;
 });
