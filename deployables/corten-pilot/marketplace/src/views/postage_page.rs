@@ -2,7 +2,10 @@
 //! then one review: the package count and total first, the funding line, each service's subtotal,
 //! why each parcel is not a letter, what cannot get a label and why, and one button that buys them
 //! all. Each package's service and price fold under the total.
-//! Then the batch's progress: how many are bought, each problem once with its next step, the
+//! A review of many packages first gets its rates, a few hundred at a time: it says how many have
+//! one so far and continues by itself, or with Continue, until it can show the total.
+//! Then the batch's progress: how many are bought, how many are waiting, buying, being checked or
+//! not bought, each problem once with its next step, the
 //! packages that need the seller, and the bought labels folded below. Every action is a form that
 //! works without a script; with one, an unfinished batch continues by itself. One column on a
 //! phone, with the confirm button kept in reach at the bottom.
@@ -27,7 +30,7 @@ use platform::ui::{
 use crate::{
     app::url,
     picks::Ready,
-    postage::{Abilities, Batch, BatchPackage, Choice, Package, PostageInput, Preview, Screen},
+    postage::{Abilities, Batch, BatchPackage, Choice, Package, PostageInput, Preview, Quoting, Screen},
     text::{Pilot, pilot},
 };
 
@@ -91,7 +94,13 @@ pub fn PostagePage<'a>(t: Pilot, input: &'a PostageInput, screen: &'a Screen, ca
             <h1 class={Title}>{t.postage_title()}</h1>
             match screen {
                 Screen::Choose(choice,can_buy) => { <Choose t={t} input={input} choice={choice} can_buy={*can_buy} /> }
-                Screen::Review(preview,notice) => { <Review t={t} preview={preview} notice={notice.as_deref()} can={can} /> }
+                Screen::Review(preview,notice) => {
+                    if let Some(quoting) = &preview.quoting {
+                        <Rating t={t} input={input} preview={preview} quoting={quoting} notice={notice.as_deref()} />
+                    } else {
+                        <Review t={t} preview={preview} notice={notice.as_deref()} can={can} />
+                    }
+                }
                 Screen::Progress(batch) => { <Track t={t} batch={batch} can={can} /> }
                 Screen::Unconfirmed => {
                     <div role="alert" class={Warning}><p>{t.postage_unconfirmed()}</p></div>
@@ -127,6 +136,50 @@ fn Confirmation<'a>(input: &'a PostageInput) -> impl Render {
         <input type="hidden" name={f.batch} value={&input.batch}>
         <input type="hidden" name={f.digest} value={&input.digest}>
         <input type="hidden" name={f.step} value="buy">
+    }
+}
+
+/// A review still getting rates: how many packages have one, and the same review sent again to
+/// continue, by itself after a moment with a script or with Continue without one. The orders, those
+/// apart and the weights go with it as they were sent, under the review's attempt.
+#[component(css = PostagePage, js = PostagePage)]
+fn Rating<'a>(
+    t: Pilot,
+    input: &'a PostageInput,
+    preview: &'a Preview,
+    quoting: &'a Quoting,
+    notice: Option<&'a str>,
+) -> impl Render {
+    let f = PostageInput::FIELDS;
+    let status =
+        t.postage_quoting(pilot::PostageQuoting { quoted: quoting.quoted_count, total: quoting.package_count }).to_string();
+    html! {
+        if let Some(notice) = notice { <div role="alert" class={Warning}><p>{notice}</p></div> }
+        <div class={Panel}>
+            <strong role="status">{status}</strong>
+            <progress
+                class={Progress {size:ProgressSize::Md,tone:ProgressTone::Primary}}
+                max={quoting.package_count}
+                value={quoting.quoted_count}
+                aria-label={t.postage_quoting_label()}
+            ></progress>
+            <p class={Muted}>{t.postage_quoting_help()}</p>
+            <form method="post" action={url::Postage{batch:None}} data-patch on:connect={js::resume(target,signal)}>
+                for id in &preview.record_ids { <input type="hidden" name={f.order} value={id}> }
+                for id in &preview.separate { <input type="hidden" name={f.separate} value={id}> }
+                for (id, weight) in input.weighed.iter().zip(&input.weight) {
+                    <input type="hidden" name={f.weighed} value={id}>
+                    <input type="hidden" name={f.weight} value={weight}>
+                }
+                <input type="hidden" name={f.batch} value={&preview.attempt}>
+                <input type="hidden" name={f.quoting} value="1">
+                <input type="hidden" name={f.step} value="review">
+                <button class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}} type="submit">
+                    {t.postage_continue()}
+                </button>
+            </form>
+        </div>
+        <a href={url::Postage{batch:None}}>{t.postage_change()}</a>
     }
 }
 
@@ -448,6 +501,17 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
         .collect();
     let funding = batch.notices.iter().find(|notice| notice.code == "funding-insufficient");
     let rest = t.postage_review_rest(retry.len() as u64).to_string();
+    // Beside the bar, how the rest of the batch stands, so a long batch reads without a script.
+    let counts: Vec<String> = [
+        ("waiting", batch.waiting_count),
+        ("buying", batch.buying_count),
+        ("checking", batch.checking_count),
+        ("not-bought", batch.not_bought_count),
+    ]
+    .into_iter()
+    .filter(|(_, count)| *count > 0)
+    .map(|(code, count)| t.postage_state_count(pilot::PostageStateCount { state: &state(t, code), count }).to_string())
+    .collect();
     let tone = if all {
         ProgressTone::Success
     } else if batch.done {
@@ -464,6 +528,11 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
                 value={batch.bought_count}
                 aria-label={t.postage_progress_label()}
             ></progress>
+            if !counts.is_empty() {
+                <ul class={Counts}>
+                    for count in &counts { <li>{count}</li> }
+                </ul>
+            }
             if batch.paid_cents > 0 { <span>{t.postage_paid(&dollars(t, batch.paid_cents))}</span> }
             if !batch.done {
                 <p class={Muted}>{t.postage_buying()}</p>

@@ -318,4 +318,75 @@ describe("Channel Fulfillment Record committed authority", () => {
       await unfinishedPostageBatches(pool, { tenantId: worker.tenantId, accountId: accepted.accountId, limit: 5 }),
     ).toEqual([]);
   });
+
+  it("lists a batch confirmed in parts while a package in any part is still open", async () => {
+    const { observationHandlers } = fulfillment.createServices(pool, ports()).channelFulfillment;
+    const type = "channels.order-fulfillment-observation.accepted";
+    const worker = {
+      tenantId: "tnt_channels_worker",
+      audit: { performedByUserId: "usr_worker", forAccountId: accepted.accountId },
+    };
+    const reference = `${accepted.externalOrderReference}-2`;
+    const another = {
+      ...accepted,
+      externalOrderReference: reference,
+      lines: accepted.lines.map((line) => ({ ...line, saleKey: { ...line.saleKey, orderLineIdentity: reference } })),
+    };
+    await observationHandlers[type]!(buildTransportEvent(type, accepted, worker));
+    await observationHandlers[type]!(buildTransportEvent(type, another, worker));
+    const seller = {
+      tenantId: "tnt_identity",
+      audit: { performedByUserId: "usr_1", forAccountId: accepted.accountId },
+    };
+    const first = channelFulfillmentRecordId(accepted);
+    const later = channelFulfillmentRecordId(another);
+    expect(later).not.toBe(first);
+    const store = createPostgresEventStore({ pool });
+    await store.appendToStream({
+      streamId: "fulfillment.channel-postage-batch-parted",
+      expectedVersion: "no_stream",
+      wakeSourceContextName: "fulfillment",
+      context: seller as never,
+      events: [
+        {
+          eventType: "fulfillment.channel-postage-batch.confirmed-in-parts",
+          payload: { batch: "parted", parts: 2, recordIds: [first], separate: [], packages: [{ recordId: first }] },
+        },
+        {
+          eventType: "fulfillment.channel-postage-batch.confirmed-part",
+          payload: { batch: "parted", part: 1, recordIds: [later], separate: [], packages: [{ recordId: later }] },
+        },
+      ],
+    });
+    const close = async (subjectId: string) => {
+      const reserved = await reservePostageOperation(pool, {
+        tenantId: worker.tenantId,
+        sellerAccountId: accepted.accountId,
+        subjectKind: "channel-fulfillment-record",
+        subjectId,
+        keyDigest: `key-${subjectId}`,
+        requestHash: `hash-${subjectId}`,
+        targetKey: `purchase:${subjectId}:test`,
+        operationKind: "purchase-usps-label",
+        providerName: "synthetic",
+        providerMode: "test",
+        request: { batch: "parted", subjectId },
+      });
+      const claim = await claimReservedPostageOperation(pool, reserved.operation);
+      await transitionPostageOperation(pool, {
+        claim: claim!,
+        from: "reserved",
+        to: "failed-safe",
+        closedReason: "order-unavailable",
+        completedAt: new Date().toISOString(),
+      });
+    };
+    const list = () =>
+      unfinishedPostageBatches(pool, { tenantId: seller.tenantId, accountId: accepted.accountId, limit: 5 });
+    // The first part's package is closed, but the later part's has not started.
+    await close(first);
+    expect(await list()).toEqual(["parted"]);
+    await close(later);
+    expect(await list()).toEqual([]);
+  });
 });
