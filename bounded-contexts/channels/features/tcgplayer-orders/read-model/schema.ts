@@ -159,6 +159,6 @@ export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
   {
     migrationId: "20261220_channels_tcgplayer_sale_absorption",
     description: "Keep each connection's sale absorption cutoff and each observation's started sale lines.",
-    statements: [absorptionTable, saleStartedColumn],
+    statements: ["SET LOCAL lock_timeout = '5s'", absorptionTable, saleStartedColumn],
   },
 ];
