@@ -37,11 +37,7 @@ const identity = "identity-founders-cohort-projection";
 const key = identity + ":identity:v1";
 const leaseName = "projection-group:identity." + identity;
 const eventTypes = ["identity.founders-cohort.founder-number-claimed"];
-const roles = [
-  "founder_claim_source_reader",
-  "founder_claim_target_writer",
-  "founder_claim_lease_writer",
-] as const;
+const roles = ["founder_claim_source_reader", "founder_claim_target_writer", "founder_claim_lease_writer"] as const;
 const schemas = [
   "founder_claim_events",
   "founder_claim_native",
