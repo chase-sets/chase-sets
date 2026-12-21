@@ -643,6 +643,9 @@ it.skipIf(!config)(
         ).toEqual(["dim_c", "dim_a", "dim_lost"]);
         expect(JSON.parse(String((await page("bp_b"))!.dimension_rules))).toEqual([]);
         expect(await quarantineDetail(native)).toEqual({ blocked: [], poison: [] });
+        // The handler set has no realtime wrapper, so neither side writes an outbox.
+        expect(await outbox(native)).toEqual([]);
+        expect(await heads(native)).toEqual([]);
         expect(
           (
             await native.query(
@@ -669,6 +672,61 @@ it.skipIf(!config)(
         await parity();
         expect((await page("bp_a"))!.field_rules).toContain('"fieldName": "Grade Name"');
         console.info("w: both wait for the field projection, then refresh");
+
+        // Each dependents lookup on its own, once the pages exist: blank the
+        // list the lookup must restore, then rename one dependency the lookup
+        // alone reaches (a component, a canonical-only dimension, a
+        // clause-only dimension and an allowed option).
+        for (const [label, column, append, name] of [
+          [
+            "component",
+            "components",
+            () => appendTo("catalog.component-cmp_a", "catalog.component.revised", { ...text("cmp_a"), name: "Card Back" }),
+            '"name": "Card Back"',
+          ],
+          [
+            "canonical",
+            "canonical_dimension_order",
+            () =>
+              appendTo("catalog.dimension-dim_c", "catalog.dimension.revised", {
+                ...text("dim_c"),
+                name: "Tongue",
+                valueKind: "unordered",
+                optionMatching: "exact",
+              }),
+            '"dimensionName": "Tongue"',
+          ],
+          [
+            "clause",
+            "dimension_rules",
+            () =>
+              appendTo("catalog.dimension-dim_b", "catalog.dimension.revised", {
+                ...text("dim_b"),
+                name: "Sheen",
+                valueKind: "unordered",
+                optionMatching: "exact",
+              }),
+            '"dimensionName": "Sheen"',
+          ],
+          [
+            "option",
+            "dimension_rules",
+            () => option("dim_a", "opt_nm", { label: "Mint", displayOrder: 2, numericValue: 9.75 }, "option-revised"),
+            '"label": "Mint"',
+          ],
+        ] as const) {
+          for (const db of [native, inc])
+            await db.query(
+              `UPDATE catalog_admin_blueprint_detail_pages SET ${column} = '[]'::jsonb WHERE blueprint_id = 'bp_a'`,
+            );
+          await append();
+          await sources();
+          note("d-" + label, await probe());
+          note("d-" + label + "-incumbent", await tsWait());
+          await parity();
+          expect(String((await page("bp_a"))![column])).toContain(name);
+        }
+        console.info("d: each dependents lookup alone restores the page it names");
 
         // Hand the leased checkpoint to the incumbent on the native target and back.
         await shape("bp_a", "deprecated");
