@@ -15,8 +15,8 @@ use corten::{
 use super::EmptyState;
 use crate::{
     api::{
-        AutomaticSales, ChannelConnection, ChannelPublication, ChannelPublicationSummary, IngestReceipt, ManualSyncPanel,
-        MappingCandidate, SyncRun,
+        AutomaticSales, ChannelConnection, ChannelPublication, ChannelPublicationSummary, EbaySetupList, IngestReceipt,
+        ManualSyncPanel, MappingCandidate, SyncRun,
     },
     app::url,
     channels::{
@@ -35,6 +35,15 @@ fn status_word(t: ChannelsMsg, status: &str) -> &str {
         "active" => t.connections_status_active(),
         "paused" => t.connections_status_paused(),
         "disconnected" => t.connections_status_disconnected(),
+        other => other,
+    }
+}
+
+/// A sales channel's name.
+fn provider_word(t: ChannelsMsg, key: &str) -> &str {
+    match key {
+        "tcgplayer" => t.connections_provider_name_tcgplayer(),
+        "ebay" => t.connections_provider_name_ebay(),
         other => other,
     }
 }
@@ -98,7 +107,7 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
                             <span class={Strong}>{t.connections_provider()}</span>
                             <select class={Control} name={f.provider_key} required>
                                 for provider in &screen.providers {
-                                    <option value={provider}>{provider}</option>
+                                    <option value={provider}>{provider_word(t, provider)}</option>
                                 }
                             </select>
                         </label>
@@ -161,7 +170,7 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
 fn ConnectionCard<'a>(t: ChannelsMsg, connection: &'a ChannelConnection) -> impl Render {
     html! {
         <li class={Card}>
-            <p class={Strong}>{&connection.provider_key}</p>
+            <p class={Strong}>{provider_word(t, &connection.provider_key)}</p>
             <Badges t={t} connection={connection} />
             <p class={Row}>
                 if connection.provider_key == "ebay" {
@@ -184,12 +193,15 @@ fn ConnectionCard<'a>(t: ChannelsMsg, connection: &'a ChannelConnection) -> impl
     }
 }
 
+/// A connection's status, and that its account is one of eBay's test accounts when it is.
 #[component(css = ChannelsPage)]
 fn Badges<'a>(t: ChannelsMsg, connection: &'a ChannelConnection) -> impl Render {
     html! {
         <p class={Badges}>
             <span class={Badge} data-tone={tone(&connection.status)}>{status_word(t, &connection.status)}</span>
-            <span class={Badge}>{&connection.environment}</span>
+            if connection.provider_key == "ebay" && connection.environment == "sandbox" {
+                <span class={Badge}>{t.ebay_test_account()}</span>
+            }
         </p>
     }
 }
@@ -205,7 +217,7 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
         <div class={Page}>
             <header class={Header}>
                 <p class={Eyebrow}>{t.connections_eyebrow()}</p>
-                <h1 class={Title}>{&connection.provider_key}</h1>
+                <h1 class={Title}>{provider_word(t, &connection.provider_key)}</h1>
                 <p class={Muted}>{t.connections_connection_description()}</p>
                 <nav class={Row} aria-label={p.channels_pages()}>
                     <a class={(Button, Ghost)} href={publication_href(&connection.connection_id)}>
@@ -620,15 +632,33 @@ fn policy_word(t: ChannelsMsg, kind: &str) -> &'static str {
     }
 }
 
-/// eBay seller setup (`EbaySellerSetup`): why it cannot be chosen yet, the current selection once
-/// the connection is active, and the form that saves a selection. Its selects take the form's
-/// width, and a pair's two selects sit side by side from 48rem.
+/// The name of `list`'s item whose `key` is `id`, or `id` when eBay gives none.
+fn item_name<'a>(list: &'a EbaySetupList, key: &str, id: &'a str) -> &'a str {
+    list.items
+        .iter()
+        .find(|item| item_text(item, key) == id)
+        .map(|item| item_text(item, "name"))
+        .filter(|name| !name.is_empty())
+        .unwrap_or(id)
+}
+
+/// eBay seller setup (`EbaySellerSetup`): why it cannot be chosen yet, the current selection by
+/// name once the connection is active, and the form that saves a selection, folded once there is one.
 #[component(css = ChannelsPage)]
-fn EbaySetupPart<'a>(t: ChannelsMsg, setup: &'a SetupScreen, connection_id: &'a str, here: &'a str) -> impl Render {
+fn EbaySetupPart<'a>(
+    t: ChannelsMsg,
+    setup: &'a SetupScreen,
+    connection_id: &'a str,
+    here: &'a str,
+    test_account: bool,
+) -> impl Render {
     let blocked = setup.blocked();
     let empty = setup.empty();
-    let f = EbayForm::FIELDS;
     let failed = setup.failed || matches!(setup.state, SetupState::Error);
+    let current = match &setup.state {
+        SetupState::Loaded { setup: read, active: true, .. } => read.selection.as_ref(),
+        _ => None,
+    };
     html! {
         <section class={Section} aria-labelledby="ebay-setup">
             <h2 id="ebay-setup" class={PartTitle}>{t.ebay_setup_title()}</h2>
@@ -644,31 +674,66 @@ fn EbaySetupPart<'a>(t: ChannelsMsg, setup: &'a SetupScreen, connection_id: &'a 
                     <p>{t.ebay_setup_retry()}</p>
                 </div>
             }
-            if let SetupState::Loaded { setup: read, locations, active, draft } = &setup.state {
-                if *active {
-                    if let Some(selection) = &read.selection {
-                        <div class={Banner} data-tone="success" role="status">
-                            <p class={Strong}>{t.ebay_setup_activated()}</p>
-                            <p>{t.ebay_setup_saved()}</p>
-                        </div>
-                        <ul class={Scopes}>
-                            for choice in &selection.policies {
-                                <li>{format!("{}: {}", policy_word(t, &choice.policy_type), choice.policy_id)}</li>
+            if let SetupState::Loaded { setup: read, locations, .. } = &setup.state {
+                if let Some(selection) = current {
+                    <div class={Banner} data-tone="success" role="status">
+                        <p class={Strong}>{t.ebay_setup_activated()}</p>
+                        <p>{t.ebay_setup_saved()}</p>
+                    </div>
+                    <ul class={Scopes}>
+                        for ((kind, key), list) in POLICY_TYPES.into_iter().zip(read.lists.policies()) {
+                            for choice in selection.policies.iter().filter(|c| c.policy_type == kind) {
+                                <li>{format!("{}: {}", policy_word(t, kind), item_name(list, key, &choice.policy_id))}</li>
                             }
-                            for pair in &selection.location_pairs {
-                                <li>{format!("{}: {}", pair.storage_location_id, pair.merchant_location_key)}</li>
-                            }
-                        </ul>
-                    }
+                        }
+                        for pair in &selection.location_pairs {
+                            <li>
+                                {format!(
+                                    "{}: {}",
+                                    locations
+                                        .iter()
+                                        .find(|l| l.storage_location_id == pair.storage_location_id)
+                                        .map_or(pair.storage_location_id.as_str(), |l| l.name.as_str()),
+                                    item_name(&read.lists.locations, "merchantLocationKey", &pair.merchant_location_key)
+                                )}
+                            </li>
+                        }
+                    </ul>
                 }
                 if !blocked && empty {
                     <p>{t.ebay_setup_empty()}</p>
                     <p class={Row}>
-                        <a class={(Button, Secondary)} href="https://www.sandbox.ebay.com/sh/ovw">{t.ebay_setup_seller_hub()}</a>
+                        <a
+                            class={(Button, Secondary)}
+                            href={if test_account { "https://www.sandbox.ebay.com/sh/ovw" } else { "https://www.ebay.com/sh/ovw" }}
+                        >
+                            {t.ebay_setup_seller_hub()}
+                        </a>
                         <a class={(Button, Secondary)} href={url::inventory::Locations::default()}>{t.connections_locations()}</a>
                     </p>
                 }
                 if !blocked && !empty {
+                    if current.is_some() {
+                        <details class={Fold} open={setup.editing}>
+                            <summary>{t.ebay_setup_change()}</summary>
+                            <EbaySetupForm t={t} setup={setup} connection_id={connection_id} here={here} />
+                        </details>
+                    } else {
+                        <EbaySetupForm t={t} setup={setup} connection_id={connection_id} here={here} />
+                    }
+                }
+            }
+        </section>
+    }
+}
+
+/// The form that saves a selection. Its selects take the form's width, and a pair's two selects
+/// sit side by side from 48rem.
+#[component(css = ChannelsPage)]
+fn EbaySetupForm<'a>(t: ChannelsMsg, setup: &'a SetupScreen, connection_id: &'a str, here: &'a str) -> impl Render {
+    let f = EbayForm::FIELDS;
+    html! {
+        if let SetupState::Loaded { setup: read, locations, active, draft } = &setup.state {
                     <form class={(Form, Setup)} method="post" action={here}>
                         <input type="hidden" name={f.connection_id} value={connection_id}>
                         <input
@@ -685,7 +750,7 @@ fn EbaySetupPart<'a>(t: ChannelsMsg, setup: &'a SetupScreen, connection_id: &'a 
                                     required
                                 >
                                     <option value="">{t.ebay_setup_choose()}</option>
-                                    for item in &[&read.lists.fulfillment, &read.lists.payment, &read.lists.return_][index].items {
+                                    for item in &read.lists.policies()[index].items {
                                         <option
                                             value={item_text(item, id_key)}
                                             selected={item_text(item, id_key) == draft.policies[index]}
@@ -750,14 +815,66 @@ fn EbaySetupPart<'a>(t: ChannelsMsg, setup: &'a SetupScreen, connection_id: &'a 
                             </button>
                         </p>
                     </form>
-                }
-            }
-        </section>
+        }
     }
 }
 
-/// Connect eBay Sandbox (`EbayConnectionJourney`): where the journey is, consent's scopes with
-/// Continue (Reauthorize for a live connection) where eBay is configured, Disconnect for a live
+/// eBay's permissions by the last word of their scope, in the order consent explains them.
+const PERMISSIONS: [&str; 5] =
+    ["commerce.identity.readonly", "sell.account.readonly", "sell.inventory", "sell.inventory.readonly", "sell.listing.read"];
+
+/// What consent asks for: what each permission allows, the scopes themselves folded (open when one
+/// has no words here), and Continue, or Renew for a live connection.
+#[component(css = ChannelsPage)]
+fn EbayConsentCard<'a>(t: ChannelsMsg, screen: &'a EbayScreen, here: &'a str) -> impl Render {
+    let f = EbayForm::FIELDS;
+    let live = screen.live();
+    let name = |scope: &'a String| scope.rsplit('/').next().unwrap_or_default();
+    let asked = |permission: &str| screen.scopes.iter().any(|scope| name(scope) == permission);
+    let unexplained = screen.scopes.iter().any(|scope| !PERMISSIONS.contains(&name(scope)));
+    // Updating inventory includes reading it.
+    let shown = PERMISSIONS.into_iter().filter(|p| asked(p) && !(*p == "sell.inventory.readonly" && asked("sell.inventory")));
+    html! {
+        <div class={(Card, Tinted)}>
+            <p>{t.ebay_consent()}</p>
+            <ul class={Scopes}>
+                for permission in shown {
+                    <li>
+                        {match permission {
+                            "commerce.identity.readonly" => t.ebay_allows_identity(),
+                            "sell.account.readonly" => t.ebay_allows_policies(),
+                            "sell.inventory" => t.ebay_allows_inventory(),
+                            "sell.inventory.readonly" => t.ebay_allows_inventory_read(),
+                            _ => t.ebay_allows_listings(),
+                        }}
+                    </li>
+                }
+            </ul>
+            <details class={Fold} open={unexplained}>
+                <summary>{t.ebay_permissions()}</summary>
+                <ul class={Scopes}>
+                    for scope in &screen.scopes {
+                        <li>{scope}</li>
+                    }
+                </ul>
+            </details>
+            if screen.state == EbayState::Reauthorize { <p class={Muted}>{t.ebay_stays_paused()}</p> }
+            <form class={Form} method="post" action={here}>
+                <input type="hidden" name={f.intent} value="authorize">
+                <input type="hidden" name={f.connection_id} value={live.unwrap_or_default()}>
+                <input type="hidden" name={f.publication} value={if screen.publication { "true" } else { "false" }}>
+                <p class={Row}>
+                    <button type="submit" class={Button}>
+                        {if live.is_some() { t.ebay_reauthorize() } else { t.ebay_connect() }}
+                    </button>
+                </p>
+            </form>
+        </div>
+    }
+}
+
+/// Connect eBay (`EbayConnectionJourney`): where the journey is, what consent asks for with
+/// Continue (Renew for a live connection) where eBay is configured, Disconnect for a live
 /// connection, and Back to channels.
 #[component(css = ChannelsPage)]
 pub fn EbayPage<'a>(t: ChannelsMsg, screen: &'a EbayScreen, place: &'a EbayPlace) -> impl Render {
@@ -765,14 +882,22 @@ pub fn EbayPage<'a>(t: ChannelsMsg, screen: &'a EbayScreen, place: &'a EbayPlace
     let live = screen.live();
     let state = ebay_state_word(t, screen.state);
     let f = EbayForm::FIELDS;
+    // A connection that needs nothing from eBay's consent folds it.
+    let settled = matches!(screen.state, EbayState::Connected | EbayState::PendingSetup);
     html! {
         <div class={Page}>
             <header class={Header}>
-                <h1 class={Title}>{t.ebay_title()}</h1>
-                <p class={Muted}>{t.ebay_description()}</p>
+                <h1 class={Title}>{if live.is_some() { t.ebay_title_connected() } else { t.ebay_title() }}</h1>
+                if live.is_none() { <p class={Muted}>{t.ebay_description()}</p> }
+                if screen.test_account {
+                    <p class={Row}>
+                        <span class={Badge}>{t.ebay_test_account()}</span>
+                        <span class={Muted}>{t.ebay_test_note()}</span>
+                    </p>
+                }
             </header>
             if let (Some(setup), Some(id)) = (&screen.setup, screen.connection_id.as_deref()) {
-                <EbaySetupPart t={t} setup={setup} connection_id={id} here={&here} />
+                <EbaySetupPart t={t} setup={setup} connection_id={id} here={&here} test_account={screen.test_account} />
             }
             <section class={Section} aria-labelledby="ebay-state">
                 <h2 id="ebay-state" class={PartTitle}>{state}</h2>
@@ -795,24 +920,14 @@ pub fn EbayPage<'a>(t: ChannelsMsg, screen: &'a EbayScreen, place: &'a EbayPlace
                     <p>{t.ebay_setup_required()}</p>
                 }
                 if screen.authorization_available {
-                    <div class={(Card, Tinted)}>
-                        <p>{t.ebay_consent()}</p>
-                        <ul class={Scopes}>
-                            for scope in &screen.scopes {
-                                <li>{scope}</li>
-                            }
-                        </ul>
-                        <form class={Form} method="post" action={&here}>
-                            <input type="hidden" name={f.intent} value="authorize">
-                            <input type="hidden" name={f.connection_id} value={live.unwrap_or_default()}>
-                            <input type="hidden" name={f.publication} value={if screen.publication { "true" } else { "false" }}>
-                            <p class={Row}>
-                                <button type="submit" class={Button}>
-                                    {if live.is_some() { t.ebay_reauthorize() } else { t.ebay_connect() }}
-                                </button>
-                            </p>
-                        </form>
-                    </div>
+                    if settled {
+                        <details class={Fold}>
+                            <summary>{t.ebay_reauthorize()}</summary>
+                            <EbayConsentCard t={t} screen={screen} here={&here} />
+                        </details>
+                    } else {
+                        <EbayConsentCard t={t} screen={screen} here={&here} />
+                    }
                 }
                 <div class={Row}>
                     if let Some(id) = live {
@@ -925,7 +1040,7 @@ pub fn EbayMatchesPage<'a>(
     html! {
         <section id={EbayMatchesId} class={Page}>
             <header class={Header}>
-                <p class={Eyebrow}>{t.ebay_matches_sandbox()}</p>
+                <p class={Eyebrow}>{t.ebay_matches_eyebrow()}</p>
                 <h1 class={Title}>{t.ebay_matches_title()}</h1>
                 <p class={Muted}>{t.ebay_matches_intro()}</p>
             </header>
@@ -1261,7 +1376,7 @@ pub fn ChannelPublicationsPage<'a>(t: ChannelsMsg, p: Pilot, connections: &'a [C
                     <ul class={Cards} role="list">
                         for connection in connections {
                             <li class={Card}>
-                                <p class={Strong}>{&connection.provider_key}</p>
+                                <p class={Strong}>{provider_word(t, &connection.provider_key)}</p>
                                 <p class={Badges}>
                                     <span
                                         class={Badge}
@@ -1297,7 +1412,8 @@ pub fn ChannelPublicationsPage<'a>(t: ChannelsMsg, p: Pilot, connections: &'a [C
 /// its settings, blocked listings and mappings to review; or that there is no such connection.
 #[component(css = ChannelsPage)]
 pub fn ChannelPublicationPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a PublicationScreen) -> impl Render {
-    let title = screen.detail.as_ref().map_or(t.publication_connection_title(), |d| d.connection.provider_key.as_str());
+    let title =
+        screen.detail.as_ref().map_or(t.publication_connection_title(), |d| provider_word(t, &d.connection.provider_key));
     html! {
         <div class={Page}>
             <header class={Header}>

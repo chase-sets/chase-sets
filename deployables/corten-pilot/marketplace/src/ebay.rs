@@ -1,4 +1,4 @@
-//! Connect eBay Sandbox (Channels' `channels-ebay-connection` route, `/account/channels/ebay`), and
+//! Connect eBay (Channels' `channels-ebay-connection` route, `/account/channels/ebay`), and
 //! eBay's return from consent (`channels-ebay-callback` and `channels-ebay-declined`,
 //! `/channels/ebay/callback` and `/channels/ebay/declined`), through Channels' eBay calls
 //! (`/api/channels/ebay`).
@@ -14,14 +14,17 @@
 //! The page's state is marketplace's (`EbayJourneyState`): consent for a new connection; for an
 //! address naming a connection, its status (`connected` while active, `reauthorize` while
 //! paused, `pending-setup`, `disconnected`), a status the page does not know being Channels'
-//! fault (503); and `declined` or `failed` from consent's outcome or a refused write. Consent lists
-//! the scopes Channels asks eBay for, and offers Continue (Reauthorize for a live connection) only
-//! where eBay is configured. Marketplace shows `awaiting-callback` while its form submits; here the
-//! form's own pending state stands for it.
+//! fault (503); and `declined` or `failed` from consent's outcome or a refused write. Consent says
+//! what the scopes Channels asks eBay for allow, with the scopes themselves folded, and offers
+//! Continue (Renew for a live connection, folded while the connection needs nothing) only where
+//! eBay is configured. It asks for publication unless the address says otherwise: renewing access
+//! replaces what a connection may do, so asking for less would take listing away. Marketplace shows
+//! `awaiting-callback` while its form submits; here the form's own pending state stands for it.
 //!
-//! Authorize sends the seller only to eBay Sandbox's authorization address
-//! (`https://auth.sandbox.ebay.com/oauth2/authorize`), which the area's `form-action` allows, and
-//! anything else Channels answers is `failed`. Every answer is `no-store` and the area sends no
+//! Channels decides whether a deployment connects real eBay accounts or eBay's test ones (its
+//! Sandbox), and the page says so for a test account. Authorize sends the seller only to eBay's two
+//! authorization addresses (`/oauth2/authorize` at `CONSENT_ORIGINS`), which the area's
+//! `form-action` allows, and anything else Channels answers is `failed`. Every answer is `no-store` and the area sends no
 //! referrer, so eBay's one-time code and state stay out of caches and other sites' logs; a
 //! return's sign-in goes back to the journey, not to the return's address. Reading needs
 //! `channels.manage`, as marketplace's loader does (`ChannelsManager`, `EbayReturn`).
@@ -30,8 +33,9 @@
 //! eBay is configured, shows the setup Channels holds and eBay's lists, read with the
 //! connection's credential, beside the seller's active storage locations, both read at once. The
 //! seller picks a fulfillment, payment and return policy and pairs storage locations with eBay
-//! inventory locations; Save posts the selection with the setup generation it replaces, and
-//! Channels activates the connection. A list eBay answered in part, an empty list, a failed read
+//! inventory locations, starting from whatever there is only one of; Save posts the selection with
+//! the setup generation it replaces, and Channels activates the connection. An active connection
+//! shows its selection, and folds the form. A list eBay answered in part, an empty list, a failed read
 //! and a refused save each have their own words. Marketplace adds a pair in the browser; here Add
 //! location pair is a submit button that draws the form again with one more pair, so it works
 //! without JavaScript, and a refused save draws the form with what the seller chose.
@@ -43,8 +47,8 @@ use serde::Deserialize;
 
 use crate::{
     api::{
-        ApiError, ChannelCalls as _, EbayCalls as _, EbayLocationPair, EbaySetup, EbaySetupCommand, EbaySetupPair,
-        EbaySetupPolicy, SetupLocation,
+        ApiError, ChannelCalls as _, EbayCalls as _, EbayLocationPair, EbaySetup, EbaySetupCommand, EbaySetupList,
+        EbaySetupPair, EbaySetupPolicy, SetupLocation,
     },
     app::{Shared, read_failed, sign_in, url},
     auth::{ChannelsManager, EbayReturn, Viewer},
@@ -55,13 +59,13 @@ use crate::{
 /// The journey's address, where a return's sign-in comes back to.
 pub const PAGE: &str = "/account/channels/ebay";
 
-/// The only address Authorize sends the seller to: eBay Sandbox's consent.
-pub const EBAY_ORIGIN: &str = "https://auth.sandbox.ebay.com";
-/// Where eBay Sandbox's consent may send the seller on its way (`auth2.sandbox.ebay.com`, its
-/// sign-in): Chromium and WebKit check every redirect a form's submission follows against
-/// `form-action`, so the journey's page allows eBay Sandbox's hosts (Authorize's among them), not
-/// only the one Authorize names.
-pub const EBAY_SANDBOX_HOSTS: &str = "https://*.sandbox.ebay.com";
+/// The only origins Authorize sends the seller to: eBay's consent, for real accounts and for the
+/// test accounts of its Sandbox.
+pub const CONSENT_ORIGINS: [&str; 2] = ["https://auth.ebay.com", "https://auth.sandbox.ebay.com"];
+/// Where eBay's consent may send the seller on its way (its sign-in, `auth2.sandbox.ebay.com`):
+/// Chromium and WebKit check every redirect a form's submission follows against `form-action`, so
+/// the journey's page allows eBay's hosts (Authorize's among them), not only the ones Authorize names.
+pub const EBAY_HOSTS: &str = "https://*.ebay.com";
 const EBAY_AUTHORIZE: &str = "/oauth2/authorize";
 
 /// The journey's address: the connection it is about, whether consent asks for publication, and
@@ -90,8 +94,9 @@ impl EbayPlace {
         self.connection_id.as_deref().filter(|id| !id.is_empty())
     }
 
+    /// Whether consent asks to list, which it does unless the address says not to.
     fn publication(&self) -> bool {
-        self.publication.as_deref() == Some("true")
+        self.publication.as_deref() != Some("false")
     }
 }
 
@@ -147,7 +152,8 @@ pub struct SetupDraft {
 }
 
 impl SetupDraft {
-    fn of(setup: &EbaySetup) -> SetupDraft {
+    /// The setup Channels holds, or, before any, whatever there is only one of to choose.
+    fn of(setup: &EbaySetup, locations: &[SetupLocation]) -> SetupDraft {
         let mut draft = SetupDraft::default();
         if let Some(selection) = &setup.selection {
             for (slot, (kind, _)) in draft.policies.iter_mut().zip(POLICY_TYPES) {
@@ -156,6 +162,21 @@ impl SetupDraft {
                 }
             }
             draft.pairs = selection.location_pairs.clone();
+        } else {
+            let only = |list: &EbaySetupList, key: &str| match list.items.as_slice() {
+                [item] => item.get(key).and_then(serde_json::Value::as_str).unwrap_or_default().to_owned(),
+                _ => String::new(),
+            };
+            for ((slot, list), (_, key)) in draft.policies.iter_mut().zip(setup.lists.policies()).zip(POLICY_TYPES) {
+                *slot = only(list, key);
+            }
+            draft.pairs = vec![EbayLocationPair {
+                storage_location_id: match locations {
+                    [location] => location.storage_location_id.clone(),
+                    _ => String::new(),
+                },
+                merchant_location_key: only(&setup.lists.locations, "merchantLocationKey"),
+            }];
         }
         draft.at_least_one()
     }
@@ -224,6 +245,8 @@ pub struct SetupScreen {
     pub state: SetupState,
     /// A save was refused.
     pub failed: bool,
+    /// The seller is changing the selection: a save was refused, or a pair was added.
+    pub editing: bool,
 }
 
 impl SetupScreen {
@@ -311,6 +334,8 @@ impl EbayState {
 /// What the journey shows.
 pub struct EbayScreen {
     pub state: EbayState,
+    /// The account is one of eBay's test accounts, or would be.
+    pub test_account: bool,
     /// The scopes consent asks eBay for; none where eBay is not configured.
     pub scopes: Vec<String>,
     pub connection_id: Option<String>,
@@ -344,6 +369,7 @@ async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
         _ => EbayState::Consent,
     };
     let mut authorization_available = true;
+    let mut environment = None;
     if let Some(id) = place.connection_id() {
         let connection = match caller.ebay_connection(id).await {
             Ok(Some(connection)) => connection,
@@ -351,6 +377,7 @@ async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
             Err(error) => return read_error(error),
         };
         authorization_available = connection.authorization_available;
+        environment = connection.environment;
         state = match EbayState::of(&connection.status) {
             Some(state) => state,
             None => {
@@ -364,7 +391,7 @@ async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
             let (setup, locations) = tokio::join!(caller.ebay_setup(id), caller.setup_locations());
             let state = match (setup, locations) {
                 (Ok(setup), Ok(locations)) => SetupState::Loaded {
-                    draft: drawn.setup.posted.clone().unwrap_or_else(|| SetupDraft::of(&setup)),
+                    draft: drawn.setup.posted.clone().unwrap_or_else(|| SetupDraft::of(&setup, &locations)),
                     setup: Box::new(setup),
                     locations,
                     active: state == EbayState::Connected,
@@ -374,13 +401,16 @@ async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
                     SetupState::Error
                 }
             };
-            Some(SetupScreen { state, failed: drawn.setup.failed })
+            Some(SetupScreen { state, failed: drawn.setup.failed, editing: drawn.setup.posted.is_some() })
         }
         _ => None,
     };
     let scopes = if authorization_available {
         match caller.ebay_consent(place.publication()).await {
-            Ok(consent) => consent.scopes,
+            Ok(consent) => {
+                environment = environment.or(consent.environment);
+                consent.scopes
+            }
             Err(error) => return read_error(error),
         }
     } else {
@@ -397,6 +427,7 @@ async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
     };
     let screen = EbayScreen {
         state,
+        test_account: environment.as_deref() == Some("sandbox"),
         scopes,
         connection_id: place.connection_id().map(str::to_owned),
         publication: place.publication(),
@@ -488,7 +519,7 @@ pub(crate) async fn write(
                 Ok(address) => match consent_address(&address) {
                     Some(to) => return req.redirect(&to),
                     None => {
-                        tracing::warn!("Channels answered an eBay authorization address that is not eBay Sandbox's consent");
+                        tracing::warn!("Channels answered an eBay authorization address that is not eBay's consent");
                         let drawn = Drawn::failed(StatusCode::BAD_GATEWAY);
                         return render(&req, &viewer, &config, &headers, &route.place, drawn).await;
                     }
@@ -516,11 +547,11 @@ pub(crate) async fn write(
     }
 }
 
-/// `address` when it is eBay Sandbox's consent (marketplace checks the same), else `None`.
+/// `address` when it is eBay's consent, for real or test accounts, else `None`.
 pub fn consent_address(address: &str) -> Option<Uri> {
     let uri: Uri = address.parse().ok()?;
-    let origin_ok =
-        uri.scheme_str() == Some("https") && uri.authority().is_some_and(|a| format!("https://{}", a.as_str()) == EBAY_ORIGIN);
+    let origin_ok = uri.scheme_str() == Some("https")
+        && uri.authority().is_some_and(|a| CONSENT_ORIGINS.contains(&format!("https://{}", a.as_str()).as_str()));
     (origin_ok && uri.path() == EBAY_AUTHORIZE).then_some(uri)
 }
 

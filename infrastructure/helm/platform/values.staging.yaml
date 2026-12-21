@@ -878,10 +878,13 @@ components:
         value: "30000"
       - name: "EBAY_APPLICATION_CLIENT_ID"
         secret: true
-        secretKey: "EBAY_APPLICATION_CLIENT_ID"
+        secretKey: "EBAY_SANDBOX_APP_ID"
       - name: "EBAY_APPLICATION_CLIENT_SECRET"
         secret: true
-        secretKey: "EBAY_APPLICATION_CLIENT_SECRET"
+        secretKey: "EBAY_SANDBOX_CERT_ID"
+      - name: "EBAY_OAUTH_RUNAME"
+        secret: true
+        secretKey: "EBAY_SANDBOX_RUNAME"
       - name: "PLATFORM_WORK_SIGNAL_SCALER_DATABASE_URL"
         secret: true
         secretKey: "PLATFORM_WORK_SIGNAL_SCALER_DATABASE_URL"

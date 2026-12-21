@@ -32,22 +32,37 @@ const invalid = (): never => {
 };
 const text: Parser = (value) =>
   typeof value === "string" && value.length <= 4096 && !/[\u0000-\u001f]/u.test(value) ? value : invalid();
+// Words a seller typed, which may span lines.
+const prose: Parser = (value) =>
+  typeof value === "string" && value.length <= 4096 && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(value)
+    ? value
+    : invalid();
 const boolean: Parser = (value) => (typeof value === "boolean" ? value : invalid());
 const number: Parser = (value) => (typeof value === "number" && Number.isFinite(value) ? value : invalid());
 const array =
   (parse: Parser): Parser =>
   (value) =>
     Array.isArray(value) && value.length <= 1000 ? value.map(parse) : invalid();
+// eBay describes some accounts with fields Chase Sets does not use. They stay part of the
+// material, so a change to one is still a change, but they never hide the seller's setup.
+const other =
+  (depth: number): Parser =>
+  (value) => {
+    if (value === null || typeof value === "boolean") return value;
+    if (typeof value === "number") return number(value);
+    if (typeof value === "string") return prose(value);
+    if (depth === 0) return invalid();
+    if (Array.isArray(value)) return array(other(depth - 1))(value);
+    return Object.fromEntries(Object.entries(value as object).map(([key, item]) => [key, other(depth - 1)(item)]));
+  };
+const unread = other(8);
 function object(fields: Record<string, Parser>, required: readonly string[] = []): (value: unknown) => SetupItem {
   return (value) => {
     if (!value || typeof value !== "object" || Array.isArray(value)) return invalid();
     if (required.some((key) => !Object.hasOwn(value, key))) return invalid();
-    const result: SetupItem = {};
-    for (const [key, item] of Object.entries(value)) {
-      if (!Object.hasOwn(fields, key)) return invalid();
-      result[key] = fields[key](item);
-    }
-    return result;
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, (Object.hasOwn(fields, key) ? fields[key]! : unread)(item)]),
+    );
   };
 }
 const duration = object({ value: number, unit: text }, ["value", "unit"]);
@@ -101,10 +116,10 @@ const policyFields: Record<PolicyType, Record<string, Parser>> = {
   return: { returnPolicyId: text, ...returnTerms, internationalOverride: object(returnTerms) },
 };
 
-// Closed captured item shapes: all admitted fields are material; none are discarded.
+// Every field of an item is material; the ones Chase Sets reads are also checked.
 export function parsePolicyItem(type: PolicyType, value: unknown): SetupItem {
   const result = object(
-    { name: text, description: text, marketplaceId: text, categoryTypes: array(category), ...policyFields[type] },
+    { name: text, description: prose, marketplaceId: text, categoryTypes: array(category), ...policyFields[type] },
     ["name", "marketplaceId", `${type}PolicyId`],
   )(value);
   if (result.marketplaceId !== "EBAY_US" || !result.name || !result[`${type}PolicyId`]) return invalid();
@@ -127,7 +142,7 @@ export function parseLocationItem(value: unknown): SetupItem {
       merchantLocationStatus: text,
       locationTypes: array(text),
       location: object({ address, geoCoordinates: object({ latitude: number, longitude: number }), locationId: text }),
-      locationInstructions: text,
+      locationInstructions: prose,
       locationWebUrl: text,
       phone: text,
       operatingHours: array(object({ dayOfWeekEnum: text, intervals: array(interval) })),

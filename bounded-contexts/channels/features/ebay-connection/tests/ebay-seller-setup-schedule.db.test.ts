@@ -334,7 +334,7 @@ describe("ebay-seller-setup-schedule", () => {
     const finish = signal();
     const runner = h.runner({
       ebayConnection: {
-        enabled: true,
+        environment: "sandbox",
         async withSellerSetupCredential(target, work, transaction) {
           try {
             return await h.r.service.withSellerSetupCredential(target, work, transaction);
@@ -393,7 +393,7 @@ describe("ebay-seller-setup-schedule", () => {
     await h.start();
     const rows = await h.rows();
     expect(await h.runner({ admission: undefined }).sweep()).toBe(0);
-    expect(await h.runner({ ebayConnection: { ...h.r.service, enabled: false } }).sweep()).toBe(0);
+    expect(await h.runner({ ebayConnection: { ...h.r.service, environment: null } }).sweep()).toBe(0);
     expect(await h.runner({ admission: { ...h.target, accountId: "acc_other", environment: "sandbox" } }).sweep()).toBe(
       0,
     );

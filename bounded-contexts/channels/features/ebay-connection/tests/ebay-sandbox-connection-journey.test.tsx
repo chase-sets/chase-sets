@@ -46,7 +46,7 @@ describe("ebay-sandbox-connection-journey", () => {
     "disconnected",
   ] as const)("renders %s without a custom component override", (state) => {
     const html = render(state);
-    expect(html).toContain("eBay Sandbox");
+    expect(html).toContain("Connect eBay");
     expect(html).not.toContain("channels.ebay.");
     if (state === "awaiting-callback") expect(html).toContain("Complete consent on eBay");
     else for (const scope of scopesForCapabilities(false)) expect(html).toContain(scope);
