@@ -196,6 +196,40 @@ fn the_statements_and_state_are_the_incumbent_text() {
     ] {
         assert!(incumbent.contains(binds), "{binds}");
     }
+    // Each fact's patch, as the handler builds it.
+    assert!(incumbent.contains(
+        r##"    let patch: Partial<BuyerOfferPolicyState>;
+    switch (decoded.type) {
+      case "marketplace.offer-policy.previewed":
+        patch = {
+          preview: {
+            previewId: decoded.data.previewId,
+            policyVersion: decoded.data.policyVersion,
+            terms: decoded.data.terms,
+          },
+        };
+        break;
+      case "marketplace.offer-policy.authorized":
+        patch = {
+          status: "active",
+          currency: decoded.data.terms.currency,
+          authority: decoded.data.terms,
+          revision: decoded.data.revision,
+          preview: null,
+        };
+        break;
+      case "marketplace.offer-policy.paused":
+        patch = { status: "paused", preview: null };
+        break;
+      case "marketplace.offer-policy.stopped":
+        patch = { status: "stopped", preview: null };
+        break;
+      case "marketplace.offer-policy.commitment-consumed":
+        patch = {};
+        break;
+    }
+"##
+    ));
     let domain = include_str!("../../../domain/domain.ts");
     assert!(domain.contains(
         "export const initialBuyerOfferPolicyState: BuyerOfferPolicyState = {\n  policyId: null,\n  buyerAccountId: null,\n  status: \"draft\",\n  revision: 0,\n  currency: null,\n  authority: null,\n  preview: null,\n};"
@@ -656,6 +690,14 @@ export type BuyerOfferPolicySelection"##,
 "##,
                 r##"export function tryMoneyToCents(value: string): bigint | null {
   return parseMoneyCents(value);
+}
+"##,
+                r##"export function moneyToCents(value: string): bigint {
+  const cents = tryMoneyToCents(value);
+  if (cents === null) {
+    throw new Error(`Money amount must be a non-negative decimal at or below ${MONEY_AMOUNT_MAX}.`);
+  }
+  return cents;
 }
 "##,
                 r##"export function isCanonicalMoneyAmount(value: string): value is MoneyAmount {
