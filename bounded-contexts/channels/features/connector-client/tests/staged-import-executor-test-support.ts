@@ -202,12 +202,14 @@ export function standInProvider() {
       status: 200,
       body: JSON.stringify({ success: true, stagedPricingUploadId: continuationSentinel, errors: [] }),
     },
+    dropInitialize: false,
     uploadStatus: 200,
     uploadBody: positiveAcknowledgement,
     dropUpload: false,
     finalizeStatus: 200,
     finalizeBody: positiveAcknowledgement,
     dropFinalize: false,
+    applyThenDropFinalize: false,
     applyOnFinalize: true,
     /** Whether finalize adds a row for an uploaded SKU that Staged does not list, as the sparse Staged list does. */
     addAbsentOnFinalize: true,
@@ -297,6 +299,10 @@ export function standInProvider() {
       return;
     }
     if (req.method === "POST" && path === "/admin/pricing/initializeexportcsv") {
+      if (state.dropInitialize) {
+        req.socket.destroy();
+        return;
+      }
       json(res, state.initialize.status, state.initialize.body);
       return;
     }
@@ -311,7 +317,7 @@ export function standInProvider() {
     }
     if (req.method === "POST" && path === "/admin/pricing/finalizeexportcsv") {
       state.finalized += 1;
-      if (state.dropFinalize) {
+      if (state.dropFinalize && !state.applyThenDropFinalize) {
         req.socket.destroy();
         return;
       }
@@ -333,6 +339,10 @@ export function standInProvider() {
             target["Add to Quantity"] = String(delta);
             target["TCG Marketplace Price"] = upload.get(`data[${index}][MyPrice]`) ?? "";
           }
+      if (state.dropFinalize || state.applyThenDropFinalize) {
+        req.socket.destroy();
+        return;
+      }
       json(res, state.finalizeStatus, state.finalizeBody);
       return;
     }
