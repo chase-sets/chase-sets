@@ -32,7 +32,7 @@ import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-se
 import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import { module as pricingModule } from "../../../index";
 
-const name = "forecast_ledger_runner_parity";
+const name = "pricing_forecast_ledger_runner_parity";
 const identity = "pricing-forecast-ledger-projection";
 const key = identity + ":pricing:v1";
 const leaseName = "projection-group:pricing." + identity;
@@ -60,7 +60,7 @@ function configuration() {
   if ([url, marker, binary].every((v) => v === undefined)) return undefined;
   const u =
     url &&
-    /^postgresql:\/\/forecast_ledger_runner_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/forecast_ledger_runner_parity$/u.test(
+    /^postgresql:\/\/pricing_forecast_ledger_runner_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/pricing_forecast_ledger_runner_parity$/u.test(
       url,
     )
       ? URL.parse(url)

@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::io::{self, Read, Write};
 use url::Url;
 
-const DB: &str = "forecast_ledger_runner_parity";
+const DB: &str = "pricing_forecast_ledger_runner_parity";
 fn endpoint<'a>(
     v: &'a Value,
     key: &str,
@@ -16,7 +16,7 @@ fn endpoint<'a>(
     let parsed = Url::parse(login).ok()?;
     if parsed.host_str() != Some("localhost")
         || !matches!(parsed.port(), Some(p) if p > 0 && p != 5432)
-        || parsed.path() != "/forecast_ledger_runner_parity"
+        || parsed.path() != "/pricing_forecast_ledger_runner_parity"
         || parsed.username() != role
     {
         return None;
