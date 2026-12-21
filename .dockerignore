@@ -143,9 +143,6 @@ infrastructure/**/target
 !bounded-contexts/commercial-terms/features/resolutions/integrations/account-source/account-runner/**/*.rs
 !bounded-contexts/commercial-terms/features/resolutions/integrations/account-source/account-runner/**/Cargo.toml
 !bounded-contexts/commercial-terms/features/resolutions/integrations/account-source/account-runner/**/Cargo.lock
-!bounded-contexts/platform-operations/features/platform-feedback/read-model/platform-feedback-runner/**/*.rs
-!bounded-contexts/platform-operations/features/platform-feedback/read-model/platform-feedback-runner/**/Cargo.toml
-!bounded-contexts/platform-operations/features/platform-feedback/read-model/platform-feedback-runner/**/Cargo.lock
 !bounded-contexts/discovery/features/categories/read-model/category-projection-backend/**/*.rs
 !bounded-contexts/discovery/features/categories/read-model/category-projection-backend/**/Cargo.toml
 !bounded-contexts/discovery/features/categories/read-model/category-projection-backend/**/Cargo.lock
@@ -307,6 +304,9 @@ infrastructure/**/target
 !bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner/**/*.rs
 !bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner/**/Cargo.toml
 !bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner/**/Cargo.lock
+!bounded-contexts/platform-operations/features/platform-feedback/read-model/platform-feedback-runner/**/*.rs
+!bounded-contexts/platform-operations/features/platform-feedback/read-model/platform-feedback-runner/**/Cargo.toml
+!bounded-contexts/platform-operations/features/platform-feedback/read-model/platform-feedback-runner/**/Cargo.lock
 !bounded-contexts/platform-operations/features/support-requests/integrations/source/affected-line-amount-runner/**/*.rs
 !bounded-contexts/platform-operations/features/support-requests/integrations/source/affected-line-amount-runner/**/Cargo.toml
 !bounded-contexts/platform-operations/features/support-requests/integrations/source/affected-line-amount-runner/**/Cargo.lock
@@ -416,7 +416,6 @@ bounded-contexts/collections/features/saved-lists/read-model/picker-runner/**/ta
 bounded-contexts/collections/features/saved-lists/read-model/saved-list-runner/**/target
 bounded-contexts/collections/features/saved-lists/read-model/shared-page-runner/**/target
 bounded-contexts/commercial-terms/features/resolutions/integrations/account-source/account-runner/**/target
-bounded-contexts/platform-operations/features/platform-feedback/read-model/platform-feedback-runner/**/target
 bounded-contexts/discovery/features/categories/read-model/category-projection-backend/**/target
 bounded-contexts/discovery/features/categories/read-model/category-projection-runner/**/target
 bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-backend/**/target
@@ -470,6 +469,7 @@ bounded-contexts/payments/features/payments/integrations/order-input/order-input
 bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner/**/target
 bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner/**/target
 bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner/**/target
+bounded-contexts/platform-operations/features/platform-feedback/read-model/platform-feedback-runner/**/target
 bounded-contexts/platform-operations/features/support-requests/integrations/source/affected-line-amount-runner/**/target
 bounded-contexts/platform-operations/features/support-requests/integrations/source/order-source-runner/**/target
 bounded-contexts/platform-operations/features/support-requests/integrations/source/return-label-runner/**/target

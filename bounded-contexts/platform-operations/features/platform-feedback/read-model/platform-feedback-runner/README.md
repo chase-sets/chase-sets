@@ -50,7 +50,9 @@ incumbent's does. The plan is `plan` in `src/lib.rs`; the statement runs in
 text.
 
 The reset is the group's `replay-only`: a recovery replays every fact over
-the kept rows, as the incumbent's does.
+the kept rows, as the incumbent's does. A note already recorded is a no-op on
+replay, so a row whose last change was a note ends with `updated_at` at its
+last other fact's time, on both sides.
 
 ## Differences from the incumbent
 
@@ -85,3 +87,8 @@ handback lag delays them, not only reads: review, archive and notes find the
 feedback through `getPlatformFeedback`, and the prompt eligibility check
 reads the prompt snoozes, so a submission or dismissal the group has not
 applied yet is not found or not honored.
+
+The group is `requiredDuringBootstrap` in `context.json`, so once it is
+enabled natively the deploy bootstrap's TypeScript seed drain still writes it
+under the group lease, as it does for `feed-row`. The cutover has to account
+for that drain until bootstrap runs the native pass.
