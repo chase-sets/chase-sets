@@ -1,6 +1,6 @@
 {
   "dir": "bounded-contexts/catalog/features/product-measures/read-model/measures-runner",
-  "holds": "catalog_resolved_product_measures",
+  "holds": "The Catalog Product Measures runner holds Catalog's resolved Product Measure deletes and upserts and this subscription's staged Product Measure Publication parts, and reads the shared Fact.",
   "manifest": "b15c13fe13835dbc4ee75f21836bea5d42b4301f22a343477443398c3753ef19",
   "consumers": {
     "examples/catalog_measures_runner_parity.rs": "4d9ef29937e20208bafacb706e8e8e9d61c38224c96eb688f8bf58420a62f821",
