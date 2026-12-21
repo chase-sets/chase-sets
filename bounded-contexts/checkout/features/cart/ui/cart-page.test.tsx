@@ -135,14 +135,6 @@ function submittedFormData(callIndex = 0) {
   return mockFetcherSubmit.mock.calls[callIndex]?.[0] as FormData;
 }
 
-function expectTintedSurface(root: Element | null, label: string) {
-  expect(root, `${label} root`).not.toBeNull();
-  const tokens = new Set((root as HTMLElement).className.split(/\s+/));
-  expect(tokens.has("bg-surface-2"), `${label} includes bg-surface-2`).toBe(true);
-  for (const excluded of ["surface-border", "ds-glass", "border", "shadow-tokenSm", "shadow-tokenLg", "ds-glow"])
-    expect(tokens.has(excluded), `${label} excludes ${excluded}`).toBe(false);
-}
-
 describe("checkout cart page", () => {
   afterEach(() => {
     cleanup();
@@ -573,9 +565,10 @@ describe("checkout cart page", () => {
     expect(screen.getAllByText("Taxes and shipping are calculated at checkout.").length).toBeGreaterThan(0);
   });
 
-  it("renders checkout error and pending fresh-write recovery as tinted furniture", () => {
+  it("renders checkout error and pending fresh-write recovery through the shared state contract", () => {
     render(<TestCheckoutCartPage cartLines={[cartLine]} errorMessage="Cart update failed." />);
-    expectTintedSurface(screen.getByText("Cart update failed.").closest(".rounded-tokenLg"), "checkout error");
+    expect(screen.getByRole("alert").getAttribute("data-marketplace-state")).toBe("error");
+    expect(screen.getByRole("alert").textContent).toContain("Cart update failed.");
 
     cleanup();
     render(
@@ -589,10 +582,9 @@ describe("checkout cart page", () => {
         }}
       />,
     );
-    expectTintedSurface(
-      screen.getByText("We saved your cart change and are refreshing the cart view.").closest(".rounded-tokenLg"),
-      "pending fresh write",
-    );
+    const loadingState = document.querySelector('[data-marketplace-state="loading"]');
+    expect(loadingState).not.toBeNull();
+    expect(loadingState?.textContent).toContain("We saved your cart change and are refreshing the cart view.");
   });
 
   it("renders a minimalist cart review with indicative pricing and a single deferred total", () => {

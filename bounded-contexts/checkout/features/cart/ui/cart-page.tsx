@@ -20,6 +20,7 @@ import {
   LiveRegion,
   MarketplaceCartLineItem,
   MarketplaceEmptyState,
+  MarketplaceState,
   Page,
   PageHeader,
   PageSection,
@@ -943,31 +944,30 @@ export function CheckoutCartPage({
             />
           ) : null}
           {visibleErrorMessage ? (
-            <Surface tone="subtle" elevation="tinted">
-              <Stack gap={2}>
-                <Badge tone="danger">{t("checkout.features.cart.ui.cartPage.checkout.issue")}</Badge>
-                <Text>{visibleErrorMessage}</Text>
-              </Stack>
-            </Surface>
+            <MarketplaceState
+              kind="error"
+              className="rounded-tokenLg bg-surface-2"
+              title={t("checkout.features.cart.ui.cartPage.checkout.issue")}
+              description={visibleErrorMessage}
+            />
           ) : null}
 
           {recoveryState?.kind === "pending-fresh-write" ? (
-            <Surface tone="subtle" elevation="tinted">
-              <Stack gap={3}>
-                <Badge tone="neutral">
-                  {recoveryState.isAutoRevalidating
-                    ? t("checkout.features.cart.ui.cartPage.cart.update.pending")
-                    : t("checkout.features.cart.ui.cartPage.cart.update.refreshing")}
-                </Badge>
-                <Stack gap={1}>
-                  <Text weight="semibold">{t("checkout.features.cart.ui.cartPage.cart.update.pending.title")}</Text>
-                  <Text tone="secondary">{recoveryState.message}</Text>
-                </Stack>
+            <MarketplaceState
+              kind="loading"
+              className="rounded-tokenLg bg-surface-2 p-4"
+              title={
+                recoveryState.isAutoRevalidating
+                  ? t("checkout.features.cart.ui.cartPage.cart.update.pending")
+                  : t("checkout.features.cart.ui.cartPage.cart.update.refreshing")
+              }
+              description={`${t("checkout.features.cart.ui.cartPage.cart.update.pending.title")}: ${recoveryState.message}`}
+              actions={
                 <LinkButton href={recoveryState.refreshHref} tone="secondary">
                   {t("checkout.features.cart.ui.cartPage.refresh.cart")}
                 </LinkButton>
-              </Stack>
-            </Surface>
+              }
+            />
           ) : cartLineGroups.length === 0 && recoveryState?.kind === "missing-after-fresh-write" ? (
             <MarketplaceEmptyState
               title={t("checkout.features.cart.ui.cartPage.your.cart.is.empty")}
