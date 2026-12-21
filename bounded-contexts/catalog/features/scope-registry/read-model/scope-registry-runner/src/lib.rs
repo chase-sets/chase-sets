@@ -406,7 +406,11 @@ pub fn string_array(value: Option<&Value>) -> Result<Vec<String>, Stop> {
             }
         }
     }
-    if items.len() > 1 && !items.iter().all(|item| item.chars().all(|c| weight(c).is_some())) {
+    if items.len() > 1
+        && !items
+            .iter()
+            .all(|item| item.chars().all(|c| weight(c).is_some()))
+    {
         return Err(Stop::Collation);
     }
     items.sort_by(|a, b| locale_compare(a, b));

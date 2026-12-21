@@ -1,7 +1,7 @@
 use crate::{
-    DEPENDENTS_SQL, PARENT_SQL, Parent, Plan, REPLAY, STATUS_SQL, STREAM_PREFIXES,
-    Snapshot, Stop, TRUNCATE, OWNED_TABLES, UPSERT_SQL, build, dependent, dependents_filter,
-    parent_ids, plan, scope_kind,
+    DEPENDENTS_SQL, OWNED_TABLES, PARENT_SQL, Parent, Plan, REPLAY, STATUS_SQL, STREAM_PREFIXES,
+    Snapshot, Stop, TRUNCATE, UPSERT_SQL, build, dependent, dependents_filter, parent_ids, plan,
+    scope_kind,
 };
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
@@ -14,8 +14,8 @@ use chase_sets_projection_runner::{
     recovery::Reset,
 };
 use std::collections::{HashMap, HashSet};
-use tokio_postgres::{Row, Statement};
 use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
+use tokio_postgres::{Row, Statement};
 
 pub async fn run_once(endpoints: Endpoints<'_>, owner: &str) -> Result<Receipt, Error> {
     postgres::run_once(Scopes, endpoints, owner).await
@@ -100,7 +100,10 @@ struct TextBind<'a>(Option<&'a str>);
 
 impl ToSql for TextBind<'_> {
     fn accepts(ty: &Type) -> bool {
-        matches!(*ty, Type::TEXT | Type::JSONB | Type::TIMESTAMPTZ | Type::DATE)
+        matches!(
+            *ty,
+            Type::TEXT | Type::JSONB | Type::TIMESTAMPTZ | Type::DATE
+        )
     }
     fn encode_format(&self, _: &Type) -> Format {
         Format::Text
@@ -181,7 +184,13 @@ async fn project(
         if !visited.insert(record.snapshot.id.clone()) {
             continue;
         }
-        write(db, &record.snapshot, Some(&record.status), &record.updated_at).await?;
+        write(
+            db,
+            &record.snapshot,
+            Some(&record.status),
+            &record.updated_at,
+        )
+        .await?;
         stack.push(dependents(db, &record.snapshot.id).await?.into_iter());
     }
     Ok(())
@@ -291,7 +300,11 @@ impl<'h, 'a> Db<'h, 'a> {
     }
 
     /// Runs a planned statement with its text binds.
-    async fn run(&mut self, sql: &'static str, values: &[Option<String>]) -> Result<Vec<Row>, Error> {
+    async fn run(
+        &mut self,
+        sql: &'static str,
+        values: &[Option<String>],
+    ) -> Result<Vec<Row>, Error> {
         let stmt = self.statement(sql).await?;
         if values.len() != stmt.params().len() {
             return Err(Error::State);

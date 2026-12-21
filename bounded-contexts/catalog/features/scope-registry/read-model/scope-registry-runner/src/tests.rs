@@ -145,7 +145,10 @@ fn the_group_truncates_its_owned_table() {
         assert_eq!(group["projectionRevision"], json!(REPLAY.revision));
         assert_eq!(group["sourceContextNames"], json!(["catalog"]));
     }
-    assert_eq!(TRUNCATE, format!("TRUNCATE TABLE {}", OWNED_TABLES.join(", ")));
+    assert_eq!(
+        TRUNCATE,
+        format!("TRUNCATE TABLE {}", OWNED_TABLES.join(", "))
+    );
 }
 
 #[test]
@@ -165,9 +168,10 @@ fn the_statements_are_the_incumbent_text() {
     ] {
         assert!(incumbent.contains(clause), "{clause}");
     }
-    assert!(DEPENDENTS_SQL.starts_with(
-        "SELECT reference_record_id,\n            type_key,\n            key,"
-    ));
+    assert!(
+        DEPENDENTS_SQL
+            .starts_with("SELECT reference_record_id,\n            type_key,\n            key,")
+    );
     assert!(DEPENDENTS_SQL.ends_with(
         "     FROM catalog_reference_records\n     WHERE relationships @> $1::jsonb\n     ORDER BY type_key ASC, key ASC"
     ));
@@ -203,9 +207,18 @@ fn the_domains_are_the_contract() {
         };
         let block = &contract[contract.find(&key).unwrap()..];
         let block = &block[..block.find("},").unwrap()];
-        assert!(block.contains(&format!("productDomain: \"{domain}\",")), "{domain}");
-        assert!(block.contains(&format!("productLineReferenceRecordKey: \"{line}\",")), "{domain}");
-        assert!(block.contains(&format!("leafReferenceTypeKey: \"{leaf}\",")), "{domain}");
+        assert!(
+            block.contains(&format!("productDomain: \"{domain}\",")),
+            "{domain}"
+        );
+        assert!(
+            block.contains(&format!("productLineReferenceRecordKey: \"{line}\",")),
+            "{domain}"
+        );
+        assert!(
+            block.contains(&format!("leafReferenceTypeKey: \"{leaf}\",")),
+            "{domain}"
+        );
     }
     assert!(contract.contains(r#"const canonical = normalized === "mtg" ? "magic" : normalized;"#));
 }
@@ -264,7 +277,10 @@ fn a_status_change_updates_by_stream_id() {
         assert_eq!(plan(&fact(kind, "catalog.x", json!({}))), Err(Stop::Poison));
     }
     assert_eq!(plan(&fact(PUBLISHED, STREAM, json!([]))), Err(Stop::Data));
-    assert_eq!(plan(&fact("catalog.reference-type.created", STREAM, json!([]))), Ok(None));
+    assert_eq!(
+        plan(&fact("catalog.reference-type.created", STREAM, json!([]))),
+        Ok(None)
+    );
 }
 
 /// The incumbent's own unit test: an expansion under a Pokemon series.
@@ -273,8 +289,13 @@ fn an_expansion_takes_its_lineage_from_the_series() {
     let (snapshot, lifecycle) = projected(CREATED, STREAM, expansion());
     let parent = series_parent();
     let kind = scope_kind(&snapshot.type_key).unwrap();
-    assert_eq!(parent_ids(&snapshot.relationships), ["ref_series_scarlet_violet"]);
-    let mut values = build(&snapshot, kind, Some(&parent), lifecycle, AT).unwrap().unwrap();
+    assert_eq!(
+        parent_ids(&snapshot.relationships),
+        ["ref_series_scarlet_violet"]
+    );
+    let mut values = build(&snapshot, kind, Some(&parent), lifecycle, AT)
+        .unwrap()
+        .unwrap();
     // Each document is written to jsonb, so its member order is immaterial.
     let relationships: Value = serde_json::from_str(values[15].take().as_deref().unwrap()).unwrap();
     assert_eq!(
@@ -356,8 +377,13 @@ fn a_leaf_outside_its_domain_or_without_one_is_no_scope_record() {
     snapshot
         .attributes
         .insert("product-domain".into(), json!("lorcana"));
-    let values = build(&snapshot, "set", None, lifecycle, AT).unwrap().unwrap();
-    assert_eq!((values[1].as_deref(), values[8].as_deref()), (Some("lorcana"), None));
+    let values = build(&snapshot, "set", None, lifecycle, AT)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (values[1].as_deref(), values[8].as_deref()),
+        (Some("lorcana"), None)
+    );
     assert_eq!((values[9].as_deref(), values[10].as_deref()), (None, None));
 }
 
@@ -368,9 +394,15 @@ fn the_set_code_falls_back_and_missing_values_bind_null() {
         .as_object()
         .unwrap()
         .clone();
-    let values = build(&snapshot, "expansion", Some(&series_parent()), lifecycle, AT)
-        .unwrap()
-        .unwrap();
+    let values = build(
+        &snapshot,
+        "expansion",
+        Some(&series_parent()),
+        lifecycle,
+        AT,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!((values[11].clone(), values[12].clone()), (None, s("AB")));
     assert_eq!(values[13], s("[]"));
 }
@@ -381,8 +413,8 @@ fn the_set_code_falls_back_and_missing_values_bind_null() {
 fn language_editions_sort_as_locale_compare_does() {
     let measured = [
         "-", "--", "-a", "0", "1x", "9", "a", "A", "a-", "a-b", "a0", "ab", "b-", "de", "en", "eN",
-        "En", "EN", "en-gb", "en-GB", "en-us", "es", "fr", "it", "ja", "ko", "pt", "pt-br", "pt-BR",
-        "ru", "x1", "X1", "zh", "zh-hant", "zh-Hant",
+        "En", "EN", "en-gb", "en-GB", "en-us", "es", "fr", "it", "ja", "ko", "pt", "pt-br",
+        "pt-BR", "ru", "x1", "X1", "zh", "zh-hant", "zh-Hant",
     ];
     let mut reversed: Vec<Value> = measured.iter().rev().map(|s| json!(s)).collect();
     reversed.extend([json!(" en "), json!(""), json!(3), json!(null)]);
@@ -394,7 +426,10 @@ fn language_editions_sort_as_locale_compare_does() {
         string_array(Some(&json!(["fr", "fr", " fr "]))).unwrap(),
         ["fr"]
     );
-    assert_eq!(string_array(Some(&json!("en"))).unwrap(), Vec::<String>::new());
+    assert_eq!(
+        string_array(Some(&json!("en"))).unwrap(),
+        Vec::<String>::new()
+    );
     // One entry needs no comparison; two outside the measured characters stall.
     assert_eq!(string_array(Some(&json!(["日本"]))).unwrap(), ["日本"]);
     assert_eq!(
@@ -433,7 +468,11 @@ fn the_incumbents_throws_quarantine_and_unbuilt_shapes_stall() {
         Err(Stop::Poison)
     );
     snapshot.type_key = "series".into();
-    assert!(build(&snapshot, "series", Some(&other), lifecycle, AT).unwrap().is_some());
+    assert!(
+        build(&snapshot, "series", Some(&other), lifecycle, AT)
+            .unwrap()
+            .is_some()
+    );
 }
 
 #[test]
@@ -456,7 +495,14 @@ fn a_dependent_is_read_from_its_stored_record() {
             reference_id: "ref_a".into(),
         }]
     );
-    assert_eq!(js::stringify(&Value::Object(record.attributes.clone())), r#"{"language-editions":["ja","en"],"n":1}"#);
+    assert_eq!(
+        js::stringify(&Value::Object(record.attributes.clone())),
+        r#"{"language-editions":["ja","en"],"n":1}"#
+    );
     assert_eq!(scope_kind(&record.type_key), Some("set"));
-    assert_eq!(dependent("a".into(), "b".into(), "c".into(), "d".into(), "[1]", "{}").map(|r| r.attributes.len()), Some(0));
+    assert_eq!(
+        dependent("a".into(), "b".into(), "c".into(), "d".into(), "[1]", "{}")
+            .map(|r| r.attributes.len()),
+        Some(0)
+    );
 }
