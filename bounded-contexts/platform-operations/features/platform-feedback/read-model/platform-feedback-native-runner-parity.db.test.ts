@@ -535,7 +535,7 @@ it.skipIf(!config)(
             r.topic,
             r.follow_up_consent,
             r.reviewed_by_user_id,
-            r.operator_notes.length,
+            (r.operator_notes as unknown[]).length,
           ]),
         ).toEqual([
           ["pfb_a", "archived", 4, "listing", false, "usr_op", 2],
