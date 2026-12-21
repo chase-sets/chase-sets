@@ -475,12 +475,18 @@ it.skipIf(!config)(
         console.info("a: emails, display references, chains, escaping, skips and filters");
 
         // Hand the leased checkpoint to the incumbent on the native target and back.
-        await deliver({ orderId: "ord_5", trackingIdentifier: "t5", shippingDestinationSnapshot: to("5@x.test") }, stream("shp_5"));
+        await deliver(
+          { orderId: "ord_5", trackingIdentifier: "t5", shippingDestinationSnapshot: to("5@x.test") },
+          stream("shp_5"),
+        );
         const before = await token(control);
         note("b-incumbent", String((await ts(native, control, "shipment-email-incumbent")).processed));
         expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(before!));
         expect(await checkpoint(native)).toMatchObject({ owner: "shipment-email-incumbent" });
-        await deliver({ orderId: "ord_5", trackingIdentifier: "t6", shippingDestinationSnapshot: to("5@x.test") }, stream("shp_6"));
+        await deliver(
+          { orderId: "ord_5", trackingIdentifier: "t6", shippingDestinationSnapshot: to("5@x.test") },
+          stream("shp_6"),
+        );
         const handedBack = await token(control);
         note("b-native", await probe());
         expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(handedBack!));
@@ -542,7 +548,10 @@ it.skipIf(!config)(
         await deliver({ orderId: "ord_q2", shippingDestinationSnapshot: null }, stream("shp_q2"));
         await deliver({ orderId: "ord_q3", shippingDestinationSnapshot: to(5) }, stream("shp_q3"));
         await deliver({ orderId: { a: 1 }, shippingDestinationSnapshot: to({ trim: 1 }) }, stream("shp_q4"));
-        await deliver({ orderId: "ord_7", shipmentId: "shp_7", shippingDestinationSnapshot: to("7@x.test") }, stream("shp_7"));
+        await deliver(
+          { orderId: "ord_7", shipmentId: "shp_7", shippingDestinationSnapshot: to("7@x.test") },
+          stream("shp_7"),
+        );
         note("d", await probe());
         await ts();
         await parity();
@@ -566,8 +575,16 @@ it.skipIf(!config)(
         // stalls the group without writing, and the incumbent applies each on
         // handback.
         for (const [label, shipment, payload] of [
-          ["o", "shp_o", { orderId: { b: 1, a: 2 }, trackingIdentifier: "t", shippingDestinationSnapshot: to("o@x.test") }],
-          ["c", "shp_c", { orderId: "ord_c", trackingIdentifier: ["a", "b"], shippingDestinationSnapshot: to("c@x.test") }],
+          [
+            "o",
+            "shp_o",
+            { orderId: { b: 1, a: 2 }, trackingIdentifier: "t", shippingDestinationSnapshot: to("o@x.test") },
+          ],
+          [
+            "c",
+            "shp_c",
+            { orderId: "ord_c", trackingIdentifier: ["a", "b"], shippingDestinationSnapshot: to("c@x.test") },
+          ],
         ] as const) {
           const ledgerBefore = await ledger(native);
           const blockedBefore = (await quarantineDetail(native)).blocked;
