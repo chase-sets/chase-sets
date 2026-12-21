@@ -79,10 +79,10 @@ a bounded cascade budget of 100 as well.
   blocked streams stay resolved, the rows after that fact and the estimates
   are not replayed, and the recovery fails on every retry. The incumbent's
   replay quarantines those facts again and also refills the estimates.
-  Handed back, the incumbent continues the same rebuild on the native target
-  and leaves the incumbent's lists, lines and Collections quarantine. Neither
-  completes the rebuild, so the group stays in its rebuilding generation on
-  both sides until the blocked stream is resolved.
+  Neither replay completes the rebuild. Handed back, the incumbent resumes
+  the same rebuild on the native target and completes it, as its own next
+  sync does after a failed rebuild, leaving the incumbent's lists, lines,
+  Collections quarantine and generation.
 
 ## Evidence and cutover
 
@@ -97,7 +97,7 @@ band and with trimmed texts, the type filters, handback in both directions,
 truncate and replay after a lost marker, operator rebuild, an array bind and
 an unparsed time that stall the native side and apply on handback, decoder
 throws and PostgreSQL rejections with their retries, a blocked earlier member
-that halts the later one, and a replay that stops on blocked streams.
+that halts the later one, a replay that stops on blocked streams, and the handback that completes it.
 
 The group is required during bootstrap. Its host registration needs the
 native host's multi-source binding to carry a member's cascade budget (the

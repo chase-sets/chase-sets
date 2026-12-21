@@ -642,8 +642,8 @@ it.skipIf(!config)(
         expect(await generation(inc)).toEqual(stalledGeneration);
         // The native replay stops at the database error of the first rejected fact it re-applies, leaving the
         // reset's resolved blocked streams and the rows before that fact, and never reaches Pricing. Handed back,
-        // the incumbent continues the same rebuild on the native target and leaves exactly the incumbent's lists,
-        // lines and Collections quarantine.
+        // the incumbent resumes the same rebuild on the native target and, like the incumbent's own second sync,
+        // completes it; both leave the same lists, lines, Collections quarantine and generation.
         const own = (row: Record<string, unknown>) => row.projection_key === keys[0];
         const collections = async (db: PgQueryable) => {
           const { lists, lines } = await rows(db);
@@ -658,8 +658,7 @@ it.skipIf(!config)(
         note("h-handback", await incumbentSync(native, control));
         note("h-incumbent-again", await incumbentSync());
         expect(await collections(native)).toEqual(await collections(inc));
-        note("h-handback-generation", JSON.stringify(await generation(native)));
-        note("h-incumbent-generation", JSON.stringify(await generation(inc)));
+        expect(await generation(native)).toEqual(await generation(inc));
         console.info("h: a reset with blocked streams leaves both rebuilds unfinished");
       });
       console.info("receipts", JSON.stringify(receipts));
@@ -710,9 +709,10 @@ const RECEIPTS = [
   // The native replay stops at the blocked streams; the incumbent at completion.
   "h-steps=reset,recovery database error",
   "h-incumbent=Projection group 'collections.collections-saved-list-valuation-projection' cannot complete rebuild with blocked streams.",
-  // The native replay leaves the reset's resolved streams and no Pricing estimates; the handback stops as the
-  // incumbent does.
+  // The native replay leaves the reset's resolved streams and no Pricing estimates; a handback resumes and
+  // completes the rebuild, as the incumbent's own next sync does.
   'h-native-blocked=[["collections.saved-list-list_3","resolved"],["collections.saved-list-list_4","resolved"],["collections.saved-list-list_5","resolved"],["collections.saved-list-list_6","resolved"]]',
   "h-native-estimates=0",
-  "h-handback=Projection group 'collections.collections-saved-list-valuation-projection' cannot complete rebuild with blocked streams.",
+  "h-handback=completed",
+  "h-incumbent-again=completed",
 ];
