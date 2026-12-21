@@ -70,8 +70,8 @@ look for them.
 `csat-analytics-native-runner-parity.db.test.ts` runs the example binary
 against the incumbent on separate schemas of one disposable database over the
 same stored facts. It compares every column but the two `now()` times, the
-ledger and quarantine through every fact type, first-value and greatest
-merges over replays and out-of-order facts, handback in both directions,
+ledger and quarantine through every fact type, first-value merges over
+replays and a submission stored before its eligibility, handback in both directions,
 truncate and replay, operator rebuild, a foreign-key dependent, the handler's
 throws and PostgreSQL rejections with their retries, and the stalls. The
 native checkpoint is pinned through the receipts; the two sides' checkpoints
@@ -79,6 +79,7 @@ are not compared.
 
 The cutover needs the runbook's readiness fingerprint and handback rehearsal
 like any other group. The CSAT analytics query (`read-model/analytics-query.ts`)
-reads this table, so a native stall or handback lag delays the analytics it
-reports. While a reset truncates and replays, the table is partial; the
+reads this table, and the admin invitation queue (`listCsatAdminQueue` in
+`read-model/queries.ts`) joins it for each rating, so a native stall or
+handback lag delays both. While a reset truncates and replays, the table is partial; the
 incumbent's reset has the same window.

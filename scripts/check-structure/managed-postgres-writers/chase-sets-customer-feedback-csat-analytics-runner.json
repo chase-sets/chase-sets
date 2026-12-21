@@ -5,7 +5,7 @@
   "consumers": {
     "examples/customer_feedback_csat_analytics_runner_parity.rs": "db7c6c2e8dc93681c6ff10f211d7394e9d3bd210fb327bd6e12454d7b0241d69",
     "src/lib.rs": "587f11ad03714508521829aaf466a181edc2f3e26d0b585da827407d9fb4d980",
-    "src/postgres.rs": "77b052be2246d89a5142a421f202cfcf3711bfc79250253c357639ad50a843cd",
+    "src/postgres.rs": "ef8f06de0a793a2eafa77bf439b0c082cafc97a7e6c8f1af8696b2df560430c1",
     "src/tests.rs": "ffdb3915043ea731d39130321e5e01252141cc1200aa715be24ef5b13f1cd606"
   }
 }

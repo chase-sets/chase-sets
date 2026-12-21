@@ -154,8 +154,8 @@ mod tests {
         assert!(matches!(stopped(Stop::Poison), Error::Handler));
         for stall in [
             Stop::Data,
-            Stop::ArrayBind("caseId"),
-            Stop::ObjectBind("caseId"),
+            Stop::ArrayBind("invitationId"),
+            Stop::ObjectBind("invitationId"),
         ] {
             assert!(matches!(stopped(stall), Error::State));
         }
