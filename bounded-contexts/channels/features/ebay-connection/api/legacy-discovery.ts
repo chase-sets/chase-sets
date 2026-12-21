@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { EbaySetupError } from "../domain/setup-material";
 import {
   adoptionBatch,
+  maximumLegacyPages,
   type EbayLegacyItem,
   type EbayLegacyListing,
   type LegacyProgress,
@@ -24,7 +25,6 @@ export const listingSearchUrl = "https://graphqlapi.sandbox.ebay.com/graphql";
 export const migrateUrl = "https://api.sandbox.ebay.com/sell/inventory/v1/bulk_migrate_listing";
 export const maximumLegacyListings = 5000;
 const pageSize = 200;
-const maximumPages = 100;
 
 const listingFields = `
   listingId
@@ -49,6 +49,8 @@ const listingFields = `
       pricingTerms { fixedPrice { original { value currency } } }
     }
   }`;
+// The refusal types are selected by name only: SellerListingSearchInvalidPageCursorError
+// has no errorCode field, and the census never needs the refusal's wording.
 export const activeListingsQuery = `query ChaseSetsActiveListings($input: SellerActiveListingSearchInput) {
   sellerListingSearch {
     activeListings(input: $input) {
@@ -66,8 +68,6 @@ export const activeListingsQuery = `query ChaseSetsActiveListings($input: Seller
         }
         pagination { nextCursor totalElements }
       }
-      ... on SellerListingSearchInvalidInput { errorCode }
-      ... on SellerListingSearchInvalidPageCursorError { errorCode }
     }
   }
 }`;
@@ -89,6 +89,8 @@ export async function postEbayJson(
       accept: "application/json",
       "Accept-Language": "en-US",
       "Content-Language": "en-US",
+      // The Listing API requires the marketplace on every request.
+      ...(url === listingSearchUrl ? { "X-EBAY-C-MARKETPLACE-ID": "EBAY_US" } : {}),
     },
     body: JSON.stringify(body),
   });
@@ -102,18 +104,40 @@ export async function postEbayJson(
   };
 }
 
+// A census that may simply be unfinished (a moving cursor, a busy server) is
+// retried; an answer in a shape Chase Sets does not recognize is not, because
+// the same request would read the same way again.
 function incomplete(): never {
   throw new EbaySetupError("incomplete");
 }
+function unreadable(): never {
+  throw new EbaySetupError("legacy-unreadable");
+}
 function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) incomplete();
+  if (!value || typeof value !== "object" || Array.isArray(value)) unreadable();
   return value as Record<string, unknown>;
 }
-// GraphQL answers null for a field it has no value for.
-function optional(value: unknown): Record<string, unknown> {
-  return value === null || value === undefined ? {} : record(value);
+// GraphQL answers exactly the fields the query selects. Any other key, or a
+// missing one, is a schema Chase Sets has not read and nothing is inferred from it.
+function fields(value: unknown, keys: readonly string[]): Record<string, unknown> {
+  const row = record(value);
+  const present = Object.keys(row);
+  if (present.length !== keys.length || !keys.every((key) => Object.hasOwn(row, key))) unreadable();
+  return row;
 }
-function text(value: unknown, limit = 128) {
+function nullable(value: unknown, keys: readonly string[]): Record<string, unknown> | null {
+  return value === null ? null : fields(value, keys);
+}
+function text(value: unknown, limit: number) {
+  if (typeof value !== "string" || !value.trim() || value.length > limit || /[\u0000-\u001f]/u.test(value))
+    unreadable();
+  return value;
+}
+function optionalText(value: unknown, limit: number) {
+  return value === null ? null : text(value, limit);
+}
+// A label in a move answer: absent or malformed reads as null, never as moved.
+function label(value: unknown, limit: number) {
   return typeof value === "string" && value.trim() && value.length <= limit && !/[\u0000-\u001f]/u.test(value)
     ? value
     : null;
@@ -127,19 +151,30 @@ function hash(value: string) {
 
 // Trading card condition descriptors: grader 27501, grade 27502, certificate 27503.
 function grading(entries: unknown) {
-  if (entries === null || entries === undefined) return { certificate: null, graded: "none" as const };
-  if (!Array.isArray(entries)) incomplete();
+  if (entries === null) unreadable();
+  if (!Array.isArray(entries) || entries.length > 32) unreadable();
   const found = new Map<string, string | null>();
   for (const entry of entries) {
-    const row = record(entry);
-    const id = text(optional(row.conditionDescriptor).conditionDescriptorId, 16);
-    if (!id || found.has(id)) incomplete();
+    const row = fields(entry, ["conditionDescriptor", "conditionDescriptorValues", "additionalInformation"]);
+    const id = text(fields(row.conditionDescriptor, ["conditionDescriptorId"]).conditionDescriptorId, 16);
+    if (found.has(id)) unreadable();
     const values = row.conditionDescriptorValues;
+    if (values !== null && (!Array.isArray(values) || values.length > 32)) unreadable();
+    const ids = (values ?? []).map((value) =>
+      text(fields(value, ["conditionDescriptorValueId"]).conditionDescriptorValueId, 32),
+    );
+    const information = row.additionalInformation;
+    if (information !== null && typeof information !== "string") unreadable();
     const value =
       id === "27503"
-        ? text(row.additionalInformation, 30)
-        : Array.isArray(values) && values.length === 1
-          ? text(record(values[0]).conditionDescriptorValueId, 32)
+        ? information !== null &&
+          information.trim() &&
+          information.length <= 30 &&
+          !/[\u0000-\u001f]/u.test(information)
+          ? information
+          : null
+        : ids.length === 1
+          ? ids[0]!
           : null;
     found.set(id, value);
   }
@@ -154,57 +189,95 @@ function grading(entries: unknown) {
   return { certificate: certificate || null, graded };
 }
 
+// eBay's Decimal may serialize as a string or a number; anything else is unread.
 function price(value: unknown) {
-  const original = optional(optional(optional(value).fixedPrice).original);
-  const amount = typeof original.value === "number" ? String(original.value) : text(original.value, 24);
-  return original.currency === "USD" && amount && /^\d+(?:\.\d{1,2})?$/u.test(amount) ? amount : null;
+  const terms = fields(value, ["fixedPrice"]);
+  const fixed = nullable(terms.fixedPrice, ["original"]);
+  if (!fixed) return null;
+  const original = fields(fixed.original, ["value", "currency"]);
+  if (typeof original.value !== "number" && typeof original.value !== "string") unreadable();
+  if (typeof original.currency !== "string") unreadable();
+  const amount = String(original.value);
+  return original.currency === "USD" && /^\d+(?:\.\d{1,2})?$/u.test(amount) ? amount : null;
 }
 
+const listingKeys = [
+  "__typename",
+  "listingId",
+  "marketplace",
+  "listingOnHoldPolicies",
+  "listingTerms",
+  "sellerProduct",
+  "items",
+];
+
 function parseListing(value: unknown): EbayLegacyListing {
-  const reference = record(value);
+  const reference = fields(value, ["listingId", "listing"]);
   const listingId = text(reference.listingId, 64);
-  const listing = record(reference.listing);
+  // Another ListingV2 member, or a listing eBay could not resolve, is not read as absent.
+  const listing = fields(reference.listing, listingKeys);
   if (
-    !listingId ||
     (listing.__typename !== "SingleSkuListing" && listing.__typename !== "VariationListing") ||
     listing.listingId !== listingId ||
     !Array.isArray(listing.items) ||
     !listing.items.length ||
     listing.items.length > 250
   )
-    incomplete();
-  const terms = optional(listing.listingTerms);
-  const product = optional(listing.sellerProduct);
-  const condition = grading(optional(product.itemCondition).conditionDescriptors);
+    unreadable();
+  const hold = listing.listingOnHoldPolicies;
+  if (hold !== null) fields(hold, ["__typename"]);
+  const terms = fields(listing.listingTerms, ["listingFormat", "lotSize"]);
+  const product = fields(listing.sellerProduct, ["title", "itemCondition"]);
+  const condition = nullable(product.itemCondition, ["conditionDescriptors"]);
+  const graded = condition ? grading(condition.conditionDescriptors) : { certificate: null, graded: "none" as const };
+  const title = product.title;
+  if (title !== null && typeof title !== "string") unreadable();
   const single = listing.items.length === 1;
   const items = listing.items.map((entry): EbayLegacyItem => {
-    const item = record(entry);
-    if (item.sku !== null && item.sku !== undefined && (typeof item.sku !== "string" || item.sku.length > 1024))
-      incomplete();
+    const item = fields(entry, ["sku", "itemSellerProduct", "itemTerms"]);
+    if (item.sku !== null && (typeof item.sku !== "string" || item.sku.length > 1024)) unreadable();
     const sku = typeof item.sku === "string" && item.sku.trim() ? item.sku : null;
-    const itemTerms = optional(item.itemTerms);
+    const identifiers = nullable(nullable(item.itemSellerProduct, ["productIdentifiers"])?.productIdentifiers ?? null, [
+      "ebayProduct",
+    ]);
+    const ebayProduct = nullable(identifiers?.ebayProduct ?? null, ["productId"]);
+    const itemTerms = fields(item.itemTerms, ["availability", "pricingTerms"]);
+    const available = fields(itemTerms.availability, ["quantityAvailable"]).quantityAvailable;
+    if (available !== null && count(available) === null) unreadable();
     return {
       variation: sku && hash(sku),
-      product: text(optional(optional(optional(item.itemSellerProduct).productIdentifiers).ebayProduct).productId, 64),
-      quantity: count(optional(itemTerms.availability).quantityAvailable),
+      product: ebayProduct && text(ebayProduct.productId, 64),
+      quantity: available as number | null,
       priceUsd: price(itemTerms.pricingTerms),
       // A slab's descriptors describe one card, never every variation.
-      certificate: single ? condition.certificate : null,
-      graded: single ? condition.graded : "none",
+      certificate: single ? graded.certificate : null,
+      graded: single ? graded.graded : "none",
     };
   });
   return {
     listingId,
-    title: text(product.title, 160),
+    title:
+      title === null
+        ? null
+        : title
+            .replace(/[\u0000-\u001f]/gu, " ")
+            .trim()
+            .slice(0, 160) || null,
     format: text(terms.listingFormat, 32),
     marketplace: text(listing.marketplace, 32),
-    onHold: listing.listingOnHoldPolicies !== null && listing.listingOnHoldPolicies !== undefined,
-    lotSize: terms.lotSize === null || terms.lotSize === undefined ? null : (count(terms.lotSize) ?? incomplete()),
+    onHold: hold !== null,
+    lotSize: terms.lotSize === null ? null : (count(terms.lotSize) ?? unreadable()),
     items,
   };
 }
 
-type Progress = { resume?: LegacyProgress; save: (progress: LegacyProgress) => Promise<void> };
+type Progress = {
+  resume?: LegacyProgress;
+  save: (progress: LegacyProgress) => Promise<void>;
+  // Takes one call from the check's reservation before each request; false
+  // means the reservation is spent and the census stops without a request.
+  spend?: () => Promise<boolean>;
+};
 
 // Every active listing the seller has, whatever made it. A census only counts
 // when every page agrees on the total and none is short: a listing that slips
@@ -219,38 +292,43 @@ export async function discoverLegacyListings(
   const seen = new Map(state.listings.map((listing) => [listing.listingId, JSON.stringify(listing)]));
   while (!state.done) {
     signal.throwIfAborted();
-    if (state.page >= maximumPages) incomplete();
+    if (state.page >= maximumLegacyPages) incomplete();
     const input =
       state.page === 0
         ? { pagination: { maxPageSize: pageSize } }
         : { pagination: { pageCursor: state.cursor, pageIndex: state.page } };
+    if (progress?.spend && !(await progress.spend())) throw new EbaySetupError("census-deferred");
     const response = await post(listingSearchUrl, token, { query: activeListingsQuery, variables: { input } }, signal);
-    if (response.status !== 200) incomplete();
+    if (response.status === 429 || response.status >= 500) incomplete();
+    if (response.status !== 200) unreadable();
     const body = record(response.body);
-    if (body.errors !== undefined) incomplete();
-    const result = record(record(record(body.data).sellerListingSearch).activeListings);
-    if (result.__typename === "SellerListingSearchInvalidPageCursorError" && state.page > 0) {
+    // GraphQL reports refusals, including rate limits, as errors beside the data.
+    if (Object.hasOwn(body, "errors")) unreadable();
+    if (!Object.keys(body).every((key) => key === "data" || key === "extensions")) unreadable();
+    const search = fields(fields(body.data, ["sellerListingSearch"]).sellerListingSearch, ["activeListings"]);
+    const result = record(search.activeListings);
+    if (result.__typename === "SellerListingSearchInvalidPageCursorError") {
+      fields(result, ["__typename"]);
+      if (state.page === 0) unreadable();
       // An expired cursor starts the census again; it never skips ahead.
       await progress?.save({ cursor: null, page: 0, total: null, done: false, listings: [] });
       incomplete();
     }
-    if (result.__typename !== "SellerListings") incomplete();
+    fields(result, ["__typename", "listings", "pagination"]);
+    if (result.__typename !== "SellerListings") unreadable();
     const page = result.listings ?? [];
-    if (!Array.isArray(page) || page.length > pageSize) incomplete();
+    if (!Array.isArray(page) || page.length > pageSize) unreadable();
     const listings = state.listings.slice();
-    if (result.pagination === null || result.pagination === undefined) {
+    if (result.pagination === null) {
       // eBay omits pagination only when the seller has no active listings.
       if (page.length || state.page > 0) incomplete();
       state = { cursor: null, page: 1, total: 0, done: true, listings };
     } else {
-      const pagination = record(result.pagination);
-      const total = count(pagination.totalElements);
-      const next =
-        pagination.nextCursor === null || pagination.nextCursor === undefined
-          ? null
-          : (text(pagination.nextCursor, 2048) ?? incomplete());
-      if (total === null || total > maximumLegacyListings || (state.total !== null && total !== state.total))
-        incomplete();
+      const pagination = fields(result.pagination, ["nextCursor", "totalElements"]);
+      // A null total means eBay does not know it, which is not a census.
+      const total = count(pagination.totalElements) ?? unreadable();
+      const next = optionalText(pagination.nextCursor, 2048);
+      if (total > maximumLegacyListings || (state.total !== null && total !== state.total)) incomplete();
       for (const entry of page) {
         const listing = parseListing(entry);
         const shape = JSON.stringify(listing);
@@ -318,13 +396,13 @@ export async function migrateEbayListings(
       const answered = new Set<string>();
       for (const entry of responses) {
         const row = record(entry);
-        const listingId = text(row.listingId, 64);
+        const listingId = label(row.listingId, 64);
         if (!listingId || !batch.includes(listingId) || answered.has(listingId)) incomplete();
         answered.add(listingId);
         const status = count(row.statusCode);
         if (status === 200) {
           const items = row.inventoryItems;
-          if (!Array.isArray(items) || !items.some((item) => text(record(item).offerId, 64))) incomplete();
+          if (!Array.isArray(items) || !items.some((item) => label(record(item).offerId, 64))) incomplete();
           outcome.moved.push(listingId);
         } else if (status !== null && status >= 400 && status < 500)
           outcome.refused.push({ listingId, errorId: errorId(row.errors) });

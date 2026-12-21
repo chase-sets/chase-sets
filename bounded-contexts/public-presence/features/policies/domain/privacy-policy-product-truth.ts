@@ -31,6 +31,8 @@ export const privacyFactFamilies = [
   "provider-injected-client-storage",
   "cache-storage",
   "social-provider-profile",
+  // Seller data Chase Sets reads from a marketplace account the seller connects.
+  "connected-seller-account",
 ] as const;
 export type PrivacyFactFamily = (typeof privacyFactFamilies)[number];
 
@@ -186,6 +188,9 @@ export type PrivacyPilotEvidencedFact = Readonly<{
 }>;
 
 const pilotMarketplace = "deployables/corten-pilot/marketplace/src";
+// Channels' eBay seller connection is not a browser surface, so no inventory
+// family derives it; its reads are evidenced here the same way.
+const ebayConnection = "bounded-contexts/channels/features/ebay-connection";
 const pilotAdmin = "deployables/corten-pilot/admin/src";
 // The TypeScript inventory still derives Identity's writer. The Rust writers for
 // the same subject supplement those mandatory refs; they do not replace them.
@@ -390,6 +395,29 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
         ref: "deployables/corten-pilot/platform/src/ui/appearance.rs#notice-storage",
         token: "in sessionStorage as corten-notice",
         after: 1,
+      },
+    ],
+  },
+  {
+    factId: "ebay-listing-census",
+    reason:
+      "With the listing scope a seller grants, Channels reads every active eBay listing on the connected account, including ones made outside Chase Sets, keeps a hash of each custom label rather than the label, stores the check's results and records each check's call reservation.",
+    evidence: [
+      {
+        ref: `${ebayConnection}/domain/oauth.ts#listing-scope`,
+        token: '...(publication ? ["sell.inventory", "sell.listing.read"] : []),',
+      },
+      {
+        ref: `${ebayConnection}/api/legacy-discovery.ts#listing-search`,
+        token: 'export const listingSearchUrl = "https://graphqlapi.sandbox.ebay.com/graphql";',
+      },
+      { ref: `${ebayConnection}/api/legacy-discovery.ts#listing-fields`, token: "const listingFields = `", after: 22 },
+      { ref: `${ebayConnection}/api/legacy-discovery.ts#sku-hash`, token: "variation: sku && hash(sku)," },
+      { ref: `${ebayConnection}/domain/listing-matches.ts#census-row`, token: "title: listing.title,", after: 8 },
+      {
+        ref: `${ebayConnection}/read-model/listing-census-budget.ts#reservations`,
+        token: "CREATE TABLE IF NOT EXISTS channels_ebay_listing_census_reservations (",
+        after: 4,
       },
     ],
   },
@@ -673,6 +701,29 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     disclosures: [],
   },
 
+  {
+    factId: "ebay-listing-census",
+    classification: { noticeBoundary: "consumer-notice", factFamily: "connected-seller-account" },
+    inventorySubject: "ebay-listing-census",
+    evidenceRefs: pilotEvidenceRefs("ebay-listing-census"),
+    factualSummary:
+      "When a seller connects an eBay account with the listing scope, Channels reads every active listing on it through eBay's Listing API, including listings made outside Chase Sets: the listing ID, marketplace, format, lot size, hold status, title, card condition descriptors (grader, grade and certificate number), and for each item its eBay product ID, quantity available and fixed price. The seller's custom label (SKU) is kept only as a SHA-256 hash. The latest check's results stay with the seller's listing check until the next check replaces them, the scan records the eBay product IDs it holds back and the listings Chase Sets moved, and each check records its binding, kind and call counts for two days to stay within eBay's call limits.",
+    disclosures: [
+      {
+        sectionId: sourcesSection,
+        requiredTokens: [
+          "ebay",
+          "title",
+          "productId",
+          "quantityAvailable",
+          "fixedPrice",
+          "conditionDescriptors",
+          "sku",
+          "hash",
+        ],
+      },
+    ],
+  },
   {
     factId: "social-provider-google",
     classification: { noticeBoundary: "consumer-notice", factFamily: "social-provider-profile" },

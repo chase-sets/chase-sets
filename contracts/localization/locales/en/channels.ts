@@ -75,6 +75,16 @@ export const channelsEnglishTranslations = {
   "channels.ebay.matches.legacy.intro":
     "These were made in Seller Hub or another tool. Chase Sets holds matching stock so it’s never listed twice.",
   "channels.ebay.matches.legacy.none": "No other active eBay listings.",
+  "channels.ebay.matches.legacy.unreadable":
+    "We couldn’t read your eBay listings. Nothing was moved, and stock that could match them stays held. Check again later.",
+  "channels.ebay.matches.legacy.deferred":
+    "This check stopped reading your eBay listings to stay within eBay’s request limits. Nothing was moved, and stock that could match them stays held. Check again later.",
+  "channels.ebay.matches.deferred.seller-cooldown":
+    "You checked eBay a moment ago, so these are your latest results. Check again in a few minutes.",
+  "channels.ebay.matches.deferred.seller-daily":
+    "You’ve used today’s eBay checks for this account, so these are your latest results. Check again tomorrow.",
+  "channels.ebay.matches.deferred.app-daily":
+    "Chase Sets has reached today’s eBay request limit, so these are your latest results. Check again tomorrow.",
   "channels.ebay.matches.legacy.needs_access":
     "Reconnect eBay so Chase Sets can check listings made in Seller Hub or other tools. Until then, only stock Chase Sets already manages is published.",
   "channels.ebay.matches.legacy.reconnect": "Reconnect eBay",
@@ -109,6 +119,12 @@ export const channelsEnglishTranslations = {
     "Add the grader, grade and certificate number in Seller Hub, then check again.",
   "channels.ebay.matches.legacy.blocker.duplicate":
     "This graded card is listed more than once on eBay. End the extra listing in Seller Hub.",
+  "channels.ebay.matches.legacy.blocker.listed-twice":
+    "This item is already on another live eBay listing. End the extra listing in Seller Hub, then check again.",
+  "channels.ebay.matches.legacy.blocker.unmatched":
+    "This exact card isn’t in your inventory. Add it to your inventory, then check again.",
+  "channels.ebay.matches.legacy.blocker.stock":
+    "Your inventory doesn’t have this copy in the listed quantity and grade. Correct the listing or your inventory, then check again.",
   "channels.ebay.matches.legacy.moved": "Moved {count} listings. Check again to link them to your inventory.",
   "channels.ebay.matches.legacy.moved_single": "Moved 1 listing. Check again to link it to your inventory.",
   "channels.ebay.matches.legacy.refused":

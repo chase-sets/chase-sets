@@ -14,7 +14,7 @@ import {
   type ListingCheckpoint,
   type Scan,
 } from "../domain/listing-matches";
-import type { LegacyCensus } from "../domain/legacy-listings";
+import { censusLimits, type CensusLimits, type LegacyCensus } from "../domain/legacy-listings";
 import { EbaySetupError } from "../domain/setup-material";
 import { lockEbayConnectionBinding } from "../read-model/binding";
 import { matchingStock, linkVersion, readScanHead } from "../read-model/listing-matches";
@@ -30,6 +30,7 @@ import {
   listingCheck,
   saveProgress,
 } from "../read-model/listing-checks";
+import { spendListingCensusCall } from "../read-model/listing-census-budget";
 import { discoverEbayOffers } from "./listing-discovery";
 import { discoverLegacyListings, migrateEbayListings, postEbayJson, type EbayPost } from "./legacy-discovery";
 import { readEbaySetupJson, type SetupRead } from "./setup-listing";
@@ -41,6 +42,7 @@ export function createEbayListingMatches(deps: {
   read?: SetupRead;
   post?: EbayPost;
   resolveBuffer?: (db: PgQueryable) => Promise<ChannelStockAllocationBufferPolicyValue>;
+  censusLimits?: CensusLimits;
 }) {
   const prepare = async (target: SetupTarget, db: PgQueryable, rowId: string, generation: number) => {
     const binding = await lockEbayConnectionBinding(db, target.connectionId);
@@ -94,23 +96,32 @@ export function createEbayListingMatches(deps: {
         command && action
           ? { action, context: { tenantId: command.context.tenantId, audit: command.context.audit } }
           : undefined,
+        before.census ? (deps.censusLimits ?? censusLimits) : null,
       );
-      if (receipt) return receipt;
-      const prior = before.head?.payload;
-      const current =
-        prior?.connectionId === target.connectionId && prior.setupGeneration === before.scope.setupGeneration;
-      return {
-        summary: true,
-        linked: current ? prior.assigned.length : 0,
-        needsAccess: !before.scope.writable,
-        held:
-          !current ||
-          prior.unidentified ||
-          prior.heldItems.length > 0 ||
-          prior.heldProducts.length > 0 ||
-          prior.legacy !== "complete" ||
-          prior.assigned.some((link) => !link.managed),
+      const summary = () => {
+        const prior = before.head?.payload;
+        const current =
+          prior?.connectionId === target.connectionId && prior.setupGeneration === before.scope.setupGeneration;
+        return {
+          summary: true,
+          linked: current ? prior.assigned.length : 0,
+          needsAccess: !before.scope.writable,
+          held:
+            !current ||
+            prior.unidentified ||
+            prior.heldItems.length > 0 ||
+            prior.heldProducts.length > 0 ||
+            prior.legacy !== "complete" ||
+            prior.assigned.some((link) => !link.managed),
+        };
       };
+      // Out of census calls: nothing starts and the last results stay on screen with the reason.
+      if (receipt && "deferred" in receipt)
+        return {
+          ...((await listingCheck(db, target, before.scope.bindingId, before.fence)) ?? summary()),
+          deferred: receipt.deferred,
+        };
+      return receipt ?? summary();
     });
   }
 
@@ -158,15 +169,27 @@ export function createEbayListingMatches(deps: {
         skus,
       });
       // The census resumes only with the inventory census it was saved beside.
-      const census: LegacyCensus = before.census
-        ? {
+      // Each request spends one call of the reservation taken when the check started.
+      const reservation = job.censusReservation;
+      const readCensus = async (): Promise<LegacyCensus> => {
+        if (!before.census) return { status: "needs-access" };
+        try {
+          return {
             status: "complete",
             listings: await discoverLegacyListings(deps.post ?? postEbayJson, before.token, signal, {
               resume: latest?.legacy,
               save: (legacy) => save({ ...latest!, legacy }),
+              spend: async () => reservation !== null && (await spendListingCensusCall(deps.db, reservation)),
             }),
-          }
-        : { status: "needs-access" };
+          };
+        } catch (error) {
+          // Neither leaves anything to move: matching stock stays held.
+          if (error instanceof EbaySetupError && error.code === "legacy-unreadable") return { status: "unreadable" };
+          if (error instanceof EbaySetupError && error.code === "census-deferred") return { status: "deferred" };
+          throw error;
+        }
+      };
+      const census = await readCensus();
       const identities = [
         ...offers,
         ...(census.status === "complete"

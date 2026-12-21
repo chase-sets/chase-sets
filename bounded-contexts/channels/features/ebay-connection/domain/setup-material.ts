@@ -16,7 +16,11 @@ export class EbaySetupError extends Error {
       | "credential-not-current"
       | "read-only"
       | "move-unconfirmed"
-      | "adoption-uncertain",
+      | "adoption-uncertain"
+      // The listing census answered in a shape Chase Sets does not read.
+      | "legacy-unreadable"
+      // The check's reserved listing census calls ran out.
+      | "census-deferred",
   ) {
     super(code);
   }

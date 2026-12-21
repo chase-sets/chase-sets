@@ -508,6 +508,7 @@ The **Manual Sync Panel** is the authorized Channel Connection surface for compo
 ## Channel Inbound Clamp
 
 A **Channel Inbound Clamp** is the Marketplace-owned, revision-fenced pause of every active account Listing represented by a genuine Channel Sync Run while Channel Inbound Coverage is dark.
+
 ## Channel Drift
 
 **Channel Drift** is a divergence between a Channel Listing Link's expected material state and qualified channel-reported state. Inline comparison uses complete channel-state authority. Claimed Live comparison uses present-row source authority: a current, uniquely identified USD row from one bound snapshot, fully read within local bounds, with authoritative applied membership. Provider census remains unverified; local row counts, quantity sums and all-applied presence never establish it. An absent applied claimed row is `source-unavailable`, even at expected zero, not structural or inferred zero. Present unlinked rows retain structural attention. Revisionless rows never authorize automatic repair. Exact accepted observed/full-expected pairs can remain in-sync, but clean still requires the full expected set applied, present and in-sync, current capture, independently complete sales authority and no unresolved findings.
@@ -571,14 +572,27 @@ Trading API or other tools that the Inventory API cannot see. Each such
 **legacy listing** holds the stock and eBay products it could be, never links
 or ends anything, and disappearing from the census never implies a sale. A
 grant without the census scope leaves the census as needs-access, which keeps
-unmanaged stock held until the seller reconnects.
+unmanaged stock held until the seller reconnects. An answer in a shape Channels
+does not read leaves it unreadable, and a check that runs out of its reserved
+census calls leaves it deferred; both hold stock like needs-access and move nothing.
+
+## eBay Listing Census Budget
+
+An **eBay Listing Census Budget** reserves a check's worst-case Listing API calls
+before the check starts, per seller (a cooldown between scans and a daily number
+of checks) and across the application (a daily call total well under eBay's
+documented limit). Each request spends one call; the check settles its
+reservation to what it used. A check the budget refuses does not start, and the
+seller sees the last results with the reason.
 
 ## eBay Listing Move
 
 An **eBay Listing Move** is the seller's confirmed, one-way request that eBay's
 bulkMigrateListing convert an eligible legacy listing (fixed price, eBay US,
 one item with a custom label, not on hold) into Inventory API objects without
-relisting it. The scan records moved listing IDs so their offers can link
+relisting it. Chase Sets offers a move only when the listing names exact Catalog
+stock in the listed quantity and grade and no other live eBay listing carries the
+same custom label, eBay product or copy. The scan records moved listing IDs so their offers can link
 despite the location eBay created for the move. A move whose outcome is
 uncertain is never repeated automatically; the next check shows what moved.
 

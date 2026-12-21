@@ -931,10 +931,10 @@
       "owner": "channels",
       "risk": "critical",
       "strategy": "snapshot-return",
-      "surfaces": ["api-client:bounded-contexts/channels/features/ebay-connection/api/legacy-discovery.ts:POST H92d43d95a0bd#1"],
+      "surfaces": ["api-client:bounded-contexts/channels/features/ebay-connection/api/legacy-discovery.ts:POST Hb44fa85eb449#1"],
       "visibleDestination": { "description": "The matching page that confirmed a move shows how many listings eBay moved and why it refused any. The next check shows moved listings as Inventory offers to link; listings that stay on eBay keep their reason and one action." },
       "proof": {
-        "authoritativeResponse": "The listing census is a read. A move runs only after the seller's one-way confirmation is checked against the current proof in the locked matching transaction, outside any transaction and at most once per confirmation. eBay's per-listing answers are the outcome; an uncertain answer is never retried and the scan records only listings eBay reported moved.",
+        "authoritativeResponse": "The listing census is a read, budgeted by a call reservation taken before the check starts; an unreadable or deferred census issues no move. A move runs only after the seller's one-way confirmation is checked against the current proof in the locked matching transaction, outside any transaction and at most once per confirmation. eBay's per-listing answers are the outcome; an uncertain answer is never retried and the scan records only listings eBay reported moved.",
         "tests": [
           "bounded-contexts/channels/features/ebay-connection/tests/legacy-listings.test.ts",
           "bounded-contexts/channels/features/ebay-connection/tests/listing-matches.db.test.ts"

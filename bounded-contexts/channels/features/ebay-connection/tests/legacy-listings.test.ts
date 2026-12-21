@@ -6,9 +6,16 @@ import {
   listingSearchUrl,
   migrateEbayListings,
   migrateUrl,
+  postEbayJson,
   type EbayPost,
 } from "../api/legacy-discovery";
-import type { EbayLegacyListing, LegacyCensus, LegacyProgress } from "../domain/legacy-listings";
+import {
+  censusDeferral,
+  censusLimits,
+  type EbayLegacyListing,
+  type LegacyCensus,
+  type LegacyProgress,
+} from "../domain/legacy-listings";
 import { matchEbayListings, parseMatchCommand, type EbayOffer, type Scan, type Stock } from "../domain/listing-matches";
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -135,7 +142,7 @@ describe("listing census of listings made outside the Inventory API", () => {
     expect(await discoverLegacyListings(poster([empty]), "t", signal())).toEqual([]);
   });
 
-  it("refuses a census that could hide a listing", async () => {
+  it("retries a census that could hide a listing", async () => {
     const cases: { status: number; body: unknown }[][] = [
       [page([graphListing("1")], 2, "c1"), page([graphListing("2")], 3, null)],
       [page([graphListing("1")], 3, "c1"), page([graphListing("2")], 3, null)],
@@ -143,25 +150,8 @@ describe("listing census of listings made outside the Inventory API", () => {
       [page([graphListing("1")], 1, "c1")],
       [page([graphListing("1")], 2, "c1"), page([graphListing("1", { marketplace: "EBAY_GB" })], 2, null)],
       [page([graphListing("1")], 6000, "c1")],
-      [{ status: 200, body: { errors: [{ message: "denied" }], data: null } }],
       [{ status: 500, body: {} }],
-      [
-        {
-          status: 200,
-          body: {
-            data: {
-              sellerListingSearch: {
-                activeListings: {
-                  __typename: "SellerListingSearchInvalidInput",
-                  errorCode: "SELLER_LISTING_SEARCH_INVALID_INPUT",
-                },
-              },
-            },
-          },
-        },
-      ],
-      [page([{ listingId: "1", listing: { ...graphListing("1").listing, listingId: "2" } }], 1, null)],
-      [page([graphListing("1", { items: [] })], 1, null)],
+      [{ status: 429, body: {} }],
     ];
     for (const pages of cases)
       await expect(discoverLegacyListings(poster(pages), "t", signal()), JSON.stringify(pages)).rejects.toThrow(
@@ -184,7 +174,7 @@ describe("listing census of listings made outside the Inventory API", () => {
       body: {
         data: {
           sellerListingSearch: {
-            activeListings: { __typename: "SellerListingSearchInvalidPageCursorError", errorCode: "INVALID_CURSOR" },
+            activeListings: { __typename: "SellerListingSearchInvalidPageCursorError" },
           },
         },
       },
@@ -205,10 +195,12 @@ describe("listing census of listings made outside the Inventory API", () => {
             {
               conditionDescriptor: { conditionDescriptorId: "27501" },
               conditionDescriptorValues: [{ conditionDescriptorValueId: "275010" }],
+              additionalInformation: null,
             },
             {
               conditionDescriptor: { conditionDescriptorId: "27502" },
               conditionDescriptorValues: [{ conditionDescriptorValueId: "275020" }],
+              additionalInformation: null,
             },
             {
               conditionDescriptor: { conditionDescriptorId: "27503" },
@@ -227,6 +219,7 @@ describe("listing census of listings made outside the Inventory API", () => {
             {
               conditionDescriptor: { conditionDescriptorId: "27502" },
               conditionDescriptorValues: [{ conditionDescriptorValueId: "275020" }],
+              additionalInformation: null,
             },
           ],
         },
@@ -253,6 +246,157 @@ describe("listing census of listings made outside the Inventory API", () => {
     expect(byId.get("auction")!.format).toBe("AUCTION");
     expect(byId.get("multi")!.items.map((i) => i.variation)).toEqual([sha("item-a"), null]);
     expect(byId.get("label")!.items[0]!.variation).toBeNull();
+  });
+  it("reads nothing from an answer in a shape it does not recognize, and never retries it", async () => {
+    const result = (activeListings: unknown) => ({
+      status: 200,
+      body: { data: { sellerListingSearch: { activeListings } } },
+    });
+    const listing = graphListing("1").listing;
+    const item = listing.items[0]!;
+    const cases: unknown[] = [
+      { status: 403, body: {} },
+      { status: 200, body: { errors: [{ message: "denied", extensions: { category: "REQUEST" } }], data: null } },
+      { status: 200, body: { data: null } },
+      { status: 200, body: { data: { sellerListingSearch: { activeListings: null } } } },
+      { status: 200, body: { ...page([], 0, null).body, unexpected: true } },
+      result({ __typename: "SellerListingSearchInvalidInput" }),
+      // A cursor refusal on the first page is a request Chase Sets got wrong.
+      result({ __typename: "SellerListingSearchInvalidPageCursorError" }),
+      result({ __typename: "SellerListingsV2", listings: [], pagination: null }),
+      result({ __typename: "SellerListings", listings: [graphListing("1")] }),
+      result({ __typename: "SellerListings", listings: [graphListing("1")], pagination: { nextCursor: null } }),
+      result({
+        __typename: "SellerListings",
+        listings: [graphListing("1")],
+        pagination: { nextCursor: null, totalElements: null },
+      }),
+      page([{ listingId: "1", listing: null }], 1, null),
+      page([{ listingId: "1", listing: { __typename: "AuctionListing", listingId: "1" } }], 1, null),
+      page([{ ...graphListing("1"), extra: 1 }], 1, null),
+      page([graphListing("1", { extra: 1 })], 1, null),
+      page([{ listingId: "1", listing: { ...listing, marketplace: undefined } }], 1, null),
+      page([{ listingId: "1", listing: { ...listing, listingId: "2" } }], 1, null),
+      page([graphListing("1", { items: [] })], 1, null),
+      page([graphListing("1", { listingTerms: null })], 1, null),
+      page([graphListing("1", { sellerProduct: null })], 1, null),
+      page([graphListing("1", { sellerProduct: { title: 7, itemCondition: null } })], 1, null),
+      page(
+        [graphListing("1", { sellerProduct: { title: "x", itemCondition: { conditionDescriptors: null } } })],
+        1,
+        null,
+      ),
+      page([graphListing("1", { items: [{ ...item, itemTerms: null }] })], 1, null),
+      page(
+        [graphListing("1", { items: [{ ...item, itemTerms: { ...item.itemTerms, availability: null } }] })],
+        1,
+        null,
+      ),
+      page(
+        [graphListing("1", { items: [{ ...item, itemTerms: { ...item.itemTerms, pricingTerms: null } }] })],
+        1,
+        null,
+      ),
+      page(
+        [
+          graphListing("1", {
+            items: [{ ...item, itemTerms: { ...item.itemTerms, availability: { quantityAvailable: -1 } } }],
+          }),
+        ],
+        1,
+        null,
+      ),
+      page([graphListing("1", { items: [{ ...item, sku: 5 }] })], 1, null),
+      page(
+        [graphListing("1", { items: [{ ...item, itemSellerProduct: { productIdentifiers: { ebayProduct: {} } } }] })],
+        1,
+        null,
+      ),
+    ];
+    for (const answer of cases) {
+      const post = poster([answer as { status: number; body: unknown }]);
+      await expect(discoverLegacyListings(post, "t", signal()), JSON.stringify(answer)).rejects.toThrow(
+        "legacy-unreadable",
+      );
+      expect(post).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("selects only fields eBay documents for each refusal type", () => {
+    expect(activeListingsQuery).not.toContain("errorCode");
+    expect(activeListingsQuery).not.toMatch(/\.\.\. on SellerListingSearchInvalid/u);
+  });
+
+  it("reads documented nullable fields, numeric amounts and a title with control characters", async () => {
+    const listing = graphListing("1", {
+      sellerProduct: { title: "Line\none", itemCondition: null },
+      items: [
+        {
+          sku: null,
+          itemSellerProduct: null,
+          itemTerms: {
+            availability: { quantityAvailable: null },
+            pricingTerms: { fixedPrice: { original: { value: 7.5, currency: "USD" } } },
+          },
+        },
+      ],
+    });
+    const [read] = await discoverLegacyListings(poster([page([listing], 1, null)]), "t", signal());
+    expect(read).toMatchObject({
+      title: "Line one",
+      items: [{ variation: null, product: null, quantity: null, priceUsd: "7.5", certificate: null, graded: "none" }],
+    });
+  });
+
+  it("stops before a request once the check's reserved census calls are spent", async () => {
+    const post = poster([page([graphListing("1")], 2, "c1")]);
+    let left = 1;
+    await expect(
+      discoverLegacyListings(post, "t", signal(), { save: async () => {}, spend: async () => left-- > 0 }),
+    ).rejects.toThrow("census-deferred");
+    expect(post).toHaveBeenCalledOnce();
+  });
+
+  it("names the marketplace only on Listing API requests", async () => {
+    const fetches: { url: string; headers: Record<string, string> }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: { headers: Record<string, string> }) => {
+        fetches.push({ url, headers: init.headers });
+        return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+      }),
+    );
+    try {
+      await postEbayJson(listingSearchUrl, "t", {}, signal());
+      await postEbayJson(migrateUrl, "t", {}, signal());
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(fetches.map(({ url, headers }) => [url, headers["X-EBAY-C-MARKETPLACE-ID"]])).toEqual([
+      [listingSearchUrl, "EBAY_US"],
+      [migrateUrl, undefined],
+    ]);
+  });
+});
+
+describe("the listing census budget", () => {
+  const usage = { sinceScanSeconds: null, sellerChecks: 0, appCalls: 0 };
+  it("stays well under eBay's daily Listing API limit and spaces each seller's scans", () => {
+    expect(censusLimits.appCallsPerDay).toBeLessThanOrEqual(2500);
+    expect(censusLimits.callsPerCheck * 3).toBeLessThan(censusLimits.appCallsPerDay);
+    expect(censusDeferral(usage, "scan")).toBeNull();
+    expect(
+      censusDeferral({ ...usage, appCalls: censusLimits.appCallsPerDay - censusLimits.callsPerCheck }, "scan"),
+    ).toBeNull();
+    expect(
+      censusDeferral({ ...usage, appCalls: censusLimits.appCallsPerDay - censusLimits.callsPerCheck + 1 }, "review"),
+    ).toBe("app-daily");
+    expect(censusDeferral({ ...usage, sellerChecks: censusLimits.sellerChecksPerDay - 1 }, "adopt")).toBeNull();
+    expect(censusDeferral({ ...usage, sellerChecks: censusLimits.sellerChecksPerDay }, "adopt")).toBe("seller-daily");
+    expect(censusDeferral({ ...usage, sinceScanSeconds: 10 }, "scan")).toBe("seller-cooldown");
+    // A confirmation follows the seller's own preview, so only scans are spaced.
+    expect(censusDeferral({ ...usage, sinceScanSeconds: 10 }, "adopt")).toBeNull();
+    expect(censusDeferral({ ...usage, sinceScanSeconds: censusLimits.cooldownSeconds }, "scan")).toBeNull();
   });
 });
 
@@ -466,10 +610,11 @@ describe("matching listings made outside the Inventory API", () => {
 
   it("moves only listings the seller chose from the current preview, and only when writable", () => {
     const listings = census(legacyListing("ok"), legacyListing("auction", { format: "AUCTION" }));
-    const first = scan([], [], listings);
+    const items = [stock("mine", "epid-ok")];
+    const first = scan([], items, listings);
     const key = first.screen.legacy.rows[0]!.adoptKey!;
     const adopt = (proof: string, choices: string[], legacy = listings, target = scope) =>
-      matchEbayListings(target, [], [], first.scan, { intent: "adopt", proof, choices, confirm: true }, legacy);
+      matchEbayListings(target, [], items, first.scan, { intent: "adopt", proof, choices, confirm: true }, legacy);
     const chosen = adopt(first.scan.proof, [key]);
     expect(chosen.adopt).toEqual(["ok"]);
     expect(chosen.approved).toEqual([]);
@@ -482,9 +627,9 @@ describe("matching listings made outside the Inventory API", () => {
     expect(() => adopt(first.scan.proof, [key], listings, { ...scope, writable: false })).toThrow(
       "generation-conflict",
     );
-    expect(scan([], [], listings).screen.legacy.rows[0]!.adoptKey).toBe(key);
+    expect(scan([], items, listings).screen.legacy.rows[0]!.adoptKey).toBe(key);
     expect(
-      matchEbayListings({ ...scope, writable: false }, [], [], null, { intent: "scan" }, listings).screen.legacy
+      matchEbayListings({ ...scope, writable: false }, [], items, null, { intent: "scan" }, listings).screen.legacy
         .rows[0]!.adoptKey,
     ).toBeNull();
   });
@@ -499,6 +644,96 @@ describe("matching listings made outside the Inventory API", () => {
     expect(next.scan.adopted).toEqual(["123"]);
     // Once the listing is gone from both reads, the marker goes too.
     expect(scan([], [item], census(), next.scan).scan).not.toHaveProperty("adopted");
+  });
+
+  it("never moves a listing whose SKU, product or copy is already on another live eBay listing", () => {
+    const blocker = (offers: EbayOffer[], items: Stock[], ...listings: EbayLegacyListing[]) =>
+      scan(offers, items, census(...listings)).screen.legacy.rows.map((row) => [row.title, row.blocker, row.adoptKey]);
+    const items = [stock("one", "epid-a"), stock("two", "epid-b")];
+    // The Inventory API already sells the same SKU, or the same product under another listing ID.
+    expect(blocker([{ ...offer, variation: sha("sku-a") }], items, legacyListing("a"))).toEqual([
+      ["Seller Hub a", "listed-twice", null],
+    ]);
+    expect(blocker([{ ...offer, product: "epid-a" }], items, legacyListing("a"))).toEqual([
+      ["Seller Hub a", "listed-twice", null],
+    ]);
+    // An offer identified only by the item ID it uses as a SKU is the same copy.
+    expect(blocker([{ ...offer, product: null, variation: sha("one") }], items, legacyListing("a"))).toEqual([
+      ["Seller Hub a", "listed-twice", null],
+    ]);
+    // Two listings outside the Inventory API for one product or one SKU both stay.
+    expect(
+      blocker([], items, legacyListing("a"), legacyListing("b", {}, { product: "epid-a" })).map((row) => row[1]),
+    ).toEqual(["listed-twice", "listed-twice"]);
+    expect(
+      blocker([], items, legacyListing("a"), legacyListing("b", {}, { variation: sha("sku-a") })).map((row) => row[1]),
+    ).toEqual(["listed-twice", "listed-twice"]);
+    // Unrelated listings of other products still move.
+    expect(blocker([offer], items, legacyListing("a"), legacyListing("b")).map((row) => row[1])).toEqual([null, null]);
+  });
+
+  it("moves two slabs of one product when their certificates differ", () => {
+    const slabs = [
+      stock("psa-1", "epid-a", { graded: true, certificate: "111" }),
+      stock("psa-2", "epid-a", { graded: true, certificate: "222" }),
+    ];
+    const rows = scan(
+      [],
+      slabs,
+      census(
+        legacyListing("a", {}, { certificate: "111", graded: "complete" }),
+        legacyListing("b", {}, { product: "epid-a", certificate: "222", graded: "complete" }),
+      ),
+    ).screen.legacy.rows;
+    expect(rows.map((row) => [row.blocker, row.adoptKey !== null])).toEqual([
+      [null, true],
+      [null, true],
+    ]);
+  });
+
+  it("holds a listing whose eBay product is not exactly in the seller's inventory", () => {
+    const result = scan([], [stock("other", "epid-other")], census(legacyListing("unknown")));
+    expect(result.screen.legacy.rows).toEqual([
+      expect.objectContaining({ match: "missing", matches: 0, blocker: "unmatched", adoptKey: null }),
+    ]);
+    expect(result.scan).toMatchObject({ heldProducts: ["epid-unknown"], unidentified: false });
+    expect(result.screen).toMatchObject({ held: true, unknown: 0 });
+    // Without a product or a SKU naming a Chase Sets item, the listing is a question, not a move.
+    const unnamed = scan([], [], census(legacyListing("x", {}, { product: null }))).screen.legacy.rows[0]!;
+    expect(unnamed).toMatchObject({ match: "unknown", blocker: "unmatched", adoptKey: null });
+  });
+
+  it("holds a listing when the inventory does not have this copy in the listed quantity and grade", () => {
+    const rows = (items: Stock[], item = {}) =>
+      scan([], items, census(legacyListing("a", {}, item))).screen.legacy.rows.map((row) => [
+        row.blocker,
+        row.matches,
+        row.adoptKey,
+      ]);
+    expect(rows([stock("one", "epid-a", { quantity: 2 })])).toEqual([["stock", 1, null]]);
+    expect(rows([stock("one", "epid-a")], { certificate: "55", graded: "complete" })).toEqual([["stock", 1, null]]);
+    expect(
+      rows([stock("one", "epid-a", { graded: true, certificate: "56" })], { certificate: "55", graded: "complete" }),
+    ).toEqual([["stock", 1, null]]);
+  });
+
+  it("moves nothing when the census was unreadable or deferred, and holds the stock", () => {
+    for (const status of ["unreadable", "deferred"] as const) {
+      const result = scan([], [stock("one", "epid-a")], { status });
+      expect(result.screen.legacy).toEqual({ census: status, adoptable: 0, rows: [] });
+      expect(result.screen.held).toBe(true);
+      expect(result.scan.legacy).toBe(status);
+      expect(() =>
+        matchEbayListings(
+          scope,
+          [],
+          [stock("one", "epid-a")],
+          result.scan,
+          { intent: "adopt", proof: result.scan.proof, choices: [sha("x")], confirm: true },
+          { status },
+        ),
+      ).toThrow("generation-conflict");
+    }
   });
 
   it("parses a move confirmation strictly", () => {

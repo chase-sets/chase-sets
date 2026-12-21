@@ -5,6 +5,8 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { SetupTarget } from "./setup-reconciliation-connection";
 import type { ListingCheckpoint, matchEbayListings, parseMatchCommand } from "../domain/listing-matches";
 import { EbaySetupError } from "../domain/setup-material";
+import type { CensusDeferral, CensusLimits } from "../domain/legacy-listings";
+import { reserveListingCensus, settleListingCensus } from "./listing-census-budget";
 
 // One mutable row per seller binding. Private SKU lookup survives a reconnect;
 // observations and consent live only until this attempt completes or fails.
@@ -49,6 +51,8 @@ type Claim = SetupTarget & {
   attempts: number;
   restarts: number;
   remainingMs: number;
+  // Null for a check started without the census scope (or before reservations existed).
+  censusReservation: string | null;
 };
 
 export async function listingCheck(
@@ -57,20 +61,50 @@ export async function listingCheck(
   bindingId: string,
   fence: string,
   request?: Request,
-): Promise<Status | Result | null> {
+  // The census budget, when this check will read listings made outside the Inventory API.
+  census?: CensusLimits | null,
+): Promise<Status | Result | { deferred: CensusDeferral } | null> {
   const keys = [bindingId, target.accountId, target.connectionId, fence];
   if (request) {
+    let reservation: string | null = null;
+    // The same rule the insert below applies, decided under the row lock so
+    // a reservation is taken only for a check that actually starts.
+    const { rows } = await db.query<{
+      state: string;
+      fence: string;
+      account_id: string;
+      census_reservation: string | null;
+    }>(
+      `SELECT state,fence,account_id,census_reservation FROM channels_ebay_listing_checks
+   WHERE binding_id=$1 FOR UPDATE`,
+      [bindingId],
+    );
+    const row = rows[0];
+    const starts =
+      !row ||
+      (row.account_id === target.accountId &&
+        (row.state !== "checking" || row.fence !== fence) &&
+        (request.action.intent === "scan" || row.state === "complete"));
+    if (starts && census) {
+      const reserved = await reserveListingCensus(db, bindingId, request.action.intent, census);
+      if ("deferred" in reserved) return reserved;
+      reservation = reserved.reservationId;
+    }
+    // A replaced check can no longer spend what it reserved.
+    if (starts && row?.census_reservation) await settleListingCensus(db, row.census_reservation);
     const result = await db.query<Status>(
-      `INSERT INTO channels_ebay_listing_checks AS c(binding_id,account_id,connection_id,fence,request,state)
-    VALUES($1,$2,$3,$4,$5,'checking') ON CONFLICT(binding_id) DO UPDATE SET
+      `INSERT INTO channels_ebay_listing_checks AS c(binding_id,account_id,connection_id,fence,request,state,census_reservation)
+    VALUES($1,$2,$3,$4,$5,'checking',$6) ON CONFLICT(binding_id) DO UPDATE SET
     connection_id=$3,fence=$4,request=$5,state='checking',checked=0,total=NULL,checkpoint=NULL,
-    lease_id=NULL,due_at=now(),attempts=0,restarts=0,deadline_at=now()+interval '15 minutes',result=NULL
+    lease_id=NULL,due_at=now(),attempts=0,restarts=0,deadline_at=now()+interval '15 minutes',result=NULL,
+    census_reservation=$6
     WHERE c.account_id=$2 AND (c.state<>'checking' OR c.fence<>$4)
       AND ($5::jsonb->'action'->>'intent'='scan' OR c.state='complete')
     RETURNING state,checked,total`,
-      [...keys, JSON.stringify(request)],
+      [...keys, JSON.stringify(request), reservation],
     );
     if (result.rows[0]) return result.rows[0];
+    if (reservation) await settleListingCensus(db, reservation);
   }
   const { rows } = await db.query<
     Omit<Status, "state"> & {
@@ -106,7 +140,7 @@ export async function claimCheck(db: PgQueryable) {
      ELSE least(deadline_at,now()+interval '90 seconds') END
    FROM next_job WHERE c.binding_id=next_job.binding_id
    RETURNING c.binding_id AS "bindingId",account_id AS "accountId",connection_id AS "connectionId",
-   fence,request,lease_id AS lease,checkpoint,skus,attempts,restarts,
+   fence,request,lease_id AS lease,checkpoint,skus,attempts,restarts,census_reservation AS "censusReservation",
    greatest(0,floor(extract(epoch FROM deadline_at-now())*1000))::integer AS "remainingMs"`,
     [randomUUID()],
   );
@@ -155,6 +189,7 @@ export async function finishCheck(
     [job.bindingId, job.lease, JSON.stringify(result), fence, skus && JSON.stringify(skus)],
   );
   if (!rows.length) throw new EbaySetupError("generation-conflict");
+  if (job.censusReservation) await settleListingCensus(db, job.censusReservation);
 }
 
 export async function interruptCheck(db: PgQueryable, job: Claim, reason: string) {
@@ -172,5 +207,7 @@ export async function interruptCheck(db: PgQueryable, job: Claim, reason: string
    WHERE binding_id=$1 AND lease_id=$2 AND due_at>clock_timestamp() RETURNING state`,
     [job.bindingId, job.lease, reason],
   );
-  return rows.length === 1 && rows[0]!.state !== "checking";
+  const finished = rows.length === 1 && rows[0]!.state !== "checking";
+  if (finished && job.censusReservation) await settleListingCensus(db, job.censusReservation);
+  return finished;
 }

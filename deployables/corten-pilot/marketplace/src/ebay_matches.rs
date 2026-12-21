@@ -40,12 +40,16 @@ pub struct Matches {
     pub legacy: Option<Legacy>,
     /// What a confirmed move did, on the screen that confirmed it.
     pub adoption: Option<Adoption>,
+    /// Why a requested check did not start (`seller-cooldown`, `seller-daily` or `app-daily`): the
+    /// screen is the last result. Absent from a Channels that predates the listing census budget.
+    pub deferred: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Legacy {
-    /// `complete` or `needs-access` (the grant predates the census scope).
+    /// `complete`, `needs-access` (the grant predates the census scope), `unreadable` (eBay answered in a
+    /// shape Channels does not read) or `deferred` (the check ran out of reserved census calls).
     pub census: String,
     pub adoptable: usize,
     pub rows: Vec<LegacyListing>,
@@ -60,7 +64,7 @@ pub struct LegacyListing {
     pub certificate: Option<String>,
     #[serde(default)]
     pub items: usize,
-    /// `matched`, `unknown` or `unmatched` against the seller's inventory.
+    /// `matched`, `missing` (an eBay product the inventory does not have), `unknown` or `unmatched`.
     #[serde(rename = "match")]
     pub identity: String,
     #[serde(default)]

@@ -25328,26 +25328,33 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     if rest == "connections/ebay_interrupted/listing-matches" {
         return Some(Json(json!({"state":"failed","checked":64,"total":245,"reason":"incomplete"})).into_response());
     }
-    if rest == "connections/ebay_legacy/listing-matches" || rest == "connections/ebay_census/listing-matches" {
+    let census = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/listing-matches"));
+    if let Some(case @ ("ebay_legacy" | "ebay_census" | "ebay_unreadable" | "ebay_deferred")) = census {
         if body.contains(r#""intent":"adopt""#) && body.contains(r#""confirm":false"#) {
             return Some((StatusCode::CONFLICT, Json(json!({"error":{"code":"move-unconfirmed"}}))).into_response());
         }
         let adopted = body.contains(r#""intent":"adopt""#);
-        let legacy = if rest.starts_with("connections/ebay_census") {
-            json!({"census":"needs-access","adoptable":0,"rows":[]})
-        } else {
-            json!({"census":"complete","adoptable":1,"rows":[
+        let legacy = match case {
+            "ebay_census" => json!({"census":"needs-access","adoptable":0,"rows":[]}),
+            "ebay_unreadable" => json!({"census":"unreadable","adoptable":0,"rows":[]}),
+            "ebay_deferred" => json!({"census":"deferred","adoptable":0,"rows":[]}),
+            _ => json!({"census":"complete","adoptable":1,"rows":[
                 {"title":"Charizard · Base Set 4/102","quantity":1,"priceUsd":"320.00","items":1,"match":"matched","matches":1,"blocker":null,"adoptKey":"adopt-charizard"},
                 {"title":"Mewtwo · Base Set 10/102","quantity":1,"priceUsd":"40.00","items":1,"match":"matched","matches":0,"blocker":"format","adoptKey":null},
-                {"title":"Mystery lot","quantity":2,"priceUsd":"9.00","items":1,"match":"unknown","matches":0,"blocker":"missing-sku","adoptKey":null}
-            ]})
+                {"title":"Mystery lot","quantity":2,"priceUsd":"9.00","items":1,"match":"unknown","matches":0,"blocker":"missing-sku","adoptKey":null},
+                {"title":"Blastoise · Base Set 2/102","quantity":1,"priceUsd":"150.00","items":1,"match":"matched","matches":1,"blocker":"listed-twice","adoptKey":null},
+                {"title":"Venusaur · Base Set 15/102","quantity":1,"priceUsd":"90.00","items":1,"match":"missing","matches":0,"blocker":"unmatched","adoptKey":null},
+                {"title":"Gyarados · Base Set 6/102","quantity":3,"priceUsd":"30.00","items":1,"match":"matched","matches":1,"blocker":"stock","adoptKey":null}
+            ]}),
         };
+        let complete = case == "ebay_legacy";
         return Some(Json(json!({
             "found":0,"needsAccess":false,"linked":0,"pending":0,"proof":"snapshot","quantityChanges":0,"priceChanges":0,
-            "unknown":if rest.starts_with("connections/ebay_census") {0} else {1},"held":true,
-            "canReview":!rest.starts_with("connections/ebay_census"),"needsReview":0,"untouched":0,"rows":[],
+            "unknown":if complete {1} else {0},"held":true,
+            "canReview":complete,"needsReview":0,"untouched":0,"rows":[],
             "legacy":legacy,
             "adoption":if adopted { json!({"moved":1,"refused":[{"title":"Pikachu · Jungle 60/64","errorId":25002}]}) } else { Value::Null },
+            "deferred":if case == "ebay_deferred" { json!("seller-cooldown") } else { Value::Null },
         })).into_response());
     }
     if rest == "connections/conn_active/listing-matches" {
@@ -25446,6 +25453,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             let mut scopes = vec!["https://api.ebay.com/oauth/api_scope", "https://api.ebay.com/oauth/api_scope/sell.account"];
             if uri.query() == Some("publication=true") {
                 scopes.push("https://api.ebay.com/oauth/api_scope/sell.inventory");
+                scopes.push("https://api.ebay.com/oauth/api_scope/sell.listing.read");
             }
             Json(json!({ "scopes": scopes, "capabilities": [] })).into_response()
         }
@@ -26421,6 +26429,8 @@ async fn ebay_consent_lists_its_scopes_and_a_connection_its_state_for_who_may_ma
     assert!(html.contains(r#"name="publication" value="false""#) && html.contains(r#"name="connectionId" value="""#), "{html}");
     let (_, _, html) = pilot.send(get(&format!("{EBAY_SCREEN}?publication=true"), Some("channeler"))).await;
     assert!(text(&html).contains("sell.inventory") && html.contains(r#"name="publication" value="true""#), "{html}");
+    // Publication also asks to read every listing, so listings made outside Chase Sets are never listed twice.
+    assert!(text(&html).contains("sell.listing.read"), "{html}");
     // What consent came back with.
     let (_, _, html) = pilot.send(get(&format!("{EBAY_SCREEN}?outcome=declined"), Some("channeler"))).await;
     assert!(text(&html).contains("Access was declined We could not confirm authorization."), "{html}");
@@ -26614,7 +26624,7 @@ async fn ebay_listing_matches_show_listings_made_outside_chase_sets_and_move_onl
     for expected in [
         "Listings made outside Chase Sets",
         "Can move to Chase Sets: 1",
-        "Stay on eBay: 2",
+        "Stay on eBay: 5",
         "Move listings to Chase Sets",
         "Nothing is relisted",
         "I understand that moving a listing can’t be undone",
@@ -26624,6 +26634,9 @@ async fn ebay_listing_matches_show_listings_made_outside_chase_sets_and_move_onl
         "Add a custom label (SKU) to this listing in Seller Hub",
         "Couldn’t identify",
         "Not found in your inventory",
+        "This item is already on another live eBay listing",
+        "This exact card isn’t in your inventory",
+        "Your inventory doesn’t have this copy in the listed quantity and grade",
     ] {
         assert!(words.contains(expected), "{expected}: {words}");
     }
@@ -26650,11 +26663,39 @@ async fn ebay_listing_matches_show_listings_made_outside_chase_sets_and_move_onl
         && c.body.contains(r#""choices":["adopt-charizard"]"#)
         && c.body.contains(r#""confirm":true"#)));
 
+    // A grant without the listing scope: a plain reconnect prompt, not an error.
     let (status, _, html) = pilot.send(get("/account/channels/ebay/ebay_census/listings", Some("channeler"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let words = text(&html);
     assert!(words.contains("Reconnect eBay so Chase Sets can check listings made in Seller Hub"), "{words}");
     assert!(html.contains("publication=true") && !words.contains("Move selected listings"), "{html}");
+    assert!(
+        html.split(r#"href=""#)
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .any(|href| href.contains("ebay_census") && href.contains("publication=true")),
+        "a reconnect link that asks for publication: {html}"
+    );
+    assert!(!html.contains(r#"role="alert""#), "{html}");
+    for failure in ["couldn’t", "could not", "We couldn’t check", "Try again"] {
+        assert!(!words.contains(failure), "{failure}: {words}");
+    }
+
+    // An answer Chase Sets cannot read, or a check out of census calls: nothing to move, stock held.
+    for (id, expected) in [
+        ("ebay_unreadable", "We couldn’t read your eBay listings. Nothing was moved"),
+        ("ebay_deferred", "This check stopped reading your eBay listings to stay within eBay’s request limits"),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/ebay/{id}/listings"), Some("channeler"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let words = text(&html);
+        assert!(words.contains(expected), "{expected}: {words}");
+        assert!(!words.contains("Move selected listings") && !html.contains(r#"name="choices" value="adopt-"#), "{html}");
+    }
+    // A check that could not start shows the last results with the reason, as status rather than an alert.
+    let (_, _, html) = pilot.send(get("/account/channels/ebay/ebay_deferred/listings", Some("channeler"))).await;
+    assert!(text(&html).contains("You checked eBay a moment ago, so these are your latest results."), "{html}");
+    assert!(!html.contains(r#"role="alert""#), "{html}");
 }
 
 #[tokio::test]

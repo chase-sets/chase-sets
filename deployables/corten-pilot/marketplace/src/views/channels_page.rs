@@ -801,6 +801,9 @@ pub fn EbayCheckPanel<'a>(
 ) -> impl Patch {
     html! {
         <div id={EbayCheckId}>
+            if let Some(words) = screen.and_then(|m| m.deferred.as_deref()).map(|reason| deferred_words(t, reason)) {
+                <p class={Muted} role="status">{words}</p>
+            }
             if let Some(check) = screen.filter(|m| !m.state.is_empty()) {
                 <EbayCheck t={t} id={id} check={check} compact={true} />
             } else {
@@ -879,6 +882,9 @@ pub fn EbayMatchesPage<'a>(
                 <h1 class={Title}>{t.ebay_matches_title()}</h1>
                 <p class={Muted}>{t.ebay_matches_intro()}</p>
             </header>
+            if let Some(words) = screen.and_then(|m| m.deferred.as_deref()).map(|reason| deferred_words(t, reason)) {
+                <p class={Banner} role="status">{words}</p>
+            }
             if let Some(check) = screen.filter(|m| !m.state.is_empty()) {
                 <EbayCheck t={t} id={id} check={check} compact={false} />
             } else if let Some(screen) = screen {
@@ -1027,7 +1033,19 @@ fn blocker_words(t: ChannelsMsg, blocker: &str) -> &str {
         "quantity" => t.ebay_matches_legacy_blocker_quantity(),
         "grading" => t.ebay_matches_legacy_blocker_grading(),
         "duplicate" => t.ebay_matches_legacy_blocker_duplicate(),
+        "listed-twice" => t.ebay_matches_legacy_blocker_listed_twice(),
+        "unmatched" => t.ebay_matches_legacy_blocker_unmatched(),
+        "stock" => t.ebay_matches_legacy_blocker_stock(),
         _ => t.ebay_matches_unsupported(),
+    }
+}
+
+/// Why a requested check did not start; the page still shows the last results.
+fn deferred_words(t: ChannelsMsg, reason: &str) -> &str {
+    match reason {
+        "seller-cooldown" => t.ebay_matches_deferred_seller_cooldown(),
+        "seller-daily" => t.ebay_matches_deferred_seller_daily(),
+        _ => t.ebay_matches_deferred_app_daily(),
     }
 }
 
@@ -1056,6 +1074,10 @@ fn EbayLegacyPanel<'a>(
                         {t.ebay_matches_legacy_reconnect()}
                     </a>
                 </div>
+            } else if legacy.census == "unreadable" {
+                <p class={Banner} data-tone="warning">{t.ebay_matches_legacy_unreadable()}</p>
+            } else if legacy.census == "deferred" {
+                <p class={Banner} data-tone="warning">{t.ebay_matches_legacy_deferred()}</p>
             } else if legacy.rows.is_empty() {
                 <p class={Muted}>{t.ebay_matches_legacy_none()}</p>
             } else {
@@ -1134,7 +1156,7 @@ fn LegacyFacts<'a>(t: ChannelsMsg, row: &'a crate::ebay_matches::LegacyListing) 
             if let Some(number) = &row.certificate { <span>{t.ebay_matches_certificate(number)}</span> }
             if row.matches > 0 {
                 <span>{t.ebay_matches_legacy_in_stock(row.matches)}</span>
-            } else if row.identity == "unknown" {
+            } else if row.identity == "unknown" || row.identity == "missing" {
                 <span>{t.ebay_matches_legacy_not_in_stock()}</span>
             }
         </span>

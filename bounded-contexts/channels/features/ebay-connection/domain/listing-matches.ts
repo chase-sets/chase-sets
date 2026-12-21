@@ -328,20 +328,67 @@ export function matchEbayListings(
   });
   const moves = new Set(command.intent === "adopt" ? command.choices : []);
   const adopt: string[] = [];
-  const legacyRows = legacy.map((listing) => {
+  const itemHash = (item: Stock) => createHash("sha256").update(item.itemId).digest("hex");
+  const legacyFacts = legacy.map((listing) => {
     const identity = stock.filter((item) =>
       listing.items.some((entry) =>
-        entry.product
-          ? item.product === entry.product
-          : entry.variation !== null && createHash("sha256").update(item.itemId).digest("hex") === entry.variation,
+        entry.product ? item.product === entry.product : entry.variation !== null && itemHash(item) === entry.variation,
       ),
     );
+    // Only a single-item listing can name one copy: the same quantity, grade and certificate.
+    const single = listing.items.length === 1 ? listing.items[0]! : null;
+    const candidates = single
+      ? identity.filter(
+          (item) =>
+            item.quantity === single.quantity &&
+            item.graded === (single.certificate !== null) &&
+            item.certificate === single.certificate,
+        )
+      : [];
+    return { listing, identity, candidates };
+  });
+  // Two live listings of one product, SKU or copy would sell it twice. Distinct
+  // graded certificates are distinct cards even under one product.
+  const sameProduct = (a: { product: string | null; certificate: string | null }, b: typeof a) =>
+    a.product !== null &&
+    a.product === b.product &&
+    !(a.certificate !== null && b.certificate !== null && a.certificate !== b.certificate);
+  const offerItems = new Set(
+    rows.flatMap((row) => [
+      ...row.candidates.map((item) => item.itemId),
+      ...(row.previousLink ? [row.previousLink.inventoryItemId] : []),
+    ]),
+  );
+  const listedTwice = (index: number) => {
+    const { listing, candidates } = legacyFacts[index]!;
+    const others = legacyFacts.filter((_, other) => other !== index);
+    return (
+      listing.items.some(
+        (entry) =>
+          (entry.variation !== null &&
+            (offers.some((o) => o.variation === entry.variation) ||
+              others.some((other) => other.listing.items.some((i) => i.variation === entry.variation)))) ||
+          offers.some((o) => sameProduct(entry, o)) ||
+          others.some((other) => other.listing.items.some((i) => sameProduct(entry, i))),
+      ) ||
+      candidates.some(
+        (item) =>
+          offerItems.has(item.itemId) || others.some((other) => other.candidates.some((c) => c.itemId === item.itemId)),
+      )
+    );
+  };
+  const legacyRows = legacyFacts.map(({ listing, identity, candidates }, index) => {
     // A live listing outside Chase Sets reserves every copy it could be.
     for (const item of identity) heldItems.add(item.itemId);
     for (const entry of listing.items)
       if (entry.product && !identity.some((item) => item.product === entry.product)) heldProducts.add(entry.product);
-    let match: "matched" | "unknown" | "unmatched" =
-      identity.length || listing.items.some((entry) => entry.product) ? "matched" : "unknown";
+    // A product eBay names but the inventory does not have is "missing": held,
+    // never moved, and not a question about an unknown listing.
+    let match: "matched" | "missing" | "unknown" | "unmatched" = identity.length
+      ? "matched"
+      : listing.items.some((entry) => entry.product)
+        ? "missing"
+        : "unknown";
     if (match === "unknown") {
       const dismissal = digest(["legacy", listing]);
       if (
@@ -356,7 +403,9 @@ export function matchEbayListings(
       (entry) => entry.certificate && certificates.get(entry.certificate)! > 1,
     )
       ? "duplicate"
-      : legacyBlocker(listing);
+      : listedTwice(index)
+        ? "listed-twice"
+        : (legacyBlocker(listing) ?? (!identity.length ? "unmatched" : !candidates.length ? "stock" : null));
     const adoptKey = scope.writable && !blocker ? digest([snapshot, "adopt", listing.listingId]) : null;
     if (adoptKey && moves.delete(adoptKey)) adopt.push(listing.listingId);
     const single = listing.items.length === 1 ? listing.items[0]! : null;
