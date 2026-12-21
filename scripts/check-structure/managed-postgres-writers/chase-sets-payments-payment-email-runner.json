@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/payments/features/payments/integrations/transactional-email/payment-email-runner",
+  "holds": "The Payments payment email runner holds Payments' notification outbox enqueue, reads Payments' order inputs and reads the shared Fact.",
+  "manifest": "555288214f1d769d2363a5f7bef24db29cedde4fd7c7dd89f5197f71b6ca75e8",
+  "consumers": {
+    "examples/payments_payment_email_runner_parity.rs": "a90f4429be770345a61f72cfb52ef511ec2acde0f04f640d12f33b8c440db4c8",
+    "src/lib.rs": "ede95c98e6c9e85df46f70a64e40779826abc6e0280974c19822a547c2163f39",
+    "src/postgres.rs": "473abaa83e33feb87238aeaed53180c2e1d018fcb953fe1899d9ddb130f4eab0",
+    "src/tests.rs": "32c2d897f9b1dad3e2eebfe6bd2affa8fef9db086a6a29d4da59fb32868c823e"
+  }
+}

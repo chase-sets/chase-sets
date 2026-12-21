@@ -299,6 +299,9 @@ infrastructure/**/target
 !bounded-contexts/payments/features/payments/integrations/order-input/order-input-runner/**/*.rs
 !bounded-contexts/payments/features/payments/integrations/order-input/order-input-runner/**/Cargo.toml
 !bounded-contexts/payments/features/payments/integrations/order-input/order-input-runner/**/Cargo.lock
+!bounded-contexts/payments/features/payments/integrations/transactional-email/payment-email-runner/**/*.rs
+!bounded-contexts/payments/features/payments/integrations/transactional-email/payment-email-runner/**/Cargo.toml
+!bounded-contexts/payments/features/payments/integrations/transactional-email/payment-email-runner/**/Cargo.lock
 !bounded-contexts/payments/features/refunds/read-model/refund-runner/**/*.rs
 !bounded-contexts/payments/features/refunds/read-model/refund-runner/**/Cargo.toml
 !bounded-contexts/payments/features/refunds/read-model/refund-runner/**/Cargo.lock
@@ -480,6 +483,7 @@ bounded-contexts/ordering/support/account-support/account-runner/**/target
 bounded-contexts/payments/features/payments/integrations/account-risk-source/account-risk-runner/**/target
 bounded-contexts/payments/features/payments/integrations/dispute-evidence/dispute-evidence-runner/**/target
 bounded-contexts/payments/features/payments/integrations/order-input/order-input-runner/**/target
+bounded-contexts/payments/features/payments/integrations/transactional-email/payment-email-runner/**/target
 bounded-contexts/payments/features/refunds/read-model/refund-runner/**/target
 bounded-contexts/payments/features/wallet-funding/read-model/wallet-funding-runner/**/target
 bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner/**/target
