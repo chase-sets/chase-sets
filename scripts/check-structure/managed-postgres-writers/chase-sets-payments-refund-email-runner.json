@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/payments/features/refunds/integrations/transactional-email/refund-email-runner",
+  "holds": "The Payments refund email runner holds Payments' notification outbox enqueue, reads Payments' order inputs and reads the shared Fact.",
+  "manifest": "1be959ccf8baa824f38998a363b3306979ddcf97c0432839d83e10f45d523a9e",
+  "consumers": {
+    "examples/payments_refund_email_runner_parity.rs": "5826aa736f704c224aad663741ba17fb59f3fd960ec2e3f3920bc2002232e694",
+    "src/lib.rs": "50beb76faa6ba5d7eaa140c2a2ca0bcfac45d24dff350aedc9003800f43c2bd7",
+    "src/postgres.rs": "473abaa83e33feb87238aeaed53180c2e1d018fcb953fe1899d9ddb130f4eab0",
+    "src/tests.rs": "6dab09ea5784a90c55c3a05837472dd9952a0b12a4e0d26331ee006fe3176f65"
+  }
+}

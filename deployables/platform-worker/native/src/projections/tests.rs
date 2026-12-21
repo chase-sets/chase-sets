@@ -708,6 +708,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_payments_wallet_funding_runner::REPLAY.subscription,
             chase_sets_payments_wallet_funding_runner::STREAM_PREFIXES,
         ),
+        // The Payments refund email group reads its own context.
+        (
+            "refund-email",
+            chase_sets_payments_refund_email_runner::REPLAY.subscription,
+            chase_sets_payments_refund_email_runner::STREAM_PREFIXES,
+        ),
         (
             "product-contents",
             chase_sets_catalog_product_contents_runner::REPLAY.subscription,
