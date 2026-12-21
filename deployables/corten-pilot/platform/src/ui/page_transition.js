@@ -29,6 +29,10 @@ export function mount(main, signal) {
   };
   const onScroll = () => {
     if (suspendRemember) return;
+    // Capture the position synchronously as well as on the coalesced frame. A user can activate
+    // a result immediately after scrollIntoView, before the animation frame runs; the navigate
+    // handler must still have the exact outgoing position for the eventual Back traversal.
+    remember();
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
