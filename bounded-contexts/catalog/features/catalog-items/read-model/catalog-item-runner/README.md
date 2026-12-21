@@ -94,8 +94,14 @@ stored catalog item facts for the stalling shapes above: one such fact stalls
 the group until a handback.
 
 Product Measures waits on this group (its publisher reads the checkpoint,
-ledger and blocked streams) and the representative seed drains it by name, so
-its checkpoint and recovery marker are compared too. Catalog's admin catalog
-item projection reads `catalog_items` directly without waiting on this group,
-so moving this group to a separate native schedule changes how far behind
-those reads can be: wire the two together, or this group first.
+ledger and blocked streams), and Catalog's read-after-write routes `/items/:id`
+and `/items` wait on its checkpoint after a write, so those reads follow the
+host's schedule and wakes once the group is native. Both seed paths (the
+authoring seed and the representative catalog replay) drain it with Catalog's
+handler sets under this group's lease, so a seed and the native runner never
+apply it at once. Its checkpoint and recovery marker are compared too.
+
+Catalog's admin catalog item projection reads `catalog_items` directly
+without waiting on this group, so moving this group to a separate native
+schedule changes how far behind those reads can be: wire the two together, or
+this group first.
