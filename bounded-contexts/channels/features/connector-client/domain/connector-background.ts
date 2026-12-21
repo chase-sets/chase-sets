@@ -140,7 +140,9 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
   }
   /** Records the connection the platform refuses work for, or null once it accepts a claim or the pairing ends. */
   async function recordWorkRefused(connectionId: string | null) {
-    if ((await refusedConnection()) === connectionId) return;
+    // A marker that could not be read is unknown, not clear, so it is written rather than assumed.
+    await refusedConnection();
+    if (workRefused === connectionId) return;
     workRefused = connectionId;
     try {
       if (connectionId === null) await ports.session.remove([workRefusedSessionKey]);

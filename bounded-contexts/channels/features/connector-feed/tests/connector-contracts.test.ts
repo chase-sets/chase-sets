@@ -24,6 +24,11 @@ describe("connector closed detail contract", () => {
     });
     expect(decodeConnectorPairingDetail({ ...valid, state: "code", grantorActive: null }).grantorActive).toBeNull();
   });
+  it("reads an older Channels that does not say as not known instead of refusing the page", () => {
+    const { grantorActive: _unsaid, ...older } = valid;
+    expect(decodeConnectorPairingDetail(older)).toEqual({ ...older, grantorActive: null });
+    expect(decodeConnectorPairingDetail(unpaired)).toEqual({ ...unpaired, grantorActive: null });
+  });
   it.each([
     {},
     { ...valid, revision: "2" },
@@ -36,11 +41,10 @@ describe("connector closed detail contract", () => {
     { ...valid, pairingId: null },
     { ...valid, lastSeenAt: undefined },
     { ...valid, grantorActive: null },
-    { ...valid, grantorActive: undefined },
     { ...valid, grantorActive: "true" },
     { ...valid, state: "code", grantorActive: false },
     { ...unpaired, grantorActive: true },
-    unpaired,
+    { ...unpaired, grantorActive: false },
   ])("refuses malformed state instead of rendering paired: %j", (value) => {
     expect(() => decodeConnectorPairingDetail(value)).toThrow();
   });

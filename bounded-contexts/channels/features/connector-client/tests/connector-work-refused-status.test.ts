@@ -120,6 +120,21 @@ describe("connector-work-refused-status", () => {
     expect(await unreadable.background.status()).not.toHaveProperty("workRefused");
     expect(await unreadable.background.status()).toMatchObject({ state: "paired-idle", workRefused: true });
 
+    // A marker that could not be read is not taken for clear: an accepted claim still removes it,
+    // so a later worker does not say work is refused.
+    const stale = backgroundFixture("paired-idle", { coordinate: vi.fn(async () => accepted) });
+    await stale.session.ports.local.set({ [workRefusedSessionKey]: "connection_A" });
+    const read = vi.mocked(stale.session.ports.local.get);
+    const stored = read.getMockImplementation()!;
+    read.mockImplementation(async (keys) => {
+      if (keys.includes(workRefusedSessionKey)) throw new Error("session read failed");
+      return stored(keys);
+    });
+    await stale.alarm("connector-work");
+    read.mockImplementation(stored);
+    expect(stale.session.rows()).toEqual({});
+    expect(await createConnectorBackground(stale.ports).status()).not.toHaveProperty("workRefused");
+
     const unwritable = backgroundFixture("paired-idle", { coordinate: vi.fn(async () => refused) });
     vi.mocked(unwritable.session.ports.local.set).mockRejectedValue(new Error("session write failed"));
     await unwritable.alarm("connector-work");

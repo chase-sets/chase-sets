@@ -49,8 +49,9 @@ export type ConnectorPairingDetail = Readonly<{
   lastSeenAt: string | null;
   /**
    * Whether the user who paired the extension is still a member of the seller account: true or
-   * false while paired, null otherwise. False means the pairing still takes inbound facts but its
-   * claims and reports are refused, so a current member has to pair again.
+   * false while paired, null otherwise (and null from an older Channels that does not say). False
+   * means the pairing still takes inbound facts but its claims and reports are refused, so a
+   * current member has to pair again.
    */
   grantorActive: boolean | null;
 }>;

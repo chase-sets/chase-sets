@@ -32,7 +32,10 @@ export function decodeConnectorPairingDetail(value: unknown): ConnectorPairingDe
     throw new ConnectorPairingError("invalid-request");
   if (pairingId !== null && (revision === null || codeExpiresAt === null))
     throw new ConnectorPairingError("invalid-request");
-  // Only a paired extension has a grantor, and a paired one always says whether they are still a member.
+  // An older Channels does not send the field, which reads as not known. One that sends it says
+  // whether the grantor is still a member exactly when an extension is paired.
+  if (grantorActive === undefined)
+    return { state, pairingId, revision, codeExpiresAt, lastSeenAt, grantorActive: null };
   if (
     (grantorActive !== null && typeof grantorActive !== "boolean") ||
     (grantorActive === null) === (state === "paired")
