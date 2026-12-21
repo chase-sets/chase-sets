@@ -550,6 +550,14 @@ multi_groups! {
     "list-valuation" => chase_sets_collections_saved_list_valuation_runner,
         sources: [collections, pricing],
         members: [(LISTS, LISTS_ORDER, &[]), (ESTIMATES, ESTIMATES_ORDER, &[])];
+    "review-opp" => chase_sets_ordering_review_opportunity_runner,
+        sources: [ordering, fulfillment, platform_operations, marketplace],
+        members: [
+            (ORDERING, ORDERING_ORDER, &[]),
+            (FULFILLMENT, FULFILLMENT_ORDER, &[]),
+            (SUPPORT, SUPPORT_ORDER, &[]),
+            (MARKETPLACE, MARKETPLACE_ORDER, &[])
+        ];
 }
 
 /// The environment variable that carries a group's indexing decision, `on` or
