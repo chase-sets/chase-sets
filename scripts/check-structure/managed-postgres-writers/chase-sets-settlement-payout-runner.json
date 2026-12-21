@@ -3,9 +3,9 @@
   "holds": "The Settlement payout runner holds the payout page upsert and its four guarded updates and the truncating reset, and reads the shared Fact.",
   "manifest": "3bd7a23df3db74cbcf6885aaeeb2644e16576c035b1fe4cbc9cf34038c05d433",
   "consumers": {
-    "examples/settlement_payout_runner_parity.rs": "68c49ea03b452d0c37ae859db02ca73c5b7d2f3e075bacd35c031f6f82e19ebd",
+    "examples/settlement_payout_runner_parity.rs": "3f26d44f8c207ebb23b27a0f5fb14159b890e7a0bfe1d523715ccc00cbf6fbec",
     "src/lib.rs": "318fbf40bffec4c9a59b6f916b72c4355d9b1eaceb82274b46e65dc889a0b19a",
     "src/postgres.rs": "05f793d951bfd16b8f8028053647d6fc3536ea8b7e04366066c67c592e8715f8",
-    "src/tests.rs": "f22949e6b5897c63e68a365408437bbd87276093457ac8c00d040631a8debf29"
+    "src/tests.rs": "8bdf8b0ddc43d021ca33c5f9579a09285048f1d9d612bea90a809f6c9d87417c"
   }
 }

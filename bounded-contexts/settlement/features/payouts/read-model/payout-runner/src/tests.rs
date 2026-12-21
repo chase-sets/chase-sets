@@ -108,11 +108,11 @@ fn the_replay_matches_the_worker_graph_contract() {
         "projectionCascadeChunkSize",
         "projectionTransactionTimeoutMs",
         "projectionStatementTimeoutMs",
-        "streamPrefixes",
     ] {
         assert_eq!(s[unset], json!("<undefined>"), "{unset}");
     }
     assert_eq!(s["inlineApply"], json!(false));
+    assert_eq!(s["streamPrefixes"], json!(STREAM_PREFIXES));
     assert_eq!(s["eventTypes"], json!(EVENT_TYPES));
     let mut handlers: Vec<&str> = s["handlers"]
         .as_object()
@@ -169,7 +169,8 @@ fn the_statements_are_the_incumbents() {
         FAILED_SQL,
     ] {
         let found = source[at..].find(&format!("`{sql}`,")).expect(sql);
-        at += found + sql.len();
+        // Past the closing backtick and comma.
+        at += found + sql.len() + 3;
     }
     assert!(!source[at..].contains('`'));
 }

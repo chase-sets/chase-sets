@@ -32,7 +32,7 @@ import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-se
 import { module as settlement } from "../../../index";
 import { settlementPayoutSchemaMigrations } from "./schema";
 
-const name = "payout_runner_parity";
+const name = "settlement_payout_runner_parity";
 const identity = "settlement-payout-projection";
 const key = identity + ":settlement:v1";
 const leaseName = "projection-group:settlement." + identity;
@@ -65,7 +65,7 @@ function configuration() {
   if ([url, marker, binary].every((v) => v === undefined)) return undefined;
   const u =
     url &&
-    /^postgresql:\/\/payout_runner_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/payout_runner_parity$/u.test(
+    /^postgresql:\/\/settlement_payout_runner_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/settlement_payout_runner_parity$/u.test(
       url,
     )
       ? URL.parse(url)
@@ -119,7 +119,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
         AND NOT EXISTS (SELECT FROM pg_roles WHERE rolname=ANY($3::text[]))
         AND NOT EXISTS (SELECT FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname NOT IN ('public','information_schema')) AS fresh
         FROM pg_database d JOIN pg_roles r ON r.rolname=current_user WHERE d.datname=current_database()`,
-          [name, "payout-runner-parity:" + marker, roles, major],
+          [name, "settlement-payout-runner-parity:" + marker, roles, major],
         )
       ).rows,
     ).toEqual([{ fresh: true }]);
