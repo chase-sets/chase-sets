@@ -343,6 +343,7 @@ pub struct Rules {
 /// as node-postgres binds it. Duplicates do not change the read.
 #[derive(Debug, PartialEq, Eq, Default)]
 pub struct Ids {
+    pub components: Vec<Option<String>>,
     pub fields: Vec<Option<String>>,
     pub dimensions: Vec<Option<String>>,
     pub options: Vec<Option<String>>,
@@ -407,7 +408,7 @@ impl Rules {
                 let id = member(rule, "fieldId");
                 let mut out = Map::new();
                 put(&mut out, "fieldId", id.cloned());
-                put(&mut out, "fieldName", named(&names.fields, id));
+                put(&mut out, "fieldName", name_or_id(&names.fields, id));
                 put(&mut out, "required", member(rule, "required").cloned());
                 Value::Object(out)
             })
@@ -417,7 +418,7 @@ impl Rules {
             let id = member(rule, "dimensionId");
             let mut out = Map::new();
             put(&mut out, "dimensionId", id.cloned());
-            put(&mut out, "dimensionName", named(&names.dimensions, id));
+            put(&mut out, "dimensionName", name_or_id(&names.dimensions, id));
             put(&mut out, "required", member(rule, "required").cloned());
             let allowed = list(member(rule, "allowedOptionIds"))?;
             out.insert(
@@ -430,7 +431,7 @@ impl Rules {
                 let options = list(member(clause, "optionIds"))?;
                 let mut c = Map::new();
                 put(&mut c, "dimensionId", id.cloned());
-                put(&mut c, "dimensionName", named(&names.dimensions, id));
+                put(&mut c, "dimensionName", name_or_id(&names.dimensions, id));
                 c.insert("optionIds".into(), Value::Array(options.to_vec()));
                 c.insert(
                     "options".into(),
@@ -449,14 +450,14 @@ impl Rules {
 }
 
 /// A member `JSON.stringify` writes unless it is undefined.
-fn put(out: &mut Map<String, Value>, name: &str, value: Option<Value>) {
+pub fn put(out: &mut Map<String, Value>, name: &str, value: Option<Value>) {
     if let Some(value) = value {
         out.insert(name.to_owned(), value);
     }
 }
 
 /// `names.get(id) ?? id`: a string id's read name, else the id itself.
-fn named(names: &HashMap<String, Option<String>>, id: Option<&Value>) -> Option<Value> {
+pub fn name_or_id(names: &HashMap<String, Option<String>>, id: Option<&Value>) -> Option<Value> {
     if let Some(Value::String(id)) = id
         && let Some(Some(name)) = names.get(id)
     {
@@ -479,6 +480,7 @@ pub struct Choice {
 /// dimension.
 #[derive(Debug, Default, PartialEq)]
 pub struct Dependencies {
+    pub components: HashMap<String, Option<String>>,
     pub fields: HashMap<String, Option<String>>,
     pub dimensions: HashMap<String, Option<String>>,
     pub options: HashMap<String, Choice>,
@@ -496,7 +498,9 @@ impl Dependencies {
         numeric_value: Option<f64>,
     ) {
         match kind {
-            Some("component") => {}
+            Some("component") => {
+                self.components.insert(id, name);
+            }
             Some("field") => {
                 self.fields.insert(id, name);
             }

@@ -416,6 +416,7 @@ fn rule_lists_read_as_as_array_does() {
     assert_eq!(
         primitive.ids(),
         Ok(Ids {
+            components: vec![],
             fields: vec![None, None, None],
             dimensions: vec![None, None, None],
             options: vec![],
@@ -446,6 +447,7 @@ fn ids_bind_as_node_postgres_sends_array_members() {
     assert_eq!(
         rules.ids(),
         Ok(Ids {
+            components: vec![],
             fields: vec![s("f_a"), s("2"), None],
             dimensions: vec![s("d_a"), s("d_b"), s("d_c")],
             options: vec![s("o_a"), s("false"), None, s("o_b")],
@@ -560,6 +562,7 @@ fn named_rules_are_the_incumbents_json() {
         }, {"dimensionId": "d_none", "allowedOptionIds": null, "appliesWhen": null}]),
     )
     .unwrap();
+    assert_eq!(names.components.get("c"), Some(&Some("C".to_owned())));
     let (fields, dimensions) = rules.named(&names).unwrap();
     assert_eq!(
         fields,

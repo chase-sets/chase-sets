@@ -210,11 +210,10 @@ async fn page(handler: &Handler<'_>, component: Option<&str>) -> Result<(), Erro
     }
     let rules = Rules::read(values[7].as_deref(), values[8].as_deref()).map_err(stopped)?;
     let ids = rules.ids().map_err(stopped)?;
-    let components: Vec<Option<String>> = Vec::new();
     let read = handler
         .query(
             &prepared(handler, DEPENDENCIES_SQL).await?,
-            &[&components, &ids.fields, &ids.dimensions, &ids.options],
+            &[&ids.components, &ids.fields, &ids.dimensions, &ids.options],
         )
         .await?;
     let mut names = Dependencies::default();
