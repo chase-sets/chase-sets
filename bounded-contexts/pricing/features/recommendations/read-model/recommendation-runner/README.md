@@ -6,8 +6,8 @@ subscription `pricing.pricing-recommendation-projection` version 1, revision 1,
 checkpoint `pricing-recommendation-projection:pricing:v1`), its
 leased replay-only recovery and the operator's blocked-stream retry. Its settings
 are checked against Pricing's worker-graph contract and `context.json`,
-and its statements and binds against the incumbent's text. This crate has no
-worker selection, grant, readiness, wake, session or serving change.
+and its statements and binds against the incumbent's text. The host serves it
+as the `recommendation` group, off unless the worker lists it.
 
 The shared runner owns the sessions, lease, transaction, application ledger
 and quarantine. Each of the six facts becomes the statement of the

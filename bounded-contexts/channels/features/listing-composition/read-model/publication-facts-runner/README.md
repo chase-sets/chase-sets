@@ -13,8 +13,9 @@ composing channel listings:
 It also runs their leased replay-only recovery and the operator's
 blocked-stream retry. Each group's settings are checked against Channels'
 worker-graph contract and `context.json`, and the statements, bindings and
-helpers against the text of `facts-projection.ts`. This crate has no worker
-selection, grant, readiness, wake, session or serving change.
+helpers against the text of `facts-projection.ts`. The host serves them as the
+`channel-catalog`, `channel-stock` and `channel-listing` groups, each off
+unless the worker lists it.
 
 The shared runner owns the sessions, lease, transaction, application ledger
 and quarantine. Each stored fact becomes the one write of the incumbent

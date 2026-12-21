@@ -6,8 +6,8 @@ The opt-in `native-postgres` feature runs one leased pass of
 `payments-payment-projection:payments:v1`), its leased truncating recovery and
 the operator's blocked-stream retry. Its settings are checked against
 Payments' worker-graph contract and `context.json`, and its statements and
-binds against the incumbent's text. This crate has no worker selection,
-grant, readiness, wake, session or serving change.
+binds against the incumbent's text. The host serves it as the `payment-page`
+group, off unless the worker lists it.
 
 The shared runner owns the sessions, lease, transaction, application ledger
 and quarantine. Each of the ten `payments.payment*` facts becomes the

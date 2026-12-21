@@ -6,8 +6,8 @@ subscription `marketplace.marketplace-managed-offer-projection` version 1, revis
 checkpoint `marketplace-managed-offer-projection:marketplace:v1`), its
 leased truncating recovery and the operator's blocked-stream retry. Its settings
 are checked against Marketplace's worker-graph contract and `context.json`,
-and its statements and binds against the incumbent's text. This crate has no
-worker selection, grant, readiness, wake, session or serving change.
+and its statements and binds against the incumbent's text. The host serves it
+as the `managed-offer` group, off unless the worker lists it.
 
 The shared runner owns the sessions, lease, transaction, application ledger
 and quarantine. Each of the four facts becomes the statement of the

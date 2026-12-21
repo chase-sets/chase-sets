@@ -23,8 +23,8 @@ pin its settings to Platform Operations' worker-graph contract and
 `context.json`, its handler sets to `index.ts`, its statements to the
 incumbent's text (with a fingerprint of the whole of `../projection.ts` and
 `../../domain/risk-alert-threshold-policy.ts`), and its policy read to the
-platform-policy resolver's. This crate has no worker selection, grant,
-readiness, wake, session or serving change.
+platform-policy resolver's. The host serves it as the `risk-alert` group, off
+unless the worker lists it.
 
 The shared runner owns the sessions, lease, transaction, application ledger
 and quarantine. Each fact becomes the steps the incumbent handler awaits, in

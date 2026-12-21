@@ -8,8 +8,8 @@ streams under `identity.`), its leased truncating reset-and-replay recovery
 and the operator's blocked-stream retry. Its settings are checked against
 Identity's worker-graph contract, `context.json` and the founders cohort
 runtime's handler set, and its statement and bind order against the
-incumbent's text. This crate has no worker selection, grant, readiness, wake
-or serving change.
+incumbent's text. The host serves it as the `founder-claim` group, off unless
+the worker lists it.
 
 The shared runner owns the sessions, lease, transaction, application ledger
 and quarantine. Each `identity.founders-cohort.founder-number-claimed` fact

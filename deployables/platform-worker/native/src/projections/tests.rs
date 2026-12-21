@@ -773,6 +773,30 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_marketplace_offer_payment_authorization_runner::REPLAY.subscription,
             chase_sets_marketplace_offer_payment_authorization_runner::STREAM_PREFIXES,
         ),
+        // The Identity founder claim group reads its own context.
+        (
+            "founder-claim",
+            chase_sets_identity_founder_claim_runner::REPLAY.subscription,
+            chase_sets_identity_founder_claim_runner::STREAM_PREFIXES,
+        ),
+        // The Payments payment page group reads its own context.
+        (
+            "payment-page",
+            chase_sets_payments_payment_runner::REPLAY.subscription,
+            chase_sets_payments_payment_runner::STREAM_PREFIXES,
+        ),
+        // The Marketplace managed offer group reads its own context.
+        (
+            "managed-offer",
+            chase_sets_marketplace_managed_offer_runner::REPLAY.subscription,
+            chase_sets_marketplace_managed_offer_runner::STREAM_PREFIXES,
+        ),
+        // The Pricing recommendation group reads its own context.
+        (
+            "recommendation",
+            chase_sets_pricing_recommendation_runner::REPLAY.subscription,
+            chase_sets_pricing_recommendation_runner::STREAM_PREFIXES,
+        ),
         // The Marketplace buyer offer policy group reads its own context.
         (
             "offer-policy",
@@ -838,6 +862,23 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             assert_eq!(group.replay.target, "marketplace", "{name}");
             assert!(group.streams.is_empty(), "{name}");
             assert!(!group.indexing, "{name}");
+        }
+    }
+    // The Channels publication facts groups select their group by value too, and
+    // read another context's facts by event type.
+    {
+        use chase_sets_channel_publication_facts_runner as facts;
+        for (name, replay, source) in [
+            ("channel-catalog", &facts::CATALOG_REPLAY, "catalog"),
+            ("channel-stock", &facts::INVENTORY_REPLAY, "inventory"),
+            ("channel-listing", &facts::MARKETPLACE_REPLAY, "marketplace"),
+        ] {
+            let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
+            assert_eq!(group.replay.subscription, replay.subscription, "{name}");
+            assert_eq!(group.replay.checkpoint, replay.checkpoint, "{name}");
+            assert_eq!(group.replay.source, source, "{name}");
+            assert_eq!(group.replay.target, "channels", "{name}");
+            assert!(group.streams.is_empty(), "{name}");
         }
     }
     for bad in ["", "-a", "a-", "a--b", "A", "a_b", "a.b", &"a".repeat(17)] {
@@ -1138,6 +1179,17 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
         ])
     );
     assert_eq!(money::SUPPORT.source, "platform-operations");
+    use chase_sets_risk_alert_runner as alerts;
+    assert_eq!(
+        members("risk-alert"),
+        expect(&[
+            (&alerts::ACCOUNTS, alerts::ACCOUNTS_ORDER),
+            (&alerts::MARKETPLACE, alerts::MARKETPLACE_ORDER),
+            (&alerts::PAYMENTS, alerts::PAYMENTS_ORDER),
+            (&alerts::ACTIONS, alerts::ACTIONS_ORDER),
+        ])
+    );
+    assert_eq!(alerts::ACTIONS.source, "platform-operations");
     // Only the market group reads the indexing decision.
     assert_eq!(
         shared::MULTI_GROUPS

@@ -198,10 +198,14 @@ groups! {
         streams: chase_sets_identity_user_preferences_runner::STREAM_PREFIXES;
     "shipping-address" => chase_sets_identity_shipping_address_runner,
         streams: chase_sets_identity_shipping_address_runner::STREAM_PREFIXES;
+    "founder-claim" => chase_sets_identity_founder_claim_runner,
+        streams: chase_sets_identity_founder_claim_runner::STREAM_PREFIXES;
     "postage-policy" => chase_sets_ordering_postage_policy_runner,
         streams: chase_sets_ordering_postage_policy_runner::STREAM_PREFIXES;
     "fraud-alert" => chase_sets_payments_fraud_alert_runner,
         streams: chase_sets_payments_fraud_alert_runner::STREAM_PREFIXES;
+    "payment-page" => chase_sets_payments_payment_runner,
+        streams: chase_sets_payments_payment_runner::STREAM_PREFIXES;
     "order-email" => chase_sets_ordering_order_email_runner,
         streams: chase_sets_ordering_order_email_runner::STREAM_PREFIXES;
     "economics" => chase_sets_pricing_economics_override_runner,
@@ -214,6 +218,8 @@ groups! {
         streams: chase_sets_pricing_repricing_halt_runner::STREAM_PREFIXES;
     "repricing-policy" => chase_sets_pricing_repricing_policy_runner,
         streams: chase_sets_pricing_repricing_policy_runner::STREAM_PREFIXES;
+    "recommendation" => chase_sets_pricing_recommendation_runner,
+        streams: chase_sets_pricing_recommendation_runner::STREAM_PREFIXES;
     "waitlist" => chase_sets_public_presence_waitlist_runner,
         streams: chase_sets_public_presence_waitlist_runner::STREAM_PREFIXES;
     "payout-readiness" => chase_sets_settlement_payout_readiness_runner,
@@ -235,6 +241,15 @@ groups! {
     "auth-user" => chase_sets_auth_identity_user_runner,
         streams: &[];
     "item-facts" => chase_sets_channel_fulfillment_item_facts_runner,
+        streams: &[];
+    "channel-catalog" => chase_sets_channel_publication_facts_runner,
+        group: Catalog, replay: CATALOG_REPLAY,
+        streams: &[];
+    "channel-stock" => chase_sets_channel_publication_facts_runner,
+        group: Inventory, replay: INVENTORY_REPLAY,
+        streams: &[];
+    "channel-listing" => chase_sets_channel_publication_facts_runner,
+        group: Marketplace, replay: MARKETPLACE_REPLAY,
         streams: &[];
     "checkout-supply" => chase_sets_checkout_inventory_supply_runner,
         streams: &[];
@@ -324,6 +339,8 @@ groups! {
         streams: chase_sets_marketplace_offer_payment_authorization_runner::STREAM_PREFIXES;
     "offer-policy" => chase_sets_marketplace_offer_policy_runner,
         streams: chase_sets_marketplace_offer_policy_runner::STREAM_PREFIXES;
+    "managed-offer" => chase_sets_marketplace_managed_offer_runner,
+        streams: chase_sets_marketplace_managed_offer_runner::STREAM_PREFIXES;
     "review-hold" => chase_sets_marketplace_review_hold_runner,
         streams: chase_sets_marketplace_review_hold_runner::STREAM_PREFIXES;
     "ordering-supply" => chase_sets_ordering_inventory_supply_runner,
@@ -467,13 +484,24 @@ macro_rules! sources {
 
 /// A multi-source runner's leased entry point. A runner that takes the indexing
 /// decision names its sources in its own `Sources` struct and takes the
-/// decision after the owner; the others take each source in member order.
+/// decision after the owner. One that takes no decision either names them the
+/// same way (`named`) or takes each source in member order.
 macro_rules! group_call {
-    ($runner:ident, $f:ident, [$($source:ident),+], $s:ident, $owner:ident, $indexing:ident, [] $(, $arg:expr)*) => {{
+    ($runner:ident, $f:ident, [$($source:ident),+], $s:ident, $owner:ident, $indexing:ident, [], [] $(, $arg:expr)*) => {{
         let _ = $indexing;
         $runner::postgres::$f($($source,)+ $s.target, $s.control, $owner $(, $arg)*)
     }};
-    ($runner:ident, $f:ident, [$($source:ident),+], $s:ident, $owner:ident, $indexing:ident, [$ty:ident] $(, $arg:expr)*) => {
+    ($runner:ident, $f:ident, [$($source:ident),+], $s:ident, $owner:ident, $indexing:ident, [$named:ident], [] $(, $arg:expr)*) => {{
+        let _ = $indexing;
+        $runner::postgres::$f(
+            $runner::postgres::$named { $($source),+ },
+            $s.target,
+            $s.control,
+            $owner
+            $(, $arg)*
+        )
+    }};
+    ($runner:ident, $f:ident, [$($source:ident),+], $s:ident, $owner:ident, $indexing:ident, [], [$ty:ident] $(, $arg:expr)*) => {
         $runner::postgres::$f(
             $runner::postgres::$ty { $($source),+ },
             $s.target,
@@ -486,23 +514,23 @@ macro_rules! group_call {
 }
 
 macro_rules! multi_groups {
-    ($($name:literal => $runner:ident, sources: [$($source:ident),+], $(indexing: $ty:ident,)? members: [$(($replay:ident, $order:ident, $streams:expr)),+];)*) => {
+    ($($name:literal => $runner:ident, sources: [$($source:ident),+], $(named: $named:ident,)? $(indexing: $ty:ident,)? members: [$(($replay:ident, $order:ident, $streams:expr)),+];)*) => {
         pub const MULTI_GROUPS: &[MultiGroup] = &[$({
             use $runner as runner;
             #[inline(never)]
             fn run<'a>(s: &'a Sources<'a>, owner: &'a str, indexing: bool) -> Boxed<'a, GroupApplied> {
                 sources!(s, [$($source),+]);
-                Box::pin(group_call!(runner, run_group_fenced, [$($source),+], s, owner, indexing, [$($ty)?]))
+                Box::pin(group_call!(runner, run_group_fenced, [$($source),+], s, owner, indexing, [$($named)?], [$($ty)?]))
             }
             #[inline(never)]
             fn recover<'a>(s: &'a Sources<'a>, owner: &'a str, indexing: bool, request: Request) -> Boxed<'a, GroupRecovered> {
                 sources!(s, [$($source),+]);
-                Box::pin(group_call!(runner, recover_group_fenced, [$($source),+], s, owner, indexing, [$($ty)?], request))
+                Box::pin(group_call!(runner, recover_group_fenced, [$($source),+], s, owner, indexing, [$($named)?], [$($ty)?], request))
             }
             #[inline(never)]
             fn retry<'a>(s: &'a Sources<'a>, owner: &'a str, indexing: bool, checkpoint: &'a str, stream: &'a str) -> Boxed<'a, Retried> {
                 sources!(s, [$($source),+]);
-                Box::pin(group_call!(runner, retry_group_fenced, [$($source),+], s, owner, indexing, [$($ty)?], checkpoint, stream))
+                Box::pin(group_call!(runner, retry_group_fenced, [$($source),+], s, owner, indexing, [$($named)?], [$($ty)?], checkpoint, stream))
             }
             const INDEXING: &[&str] = &[$(stringify!($ty))?];
             MultiGroup {
@@ -598,6 +626,15 @@ multi_groups! {
             (PAYMENTS, PAYMENTS_ORDER, &[]),
             (SUPPORT, SUPPORT_ORDER, &[]),
             (SETTLEMENT, SETTLEMENT_ORDER, &[])
+        ];
+    "risk-alert" => chase_sets_risk_alert_runner,
+        sources: [identity, marketplace, payments, platform_operations],
+        named: Sources,
+        members: [
+            (ACCOUNTS, ACCOUNTS_ORDER, &[]),
+            (MARKETPLACE, MARKETPLACE_ORDER, &[]),
+            (PAYMENTS, PAYMENTS_ORDER, &[]),
+            (ACTIONS, ACTIONS_ORDER, &[])
         ];
 }
 
