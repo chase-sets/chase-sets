@@ -332,7 +332,8 @@ async function withProbe(
           proc.once("close", (code) => resolve(code === 0));
         });
         proc.stdin.on("error", () => proc.kill());
-        proc.stdin.end(JSON.stringify({
+        proc.stdin.end(
+          JSON.stringify({
             identity,
             marketplace,
             payments,
@@ -528,7 +529,14 @@ it.skipIf(!config)(
         await payment("pay_5", "acc_new", {
           amount: null,
           createdAt: ago(40),
-          sellerPayouts: [null, "x", ["y"], {}, { sellerAccountId: "acc_s2" }, { orderId: 2.5, sellerAccountId: "acc_s3" }],
+          sellerPayouts: [
+            null,
+            "x",
+            ["y"],
+            {},
+            { sellerAccountId: "acc_s2" },
+            { orderId: 2.5, sellerAccountId: "acc_s3" },
+          ],
         });
         await dispute("pay_1", { providerDisputeId: "dp_1", disputedAt: ago(1), ...sellers("acc_s1", "acc_s1") });
         await dispute("pay_4", { providerDisputeId: null, ...sellers("acc_s2") });
@@ -725,7 +733,10 @@ it.skipIf(!config)(
         ] as const;
         for (const [stream, key] of blocked) note("r-retry", await probe({ retry: stream, checkpoint: key }));
         note("r-retry-none", await probe({ retry: "marketplace.listing-lst_e4", checkpoint: keys[1] }));
-        note("r-retry-foreign", await probe({ retry: "marketplace.listing-lst_e1", checkpoint: "other:marketplace:v2" }));
+        note(
+          "r-retry-foreign",
+          await probe({ retry: "marketplace.listing-lst_e1", checkpoint: "other:marketplace:v2" }),
+        );
         for (const [stream, key] of blocked)
           note(
             "r-retry-incumbent",
@@ -762,4 +773,37 @@ it.skipIf(!config)(
 
 // Each member's receipt is checkpoint:processed:blocked in member order; their positions start at 1, 1001, 2001 and
 // 3001, so each checkpoint shows the source its member read.
-const RECEIPTS = ["UNPINNED"];
+const RECEIPTS = [
+  "empty=applied 0:0:0 0:0:0 0:0:0 0:0:0",
+  "a=applied 11:11:0 1023:23:0 2009:9:0 3005:5:0",
+  "a2=applied 13:2:0 1025:2:0 2010:1:0 3005:0:0",
+  "p=applied 14:1:0 1027:2:0 2012:2:0 3005:0:0",
+  "p-refused=applied 15:1:0 1028:1:0 2012:0:0 3005:0:0",
+  "p-refused=applied 16:1:0 1029:1:0 2012:0:0 3005:0:0",
+  "p-refused=applied 17:1:0 1030:1:0 2012:0:0 3005:0:0",
+  "p-refused=applied 18:1:0 1031:1:0 2012:0:0 3005:0:0",
+  "b-incumbent=4",
+  "b-native=applied 20:1:0 1033:1:0 2014:1:0 3007:1:0",
+  "s-policy=page refused",
+  "s-policy-retired=applied 20:0:0 1034:1:0 2014:0:0 3007:0:0",
+  "s-array=page refused",
+  "s-handback=1",
+  "s-after=applied 20:0:0 1035:0:0 2014:0:0 3007:0:0",
+  "f-steps=reset,completed 20:20:0 1035:34:0 2014:14:0 3007:7:0",
+  "f-incumbent=completed",
+  "f-current=current",
+  "f-after=applied 20:0:0 1035:0:0 2014:0:0 3007:0:0",
+  "g-steps=reset,completed 20:20:0 1035:34:0 2014:14:0 3007:7:0",
+  "g-after=applied 20:0:0 1035:0:0 2014:0:0 3007:0:0",
+  "c=applied 20:0:0 1035:0:0 2014:0:0 3009:2:1",
+  "e=applied 20:0:0 1041:6:4",
+  'e-blocked=[["marketplace.listing-lst_e1",1],["marketplace.listing-lst_e2",0],["marketplace.listing-lst_e3",0],["marketplace.review-rev_e",0],["platform-operations.risk-alert-risk_acc_s2_chargeback-velocity",1]]',
+  "r-retry=still blocked",
+  "r-retry=still blocked",
+  "r-retry-none=already resolved",
+  "r-retry-foreign=retry refused",
+  "r-retry-incumbent=still-blocked",
+  "r-retry-incumbent=still-blocked",
+  "h-steps=reset,recovery stalled",
+  "h-incumbent=Projection group 'platform-operations.risk-alert-queue-projection' cannot complete rebuild with blocked streams.",
+];
