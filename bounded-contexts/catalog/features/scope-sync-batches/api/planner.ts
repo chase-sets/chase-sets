@@ -22,6 +22,7 @@ import {
   normalizeScopeSyncBatchSelection,
   type ScopeSyncBatchBlocker,
   type ScopeSyncBatchBudget,
+  type ScopeSyncBatchExcludedScope,
   type ScopeSyncBatchPlannedScope,
   type ScopeSyncBatchPreview,
   type ScopeSyncBatchSelection,
@@ -53,10 +54,12 @@ export function createScopeSyncBatchPlanner(deps: {
     );
     const mappingsByScope = groupMappingsByScope(mappings);
     const plans: ScopeSyncBatchPlannedScope[] = [];
+    const excludedScopes: ScopeSyncBatchExcludedScope[] = [];
 
     for (const record of scopeRecords) {
       const scopeMappings = mappingsByScope.get(record.scope_record_id) ?? [];
       let scope = catalogSyncScopeFromRecord(record, scopeMappings, selection);
+      let requiredUnitKeys: readonly string[] = [];
       if (scopeMappings.length > 0) {
         const { providerParticipation, ...requirementScope } = scope;
         const requirements = await deps.previewCatalogSyncScope({
@@ -65,6 +68,9 @@ export function createScopeSyncBatchPlanner(deps: {
           includeOperationalGates: false,
           acceptedScopeMappings: [],
         });
+        requiredUnitKeys = requirements.units
+          .filter((unit) => unit.requirement === "required")
+          .map((unit) => unit.unitKey);
         scope = {
           ...scope,
           providerParticipation: {
@@ -86,6 +92,11 @@ export function createScopeSyncBatchPlanner(deps: {
         includeOperationalGates: true,
         acceptedScopeMappings: scopeMappings.map(catalogSyncAcceptedScopeMappingFromRow),
       });
+      const excluded = noProviderWorkScope(record, scopeMappings, requiredUnitKeys, participationPreview);
+      if (excluded) {
+        excludedScopes.push(excluded);
+        continue;
+      }
       const blockers = scopePlanBlockers(record, scopeMappings, participationPreview);
       const selectedUnits = participationPreview.units.filter((unit) => unit.selected);
       const providerKeys = [...new Set(selectedUnits.map((unit) => unit.providerKey))].sort();
@@ -134,6 +145,7 @@ export function createScopeSyncBatchPlanner(deps: {
         selection,
         budget: input.budget,
         plans,
+        excludedScopes,
         resolvedAt: deps.now?.() ?? new Date().toISOString(),
       }),
       plans,
@@ -261,6 +273,36 @@ function catalogSyncScopeFromRecord(
     providerParticipation: {
       selectedUnitKeys: [...mappedUnitKeys, ...(refreshUnit ? [refreshUnit] : [])],
     },
+  };
+}
+
+// An active scope is excluded as "no provider work" only when every provider
+// unit it requires carries an accepted no-equivalent disposition, it has no
+// other accepted mapping and no unit is selected. Anything less keeps it a plan,
+// so a required unit without a disposition still blocks the batch.
+function noProviderWorkScope(
+  record: CatalogScopeRecordRow,
+  mappings: readonly ProviderScopeMappingRow[],
+  requiredUnitKeys: readonly string[],
+  preview: CatalogSyncProviderParticipationPreview,
+): ScopeSyncBatchExcludedScope | null {
+  if (record.lifecycle_status !== "active") return null;
+  if (mappings.length === 0 || mappings.some((mapping) => mapping.disposition !== "no-equivalent")) return null;
+  const noEquivalentUnitKeys = new Set(mappings.map((mapping) => mapping.unit_key.trim()));
+  if (requiredUnitKeys.length === 0 || !requiredUnitKeys.every((unitKey) => noEquivalentUnitKeys.has(unitKey)))
+    return null;
+  if (preview.units.some((unit) => unit.selected)) return null;
+  return {
+    scopeRecordId: record.scope_record_id,
+    scopeRecordVersion: record.updated_at,
+    reason: "no-provider-work",
+    message: t("catalog.features.scopeSyncBatches.api.planner.no.provider.work"),
+    noEquivalentUnitKeys: [...noEquivalentUnitKeys].sort(),
+    mappingVersions: mappings.map((mapping) => ({
+      mappingId: mapping.mapping_id,
+      version: mapping.updated_at,
+      reviewStatus: mapping.review_status,
+    })),
   };
 }
 

@@ -6852,6 +6852,7 @@ function syntheticPreviewProbePreview(form: URLSearchParams): ScopeSyncBatchPrev
     providerRequestEstimates: Object.fromEntries(providers.map((provider) => [provider, scopes * 2])),
     samples: [],
     blockers,
+    excludedScopes: [],
     resolvedAt: "2026-10-09T01:00:00.000Z",
   };
 }

@@ -7804,6 +7804,12 @@ fn sync_preview(ready: bool) -> Value {
             "profileVersions": [{ "providerKey": "tcgdex", "unitKey": "cards", "profileKey": "default", "profileVersion": "2" }]
         }],
         "blockers": if ready { json!([]) } else { json!([{ "code": "mapping-missing", "scopeRecordId": "scp_x", "providerKey": null, "message": "No accepted mapping." }]) },
+        "excludedScopes": if ready { json!([{
+            "scopeRecordId": "scp_dup", "scopeRecordVersion": "2026-10-31T12:00:00.000Z", "reason": "no-provider-work",
+            "message": "Every provider unit this Catalog Scope Record requires has an accepted no-equivalent disposition, so it has no provider work and is excluded from the batch.",
+            "noEquivalentUnitKeys": ["scrydex:pokemon:single-card:source-observation-import"],
+            "mappingVersions": [{ "mappingId": "map_dup", "version": "4", "reviewStatus": "accepted" }]
+        }]) } else { json!([]) },
         "resolvedAt": "2026-10-31T12:00:00.000Z"
     })
 }
@@ -7952,6 +7958,11 @@ async fn preview_shows_the_plan_and_confirm_sends_it_back_and_follows_the_batch(
         "{html}"
     );
     assert!(html.contains("map_1@3") && html.contains("tcgdex/default@2"), "{html}");
+    // A scope with no provider work is shown with the API's reason and does not hold Confirm back.
+    assert!(
+        html.contains("scp_dup") && html.contains("so it has no provider work and is excluded from the batch."),
+        "{html}"
+    );
     assert!(
         html.contains(r#"name="intent" value="confirm""#) && html.contains(r#"name="planFingerprint" value="plan_abc""#),
         "{html}"
@@ -7978,6 +7989,7 @@ async fn preview_shows_the_plan_and_confirm_sends_it_back_and_follows_the_batch(
         html.contains("Batch needs attention") && html.contains("mapping-missing") && !html.contains(r#"value="confirm""#),
         "{html}"
     );
+    assert!(!html.contains("scp_dup"), "no excluded scope when the API names none: {html}");
     let stale = confirm.replace("plan_abc", "stale");
     let (status, _, html) = pilot.send(post_as("staff", "/catalog/scopes/sync-batches", &stale, false)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
