@@ -50,7 +50,7 @@ A replay only keeps a sent email unsent while its row exists. The shared
 outbox retention sweep deletes `sent` and `failed` rows 30 days after their
 last update, so a recovery or rebuild that reaches an older fact inserts a new
 pending email and the dispatcher sends it again. The incumbent does the same;
-[#13265](https://github.com/chase-sets/chase-sets/issues/13265) tracks the fix.
+[#13265 Keep a projection replay from emailing people again after the outbox sweep removes sent deliveries](https://github.com/chase-sets/chase-sets/issues/13265) tracks the fix.
 Until it lands, a native recovery of this group (including a cutover
 rehearsal's) must not run over history older than the sweep horizon.
 
@@ -93,5 +93,6 @@ required during bootstrap. Its rows are read by the notification dispatcher,
 which is not part of this group; the dispatcher must see the same rows
 whichever runner wrote them, which the parity test establishes.
 
-Enabling the group needs the native target role to hold INSERT and UPDATE on
-`notification_outbox` and USAGE on its id sequence, as the parity test grants.
+Enabling the group needs the native target role to hold SELECT, INSERT and
+UPDATE on `notification_outbox` (the upsert reads the row it replaces) and
+USAGE on its id sequence, as the parity test grants.
