@@ -383,10 +383,10 @@ it.skipIf(!config)(
         unitWidthInches: 2.5,
         unitHeightInches: 0.03,
         unitWeightOunces: 0.06,
-        physicalFlags: ["flat"],
-        stackBehavior: "stackable",
+        physicalFlags: ["bendable"],
+        stackBehavior: "stackable-thickness",
         source: "profile",
-        confidence: "profile-default",
+        confidence: "conservative-estimate",
         ...extra,
       });
       const publish = (item: string, products: ReturnType<typeof product>[]) =>
@@ -425,9 +425,9 @@ it.skipIf(!config)(
         // drops a product, a part whose completion never arrives (it stays
         // staged), and facts outside the prefix and of another type.
         await publish("ci_1", [product("ci_1", "o1"), product("ci_1", "o2")]);
-        const many = Array.from({ length: 260 }, (_, i) =>
-          product("ci_2", "o" + String(i).padStart(3, "0"), { physicalFlags: ["flat", "x".repeat(200)] }),
-        );
+        // Long option ids push the publication past one payload's budget.
+        const option = (i: number) => "o" + String(i).padStart(3, "0") + "-" + "x".repeat(300);
+        const many = Array.from({ length: 260 }, (_, i) => product("ci_2", option(i)));
         await publish("ci_2", many);
         await publish("ci_1", [product("ci_1", "o2", { unitWeightOunces: 0.07 })]);
         await appendTo(stream("ci_4"), partRecorded, {
@@ -481,7 +481,7 @@ it.skipIf(!config)(
           await db.query(
             "UPDATE catalog_resolved_product_measures SET measure_snapshot='{}' WHERE product_id='ci_1::d1:o3'",
           );
-          await db.query("DELETE FROM catalog_resolved_product_measures WHERE product_id='ci_2::d1:o007'");
+          await db.query("DELETE FROM catalog_resolved_product_measures WHERE product_id LIKE 'ci_2::d1:o007-%'");
           await db.query("UPDATE event_projection_measure_publication_parts SET payload='{}' WHERE checkpoint_key=$1", [
             key,
           ]);
