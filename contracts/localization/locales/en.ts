@@ -3942,6 +3942,7 @@ export const englishTranslations = {
   "channels.manualSync.description": "Download the exact Staged batch, upload it in TCGplayer, then ingest the resulting export for verification.",
   "channels.manualSync.error.description": "We could not load this connection's manual sync. Try again in a moment.",
   "channels.manualSync.error.title": "Manual TCGplayer sync is unavailable",
+  "channels.manualSync.fallback.summary": "Use manual sync only if automatic sync can't run",
   "channels.manualSync.file.choose": "or choose a CSV from your device",
   "channels.manualSync.file.description": "CSV only; at most 16 MiB for the founder probe and 100,000 logical rows.",
   "channels.manualSync.file.drop": "Drop the TCGplayer export here",
