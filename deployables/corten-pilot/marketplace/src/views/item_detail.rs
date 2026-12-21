@@ -1039,10 +1039,7 @@ fn Intent<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'
         analytics::railIntent(changed, market.as_str(), workflow, selection, screen.rail_viewer(), "desktop_rail")
     };
     html! {
-        <nav
-            class={SegmentedLinks { width: SegmentedWidth::Fill }}
-            aria-label={t.page_choose_market_intent()}
-        >
+        <nav class={SegmentedLinks { width: SegmentedWidth::Fill }} aria-label={t.page_choose_market_intent()}>
             <a
                 id={(ItemChoiceId, "-intent-buy")}
                 data-keep-place
