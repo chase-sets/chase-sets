@@ -8,7 +8,7 @@ under `marketplace.offer-payment-authorization-`), its leased truncating
 reset-and-replay recovery and the operator's blocked-stream retry. Its settings
 are checked against Marketplace's worker-graph contract and `context.json`,
 and its statement and binds against the incumbent's text. The host serves it as
-the `offer-authorization` group, off unless the worker lists it.
+the `offer-payment` group, off unless the worker lists it.
 
 The shared runner owns the sessions, lease, transaction, application ledger
 and quarantine. Each of the seven stored facts (previewed, authorized, resumed,
@@ -62,5 +62,6 @@ Before wiring, census the stored authorization facts for the stalling shapes
 above. The cutover needs the runbook's readiness fingerprint and handback
 rehearsal like any other group. The buyer's offer payment settings read this
 table; authorization commands replay the stream instead, so a lagging row
-misreports the setting and does not change a decision. Enabling the group needs the native target role to hold
-SELECT, INSERT, UPDATE and TRUNCATE on the table, as the parity test grants.
+misreports the setting and does not change a decision. Enabling the group
+needs the native target role to hold SELECT, INSERT, UPDATE and TRUNCATE on the
+table, as the parity test grants.

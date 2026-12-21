@@ -320,6 +320,8 @@ groups! {
     "metrics-support" => chase_sets_marketplace_seller_metrics_runner,
         selects: Support,
         streams: &[];
+    "offer-payment" => chase_sets_marketplace_offer_payment_authorization_runner,
+        streams: chase_sets_marketplace_offer_payment_authorization_runner::STREAM_PREFIXES;
     "offer-policy" => chase_sets_marketplace_offer_policy_runner,
         streams: chase_sets_marketplace_offer_policy_runner::STREAM_PREFIXES;
     "review-hold" => chase_sets_marketplace_review_hold_runner,
