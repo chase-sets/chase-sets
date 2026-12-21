@@ -86,6 +86,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "catalog-field-projection",
     sourceContextName: "catalog",
   }),
+  "catalog-template": Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-display-template-projection",
+    sourceContextName: "catalog",
+  }),
   blueprint: Object.freeze({
     targetContextName: "catalog",
     projectionName: "catalog-blueprint-projection",

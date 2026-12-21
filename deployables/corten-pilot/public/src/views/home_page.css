@@ -544,21 +544,6 @@
   line-height: 1.45;
   text-wrap: pretty;
 }
-.destinations {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 var(--space-3);
-  font-size: 0.8125rem;
-  color: var(--color-text-secondary);
-}
-.shop {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.75rem;
-  font-weight: 600;
-  text-underline-offset: 0.24em;
-}
 .compare svg,
 .panel .button svg {
   flex-shrink: 0;
