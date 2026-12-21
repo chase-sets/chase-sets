@@ -1260,6 +1260,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-payments-wallet-funding-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-platform-policy-projection-runner"
 version = "0.1.0"
 dependencies = [
@@ -1371,6 +1383,7 @@ dependencies = [
  "chase-sets-payments-account-risk-runner",
  "chase-sets-payments-dispute-evidence-runner",
  "chase-sets-payments-order-input-runner",
+ "chase-sets-payments-wallet-funding-runner",
  "chase-sets-platform-policy-projection-runner",
  "chase-sets-platform-runtime",
  "chase-sets-pricing-catalog-input-runner",
