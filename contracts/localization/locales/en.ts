@@ -6757,7 +6757,7 @@ export const englishTranslations = {
   "fulfillment.features.channelFulfillment.postage.stale": "One or more selected orders are no longer ready for labels.",
   "fulfillment.features.channelFulfillment.postage.testOnly": "Order {order} was not bought because only test labels can be bought here.",
   "fulfillment.features.channelFulfillment.postage.testOnlyAction": "Nothing was charged.",
-  "fulfillment.features.channelFulfillment.postage.tooMany": "Buy labels for at most 100 orders at a time.",
+  "fulfillment.features.channelFulfillment.postage.tooMany": "Buy labels for at most 500 orders at a time.",
   "fulfillment.features.channelFulfillment.postage.tooManyAction": "Select fewer orders.",
   "fulfillment.features.channelFulfillment.postage.unavailable": "Order {order} is no longer ready to ship, so its label was not bought.",
   "fulfillment.features.channelFulfillment.postage.unavailableAction": "Refresh the ready orders.",

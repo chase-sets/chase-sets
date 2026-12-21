@@ -42,7 +42,14 @@ import type { ChannelRecordEntry } from "../read-model/pick-orders";
 import type { ChannelPackageReadModel } from "../read-model/package-projection";
 import type { PickAccess } from "../read-model/pick-queue";
 import { t } from "../ui/localization/translator";
-import { labelSheet, labelSheetSize, labelSheetSizes, maxLabelSheetBytes, type LabelSheetSize } from "./label-sheets";
+import {
+  labelSheet,
+  labelSheetPartPackages,
+  labelSheetSize,
+  labelSheetSizes,
+  maxLabelSheetBytes,
+  type LabelSheetSize,
+} from "./label-sheets";
 import type {
   ChannelLabelFunding,
   DocumentAddress,
@@ -118,6 +125,8 @@ type Deps = Readonly<{
   now?: () => Date;
   /** How long one request keeps starting purchases before it answers with progress. */
   budgetMs?: number;
+  /** How long one review request keeps starting quotes before it answers with how many it has. */
+  quoteBudgetMs?: number;
   concurrency?: number;
   /** The most label document bytes one sheet holds while it is made. */
   labelSheetBytes?: number;
@@ -202,7 +211,94 @@ type MemberRequest = Readonly<{ batch: string; subjectId: string; combinedInto: 
 
 const batchPrefix = "fulfillment.channel-postage-batch-";
 const confirmedType = "fulfillment.channel-postage-batch.confirmed";
+/** The rest of a confirmation too large for one event, recorded with it in the same append. */
+const confirmedPartType = "fulfillment.channel-postage-batch.confirmed-part";
 const maxPayloadBytes = 60 * 1024;
+/** A batch of the most orders a review takes is a few hundred kilobytes, a handful of parts. */
+const maxConfirmationParts = 16;
+/** The rates a review got, kept so its next request and its confirmation do not quote them again. */
+const reviewPrefix = "fulfillment.channel-postage-review-";
+const quotedType = "fulfillment.channel-postage-review.quoted";
+/** How many rates one quoted event keeps: each is about ninety bytes. */
+const quotesPerEvent = 400;
+/**
+ * How long a review's rate stands. An older one is quoted again before it is confirmed; a rate that
+ * rises after it was quoted is never paid, because each label is bought at most at its quote.
+ */
+const quoteFreshMs = 15 * 60_000;
+
+/** One package's rate as a review keeps it, by its shipment inputs; null when none could be had. */
+type StoredQuote = Readonly<{ key: string; amountCents: number | null }>;
+
+/** A confirmation as its first event records it: the batch and its first part. */
+type StoredConfirmation = LegacyFrozenBatch & Readonly<{ parts?: number }>;
+/** A later part: more of the confirmation's orders, those apart and packages, in order. */
+type ConfirmationPart = Readonly<{
+  batch: string;
+  part: number;
+  recordIds: readonly string[];
+  separate: readonly string[];
+  packages: readonly StoredBatchPackage[];
+}>;
+
+/**
+ * The events that record a confirmation: the first holds the batch and as many of its orders and
+ * packages as fit the payload limit, each later one the next of them, in order. Null when it does
+ * not fit in `maxConfirmationParts`.
+ */
+function confirmationEvents(batch: FrozenBatch) {
+  const { recordIds, separate, packages, ...head } = batch;
+  const lists = { recordIds, separate, packages: packages.map(storedPackage) };
+  type Part = { recordIds: string[]; separate: string[]; packages: StoredBatchPackage[] };
+  const empty = (): Part => ({ recordIds: [], separate: [], packages: [] });
+  const fixed = (index: number) =>
+    Buffer.byteLength(
+      JSON.stringify(
+        index === 0
+          ? { ...head, parts: maxConfirmationParts, ...empty() }
+          : { batch: head.batch, part: maxConfirmationParts, ...empty() },
+      ),
+    );
+  const parts: Part[] = [];
+  let part = empty();
+  let size = fixed(0);
+  for (const key of ["recordIds", "separate", "packages"] as const)
+    for (const item of lists[key]) {
+      const bytes = Buffer.byteLength(JSON.stringify(item)) + 1;
+      if (size + bytes > maxPayloadBytes) {
+        parts.push(part);
+        part = empty();
+        size = fixed(parts.length);
+        if (size + bytes > maxPayloadBytes) return null;
+      }
+      (part[key] as unknown[]).push(item);
+      size += bytes;
+    }
+  parts.push(part);
+  if (parts.length > maxConfirmationParts) return null;
+  return parts.map((items, index) =>
+    index === 0
+      ? { eventType: confirmedType, payload: { ...head, parts: parts.length, ...items } }
+      : { eventType: confirmedPartType, payload: { batch: head.batch, part: index, ...items } },
+  );
+}
+
+/**
+ * The confirmation its events record, whole. They are appended together, so a missing part means
+ * the batch cannot be read for certain: that throws, and nothing is bought or shown from it.
+ */
+function joinedConfirmation(head: StoredConfirmation, parts: readonly ConfirmationPart[]): LegacyFrozenBatch {
+  const { parts: count = 1, ...batch } = head;
+  const rest = [...parts].filter((part) => part.batch === head.batch).sort((a, b) => a.part - b.part);
+  if (rest.length !== count - 1 || rest.some((part, index) => part.part !== index + 1))
+    throw new Error("A confirmed postage batch is missing a part.");
+  return {
+    ...batch,
+    recordIds: [...head.recordIds, ...rest.flatMap((part) => part.recordIds)],
+    separate: [...(head.separate ?? []), ...rest.flatMap((part) => part.separate)],
+    packages: [...head.packages, ...rest.flatMap((part) => part.packages)],
+  };
+}
 /** How many unfinished batches the Choose screen lists, and how many candidates it looks through. */
 const unfinishedBatchLimit = 5;
 const unfinishedCandidateLimit = 20;
@@ -414,6 +510,8 @@ export function createChannelPostage(deps: Deps) {
   const now = deps.now ?? (() => new Date());
   // Each request answers with progress well inside the seller host's wait; the page continues the rest.
   const budgetMs = deps.budgetMs ?? 8_000;
+  // Quoting a few hundred packages takes minutes, so a review quotes in turns of this long.
+  const quoteBudgetMs = deps.quoteBudgetMs ?? 20_000;
   const concurrency = deps.concurrency ?? 4;
   const mode = () => deps.provider?.providerMode ?? "test";
 
@@ -494,11 +592,80 @@ export function createChannelPostage(deps: Deps) {
     return printed({ name, line1: street1, line2: street2, city, state, postalCode, country });
   }
 
+  /**
+   * This review's rates by shipment inputs: those it already got within `quoteFreshMs`, then new
+   * quotes for the rest for as long as one request allows. What it gets is kept on the review before
+   * it answers, so its next request continues where this one stopped and its confirmation buys at
+   * exactly those rates without quoting them again. A rate the provider could not give is kept as
+   * null, so it is not asked for again in this review.
+   */
+  async function rates(
+    batch: string,
+    access: PickAccess,
+    context: EventStoreContext,
+    wanted: ReadonlyMap<string, ChannelLabelPlan["request"]>,
+    quote: NonNullable<PostageLabelProvider["quoteUspsLabel"]>,
+  ) {
+    const known = new Map<string, number | null>();
+    const fresh = now().getTime() - quoteFreshMs;
+    for (const event of await readCompleteStream(store, { streamId: reviewPrefix + batch })) {
+      if (event.eventType !== quotedType || event.forAccountId !== access.accountId) continue;
+      if (event.tenantId !== context.tenantId) continue;
+      const payload = event.payload as Partial<{ quotedAt: string; quotes: readonly StoredQuote[] }>;
+      if (!(Date.parse(String(payload.quotedAt)) >= fresh) || !Array.isArray(payload.quotes)) continue;
+      for (const stored of payload.quotes) {
+        const amount = stored?.amountCents;
+        if (typeof stored?.key !== "string" || !wanted.has(stored.key)) continue;
+        if (amount === null || (Number.isSafeInteger(amount) && amount >= 0)) known.set(stored.key, amount);
+      }
+    }
+    const missing = [...wanted].filter(([key]) => !known.has(key));
+    if (!missing.length) return known;
+    // A rate is as old as the moment its request began.
+    const quotedAt = now().toISOString();
+    const deadline = now().getTime() + quoteBudgetMs;
+    const got: StoredQuote[] = [];
+    await mapLimit(
+      missing,
+      concurrency * 2,
+      async ([key, request]) => {
+        const rate = await quote(request).catch(() => null);
+        const usable =
+          rate?.postageCurrency === "USD" &&
+          Number.isSafeInteger(rate.postageAmountCents) &&
+          rate.postageAmountCents >= 0;
+        got.push({ key, amountCents: usable ? rate.postageAmountCents : null });
+      },
+      () => now().getTime() > deadline,
+    );
+    const events = [];
+    for (let start = 0; start < got.length; start += quotesPerEvent)
+      events.push({ eventType: quotedType, payload: { quotedAt, quotes: got.slice(start, start + quotesPerEvent) } });
+    // Rates not kept would be quoted again and could differ from what the seller is shown, so a
+    // failure to keep them fails the review.
+    if (events.length)
+      await store.appendToStream({
+        streamId: reviewPrefix + batch,
+        expectedVersion: "any",
+        wakeSourceContextName: "fulfillment",
+        context,
+        events,
+      });
+    for (const stored of got) known.set(stored.key, stored.amountCents);
+    return known;
+  }
+
+  /**
+   * Reviews the selected orders as one batch under `attempt`. Rates come from `rates`; until every
+   * package has one, the review says how many do and offers nothing to buy.
+   */
   async function review(
     access: PickAccess,
+    context: EventStoreContext,
     recordIds: readonly string[],
-    separate: readonly string[] = [],
-    weights: Readonly<Record<string, number>> = {},
+    separate: readonly string[],
+    weights: Readonly<Record<string, number>>,
+    attempt: string,
   ) {
     const entries = await deps.records(access, recordIds);
     if (!entries) return { error: "sources_unavailable" } as const;
@@ -566,20 +733,44 @@ export function createChannelPostage(deps: Deps) {
     // Quoting creates a provider shipment. Outside test mode nothing here may reach the provider, so
     // nothing is quoted and the review only says why it cannot buy.
     const live = provider.providerMode !== "test";
-    const quotes = live
-      ? []
-      : await mapLimit(units, concurrency * 2, ({ plan }) => quote(plan.request).catch(() => null));
+    const keys = units.map(({ plan }) => shipmentInputs(plan.request));
+    const known = live
+      ? new Map<string, number | null>()
+      : await rates(
+          postageBatchId(access.accountId, attempt),
+          access,
+          context,
+          new Map(units.map(({ plan }, index) => [keys[index]!, plan.request])),
+          quote,
+        );
+    const source = await funding.source(access.accountId);
+    const quotedCount = keys.filter((key) => known.has(key)).length;
+    if (!live && quotedCount < units.length) {
+      const quoting: PostagePreview = {
+        attempt,
+        digest: postageDigest([], "quoting"),
+        recordIds: [...recordIds],
+        packages: [],
+        excluded,
+        packageCount: 0,
+        totalCents: 0,
+        currency: "USD",
+        byService: [],
+        funding: { kind: source.kind },
+        canBuy: false,
+        combinedPackageCount: 0,
+        combinedOrderCount: 0,
+        separate: recordIds.filter((id) => apart.has(id)),
+        quoting: { quotedCount, packageCount: units.length },
+      };
+      return { preview: quoting, frozen: [], covered: 0 };
+    }
     const frozen: FrozenBatchPackage[] = [];
     if (!live)
       units.forEach(({ members, plan, weighed }, index) => {
-        const rate = quotes[index];
+        const amountCents = known.get(keys[index]!);
         const lead = members[0]!;
-        if (
-          !rate ||
-          rate.postageCurrency !== "USD" ||
-          !Number.isSafeInteger(rate.postageAmountCents) ||
-          rate.postageAmountCents < 0
-        )
+        if (amountCents === null || amountCents === undefined)
           return void excluded.push(...members.map((entry) => exclusion(entry, "rate")));
         frozen.push({
           recordId: lead.record.channelFulfillmentRecordId,
@@ -588,7 +779,7 @@ export function createChannelPostage(deps: Deps) {
           version: lead.version,
           mailpiece: plan.mailpiece,
           service: plan.service,
-          amountCents: rate.postageAmountCents,
+          amountCents,
           currency: "USD",
           parcelReasons: plan.parcelReasons,
           signature: plan.signature,
@@ -597,7 +788,7 @@ export function createChannelPostage(deps: Deps) {
             externalOrderReference: entry.record.externalOrderReference,
             version: entry.version,
           })),
-          inputs: shipmentInputs(plan.request),
+          inputs: keys[index]!,
           weightOunces: plan.request.package.weightOunces,
           ...(weighed ? { weighed } : {}),
         });
@@ -614,7 +805,6 @@ export function createChannelPostage(deps: Deps) {
       line.totalCents += pkg.amountCents;
       services.set(pkg.service, line);
     }
-    const source = await funding.source(access.accountId);
     let covered = 0;
     let coveredCents = 0;
     if (source.kind === "wallet") {
@@ -649,7 +839,7 @@ export function createChannelPostage(deps: Deps) {
               }
             : undefined;
     const preview: PostagePreview = {
-      attempt: randomUUID(),
+      attempt,
       digest: postageDigest(
         frozen,
         source.kind,
@@ -693,7 +883,10 @@ export function createChannelPostage(deps: Deps) {
     // Only the seller who confirmed a batch, in the tenant they confirmed it in, can read or continue it.
     if (confirmed.forAccountId !== access.accountId || confirmed.tenantId !== context.tenantId)
       return "foreign" as const;
-    const frozen = normalizedBatch(confirmed.payload as LegacyFrozenBatch);
+    const parts = history
+      .filter((event) => event.eventType === confirmedPartType)
+      .map((event) => event.payload as ConfirmationPart);
+    const frozen = normalizedBatch(joinedConfirmation(confirmed.payload as StoredConfirmation, parts));
     // A caller's location scope is checked on every read: each of the batch's orders must still be
     // theirs to see before any label link is shown or any purchase continues.
     const visible = await deps.visible(access, frozen.recordIds);
@@ -1187,13 +1380,32 @@ export function createChannelPostage(deps: Deps) {
   }
 
   return {
+    /**
+     * Reviews the selected orders. Sending the same review again with its `attempt` continues one
+     * still getting rates, and reuses the rates it already has for packages that did not change. An
+     * attempt already confirmed is never reused: the review starts a new one.
+     */
     async preview(
       access: PickAccess,
+      context: EventStoreContext,
       recordIds: readonly string[],
       separate: readonly string[] = [],
       weights: Readonly<Record<string, number>> = {},
+      attempt?: string,
     ) {
-      const result = await review(access, recordIds, separate, weights);
+      const confirmed =
+        attempt !== undefined &&
+        (await readCompleteStream(store, { streamId: batchPrefix + postageBatchId(access.accountId, attempt) })).some(
+          (event) => event.eventType === confirmedType,
+        );
+      const result = await review(
+        access,
+        context,
+        recordIds,
+        separate,
+        weights,
+        attempt && !confirmed ? attempt : randomUUID(),
+      );
       return "error" in result ? result : result.preview;
     },
 
@@ -1224,9 +1436,19 @@ export function createChannelPostage(deps: Deps) {
       let frozen = await readBatch(batch, access, context);
       if (frozen === "foreign") return { error: "selection_unavailable" } as const;
       if (!frozen) {
-        const fresh = await review(access, input.recordIds, input.separate ?? [], input.weights ?? {});
+        // The confirmation buys at the rates its review got. Any older than they stand are quoted
+        // again, and any change, or a review still getting rates, is shown before anything is bought.
+        const fresh = await review(
+          access,
+          context,
+          input.recordIds,
+          input.separate ?? [],
+          input.weights ?? {},
+          input.attempt,
+        );
         if ("error" in fresh) return fresh;
-        if (fresh.preview.digest !== input.digest) return { error: "rates_changed", preview: fresh.preview } as const;
+        if (fresh.preview.quoting || fresh.preview.digest !== input.digest)
+          return { error: "rates_changed", preview: fresh.preview } as const;
         if (!fresh.preview.canBuy) return { error: "cannot_buy", preview: fresh.preview } as const;
         const payload: FrozenBatch = {
           batch,
@@ -1239,15 +1461,16 @@ export function createChannelPostage(deps: Deps) {
           packages: fresh.frozen,
           covered: fresh.covered,
         };
-        const recorded = { ...payload, packages: payload.packages.map(storedPackage) };
-        if (Buffer.byteLength(JSON.stringify(recorded)) > maxPayloadBytes) return { error: "too_many" } as const;
+        // One append records every part, so a confirmation is either whole or not there.
+        const events = confirmationEvents(payload);
+        if (!events) return { error: "too_many" } as const;
         try {
           await store.appendToStream({
             streamId: batchPrefix + batch,
             expectedVersion: "no_stream",
             wakeSourceContextName: "fulfillment",
             context,
-            events: [{ eventType: confirmedType, payload: recorded }],
+            events,
           });
         } catch (error) {
           if (!(error instanceof Error && "code" in error && error.code === "concurrency_conflict")) throw error;
@@ -1345,18 +1568,34 @@ export function createChannelPostage(deps: Deps) {
       // Only what is returned counts, and only a real label is ready to ship.
       const labelCount = packages.filter((slip) => slip.labelUrl && !slip.testLabel).length;
       const omittedCount = frozen.packages.length - packages.length;
-      // The sheets print every bought label of the batch, as `labels` reads them.
+      // The sheets print every bought label of the batch, as `labels` reads them: one per size and
+      // mode for each hundred packages, so a part always names the same packages.
       const sheets: LabelSheetSummary[] = [];
+      const parts = Math.max(1, Math.ceil(frozen.packages.length / labelSheetPartPackages));
       for (const size of labelSheetSizes) {
         for (const mode of ["production", "test"] as const) {
-          const bought = state.packages.filter(
-            (pkg) =>
-              pkg.state === "bought" &&
-              pkg.labelSize === size &&
-              (purchases.get(pkg.recordId)?.provider_mode === "production" ? "production" : "test") === mode,
-          );
-          if (bought.length)
-            sheets.push({ size, mode, count: bought.length, testCount: mode === "test" ? bought.length : 0 });
+          for (let part = 1; part <= parts; part++) {
+            const start = (part - 1) * labelSheetPartPackages;
+            const numbers = state.packages
+              .slice(start, start + labelSheetPartPackages)
+              .flatMap((pkg, index) =>
+                pkg.state === "bought" &&
+                pkg.labelSize === size &&
+                (purchases.get(pkg.recordId)?.provider_mode === "production" ? "production" : "test") === mode
+                  ? [start + index + 1]
+                  : [],
+              );
+            if (numbers.length)
+              sheets.push({
+                size,
+                mode,
+                count: numbers.length,
+                testCount: mode === "test" ? numbers.length : 0,
+                part,
+                firstPackage: numbers[0]!,
+                lastPackage: numbers.at(-1)!,
+              });
+          }
         }
       }
       return {
@@ -1371,20 +1610,25 @@ export function createChannelPostage(deps: Deps) {
       };
     },
 
-    /** Every bought label of one size and provider mode as one PDF, in package order. */
+    /**
+     * Every bought label of one size and provider mode among one hundred of the batch's packages,
+     * `part` from 1, as one PDF in package order. A batch of a hundred packages or fewer has one part.
+     */
     async labels(
       access: PickAccess,
       context: EventStoreContext,
       attempt: string,
       size: LabelSheetSize,
       mode: PostageProviderMode,
+      part = 1,
     ): Promise<Readonly<{ pdf: Uint8Array; count: number }> | { error: "labels_unavailable" | "no_labels" } | null> {
       const frozen = await readBatch(postageBatchId(access.accountId, attempt), access, context);
       if (!frozen || frozen === "foreign") return null;
       const read = deps.provider?.readLabelDocument?.bind(deps.provider);
       const found = await ledger(frozen, access.accountId);
       const at = now();
-      const labels = frozen.packages.flatMap((pkg) => {
+      const start = (part - 1) * labelSheetPartPackages;
+      const labels = frozen.packages.slice(start, start + labelSheetPartPackages).flatMap((pkg) => {
         const operation = found.get(pkg.recordId);
         const operationMode = operation?.provider_mode === "production" ? "production" : "test";
         if (

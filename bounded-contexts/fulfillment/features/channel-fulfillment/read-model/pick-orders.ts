@@ -133,7 +133,8 @@ export async function visibleChannelRecords(
  * The ids of a seller's confirmed postage batches in one tenant that still have a package whose
  * purchase is not closed, newest first: never started, waiting, being bought, being checked, or
  * bought but not yet recorded. Batches whose every purchase is closed are left out before the
- * limit, so any number of finished batches never hides an unfinished one.
+ * limit, so any number of finished batches never hides an unfinished one. A large confirmation
+ * keeps the rest of its packages in parts recorded with it, so every part's packages are looked at.
  */
 export async function unfinishedPostageBatches(
   db: PgQueryable,
@@ -141,17 +142,21 @@ export async function unfinishedPostageBatches(
 ): Promise<string[]> {
   const prefix = "fulfillment.channel-postage-batch-";
   const { rows } = await db.query<{ stream_id: string }>(
-    `SELECT e.stream_id FROM event_store_events e
-     WHERE e.tenant_id=$1 AND e.event_type='fulfillment.channel-postage-batch.confirmed' AND e.for_account_id=$2
+    `SELECT c.stream_id FROM event_store_events c
+     WHERE c.tenant_id=$1 AND c.event_type='fulfillment.channel-postage-batch.confirmed' AND c.for_account_id=$2
        AND EXISTS (
-         SELECT 1 FROM jsonb_array_elements(e.payload->'packages') pkg
-          WHERE NOT EXISTS (
-            SELECT 1 FROM fulfillment_postage_label_operations o
-             WHERE o.seller_account_id=$2 AND o.subject_kind='channel-fulfillment-record'
-               AND o.subject_id=pkg->>'recordId' AND o.operation_kind='purchase-usps-label'
-               AND o.request_json->>'batch'=e.payload->>'batch'
-               AND o.status IN ('effect-applied','failed-safe')))
-     ORDER BY e.global_position DESC LIMIT $3`,
+         SELECT 1 FROM event_store_events e
+          CROSS JOIN LATERAL jsonb_array_elements(e.payload->'packages') pkg
+          WHERE e.stream_id=c.stream_id AND e.tenant_id=c.tenant_id
+            AND e.event_type IN ('fulfillment.channel-postage-batch.confirmed',
+                                 'fulfillment.channel-postage-batch.confirmed-part')
+            AND NOT EXISTS (
+              SELECT 1 FROM fulfillment_postage_label_operations o
+               WHERE o.seller_account_id=$2 AND o.subject_kind='channel-fulfillment-record'
+                 AND o.subject_id=pkg->>'recordId' AND o.operation_kind='purchase-usps-label'
+                 AND o.request_json->>'batch'=c.payload->>'batch'
+                 AND o.status IN ('effect-applied','failed-safe')))
+     ORDER BY c.global_position DESC LIMIT $3`,
     [input.tenantId, input.accountId, input.limit],
   );
   return rows.filter((row) => row.stream_id.startsWith(prefix)).map((row) => row.stream_id.slice(prefix.length));

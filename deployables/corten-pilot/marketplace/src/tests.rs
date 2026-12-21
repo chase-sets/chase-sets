@@ -28456,10 +28456,12 @@ fn postage_api(action: &str, body: &str) -> Response {
             })
             .collect();
         let bought = states.iter().filter(|s| **s == "bought").count();
+        let count = |state: &str| states.iter().filter(|s| **s == state).count();
         Json(json!({
             "batch":"cpb_1","attempt":"123e4567-e89b-42d3-a456-426614174000","digest":"f".repeat(64),"recordIds":records,
             "separate":if states.len() == 3 { json!([id('8')]) } else { json!([]) },
             "packageCount":states.len(),"totalCents":572,"currency":"USD","boughtCount":bought,"paidCents":if bought == 2 { 572 } else { 73 },
+            "waitingCount":count("waiting"),"buyingCount":count("buying"),"checkingCount":count("checking"),"notBoughtCount":count("not-bought"),
             "done":done,"packages":packages,"notices":notices
         }))
         .into_response()
@@ -28525,7 +28527,34 @@ fn postage_api(action: &str, body: &str) -> Response {
             }))
             .into_response()
         }
+        // `4` stands for a review of hundreds of orders: its first request gets some of the rates, and
+        // sent again with its attempt it has them all.
+        "preview" if records.contains(&id('4')) && sent["attempt"] != "123e4567-e89b-42d3-a456-426614174444" => {
+            assert!(sent.get("attempt").is_none(), "a first review names no attempt: {sent}");
+            Json(json!({
+                "attempt":"123e4567-e89b-42d3-a456-426614174444","digest":"0".repeat(64),"recordIds":records,
+                "packages":[],"excluded":[],"packageCount":0,"totalCents":0,"currency":"USD","byService":[],
+                "funding":{"kind":"test"},"canBuy":false,"combinedPackageCount":0,"combinedOrderCount":0,"separate":[],
+                "quoting":{"quotedCount":120,"packageCount":500}
+            }))
+            .into_response()
+        }
         "preview" => Json(preview(&records, 572)).into_response(),
+        // A batch of two hundred and fifty letters prints in three sheets of up to a hundred packages.
+        "documents" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174222" => Json(json!({
+            "attempt":"123e4567-e89b-42d3-a456-426614174222","packageCount":250,"labelCount":0,"testLabelCount":250,
+            "labelsReady":false,"omittedCount":250,"packages":[],
+            "sheets":[
+                {"size":"7x3","mode":"test","count":100,"testCount":100,"part":1,"firstPackage":1,"lastPackage":100},
+                {"size":"7x3","mode":"test","count":100,"testCount":100,"part":2,"firstPackage":101,"lastPackage":200},
+                {"size":"7x3","mode":"test","count":50,"testCount":50,"part":3,"firstPackage":201,"lastPackage":250}
+            ]
+        }))
+        .into_response(),
+        "labels" if sent.get("part").is_some() => {
+            assert_eq!(sent["part"], 2, "only a later part is named: {sent}");
+            ([("content-type", "application/pdf"), ("x-label-count", "100")], "%PDF-1.4 stand-in part").into_response()
+        }
         "documents" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174000" => {
             let to = json!({"name":"Pat Buyer","line1":"1 Main St","line2":"Apt 2","city":"Chicago","state":"IL","postalCode":"60601","country":"US"});
             let from = json!({"name":"Card Shop","line1":"2 Shop St","city":"Austin","state":"TX","postalCode":"78701","country":"US"});
@@ -28707,8 +28736,8 @@ async fn buying_labels_says_what_needs_the_seller_and_never_hides_an_unknown_pur
     let (_, _, down) = pilot.send(post(uri, "shipper", &format!("step=review&order=cfr_{}", "d".repeat(64)), false)).await;
     assert!(text(&down).contains("We couldn’t get USPS rates right now. Try again in a moment."), "{down}");
     let (_, _, limit) =
-        pilot.send(post(uri, "shipper", &format!("step=review{}", format!("&order={a}").repeat(101)), false)).await;
-    assert!(text(&limit).contains("Choose up to 100 orders."), "{limit}");
+        pilot.send(post(uri, "shipper", &format!("step=review{}", format!("&order={a}").repeat(501)), false)).await;
+    assert!(text(&limit).contains("Choose up to 500 orders."), "{limit}");
     let (_, _, bad) = pilot.send(post(uri, "shipper", "step=review&order=first", false)).await;
     assert!(text(&bad).contains("Select at least one ready order."), "{bad}");
 
@@ -28940,6 +28969,80 @@ async fn printing_a_label_batch_opens_each_label_size_as_one_pdf() {
         .send(get(&format!("/account/sales/shipments/postage/labels?batch={batch}&size=4x6&mode=sandbox"), Some("shipper")))
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{unknown_mode}");
+}
+
+#[tokio::test]
+async fn printing_hundreds_of_labels_offers_one_sheet_per_hundred_packages() {
+    let pilot = Pilot::new().await;
+    let batch = "123e4567-e89b-42d3-a456-426614174222";
+    let (status, _, page) =
+        pilot.send(get(&format!("/account/sales/shipments/postage/documents?batch={batch}"), Some("shipper"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let shown = text(&page);
+    assert!(shown.contains("Print 100 7x3 test labels, packages 1 to 100"), "{shown}");
+    assert!(shown.contains("Print 100 7x3 test labels, packages 101 to 200"), "{shown}");
+    assert!(shown.contains("Print 50 7x3 test labels, packages 201 to 250"), "{shown}");
+    // The first sheet's link names no part, so it reads as it always has; the later ones name theirs.
+    assert!(page.contains("part=2") && page.contains("part=3") && !page.contains("part=1"), "{page}");
+
+    let sheet = |part: &str| {
+        get(&format!("/account/sales/shipments/postage/labels?batch={batch}&size=7x3&mode=test{part}"), Some("shipper"))
+    };
+    let (status, headers, pdf) = pilot.send(sheet("&part=2")).await;
+    assert_eq!(status, StatusCode::OK, "{pdf}");
+    assert_eq!(headers["content-disposition"], r#"inline; filename="labels-7x3-test-2.pdf""#);
+    assert!(pdf.starts_with("%PDF-"), "{pdf}");
+    for refused in ["&part=0", "&part=6", "&part=two", "&part="] {
+        let (status, _, page) = pilot.send(sheet(refused)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{refused}: {page}");
+    }
+}
+
+#[tokio::test]
+async fn buying_labels_for_hundreds_of_orders_gets_the_rates_over_several_requests() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/shipments/postage";
+    let (a, four) = (format!("cfr_{}", "a".repeat(64)), format!("cfr_{}", "4".repeat(64)));
+    let (status, _, rating) = pilot.send(post(uri, "shipper", &format!("step=review&order={a}&order={four}"), false)).await;
+    assert_eq!(status, StatusCode::OK, "{rating}");
+    let shown = text(&rating);
+    assert!(shown.contains("Getting USPS rates: 120 of 500 packages") && shown.contains("Continue"), "{shown}");
+    assert!(shown.contains("Nothing is bought until you review the total."), "{shown}");
+    assert!(!rating.contains(r#"name="step" value="buy""#), "nothing can be bought while rates are missing: {rating}");
+    let form = rating.split("<form").find(|form| form.contains(r#"name="step" value="review""#)).expect("the continue form");
+    assert!(form.contains(r#"name="batch" value="123e4567-e89b-42d3-a456-426614174444""#), "{form}");
+    assert_eq!(form.matches(r#"name="order""#).count(), 2, "{form}");
+    assert!(rating.contains(r#"<progress"#) && rating.contains(r#"value="120""#), "{rating}");
+    // Sent again with its attempt, the review has every rate.
+    let again = format!("step=review&order={a}&order={four}&batch=123e4567-e89b-42d3-a456-426614174444");
+    let (status, _, review) = pilot.send(post(uri, "shipper", &again, true)).await;
+    assert_eq!(status, StatusCode::OK, "{review}");
+    assert!(text(&review).contains("Buy 2 labels for $5.72"), "{review}");
+
+    // Five hundred orders is a batch; one more is not.
+    let ids: Vec<String> = (0..501).map(|i| format!("cfr_{:064x}", i + 1_000)).collect();
+    let body = |count: usize| {
+        let orders: Vec<String> = ids[..count].iter().map(|id| format!("order={id}")).collect();
+        format!("step=review&{}", orders.join("&"))
+    };
+    let (status, _, over) = pilot.send(post(uri, "shipper", &body(501), false)).await;
+    assert_eq!(status, StatusCode::OK, "{over}");
+    assert!(text(&over).contains("Choose up to 500 orders. Buy the rest in a second batch."), "{over}");
+    let (status, _, most) = pilot.send(post(uri, "shipper", &body(500), false)).await;
+    assert_eq!(status, StatusCode::OK, "{most}");
+    assert!(!text(&most).contains("Choose up to 500 orders"), "{most}");
+}
+
+#[tokio::test]
+async fn buying_labels_says_how_many_are_waiting_while_a_batch_continues() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/shipments/postage";
+    let (a, b) = (format!("cfr_{}", "a".repeat(64)), format!("cfr_{}", "b".repeat(64)));
+    let confirm = format!("step=buy&order={a}&order={b}&batch=123e4567-e89b-42d3-a456-426614174000&digest={}", "f".repeat(64));
+    let (status, _, going) = pilot.send(post(uri, "shipper", &confirm, false)).await;
+    assert_eq!(status, StatusCode::OK, "{going}");
+    let shown = text(&going);
+    assert!(shown.contains("1 of 2 bought") && shown.contains("Waiting: 1") && !shown.contains("Checking:"), "{shown}");
 }
 
 /// The Marketplace public projection, deliberately ordered with another seller first.
