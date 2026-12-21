@@ -245,7 +245,9 @@ fn a_catalog_item_proposal_upserts_and_enqueues_its_target() {
             s("tcgdex-card"),
             s("3"),
             s("fp_1"),
-            s(r#"{"b":1,"a":[true]}"#),
+            // serde_json's sorted member order; the column is jsonb, so the
+            // order JavaScript would give is immaterial.
+            s(r#"{"a":[true],"b":1}"#),
             s("system"),
             s("alias-policy/1"),
             s(AT),
@@ -279,7 +281,12 @@ fn only_auto_accepted_is_reviewed_on_proposal() {
 
 #[test]
 fn any_other_kind_routes_to_reference_records() {
-    for kind in [json!("reference-record"), json!("Catalog-Item"), json!(1), json!(null)] {
+    for kind in [
+        json!("reference-record"),
+        json!("Catalog-Item"),
+        json!(1),
+        json!(null),
+    ] {
         let mut data = with(&["target", "kind"], Some(kind));
         data["target"]["targetId"] = json!("rr_1");
         let (upsert, enqueue) = proposal(data);
@@ -288,10 +295,18 @@ fn any_other_kind_routes_to_reference_records() {
         assert_eq!(enqueue.unwrap().sql, REFERENCE_ENQUEUE_SQL);
     }
     // A target that is not an object reads no kind, id or key.
-    for target in [json!("catalog-item"), json!(["catalog-item"]), json!(7), json!(true)] {
+    for target in [
+        json!("catalog-item"),
+        json!(["catalog-item"]),
+        json!(7),
+        json!(true),
+    ] {
         let (upsert, enqueue) = proposal(with(&["target"], Some(target)));
         assert_eq!(upsert.sql, REFERENCE_UPSERT_SQL);
-        assert_eq!((upsert.values[1].clone(), upsert.values[2].clone()), (None, None));
+        assert_eq!(
+            (upsert.values[1].clone(), upsert.values[2].clone()),
+            (None, None)
+        );
         assert_eq!(enqueue, None);
     }
 }
@@ -315,7 +330,10 @@ fn a_reference_target_without_a_truthy_id_enqueues_nothing() {
 
 #[test]
 fn the_enqueued_id_is_trimmed_and_a_blank_one_dropped() {
-    let (upsert, enqueue) = proposal(with(&["target", "targetId"], Some(json!("\u{feff} ci_\"1\\ \n"))));
+    let (upsert, enqueue) = proposal(with(
+        &["target", "targetId"],
+        Some(json!("\u{feff} ci_\"1\\ \n")),
+    ));
     assert_eq!(upsert.values[1], s("\u{feff} ci_\"1\\ \n"));
     assert_eq!(enqueue.unwrap().values[0], s(r#"{"ci_\"1\\"}"#));
     let (_, enqueue) = proposal(with(&["target", "targetId"], Some(json!(" \u{3000} "))));
@@ -341,7 +359,12 @@ fn the_incumbents_throws_quarantine() {
     poisoned(with(&["target", "targetId"], None));
     // `trim` on a truthy id that is not a string, on either route, before
     // the binds this port stalls on.
-    for id in [json!(5), json!(true), json!(["ci_1"]), json!({ "id": "ci_1" })] {
+    for id in [
+        json!(5),
+        json!(true),
+        json!(["ci_1"]),
+        json!({ "id": "ci_1" }),
+    ] {
         poisoned(with(&["target", "targetId"], Some(id.clone())));
         let mut data = with(&["target", "targetId"], Some(id));
         data["target"]["kind"] = json!("reference-record");
@@ -361,7 +384,10 @@ fn the_incumbents_throws_quarantine() {
 fn arrays_objects_and_other_payloads_stall() {
     let (_, enqueue) = proposal(with(&["aliasText"], Some(json!(3.5))));
     assert!(enqueue.is_some());
-    assert_eq!(proposal(with(&["confidence"], Some(json!(1e21)))).0.values[8], s("1e+21"));
+    assert_eq!(
+        proposal(with(&["confidence"], Some(json!(1e21)))).0.values[8],
+        s("1e+21")
+    );
     assert_eq!(
         planned(PROPOSED, STREAM, with(&["aliasText"], Some(json!(["a"])))),
         Err(Stop::ArrayBind("aliasText"))
@@ -382,7 +408,10 @@ fn arrays_objects_and_other_payloads_stall() {
         assert_eq!(planned(PROPOSED, STREAM, data.clone()), Err(Stop::Data));
         assert_eq!(planned(REVOKED, STREAM, data), Err(Stop::Data));
     }
-    assert_eq!(planned("catalog.alias.viewed", STREAM, json!("x")), Ok(None));
+    assert_eq!(
+        planned("catalog.alias.viewed", STREAM, json!("x")),
+        Ok(None)
+    );
 }
 
 #[test]
@@ -422,7 +451,14 @@ fn a_review_updates_both_tables_and_routes_by_the_stored_row() {
         );
     }
     assert_eq!(
-        enqueue(Target::ReferenceRecord, "rr_1", "alias-revoked", None, STREAM, AT),
+        enqueue(
+            Target::ReferenceRecord,
+            "rr_1",
+            "alias-revoked",
+            None,
+            STREAM,
+            AT
+        ),
         Some(Statement {
             sql: REFERENCE_ENQUEUE_SQL,
             values: vec![s(r#"{"rr_1"}"#), s("alias-revoked"), None, s(STREAM), s(AT)],

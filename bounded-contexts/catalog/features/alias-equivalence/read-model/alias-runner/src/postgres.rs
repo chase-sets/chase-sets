@@ -176,9 +176,10 @@ impl Projection for Aliases {
                     )
                     .await?;
                 }
-                if let Some(enqueue) = route(handler, &alias_hash)
-                    .await?
-                    .and_then(|(target, id)| enqueue(target, &id, reason, None, &stream, &recorded_at))
+                if let Some(enqueue) =
+                    route(handler, &alias_hash).await?.and_then(|(target, id)| {
+                        enqueue(target, &id, reason, None, &stream, &recorded_at)
+                    })
                 {
                     run(handler, &enqueue).await?;
                 }
@@ -262,7 +263,10 @@ mod tests {
     fn a_bind_is_sent_as_text_or_null() {
         let mut out = BytesMut::new();
         let bind = TextBind(Some("{\"x\"}"));
-        assert!(matches!(bind.encode_format(&Type::TEXT_ARRAY), Format::Text));
+        assert!(matches!(
+            bind.encode_format(&Type::TEXT_ARRAY),
+            Format::Text
+        ));
         assert!(matches!(
             bind.to_sql(&Type::TEXT_ARRAY, &mut out),
             Ok(IsNull::No)
@@ -280,7 +284,13 @@ mod tests {
         {
             assert!(TextBind::accepts(ty));
         }
-        for ty in [Type::BOOL, Type::INT4, Type::JSON, Type::INT4_ARRAY, Type::TIMESTAMP] {
+        for ty in [
+            Type::BOOL,
+            Type::INT4,
+            Type::JSON,
+            Type::INT4_ARRAY,
+            Type::TIMESTAMP,
+        ] {
             assert!(!TextBind::accepts(&ty));
         }
     }

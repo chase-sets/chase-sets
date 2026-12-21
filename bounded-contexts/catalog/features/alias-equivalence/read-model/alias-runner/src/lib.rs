@@ -157,9 +157,11 @@ pub const REFERENCE_REVIEW_SQL: &str = r#"UPDATE catalog_reference_record_aliase
            updated_at = $6
        WHERE alias_hash = $1"#;
 /// `enqueueAliasRecomputeForStream`'s Catalog Item route.
-pub const ITEM_LOOKUP_SQL: &str = r#"SELECT catalog_item_id FROM catalog_item_aliases WHERE alias_hash = $1"#;
+pub const ITEM_LOOKUP_SQL: &str =
+    r#"SELECT catalog_item_id FROM catalog_item_aliases WHERE alias_hash = $1"#;
 /// `enqueueAliasRecomputeForStream`'s Reference Record route.
-pub const REFERENCE_LOOKUP_SQL: &str = r#"SELECT reference_record_id FROM catalog_reference_record_aliases WHERE alias_hash = $1"#;
+pub const REFERENCE_LOOKUP_SQL: &str =
+    r#"SELECT reference_record_id FROM catalog_reference_record_aliases WHERE alias_hash = $1"#;
 /// `enqueueAliasRecomputeWork` on `catalog_item_alias_recompute_work`.
 pub const ITEM_ENQUEUE_SQL: &str = r#"INSERT INTO catalog_item_alias_recompute_work (
        catalog_item_id,
@@ -460,9 +462,18 @@ fn proposed(stream: &str, data: &Map<String, Value>, recorded_at: &str) -> Resul
             bind(data.get("confidence"), "confidence")?,
             bind(data.get("reviewStatus"), "reviewStatus")?,
             bind(member(provenance, "providerKey"), "provenance.providerKey")?,
-            bind(member(provenance, "observationId"), "provenance.observationId")?,
-            bind(member(provenance, "sourceCategory"), "provenance.sourceCategory")?,
-            bind(member(provenance, "sourceProfileKey"), "provenance.sourceProfileKey")?,
+            bind(
+                member(provenance, "observationId"),
+                "provenance.observationId",
+            )?,
+            bind(
+                member(provenance, "sourceCategory"),
+                "provenance.sourceCategory",
+            )?,
+            bind(
+                member(provenance, "sourceProfileKey"),
+                "provenance.sourceProfileKey",
+            )?,
             bind(
                 member(provenance, "sourceProfileVersion"),
                 "provenance.sourceProfileVersion",
