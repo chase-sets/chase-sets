@@ -101,15 +101,15 @@ async function stubExtensions(page: Page, answers: Record<string, Answer>, onAsk
     return answers[extension] ?? "absent";
   });
   await page.addInitScript(() => {
-    const ask = Reflect.get(globalThis, "__chaseSetsExtensionAsked") as (
-      extension: string,
-      message: unknown,
-    ) => Promise<unknown>;
     Object.defineProperty(globalThis, "chrome", {
       configurable: true,
       value: {
         runtime: {
           sendMessage: async (extension: string, message: unknown) => {
+            const ask = Reflect.get(globalThis, "__chaseSetsExtensionAsked") as (
+              extension: string,
+              message: unknown,
+            ) => Promise<unknown>;
             const answer = await ask(extension, message);
             if (answer === "absent") throw new Error("Could not establish connection. Receiving end does not exist.");
             return answer;
@@ -205,9 +205,7 @@ test("seller without the extension in this browser sees what to do next @marketp
     await page.goto(origin + "/account/channels/cards");
     await pairButton(page).click();
     await expect(page.getByText("Finish pairing in the extension")).toBeVisible();
-    await expect(
-      page.getByText("Click the Chase Sets extension in your browser toolbar", { exact: false }),
-    ).toBeVisible();
+    await expect(page.getByText("then click Pair this browser", { exact: false })).toBeVisible();
     await expect(trying(page)).toBeHidden();
     await expect(unfinished(page)).toBeHidden();
     await expect(page.getByRole("button", { name: "Check pairing" })).toBeVisible();

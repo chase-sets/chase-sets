@@ -21,23 +21,21 @@ const pairedStates: readonly string[] = ["paired-idle", "paused"];
 const refused = { outcome: "refused" } as const;
 const notStarted = { outcome: "not-started" } as const;
 
-function claims(message: unknown): boolean {
+function claims(message: unknown): message is object {
   return (
     typeof message === "object" &&
     message !== null &&
     !Array.isArray(message) &&
     Object.hasOwn(message, "type") &&
-    (message as { type: unknown }).type === externalPairingMessageType
+    Reflect.get(message, "type") === externalPairingMessageType
   );
 }
 
 /** The connection a well-formed request names, or null: exactly `type` and `connectionId`, nothing else. */
 export function externalPairingConnection(message: unknown): string | null {
   if (!claims(message)) return null;
-  const row = message as Record<string, unknown>;
-  const keys = Object.keys(row);
-  if (keys.length !== 2 || !Object.hasOwn(row, "connectionId")) return null;
-  const connectionId = row.connectionId;
+  if (Object.keys(message).length !== 2 || !Object.hasOwn(message, "connectionId")) return null;
+  const connectionId: unknown = Reflect.get(message, "connectionId");
   return typeof connectionId === "string" && connectionIdPattern.test(connectionId) ? connectionId : null;
 }
 
