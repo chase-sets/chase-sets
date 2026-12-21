@@ -46,7 +46,9 @@ function quantity(value: unknown): value is number {
 export function stagedLiveSnapshotFresh(capturedAt: string, at: string): boolean {
   const age = Date.parse(at) - Date.parse(capturedAt);
   return (
-    Number.isFinite(age) && age >= -stagedLiveBasisFutureSkewSeconds * 1000 && age <= stagedLiveBasisMaxAgeSeconds * 1000
+    Number.isFinite(age) &&
+    age >= -stagedLiveBasisFutureSkewSeconds * 1000 &&
+    age <= stagedLiveBasisMaxAgeSeconds * 1000
   );
 }
 
@@ -91,7 +93,11 @@ export function decodeStagedLiveBasis(value: unknown): StagedLiveBasis {
   if (row.state !== "fresh" || !quantity(row.totalQuantity)) throw new Error("staged-live-basis-invalid");
   if (
     row.priceAmountMinor !== null &&
-    !(typeof row.priceAmountMinor === "number" && Number.isSafeInteger(row.priceAmountMinor) && row.priceAmountMinor >= 0)
+    !(
+      typeof row.priceAmountMinor === "number" &&
+      Number.isSafeInteger(row.priceAmountMinor) &&
+      row.priceAmountMinor >= 0
+    )
   )
     throw new Error("staged-live-basis-invalid");
   const columns = row.referenceColumns;
@@ -99,7 +105,6 @@ export function decodeStagedLiveBasis(value: unknown): StagedLiveBasis {
     !columns ||
     typeof columns !== "object" ||
     Array.isArray(columns) ||
-    Object.getPrototypeOf(columns) !== Object.prototype ||
     Object.keys(columns).length > maxReferenceColumns ||
     Object.entries(columns).some(
       ([key, cell]) => !key || key.length > 256 || typeof cell !== "string" || cell.length > 1024,

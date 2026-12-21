@@ -5,7 +5,9 @@ import { resolveStagedLiveBasis, type StagedLiveBasis } from "../domain/staged-l
 type BasisMember = Readonly<{ channelListingId: string; externalListingId: string | null }>;
 
 /** The SKU key and condition a seller's publication link names, or null for anything that is not one. */
-function listingKeyOf(externalListingId: string): Readonly<{ externalKey: string; conditionText: string | null }> | null {
+function listingKeyOf(
+  externalListingId: string,
+): Readonly<{ externalKey: string; conditionText: string | null }> | null {
   const match = /^tcgplayer:(\d+):/.exec(externalListingId);
   if (!match) return null;
   const keyLength = Number(match[1]);
@@ -96,7 +98,11 @@ export async function readStagedLiveBasis(
   // itself left in Staged; an unproven one names none, so a staged price can only be ours when it was proven.
   const own = new Map<string, number | null>();
   if (listingIds.length) {
-    const runs = await db.query<{ channel_listing_id: string; state: string; target_price_amount_minor: string | null }>(
+    const runs = await db.query<{
+      channel_listing_id: string;
+      state: string;
+      target_price_amount_minor: string | null;
+    }>(
       `SELECT DISTINCT ON (r.channel_listing_id) r.channel_listing_id, s.state,
               r.target_price_amount_minor::text AS target_price_amount_minor
        FROM channel_sync_run_rows r JOIN channel_sync_runs s ON s.run_id=r.run_id

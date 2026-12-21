@@ -670,10 +670,7 @@ export function deriveTcgplayerStagedImportReadbackVerdict(
   const members = new Map(decoded.map((member) => [idOf(member.externalKey)!, member]));
   // The write may add exactly the members that were absent, and nothing else may appear or leave.
   const added = new Set([...members].flatMap(([id, member]) => (member.basisAbsentFromStaged ? [id] : [])));
-  if (
-    postRows.size !== preRows.size + added.size ||
-    [...preRows.keys(), ...added].some((id) => !postRows.has(id))
-  )
+  if (postRows.size !== preRows.size + added.size || [...preRows.keys(), ...added].some((id) => !postRows.has(id)))
     return { kind: "outcome-unknown", reason: "id-set-changed", counts };
   for (const [id, member] of members) {
     const before = preRows.get(id);
@@ -787,7 +784,9 @@ export async function deriveTcgplayerStagedImportExpectedState(
 const sortedDigests = (value: unknown, length: number): boolean =>
   Array.isArray(value) &&
   value.length === length &&
-  value.every((key, index, keys) => typeof key === "string" && hexDigest.test(key) && (!index || keys[index - 1] < key));
+  value.every(
+    (key, index, keys) => typeof key === "string" && hexDigest.test(key) && (!index || keys[index - 1] < key),
+  );
 
 /** Whether a journaled expected state is well formed; anything else cannot prove a bracket. */
 export function isTcgplayerStagedImportExpectedState(value: unknown): value is TcgplayerStagedImportExpectedState {
