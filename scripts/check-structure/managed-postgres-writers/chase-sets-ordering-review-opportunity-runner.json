@@ -4,9 +4,9 @@
   "manifest": "7dd535309581e13ac406b4807ef5de2c1dd389c30e46b9d34ac77fa46d11bac8",
   "consumers": {
     "examples/ordering_review_opportunity_runner_parity.rs": "7d0e809affb8a07329d6ae46820de09674c47ab1b6a998bfe8856a5393e4221e",
-    "src/lib.rs": "bb7a1a632c1aea3d87b579b09eb3370588757cd395601c9092d45ed0d201428a",
-    "src/postgres.rs": "f3221d3dc9ce588bd6a16d93c3caa236fc78df001ec86e7f404da139399f7058",
-    "src/tests.rs": "52c30e71c90bae575897ec872036b96a51a64727c77639fea458a012dc2b7346",
+    "src/lib.rs": "f9ab1a34a4398137255980c16f86528ad2678ddff57ff8bcccfaa1d4a5ef4f03",
+    "src/postgres.rs": "86632831c4f1c19286ad35d44be9f9c4a38e646e926e25bf479157171d640170",
+    "src/tests.rs": "af020cc0f4042e3d0cfed40c6f641d71f89ae6c8c18c2c1806e2a8c5e61477a6",
     "src/time.rs": "17bd6dd049cc2a54d582d5414608e1c26a54c52246ccd48ca5ede3cffa2903a6"
   }
 }

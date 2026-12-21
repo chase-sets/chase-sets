@@ -207,7 +207,7 @@ pub enum Plan {
     /// A review opportunity fact's page upsert, and nothing else.
     Opportunity(Statement),
     /// Every other fact.
-    Source(SourceSteps),
+    Source(Box<SourceSteps>),
 }
 
 /// Whether an order id is truthy in JavaScript: a non-empty string.
@@ -314,7 +314,7 @@ fn plan_for(row: &Fact, source: &'static str) -> Result<Plan, Stop> {
                 Ok(None)
             }
         };
-    Ok(Plan::Source(SourceSteps {
+    Ok(Plan::Source(Box::new(SourceSteps {
         source,
         position,
         support,
@@ -347,7 +347,7 @@ fn plan_for(row: &Fact, source: &'static str) -> Result<Plan, Stop> {
             &["reviewId", "withdrawnAt"],
         )?,
         order,
-    }))
+    })))
 }
 
 /// `isReviewOpportunityPosition` of a string: a canonical decimal no larger

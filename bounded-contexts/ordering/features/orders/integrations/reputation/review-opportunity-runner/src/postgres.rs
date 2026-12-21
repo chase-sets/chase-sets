@@ -217,7 +217,7 @@ async fn apply(handler: &Handler<'_>, row: &Fact) -> Result<(), Error> {
         submitted,
         review,
         withdrawn,
-    } = steps;
+    } = *steps;
     match support {
         Some(SupportStep::Record(statement)) => execute(handler, &statement).await?,
         Some(SupportStep::Lookup(request)) => {

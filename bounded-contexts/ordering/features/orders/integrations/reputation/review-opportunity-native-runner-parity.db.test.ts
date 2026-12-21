@@ -574,6 +574,7 @@ it.skipIf(!config)(
         note("b-incumbent", String((await ts(native, control, "review-opportunity-incumbent")).processed));
         expect(await owners()).toEqual(Array(4).fill("review-opportunity-incumbent"));
         await ts();
+        await order("ord_10", "cancelled");
         await ship("s10", "delivered", { shipmentId: "shp_10", deliveredAt: at(10) });
         await support("sup_10", "resolved", { supportRequestId: "sup_10" });
         await opportunity("ord_10", fact("ord_10", "1"));

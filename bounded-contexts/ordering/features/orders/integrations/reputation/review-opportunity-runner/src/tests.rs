@@ -74,7 +74,7 @@ fn s(text: &str) -> Option<String> {
 
 fn steps(kind: &str, data: Value) -> SourceSteps {
     match plan(&fact(kind, data)).unwrap().unwrap() {
-        Plan::Source(steps) => steps,
+        Plan::Source(steps) => *steps,
         Plan::Opportunity(_) => panic!("opportunity"),
     }
 }
