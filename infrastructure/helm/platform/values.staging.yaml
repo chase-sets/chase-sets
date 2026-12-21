@@ -904,7 +904,7 @@ components:
         secret: true
         secretKey: "BOOTSTRAP_DATABASE_URL_COLLECTIONS"
       - name: "WORKER_NATIVE_PROJECTION_GROUPS"
-        value: "allocation"
+        value: "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround"
       - name: "BOOTSTRAP_DATABASE_URL_INVENTORY"
         secret: true
         secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY"

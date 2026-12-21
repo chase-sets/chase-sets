@@ -238,8 +238,8 @@ export function standInProvider() {
       }
       if (state.applyOnFinalize && state.finalizeStatus === 200)
         for (const upload of state.uploads)
-          // Like the page, rows are numbered from zero and keyed by the SKU (ProductConditionId).
-          for (let index = 0; upload.get(`data[${index}][Id]`) === String(index); index += 1) {
+          // Like the page, rows are numbered from one and keyed by the SKU (ProductConditionId).
+          for (let index = 0; upload.get(`data[${index}][Id]`) === String(index + 1); index += 1) {
             const sku = upload.get(`data[${index}][ProductConditionId]`);
             const target = state.rows.find((item) => item["TCGplayer Id"] === sku);
             if (!target) continue;
@@ -334,6 +334,8 @@ export async function executorFixture(
   origin: string,
   provider: ReturnType<typeof standInProvider>,
   options: Readonly<{
+    /** The staged-import record the loopback executor runs on; absent, the synthetic record. */
+    qualification?: unknown;
     /** Builds the Move to Live stage from this synthetic record; absent, the executor stops at Staged. */
     moveQualification?: Record<string, unknown>;
     sales?: TcgplayerMoveToLiveStage["sales"];
@@ -389,7 +391,7 @@ export async function executorFixture(
   );
   const basisUrl = `${origin}/Admin/Pricing/DownloadStagedInventoryExportCSV`;
   const executor = createTcgplayerStagedImportExecutor({
-    qualification: syntheticQualification(),
+    qualification: options.qualification ?? syntheticQualification(),
     providerOrigin: origin,
     clock: { now: f.now },
     settle,

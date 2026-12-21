@@ -71,6 +71,7 @@ pub const COMPONENTS: &[Component] = &[
     meter::Meter,
     motion::Motion,
     motion::gesture::COMPONENT,
+    motion::page::COMPONENT,
     nav_bar::NavBar,
     orientation::OrientationRail,
     pagination::Pagination,

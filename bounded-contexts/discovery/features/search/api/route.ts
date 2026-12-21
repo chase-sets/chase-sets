@@ -8,12 +8,12 @@ export function discoveryItemSearchRoutes(services: DiscoveryItemSearchServices)
   const app = new Hono<AuthenticatedApiEnv>();
 
   app.get("/suggest", async (c) => {
-    const query = truncateDiscoverySearchSuggestionQuery(c.req.query("q") ?? "");
+    const query = truncateDiscoverySearchSuggestionQuery(preferredQueryValue(c.req.url, "q") ?? "");
     if (!query.trim()) {
       return c.json({ items: [], count: 0 });
     }
 
-    const requestedLimit = Number.parseInt(c.req.query("limit") ?? "", 10);
+    const requestedLimit = Number.parseInt(preferredQueryValue(c.req.url, "limit") ?? "", 10);
     const items = await services.suggestItems(query, Number.isFinite(requestedLimit) ? requestedLimit : undefined, {
       signal: c.req.raw.signal,
     });
@@ -68,6 +68,29 @@ export function discoveryItemSearchRoutes(services: DiscoveryItemSearchServices)
   });
 
   return app;
+}
+
+function preferredQueryValue(requestUrl: string, name: string): string | undefined {
+  const rawQuery = new URL(requestUrl).search.slice(1);
+  const pairs = rawQuery ? rawQuery.split("&") : [];
+  const decoded: { key: string; value: string }[] = [];
+  for (const pair of pairs) {
+    const separator = pair.indexOf("=");
+    const rawKey = separator < 0 ? pair : pair.slice(0, separator);
+    const rawValue = separator < 0 ? "" : pair.slice(separator + 1);
+    const value = decodeQueryComponent(rawValue);
+    if (rawKey === name) return value;
+    decoded.push({ key: decodeQueryComponent(rawKey), value });
+  }
+  return decoded.find((entry) => entry.key === name)?.value;
+}
+
+function decodeQueryComponent(value: string): string {
+  try {
+    return decodeURIComponent(value.replaceAll("+", " "));
+  } catch {
+    return value;
+  }
 }
 
 function searchParamsFromRequest(requestUrl: string, query: (name: string) => string | undefined) {

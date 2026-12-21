@@ -68,7 +68,8 @@ function selectedProjection(
     position: 9n,
     head: 20n,
     token: 1n,
-    marker: 9n,
+    /** Null for a checkpoint with no recovery marker. */
+    marker: 9n as bigint | null,
     owner: "old",
     /** Null for a group no build has bootstrapped (no generation row). */
     generation: "1" as string | null,
@@ -102,7 +103,7 @@ function selectedProjection(
             ? [
                 {
                   position: String(state.position),
-                  marker: String(state.marker),
+                  marker: state.marker === null ? null : String(state.marker),
                   owner: state.owner,
                   token: String(state.token),
                 },
@@ -404,6 +405,19 @@ describe("delegated projection wakes", () => {
     await expect(orphan).rejects.not.toBeInstanceOf(ProjectionDispatchRecoveryRequiredError);
     expect(f.port.run).not.toHaveBeenCalled();
     expect(f.publish).not.toHaveBeenCalled();
+  });
+  it("runs a group whose checkpoint never moved from 0 without a recovery marker, and refuses one past 0", async () => {
+    const f = selectedProjection();
+    // A source with no facts yet: the incumbent left its checkpoint at 0 and wrote no marker.
+    f.state.position = 0n;
+    f.state.marker = null;
+    f.projection.setPosition(0n);
+    expect(await f.dispatch.pass()).toMatchObject({ kind: "applied" });
+    expect(f.port.run).toHaveBeenCalledTimes(1);
+    // Past 0 the marker must cover the checkpoint.
+    f.state.marker = null;
+    await expect(f.dispatch.pass()).rejects.toThrow("handback required");
+    expect(f.port.run).toHaveBeenCalledTimes(1);
   });
   it("asks for recovery on a seeded checkpoint with no generation or revision, which the leased reset replaces", async () => {
     const f = selectedProjection();

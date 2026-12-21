@@ -105,6 +105,22 @@ describe("invitation API route", () => {
     });
   });
 
+  it("filters a platform admin's list to one account and keeps everyone else to their own", async () => {
+    const services = buildServices();
+    await buildApp(services).request("/invitations?accountId=acc_other");
+    expect(services.listInvitations).toHaveBeenLastCalledWith(expect.objectContaining({ accountId: "acc_1" }));
+
+    const admin = { ...actor, roleKey: "platform-admin" };
+    await buildApp(services, buildAccounts(), admin).request("/invitations?accountId=acc_other&status=pending");
+    expect(services.listInvitations).toHaveBeenLastCalledWith({
+      search: undefined,
+      accountId: "acc_other",
+      status: "pending",
+      limit: undefined,
+      offset: undefined,
+    });
+  });
+
   it.each(["owner", "platform-admin"])(
     "rejects platform-admin invitations even from %s before command dispatch",
     async (roleKey) => {

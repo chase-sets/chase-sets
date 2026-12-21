@@ -95,6 +95,25 @@ describe("release-lag/v1", () => {
     });
   });
 
+  it("does not breach while the matching deploy is active", () => {
+    const record = buildReleaseLag({
+      checkedAt: "1970-01-01T01:31:40Z",
+      mainSha: sha("b"),
+      productionSha: sha("a"),
+      mainEpoch: 100,
+      productionEpoch: 100,
+      driftCommits: 2,
+      isAncestor: true,
+      releaseActive: true,
+    });
+    expect(record).toMatchObject({
+      status: "lagging",
+      releaseActive: true,
+      deliveryAgeSeconds: 5400,
+      breach: false,
+    });
+  });
+
   it("fails closed on a divergent marker", () => {
     const record = buildReleaseLag({
       checkedAt: "1970-01-01T00:01:40Z",
@@ -168,6 +187,18 @@ describe("release-lag/v1", () => {
         deploymentRequired: "false",
       }),
     ).toThrow("release-lag-deployment-scope-invalid");
+    expect(() =>
+      buildReleaseLag({
+        checkedAt: "1970-01-01T00:00:01Z",
+        mainSha: sha("a"),
+        productionSha: sha("a"),
+        mainEpoch: 1,
+        productionEpoch: 1,
+        driftCommits: 0,
+        isAncestor: true,
+        releaseActive: "true",
+      }),
+    ).toThrow("release-lag-active-release-invalid");
   });
 
   it("is wired into the canonical delivery-health artifact", async () => {
@@ -180,8 +211,14 @@ describe("release-lag/v1", () => {
     expect(workflow).toContain('workflows: ["Platform Deploy"]');
     expect(workflow).toContain("types: [completed]");
     expect(workflow).toContain("node scripts/release-lag-receipt.mjs");
+    expect(workflow).toContain("RELEASE_ACTIVE");
     expect(workflow).toContain("node scripts/release-deployment-scope.mjs");
     expect(workflow).toContain("--out artifacts/release-health/delivery-health/delivery-health.json");
+    expect(workflow).toContain(
+      '"repos/${GITHUB_REPOSITORY}/actions/workflows/platform-production.yml/runs?per_page=100" |',
+    );
+    expect(workflow).toContain('jq --arg sha "$main_sha"');
+    expect(workflow).not.toContain('--jq --arg sha "$main_sha"');
     expect(workflow).toContain("Enforce main-to-production lag SLO");
     expect(workflow).toContain(
       'type == "object" and (.releaseLag | type == "object") and (.releaseLag.breach | type == "boolean") and (.releaseLag.breach == false)',

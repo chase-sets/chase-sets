@@ -201,12 +201,18 @@ async fn census(input: Value) -> Option<Value> {
             steps += 1;
             let step = match group {
                 Selected::Single(g) => {
+                    // A group that reads the indexing decision runs only with one.
+                    let decision = match (g.indexing, indexing) {
+                        (true, Some(d)) => d,
+                        (true, None) => break json!({"outcome": "indexing-required"}),
+                        (false, _) => false,
+                    };
                     let endpoints = Endpoints {
                         source: source(g.replay.source)?.endpoint(),
                         target: target.endpoint(),
                         control: control.endpoint(),
                     };
-                    (g.recover)(endpoints, OWNER, request)
+                    (g.recover)(endpoints, OWNER, decision, request)
                         .await
                         .map(|r| r.map(single_step))
                 }

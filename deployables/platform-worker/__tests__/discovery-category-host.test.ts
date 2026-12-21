@@ -622,10 +622,10 @@ describe("Discovery category host configuration", () => {
     );
     expect(groupHostFingerprint({ build: "build-1", binding, databases })).toBe(line.replace(" indexing=on ", " "));
 
-    // Only the market group reads the decision; its host is given it with its socket.
+    // Only the feed-row and market groups read the decision; each host is given it with its socket.
     expect(
       Object.keys(NATIVE_SHARED_GROUPS).filter((name) => sharedGroupReadsIndexing(name as NativeSharedGroupName)),
-    ).toEqual(["market"]);
+    ).toEqual(["feed-row", "market"]);
     expect(sharedGroupIndexingVariable("market")).toBe("NATIVE_HOST_MARKET_INDEXING");
     const reads = Object.fromEntries(
       ["identity", "inventory", "checkout", "marketplace", "ordering"].map((context) => [
@@ -690,12 +690,12 @@ describe("Discovery category host configuration", () => {
       "utf8",
     );
     expect(runnerSource).toContain(`pub const BUDGET: u32 = ${budget};`);
-    // No other group declares a budget.
+    // Only it and the feed-row group declare a budget.
     expect(
       (Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[]).filter(
         (name) => sharedGroupCascadeBudget(name) !== undefined,
       ),
-    ).toEqual(["item-detail"]);
+    ).toEqual(["item-detail", "feed-row"]);
     const b: ProjectionBinding = Object.freeze({
       targetContextName: "discovery",
       projectionName: "discovery-item-detail-projection",
@@ -715,6 +715,90 @@ describe("Discovery category host configuration", () => {
       expect(() => sharedGroupBinding([projectionGroup({ ...b, cascadeBudget })], "item-detail")).toThrow(
         "binding refused",
       );
+  });
+  it("binds the feed-row group with its cascade budget and the indexing decision its line attests", () => {
+    const graph = JSON.parse(
+      readFileSync(
+        new URL("../../../bounded-contexts/discovery/tests/worker-graph.contract.json", import.meta.url),
+        "utf8",
+      ),
+    ) as { runners: Array<Record<string, unknown> & { projectionName?: string; eventTypes: string[] }> };
+    const runners = graph.runners.filter((r) => r.projectionName === "discovery-google-shopping-feed-row-projection");
+    expect(runners).toHaveLength(1);
+    const runner = runners[0]!;
+    const budget = sharedGroupCascadeBudget("feed-row");
+    expect(budget).toBe(500);
+    expect(runner.projectionCascadeChunkSize).toBe(budget);
+    expect(sharedGroupReadsIndexing("feed-row")).toBe(true);
+    expect(sharedGroupIndexingVariable("feed-row")).toBe("NATIVE_HOST_FEED_ROW_INDEXING");
+    // The native backend refreshes the same chunk per pass.
+    const backend = readFileSync(
+      new URL(
+        "../../../bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-backend/src/apply.rs",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(backend).toContain(`pub const BUDGET: usize = ${budget};`);
+    const b: ProjectionBinding = Object.freeze({
+      targetContextName: "discovery",
+      projectionName: "discovery-google-shopping-feed-row-projection",
+      projectionRevision: 1,
+      subscriptionName: runner.subscriptionName as string,
+      sourceContextName: "catalog",
+      subscriptionVersion: runner.subscriptionVersion as number,
+      checkpointKey: runner.checkpointKey as string,
+      order: runner.order as number,
+      cascadeBudget: 500,
+      eventTypes: Object.freeze([...runner.eventTypes]),
+    });
+    expect(sharedGroupBinding([categoryGroup(), projectionGroup(b)], "feed-row")).toEqual(b);
+    for (const cascadeBudget of [undefined, 10])
+      expect(() => sharedGroupBinding([projectionGroup({ ...b, cascadeBudget })], "feed-row")).toThrow(
+        "binding refused",
+      );
+    // Its host binds nothing beyond Catalog, Discovery and control, and is given the decision.
+    const environment = (indexing?: boolean) =>
+      categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        categoryHostTargets(urls, false, ["feed-row"]),
+        {},
+        undefined,
+        undefined,
+        undefined,
+        { "feed-row": "/tmp/x/group-0.sock" },
+        indexing,
+      );
+    expect(environment(true)).toMatchObject({
+      NATIVE_HOST_FEED_ROW_SOCKET: "/tmp/x/group-0.sock",
+      NATIVE_HOST_FEED_ROW_INDEXING: "on",
+    });
+    expect(environment(false).NATIVE_HOST_FEED_ROW_INDEXING).toBe("off");
+    expect(() => environment()).toThrow("refused");
+    // The line attests the decision after the events, before Catalog, Discovery and control,
+    // as the native host's feed-row test pins.
+    const named = (name: string) => ({
+      database: name + "_db",
+      schema: name,
+      role: name + "_role",
+      server: "localhost:5433",
+    });
+    const databases = { catalog: named("catalog"), discovery: named("discovery"), control: named("control") };
+    const line = categoryHostFingerprint({ build: "build-1", binding: b, databases, setting: "indexing=on" });
+    expect(line).toBe(
+      "fingerprint v1 build=build-1 source=catalog target=discovery " +
+        "subscription=discovery.catalog-google-shopping-feed-row-projection@2 " +
+        "projection=discovery-google-shopping-feed-row-projection@1 " +
+        "checkpoint=discovery-google-shopping-feed-row-projection:catalog:v2 " +
+        "lease=projection-group:discovery.discovery-google-shopping-feed-row-projection " +
+        `events=${[...b.eventTypes].sort().join(",")} indexing=on ` +
+        "catalog=catalog_db.catalog.catalog_role@localhost:5433 " +
+        "discovery=discovery_db.discovery.discovery_role@localhost:5433 " +
+        "control=control_db.control.control_role@localhost:5433\n",
+    );
+    expect(categoryHostFingerprint({ build: "build-1", binding: b, databases, setting: "indexing=off" })).toBe(
+      line.replace(" indexing=on ", " indexing=off "),
+    );
   });
   it("binds the allocation dispatcher to the allocation group the Inventory worker graph declares", () => {
     const graph = JSON.parse(
@@ -3060,6 +3144,17 @@ describe("platform-worker category host wiring", () => {
     );
     for (const value of ["native", "allocation,allocation", "allocation,picker", "Allocation"])
       expect(() => loadNativeProjectionGroups(value, "native"), value).toThrow("registered native groups, each once");
+    // The review source groups rewrite the same eligibility pages: all three or none.
+    expect(loadNativeProjectionGroups("review-support,allocation,review-orders,review-ships", "native")).toEqual([
+      "review-support",
+      "allocation",
+      "review-orders",
+      "review-ships",
+    ]);
+    for (const value of ["review-orders", "review-orders,review-ships", "allocation,review-support"])
+      expect(() => loadNativeProjectionGroups(value, "native"), value).toThrow(
+        "must list review-orders, review-ships, review-support together",
+      );
     const flat = mainSource.replace(/\s+/gu, "");
     expect(flat).toContain("...(config.nativeProjectionGroups.length>0?{shared:config.nativeProjectionGroups}:{}),");
     // Each group's recovery, retry and pass events name its own host.

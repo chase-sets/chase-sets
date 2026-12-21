@@ -1,6 +1,6 @@
 //! A first-visit orientation rail: a short, responsive set of intent paths that helps a visitor
 //! choose a next step without turning a route into a bespoke marketing layout.
-use corten::prelude::*;
+use corten::{Href, prelude::*};
 
 use super::icon::{Glyph, Icon};
 
@@ -10,8 +10,15 @@ pub struct OrientationPath<'a> {
     pub label: &'a str,
     pub detail: &'a str,
     pub action: &'a str,
-    pub href: &'a str,
+    pub destination: OrientationDestination<'a>,
     pub cta: Option<&'a str>,
+}
+
+/// A destination for an orientation choice. Typed routes carry Corten's route prefetch policy;
+/// raw destinations are reserved for an in-page fragment or a deliberately external origin.
+pub enum OrientationDestination<'a> {
+    Href(Box<dyn Href + 'a>),
+    Raw(&'a str),
 }
 
 /// A shared, mobile-first orientation rail. The route owns the copy and links; this component
@@ -38,7 +45,14 @@ pub fn OrientationRail<'a>(
                         <div>
                             <h3>{choice.label}</h3>
                             <p>{choice.detail}</p>
-                            <a class={OrientationAction} href={choice.href} data-cta={choice.cta}>{choice.action}</a>
+                            match &choice.destination {
+                                OrientationDestination::Href(href) => {
+                                    <a class={OrientationAction} href={href} data-cta={choice.cta}>{choice.action}</a>
+                                }
+                                OrientationDestination::Raw(href) => {
+                                    <a class={OrientationAction} href={href} data-cta={choice.cta}>{choice.action}</a>
+                                }
+                            }
                         </div>
                     </li>
                 }

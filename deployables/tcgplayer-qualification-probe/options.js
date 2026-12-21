@@ -1,8 +1,12 @@
 const CONFIRMATION = "RUN ONE BATCH";
+const READ_ONLY_CONFIRMATION = "RUN READ ONLY";
 const status = document.querySelector("#status");
 const baseline = document.querySelector("#baseline");
 const confirmation = document.querySelector("#confirmation");
 const run = document.querySelector("#run");
+const readOnlyBaseline = document.querySelector("#readOnlyBaseline");
+const readOnlyConfirmation = document.querySelector("#readOnlyConfirmation");
+const runReadOnly = document.querySelector("#runReadOnly");
 const send = (type) => chrome.runtime.sendMessage({ type });
 const render = (value) => {
   status.textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
@@ -11,11 +15,12 @@ const render = (value) => {
 // the worker alive between the batch's requests.
 let port = chrome.runtime.connect({ name: "qualification-probe-options" });
 port.onMessage.addListener((message) => {
-  if (message?.type === "batch-result") render(message.result);
+  if (message?.type === "batch-result" || message?.type === "read-only-result") render(message.result);
 });
 port.onDisconnect.addListener(() => {
   port = null;
   run.disabled = true;
+  runReadOnly.disabled = true;
   render("The worker connection closed. A running batch has stopped. Reload this page.");
 });
 setInterval(() => {
@@ -30,6 +35,15 @@ const ready = () => {
 };
 baseline.addEventListener("change", ready);
 confirmation.addEventListener("input", ready);
+const readOnlyReady = () => {
+  runReadOnly.disabled = !(
+    port &&
+    readOnlyBaseline.files?.length === 1 &&
+    readOnlyConfirmation.value === READ_ONLY_CONFIRMATION
+  );
+};
+readOnlyBaseline.addEventListener("change", readOnlyReady);
+readOnlyConfirmation.addEventListener("input", readOnlyReady);
 async function startBatch() {
   if (run.disabled || !port) return;
   run.disabled = true;
@@ -40,20 +54,37 @@ async function startBatch() {
   render("Batch running. Keep this page open: five requests, one minute apart.");
   port?.postMessage({ type: "run-batch", confirmation: typed, baseline: text });
 }
-async function downloadReceipt() {
-  const response = await send("receipt");
+async function startReadOnly() {
+  if (runReadOnly.disabled || !port) return;
+  runReadOnly.disabled = true;
+  const typed = readOnlyConfirmation.value;
+  readOnlyConfirmation.value = "";
+  // The page export stays in this browser: it goes to the worker for this one run and is never stored.
+  const text = await readOnlyBaseline.files[0].text();
+  render("Read-only run in progress. Keep this page open: three reads, one minute apart.");
+  port?.postMessage({ type: "run-read-only", confirmation: typed, baseline: text });
+}
+async function downloadReceipt(command = "receipt", name = "tcgplayer-staged-import-capture.json") {
+  const response = await send(command);
   if (!response?.receipt) return render(response);
   const blob = new Blob([JSON.stringify(response.receipt, null, 2) + "\n"], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = "tcgplayer-staged-import-capture.json";
+  link.download = name;
   link.click();
   URL.revokeObjectURL(url);
   render("Downloaded closed receipt");
 }
 run.addEventListener("click", () => void startBatch());
+runReadOnly.addEventListener("click", () => void startReadOnly());
 document.querySelector("#start").addEventListener("click", () => void send("start").then(render));
 document.querySelector("#stop").addEventListener("click", () => void send("stop").then(render));
 document.querySelector("#download").addEventListener("click", () => void downloadReceipt());
+document
+  .querySelector("#downloadReadOnly")
+  .addEventListener(
+    "click",
+    () => void downloadReceipt("read-only-receipt", "tcgplayer-staged-read-only-observation.json"),
+  );
 chrome.runtime.sendMessage({ type: "status" }).then(render);

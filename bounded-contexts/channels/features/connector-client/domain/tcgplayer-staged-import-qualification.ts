@@ -28,9 +28,10 @@ export type TcgplayerStagedImportQualification = Readonly<{
   /** Page-origin field classification of the three mutation forms, founder-session only. */
   classification: TcgplayerStagedImportFieldClassification;
   /**
-   * Local admission limit for each worker hop, set from the elapsed times one session measured plus
-   * reviewed headroom. It is not a provider-wide maximum; a slower hop stops as unknown. The request
-   * floor still separates every start.
+   * Local admission limit for each worker hop, set from the elapsed times one session measured. It is not a
+   * provider-wide maximum. A slower write stops as unknown. A Staged read may also use time the reservation
+   * can spare, up to `stagedImportReadCeilingMs`, because one measurement understates TCGplayer's slow export
+   * (issue https://github.com/chase-sets/chase-sets/issues/12625). The request floor still separates every start.
    */
   hops: Readonly<Record<TcgplayerStagedImportHop, Readonly<{ maximumDurationMs: number }>>>;
   /** The only response each mutation hop may return to continue; anything else is outcome-unknown. */
@@ -73,8 +74,9 @@ export type TcgplayerStagedImportAcknowledgement = Readonly<{
   fields: readonly Readonly<{ key: string; value: TcgplayerStagedImportAcknowledgementValue }>[];
 }>;
 
-// v2: rows numbered from zero, ProductConditionId is the SKU and every hop says type=Pricing.
-export const tcgplayerStagedImportGrammarVersion = "TcgplayerStagedImportGrammar/v2";
+// v3: rows numbered from one, ProductConditionId is the SKU and every hop says type=Pricing.
+// v2 numbered rows from zero; the founder session refused it before sending anything.
+export const tcgplayerStagedImportGrammarVersion = "TcgplayerStagedImportGrammar/v3";
 export const tcgplayerStagedImportAcknowledgementMaxBytes = 65_536;
 /** Longest continuation any admitted type can carry; request sizes are checked with it before any write. */
 export const tcgplayerStagedImportContinuationMaxLength = 128;
@@ -121,10 +123,301 @@ export function stagedImportProviderOrigin(origin: string = stagedImportLiveOrig
 }
 
 /**
- * No founder session has been recorded. While this is null no seller extension can build
- * the staged-import executor. Recording a qualification replaces it in its own reviewed change.
+ * The founder-session qualification, converted unchanged by the probe's capture-to-qualification.mjs from the
+ * closed receipt of the 2026-12-20 founder window (run 6, probe built from 48773d983c): all five worker-origin
+ * hops answered 200, the page acknowledgements matched and Staged was restored and independently compared equal.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/9976
+ *
+ * It records only what that window observed. The probe cannot read the portal build, so providerBuild is the
+ * converter's "unobserved". The hop limits are the single measured elapsed times without headroom. Error and
+ * refusal grammar, Retry-After, commit or no-commit beyond the success literal, and lookup or idempotency were
+ * not observed; each stays outcome-unknown because only these acknowledgements admit the next hop.
+ *
+ * Recording it does not make the qualified host buildable. A live Staged read also needs a seller binding that ties
+ * the export to the paired seller and a completeness discriminator that proves every row arrived (never a count
+ * inferred from the CSV itself). This window observed neither, so the executor still refuses the qualified host
+ * with read-authority-unobserved. Recording them is a schema change to this record, in its own reviewed change.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12625
  */
-export const recordedTcgplayerStagedImportQualification: unknown = null;
+export const recordedTcgplayerStagedImportQualification: unknown = deepFreeze({
+  schemaVersion: 1,
+  grammarVersion: "TcgplayerStagedImportGrammar/v3",
+  source: "founder-session",
+  providerBuild: "unobserved",
+  recordedAt: "2026-12-20T21:40:08.036Z",
+  captureDigest: "07df7f18b0d3233376b27cec039a3926f393a845dc6db1ecd3a2d6e708350b67",
+  classification: {
+    schemaVersion: 1,
+    source: "founder-session",
+    observedInputClasses: [
+      "id-present",
+      "price-valid",
+      "pro-online-store-reserve-empty",
+      "pro-online-store-price-empty",
+    ],
+    initialize: [
+      {
+        key: "filename",
+        class: {
+          kind: "closed-derivation",
+          derivation: "batch-file-name",
+        },
+      },
+      {
+        key: "type",
+        class: {
+          kind: "closed-constant",
+          value: "Pricing",
+        },
+      },
+    ],
+    upload: [
+      {
+        key: "data[n][Id]",
+        class: {
+          kind: "closed-derivation",
+          derivation: "composed-row-index",
+        },
+      },
+      {
+        key: "data[n][ProductConditionId]",
+        class: {
+          kind: "verbatim-reference-column",
+          column: "TCGplayer Id",
+        },
+      },
+      {
+        key: "data[n][CategoryName]",
+        class: {
+          kind: "verbatim-reference-column",
+          column: "Product Line",
+        },
+      },
+      {
+        key: "data[n][SetName]",
+        class: {
+          kind: "verbatim-reference-column",
+          column: "Set Name",
+        },
+      },
+      {
+        key: "data[n][ProductName]",
+        class: {
+          kind: "verbatim-reference-column",
+          column: "Product Name",
+        },
+      },
+      {
+        key: "data[n][ConditionName]",
+        class: {
+          kind: "verbatim-reference-column",
+          column: "Condition",
+        },
+      },
+      {
+        key: "data[n][AddToQuantity]",
+        class: {
+          kind: "composed-column",
+          column: "Add to Quantity",
+        },
+      },
+      {
+        key: "data[n][MyPrice]",
+        class: {
+          kind: "composed-column",
+          column: "TCG Marketplace Price",
+        },
+      },
+      {
+        key: "data[n][ProOnlineStoreReserveQuantity]",
+        class: {
+          kind: "closed-constant",
+          value: "",
+        },
+      },
+      {
+        key: "data[n][ProOnlineStorePrice]",
+        class: {
+          kind: "closed-constant",
+          value: "",
+        },
+      },
+      {
+        key: "data[n][Number]",
+        class: {
+          kind: "verbatim-reference-column",
+          column: "Number",
+        },
+      },
+      {
+        key: "data[n][isPriceValid]",
+        class: {
+          kind: "closed-constant",
+          value: "true",
+        },
+      },
+      {
+        key: "stagedPricingUploadId",
+        class: {
+          kind: "closed-derivation",
+          derivation: "prior-hop-continuation",
+        },
+      },
+      {
+        key: "fileName",
+        class: {
+          kind: "closed-derivation",
+          derivation: "batch-file-name",
+        },
+      },
+      {
+        key: "type",
+        class: {
+          kind: "closed-constant",
+          value: "Pricing",
+        },
+      },
+    ],
+    finalize: [
+      {
+        key: "stagedPricingUploadId",
+        class: {
+          kind: "closed-derivation",
+          derivation: "prior-hop-continuation",
+        },
+      },
+      {
+        key: "productCount",
+        class: {
+          kind: "closed-derivation",
+          derivation: "composed-row-count",
+        },
+      },
+      {
+        key: "type",
+        class: {
+          kind: "closed-constant",
+          value: "Pricing",
+        },
+      },
+    ],
+  },
+  hops: {
+    priorRead: {
+      maximumDurationMs: 22404,
+    },
+    initialize: {
+      maximumDurationMs: 101,
+    },
+    upload: {
+      maximumDurationMs: 186,
+    },
+    finalize: {
+      maximumDurationMs: 312,
+    },
+    finalRead: {
+      maximumDurationMs: 20908,
+    },
+  },
+  acknowledgement: {
+    initialize: {
+      status: 200,
+      contentType: "application/json",
+      maxBytes: 1058,
+      fields: [
+        {
+          key: "StagedPricingUploadId",
+          value: {
+            kind: "continuation",
+          },
+        },
+      ],
+    },
+    upload: {
+      status: 200,
+      contentType: "application/json",
+      maxBytes: 1147,
+      fields: [
+        {
+          key: "Success",
+          value: {
+            kind: "literal",
+            value: true,
+          },
+        },
+        {
+          key: "Messages",
+          value: {
+            kind: "empty-array",
+          },
+        },
+        {
+          key: "StagedPricingUploadId",
+          value: {
+            kind: "opaque-id",
+          },
+        },
+        {
+          key: "SuccessfulProductCount",
+          value: {
+            kind: "non-negative-integer",
+          },
+        },
+        {
+          key: "DecommissionedProductErrors",
+          value: {
+            kind: "empty-array",
+          },
+        },
+      ],
+    },
+    finalize: {
+      status: 200,
+      contentType: "application/json",
+      maxBytes: 1040,
+      fields: [
+        {
+          key: "success",
+          value: {
+            kind: "literal",
+            value: true,
+          },
+        },
+      ],
+    },
+  },
+  continuation: {
+    kind: "json-field",
+    field: "StagedPricingUploadId",
+    type: "positive-integer",
+  },
+  readbackHeader: [
+    "TCGplayer Id",
+    "Product Line",
+    "Set Name",
+    "Product Name",
+    "Title",
+    "Number",
+    "Rarity",
+    "Condition",
+    "TCG Market Price",
+    "TCG Direct Low",
+    "TCG Low Price With Shipping",
+    "TCG Low Price",
+    "Total Quantity",
+    "Add to Quantity",
+    "TCG Marketplace Price",
+    "Photo URL",
+  ],
+});
+
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === "object") {
+    for (const item of Object.values(value)) deepFreeze(item);
+    Object.freeze(value);
+  }
+  return value;
+}
 
 export class TcgplayerStagedImportQualificationError extends Error {
   constructor(
@@ -136,7 +429,8 @@ export class TcgplayerStagedImportQualificationError extends Error {
       | "initialize-depends-on-continuation"
       | "field-mapping-changed"
       | "injected-qualification-refused"
-      | "readback-header-unusable",
+      | "readback-header-unusable"
+      | "read-authority-unobserved",
   ) {
     super(`staged-import-qualification-${code}`);
   }

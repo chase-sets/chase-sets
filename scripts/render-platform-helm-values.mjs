@@ -209,7 +209,7 @@ export const doksWorkerCategoryHostEnv = [
 // stream retries of search also run on the host.
 export const doksWorkerSearchHostEnv = [{ name: "WORKER_DISCOVERY_SEARCH_HOST", value: "native" }];
 
-// Staging also hands the Discovery Saved List picker projection to the native
+// Staging and production also hand the Discovery Saved List picker projection to the native
 // host. Its passes run in the same host under the same admission, so they open
 // no sessions beyond one admitted holder's three, but the host binds a fourth
 // database: Collections, on its direct app-role URL.
@@ -218,13 +218,34 @@ export const doksWorkerPickerHostEnv = [
   { name: "BOOTSTRAP_DATABASE_URL_COLLECTIONS", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_COLLECTIONS" },
 ];
 
-// Staging also hands the Inventory channel allocation projection, a registered
+// Staging and production also hand the Inventory channel allocation projection, a registered
 // shared group, to the same host under the same admission. Its passes read and write Inventory on its
 // direct app-role URL in place of Catalog and Discovery.
 export const doksWorkerAllocationHostEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: "allocation" },
   { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
 ];
+
+// Staging also hands Inventory's other registered single-source groups to the host on the same Inventory
+// binding. Their read-only censuses came back clean in staging and production on 2026-12-20.
+// Parents come before the groups whose rows reference them.
+export const doksStagingNativeProjectionGroups = [
+  "allocation",
+  "storage-location",
+  "item",
+  "item-ledger",
+  "hold",
+  "hold-collision",
+  "restock-decision",
+  "recovered-item",
+  "reservation",
+  "turnaround",
+];
+export const doksStagingWorkerNativeGroupsEnv = doksWorkerAllocationHostEnv.map((entry) =>
+  entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
+    ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") }
+    : entry,
+);
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
 // before the native host gets its own 85 s drain. The grace covers that sequence
@@ -424,17 +445,22 @@ export function buildPlatformHelmValues(options = {}) {
     ]),
   );
   if (options.deploymentEnvironment === "production" || options.deploymentEnvironment === "preview") {
+    // Preview releases run category and search only; production also hands the host the picker and
+    // the Inventory allocation group, as staging does.
+    const hostEnv = [
+      ...doksWorkerCategoryHostEnv,
+      ...doksWorkerSearchHostEnv,
+      ...(options.deploymentEnvironment === "production"
+        ? [...doksWorkerPickerHostEnv, ...doksWorkerAllocationHostEnv]
+        : []),
+    ];
     components["platform-worker"] = {
       ...components["platform-worker"],
       env: [
         ...(components["platform-worker"].env ?? []).filter(
-          (entry) =>
-            ![...doksWorkerCategoryHostEnv, ...doksWorkerSearchHostEnv].some(
-              (hostEntry) => hostEntry.name === entry.name,
-            ),
+          (entry) => !hostEnv.some((hostEntry) => hostEntry.name === entry.name),
         ),
-        ...doksWorkerCategoryHostEnv,
-        ...doksWorkerSearchHostEnv,
+        ...hostEnv,
       ],
     };
   }
@@ -458,14 +484,14 @@ export function buildPlatformHelmValues(options = {}) {
               ...doksWorkerCategoryHostEnv,
               ...doksWorkerSearchHostEnv,
               ...doksWorkerPickerHostEnv,
-              ...doksWorkerAllocationHostEnv,
+              ...doksStagingWorkerNativeGroupsEnv,
             ].some((stagingEntry) => stagingEntry.name === entry.name),
         ),
         ...doksStagingWorkerScalerEnv,
         ...doksWorkerCategoryHostEnv,
         ...doksWorkerSearchHostEnv,
         ...doksWorkerPickerHostEnv,
-        ...doksWorkerAllocationHostEnv,
+        ...doksStagingWorkerNativeGroupsEnv,
       ],
     };
   }

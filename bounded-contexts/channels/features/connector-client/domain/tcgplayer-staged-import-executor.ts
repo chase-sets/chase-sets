@@ -306,11 +306,16 @@ function unreadVerdict(
   };
 }
 
-/** The qualified host runs only on the reviewed recorded record; injection is for loopback harnesses. */
+/**
+ * The qualified host runs only on the reviewed recorded record; injection is for loopback harnesses. The recorded
+ * record lacks the seller binding and completeness discriminator a live Staged read needs, so the qualified host
+ * refuses after decoding it. Issue: https://github.com/chase-sets/chase-sets/issues/12625
+ */
 function qualificationFor(origin: string, injected: unknown): TcgplayerStagedImportQualification {
   if (origin !== liveOrigin) return decodeTcgplayerStagedImportQualification(injected);
   if (injected !== undefined) throw new TcgplayerStagedImportQualificationError("injected-qualification-refused");
-  return decodeTcgplayerStagedImportQualification(recordedTcgplayerStagedImportQualification);
+  decodeTcgplayerStagedImportQualification(recordedTcgplayerStagedImportQualification);
+  throw new TcgplayerStagedImportQualificationError("read-authority-unobserved");
 }
 
 /** Exact cents; Staged exports write four decimal places ("0.2000"), and sub-cent digits refuse. */

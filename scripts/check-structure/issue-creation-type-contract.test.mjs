@@ -35,6 +35,7 @@ const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 // reviewing this census rather than silently bypassing the typed creators.
 const reviewedSites = {
   ".github/actions/report-scheduled-workflow-alert/action.yml": 1,
+  ".github/workflows/platform-delivery-health.yml": 1,
   ".github/workflows/platform-ephemeral-verification.yml": 3,
   ".github/workflows/platform-merge-gate-verification.yml": 2,
   ".github/workflows/platform-merge-qualification-observer.yml": 4,
@@ -90,6 +91,7 @@ const reviewedSites = {
 const reviewedSiteContexts = {
   ".github/actions/report-scheduled-workflow-alert/action.yml":
     "5595752c7d1460851b2dbc0fb881dbd62538bb35e4e3508eba1f1220574e0c6c",
+  ".github/workflows/platform-delivery-health.yml": "a7e8dca096779da4db1d32b17bf389aac5a68b9de3c72ee5da3fd7dea593149e",
   ".github/workflows/platform-ephemeral-verification.yml":
     "7f1144d23dcd3cf55046c2541219a6bfcfcca1cfa84d09814c496f710776c9a0",
   ".github/workflows/platform-merge-gate-verification.yml":
