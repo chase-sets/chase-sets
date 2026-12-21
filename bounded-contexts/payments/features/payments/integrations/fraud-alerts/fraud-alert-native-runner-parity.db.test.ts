@@ -41,11 +41,7 @@ const eventTypes = [
   "payments.payment-fraud-warning-received",
 ];
 
-const roles = [
-  "fraud_alert_source_reader",
-  "fraud_alert_target_writer",
-  "fraud_alert_lease_writer",
-] as const;
+const roles = ["fraud_alert_source_reader", "fraud_alert_target_writer", "fraud_alert_lease_writer"] as const;
 const schemas = [
   "fraud_alert_events",
   "fraud_alert_native",
@@ -588,7 +584,9 @@ it.skipIf(!config)(
           const written = (await rows(native)).find((r) => r.source_global_position === String(at));
           note(label + "-row", written ? JSON.stringify(JSON.parse(String(written.message_json)).body) : "none");
         }
-        console.info("o, c: rendered objects and arrays stall the native group; the incumbent applies them on handback");
+        console.info(
+          "o, c: rendered objects and arrays stall the native group; the incumbent applies them on handback",
+        );
 
         // A lost recovery marker with blocked streams and the stalled facts in
         // the history: both replay and complete no rebuild.
