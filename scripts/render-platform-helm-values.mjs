@@ -231,9 +231,10 @@ export const doksWorkerAllocationHostEnv = [
 // on the Catalog binding the host always has, and Discovery's Google Shopping feed rows (from Catalog into
 // Discovery, both bindings the host always has). Their read-only censuses came back clean in staging and
 // production on 2026-12-20, and Catalog's reference data, dimension, blueprint, component, display template,
-// alias and admin page groups on 2026-12-21. For a census, parents come before the groups whose rows reference them:
-// Inventory's storage locations and items, and Catalog's categories, blueprints and components before the admin page
-// groups whose tables reference them; no Identity read model references another group's table.
+// alias, admin page, catalog item and product measures groups on 2026-12-21. For a census, parents come before
+// the groups whose rows reference them: Inventory's storage locations and items, Catalog's categories, blueprints
+// and components before the admin page groups, and catalog items before product measures. No Identity read model
+// references another group's table.
 export const doksStagingNativeProjectionGroups = [
   "allocation",
   "storage-location",
@@ -267,6 +268,8 @@ export const doksStagingNativeProjectionGroups = [
   "admin-category",
   "admin-component",
   "admin-blueprint",
+  "catalog-item",
+  "measures",
   "feed-row",
 ];
 export const doksStagingWorkerNativeGroupsEnv = [

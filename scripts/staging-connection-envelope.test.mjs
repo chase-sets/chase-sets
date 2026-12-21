@@ -383,7 +383,7 @@ describe("staging aggregate direct backend envelope", () => {
     // Read from the rendered worker values: staging lists Inventory's, Identity's and Catalog's single-source groups and production
     // the allocation group alone, so each pass still opens one source plus target and control.
     expect(input.nativeProjectionGroups).toBe(
-      "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,feed-row",
+      "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row",
     );
     expect(nativeHostPassSessions(input.nativeProjectionGroups, true)).toBe(3);
     expect(input.productionNativeProjectionGroups).toBe("allocation");
