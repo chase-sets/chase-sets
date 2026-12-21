@@ -112,6 +112,11 @@ export type MoveCaptureReceipt = Readonly<{
     beforeAnyWrite: "yes" | "no" | "unobserved";
     rowsCompared: number | null;
     rowsDiffering: number | null;
+    /**
+     * Fresh reads of the restore steps in which such a row differed. A restore is never held up for it;
+     * the window then does not convert.
+     */
+    restoreReadsDiffering: number;
   }>;
   endState: "restored" | "open";
 }>;
@@ -335,7 +340,13 @@ export function decodeMoveCaptureReceipt(input: unknown): MoveCaptureReceipt {
   // A build identifier nobody observed is not accepted from the file either.
   if (row.providerBuild !== null) fail("provider-build");
   if (typeof row.stagedCaptureDigest !== "string" || !/^[a-f0-9]{64}$/.test(row.stagedCaptureDigest)) fail("digest");
-  const tracks = object(row.stagedTotalTracksLive, ["beforeAnyWrite", "rowsCompared", "rowsDiffering"]);
+  const tracks = object(row.stagedTotalTracksLive, [
+    "beforeAnyWrite",
+    "rowsCompared",
+    "rowsDiffering",
+    "restoreReadsDiffering",
+  ]);
+  const restoreReadsDiffering = count(tracks.restoreReadsDiffering, moveReceiptLimits.hops);
   const beforeAnyWrite = oneOf(tracks.beforeAnyWrite, ["yes", "no", "unobserved"] as const);
   const rowsCompared = tracks.rowsCompared === null ? null : count(tracks.rowsCompared, 10_000_000);
   const rowsDiffering = tracks.rowsDiffering === null ? null : count(tracks.rowsDiffering, 10_000_000);
@@ -354,7 +365,7 @@ export function decodeMoveCaptureReceipt(input: unknown): MoveCaptureReceipt {
     form: decodeForm(row.form),
     hops: Object.freeze(list(row.hops, moveReceiptLimits.hops).map(decodeHop)),
     moves: Object.freeze(list(row.moves, moveReceiptLimits.moves).map(decodeMove)),
-    stagedTotalTracksLive: Object.freeze({ beforeAnyWrite, rowsCompared, rowsDiffering }),
+    stagedTotalTracksLive: Object.freeze({ beforeAnyWrite, rowsCompared, rowsDiffering, restoreReadsDiffering }),
     endState: oneOf(row.endState, ["restored", "open"] as const),
   });
 }

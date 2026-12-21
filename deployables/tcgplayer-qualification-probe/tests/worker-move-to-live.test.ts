@@ -129,8 +129,13 @@ type PortalOptions = Readonly<{
   otherPending?: boolean;
   /** A row with nothing pending whose Staged total is not its Live quantity. */
   stagedTotalOff?: boolean;
-  /** The seller also holds a custom listing, which both exports carry; "pending" has a delta waiting in Staged. */
-  customListing?: "clean" | "pending";
+  /** The 1-based Staged reads that show such a row, as a sale between a Live and a Staged read would. */
+  stagedTotalOffReads?: readonly number[];
+  /**
+   * The seller also holds a custom listing. Both exports carry it; "pending" has a delta waiting in Staged
+   * and "staged-only" is left out of Live.
+   */
+  customListing?: "clean" | "pending" | "staged-only";
   /** Staged leaves out a row Live holds, holds a row Live does not, or shows a row with an empty total. */
   stagedDefect?: "row-missing" | "row-extra" | "total-blank";
   /** The 1-based Staged read from which the defect shows; the first when absent. */
@@ -181,7 +186,9 @@ async function startPortal(time: ClockState, options: PortalOptions) {
     }
     return csv([
       ...[...truth.values()].map((item) => line(item, shown.get(item.id)!.quantity, 0, shown.get(item.id)!.price)),
-      ...(options.customListing ? [line(custom, custom.quantity, 0, custom.price)] : []),
+      ...(options.customListing && options.customListing !== "staged-only"
+        ? [line(custom, custom.quantity, 0, custom.price)]
+        : []),
     ]);
   };
   let staleStaged: { remaining: number; text: string } | null = null;
@@ -209,12 +216,14 @@ async function startPortal(time: ClockState, options: PortalOptions) {
           add += 2;
           total += 2;
         }
-        if (options.stagedTotalOff && item.name === "Decoy") total += 1;
+        const off = options.stagedTotalOff || options.stagedTotalOffReads?.includes(counts.get("stagedRead") ?? 0);
+        if (off && item.name === "Decoy") total += 1;
         const cells = line(item, total, add, pending.at(-1)?.price ?? item.price).split(",");
         if (defect === "total-blank" && item.name === "Decoy") cells[header.indexOf("Total Quantity")] = "";
         return cells.join(",");
       });
-    if (options.customListing === "clean") lines.push(line(custom, custom.quantity, 0, custom.price));
+    if (options.customListing === "clean" || options.customListing === "staged-only")
+      lines.push(line(custom, custom.quantity, 0, custom.price));
     if (options.customListing === "pending") lines.push(line(custom, custom.quantity + 2, 2, custom.price));
     if (defect === "row-extra") lines.push(line({ ...custom, id: "7000003", name: "Stray" }, 2, 0, 250));
     return csv(lines);
@@ -492,7 +501,12 @@ describe("Move to Live qualification run against a loopback portal", () => {
     expect(closed.hops.map((hop) => hop.hop)).toEqual(s.portal.hops());
     expect(closed.hops.every((hop) => hop.status === 200 && hop.redirected === "no")).toBe(true);
     expect(closed.hops.filter((hop) => hop.hop === "liveRead").every((hop) => hop.records === 4)).toBe(true);
-    expect(closed.stagedTotalTracksLive).toEqual({ beforeAnyWrite: "yes", rowsCompared: 4, rowsDiffering: 0 });
+    expect(closed.stagedTotalTracksLive).toEqual({
+      beforeAnyWrite: "yes",
+      rowsCompared: 4,
+      rowsDiffering: 0,
+      restoreReadsDiffering: 0,
+    });
     const acknowledgement = (uploadSkus: number) => ({
       shape: "outcome-lists",
       lists: [
@@ -564,7 +578,13 @@ describe("Move to Live qualification run against a loopback portal", () => {
       liveVisibleWithinMs: SPACING_MS - latency.move,
       liveReadback: { header, maxRecords: 8 },
     });
-    expect(review).toEqual({ moves: 3, liveReads: 8, rowsChangedElsewhere: 0, listsNeverFilled: 3 });
+    expect(review).toEqual({
+      moves: 3,
+      liveReads: 8,
+      stepsArmedAgain: 0,
+      rowsChangedElsewhere: 0,
+      listsNeverFilled: 3,
+    });
 
     // Nothing private reaches a result, the receipt or the status. The journal alone keeps the upload identifiers.
     const status = await s.worker.status();
@@ -757,7 +777,39 @@ describe("Move to Live qualification run against a loopback portal", () => {
       beforeAnyWrite: "no",
       rowsCompared: 4,
       rowsDiffering: 1,
+      restoreReadsDiffering: 0,
     });
+  });
+
+  it("holds the canary, never a restore, while a row with nothing pending does not show its Live quantity", async () => {
+    // One pair of reads a sale fell between: the canary's move waits for reads that agree, and the window
+    // still converts, with the step that was armed again counted.
+    const once = await scenario({ stagedTotalOffReads: [3] });
+    expect(await once.worker.step("stage-canary")).toEqual(complete("stage-canary", pending, 1, "move-canary"));
+    expect(await once.worker.step("move-canary")).toEqual(
+      stopped("move-canary", "staged-total-not-tracking-live", "stagedRead", "no", pending),
+    );
+    expect(once.portal.of("move")).toHaveLength(0);
+    expect(await once.worker.step("move-canary")).toEqual(complete("move-canary", onLive, 0, "stage-restore"));
+    await restoreBoth(once);
+    expectNoRepeatedWrite(once);
+    expect(moveToLiveQualificationFromCapture(await once.worker.receipt()).review.stepsArmedAgain).toBe(1);
+    // A difference that shows only after the upload does not unprove it; the move's own fresh reads decide.
+    const after = await scenario({ stagedTotalOffReads: [2] });
+    await throughCanaryMove(after);
+    // It never stops a restore: with the canary on Live, each row still comes back, and the receipt counts
+    // the reads so that the window does not convert.
+    const during = await scenario({ stagedTotalOffReads: [5, 7] });
+    await throughCanaryMove(during);
+    await restoreBoth(during);
+    const receipt = await during.worker.receipt();
+    expect(decodeMoveCaptureReceipt(receipt).stagedTotalTracksLive).toEqual({
+      beforeAnyWrite: "yes",
+      rowsCompared: 4,
+      rowsDiffering: 0,
+      restoreReadsDiffering: 2,
+    });
+    expect(() => moveToLiveQualificationFromCapture(receipt)).toThrow("move-to-live-capture-staged-total");
   });
 
   it("compares every row of both exports, custom listings included, before any write", async () => {
@@ -769,14 +821,17 @@ describe("Move to Live qualification run against a loopback portal", () => {
       beforeAnyWrite: "yes",
       rowsCompared: 5,
       rowsDiffering: 0,
+      restoreReadsDiffering: 0,
     });
     moveToLiveQualificationFromCapture(await custom.worker.receipt());
     // One with a delta waiting in Staged is another upload's row: a move might publish it.
     const cases: readonly [PortalOptions, string][] = [
       [{ customListing: "pending" }, "staged-has-other-pending-rows"],
       // A Staged export that lacks a row Live holds, or holds one Live does not, is not the whole inventory.
-      [{ stagedDefect: "row-missing" }, "staged-rows-not-matching-live"],
-      [{ stagedDefect: "row-extra" }, "staged-rows-not-matching-live"],
+      [{ stagedDefect: "row-missing" }, "live-rows-not-in-staged"],
+      [{ stagedDefect: "row-extra" }, "staged-rows-not-on-live"],
+      // Named apart: a Live export that leaves custom listings out is a portal fact, not a short export.
+      [{ customListing: "staged-only" }, "staged-custom-rows-not-on-live"],
       // A row whose total cannot be read cannot be shown to have nothing pending.
       [{ stagedDefect: "total-blank" }, "staged-row-unreadable"],
     ];
@@ -792,7 +847,11 @@ describe("Move to Live qualification run against a loopback portal", () => {
     for (const stagedDefect of ["row-missing", "row-extra", "total-blank"] as const) {
       const s = await scenario({ stagedDefect, stagedDefectFrom: 3 });
       expect(await s.worker.step("stage-canary")).toEqual(complete("stage-canary", pending, 1, "move-canary"));
-      const reason = stagedDefect === "total-blank" ? "staged-row-unreadable" : "staged-rows-not-matching-live";
+      const reason = {
+        "row-missing": "live-rows-not-in-staged",
+        "row-extra": "staged-rows-not-on-live",
+        "total-blank": "staged-row-unreadable",
+      }[stagedDefect];
       expect(await s.worker.step("move-canary"), stagedDefect).toEqual(
         stopped("move-canary", reason, "stagedRead", "no", pending),
       );

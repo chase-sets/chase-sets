@@ -184,8 +184,11 @@ type Snapshot = Readonly<{
   othersPending: number;
   othersCompared: number;
   othersDiffering: number;
-  /** Rows outside the canary that only one of the two exports holds. */
-  othersUnmatched: number;
+  /** Rows outside the canary that Live holds and Staged does not. */
+  liveOnly: number;
+  /** Rows outside the canary that Staged holds and Live does not, and how many of them are custom listings. */
+  stagedOnly: number;
+  stagedOnlyCustom: number;
   /** Rows outside the canary whose quantity or price cells cannot be read in either export. */
   othersUnreadable: number;
 }>;
@@ -692,15 +695,19 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
     let othersPending = 0;
     let othersCompared = 0;
     let othersDiffering = 0;
-    let othersUnmatched = 0;
+    let liveOnly = 0;
+    let stagedOnly = 0;
+    let stagedOnlyCustom = 0;
     let othersUnreadable = 0;
     // Every row outside the canary, custom listings included, is compared: an export that lacks a row, or
     // holds one the other does not, is not a whole inventory to judge a write from.
     for (const [id, row] of staged) {
       if (ids.has(id)) continue;
       const liveRow = live.all.get(id);
-      if (!liveRow) othersUnmatched += 1;
-      else if (!row.readable || !liveRow.readable) othersUnreadable += 1;
+      if (!liveRow) {
+        stagedOnly += 1;
+        if (!/^\d+$/.test(id)) stagedOnlyCustom += 1;
+      } else if (!row.readable || !liveRow.readable) othersUnreadable += 1;
       // A pending delta, or a Staged price that is not the Live price, is another upload's row waiting.
       else if (row.add !== 0 || row.price !== liveRow.price) othersPending += 1;
       else {
@@ -708,7 +715,7 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
         if (row.total !== liveRow.total) othersDiffering += 1;
       }
     }
-    for (const id of live.all.keys()) if (!ids.has(id) && !staged.has(id)) othersUnmatched += 1;
+    for (const id of live.all.keys()) if (!ids.has(id) && !staged.has(id)) liveOnly += 1;
     context.states = states;
     journal.receipt!.endState = windowState(states);
     return {
@@ -718,7 +725,9 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
       othersPending,
       othersCompared,
       othersDiffering,
-      othersUnmatched,
+      liveOnly,
+      stagedOnly,
+      stagedOnlyCustom,
       othersUnreadable,
     };
   }
@@ -738,12 +747,40 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
    * run does not own is waiting in Staged: a move must never publish it.
    */
   const othersClear = (seen: Snapshot) => {
-    if (seen.othersUnmatched) stop("staged-rows-not-matching-live");
+    if (seen.liveOnly) stop("live-rows-not-in-staged");
+    // Named apart, so a portal whose Live export leaves custom listings out is told from a short export.
+    if (seen.stagedOnly)
+      stop(seen.stagedOnly === seen.stagedOnlyCustom ? "staged-custom-rows-not-on-live" : "staged-rows-not-on-live");
     if (seen.othersUnreadable) stop("staged-row-unreadable");
     if (seen.othersPending) stop("staged-has-other-pending-rows");
   };
-  /** After an upload: a row outside the canary that no longer reads as it did before it. */
-  const othersChanged = (seen: Snapshot) => seen.othersPending + seen.othersUnmatched + seen.othersUnreadable > 0;
+  /**
+   * Nor does the canary go to Staged or to Live while a row with nothing pending shows a Staged total that
+   * is not its Live quantity: the two reads are then not one inventory. A sale between them does this once;
+   * the step is armed again.
+   */
+  const totalsTrack = (seen: Snapshot) => {
+    if (seen.othersDiffering) stop("staged-total-not-tracking-live");
+  };
+  /**
+   * A restore is never held up for such a row: nothing is waiting on it, so no move can publish it, and
+   * the canary must come back off Live. The receipt counts the read and the converter refuses the window.
+   */
+  const totalsNoted = (seen: Snapshot) => {
+    const tracking = journal.receipt!.stagedTotalTracksLive;
+    if (seen.othersDiffering)
+      journal.receipt!.stagedTotalTracksLive = {
+        ...tracking,
+        restoreReadsDiffering: tracking.restoreReadsDiffering + 1,
+      };
+  };
+  /**
+   * After an upload: a row outside the canary that no longer reads as it did. Totals are left to the next
+   * step's own fresh reads, since this Staged read is compared with a Live read older than the upload and a
+   * sale in between is not a change the upload made.
+   */
+  const othersChanged = (seen: Snapshot) =>
+    seen.othersPending + seen.liveOnly + seen.stagedOnly + seen.othersUnreadable > 0;
 
   async function acknowledge(hop: "initialize" | "upload" | "finalize", sent: Awaited<ReturnType<typeof send>>) {
     const { answer, record } = sent;
@@ -1015,6 +1052,7 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
       // Every row with nothing pending must show the Live quantity as its Staged total, or the window cannot
       // qualify that Staged tracks Live. A sale between the two reads shows here too; nothing has been sent.
       journal.receipt!.stagedTotalTracksLive = {
+        ...journal.receipt!.stagedTotalTracksLive,
         beforeAnyWrite: before.othersDiffering === 0 ? "yes" : "no",
         rowsCompared: before.othersCompared + context.canary.length,
         rowsDiffering: before.othersDiffering,
@@ -1039,6 +1077,7 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
       const before = await observe(context);
       if (before.states.some((state) => state !== "canary-pending")) stop("canary-not-pending");
       othersClear(before);
+      totalsTrack(before);
       const expected = new Map<number, LiveRow>();
       for (const [index, row] of context.canary.entries()) {
         const live = before.live.rows.get(row.id)!;
@@ -1056,6 +1095,7 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
     async "stage-restore"(context) {
       const before = await observe(context);
       othersClear(before);
+      totalsNoted(before);
       const restore: number[] = [];
       const compensate: number[] = [];
       /** Restore uploads whose staging outcome was unknown and whose one row this read shows waiting. */
@@ -1142,6 +1182,7 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
       // A canary still waiting in Staged is compensated first, so no move can publish it.
       if (before.states.some((state) => state === "canary-pending")) stop("canary-still-pending");
       othersClear(before);
+      totalsNoted(before);
       const live = before.live.rows.get(context.canary[index]!.id)!;
       return move(
         context,
@@ -1211,7 +1252,12 @@ export function createMoveToLiveRun(ports: MoveRunPorts) {
         form: structuredClone(moveToLiveCandidateForm) as MoveFormField[],
         hops: [],
         moves: [],
-        stagedTotalTracksLive: { beforeAnyWrite: "unobserved", rowsCompared: null, rowsDiffering: null },
+        stagedTotalTracksLive: {
+          beforeAnyWrite: "unobserved",
+          rowsCompared: null,
+          rowsDiffering: null,
+          restoreReadsDiffering: 0,
+        },
         endState: "open",
       };
       journal.open = { step: name, hop: null, writeSent: false };

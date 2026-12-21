@@ -40,14 +40,16 @@ export function moveCaptureDigest(receipt: MoveCaptureReceipt): string {
 /**
  * Whether the requests are the designed window's and nothing else, in order: each step's fresh Live and
  * Staged reads, the three qualified staging hops of each upload, each move, and the reads that proved them.
- * A step armed twice, a compensation upload, a move without its staged upload or a request out of place
- * does not match.
+ * A step whose fresh reads stopped it before it wrote anything may have been armed again, up to three times:
+ * such an attempt is its two reads and nothing else. A step repeated after a write, a compensation upload,
+ * a move without its staged upload or a request out of place does not match.
  */
 function designedWindow(hops: readonly MoveRunHopRecord[]): boolean {
   const one = (step: MoveRunStep, hop: MoveRunHop, upload: UploadPurpose | null, outcome: HopOutcome) =>
     `${step}/${hop}/${upload ?? "none"}/${outcome};`;
   const read = (step: MoveRunStep, hop: "liveRead" | "stagedRead") => one(step, hop, null, "read");
-  const before = (step: MoveRunStep) => read(step, "liveRead") + read(step, "stagedRead");
+  const reads = (step: MoveRunStep) => read(step, "liveRead") + read(step, "stagedRead");
+  const before = (step: MoveRunStep) => `(?:${reads(step)}){1,4}`;
   const polls = (step: MoveRunStep, hop: "liveRead" | "stagedRead", most: number) =>
     `(?:${read(step, hop)}){1,${most}}`;
   const staging = (step: MoveRunStep, upload: UploadPurpose) =>
@@ -78,6 +80,8 @@ function designedWindow(hops: readonly MoveRunHopRecord[]): boolean {
 export type MoveCaptureReview = Readonly<{
   moves: number;
   liveReads: number;
+  /** Times a step's fresh reads stopped it before any write and it was armed again. */
+  stepsArmedAgain: number;
   /** The most Live rows outside the canary that differed across one move. A sale during the window shows here. */
   rowsChangedElsewhere: number;
   /** Outcome lists no Live-proven move filled; the qualification treats each as a refusal list. */
@@ -93,8 +97,8 @@ export type MoveCaptureReview = Readonly<{
  * 1. scope "named-upload": the first restore move left the other row's pending restore upload in Staged, and
  *    the second restore move then found that row still waiting and moved it.
  * 2. quantity "additive-at-move": the canary move lowered and a restore move raised Live by the upload's delta.
- * 3. stagedTotalTracksLive: before any write every row without a pending delta showed its Live quantity as
- *    its Staged total, and after every move the moved rows did again.
+ * 3. stagedTotalTracksLive: before any write, and at every later step's fresh reads, every row without a
+ *    pending delta showed its Live quantity as its Staged total, and after every move the moved rows did again.
  * 4. hops: the longest move and the longest Live read the window measured.
  * 5. liveVisibleWithinMs: the longest time from a move's acknowledgement to the start of the Live read that
  *    showed it. A Live read started that long after the acknowledgement, or later, showed every moved row.
@@ -166,7 +170,13 @@ export function moveToLiveQualificationFromCapture(
   if (moves[1]!.otherPendingUpload !== "stayed-staged" || moves[2]!.otherPendingUpload !== "none-pending")
     fail("scope");
   const tracking = receipt.stagedTotalTracksLive;
-  if (tracking.beforeAnyWrite !== "yes" || !tracking.rowsCompared || tracking.rowsDiffering !== 0) fail("staged-total");
+  if (
+    tracking.beforeAnyWrite !== "yes" ||
+    !tracking.rowsCompared ||
+    tracking.rowsDiffering !== 0 ||
+    tracking.restoreReadsDiffering !== 0
+  )
+    fail("staged-total");
 
   const first = moves[0]!.acknowledgement!;
   const outcomeLists = first.lists.map((list) => list.key);
@@ -265,6 +275,8 @@ export function moveToLiveQualificationFromCapture(
     review: Object.freeze({
       moves: moves.length,
       liveReads: liveReads.length,
+      // Every Live read is a step's first request or a read after a move; the designed window has five steps.
+      stepsArmedAgain: liveReads.length - moves.reduce((sum, move) => sum + move.live.reads, 0) - 5,
       rowsChangedElsewhere: moves.reduce((max, move) => Math.max(max, move.live.rowsChangedElsewhere!), 0),
       listsNeverFilled: refusalLists.length,
     }),

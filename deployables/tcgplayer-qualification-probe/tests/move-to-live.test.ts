@@ -128,7 +128,7 @@ function syntheticReceipt(): Mutable<MoveCaptureReceipt> {
       move("restore", 1, "Update", "stayed-staged"),
       move("restore", 1, "Update", "none-pending"),
     ],
-    stagedTotalTracksLive: { beforeAnyWrite: "yes", rowsCompared: 41_250, rowsDiffering: 0 },
+    stagedTotalTracksLive: { beforeAnyWrite: "yes", rowsCompared: 41_250, rowsDiffering: 0, restoreReadsDiffering: 0 },
     endState: "restored",
   };
 }
@@ -405,7 +405,34 @@ describe("Move to Live receipt and its qualification", () => {
       liveReadback: { header: [...tcgplayerLiveExportAuthority.header], maxBytes: 9_624_660, maxRecords: 82_500 },
     });
     expect(qualification.captureDigest).toMatch(/^[a-f0-9]{64}$/);
-    expect(review).toEqual({ moves: 3, liveReads: 8, rowsChangedElsewhere: 0, listsNeverFilled: 3 });
+    expect(review).toEqual({
+      moves: 3,
+      liveReads: 8,
+      stepsArmedAgain: 0,
+      rowsChangedElsewhere: 0,
+      listsNeverFilled: 3,
+    });
+    // A step whose fresh reads stopped it before any write, armed again, is still the designed window.
+    const armedAgain = syntheticReceipt();
+    const pair = (at: number) => armedAgain.hops.slice(at, at + 2);
+    armedAgain.hops = [
+      ...pair(0),
+      ...armedAgain.hops.slice(0, 6),
+      ...pair(6),
+      ...armedAgain.hops.slice(6, 11),
+      ...pair(11),
+      ...armedAgain.hops.slice(11, 20),
+      ...pair(20),
+      ...armedAgain.hops.slice(20, 25),
+      ...pair(25),
+      ...pair(25),
+      ...pair(25),
+      ...armedAgain.hops.slice(25),
+    ];
+    expect(moveToLiveQualificationFromCapture(plain(armedAgain)).review).toMatchObject({
+      liveReads: 15,
+      stepsArmedAgain: 7,
+    });
     // A stated time is carried as given; one before the window's end is refused.
     expect(moveToLiveQualificationFromCapture(receipt, "2026-12-22T00:00:00Z").qualification.recordedAt).toBe(
       "2026-12-22T00:00:00.000Z",
@@ -447,7 +474,7 @@ describe("Move to Live receipt and its qualification", () => {
       expect(written).toEqual(moveToLiveQualificationFromCapture(receipt).qualification);
       expect(decodeTcgplayerMoveToLiveQualification(written)).toEqual(written);
       expect(stdout.trim()).toBe(
-        `qualification=written; captureDigest=${written.captureDigest}; recordedAt=${written.recordedAt}; recordedAtSource=window-end; providerBuild=unobserved; moves=3; liveReads=8; rowsChangedElsewhere=0; listsNeverFilled=3; review=required`,
+        `qualification=written; captureDigest=${written.captureDigest}; recordedAt=${written.recordedAt}; recordedAtSource=window-end; providerBuild=unobserved; moves=3; liveReads=8; stepsArmedAgain=0; rowsChangedElsewhere=0; listsNeverFilled=3; review=required`,
       );
     } finally {
       if (dir.startsWith(tmpdir())) await rm(dir, { recursive: true, force: true });
@@ -505,12 +532,29 @@ describe("Move to Live receipt and its qualification", () => {
       [
         "Staged totals not compared before the first write",
         "staged-total",
-        (r) => (r.stagedTotalTracksLive = { beforeAnyWrite: "unobserved", rowsCompared: null, rowsDiffering: null }),
+        (r) =>
+          (r.stagedTotalTracksLive = {
+            beforeAnyWrite: "unobserved",
+            rowsCompared: null,
+            rowsDiffering: null,
+            restoreReadsDiffering: 0,
+          }),
       ],
       [
         "Staged totals that differed",
         "staged-total",
-        (r) => (r.stagedTotalTracksLive = { beforeAnyWrite: "no", rowsCompared: 9, rowsDiffering: 1 }),
+        (r) =>
+          (r.stagedTotalTracksLive = {
+            beforeAnyWrite: "no",
+            rowsCompared: 9,
+            rowsDiffering: 1,
+            restoreReadsDiffering: 0,
+          }),
+      ],
+      [
+        "Staged totals that differed at a restore step's reads",
+        "staged-total",
+        (r) => (r.stagedTotalTracksLive = { ...r.stagedTotalTracksLive, restoreReadsDiffering: 1 }),
       ],
       [
         "outcome lists that changed between moves",
@@ -552,7 +596,17 @@ describe("Move to Live receipt and its qualification", () => {
         "hops",
         (r) => (r.hops = r.hops.filter((_, index) => index < 16 || index > 18)),
       ],
-      ["a step that was armed twice", "hops", (r) => (r.hops = [...r.hops.slice(0, 2), ...r.hops])],
+      ["a step repeated after its writes", "hops", (r) => (r.hops = [...r.hops.slice(0, 6), ...r.hops])],
+      [
+        "a step armed again more often than is admitted",
+        "hops",
+        (r) => (r.hops = [...Array.from({ length: 4 }, () => r.hops.slice(0, 2)).flat(), ...r.hops]),
+      ],
+      [
+        "another step's reads between a step's attempts",
+        "hops",
+        (r) => (r.hops = [...r.hops.slice(0, 6), ...r.hops.slice(11, 13), ...r.hops.slice(6)]),
+      ],
       [
         "a compensation upload",
         "hops",
