@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/settlement/features/payouts/integrations/transactional-email/payout-email-runner",
+  "holds": "The Settlement payout email runner holds Settlement's notification outbox enqueue and reads the shared Fact.",
+  "manifest": "7eac5884537ad9f42f9f5de7150bd31835b6544f5f985cd3017b49302e4f3942",
+  "consumers": {
+    "examples/settlement_payout_email_runner_parity.rs": "7ba98d195efd4370062ca03a9b27f46a98a0df5809c0a7fa57047eabbd16d677",
+    "src/lib.rs": "5679effc3906d906224400c9fa142610662230a793f6010109f4001f002f6d5c",
+    "src/postgres.rs": "99c9facb0f45529671f9fb7b99576cb19fe37f5e640db1df8979ff84080328b0",
+    "src/tests.rs": "126efdcbb9d5c9120d0c69a63edcde2be0f401734c427b28f462d43197493585"
+  }
+}
