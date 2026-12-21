@@ -1761,6 +1761,7 @@ export const englishTranslations = {
   "catalog.features.scopeSyncBatches.ui.page.description": "Preview and run bounded synchronization across server-resolved Catalog Scope Records.",
   "catalog.features.scopeSyncBatches.ui.page.estimated.requests": "Estimated requests",
   "catalog.features.scopeSyncBatches.ui.page.evidence.versions": "Evidence versions",
+  "catalog.features.scopeSyncBatches.ui.page.excluded.units": "Units with no equivalent: {units}",
   "catalog.features.scopeSyncBatches.ui.page.explicit.scope.record.ids": "Explicit Scope Record ids",
   "catalog.features.scopeSyncBatches.ui.page.language": "Language",
   "catalog.features.scopeSyncBatches.ui.page.matching.scope": "Matching scope",
