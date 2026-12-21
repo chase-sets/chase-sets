@@ -22,13 +22,24 @@ export function mount(main, signal) {
   let frame = 0;
   let restoreToken = 0;
   let suspendRemember = false;
+  /** @type {(() => void) | null} */
+  let kickRestore = null;
+  /** @type {ResizeObserver | null} */
+  let restoreObserver = null;
+  let restoreGraceTimer = 0;
 
   const remember = () => {
     const entry = navigation.currentEntry;
     if (entry) positions.set(entry, { left: scrollX, top: scrollY });
   };
   const onScroll = () => {
-    if (suspendRemember) return;
+    if (suspendRemember) {
+      // Corten may reconcile the kept page after NavigationTransition.finished and move the
+      // viewport without changing the document height. Re-apply the saved position instead of
+      // letting a late framework scroll strand the reader at the top of the result set.
+      kickRestore?.();
+      return;
+    }
     // Capture the position synchronously as well as on the coalesced frame. A user can activate
     // a result immediately after scrollIntoView, before the animation frame runs; the navigate
     // handler must still have the exact outgoing position for the eventual Back traversal.
@@ -68,6 +79,10 @@ export function mount(main, signal) {
     const apply = () => {
       if (signal.aborted || token !== restoreToken || attempts++ >= 900) {
         suspendRemember = false;
+        kickRestore = null;
+        if (restoreGraceTimer) clearTimeout(restoreGraceTimer);
+        restoreObserver?.disconnect();
+        restoreObserver = null;
         return;
       }
       const maxTop = Math.max(0, document.documentElement.scrollHeight - innerHeight);
@@ -87,9 +102,42 @@ export function mount(main, signal) {
       // the user's place as soon as the rows arrive.
       const waitingForContent = position.top > maxTop;
       const settled = !waitingForContent && Math.abs(scrollY - top) <= 2 && stableClampedFrames >= 30;
-      if (settled) suspendRemember = false;
+      if (settled) {
+        suspendRemember = false;
+        if (!restoreGraceTimer && restoreObserver) {
+          // A kept-page reconciliation can resize the result set just after the apparent settle.
+          // Keep the observer for a short grace window, but allow normal user scrolling again.
+          restoreGraceTimer = setTimeout(() => {
+            restoreGraceTimer = 0;
+            kickRestore = null;
+            restoreObserver?.disconnect();
+            restoreObserver = null;
+          }, 2000);
+        }
+      }
       if (!settled) requestAnimationFrame(apply);
     };
+    kickRestore = () => {
+      if (token !== restoreToken || !suspendRemember) return;
+      stableClampedFrames = 0;
+      if (
+        Math.abs(scrollY - Math.min(position.top, Math.max(0, document.documentElement.scrollHeight - innerHeight))) > 2
+      ) {
+        requestAnimationFrame(apply);
+      }
+    };
+    if ("ResizeObserver" in window) {
+      restoreObserver = new ResizeObserver(() => {
+        const maxTop = Math.max(0, document.documentElement.scrollHeight - innerHeight);
+        const expectedTop = Math.min(position.top, maxTop);
+        if (Math.abs(scrollY - expectedTop) <= 2) return;
+        suspendRemember = true;
+        stableClampedFrames = 0;
+        kickRestore?.();
+      });
+      restoreObserver.observe(document.documentElement);
+      restoreObserver.observe(main);
+    }
     requestAnimationFrame(apply);
   };
   const waitForSwap = () => {
