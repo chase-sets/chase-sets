@@ -8,7 +8,9 @@
  * target, checkpoint table and lease) lists them in `sourceContextNames`, in the
  * order the host's registry (`multi_groups!`) binds them. A single-source group
  * whose runner refreshes a bounded cascade declares that budget in
- * `cascadeBudget`, which its worker subscription's chunk size must equal.
+ * `cascadeBudget`, which its worker subscription's chunk size must equal; a
+ * multi-source group declares each cascading member's budget in
+ * `memberCascadeBudgets`, by the source that member reads.
  */
 export const NATIVE_SHARED_GROUPS = Object.freeze({
   allocation: Object.freeze({
@@ -585,6 +587,16 @@ export function sharedGroupIndexingVariable(name: NativeSharedGroupName) {
 export function sharedGroupCascadeBudget(name: NativeSharedGroupName): number | undefined {
   const group: NativeSharedGroup = NATIVE_SHARED_GROUPS[name];
   return "cascadeBudget" in group ? group.cascadeBudget : undefined;
+}
+
+/**
+ * The cascade budget a registered multi-source group declares for the member
+ * that reads `source`, if that member cascades.
+ */
+export function sharedGroupMemberCascadeBudget(name: NativeSharedGroupName, source: string): number | undefined {
+  const group: Readonly<{ memberCascadeBudgets?: Readonly<Record<string, number>> }> = NATIVE_SHARED_GROUPS[name];
+  const budgets = group.memberCascadeBudgets;
+  return budgets && Object.hasOwn(budgets, source) ? budgets[source] : undefined;
 }
 
 /** Whether a registered group reads several sources through one subscription each. */
