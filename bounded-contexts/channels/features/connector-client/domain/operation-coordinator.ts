@@ -37,6 +37,7 @@ import {
 import { StagedImportDispatchError } from "../../connector-feed/domain/staged-import-dispatch-policy";
 import { stagedHold, stagedUnconfirmed, type StagedHold } from "../../outbound-sync/domain/staged-hold";
 import { prepareStagedBasis, type StagedBasisRun } from "./staged-basis";
+import { readStagedSellerIdentity } from "./staged-seller-identity";
 import { orderPullFitsLease, orderPullProviderReady } from "../../outbound-sync/domain/order-pull-codec";
 import type { ConnectorReport } from "../../connector-feed/domain/transport";
 import { createOperationJournal, type OperationJournal } from "../integrations/connector-indexeddb";
@@ -912,6 +913,41 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       return { detail: run, write: run, seller, message };
     };
     const executor = executors.get(reservation.executorKey);
+    /**
+     * Whether this seller is the one signed in to TCGplayer, for a staged executor's bracket. The identity read
+     * takes its slot from the shared provider budget like every other seller read. Signed out, or signed in as
+     * someone else, is recorded for the seller's sign-in recovery. Issue: https://github.com/chase-sets/chase-sets/issues/12625
+     */
+    const stagedSameSeller = async (seller: string, signal: AbortSignal): Promise<boolean> => {
+      const reader = executor?.stagedBasis;
+      if (!reader) return false;
+      const identity = await readStagedSellerIdentity({
+        url: reader.identityUrl,
+        connectionId: input.connectionId,
+        signal,
+        request: (req) =>
+          budget.run(
+            input.connectionId,
+            "readback",
+            "session",
+            req.signal,
+            (send) => send(req),
+            async () => {
+              if (
+                input.reason === "unpair" ||
+                (await authority(input)) !== "paired-idle" ||
+                canonicalJson(await journal.read(input.connectionId)) !== canonicalJson(state) ||
+                req.signal.aborted
+              )
+                throw new OperationProtocolError("stale-fence");
+            },
+          ),
+      });
+      if (identity.kind === "unavailable") return false;
+      const same = identity.kind === "seller" && identity.seller === seller;
+      if (!same) await sellerSignIn(input).observe(false, reservation.reservedAt);
+      return same;
+    };
     if (
       executor?.providerRequests === "tcgplayer-staged-import" &&
       exact.members.some((member) => member.state === "dispatched" || member.state === "outcome-unknown") &&
@@ -979,6 +1015,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                 );
                 reservation = state.reservations.find((row) => row.reservationId === reservation.reservationId)!;
               },
+              sameSeller: stagedSameSeller,
             })
           : null;
       let reconciled: ExecutorResult | null | undefined;
@@ -1136,7 +1173,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           : budget.run(
               input.connectionId,
               "readback",
-              "publication",
+              // The seller identity read has its own host and lane; every other request is the Staged export.
+              req.url === executor.stagedBasis?.identityUrl ? "session" : "publication",
               req.signal,
               (send) => send(req),
               async () => {
@@ -1151,7 +1189,10 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         canonicalJson(await journal.read(input.connectionId)) === canonicalJson(state),
     };
     let run: StagedBasisRun | undefined;
-    if (executor.providerRequests && !(await budget.ready(input.connectionId, ["publication"])))
+    if (
+      executor.providerRequests &&
+      !(await budget.ready(input.connectionId, ["publication", ...(executor.stagedBasis ? ["session"] : [])]))
+    )
       return { outcome: "ok", waitingForWindow: true };
     let completeBasis: ((uncertain: boolean) => Promise<void>) | undefined;
     if (executor.stagedBasis) {
@@ -1325,7 +1366,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
               stagedImport
                 ? {
                     send: (requestId, request) => stagedImport.send(requestId, request, signal),
-                    bind: (stagedRun) => stagedImport.bind(stagedRun, signal),
+                    bind: (stagedRun, seller) => stagedImport.bind(stagedRun, seller, signal),
+                    sameSeller: (seller) => stagedSameSeller(seller, signal).catch(() => false),
                     remember: (reconciliation) => stagedImport.remember(reconciliation, signal),
                     rememberMove: (reconciliation) => stagedImport.rememberMove(reconciliation, signal),
                     admitMove: (admission) => stagedImport.admitMove(admission, signal),

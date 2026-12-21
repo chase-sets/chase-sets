@@ -65,8 +65,8 @@ permits reports only and leaves both journal stores intact. Malformed claims
 pause as `protocol-violation` before either journal is written; only an update
 clears that pause, including after unpair/re-pair. Valid unsupported operations
 are totally abandoned before `unsupported-operation` pause. No provider executor
-is supplied here. The extension composes the coordinator with an empty product
-executor registry; unsupported work is abandoned without a provider request.
+is supplied here. The extension supplies its product executor registry; work no
+registered executor selects is abandoned without a provider request.
 The credential mount serves a nonce-bound staged-import dispatch policy read
 without claim, heartbeat, report or ingest effects. It requires an active policy
 document and current connector/reservation authority; the compiled default is
@@ -74,11 +74,23 @@ never dispatch authority. Executors declaring staged-import provider requests
 receive one coordinator-owned send port. Its connection-wide journal admission,
 fresh policy reads, capture-plan fit and monotonic request-start floor gate every
 hop. Ambiguous intents never replay, and a new worker receives no timing credit.
-No capture-derived product plan or provider executor is supplied: #8196 and #7334
-still own qualification and enablement. A staged-import send handle refuses every
+The connector extension registers the staged-import executor only while the
+recorded founder-session qualification decodes with its Staged read authority; a
+record that does not decode registers nothing, so listing work is neither
+advertised nor claimed
+([#12625 Register the qualified staged-import executor and show Staged status to sellers](https://github.com/chase-sets/chase-sets/issues/12625)).
+The executor names the signed-in TCGplayer seller from the `sp-api` identity
+read, as a connection-salted digest, before the basis read and again after the
+final read, through the shared request budget's `session` lane. A signed-out or
+different seller holds the batch for sign-in before any Staged read, and a
+connection with no confirmed seller holds it without a provider request. A Staged
+read is complete only by its transport framing (a declared length, identity or
+gzip encoding, no range or paging), its structure and the bracket; past the hard
+cap it holds as too many listings. A staged-import send handle refuses every
 provider write until the composed run is bound on the server as a
 Connector-Readback Run (posted to the report route as
-`{ reservationId, stagedRun }` after the prior read). A bind that no longer fits
+`{ reservationId, seller, stagedRun }` after the prior read; the server refuses
+a missing or different seller before binding). A bind that no longer fits
 the dispatch deadline, or that the server refuses as invalid input, writes
 nothing and holds the batch; any other bind failure stops outcome-unknown
 ([#12623 Bind connector-composed Staged runs and settle staged-import bracket decisions once](https://github.com/chase-sets/chase-sets/issues/12623)). Standalone Export From Live is unchanged.

@@ -60,7 +60,15 @@ describe("extension-production-bootstrap-day-after", () => {
       for (const [request] of fixture.request.mock.calls) {
         expect(request.url).toBe(`${platformOrigin}/channel-connector/oauth/connections/connection_A/claim`);
         expect(await request.clone().json()).toEqual({
-          capabilities: ["tcgplayer-live-export", "tcgplayer-tracking-writeback", "tcgplayer-ship-without-tracking"],
+          capabilities: [
+            "tcgplayer-live-export",
+            "tcgplayer-tracking-writeback",
+            "tcgplayer-ship-without-tracking",
+            // The staged import, registered while the recorded qualification decodes.
+            "publish",
+            "update",
+            "delist",
+          ],
           readyToShipCanary: true,
         });
       }
