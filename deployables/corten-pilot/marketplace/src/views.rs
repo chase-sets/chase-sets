@@ -203,6 +203,7 @@ pub const COMPONENTS: &[Component] = &[
 /// makes Record sale's dialog modal.
 pub const INVENTORY: &[Component] = &[
     platform::ui::card::Card,
+    EmptyState,
     PageActions,
     Recovery,
     handlers::COMPONENT,
