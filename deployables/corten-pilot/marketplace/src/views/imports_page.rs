@@ -19,7 +19,7 @@ use corten::{
     prelude::*,
 };
 
-use super::{inventory_page::Picker, listing_new_page::handlers as picker};
+use super::{EmptyState, inventory_page::Picker, listing_new_page::handlers as picker};
 use crate::{
     api::{ConnectorShadow, ImportBatch, ImportBatchDetail, ImportRow, segment},
     app::url,
@@ -664,10 +664,9 @@ fn Recent<'a>(t: ImportsMsg, p: Pilot, batches: &'a [ImportBatch]) -> impl Rende
         >
             <h2 id="import-recent-title" class={PartTitle}>{t.page_recent_imports()}</h2>
             if batches.is_empty() {
-                <div class={Empty}>
-                    <p class={Strong}>{t.page_no_imports_yet()}</p>
+                <EmptyState title={t.page_no_imports_yet()}>
                     <p class={Muted}>{t.page_upload_csv_to_start()}</p>
-                </div>
+                </EmptyState>
             } else {
                 <table class={(Table, History)}>
                     <thead>

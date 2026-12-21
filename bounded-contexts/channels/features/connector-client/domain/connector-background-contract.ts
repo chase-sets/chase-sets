@@ -44,6 +44,28 @@ export type ConnectorStatus = Readonly<{
    */
   workRefused?: true;
 }>;
+/** Who sent an external message, as the browser reports it. */
+export type ConnectorExternalSender = Readonly<{
+  /** Set only when another extension sent it. */
+  id?: string;
+  origin?: string;
+  url?: string;
+  frameId?: number;
+  hasTab: boolean;
+  documentLifecycle?: string;
+}>;
+/**
+ * Everything the connection page learns from asking the extension to pair. `paired` means this
+ * browser now holds a working pairing for the connection asked for; `failed` says why Pair did not
+ * finish, as the popup would; `not-started` means the extension did not try (it is paired
+ * elsewhere, busy, or was asked too often); `refused` means the message or its sender was not
+ * accepted. No code, token or other secret is ever part of it.
+ */
+export type ConnectorExternalPairingReply =
+  | Readonly<{ outcome: "paired" }>
+  | Readonly<{ outcome: "failed"; reason: ConnectorPairingFailure }>
+  | Readonly<{ outcome: "not-started" }>
+  | Readonly<{ outcome: "refused" }>;
 type Sender = Readonly<{ id?: string; origin?: string }>;
 type Result = Readonly<{ ok: true; status: ConnectorStatus }> | Readonly<{ ok: false; error: "message-refused" }>;
 export type ConnectorBackgroundPorts = Readonly<{
@@ -67,6 +89,14 @@ export type ConnectorBackgroundPorts = Readonly<{
     onInstalled(listener: (details: Readonly<{ reason: string }>) => Promise<void>): void;
     onStartup(listener: () => Promise<void>): void;
     onMessage(listener: (message: unknown, sender: Sender) => Promise<Result>): void;
+    /**
+     * Messages from web pages the manifest's `externally_connectable` admits. The listener answers
+     * null, at once, for a message that is not the connection page's pairing request, and otherwise
+     * a promise of the only answer that page gets.
+     */
+    onMessageExternal?(
+      listener: (message: unknown, sender: ConnectorExternalSender) => Promise<ConnectorExternalPairingReply> | null,
+    ): void;
   }>;
   sweep: Readonly<{
     inspect?(): Promise<"ready" | "upgrade-required" | "cleanup-failed">;

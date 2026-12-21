@@ -30,6 +30,7 @@ import {
   pollWindow,
   workRefusedSessionKey,
 } from "./connector-pairing";
+import { createExternalPairing } from "./connector-external-pairing";
 import { TCGPLAYER_CONNECTOR_EXTENSION_ID, TCGPLAYER_CONNECTOR_REDIRECT_URI } from "./identity";
 
 const workAlarm = "connector-work";
@@ -769,6 +770,9 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
     if (!parsed || !acceptsConnectorSender(sender, ports.runtime.id)) return { ok: false, error: "message-refused" };
     return { ok: true, status: await command(parsed) };
   });
+  // The connection page's one-click pairing: the same Pair as the action click, asked by that page alone.
+  const external = createExternalPairing({ platformOrigin: origin.origin, pair, status, now: ports.clock.now });
+  ports.runtime.onMessageExternal?.(external.receive);
   ports.alarms.onAlarm(alarm);
   ports.action.onClicked(actionClick);
   return { boot, status, command };

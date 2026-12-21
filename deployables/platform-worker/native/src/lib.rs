@@ -5,6 +5,14 @@ mod founder_poll;
 mod founder_poll_runner;
 mod founder_worker;
 
+/// The host's registry of shared projection groups. It lives in the library,
+/// not in each binary, so the host's test build, its release build and the
+/// census tool link one compiled copy: every group instantiates the shared
+/// runner's generic code, which dominates the host's compile time.
+#[cfg(feature = "discovery-projections")]
+#[path = "projections/shared.rs"]
+pub mod shared;
+
 use chase_sets_bounded_context_runtime::{
     ApplicationLease, IdleCheckpointClock, SubscriptionHandlerFailureEvidence,
 };

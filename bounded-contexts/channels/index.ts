@@ -119,6 +119,7 @@ import {
   ebayListingCheckRetention,
 } from "./features/ebay-connection/read-model/retention-policy";
 import { listingCheckMigrations } from "./features/ebay-connection/read-model/listing-checks";
+import { listingCensusBudgetMigrations } from "./features/ebay-connection/read-model/listing-census-budget";
 import { buildSellerMarketEvidenceErasureReactions } from "./features/connector-feed/integrations/seller-market-evidence-erasure";
 import {
   ebayCredentialRefreshSchemaSql,
@@ -324,6 +325,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...ebaySellerSetupSchemaMigrations,
     ...ebaySellerSetupReconciliationMigrations,
     ...listingCheckMigrations,
+    ...listingCensusBudgetMigrations,
     ...ebayDeletionConsumerSchemaMigrations,
     ...channelListingCompositionSchemaMigrations,
     ...outboundSyncSchemaMigrations,

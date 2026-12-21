@@ -12,6 +12,7 @@ use corten::{
     prelude::*,
 };
 
+use super::EmptyState;
 use crate::{
     api::{
         AutomaticSales, ChannelConnection, ChannelPublication, ChannelPublicationSummary, IngestReceipt, ManualSyncPanel,
@@ -19,9 +20,9 @@ use crate::{
     },
     app::url,
     channels::{
-        AutomaticSalesForm, ChannelsScreen, ConnectForm, ConnectionForm, ConnectionScreen, IngestForm, ListPlace, ManualSaid,
-        ManualSyncForm, PairingPanel, PublicationForm, PublicationPlace, PublicationSaid, PublicationScreen, STATUSES,
-        SalesPanel, actions,
+        AutomaticSalesForm, CONNECTOR_EXTENSION_IDS, ChannelsScreen, ConnectForm, ConnectionForm, ConnectionScreen, IngestForm,
+        ListPlace, ManualSaid, ManualSyncForm, PairingPanel, PublicationForm, PublicationPlace, PublicationSaid,
+        PublicationScreen, STATUSES, SalesPanel, actions,
     },
     ebay::{EbayForm, EbayPlace, EbayScreen, EbayState, MAX_PAIRS, POLICY_TYPES, SetupScreen, SetupState},
     text::{ChannelsMsg, Pilot, pilot},
@@ -132,10 +133,9 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
                         </div>
                     }
                     Some(page) if page.items.is_empty() => {
-                        <div class={Banner} role="status">
-                            <p class={Strong}>{t.connections_empty_title()}</p>
+                        <EmptyState title={t.connections_empty_title()}>
                             <p>{t.connections_empty_description()}</p>
-                        </div>
+                        </EmptyState>
                     }
                     Some(page) => {
                         <ul class={Cards} role="list">
@@ -316,13 +316,15 @@ pub struct ExtensionPairingId;
 /// waiting for the seller to finish in the extension before the request ends; or, while the
 /// connection is active and nothing working is paired, Pair this browser's extension.
 /// How pairing works is behind a disclosure. The action posts and works without a script; with
-/// one, Channels' answer replaces this panel. Nothing is offered when the pairing could not be
-/// read, as asking again replaces a pairing.
+/// one, Channels' answer replaces this panel and the page asks this browser's extension to finish
+/// (`ExtensionPairingWaiting`). Nothing is offered when the pairing could not be read, as asking
+/// again replaces a pairing.
 #[component(css = ChannelsPage)]
 pub fn ExtensionPairingPanel<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Patch {
     let action = url::ChannelExtensionPairing { id: &panel.id }.href();
     let state = panel.pairing.as_ref().map(|pairing| pairing.state.as_str());
     let waiting = state == Some("code");
+    let resume = panel.paused && panel.pairing.as_ref().is_some_and(|pairing| !pairing.holds());
     html! {
         <section id={ExtensionPairingId} class={Section} aria-labelledby="extension-pairing-title">
             <h2 id="extension-pairing-title" class={PartTitle}>{p.extension_pairing_title()}</h2>
@@ -367,15 +369,14 @@ pub fn ExtensionPairingPanel<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Patc
                         }
                     }
                 }
-                if panel.offers_pairing() {
+                if waiting {
+                    <ExtensionPairingWaiting p={p} panel={panel} />
+                } else if panel.offers_pairing() {
                     <form class={Inline} method="post" action={&action} data-patch>
-                        if waiting {
-                            <button type="submit" class={(Button, Secondary)}>{p.extension_pairing_again()}</button>
-                        } else {
-                            <button type="submit" class={Button}>{p.extension_pairing_pair()}</button>
-                        }
+                        <button type="submit" class={Button}>{p.extension_pairing_pair()}</button>
                     </form>
-                } else if panel.paused && panel.pairing.as_ref().is_some_and(|pairing| !pairing.holds()) {
+                }
+                if resume && !panel.offers_pairing() {
                     <p class={Muted}>{p.extension_pairing_resume()}</p>
                 }
                 <details>
@@ -385,6 +386,50 @@ pub fn ExtensionPairingPanel<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Patc
                 </details>
             </div>
         </section>
+    }
+}
+
+/// A waiting pairing request's actions: Check pairing, which reads the panel again (the
+/// connection at the panel without a script), and Start pairing again while pairing is offered.
+///
+/// In the answer to the seller's own Pair (`panel.hand_off`), and only there, the script asks the
+/// Chase Sets extension in this browser to finish the request (`handOff` in `channels_page.js`):
+/// the extension runs the same Pair as its own button and answers only how that ended. Paired
+/// reads the panel again; anything else says to finish in the extension, as the banner does. A
+/// page opened or reloaded while a request waits never asks, so only that press starts it.
+#[component(css = ChannelsPage, js = ChannelsPage)]
+fn ExtensionPairingWaiting<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Render {
+    let (trying, unfinished) = refs();
+    let action = url::ChannelExtensionPairing { id: &panel.id }.href();
+    html! {
+        <div class={Section}>
+            if panel.hand_off {
+                <p class={Muted} role="status" ref={trying} hidden>{p.extension_pairing_trying()}</p>
+                <p role="status" ref={unfinished} hidden>{p.extension_pairing_unfinished()}</p>
+            }
+            <div class={Row}>
+                if panel.hand_off {
+                    <form
+                        class={Inline}
+                        method="get"
+                        action={&action}
+                        data-patch
+                        on:connect={js::handOff(target, trying, unfinished, CONNECTOR_EXTENSION_IDS, panel.id.as_str(), signal)}
+                    >
+                        <button type="submit" class={Button}>{p.extension_pairing_check()}</button>
+                    </form>
+                } else {
+                    <form class={Inline} method="get" action={&action} data-patch>
+                        <button type="submit" class={Button}>{p.extension_pairing_check()}</button>
+                    </form>
+                }
+                if panel.offers_pairing() {
+                    <form class={Inline} method="post" action={&action} data-patch>
+                        <button type="submit" class={(Button, Secondary)}>{p.extension_pairing_again()}</button>
+                    </form>
+                }
+            </div>
+        </div>
     }
 }
 
@@ -801,6 +846,9 @@ pub fn EbayCheckPanel<'a>(
 ) -> impl Patch {
     html! {
         <div id={EbayCheckId}>
+            if let Some(words) = screen.and_then(|m| m.deferred.as_deref()).map(|reason| deferred_words(t, reason)) {
+                <p class={Muted} role="status">{words}</p>
+            }
             if let Some(check) = screen.filter(|m| !m.state.is_empty()) {
                 <EbayCheck t={t} id={id} check={check} compact={true} />
             } else {
@@ -845,6 +893,7 @@ fn EbayCheck<'a>(t: ChannelsMsg, id: &'a str, check: &'a crate::ebay_matches::Ma
                     {match check.reason.as_deref() {
                         Some("generation-conflict") => t.ebay_matches_stale(),
                         Some("inventory-changing") => t.ebay_matches_changing(),
+                        Some("adoption-uncertain") => t.ebay_matches_legacy_uncertain(),
                         _ if check.confirmation_failed => t.ebay_matches_not_applied(),
                         _ => t.ebay_matches_incomplete(),
                     }}
@@ -878,6 +927,9 @@ pub fn EbayMatchesPage<'a>(
                 <h1 class={Title}>{t.ebay_matches_title()}</h1>
                 <p class={Muted}>{t.ebay_matches_intro()}</p>
             </header>
+            if let Some(words) = screen.and_then(|m| m.deferred.as_deref()).map(|reason| deferred_words(t, reason)) {
+                <p class={Banner} role="status">{words}</p>
+            }
             if let Some(check) = screen.filter(|m| !m.state.is_empty()) {
                 <EbayCheck t={t} id={id} check={check} compact={false} />
             } else if let Some(screen) = screen {
@@ -890,7 +942,7 @@ pub fn EbayMatchesPage<'a>(
                 if screen.summary && screen.held {
                     <p class={Banner}>{t.ebay_matches_summary()}</p>
                 }
-                if !screen.summary && screen.found == 0 {
+                if !screen.summary && screen.found == 0 && screen.legacy.as_ref().is_none_or(|l| l.rows.is_empty()) {
                     <p class={Strong}>{t.ebay_matches_empty()}</p>
                 }
                 if screen.needs_access {
@@ -917,6 +969,12 @@ pub fn EbayMatchesPage<'a>(
                                 <div class={Card}>
                                     <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
                                     <OfferFacts t={t} row={row} />
+                                </div>
+                            }
+                            for row in screen.legacy.iter().flat_map(|l| &l.rows).filter(|r| r.identity == "unknown") {
+                                <div class={Card}>
+                                    <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
+                                    <LegacyFacts t={t} row={row} />
                                 </div>
                             }
                             <label class={Row}>
@@ -984,6 +1042,9 @@ pub fn EbayMatchesPage<'a>(
                         </section>
                     }
                 </div>
+                if let Some(legacy) = &screen.legacy {
+                    <EbayLegacyPanel t={t} id={id} screen={screen} legacy={legacy} />
+                }
                 <p class={Muted}>{t.ebay_matches_scope()}</p>
             } else {
                 <div class={Banner} role="alert">
@@ -1001,6 +1062,149 @@ pub fn EbayMatchesPage<'a>(
                 <a href={url::EbayConnect { place: EbayPlace::connection(id) }}>{t.ebay_matches_back()}</a>
             </p>
         </section>
+    }
+}
+
+/// Why a listing made outside Chase Sets stays on eBay, and the one thing the seller can do.
+fn blocker_words(t: ChannelsMsg, blocker: &str) -> &str {
+    match blocker {
+        "format" => t.ebay_matches_legacy_blocker_format(),
+        "marketplace" => t.ebay_matches_legacy_blocker_marketplace(),
+        "on-hold" => t.ebay_matches_legacy_blocker_on_hold(),
+        "variations" => t.ebay_matches_legacy_blocker_variations(),
+        "missing-sku" => t.ebay_matches_legacy_blocker_missing_sku(),
+        "lot" => t.ebay_matches_legacy_blocker_lot(),
+        "price" => t.ebay_matches_legacy_blocker_price(),
+        "quantity" => t.ebay_matches_legacy_blocker_quantity(),
+        "grading" => t.ebay_matches_legacy_blocker_grading(),
+        "duplicate" => t.ebay_matches_legacy_blocker_duplicate(),
+        "listed-twice" => t.ebay_matches_legacy_blocker_listed_twice(),
+        "unmatched" => t.ebay_matches_legacy_blocker_unmatched(),
+        "stock" => t.ebay_matches_legacy_blocker_stock(),
+        _ => t.ebay_matches_unsupported(),
+    }
+}
+
+/// Why a requested check did not start; the page still shows the last results.
+fn deferred_words(t: ChannelsMsg, reason: &str) -> &str {
+    match reason {
+        "seller-cooldown" => t.ebay_matches_deferred_seller_cooldown(),
+        "seller-daily" => t.ebay_matches_deferred_seller_daily(),
+        _ => t.ebay_matches_deferred_app_daily(),
+    }
+}
+
+/// The census of listings made outside the Inventory API: counts first, then the move form with
+/// every listing that can move preselected (up to the per-move limit), and the listings that stay
+/// folded behind a disclosure with their reasons.
+#[component(css = ChannelsPage)]
+fn EbayLegacyPanel<'a>(
+    t: ChannelsMsg,
+    id: &'a str,
+    screen: &'a crate::ebay_matches::Matches,
+    legacy: &'a crate::ebay_matches::Legacy,
+) -> impl Render {
+    let model = matches_url(id, false);
+    let f = crate::ebay_matches::Choices::FIELDS;
+    let staying = legacy.rows.iter().filter(|r| r.adopt_key.is_none()).count();
+    html! {
+        <section class={Section}>
+            <h2 class={PartTitle}>{t.ebay_matches_legacy_title()}</h2>
+            if legacy.census == "needs-access" {
+                <div class={Banner} data-tone="warning">
+                    <p>{t.ebay_matches_legacy_needs_access()}</p>
+                    <a
+                        href={url::EbayConnect { place: EbayPlace { publication: Some("true".to_owned()), ..EbayPlace::connection(id) } }}
+                    >
+                        {t.ebay_matches_legacy_reconnect()}
+                    </a>
+                </div>
+            } else if legacy.census == "unreadable" {
+                <p class={Banner} data-tone="warning">{t.ebay_matches_legacy_unreadable()}</p>
+            } else if legacy.census == "deferred" {
+                <p class={Banner} data-tone="warning">{t.ebay_matches_legacy_deferred()}</p>
+            } else if legacy.rows.is_empty() {
+                <p class={Muted}>{t.ebay_matches_legacy_none()}</p>
+            } else {
+                <p class={Muted}>{t.ebay_matches_legacy_intro()}</p>
+                <div class={Row} role="status">
+                    <span class={Badge} data-tone="success">{t.ebay_matches_legacy_can_move(legacy.adoptable)}</span>
+                    <span class={Badge}>{t.ebay_matches_legacy_stay(staying)}</span>
+                </div>
+                if let Some(adoption) = &screen.adoption {
+                    <div class={Banner} data-tone="success" role="status">
+                        if adoption.moved == 1 {
+                            <p>{t.ebay_matches_legacy_moved_single()}</p>
+                        } else if adoption.moved > 1 {
+                            <p>{t.ebay_matches_legacy_moved(adoption.moved)}</p>
+                        }
+                    </div>
+                    for refusal in &adoption.refused {
+                        <div class={Card}>
+                            <span class={Strong}>{refusal.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
+                            if let Some(code) = refusal.error_id {
+                                <p class={Muted}>{t.ebay_matches_legacy_refused(code)}</p>
+                            } else {
+                                <p class={Muted}>{t.ebay_matches_legacy_refused_later()}</p>
+                            }
+                        </div>
+                    }
+                } else if legacy.adoptable > 0 && !screen.needs_access {
+                    <form class={Section} method="post" action={&model} data-patch>
+                        <h3 class={Strong}>{t.ebay_matches_legacy_move_title()}</h3>
+                        <p class={Muted}>{t.ebay_matches_legacy_move_intro()}</p>
+                        <input type="hidden" name={f.intent} value="adopt">
+                        <input type="hidden" name={f.proof} value={&screen.proof}>
+                        for (index, (row, key)) in legacy.rows.iter().filter_map(|r| r.adopt_key.as_ref().map(|k| (r, k))).enumerate() {
+                            <label class={(Card, Check)}>
+                                <input type="checkbox" name={f.choices} value={key} checked={index < 25}>
+                                <span>
+                                    <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
+                                    <LegacyFacts t={t} row={row} />
+                                </span>
+                            </label>
+                        }
+                        if legacy.adoptable > 25 { <p class={Muted}>{t.ebay_matches_legacy_move_limit()}</p> }
+                        <label class={Check}>
+                            <input type="checkbox" name={f.confirm_move} value="yes" required={true}>
+                            <span class={Strong}>{t.ebay_matches_legacy_confirm()}</span>
+                        </label>
+                        <p class={Row}><button type="submit" class={Button}>{t.ebay_matches_legacy_move()}</button></p>
+                    </form>
+                }
+                if staying > 0 {
+                    <details class={Fold}>
+                        <summary>{t.ebay_matches_legacy_staying()}</summary>
+                        <div class={FoldBody}>
+                            for row in legacy.rows.iter().filter(|r| r.adopt_key.is_none()) {
+                                <section class={Card}>
+                                    <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
+                                    <LegacyFacts t={t} row={row} />
+                                    <p class={Muted}>{blocker_words(t, row.blocker.as_deref().unwrap_or_default())}</p>
+                                </section>
+                            }
+                        </div>
+                    </details>
+                }
+            }
+        </section>
+    }
+}
+
+#[component(css = ChannelsPage)]
+fn LegacyFacts<'a>(t: ChannelsMsg, row: &'a crate::ebay_matches::LegacyListing) -> impl Render {
+    html! {
+        <span class={Row}>
+            if let Some(price) = offer_price(t, row.price_usd.as_deref()) { <strong>{price}</strong> }
+            if let Some(quantity) = row.quantity { <span>{t.ebay_matches_quantity(quantity)}</span> }
+            if row.items > 1 { <span>{t.ebay_matches_legacy_variations(row.items)}</span> }
+            if let Some(number) = &row.certificate { <span>{t.ebay_matches_certificate(number)}</span> }
+            if row.matches > 0 {
+                <span>{t.ebay_matches_legacy_in_stock(row.matches)}</span>
+            } else if row.identity == "unknown" || row.identity == "missing" {
+                <span>{t.ebay_matches_legacy_not_in_stock()}</span>
+            }
+        </span>
     }
 }
 
@@ -1048,10 +1252,9 @@ pub fn ChannelPublicationsPage<'a>(t: ChannelsMsg, p: Pilot, connections: &'a [C
             <section class={Section} aria-labelledby="publication-connections">
                 <h2 id="publication-connections" class={PartTitle}>{t.publication_connections()}</h2>
                 if connections.is_empty() {
-                    <div class={Banner} role="status">
-                        <p class={Strong}>{t.publication_empty_title()}</p>
+                    <EmptyState title={t.publication_empty_title()}>
                         <p>{t.publication_empty_description()}</p>
-                    </div>
+                    </EmptyState>
                 } else {
                     <ul class={Cards} role="list">
                         for connection in connections {

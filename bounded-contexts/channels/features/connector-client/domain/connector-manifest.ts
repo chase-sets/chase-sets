@@ -79,6 +79,9 @@ export function buildConnectorManifest(input: ConnectorManifestInput) {
     ...(optionalHosts.length
       ? { optional_host_permissions: [...new Set(optionalHosts)].sort().map((host) => host + "/*") }
       : {}),
+    // Only the platform's own pages may message the extension, and it accepts one message from
+    // them: the connection page's request to finish the pairing its signed-in seller just opened.
+    externally_connectable: { matches: [`${platformOrigin}/*`] },
     action: { default_title: "unpaired" },
     content_security_policy: { extension_pages: "script-src 'self'; object-src 'none'" },
   } as const;
