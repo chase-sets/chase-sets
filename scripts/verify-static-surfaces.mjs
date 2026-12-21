@@ -677,6 +677,15 @@ export const VERIFY_STATIC_SURFACES = {
     ],
     include: prefix("packages/design-system", "packages/typescript-compiler-api", "bounded-contexts", "deployables"),
   },
+  "check:design-system-component-docs": {
+    classification: MAY_NARROW,
+    rule: "design-system root exports, component documentation baseline, or its guard",
+    evidence: [
+      "scripts/check-design-system-component-docs.mjs:1-88",
+      "packages/design-system/COMPONENT_DOCS_BASELINE.json:1",
+    ],
+    include: prefix("packages/design-system", "packages/typescript-compiler-api", "bounded-contexts", "deployables"),
+  },
   "check:design-system-export-coverage": {
     classification: MAY_NARROW,
     rule: "design-system runtime graph, including contracts/primitives, or the export-coverage guard itself",
