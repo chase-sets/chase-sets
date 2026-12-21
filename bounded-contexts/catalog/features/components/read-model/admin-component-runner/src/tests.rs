@@ -153,14 +153,21 @@ fn the_statements_and_handlers_are_the_incumbents() {
     );
     let support = include_str!("../../../../../support/projection-support/read-model-support.ts");
     assert_eq!(support.matches(&format!("`{DEPENDENCIES_SQL}`")).count(), 1);
-    for line in [
-        "[ids.componentIds ?? [], ids.fieldIds ?? [], ids.dimensionIds ?? [], ids.optionIds ?? []],",
-        "} else if (row.code !== null && row.display_order !== null) {",
-        "label: row.name,",
-        "displayOrder: row.display_order,",
-        "numericValue: row.numeric_value,",
+    // The option members appear again in `loadChoiceCodeMap`.
+    for (line, count) in [
+        (
+            "[ids.componentIds ?? [], ids.fieldIds ?? [], ids.dimensionIds ?? [], ids.optionIds ?? []],",
+            1,
+        ),
+        (
+            "} else if (row.code !== null && row.display_order !== null) {",
+            1,
+        ),
+        ("label: row.name,", 1),
+        ("displayOrder: row.display_order,", 2),
+        ("numericValue: row.numeric_value,", 2),
     ] {
-        assert_eq!(support.matches(line).count(), 1, "{line}");
+        assert_eq!(support.matches(line).count(), count, "{line}");
     }
     let mirror =
         include_str!("../../../../../../../infrastructure/event-core-postgres/catalog-mirror.ts");
