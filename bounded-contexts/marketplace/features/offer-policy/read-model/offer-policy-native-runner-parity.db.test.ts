@@ -244,7 +244,8 @@ async function rows(db: PgQueryable) {
       )
     ).rows,
   };
-}async function ledger(db: PgQueryable) {
+}
+async function ledger(db: PgQueryable) {
   return (
     await db.query(
       "SELECT projection_key,event_id,stream_id,stream_version,global_position,event_type,status,output_global_positions FROM event_subscription_applications ORDER BY global_position",
@@ -380,8 +381,12 @@ it.skipIf(!config)(
         recordedAt: at,
         ...extra,
       });
-      const policy = (type: string, policyId: string, extra: Record<string, unknown> = {}, streamId = stream(policyId)) =>
-        appendTo(streamId, "marketplace.offer-policy." + type, audit(policyId, extra) as JsonObject);
+      const policy = (
+        type: string,
+        policyId: string,
+        extra: Record<string, unknown> = {},
+        streamId = stream(policyId),
+      ) => appendTo(streamId, "marketplace.offer-policy." + type, audit(policyId, extra) as JsonObject);
       const selection = (offerId: string, extra: Record<string, unknown> = {}) => ({
         offerId,
         offerVersion: 2,
@@ -575,7 +580,11 @@ it.skipIf(!config)(
         await policy("created", "bop_q1", { schemaVersion: 2 });
         await policy("paused", "bop_q1");
         await policy("previewed", "bop_a", { ...preview(terms), recordedAt: "2026-02-29T00:00:00Z" });
-        await policy("previewed", "bop_b", preview({ currency: "USD", offers: [selection("off_1", { maximumUnitItemAmount: "012.50" })] }));
+        await policy(
+          "previewed",
+          "bop_b",
+          preview({ currency: "USD", offers: [selection("off_1", { maximumUnitItemAmount: "012.50" })] }),
+        );
         await policy("authorized", "bop_q2", { ...preview(terms), revision: 1, consentedAt: at, note: "x" });
         await policy("previewed", "bop_q3", preview({ ...terms, adjustmentBps: null }));
         await bound("off_q", { policyId: null, buyerAccountId: "acc_buyer" });
@@ -718,7 +727,7 @@ const RECEIPTS = [
   "b-native=applied 20 1",
   "f-steps=reset,completed",
   "f-incumbent=completed",
-  "f-generation={\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":2}",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":2}',
   "f-current=current",
   "f-after=applied 20 0",
   "g-steps=reset,completed",
@@ -727,7 +736,7 @@ const RECEIPTS = [
   // Codec refusals, boundary payloads, a PostgreSQL rejection and the
   // moving streams; bop_q1's pause is deferred behind its refusal.
   "d=applied 56 36",
-  "d-blocked=[[\"marketplace.offer-off_q\",0],[\"marketplace.offer-policy-bop_a\",0],[\"marketplace.offer-policy-bop_b\",0],[\"marketplace.offer-policy-bop_q1\",1],[\"marketplace.offer-policy-bop_q2\",0],[\"marketplace.offer-policy-bop_q3\",0],[\"marketplace.offer-policy-bop_v01\",0],[\"marketplace.offer-policy-bop_v03\",0],[\"marketplace.offer-policy-bop_v04\",0],[\"marketplace.offer-policy-bop_v05\",0],[\"marketplace.offer-policy-bop_v08\",0],[\"marketplace.offer-policy-bop_v09\",0],[\"marketplace.offer-policy-bop_v10\",0],[\"marketplace.offer-policy-bop_v12\",0],[\"marketplace.offer-policy-bop_v14\",0],[\"marketplace.offer-policy-bop_v16\",0],[\"marketplace.offer-policy-bop_v18\",0],[\"marketplace.offer-policy-bop_v19\",0],[\"marketplace.offer-policy-bop_v21\",0],[\"marketplace.offer-policy-bop_v22\",0],[\"marketplace.offer-policy-bop_v23\",0],[\"marketplace.offer-policy-bop_v24\",0],[\"marketplace.offer-policy-bop_v25\",0],[\"marketplace.offer-policy-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",0]]",
+  'd-blocked=[["marketplace.offer-off_q",0],["marketplace.offer-policy-bop_a",0],["marketplace.offer-policy-bop_b",0],["marketplace.offer-policy-bop_q1",1],["marketplace.offer-policy-bop_q2",0],["marketplace.offer-policy-bop_q3",0],["marketplace.offer-policy-bop_v01",0],["marketplace.offer-policy-bop_v03",0],["marketplace.offer-policy-bop_v04",0],["marketplace.offer-policy-bop_v05",0],["marketplace.offer-policy-bop_v08",0],["marketplace.offer-policy-bop_v09",0],["marketplace.offer-policy-bop_v10",0],["marketplace.offer-policy-bop_v12",0],["marketplace.offer-policy-bop_v14",0],["marketplace.offer-policy-bop_v16",0],["marketplace.offer-policy-bop_v18",0],["marketplace.offer-policy-bop_v19",0],["marketplace.offer-policy-bop_v21",0],["marketplace.offer-policy-bop_v22",0],["marketplace.offer-policy-bop_v23",0],["marketplace.offer-policy-bop_v24",0],["marketplace.offer-policy-bop_v25",0],["marketplace.offer-policy-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",0]]',
   "d-retry=still blocked",
   "d-retry-none=already resolved",
   "d-retry-incumbent=still-blocked",
