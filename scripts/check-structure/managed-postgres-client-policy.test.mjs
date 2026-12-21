@@ -658,7 +658,8 @@ describe("managed Postgres Rust client recognition", () => {
     // A new binary that only calls into the host library's registry is a client too.
     const caller = scanNativeFixture({
       ...files,
-      [other]: "use chase_sets_platform_worker::shared;\nfn main() { let _ = (shared::GROUPS[0].run, shared::MULTI_GROUPS.len()); }\n",
+      [other]:
+        "use chase_sets_platform_worker::shared;\nfn main() { let _ = (shared::GROUPS[0].run, shared::MULTI_GROUPS.len()); }\n",
     });
     expect(managedPostgresClientPolicyFailures(caller)).toEqual(["indeterminate-members"]);
     expectUnrecognizedRust(caller, other);
@@ -730,7 +731,8 @@ describe("managed Postgres Rust client recognition", () => {
     } else if (change === "missing registered writer") {
       delete files[posix.join(hostRegistered()[0].dir, "src/postgres.rs")];
     } else {
-      files[{ main: hostMain, config: hostConfig, tests: hostTests, shared: hostShared, lib: hostLib }[change]] += "\n// drift";
+      files[{ main: hostMain, config: hostConfig, tests: hostTests, shared: hostShared, lib: hostLib }[change]] +=
+        "\n// drift";
     }
     const bad = scanNativeFixture(files);
     expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
