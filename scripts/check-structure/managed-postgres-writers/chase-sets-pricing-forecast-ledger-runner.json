@@ -4,7 +4,7 @@
   "manifest": "778fe59ce98c6ec466a2c8bcaa3355dafac5a00626fceaad4ed91356bad978f3",
   "consumers": {
     "examples/pricing_forecast_ledger_runner_parity.rs": "c212ec3942520065891d80b3821869fc3256f1b3c3919c2f1c5f0746a1c1d71d",
-    "src/lib.rs": "93ba1d0e49024c043dd84fd40365913536acde21864400162652bb6c25e6853b",
+    "src/lib.rs": "c4a6b8f83defb78b33cbcce309a5d6bb85519cb94d15d7012985839cff5565cd",
     "src/postgres.rs": "c55e2e5ec07003c06aecb86b99f86282eabc370061ab6aec56cb5727e3f7887b",
     "src/tests.rs": "df7b0b6bc06f97649554c885301aa6fa519843eac78992345f5380d4c626ff4a"
   }

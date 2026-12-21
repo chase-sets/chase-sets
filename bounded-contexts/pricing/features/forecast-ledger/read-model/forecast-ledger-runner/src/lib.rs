@@ -130,9 +130,8 @@ pub fn plan_data<'a>(
     if entries.is_empty() {
         return Ok(None);
     }
-    let all = |read: fn(&Entry<'a>) -> Option<&'a Value>, name| {
-        column(entries.iter().map(read), name)
-    };
+    let all =
+        |read: fn(&Entry<'a>) -> Option<&'a Value>, name| column(entries.iter().map(read), name);
     let shared = |name: &'static str| column(entries.iter().map(|_| data.get(name)), name);
     let texts = |read: for<'e> fn(&'e Entry<'a>) -> &'e str| {
         let mut out = String::from("{");
