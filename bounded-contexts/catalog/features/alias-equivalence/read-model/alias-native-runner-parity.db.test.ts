@@ -701,6 +701,7 @@ it.skipIf(!config)(
         console.info("e: replay with blocked streams stalls the rebuild on both");
       });
       console.info("receipts", JSON.stringify(receipts));
+      // Each receipt is checkpoint and processed count; a refused page is a stall.
       expect(receipts).toEqual(RECEIPTS);
     } finally {
       await closeMultiContextTestPools(pools);
@@ -709,4 +710,34 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  // The stream and type filters pass over two facts.
+  "a=applied 11 9",
+  "b-incumbent=1",
+  "b-native=applied 13 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-current=current",
+  "f-after=applied 13 0",
+  "g-steps=reset,completed",
+  "g-after=applied 13 0",
+  // Four throws, four rejections, the review q1 defers, q8's proposal and h_d's review.
+  "d=applied 24 11",
+  'd-blocked=[["catalog.aliases-q3",0],["catalog.alias-q1",1],["catalog.alias-q2",0],["catalog.alias-q4",0],["catalog.alias-q5",0],["catalog.alias-q6",0],["catalog.alias-q7",0],["catalog.alias-q8",0]]',
+  "d-retry=still blocked",
+  "d-retry-none=already resolved",
+  "d-retry-incumbent=still-blocked",
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 25 0",
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 26 0",
+  "r-native=page refused",
+  "r-incumbent=1",
+  "r-resume=applied 27 0",
+  "e-steps=reset,recovery database error",
+  "e-incumbent=Projection group 'catalog.catalog-alias-projection' cannot complete rebuild with blocked streams.",
+];
