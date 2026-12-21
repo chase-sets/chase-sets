@@ -690,6 +690,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_catalog_item_runner::REPLAY.subscription,
             chase_sets_catalog_item_runner::STREAM_PREFIXES,
         ),
+        // The Customer Feedback CSAT invitation group reads its own context.
+        (
+            "csat-invitation",
+            chase_sets_customer_feedback_csat_invitation_runner::REPLAY.subscription,
+            chase_sets_customer_feedback_csat_invitation_runner::STREAM_PREFIXES,
+        ),
         // The Payments refund group reads its own context.
         (
             "refunds",
