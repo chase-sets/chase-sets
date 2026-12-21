@@ -654,7 +654,9 @@ it.skipIf(!config)(
         note("h-incumbent-again", await incumbentSync());
         await parity();
         expect(await generation(native)).toEqual(await generation(inc));
-        console.info("h: a reset with blocked streams fails natively and a handback completes it as the incumbent does");
+        console.info(
+          "h: a reset with blocked streams fails natively and a handback completes it as the incumbent does",
+        );
       });
       console.info("receipts", JSON.stringify(receipts));
       expect(receipts).toEqual(RECEIPTS);

@@ -502,20 +502,22 @@ describe("Discovery category host configuration", () => {
     const members = graph.runners
       .filter((r) => r.projectionName === "collections-saved-list-valuation-projection")
       .sort((a, b) => (a.order as number) - (b.order as number))
-      .map((runner): ProjectionBinding => ({
-        targetContextName: "collections",
-        projectionName: "collections-saved-list-valuation-projection",
-        projectionRevision: 1,
-        subscriptionName: runner.subscriptionName as string,
-        sourceContextName: runner.sourceContextName as string,
-        subscriptionVersion: runner.subscriptionVersion as number,
-        checkpointKey: runner.checkpointKey as string,
-        order: runner.order as number,
-        ...(runner.projectionCascadeChunkSize === "<undefined>"
-          ? {}
-          : { cascadeBudget: runner.projectionCascadeChunkSize as number }),
-        eventTypes: runner.eventTypes,
-      }));
+      .map(
+        (runner): ProjectionBinding => ({
+          targetContextName: "collections",
+          projectionName: "collections-saved-list-valuation-projection",
+          projectionRevision: 1,
+          subscriptionName: runner.subscriptionName as string,
+          sourceContextName: runner.sourceContextName as string,
+          subscriptionVersion: runner.subscriptionVersion as number,
+          checkpointKey: runner.checkpointKey as string,
+          order: runner.order as number,
+          ...(runner.projectionCascadeChunkSize === "<undefined>"
+            ? {}
+            : { cascadeBudget: runner.projectionCascadeChunkSize as number }),
+          eventTypes: runner.eventTypes,
+        }),
+      );
     // Only Pricing's member cascades.
     expect(members.map((m) => [m.sourceContextName, m.cascadeBudget])).toEqual([
       ["collections", undefined],
@@ -632,17 +634,19 @@ describe("Discovery category host configuration", () => {
     const members = graph.runners
       .filter((r) => r.projectionName === "discovery-market-projection")
       .sort((a, b) => (a.order as number) - (b.order as number))
-      .map((runner): ProjectionBinding => ({
-        targetContextName: "discovery",
-        projectionName: "discovery-market-projection",
-        projectionRevision: 2,
-        subscriptionName: runner.subscriptionName as string,
-        sourceContextName: runner.sourceContextName as string,
-        subscriptionVersion: runner.subscriptionVersion as number,
-        checkpointKey: runner.checkpointKey as string,
-        order: runner.order as number,
-        eventTypes: runner.eventTypes,
-      }));
+      .map(
+        (runner): ProjectionBinding => ({
+          targetContextName: "discovery",
+          projectionName: "discovery-market-projection",
+          projectionRevision: 2,
+          subscriptionName: runner.subscriptionName as string,
+          sourceContextName: runner.sourceContextName as string,
+          subscriptionVersion: runner.subscriptionVersion as number,
+          checkpointKey: runner.checkpointKey as string,
+          order: runner.order as number,
+          eventTypes: runner.eventTypes,
+        }),
+      );
     expect(members.map((m) => m.sourceContextName)).toEqual(sharedGroupSources("market"));
     type Group = Record<string, unknown> & { subscriptionRunners: unknown[] };
     const group = {
