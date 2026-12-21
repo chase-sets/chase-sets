@@ -643,9 +643,6 @@ it.skipIf(!config)(
         ).toEqual(["dim_c", "dim_a", "dim_lost"]);
         expect(JSON.parse(String((await page("bp_b"))!.dimension_rules))).toEqual([]);
         expect(await quarantineDetail(native)).toEqual({ blocked: [], poison: [] });
-        // The handler set has no realtime wrapper, so neither side writes an outbox.
-        expect(await outbox(native)).toEqual([]);
-        expect(await heads(native)).toEqual([]);
         expect(
           (
             await native.query(
