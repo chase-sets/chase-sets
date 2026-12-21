@@ -250,8 +250,6 @@ async function rows(db: PgQueryable) {
     ).rows,
   };
 }
-
-}
 async function ledger(db: PgQueryable) {
   return (
     await db.query(
