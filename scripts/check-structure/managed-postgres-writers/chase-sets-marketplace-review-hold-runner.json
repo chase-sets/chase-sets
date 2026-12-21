@@ -5,7 +5,7 @@
   "consumers": {
     "examples/marketplace_review_hold_runner_parity.rs": "b0e9d0a2ce4978cc07217400043a236dcb00bfc0d73906e5d5d70c280a477e7c",
     "src/lib.rs": "9f736a51a7871dd6e2b92008424f6759822cb8566a462a2e4b9e7444befada24",
-    "src/postgres.rs": "71c6f6fce585aad05506bcf9e8c4518535eeef30228c5e0dd69013c9b9425c61",
+    "src/postgres.rs": "c96305751904fe349f24f08575b0bbb0b52746ff4e5cd252d715e4b8dd177abb",
     "src/tests.rs": "a3efd7a09f944dc4a95cabdca2af7de9e4f55ba09c104efcabe62c71c61aafb7"
   }
 }

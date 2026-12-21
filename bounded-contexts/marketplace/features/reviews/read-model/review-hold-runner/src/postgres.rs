@@ -58,9 +58,9 @@ pub const HOLD_PARAMS: [Type; 7] = [
     Type::TIMESTAMPTZ,
 ];
 pub const REVIEWS_PARAMS: [Type; 4] = [Type::TEXT, Type::TEXT_ARRAY, Type::TIMESTAMPTZ, Type::INT8];
-/// The summary's `$2` is only in the select list of an `INSERT ... SELECT`,
-/// whose unknown output PostgreSQL resolves to text before assigning it.
-pub const SUMMARY_PARAMS: [Type; 2] = [Type::TEXT, Type::TEXT];
+/// The summary's `$2` is in the select list of an `INSERT ... SELECT`, whose
+/// unknown output PostgreSQL resolves to the target column's type.
+pub const SUMMARY_PARAMS: [Type; 2] = [Type::TEXT, Type::TIMESTAMPTZ];
 
 /// One planned value sent in text format, as node-postgres sends every bind,
 /// so PostgreSQL parses each array literal, time and position exactly as it
