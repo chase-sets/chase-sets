@@ -749,4 +749,40 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  // 61 handled facts under the prefix; one outside it and another type
+  // are passed over.
+  "a=applied 63 61",
+  "b-incumbent=1",
+  "b-native=applied 65 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  "f-generation={\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":1}",
+  "f-current=current",
+  "f-after=applied 65 0",
+  "g-steps=reset,completed",
+  "g-after=applied 65 0",
+  "h-rebuild=recovery stalled",
+  // Throws, a PostgreSQL rejection and a moving stream; wfp_q1's quote is
+  // deferred behind its refusal.
+  "d=applied 91 26",
+  "d-blocked=[[\"payments.wallet-funding-wfp_q1\",1],[\"payments.wallet-funding-wfp_q10\",0],[\"payments.wallet-funding-wfp_q2\",0],[\"payments.wallet-funding-wfp_q3\",0],[\"payments.wallet-funding-wfp_q4\",0],[\"payments.wallet-funding-wfp_q5\",0],[\"payments.wallet-funding-wfp_q6\",0],[\"payments.wallet-funding-wfp_q7\",0],[\"payments.wallet-funding-wfp_q8\",0],[\"payments.wallet-funding-wfp_q9\",0]]",
+  "d-retry=still blocked",
+  "d-retry-none=already resolved",
+  "d-retry-incumbent=still-blocked",
+  "s-setup=applied 95 4",
+  // Each stall is a refused page on the native side.
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 96 0",
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 97 0",
+  "r-native=page refused",
+  "r-incumbent=1",
+  "r-resume=applied 98 0",
+  "e-steps=reset,recovery database error",
+  "e-incumbent=Projection group 'payments.payments-wallet-funding-projection' cannot complete rebuild with blocked streams.",
+];
+
