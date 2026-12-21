@@ -476,22 +476,43 @@ it.skipIf(!config)(
         });
         await hold(terminal, "ord_3", { activeSupportRequestIds: [], heldDirections: [], lifecycleAt: t3 });
         await appendTo(stream("ord_1"), "marketplace.review.submitted", { orderId: "ord_1" });
-        await hold(placed, "ord_9", { heldDirections: ["buyer-to-seller"], lifecycleAt: t1 }, "marketplace.review-ord_9");
+        await hold(
+          placed,
+          "ord_9",
+          { heldDirections: ["buyer-to-seller"], lifecycleAt: t1 },
+          "marketplace.review-ord_9",
+        );
         note("a", await probe());
         await ts();
         await parity();
-        note("a-holds", JSON.stringify((await rows(native)).holds.map((h) => [h.order_id, h.active_support_request_ids])));
-        note("a-held", JSON.stringify((await rows(native)).reviews.map((r) => [r.review_id, r.held, r.rating_contribution_status])));
+        note(
+          "a-holds",
+          JSON.stringify((await rows(native)).holds.map((h) => [h.order_id, h.active_support_request_ids])),
+        );
+        note(
+          "a-held",
+          JSON.stringify((await rows(native)).reviews.map((r) => [r.review_id, r.held, r.rating_contribution_status])),
+        );
         note("a-summaries", String((await rows(native)).summaries.length));
         console.info("a: holds, reviews, summaries, array rendering and filters");
 
         // Hand the leased checkpoint to the incumbent on the native target and back.
-        await hold(placed, "ord_5", { activeSupportRequestIds: ["sr_5"], heldDirections: ["buyer-to-seller"], holdStartedAt: t2, lifecycleAt: t2 });
+        await hold(placed, "ord_5", {
+          activeSupportRequestIds: ["sr_5"],
+          heldDirections: ["buyer-to-seller"],
+          holdStartedAt: t2,
+          lifecycleAt: t2,
+        });
         const before = await token(control);
         note("b-incumbent", String((await ts(native, control, "review-hold-incumbent")).processed));
         expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(before!));
         expect(await checkpoint(native)).toMatchObject({ owner: "review-hold-incumbent" });
-        await hold(released, "ord_5", { activeSupportRequestIds: [], heldDirections: [], holdStartedAt: null, lifecycleAt: t3 });
+        await hold(released, "ord_5", {
+          activeSupportRequestIds: [],
+          heldDirections: [],
+          holdStartedAt: null,
+          lifecycleAt: t3,
+        });
         const handedBack = await token(control);
         note("b-native", await probe());
         expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(handedBack!));
@@ -538,7 +559,12 @@ it.skipIf(!config)(
         await hold(placed, "ord_q2", { heldDirections: [], lifecycleAt: "not a time" });
         await hold(placed, "ord_q3", { heldDirections: "buyer-to-seller", lifecycleAt: t1 });
         await hold(placed, "ord_q4", { activeSupportRequestIds: [["a"], "b"], heldDirections: [], lifecycleAt: t1 });
-        await hold(extended, "ord_2", { activeSupportRequestIds: ["sr_2"], heldDirections: ["seller-to-buyer"], holdStartedAt: t1, lifecycleAt: t3 });
+        await hold(extended, "ord_2", {
+          activeSupportRequestIds: ["sr_2"],
+          heldDirections: ["seller-to-buyer"],
+          holdStartedAt: t1,
+          lifecycleAt: t3,
+        });
         note("d", await probe());
         await ts();
         await parity();
@@ -572,7 +598,9 @@ it.skipIf(!config)(
         expect((await checkpoint(native)).pos).toBe(String(at - 1));
         const stalled = await ledger(native);
         expect(stalled.slice(0, ledgerBefore.length)).toEqual(ledgerBefore);
-        expect(stalled.slice(ledgerBefore.length)).toMatchObject([{ global_position: String(at), status: "transient" }]);
+        expect(stalled.slice(ledgerBefore.length)).toMatchObject([
+          { global_position: String(at), status: "transient" },
+        ]);
         expect((await quarantineDetail(native)).blocked).toEqual(blockedBefore);
         expect(await rows(native)).toEqual(rowsBefore);
         note("o-incumbent", String((await ts(native, control, "review-hold-incumbent")).processed));
@@ -620,29 +648,29 @@ it.skipIf(!config)(
 const RECEIPTS = [
   "empty=applied 0 0",
   "a=applied 7 5",
-  "a-holds=[[\"ord_1\",[]],[\"ord_2\",[\"sr \\\"q\\\"\",\"c\\\\d\",null,\"7\",\"\"]],[\"ord_3\",[]]]",
-  "a-held=[[\"rv_1\",false,true],[\"rv_2\",false,true],[\"rv_3\",true,false],[\"rv_4\",true,false],[\"rv_5\",false,false]]",
+  'a-holds=[["ord_1",[]],["ord_2",["sr \\"q\\"","c\\\\d",null,"7",""]],["ord_3",[]]]',
+  'a-held=[["rv_1",false,true],["rv_2",false,true],["rv_3",true,false],["rv_4",true,false],["rv_5",false,false]]',
   "a-summaries=3",
   "b-incumbent=1",
   "b-native=applied 9 1",
   "f-steps=reset,completed",
   "f-incumbent=completed",
-  "f-generation={\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":1}",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
   "f-current=current",
   "f-after=applied 9 0",
   "g-steps=reset,completed",
   "g-after=applied 9 0",
   "d=applied 15 6",
-  "d-blocked=[[\"marketplace.review-hold-ord_q1\",1],[\"marketplace.review-hold-ord_q2\",0],[\"marketplace.review-hold-ord_q3\",0],[\"marketplace.review-hold-ord_q4\",0]]",
+  'd-blocked=[["marketplace.review-hold-ord_q1",1],["marketplace.review-hold-ord_q2",0],["marketplace.review-hold-ord_q3",0],["marketplace.review-hold-ord_q4",0]]',
   "d-retry=still blocked",
   "d-retry-none=already resolved",
   "d-retry-incumbent=still-blocked",
   "o-native=page refused",
   "o-incumbent=1",
   "o-resume=applied 16 0",
-  "o-row=[\"{\\\"a\\\":2,\\\"b\\\":1}\"]",
+  'o-row=["{\\"a\\":2,\\"b\\":1}"]',
   "e-steps=reset,recovery database error",
   "e-incumbent=Projection group 'marketplace.marketplace-review-hold-projection' cannot complete rebuild with blocked streams.",
-  "e-generation={\"state\":\"rebuilding\",\"rebuilding\":true,\"projection_revision\":1}",
-  "e-ledger=[13,13,\"marketplace.review-hold-ord_o\",\"transient\"]",
+  'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+  'e-ledger=[13,13,"marketplace.review-hold-ord_o","transient"]',
 ];
