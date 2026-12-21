@@ -311,8 +311,9 @@ fn an_inventory_fact_binds_its_members() {
             (HOLD_STATUS_SQL, vec![s("h"), s(status)])
         );
     }
+    // Members bind in key order; the column is jsonb, which keeps its own.
     for (partitions, bound) in [
-        (json!({"partitions": [{"b": 1e21, "a": null}]}), s(r#"[{"b":1e+21,"a":null}]"#)),
+        (json!({"partitions": [{"b": 1e21, "a": null}]}), s(r#"[{"a":null,"b":1e+21}]"#)),
         (json!({"partitions": null}), s("null")),
         (json!({}), None),
     ] {
