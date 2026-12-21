@@ -645,4 +645,41 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  // 19 handled facts under the prefix; one outside it and another type
+  // are passed over.
+  "a=applied 21 19",
+  "b-incumbent=1",
+  "b-native=applied 23 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-current=current",
+  "f-after=applied 23 0",
+  "g-steps=reset,completed",
+  "g-after=applied 23 0",
+  // Six rejections and a moving stream; rfd_q2's issue is deferred behind
+  // its refusal.
+  "d=applied 32 9",
+  'd-blocked=[["payments.refund-rfd_q1",0],["payments.refund-rfd_q2",1],["payments.refund-rfd_q3",0],["payments.refund-rfd_q4",0],["payments.refund-rfd_q5",0],["payments.refund-rfd_q6",0]]',
+  "d-retry=still blocked",
+  "d-retry-none=already resolved",
+  "d-retry-incumbent=still-blocked",
+  // Each stall is a refused page on the native side.
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 33 0",
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 34 0",
+  "r-native=page refused",
+  "r-incumbent=1",
+  "r-resume=applied 35 0",
+  "e-steps=reset,recovery database error",
+  // The native replay stops at rfd_s1's unported bind, one past its checkpoint.
+  "e-native-c=transient",
+  "e-native-checkpoint=-1",
+  "e-incumbent=Projection group 'payments.payments-refund-projection' cannot complete rebuild with blocked streams.",
+  'e-generation=[{"state":"rebuilding","rebuilding":true,"projection_revision":1},{"state":"rebuilding","rebuilding":true,"projection_revision":1}]',
+];
