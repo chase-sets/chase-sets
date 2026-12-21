@@ -350,7 +350,7 @@ groups! {
         streams: chase_sets_identity_user_runner::STREAM_PREFIXES;
     "auth-session" => chase_sets_auth_session_runner,
         streams: chase_sets_auth_session_runner::STREAM_PREFIXES;
-    "platform-feedback" => chase_sets_platform_feedback_runner,
+    "ops-feedback" => chase_sets_platform_feedback_runner,
         streams: chase_sets_platform_feedback_runner::STREAM_PREFIXES;
 }
 

@@ -25,12 +25,22 @@ statement, in the pass's transaction:
 4. `operator-note-recorded` appends the note unless a note with its id is
    already there.
 
+After the statement, whether or not it matched a row, the fact records the
+Operations Attention invalidation that the services'
+`publishOperationsAttentionChanges(..., "platform-feedback-unreviewed")`
+wrapper adds: one summary patch naming only the source, on
+`platform-operations:admin:operations-attention`, through the shared runner's
+`realtime::record_with` (the incumbent's `recordRealtimeProjectionPatch`,
+its outbox, topic and head statements and wake hint) under the topic's one
+policy. The tests pin the wrapper and invalidation files.
+
 The binds are node-postgres's over the payload: strings as themselves,
 numbers and booleans through `String`, `undefined` and `null` as SQL NULL.
 `JSON.stringify(relatedEntities)` binds NULL when the member is missing and
 `null` text when it is null; the note and its match render
-`JSON.stringify([{ ... }])` in the incumbent's literal member order, leaving
-out undefined members, so a note without an id matches every non-empty list.
+`JSON.stringify([{ ... }])`, leaving out undefined members, so a note without
+an id matches every non-empty list. Their member order may differ from the
+incumbent's, which the `jsonb` columns do not keep.
 Numbers render as JavaScript renders doubles. No handler reads through a
 nested object, so none throws before its statement. A permanent PostgreSQL
 rejection (a NOT NULL column, the per-entity unique index, an unparsable time
@@ -63,7 +73,7 @@ look for them.
 `platform-feedback-native-runner-parity.db.test.ts` runs the example binary
 against the incumbent on separate schemas of one disposable database over the
 same stored facts. It compares every column of both tables (times as stored
-text), the ledger and quarantine through every fact type, resubmission,
+text), the realtime outbox and topic heads, the ledger and quarantine through every fact type, resubmission,
 repeated and id-less notes, handback in both directions, replay-only
 recovery, PostgreSQL rejections with their retries, and the stalls. The
 native checkpoint is pinned through the receipts; the two sides' checkpoints

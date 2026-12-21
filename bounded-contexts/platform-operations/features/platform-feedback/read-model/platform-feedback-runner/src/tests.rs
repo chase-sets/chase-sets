@@ -29,6 +29,11 @@ fn s(text: &str) -> Option<String> {
     Some(text.into())
 }
 
+/// A bind the statement parses as `jsonb`, which keeps no member order.
+fn parsed(value: &Option<String>) -> Value {
+    serde_json::from_str(value.as_deref().unwrap()).unwrap()
+}
+
 fn submitted() -> Value {
     json!({
         "feedbackId": "pfb_1",
@@ -79,7 +84,13 @@ fn a_submission_binds_its_members_and_related_entities_json() {
     let statement = planned(SUBMITTED, submitted());
     assert_eq!(statement.sql, SUBMITTED_SQL);
     assert_eq!(
-        statement.values,
+        parsed(&statement.values[9]),
+        json!([{ "type": "listing", "id": "lst_1" }])
+    );
+    let mut values = statement.values;
+    values[9] = None;
+    assert_eq!(
+        values,
         [
             s("pfb_1"),
             s("usr_1"),
@@ -90,7 +101,7 @@ fn a_submission_binds_its_members_and_related_entities_json() {
             s("true"),
             s("seller-listing"),
             s("/account/listings"),
-            s(r#"[{"type":"listing","id":"lst_1"}]"#),
+            None,
             s("listing:lst_1"),
             s(AT),
         ]
@@ -171,17 +182,13 @@ fn an_operator_note_renders_as_javascript_does() {
         }),
     );
     assert_eq!(statement.sql, OPERATOR_NOTE_RECORDED_SQL);
+    assert_eq!(statement.values[0], s("pfb_1"));
     assert_eq!(
-        statement.values,
-        [
-            s("pfb_1"),
-            s(&format!(
-                r#"[{{"noteId":"note_1","body":"Called back","recordedByUserId":"usr_9","recordedAt":"{AT}"}}]"#
-            )),
-            s(AT),
-            s(r#"[{"noteId":"note_1"}]"#),
-        ]
+        parsed(&statement.values[1]),
+        json!([{ "noteId": "note_1", "body": "Called back", "recordedByUserId": "usr_9", "recordedAt": AT }])
     );
+    assert_eq!(statement.values[2], s(AT));
+    assert_eq!(statement.values[3], s(r#"[{"noteId":"note_1"}]"#));
     // Undefined members are left out and null ones kept; a note without an
     // id matches every non-empty list, on both sides.
     let statement = planned(
@@ -189,8 +196,8 @@ fn an_operator_note_renders_as_javascript_does() {
         json!({ "feedbackId": "pfb_1", "body": null, "recordedAt": AT }),
     );
     assert_eq!(
-        statement.values[1],
-        s(&format!(r#"[{{"body":null,"recordedAt":"{AT}"}}]"#))
+        parsed(&statement.values[1]),
+        json!([{ "body": null, "recordedAt": AT }])
     );
     assert_eq!(statement.values[3], s("[{}]"));
 }
@@ -209,6 +216,61 @@ fn unported_binds_and_payloads_stall_and_other_facts_pass() {
     assert_eq!(
         plan(&fact("platform-operations.account-appeal.filed", json!(1))),
         Ok(None)
+    );
+}
+
+/// The services wrap this projection's handlers for the Operations Attention
+/// queue: after each handled fact, a summary patch naming only the source on
+/// the queue's one topic, which the topic policy admits alone.
+#[test]
+fn every_fact_invalidates_the_operations_attention_queue() {
+    assert_eq!(
+        invalidation(),
+        json!({
+            "kind": "projection.patch",
+            "context": "platform-operations",
+            "projection": "experience-platform-feedback-projection",
+            "topics": ["platform-operations:admin:operations-attention"],
+            "changes": [{
+                "op": "summary",
+                "entity": "platformOperations.operationsAttention",
+                "id": "platform-feedback-unreviewed",
+                "value": { "source": "platform-feedback-unreviewed" },
+            }],
+        })
+    );
+    assert!(attention_topic(ATTENTION_TOPIC));
+    for other in [
+        "platform-operations:admin:other",
+        "catalog:admin:blueprints",
+        "",
+    ] {
+        assert!(!attention_topic(other), "{other}");
+    }
+    let wrapper =
+        include_str!("../../../../../support/runtime-support/operations-attention-realtime.ts")
+            .replace("\r\n", "\n");
+    let invalidating =
+        include_str!("../../../../operations-attention-queue/api/realtime-invalidation.ts")
+            .replace("\r\n", "\n");
+    let topics = include_str!("../../../../operations-attention-queue/api/realtime-topics.ts");
+    assert!(topics.contains(&format!(
+        "export const OPERATIONS_ATTENTION_REALTIME_TOPIC = \"{ATTENTION_TOPIC}\";"
+    )));
+    assert!(topics.contains(
+        "match: (topic) => (topic === OPERATIONS_ATTENTION_REALTIME_TOPIC ? { family: \"admin\" } : null),"
+    ));
+    let services = include_str!("../../../../../support/runtime-support/services.ts");
+    assert!(services.contains(&format!(
+        "...publishOperationsAttentionChanges(platformFeedback.projectors, db, \"{ATTENTION_SOURCE}\"),"
+    )));
+    assert_eq!(
+        [
+            (wrapper.len(), fnv(&wrapper)),
+            (invalidating.len(), fnv(&invalidating))
+        ],
+        [(1979, 0x3652_7989_ec56_aa8b), (2522, 0x37d9_caad_e82c_c791)],
+        "the attention invalidation changed: revisit the port"
     );
 }
 

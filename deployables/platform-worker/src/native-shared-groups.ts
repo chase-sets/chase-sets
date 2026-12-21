@@ -536,7 +536,7 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "auth-session-projection",
     sourceContextName: "auth",
   }),
-  "platform-feedback": Object.freeze({
+  "ops-feedback": Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "experience-platform-feedback-projection",
     sourceContextName: "platform-operations",

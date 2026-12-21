@@ -3,9 +3,11 @@
 //! retry. No bootstrap, wake, readiness or serving change. Each stored
 //! feedback fact becomes the one statement of the incumbent
 //! `buildPlatformFeedbackProjectionHandlers`, with node-postgres's binds over
-//! the payload. See the README for what it does not cover.
+//! the payload, then the Operations Attention invalidation patch its
+//! `publishOperationsAttentionChanges` wrapper records. See the README for
+//! what it does not cover.
 use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
@@ -133,6 +135,34 @@ pub const OPERATOR_NOTE_RECORDED_SQL: &str = r#"UPDATE experience_platform_feedb
          WHERE feedback_id = $1
            AND NOT operator_notes @> $4::jsonb"#;
 
+/// `OPERATIONS_ATTENTION_REALTIME_TOPIC`, the one topic of the queue.
+pub const ATTENTION_TOPIC: &str = "platform-operations:admin:operations-attention";
+/// The queue source the services wrap this projection's handlers with.
+pub const ATTENTION_SOURCE: &str = "platform-feedback-unreviewed";
+
+/// `platformOperationsRealtimeTopicPolicyManifest`'s one policy,
+/// `platform-operations-attention`.
+pub fn attention_topic(topic: &str) -> bool {
+    topic == ATTENTION_TOPIC
+}
+
+/// `createOperationsAttentionInvalidationPatch` for this projection: it names
+/// only the source, never the feedback, so it is the same for every fact.
+pub fn invalidation() -> Value {
+    json!({
+        "kind": "projection.patch",
+        "context": "platform-operations",
+        "projection": PROJECTION,
+        "topics": [ATTENTION_TOPIC],
+        "changes": [{
+            "op": "summary",
+            "entity": "platformOperations.operationsAttention",
+            "id": ATTENTION_SOURCE,
+            "value": { "source": ATTENTION_SOURCE },
+        }],
+    })
+}
+
 /// Every statement this port runs, with its placeholder count.
 pub const STATEMENTS: [(&str, usize); 5] = [
     (SUBMITTED_SQL, 12),
@@ -186,8 +216,9 @@ fn stringify(value: Option<&Value>) -> Option<String> {
     value.map(js::stringify)
 }
 
-/// `JSON.stringify([{ ...members }])` over the payload's members in the
-/// incumbent's literal order, leaving out the undefined ones.
+/// `JSON.stringify([{ ...members }])` over the payload's members, leaving out
+/// the undefined ones. Its member order may differ from the incumbent's; the
+/// statement parses it as `jsonb`, which keeps no order.
 fn note(data: &Map<String, Value>, members: &[(&str, &str)]) -> String {
     let mut picked = Map::new();
     for (key, member) in members {

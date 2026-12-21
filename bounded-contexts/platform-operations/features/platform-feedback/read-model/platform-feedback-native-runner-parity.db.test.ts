@@ -28,6 +28,7 @@ import {
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
+import { realtimeOutboxSchemaSql } from "@chase-sets/platform-runtime/realtime";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { module as platformOperations } from "../../../index";
 import { platformFeedbackSchemaSql } from "./schema";
@@ -135,13 +136,20 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
     PgTransactionalPool,
   ];
   await source.query(composeModuleSchemaSql({ schemaSql: "" }));
+  // The pages and the realtime outbox the attention invalidation writes.
   for (const target of [native, inc])
-    await target.query(composeModuleSchemaSql({ schemaSql: platformFeedbackSchemaSql }));
+    await target.query(
+      composeModuleSchemaSql({ schemaSql: [platformFeedbackSchemaSql, realtimeOutboxSchemaSql].join("\n\n") }),
+    );
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
   await source.query("GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO feedback_source_reader");
-  // A pass upserts and updates both pages; replay-only recovery truncates
-  // nothing. The reset clears the subscription's ledger, checkpoint and marker.
+  // A pass upserts and updates both pages and writes the realtime outbox;
+  // replay-only recovery truncates nothing. The reset clears the
+  // subscription's ledger, checkpoint and marker.
   await native.query(`GRANT SELECT,INSERT,UPDATE ON experience_platform_feedback_pages,experience_platform_feedback_prompt_pages TO feedback_target_writer;
+        GRANT SELECT,INSERT,UPDATE ON realtime_projection_outbox TO feedback_target_writer;
+        GRANT SELECT,INSERT,UPDATE,DELETE ON realtime_projection_outbox_topics,realtime_projection_topic_heads TO feedback_target_writer;
+        GRANT USAGE ON SEQUENCE realtime_projection_outbox_outbox_id_seq TO feedback_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_cascade_progress TO feedback_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_poison_events,event_projection_blocked_streams TO feedback_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO feedback_target_writer`);
@@ -246,6 +254,29 @@ async function rows(db: PgQueryable) {
       )
     ).rows,
   };
+}
+
+// Outbox rows by their identity, not their sequence-assigned id. The payload
+// text is compared as jsonb text (exact digits, normalized key order) and by
+// its byte count: key order may differ.
+async function outbox(db: PgQueryable) {
+  return (
+    await db.query(
+      `SELECT o.source_global_position::text AS position,o.projection_name,o.patch_key,o.topics,
+        o.payload_json::jsonb AS payload,o.payload_json::jsonb::text AS payload_text,o.payload_kind,o.payload_context,o.payload_projection,o.payload_bytes,
+        octet_length(o.payload_json) AS stored_bytes,o.recorded_at::text AS recorded_at,o.expires_at::text AS expires_at,
+        ARRAY(SELECT t.topic FROM realtime_projection_outbox_topics t WHERE t.outbox_id=o.outbox_id ORDER BY t.topic) AS topic_rows
+        FROM realtime_projection_outbox o ORDER BY o.source_global_position,o.patch_key`,
+    )
+  ).rows;
+}
+async function heads(db: PgQueryable) {
+  return (
+    await db.query(
+      `SELECT h.topic,o.source_global_position::text AS position,o.patch_key,h.updated_at::text AS updated_at
+        FROM realtime_projection_topic_heads h JOIN realtime_projection_outbox o ON o.outbox_id=h.outbox_id ORDER BY h.topic`,
+    )
+  ).rows;
 }
 
 async function ledger(db: PgQueryable) {
@@ -426,6 +457,8 @@ it.skipIf(!config)(
         await leased(c, "feedback-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
       async function parity() {
         expect(await rows(native)).toEqual(await rows(inc));
+        expect(await outbox(native)).toEqual(await outbox(inc));
+        expect(await heads(native)).toEqual(await heads(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
       }
@@ -498,6 +531,14 @@ it.skipIf(!config)(
           ["pfb_c", "new", 4, "listing", false, null, 1],
         ]);
         expect((await feedbackRow("pfb_c"))?.related_entities).toBeNull();
+        // Every handled fact, the review of absent feedback included, records
+        // the queue invalidation under its own position; the head is the last.
+        const patches = await outbox(native);
+        expect(patches).toHaveLength(16);
+        expect(new Set(patches.map((o) => o.patch_key))).toEqual(new Set(["platform-feedback-unreviewed"]));
+        expect(await heads(native)).toMatchObject([
+          { topic: "platform-operations:admin:operations-attention", position: patches.at(-1)!.position },
+        ]);
         console.info("a: every fact type, resubmission, repeated and id-less notes and filters");
 
         // Hand the leased checkpoint to the incumbent on the native target and back.

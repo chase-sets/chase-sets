@@ -1,4 +1,7 @@
-use crate::{REPLAY, STATEMENTS, STREAM_PREFIXES, Statement, Stop, plan};
+use crate::{
+    ATTENTION_SOURCE, ATTENTION_TOPIC, PROJECTION, REPLAY, STATEMENTS, STREAM_PREFIXES, Statement,
+    Stop, attention_topic, invalidation, plan,
+};
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
@@ -6,7 +9,10 @@ pub use chase_sets_projection_runner::postgres::{
 };
 use chase_sets_projection_runner::{
     Fact, Replay,
-    postgres::{self, Handler, Projection},
+    postgres::{
+        self, Handler, Projection,
+        realtime::{self, Patch},
+    },
     recovery::Reset,
 };
 use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
@@ -98,7 +104,23 @@ impl Projection for Feedback {
         let Some(statement) = plan(row).map_err(stopped)? else {
             return Ok(());
         };
-        run(handler, &statement).await
+        run(handler, &statement).await?;
+        // The wrapper records its patch after the handler, in the same
+        // transaction, whether or not the statement matched a row.
+        let topics = [ATTENTION_TOPIC.to_owned()];
+        realtime::record_with(
+            handler,
+            &Patch {
+                source_global_position: row.position,
+                projection_name: PROJECTION,
+                patch_key: ATTENTION_SOURCE,
+                topics: &topics,
+                recorded_at: &row.recorded_at,
+                patch: &invalidation(),
+            },
+            attention_topic,
+        )
+        .await
     }
 }
 
