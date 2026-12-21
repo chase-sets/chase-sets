@@ -15,12 +15,16 @@ import {
   channelPackageStream,
   packageDispatchedEvent,
   packagePackedEvent,
+  packageWriteBackRecordedEvent,
+  packageWriteBackRetryQueuedEvent,
 } from "../integrations/package-events";
 import {
   attachChannelPackageLabel,
   createChannelPackage,
   dispatchChannelPackage,
   packAllChannelPackage,
+  recordPackageWriteBack,
+  retryRejectedTrackingWriteBack,
 } from "../domain/package-shipping";
 import { buildChannelPackageProjectionHandlers } from "../read-model/package-projection";
 
@@ -208,6 +212,116 @@ describeDb("channel package lifecycle (hosted DB)", () => {
     ]);
   });
 
+  it("projects a rejected write-back, its retry and the retry's result, and replay changes nothing", async () => {
+    const store = createPostgresEventStore({ pool });
+    const projection = buildChannelPackageProjectionHandlers(pool);
+    const packageId = packageFixture().packageId;
+    const batchId = "batch_db_1";
+    const recordId = "cfr_db_1";
+    const labelReference = "lbl_db_1";
+    const firstAttempt = `attempt_db_1:${recordId}`;
+    const retryAttempt = "attempt_db_retry";
+    const packedPackage = packAllChannelPackage(packageFixture(), "2026-12-17T00:00:00.000Z");
+    const rejected = {
+      recordId,
+      labelReference,
+      attemptKey: firstAttempt,
+      kind: "tracking" as const,
+      state: "rejected" as const,
+      reason: "provider-refused",
+      at: "2026-12-17T00:02:00.000Z",
+    };
+    const retry = { recordId, attemptKey: retryAttempt, at: "2026-12-17T00:03:00.000Z" };
+    const applied = {
+      recordId,
+      labelReference,
+      attemptKey: retryAttempt,
+      kind: "tracking" as const,
+      state: "applied" as const,
+      operationId: "operation_db_2",
+      at: "2026-12-17T00:04:00.000Z",
+    };
+    const dispatchedPackage = dispatchChannelPackage(packedPackage, "2026-12-17T00:01:00.000Z", "attempt_db_1").package;
+    const rejectedPackage = recordPackageWriteBack(dispatchedPackage, rejected);
+    const retriedPackage = retryRejectedTrackingWriteBack(rejectedPackage, retry).package;
+    const events = [
+      packagePackedEvent(packageFixture(), {
+        batchId,
+        at: "2026-12-17T00:00:00.000Z",
+        packageVersion: 1,
+        mode: "all",
+      }),
+      packageDispatchedEvent(packedPackage, {
+        batchId,
+        at: "2026-12-17T00:01:00.000Z",
+        packageVersion: 2,
+        attemptKey: "attempt_db_1",
+      }).event,
+      packageWriteBackRecordedEvent(dispatchedPackage, {
+        batchId,
+        packageVersion: 3,
+        operationId: "operation_db_1",
+        ...rejected,
+      }),
+      packageWriteBackRetryQueuedEvent(rejectedPackage, { batchId, packageVersion: 4, ...retry }).event!,
+      packageWriteBackRecordedEvent(retriedPackage, { batchId, packageVersion: 5, ...applied }),
+    ];
+    const stored = [];
+    for (const [index, event] of events.entries()) {
+      const appended = await appendChannelPackageEvent(store, {
+        packageId,
+        expectedVersion: index === 0 ? "no_stream" : index,
+        context,
+        event,
+      });
+      stored.push(appended[0]!);
+    }
+    const readPage = async () =>
+      (
+        await pool.query<{ package_version: number; updated_at: Date; members: { writeBacks: unknown }[] }>(
+          "SELECT package_version, updated_at, members FROM fulfillment_channel_package_pages WHERE package_id=$1",
+          [packageId],
+        )
+      ).rows[0]!;
+
+    for (const event of stored) await projection[event.eventType]!(toTransportEvent(event));
+    const page = await readPage();
+    expect(page.package_version).toBe(5);
+    expect(page.updated_at.toISOString()).toBe(applied.at);
+    expect(page.members.map((member) => member.writeBacks)).toEqual([
+      [
+        {
+          kind: "tracking",
+          labelReference,
+          attemptKey: firstAttempt,
+          state: "rejected",
+          at: rejected.at,
+          reason: "provider-refused",
+          operationId: "operation_db_1",
+        },
+        {
+          kind: "tracking",
+          labelReference,
+          attemptKey: retryAttempt,
+          state: "applied",
+          at: applied.at,
+          operationId: "operation_db_2",
+        },
+      ],
+      [
+        {
+          kind: "tracking",
+          labelReference,
+          attemptKey: "attempt_db_1:cfr_db_2",
+          state: "pending",
+          at: "2026-12-17T00:01:00.000Z",
+        },
+      ],
+    ]);
+
+    for (const event of stored) await projection[event.eventType]!(toTransportEvent(event));
+    expect(await readPage()).toEqual(page);
+  });
   it("refuses a stale package expectedVersion at the event-store boundary", async () => {
     const store = createPostgresEventStore({ pool });
     const packageValue = packageFixture();
