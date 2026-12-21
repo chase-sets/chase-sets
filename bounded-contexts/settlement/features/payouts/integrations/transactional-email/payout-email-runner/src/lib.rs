@@ -110,9 +110,9 @@ pub enum Stop {
     /// `event.data` is not a JSON object. The incumbent's page read refuses
     /// such a row before any handler runs, so its group stalls on it.
     Data,
-    /// The incumbent's recipient read throws: no destination snapshot to read
-    /// `email` from, or an email that is not a string to `trim`. That
-    /// quarantines the stream.
+    /// The incumbent's recipient read throws: a notification email that is
+    /// neither nullish nor a string has no `trim` to call. That quarantines
+    /// the stream.
     Poison(&'static str),
     /// An object or array the incumbent renders into text: a template
     /// substitution, or a member whose `JSON.stringify` text keeps

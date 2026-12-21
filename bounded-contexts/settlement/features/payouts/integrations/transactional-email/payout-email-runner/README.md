@@ -40,8 +40,9 @@ types. The new delivery's next attempt, creation and update times are the
 worker's clock in `toISOString` form, as the outbox's `now()` stamps them.
 
 A replayed or repeated completion (the same payout id) upserts the same row:
-a sent email keeps its message, channel payload and schedule; others take the replayed message, the earlier schedule and the larger attempt
-limit. Settlement's `context.json` declares no group for this projection, so
+a sent email keeps its message, channel payload and schedule; others take the
+replayed message, the earlier schedule and the larger attempt limit.
+Settlement's `context.json` declares no group for this projection, so
 the worker runs it as a local group at revision 1 with no reset and no owned
 tables: recovery replays over the outbox and truncates nothing.
 
