@@ -146,7 +146,11 @@ mod tests {
     #[test]
     fn only_a_codec_refusal_quarantines() {
         assert!(matches!(stopped(Stop::Poison), Error::Handler));
-        for stall in [Stop::Data, Stop::ArrayBind("offerId"), Stop::ObjectBind("offerId")] {
+        for stall in [
+            Stop::Data,
+            Stop::ArrayBind("offerId"),
+            Stop::ObjectBind("offerId"),
+        ] {
             assert!(matches!(stopped(stall), Error::State));
         }
     }

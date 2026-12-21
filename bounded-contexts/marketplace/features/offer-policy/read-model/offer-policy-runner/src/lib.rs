@@ -45,8 +45,7 @@ pub const OWNED_TABLES: &[&str] = &[
     "marketplace_buyer_offer_policy_pages",
     "marketplace_buyer_offer_policy_memberships",
 ];
-pub const TRUNCATE: &str =
-    "TRUNCATE TABLE marketplace_buyer_offer_policy_pages, marketplace_buyer_offer_policy_memberships";
+pub const TRUNCATE: &str = "TRUNCATE TABLE marketplace_buyer_offer_policy_pages, marketplace_buyer_offer_policy_memberships";
 
 pub const REPLAY: Replay = Replay {
     subscription: SUBSCRIPTION,

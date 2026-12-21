@@ -101,18 +101,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chase-sets-marketplace-offer-policy-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
 name = "chase-sets-bounded-context-runtime"
 version = "0.1.0"
 dependencies = [
@@ -131,6 +119,18 @@ dependencies = [
  "rustls",
  "tokio-postgres",
  "tokio-postgres-rustls",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-marketplace-offer-policy-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
  "url",
 ]
 

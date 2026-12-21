@@ -306,8 +306,11 @@ fn outcome(value: &Value) -> bool {
     let Some(outcome) = value.as_object() else {
         return false;
     };
-    if !strict(outcome, &["offerId", "currentUnitItemAmount", "result"], &[])
-        || identity(outcome.get("offerId")).is_none()
+    if !strict(
+        outcome,
+        &["offerId", "currentUnitItemAmount", "result"],
+        &[],
+    ) || identity(outcome.get("offerId")).is_none()
         || amount(outcome.get("currentUnitItemAmount")).is_none()
     {
         return false;
@@ -383,7 +386,7 @@ fn leap(y: &[u8]) -> bool {
     let (a, b, c, d) = (y[0], y[1], y[2], y[3]);
     let even = |v: u8| b"02468".contains(&v);
     let odd = |v: u8| b"13579".contains(&v);
-    even(c) && b"048".contains(&d)
+    b"2468".contains(&c) && b"048".contains(&d)
         || odd(c) && b"26".contains(&d)
         || c == b'0' && b"48".contains(&d)
         || even(a) && b"048".contains(&b) && c == b'0' && d == b'0'

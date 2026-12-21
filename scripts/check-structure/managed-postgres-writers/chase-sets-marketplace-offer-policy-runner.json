@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runner",
+  "holds": "The Marketplace buyer offer policy runner holds the policy page insert and patch, the Offer membership insert and the truncating reset, and reads the shared Fact.",
+  "manifest": "790c3330d5ecb86ff0f5a4e311c31eb17f062e5fa0db15f274ebdacfb266774a",
+  "consumers": {
+    "examples/marketplace_offer_policy_runner_parity.rs": "873cf168a208742ada5adfb3db177a2a22cfab7a9432c7737a5da0611389f637",
+    "src/lib.rs": "26cf3936e2b2f570def29c67bd1f4175a6311cdb81fbbfc63489aeed26645953",
+    "src/postgres.rs": "814c4460a7eb8e95192fc8685fae9660812470003a81365360548a0391fc0a01",
+    "src/schema.rs": "7acce9e66a4b44d0b35ae2307d6ce7d0b3a63233ad7287b0af90033f9717caef",
+    "src/tests.rs": "29660c85d087d7786485a5bd95d82c1598d7fc9e02a8a42ff6b72becc15bd1bd"
+  }
+}

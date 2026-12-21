@@ -310,7 +310,10 @@ fn the_codec_refusals_quarantine() {
         with(audit(), json!({ "actorUserId": null })),
         with(audit(), json!({ "requestHash": HASH.to_uppercase() })),
         with(audit(), json!({ "requestHash": &HASH[1..] })),
-        with(audit(), json!({ "recordedAt": "2026-12-01T00:00:00.000+00:00" })),
+        with(
+            audit(),
+            json!({ "recordedAt": "2026-12-01T00:00:00.000+00:00" }),
+        ),
         with(audit(), json!({ "recordedAt": "2026-12-01T00:00Z" })),
         with(audit(), json!({ "extra": true })),
         without(audit(), "operationId"),
@@ -352,20 +355,41 @@ fn the_codec_refusals_quarantine() {
         with(previewed(terms()), json!({ "previewId": "abc" })),
         with(previewed(terms()), json!({ "policyVersion": 0 })),
         with(previewed(terms()), json!({ "outcomes": null })),
-        with(previewed(terms()), json!({ "outcomes": [{ "offerId": "off_1", "currentUnitItemAmount": "1.00", "result": { "status": "other", "evidence": {} } }] })),
-        with(previewed(terms()), json!({ "outcomes": [{ "offerId": "off_1", "currentUnitItemAmount": "1.00", "result": { "status": "held", "reason": "r", "evidence": [] } }] })),
-        with(previewed(terms()), json!({ "outcomes": [{ "offerId": "off_1", "currentUnitItemAmount": "1.00", "result": { "status": "target", "unitItemAmount": "1.00", "reason": "r", "evidence": {} } }] })),
+        with(
+            previewed(terms()),
+            json!({ "outcomes": [{ "offerId": "off_1", "currentUnitItemAmount": "1.00", "result": { "status": "other", "evidence": {} } }] }),
+        ),
+        with(
+            previewed(terms()),
+            json!({ "outcomes": [{ "offerId": "off_1", "currentUnitItemAmount": "1.00", "result": { "status": "held", "reason": "r", "evidence": [] } }] }),
+        ),
+        with(
+            previewed(terms()),
+            json!({ "outcomes": [{ "offerId": "off_1", "currentUnitItemAmount": "1.00", "result": { "status": "target", "unitItemAmount": "1.00", "reason": "r", "evidence": {} } }] }),
+        ),
         with(previewed(terms()), json!({ "revision": 1 })),
         without(previewed(terms()), "terms"),
     ];
     for payload in bad_previews {
         assert!(refused(PREVIEWED, payload.clone()), "{payload}");
     }
-    let authorized = with(previewed(terms()), json!({ "revision": 1, "consentedAt": AT }));
+    let authorized = with(
+        previewed(terms()),
+        json!({ "revision": 1, "consentedAt": AT }),
+    );
     assert!(plan(&fact(AUTHORIZED, authorized.clone())).is_ok());
-    assert!(refused(AUTHORIZED, without(authorized.clone(), "consentedAt")));
-    assert!(refused(AUTHORIZED, with(authorized.clone(), json!({ "revision": 0 }))));
-    assert!(refused(AUTHORIZED, with(authorized, json!({ "consentedAt": "yesterday" }))));
+    assert!(refused(
+        AUTHORIZED,
+        without(authorized.clone(), "consentedAt")
+    ));
+    assert!(refused(
+        AUTHORIZED,
+        with(authorized.clone(), json!({ "revision": 0 }))
+    ));
+    assert!(refused(
+        AUTHORIZED,
+        with(authorized, json!({ "consentedAt": "yesterday" }))
+    ));
     let consumed = with(
         audit(),
         json!({
@@ -382,7 +406,10 @@ fn the_codec_refusals_quarantine() {
         json!({ "currency": "US" }),
         json!({ "itemAmount": 1 }),
     ] {
-        assert!(refused(COMMITMENT_CONSUMED, with(consumed.clone(), bad.clone())), "{bad}");
+        assert!(
+            refused(COMMITMENT_CONSUMED, with(consumed.clone(), bad.clone())),
+            "{bad}"
+        );
     }
 }
 
@@ -394,6 +421,7 @@ fn the_datetime_is_zods() {
         "2024-02-29T00:00:00Z",
         "2000-02-29T23:59:59.1Z",
         "0000-02-29T12:00:00Z",
+        "2400-02-29T12:00:00Z",
         "1904-02-29T12:00:00.123456789Z",
         "2026-01-31T00:00:00Z",
         "2026-04-30T00:00:00Z",
@@ -404,6 +432,7 @@ fn the_datetime_is_zods() {
     for bad in [
         "2026-02-29T00:00:00Z",
         "1900-02-29T00:00:00Z",
+        "2100-02-29T00:00:00Z",
         "2026-04-31T00:00:00Z",
         "2026-02-30T00:00:00Z",
         "2026-13-01T00:00:00Z",
@@ -445,7 +474,10 @@ fn the_membership_binds_its_members() {
         Err(Stop::ArrayBind("offerId"))
     );
     assert_eq!(
-        plan(&fact(POLICY_BOUND, json!({ "offerId": "off_1", "policyId": {} }))),
+        plan(&fact(
+            POLICY_BOUND,
+            json!({ "offerId": "off_1", "policyId": {} })
+        )),
         Err(Stop::ObjectBind("policyId"))
     );
 }
