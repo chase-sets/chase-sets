@@ -1,4 +1,34 @@
 use super::*;
+
+/// The incumbent handler file and its summary refresh, pinned whole so a
+/// change to any bind fails here until it is mirrored.
+const HOLD_LENGTH: usize = 3643;
+const HOLD_FNV: u64 = 0x6ad7_f311_9c44_c791;
+const SUMMARY_LENGTH: usize = 4163;
+const SUMMARY_FNV: u64 = 0x9acd_47ac_d842_e2c2;
+
+/// FNV-1a over the text, a stable fingerprint of the incumbent source.
+fn fnv(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+#[test]
+fn the_incumbent_is_pinned_whole() {
+    let hold = include_str!("../../hold-projection.ts").replace("\r\n", "\n");
+    let projection = include_str!("../../projection.ts").replace("\r\n", "\n");
+    let from = projection
+        .find("export async function refreshReviewSummary(")
+        .unwrap();
+    let to = from + projection[from..].find("\n}\n").unwrap() + 3;
+    let summary = &projection[from..to];
+    assert_eq!(
+        [(hold.len(), fnv(&hold)), (summary.len(), fnv(summary))],
+        [(HOLD_LENGTH, HOLD_FNV), (SUMMARY_LENGTH, SUMMARY_FNV)],
+        "the review hold handler or the summary refresh changed: revisit the port"
+    );
+}
 use serde_json::json;
 
 const AT: &str = "2026-12-01T00:00:00.000Z";

@@ -56,10 +56,16 @@ stored facts and seeded review pages. It compares the hold pages, the review
 pages' held flags, the review summaries, the opportunity work the trigger
 marks, the ledger and quarantine through
 every transition type, a release by stored null against a missing start time,
-version-guarded replays, filtered facts, handback in both directions, reset
+filtered facts, handback in both directions, reset
 and replay, and an operator rebuild. The cutover needs the runbook's readiness
 fingerprint and handback rehearsal like any other group. The group is not
-required during bootstrap.
+required during bootstrap. The upsert's version guard is pinned with its
+statement but not exercised: no fixture replays a fact older than the stored
+one.
+
+The group also writes the review pages and summaries that
+`marketplace-review-projection` owns and truncates, as the incumbent does, so
+the two groups' handbacks and rebuilds are coordinated at cutover.
 
 Enabling the group needs the native target role to hold SELECT, INSERT,
 UPDATE and TRUNCATE on `marketplace_review_hold_pages`, SELECT and UPDATE on

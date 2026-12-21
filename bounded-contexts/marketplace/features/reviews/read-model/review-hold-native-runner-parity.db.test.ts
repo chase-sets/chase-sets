@@ -232,8 +232,10 @@ async function checkpoint(db: PgQueryable) {
   return rows[0];
 }
 // Every column the handler writes, in key order: the hold pages, the reviews'
-// held flags and rating contribution, and the subjects' summaries.
-async function rows(db: PgQueryable) {
+// held flags and rating contribution, the subjects' summaries and the orders
+// the opportunity trigger marks. `generations` also compares how many writes
+// the trigger counted, which holds while both sides replay the same facts.
+async function rows(db: PgQueryable, generations = false) {
   return {
     holds: (
       await db.query(
@@ -250,17 +252,19 @@ async function rows(db: PgQueryable) {
     summaries: (
       await db.query(
         `SELECT account_id,average_rating_as_seller::text AS seller_average,review_count_as_seller,rating_count_as_seller,rating_1_count_as_seller,
-          rating_5_count_as_seller,average_rating_as_buyer::text AS buyer_average,review_count_as_buyer,rating_count_as_buyer,rating_4_count_as_buyer,
-          updated_at::text AS updated_at FROM marketplace_review_summary_pages ORDER BY account_id`,
+          rating_2_count_as_seller,rating_3_count_as_seller,rating_4_count_as_seller,rating_5_count_as_seller,average_rating_as_buyer::text AS buyer_average,
+          review_count_as_buyer,rating_count_as_buyer,rating_1_count_as_buyer,rating_2_count_as_buyer,rating_3_count_as_buyer,rating_4_count_as_buyer,
+          rating_5_count_as_buyer,updated_at::text AS updated_at FROM marketplace_review_summary_pages ORDER BY account_id`,
       )
     ).rows,
     // The opportunity trigger on the hold and review pages marks each changed
-    // order in the same transaction. Its generation counts writes, which the
-    // two sides' different recovery and handback steps repeat differently, so
-    // only which orders are marked and pending is compared.
+    // order in the same transaction. Nothing publishes here, so every marked
+    // order is pending.
     opportunities: (
       await db.query(
-        "SELECT order_id,generation > published_generation AS pending FROM marketplace_review_opportunity_work ORDER BY order_id",
+        generations
+          ? "SELECT order_id,generation::text AS generation FROM marketplace_review_opportunity_work ORDER BY order_id"
+          : "SELECT order_id FROM marketplace_review_opportunity_work ORDER BY order_id",
       )
     ).rows,
   };
@@ -421,13 +425,16 @@ it.skipIf(!config)(
       const receipts: string[] = [];
       // Each comparison names the receipts so far, so a mismatch shows what
       // the native runner reported.
+      // Until the native-only rebuild in g, both sides apply the same facts
+      // the same number of times, so the trigger's write counts match too.
+      let sameWrites = true;
       async function parity() {
         const seen = receipts.join(" ");
         // The quarantine first: it names a refused statement, which the rows
         // would only show as missing.
         expect(await quarantineDetail(native), seen).toEqual(await quarantineDetail(inc));
         expect(await ledger(native), seen).toEqual(await ledger(inc));
-        expect(await rows(native), seen).toEqual(await rows(inc));
+        expect(await rows(native, sameWrites), seen).toEqual(await rows(inc, sameWrites));
       }
       const note = (label: string, receipt: string) => {
         receipts.push(label + "=" + receipt);
@@ -520,7 +527,10 @@ it.skipIf(!config)(
         await ts();
         await parity();
         // The later review time is kept: updated_at only moves forward.
-        expect((await rows(native)).reviews.find((r) => r.review_id === "rv_5")).toMatchObject({ held: false });
+        expect((await rows(native)).reviews.find((r) => r.review_id === "rv_5")).toMatchObject({
+          held: false,
+          updated_at: "2026-12-09 00:00:00+00",
+        });
         console.info("b: handback to the incumbent and back on one fenced target with increasing tokens");
 
         // A lost recovery marker truncates the hold pages and replays every
@@ -545,6 +555,7 @@ it.skipIf(!config)(
         console.info("f: truncate and replay settles revision 1 over the kept reviews");
 
         // An operator's rebuild replays even a current group.
+        sameWrites = false;
         note("g-steps", await recoverUntilSettled(probe, await probe({ step: "rebuild" })));
         expect(await rows(native)).toEqual(kept);
         note("g-after", await probe());
