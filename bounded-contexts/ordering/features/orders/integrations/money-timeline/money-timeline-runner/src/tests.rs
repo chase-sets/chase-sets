@@ -393,6 +393,7 @@ fn a_refund_request_writes_one_row_per_order() {
         base(json!("ord_1"), json!({})),
         Err(Stop::Stall("orderIds"))
     );
+    assert_eq!(base(json!(""), json!({})), Ok(vec![]));
     assert_eq!(
         base(json!([["o"]]), json!({})),
         Err(Stop::Stall("orderIds"))
@@ -477,9 +478,32 @@ fn a_payment_refund_records_each_orders_cumulative_total() {
         refunded(json!({ "refundedOrderAmounts": [null] })),
         Err(Stop::Throw("refundedOrderAmounts"))
     );
+    // A primitive entry reads its members as undefined: NULL keys, which
+    // PostgreSQL rejects on both sides.
     assert_eq!(
-        refunded(json!({ "refundedOrderAmounts": ["a"] })),
-        Err(Stop::Stall("refundedOrderAmounts"))
+        refunded(json!({ "refundedOrderAmounts": ["a", 5, [1]], "refundedAt": AT })),
+        Ok(vec![
+            total(None, None, "USD"),
+            total(None, None, "USD"),
+            total(None, None, "USD"),
+        ])
+    );
+    // A later null entry throws even after an entry the port would stall on.
+    for amounts in [
+        json!([{ "orderId": ["a"], "amount": "1" }, null]),
+        json!([5, null]),
+    ] {
+        assert_eq!(
+            refunded(json!({ "refundedOrderAmounts": amounts })),
+            Err(Stop::Throw("refundedOrderAmounts"))
+        );
+    }
+    assert_eq!(
+        refunded(json!({
+            "refundedOrderAmounts": [{ "orderId": "a", "amount": "1" }, null],
+            "currencyCode": "\u{e9}",
+        })),
+        Err(Stop::Throw("refundedOrderAmounts"))
     );
     assert_eq!(
         refunded(json!({ "orderRefundAmounts": "ab" })),

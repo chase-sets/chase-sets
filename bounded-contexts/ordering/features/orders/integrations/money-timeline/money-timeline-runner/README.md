@@ -31,7 +31,8 @@ Each fact becomes the statements of the incumbent
   time.
 - A payment refunded upserts one `ordering_order_refund_totals` row per entry
   of `refundedOrderAmounts ?? orderRefundAmounts ?? []`, keeping the latest
-  `refunded_at`. A null entry throws.
+  `refunded_at`. A null entry throws; any other entry that is not an object
+  binds a NULL order, which PostgreSQL rejects.
 - A support request opened upserts its `ordering_order_support_money_pages`
   row with an active hold. A resolution keeps the hold only for a full or
   partial refund, a return for refund or an order cancellation; a missing
@@ -63,11 +64,12 @@ missing key) quarantine the stream on both sides and write nothing. The plan is
   incumbent's page read refuses it itself.
 - A member bound as an array or object stalls the member rather than send a
   different text: node-postgres sends a PostgreSQL array literal or the
-  object's `JSON.stringify` text. None of the three sources writes one.
-- `orderIds` or a refunded amount list given as a string stalls the member,
-  where the incumbent iterates its characters. So does a refunded amount entry
-  that is a string, number or boolean, whose members the incumbent reads as
-  undefined. No source writes one.
+  object's `JSON.stringify` text, which a text column stores and a numeric or
+  time column rejects. None of the three sources writes one.
+- `orderIds` or a refunded amount list given as a non-empty string stalls the
+  member, where the incumbent iterates its characters. No source writes one.
+  A null refunded amount entry anywhere in the list quarantines the stream
+  before any stall, as the incumbent's throw or an earlier rejection does.
 - A currency code that is an array or object, or whose trimmed text is not
   ASCII, stalls the member: only ASCII case mapping is ported. Payments writes
   ISO currency codes.

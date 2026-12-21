@@ -268,12 +268,14 @@ pub fn currency_code(value: Read<'_>) -> Result<String, Stop> {
     })
 }
 
-/// A list the handler iterates with `for...of`: an array, a string iterated
-/// by character (not ported), or a TypeError on anything else, including the
+/// A list the handler iterates with `for...of`: an array, a non-empty string
+/// iterated by character (not ported), or a TypeError on anything else, including the
 /// `.length` or iteration of null and undefined.
 fn list<'v>(value: Read<'v>, field: &'static str) -> Result<&'v [Value], Stop> {
     match value {
         Some(Value::Array(items)) => Ok(items),
+        // Iterating `""` runs no rows.
+        Some(Value::String(s)) if s.is_empty() => Ok(&[]),
         Some(Value::String(_)) => Err(Stop::Stall(field)),
         _ => Err(Stop::Throw(field)),
     }
@@ -366,13 +368,13 @@ fn refunded(data: &Map<String, Value>) -> Result<Vec<Statement>, Stop> {
     } else {
         list(amounts, "refundedOrderAmounts")?
     };
+    // A null entry throws when the loop reaches it, and any earlier entry
+    // either runs or is rejected first: both quarantine, so it wins over a stall.
+    if amounts.iter().any(Value::is_null) {
+        return Err(Stop::Throw("refundedOrderAmounts"));
+    }
     let mut statements = Vec::with_capacity(amounts.len());
     for entry in amounts {
-        // A primitive entry reads its members as undefined, a NOT NULL
-        // rejection this port does not reach for.
-        if !matches!(entry, Value::Object(_) | Value::Null) {
-            return Err(Stop::Stall("refundedOrderAmounts"));
-        }
         statements.push(run(
             REFUNDED_SQL,
             vec![
