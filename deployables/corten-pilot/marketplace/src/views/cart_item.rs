@@ -10,6 +10,7 @@ use platform::{
     theme::gap_4,
     ui::motion::{Effect, Motion},
     ui::{
+        empty_state::EmptyState,
         stack::{Gap, Stack as KitStack},
         stepper::Stepper,
     },
@@ -664,8 +665,8 @@ pub fn CheckoutForm<'a>(snapshot: Option<&'a Snapshot>, label: &'a str, primary:
 #[component(css = CartItem)]
 pub fn EmptyCart(t: CartMsg, missing: bool) -> impl Render {
     html! {
-        <div id={CartCostsId} class={(Empty, CartEmpty)}>
-            <p class={NoticeTitle}>{t.page_your_cart_is_empty()}</p>
+        <div id={CartCostsId} class={CartEmpty}>
+            <EmptyState title={t.page_your_cart_is_empty()}>
             if missing {
                 <p class={Muted}>{t.route_cart_missing_after_fresh_write()}</p>
                 <p><CheckoutLink href={&url::Cart::default().href()} label={t.page_refresh_cart()} primary={false} /></p>
@@ -677,6 +678,7 @@ pub fn EmptyCart(t: CartMsg, missing: bool) -> impl Render {
                 </div>
             }
             <p><CheckoutLink href={&link("/search")} label={t.page_keep_shopping()} primary /></p>
+            </EmptyState>
         </div>
     }
 }

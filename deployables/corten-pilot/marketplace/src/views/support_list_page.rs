@@ -17,6 +17,7 @@ use platform::{
     theme::gap_2,
     ui::{
         checkboxes::Checkboxes,
+        empty_state::EmptyState,
         stack::{Gap, Stack as KitStack},
     },
 };
@@ -186,10 +187,9 @@ pub fn SupportListPage<'a>(t: SupportMsg, screen: &'a SupportListScreen) -> impl
 fn CaseTable<'a>(t: SupportMsg, rows: &'a [SupportCaseRow], role: Role) -> impl Render {
     html! {
         if rows.is_empty() {
-            <div class={Card}>
-                <p class={Strong}>{t.list_no_requests()}</p>
+            <EmptyState title={t.list_no_requests()}>
                 <p class={Muted}>{t.list_no_requests_description()}</p>
-            </div>
+            </EmptyState>
         } else {
             <table class={Table}>
                 <thead>

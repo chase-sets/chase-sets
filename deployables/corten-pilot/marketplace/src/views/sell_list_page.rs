@@ -17,7 +17,7 @@ use corten::{
 };
 use platform::{
     theme::gap_3,
-    ui::stack::{Gap, Stack as KitStack},
+    ui::{empty_state::EmptyState, stack::{Gap, Stack as KitStack}},
 };
 
 use crate::{
@@ -280,20 +280,18 @@ pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen) ->
                 </p>
             </div>
         } else if screen.lines.is_empty() && screen.recovery == Some(Recovery::Missing) {
-            <div class={(Card, Empty)}>
-                <p class={Strong}>{t.page_sell_list_update_missing_title()}</p>
+            <EmptyState title={t.page_sell_list_update_missing_title()}>
                 <p class={Muted}>{t.route_sell_list_missing_after_fresh_write()}</p>
                 <p class={Row}>
                     <a class={(Button, Secondary)} href={screen.surface.path()}>{t.page_refresh_sell_list()}</a>
                     <a class={Button} href={url::Search::PATH}>{t.page_browse_products()}</a>
                 </p>
-            </div>
+            </EmptyState>
         } else if screen.lines.is_empty() {
-            <div class={(Card, Empty)}>
-                <p class={Strong}>{t.page_your_sell_list_is_empty()}</p>
+            <EmptyState title={t.page_your_sell_list_is_empty()}>
                 <p class={Muted}>{t.page_add_selected_offers_or_products()}</p>
                 <p class={Row}><a class={Button} href={url::Search::PATH}>{t.page_browse_products()}</a></p>
-            </div>
+            </EmptyState>
         } else {
             <Review t={t} screen={screen} continue_label={continue_label} />
         }
