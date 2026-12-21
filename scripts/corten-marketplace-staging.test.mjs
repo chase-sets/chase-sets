@@ -43,7 +43,8 @@ describe("Corten marketplace staging, first slice", () => {
       // Moved for retiring marketplace-web: the chart has no marketplace component.
       // Then for retiring public-web: the base values no longer carry the public-web component.
       // Then for retiring admin-web: the base values no longer carry the admin-web component.
-      "values.yaml": "9d0f0f1a2579aeda129e01a2018e2eed52380f6184e0de70437ed91d92d8ca22",
+      // Then for the upload routes' own Ingress entries (#13285).
+      "values.yaml": "6ba0511237dc25cc245c9775f7b48c4a88d59d797b70f2dd6e736a5bf271e813",
       // Then for retiring admin-web: production keeps no admin-web resources and disables it.
       // Then for retiring public-web: production keeps no public-web resources and disables it.
       // Then for removing public-web from the base values: production no longer needs to disable it.

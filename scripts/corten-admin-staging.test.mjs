@@ -74,7 +74,8 @@ describe("Corten admin staging deployment", () => {
       // and production no longer disables it.
       // Then for retiring public-web: the base values no longer carry the public-web component.
       // Then for retiring admin-web: the base values no longer carry the admin-web component.
-      "values.yaml": "9d0f0f1a2579aeda129e01a2018e2eed52380f6184e0de70437ed91d92d8ca22",
+      // Then for the upload routes' own Ingress entries (#13285).
+      "values.yaml": "6ba0511237dc25cc245c9775f7b48c4a88d59d797b70f2dd6e736a5bf271e813",
       // Then for retiring admin-web: production keeps no admin-web resources and disables it.
       // Then for retiring public-web: production keeps no public-web resources and disables it.
       // Then for removing public-web from the base values: production no longer needs to disable it.
@@ -224,6 +225,43 @@ describe("Corten admin staging deployment", () => {
     );
     expect(production.some((item) => item.kind === "Deployment" && item.metadata.name === name)).toBe(true);
     expect(JSON.stringify(production)).not.toContain("admin-corten.staging.chasesets.com");
+    // #13285: ingress-nginx refuses bodies over 1 MB, which refused a 15.5 MB TCGplayer export. Only the routes that
+    // take files accept more, on every host serving them, and no host and path belongs to two Ingresses.
+    for (const [environment, manifests] of Object.entries({ staging: staged, production })) {
+      const routes = manifests
+        .filter(({ kind }) => kind === "Ingress")
+        .flatMap(({ metadata, spec }) =>
+          spec.rules.flatMap(({ host, http }) =>
+            http.paths.map(({ path, backend }) => ({
+              route: `${host}${path}`,
+              path,
+              host,
+              service: backend.service.name.replace("chase-sets-platform-chase-sets-platform-", ""),
+              limit: metadata.annotations?.["nginx.ingress.kubernetes.io/proxy-body-size"],
+            })),
+          ),
+        );
+      expect(new Set(routes.map(({ route }) => route)).size, environment).toBe(routes.length);
+      const raised = routes.filter(({ limit }) => limit);
+      const expected = {
+        "platform-api 32m": ["/channel-connector/oauth/connections", "/api/public/catalog/operator-session"],
+        "marketplace-corten 61m": ["/account"],
+        "admin-corten 101m": ["/commerce/return-intake", "/catalog/scopes/sync-batches"],
+      };
+      for (const [key, paths] of Object.entries(expected)) {
+        const [service, limit] = key.split(" ");
+        const hosts = new Set(
+          routes.filter((route) => route.service === service && !route.limit).map(({ host }) => host),
+        );
+        if (service !== "marketplace-corten" || environment === "staging") expect(hosts.size, key).toBeGreaterThan(0);
+        expect(
+          raised
+            .filter((route) => route.service === service)
+            .map(({ route, limit }) => `${route} ${limit}`)
+            .sort(),
+        ).toEqual([...hosts].flatMap((host) => paths.map((path) => `${host}${path} ${limit}`)).sort());
+      }
+    }
     expect(() =>
       render("infrastructure/helm/platform/values.staging.yaml", ["--set", "doksIngress.enabled=true"]),
     ).toThrow("component.image is required");

@@ -120,4 +120,66 @@ spec:
     {{- end }}
 {{- end }}
 {{- end }}
+
+{{- /*
+ingress-nginx refuses bodies over 1 MB unless an Ingress says otherwise. Routes
+that take files get their own Ingress with the size their app enforces, so every
+other route keeps the small default. A component's upload paths apply on each
+host that already routes to it. They must be more specific than the paths above:
+the admission webhook refuses a host and path that two Ingresses both claim.
+*/ -}}
+{{- range $name, $upload := $ingress.uploads }}
+{{- $hosts := list }}
+{{- range $ingress.hosts }}
+{{- $served := false }}
+{{- range .paths }}
+{{- if eq .service $name }}
+{{- $served = true }}
+{{- end }}
+{{- end }}
+{{- if $served }}
+{{- $hosts = append $hosts .host }}
+{{- end }}
+{{- end }}
+{{- if gt (len $hosts) 0 }}
+{{- $component := index $.Values.components $name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "chase-sets-platform.uploadsIngressName" (dict "root" $ "name" $name) }}
+  labels:
+{{ include "chase-sets-platform.labels" (dict "root" $ "name" $name) | nindent 4 }}
+    chase-sets.com/traffic-role: uploads
+  annotations:
+{{ toYaml (merge (dict "nginx.ingress.kubernetes.io/proxy-body-size" $upload.maxBodySize) (default dict $ingress.annotations)) | nindent 4 }}
+spec:
+  {{- if $ingress.className }}
+  ingressClassName: {{ $ingress.className | quote }}
+  {{- end }}
+  {{- if $ingress.tls.enabled }}
+  tls:
+    - hosts:
+        {{- range $hosts }}
+        - {{ . | quote }}
+        {{- end }}
+      secretName: {{ $ingress.tls.secretName | quote }}
+  {{- end }}
+  rules:
+    {{- range $hosts }}
+    - host: {{ . | quote }}
+      http:
+        paths:
+          {{- range $upload.paths }}
+          - path: {{ . | quote }}
+            pathType: "Prefix"
+            backend:
+              service:
+                name: {{ include "chase-sets-platform.componentName" (dict "root" $ "name" $name) }}
+                port:
+                  number: {{ $component.service.port }}
+          {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}
 {{- end }}

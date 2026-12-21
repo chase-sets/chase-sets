@@ -398,6 +398,20 @@
         "dnsNames": []
       }
     },
+    "uploads": {
+      "platform-api": {
+        "maxBodySize": "32m",
+        "paths": ["/channel-connector/oauth/connections", "/api/public/catalog/operator-session"]
+      },
+      "marketplace-corten": {
+        "maxBodySize": "61m",
+        "paths": ["/account"]
+      },
+      "admin-corten": {
+        "maxBodySize": "101m",
+        "paths": ["/commerce/return-intake", "/catalog/scopes/sync-batches"]
+      }
+    },
     "hosts": []
   },
   "previewPostgres": {

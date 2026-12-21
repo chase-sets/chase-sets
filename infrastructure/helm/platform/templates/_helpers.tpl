@@ -69,6 +69,10 @@ imagePullSecrets:
 {{- printf "%s-%s-stable" (include "chase-sets-platform.fullname" .root) .name | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
+{{- define "chase-sets-platform.uploadsIngressName" -}}
+{{- printf "%s-uploads-%s" (include "chase-sets-platform.fullname" .root) .name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
 {{- define "chase-sets-platform.analysisTemplateName" -}}
 {{- printf "%s-%s-readiness" (include "chase-sets-platform.fullname" .root) .name | trunc 63 | trimSuffix "-" -}}
 {{- end -}}

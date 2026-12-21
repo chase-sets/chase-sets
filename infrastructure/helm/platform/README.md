@@ -29,6 +29,8 @@ configured command.
 
 DOKS ingress always serves the live environment hostnames when `doksIngress.enabled=true`. In production the apex and `www` route to `public-corten`; on staging `www` routes to `public-corten` and the apex to `marketplace-corten`. `admin` routes to `admin-corten`, and marketplace hosts route to `marketplace-corten` (in production only when marketplace public exposure is enabled). A preview's `pr-<n>` and `pr-<n>-marketplace` hosts route wholly to `platform-api`, since no public or marketplace app runs in a preview. Provider webhooks, MCP, UCP, well-known, `/channel-connector`, and `/api` paths route to `platform-api` before web catch-alls.
 
+ingress-nginx refuses request bodies over 1 MB by default, and that stays the limit for ordinary routes. `doksIngress.uploads` names the routes that take files (the seller connector, operator Catalog observations, the marketplace's `/account` forms and two admin forms) and the largest body each app accepts there. Each entry renders its own Ingress on every host that already routes to that component. Keep its paths more specific than the ordinary ones: ingress-nginx refuses a host and path that two Ingresses claim. When an app's own upload limit rises, raise the entry with it.
+
 Staging uses cert-manager HTTP-01 for its live host certificate. Production uses the environment DNS-01 issuer for the live host set. Diagnostic `doks.*` hostnames are deliberately not routed or added to runtime certificates.
 
 Preview namespaces use `pr-<number>.preview.chasesets.com` and copy the shared `preview-wildcard-tls` Secret from `cert-manager`; previews never request one certificate per PR.
