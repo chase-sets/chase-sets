@@ -1,5 +1,7 @@
 //! `contracts/event-core/review-scoring-facts.ts`: the review scoring
-//! snapshots the incumbent binds, normalized as it normalizes them.
+//! snapshots the incumbents bind, normalized as that contract normalizes
+//! them. Marketplace's review runner, Checkout's seller accounts runner and
+//! Discovery's market runner share this port.
 use serde_json::{Map, Value, json};
 
 pub const POLICY_VERSION: &str = "resolution-aware-v1";
@@ -168,6 +170,23 @@ pub fn fact(data: &Value) -> Option<Fact> {
 mod tests {
     use super::*;
     use chase_sets_projection_runner::js;
+
+    const CONTRACT_LENGTH: usize = 6780;
+    const CONTRACT_FNV: u64 = 0xffd0_2482_8360_f170;
+
+    /// The contract this port mirrors, pinned whole so a change there fails
+    /// here until it is mirrored.
+    #[test]
+    fn the_contract_is_pinned() {
+        let contract = include_str!("../../../../contracts/event-core/review-scoring-facts.ts")
+            .replace("\r\n", "\n");
+        let fnv = contract
+            .bytes()
+            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+            });
+        assert_eq!((contract.len(), fnv), (CONTRACT_LENGTH, CONTRACT_FNV));
+    }
 
     fn pick(s: &Snapshot) -> Value {
         json!([

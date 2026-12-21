@@ -91,7 +91,7 @@ pub mod listing_json;
 pub use chase_sets_projection_runner::measures;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
-pub mod scoring;
+pub use chase_sets_review_scoring_facts as scoring;
 #[cfg(test)]
 mod tests;
 
