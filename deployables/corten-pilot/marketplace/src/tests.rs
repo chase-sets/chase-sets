@@ -584,7 +584,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "slab_seller" => actor(&["inventory.view", "inventory.manage"]),
             // Sellers whose storage locations (`stock_dark`) or recent imports (`batches_dark`)
             // cannot be read for now.
-            "stock_dark" | "batches_dark" => actor(&["inventory.view", "inventory.manage"]),
+            "stock_dark" | "batches_dark" | "batches_empty" => actor(&["inventory.view", "inventory.manage"]),
             // Sellers whose proceeds turnaround cannot be read for now (`turnaround_dark`), has
             // nothing recorded yet (`turnaround_empty`), had every channel fee netted
             // (`turnaround_net`), or has a fee Inventory could not split across refused units
@@ -1112,6 +1112,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     }
     if method == Method::GET && session == "batches_dark" && uri.path() == IMPORT_BATCHES {
         return refusal(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Too many requests.");
+    }
+    if method == Method::GET && session == "batches_empty" && uri.path() == IMPORT_BATCHES {
+        return Json(json!({ "count": 0, "total": 0, "items": [] })).into_response();
     }
     if method == Method::GET && uri.path() == TURNAROUND_API {
         return match session {
@@ -24313,6 +24316,19 @@ async fn the_imports_page_lists_batches_and_offers_the_upload_form() {
     assert!(html.contains(r#"href="/account/inventory/imports/template.csv" download"#), "{html}");
     assert!(html.contains(r#"href="/account/inventory/imports/export.csv" download"#), "{html}");
     assert!(!html.contains("data-corten-read-again"), "nothing to follow: {html}");
+}
+
+#[tokio::test]
+async fn an_empty_import_list_uses_the_shared_empty_state_surface() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(IMPORTS_SCREEN, Some("batches_empty"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(
+        html.contains(r#"class="empty-state__empty-state" aria-label="No imports yet" data-state="empty""#),
+        "the empty imports state uses the shared surface: {html}"
+    );
+    assert!(text(&html).contains("Upload a CSV to start a review-first stock intake."), "{html}");
+    assert!(!html.contains(r#"class="empty""#), "the route-local empty state did not return: {html}");
 }
 
 #[tokio::test]
