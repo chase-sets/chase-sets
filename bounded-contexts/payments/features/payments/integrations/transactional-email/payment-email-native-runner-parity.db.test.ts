@@ -624,7 +624,7 @@ it.skipIf(!config)(
 
         // A lost recovery marker with blocked streams and the stalled facts in
         // the history: neither rebuild completes, the native replay stopping
-        // at the first stall. A later sync on each target then completes.
+        // at the first stall. A later sync on each target refuses again.
         for (const db of [native, inc])
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
         note("e-steps", await recoverUntilSettled(probe));
@@ -659,9 +659,9 @@ it.skipIf(!config)(
         note("e-ledger", JSON.stringify([nl.length, il.length, nl.at(-1)?.stream_id, nl.at(-1)?.status]));
         // Handback: the reset left no recovery requirement and a current
         // revision, so the incumbent's sync on the native target drains,
-        // applying the stalls and quarantining pay_z again, and marks the
-        // revision synced. Only rebuildProjectionGroup refuses blocked
-        // streams, so a second sync on its own target completes the same way.
+        // applying the stalls and quarantining pay_z again. With that stream
+        // blocked it refuses to complete the rebuild, as its second sync on
+        // its own target does, and the generation stays rebuilding.
         let handback = "completed";
         await leased(control, "payment-email-incumbent", (ctx) =>
           syncProjectionGroup(incumbent(native, source).group, ctx),
@@ -692,7 +692,9 @@ it.skipIf(!config)(
         expect(hn).toEqual(hi);
         expect(await ledger(native)).toEqual(await ledger(inc));
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
-        console.info("e: a refused rebuild and the native stall both settle on the next incumbent sync");
+        console.info(
+          "e: a refused rebuild stays rebuilding on the next incumbent sync, which also applies the native stall",
+        );
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused page is a stall.
@@ -754,9 +756,10 @@ const RECEIPTS = [
   // The native replay stops at the first stalled fact again; the incumbent's
   // applies the three stalls and records the quarantined one.
   'e-ledger=[16,19,"payments.payment-pay_o","transient"]',
-  // Handing the replay back converges the rows and quarantine.
-  "e-handback=completed",
+  // Handing the replay back converges the rows and quarantine; with z blocked
+  // again the rebuild stays refused.
+  "e-handback=Projection group 'payments.payments-payment-transactional-email-projection' cannot complete rebuild with blocked streams.",
   'e-handback-z=[["blocked",null],["blocked",0]]',
-  'e-handback-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  'e-handback-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
   'e-handback-ledger=[19,["poison"]]',
 ];
