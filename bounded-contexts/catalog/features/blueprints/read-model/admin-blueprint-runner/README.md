@@ -48,11 +48,12 @@ are `asStringArray` of the stored list, each with its name or else the id.
 The named field and dimension rules are the admin component detail page's
 assembly, which the incumbent repeats character for character, so this
 crate reuses `Rules` from `chase-sets-catalog-admin-component-runner` and
-its dependency statement. The plan is `refresh` and the lists `Blueprint` in
-`src/lib.rs`; the statements are in `src/postgres.rs`. An option id held by
-two dimensions takes the last row the dependency statement returns, on both
-sides; its `UNION ALL` has no order, so which row that is depends on
-PostgreSQL's plan.
+its dependency statement (`DEPENDENCIES_SQL`, which the component crate's
+writer pin covers, so a change there re-pins only that writer). The plan is
+`refresh` and the lists `Blueprint` in `src/lib.rs`; the statements are in
+`src/postgres.rs`. An option id held by two dimensions takes the last row
+the dependency statement returns, on both sides; its `UNION ALL` has no
+order, so which row that is depends on PostgreSQL's plan.
 
 The incumbent's throws quarantine the stream on both sides: a stream outside
 its kind's prefix for every handler that reads the id from the stream. The
@@ -100,7 +101,8 @@ both sides, and checks where the native checkpoint stops. The scenarios cover
 component, field, dimension, canonical dimension and option names, missing
 names and options, a non-string canonical member, an attached then detached
 component, clause dimensions, renames that refresh dependents by component,
-field, clause and canonical dimension and option, option reordering, odd
+field, clause and canonical dimension and option (each lookup also alone,
+restoring a blanked page list once the pages exist), option reordering, odd
 stored field rules, a status change of a blueprint never created, a created
 fact on another stream family, a sub-millisecond blueprint time, the
 dependency wait and its resume, handback in both directions, replay in place
