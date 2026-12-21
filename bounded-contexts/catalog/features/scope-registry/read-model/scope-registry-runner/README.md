@@ -52,7 +52,9 @@ invalidation for this projection, and neither does the port.
 The incumbent's throws quarantine the stream on both sides: a revision or
 status change outside the prefix, a localized name key `normalizeLocaleCode`
 refuses (checked only once the record is a scope record, as the incumbent
-does), and a parent domain outside the contracts. So do PostgreSQL's
+does), and a parent domain outside the contracts (unreachable: this
+projection is the table's only writer and its CHECK limits the domain to the
+contracts). So do PostgreSQL's
 rejections, such as a key another scope record of the same domain and kind
 holds, or a release date it cannot read.
 
@@ -67,10 +69,16 @@ holds, or a release date it cannot read.
   ASCII letter, digit or hyphen stall the group. For those characters the
   port's order is `localeCompare`'s under the worker's default `en-US` locale,
   measured on Node 22 and 24 with 0 mismatches over 500,000 random pairs.
-- A refreshed record whose time is past the Date range, or a session whose
-  `DateStyle` is not ISO, stalls the group. The incumbent binds an invalid
-  Date in the first case, which PostgreSQL refuses, so after a handback it
-  quarantines the stream.
+- A dependents read holding any row whose time is at or past
+  `275760-09-12 00:00:00+00` (a day inside JavaScript's Date range, so a
+  positive session `TimeZone` cannot push it out), or a session whose
+  `DateStyle` is not ISO, stalls the group before handling the first
+  sibling. The incumbent binds an invalid Date only when it writes such a row,
+  which PostgreSQL refuses, so after a handback it quarantines the stream if
+  that record would be written and otherwise applies the fact.
+- A dependent whose stored `attributes` or `relationships` jsonb holds a
+  number outside the f64 range stalls the group; the incumbent's
+  `JSON.parse` reads it as `Infinity` and writes `null`.
 - The recovery truncates `catalog_scope_records` as the incumbent's default
   reset does, but Catalog's `catalog_merge_candidates` holds a foreign key to
   it in every deployed database. The incumbent's reset then truncates the

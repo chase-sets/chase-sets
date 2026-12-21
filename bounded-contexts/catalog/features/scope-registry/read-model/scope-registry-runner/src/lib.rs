@@ -132,7 +132,7 @@ pub const DEPENDENTS_SQL: &str = r#"SELECT reference_record_id,
             relationships::text AS relationships,
             status,
             date_trunc('milliseconds', updated_at)::text AS updated_at,
-            (NOT isfinite(updated_at) OR updated_at < '275760-09-13 00:00:00.001+00'::timestamptz) AS in_date_range,
+            (NOT isfinite(updated_at) OR updated_at < '275760-09-12 00:00:00+00'::timestamptz) AS in_date_range,
             current_setting('DateStyle') LIKE 'ISO,%' AS iso_dates
      FROM catalog_reference_records
      WHERE relationships @> $1::jsonb
@@ -338,7 +338,11 @@ pub fn explicit_domain(value: Option<&str>) -> Option<&'static str> {
 }
 
 /// `isReferenceTypeKeyAllowedForCatalogScopeProductDomain`; `None` for a
-/// domain outside the contracts, whose lookup throws in the incumbent.
+/// domain outside the contracts, whose lookup throws in the incumbent (an
+/// `Object.prototype` name returns false there instead). Unreachable for a
+/// stored parent: this projection is the only writer of
+/// `catalog_scope_records`, whose CHECK limits `product_domain` to the
+/// five contract domains.
 pub fn allowed(domain: &str, type_key: &str) -> Option<bool> {
     let kind = scope_kind(type_key);
     if matches!(kind, Some("product-line" | "series")) {
