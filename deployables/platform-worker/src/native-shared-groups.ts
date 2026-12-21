@@ -333,11 +333,6 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "platform-policy-document-projection",
     sourceContextName: "customer-feedback",
   }),
-  "feedback-case": Object.freeze({
-    targetContextName: "customer-feedback",
-    projectionName: "customer-feedback-feedback-case-projection",
-    sourceContextName: "customer-feedback",
-  }),
   "policy-discovery": Object.freeze({
     targetContextName: "discovery",
     projectionName: "platform-policy-document-projection",
@@ -535,6 +530,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "auth",
     projectionName: "auth-session-projection",
     sourceContextName: "auth",
+  }),
+  "feedback-case": Object.freeze({
+    targetContextName: "customer-feedback",
+    projectionName: "customer-feedback-feedback-case-projection",
+    sourceContextName: "customer-feedback",
   }),
   "affected-line": Object.freeze({
     targetContextName: "platform-operations",

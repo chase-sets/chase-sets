@@ -57,13 +57,7 @@ const eventTypes = [
   "customer-feedback.case.work-item-unlinked",
 ];
 const roles = ["case_source_reader", "case_target_writer", "case_lease_writer"] as const;
-const schemas = [
-  "case_events",
-  "case_native",
-  "case_control",
-  "case_incumbent",
-  "incumbent_control",
-] as const;
+const schemas = ["case_events", "case_native", "case_control", "case_incumbent", "incumbent_control"] as const;
 
 function configuration() {
   const url = process.env.CUSTOMER_FEEDBACK_CASE_RUNNER_URL,
@@ -393,30 +387,40 @@ it.skipIf(!config)(
       const acted = "2026-11-30T12:00:00.000Z";
       const stream = (id: string) => "customer-feedback.feedback-case-" + id;
       const fact = (type: string, id: string, data: Record<string, unknown> = {}, streamId = stream(id)) =>
-        appendTo(streamId, "customer-feedback.case." + type, { caseId: id, actorId: "usr_1", actedAt: acted, ...data } as JsonObject);
+        appendTo(streamId, "customer-feedback.case." + type, {
+          caseId: id,
+          actorId: "usr_1",
+          actedAt: acted,
+          ...data,
+        } as JsonObject);
       const opened = (id: string, extra: Record<string, unknown> = {}, streamId = stream(id)) =>
-        fact("opened", id, {
-          openReason: "low-score",
-          priority: "normal",
-          sourceResponse: {
-            invitationId: "inv_" + id,
-            surveyVersion: { surveyKind: "transactional", surveyVersion: "v2", questionVersion: "q3" },
-            rating: 2,
-            submissionIdempotencyKey: "sub_" + id,
-            submittedAt: acted,
+        fact(
+          "opened",
+          id,
+          {
+            openReason: "low-score",
+            priority: "normal",
+            sourceResponse: {
+              invitationId: "inv_" + id,
+              surveyVersion: { surveyKind: "transactional", surveyVersion: "v2", questionVersion: "q3" },
+              rating: 2,
+              submissionIdempotencyKey: "sub_" + id,
+              submittedAt: acted,
+            },
+            consent: {
+              status: "granted",
+              version: "c1",
+              statement: "You may contact me",
+              subjectAccountId: "acc_1",
+              purpose: "follow-up",
+              applicability: "this-response",
+              grantedAt: acted,
+              withdrawnAt: null,
+            },
+            ...extra,
           },
-          consent: {
-            status: "granted",
-            version: "c1",
-            statement: "You may contact me",
-            subjectAccountId: "acc_1",
-            purpose: "follow-up",
-            applicability: "this-response",
-            grantedAt: acted,
-            withdrawnAt: null,
-          },
-          ...extra,
-        }, streamId);
+          streamId,
+        );
       const ts = (db = inc, c = otherControl, owner = "case-incumbent") =>
         leased(c, owner, (ctx) => incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }));
       for (const [db, c] of [
@@ -459,7 +463,11 @@ it.skipIf(!config)(
         await fact("work-item-linked", "fbc_a", { workItem: { kind: "issue", reference: "I-1" } });
         await fact("work-item-linked", "fbc_a", { workItem: { kind: "pr", reference: "P-2", title: "t" } });
         await fact("work-item-unlinked", "fbc_a", { workItem: { kind: "issue", reference: "I-1", title: "other" } });
-        await fact("follow-up-requested", "fbc_a", { recipientAccountId: "acc_1", channel: "email", templateVersion: 2 });
+        await fact("follow-up-requested", "fbc_a", {
+          recipientAccountId: "acc_1",
+          channel: "email",
+          templateVersion: 2,
+        });
         await fact("follow-up-sent", "fbc_a", { deliveryReference: "d_1" });
         await fact("follow-up-delivery-outcome-recorded", "fbc_a", { outcome: "sent", deliveryReference: null });
         await fact("follow-up-outcome-recorded", "fbc_a", { outcome: "resolved" });
@@ -476,7 +484,11 @@ it.skipIf(!config)(
         await opened("fbc_b");
         await fact("follow-up-requested", "fbc_b", { channel: null, templateVersion: 0 });
         await fact("attention-requested", "fbc_b", { ownerId: "" });
-        await fact("follow-up-delivery-outcome-recorded", "fbc_b", { outcome: "suppressed", channel: "sms", templateVersion: 3 });
+        await fact("follow-up-delivery-outcome-recorded", "fbc_b", {
+          outcome: "suppressed",
+          channel: "sms",
+          templateVersion: 3,
+        });
         await fact("work-item-linked", "fbc_b", {});
         await fact("work-item-linked", "fbc_b", { workItem: { kind: "a", reference: 1 } });
         await fact("work-item-unlinked", "fbc_b", { workItem: "x" });
@@ -578,11 +590,11 @@ it.skipIf(!config)(
         }
         note("f-steps", await recoverUntilSettled(probe));
         let settled = "completed";
-        await leased(otherControl, "case-incumbent", (ctx) => syncProjectionGroup(incumbent(inc, source).group, ctx)).catch(
-          (error: unknown) => {
-            settled = error instanceof Error ? error.message : "rejected";
-          },
-        );
+        await leased(otherControl, "case-incumbent", (ctx) =>
+          syncProjectionGroup(incumbent(inc, source).group, ctx),
+        ).catch((error: unknown) => {
+          settled = error instanceof Error ? error.message : "rejected";
+        });
         note("f-incumbent", settled);
         await parity();
         expect((await rows(native)).timeline.map((t) => t.case_id)).not.toContain("fbc_stray");
@@ -698,7 +710,9 @@ it.skipIf(!config)(
           await parity();
         }
         expect(await caseRow("fbc_s1")).toMatchObject({ owner_id: '{"a","b"}' });
-        expect((await rows(native)).timeline.find((t) => t.case_id === "fbc_s2" && t.event_type.endsWith(".closed"))).toMatchObject({
+        expect(
+          (await rows(native)).timeline.find((t) => t.case_id === "fbc_s2" && t.event_type.endsWith(".closed")),
+        ).toMatchObject({
           actor_id: '{"id":"usr"}',
         });
         console.info("c, o, r: unported binds stall the native group; the incumbent applies them on handback");
@@ -714,11 +728,11 @@ it.skipIf(!config)(
         note("e-native-c", atC ? String(atC.status) : "none");
         note("e-native-checkpoint", String(Number((await checkpoint(native))?.pos ?? Number.NaN) - stalledAt.c!));
         let incumbentRebuild = "completed";
-        await leased(otherControl, "case-incumbent", (ctx) => syncProjectionGroup(incumbent(inc, source).group, ctx)).catch(
-          (error: unknown) => {
-            incumbentRebuild = error instanceof Error ? error.message : "rejected";
-          },
-        );
+        await leased(otherControl, "case-incumbent", (ctx) =>
+          syncProjectionGroup(incumbent(inc, source).group, ctx),
+        ).catch((error: unknown) => {
+          incumbentRebuild = error instanceof Error ? error.message : "rejected";
+        });
         note("e-incumbent", incumbentRebuild);
         const stalledGeneration = { state: "rebuilding", rebuilding: true, projection_revision: 1 };
         expect(await generation(native)).toEqual(stalledGeneration);
@@ -752,7 +766,7 @@ const RECEIPTS = [
   "b-native=applied 41 1",
   "f-steps=reset,completed",
   "f-incumbent=completed",
-  "f-generation={\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":1}",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
   "f-current=current",
   "f-after=applied 41 0",
   "g-steps=reset,completed",
@@ -761,7 +775,7 @@ const RECEIPTS = [
   // Throws, PostgreSQL rejections and a moving stream; fbc_q1's triage is
   // deferred behind its refusal.
   "d=applied 56 15",
-  "d-blocked=[[\"customer-feedback.feedback-case-fbc_q1\",1],[\"customer-feedback.feedback-case-fbc_q2\",0],[\"customer-feedback.feedback-case-fbc_q3\",0],[\"customer-feedback.feedback-case-fbc_q4\",0],[\"customer-feedback.feedback-case-fbc_q5\",0],[\"customer-feedback.feedback-case-fbc_q6\",0],[\"customer-feedback.feedback-case-fbc_q7\",0],[\"customer-feedback.feedback-case-fbc_q8\",0],[\"customer-feedback.feedback-case-fbc_q9\",0]]",
+  'd-blocked=[["customer-feedback.feedback-case-fbc_q1",1],["customer-feedback.feedback-case-fbc_q2",0],["customer-feedback.feedback-case-fbc_q3",0],["customer-feedback.feedback-case-fbc_q4",0],["customer-feedback.feedback-case-fbc_q5",0],["customer-feedback.feedback-case-fbc_q6",0],["customer-feedback.feedback-case-fbc_q7",0],["customer-feedback.feedback-case-fbc_q8",0],["customer-feedback.feedback-case-fbc_q9",0]]',
   "d-retry=still blocked",
   "d-retry-none=already resolved",
   "d-retry-incumbent=still-blocked",
