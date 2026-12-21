@@ -16444,7 +16444,7 @@ async fn the_desk_shows_the_queue_in_its_own_words_and_the_counts_it_could_read(
     for shown in [
         "Seller Desk",
         "4 to handle",
-        "Health reasons needing attention: 1. First: Inventory differences. Affected listings: 1. Inbound clamp recovery needs review for connection conn_1.",
+        "Health reasons needing attention: 1. First: Inventory check. Listings that differ from Chase Sets: 1. Inbound clamp recovery needs review for connection conn_1.",
         "Open manual sync",
         "Offer on Pikachu is awaiting your response",
         "2,341 listings have been held at their price floor past your alert threshold",
