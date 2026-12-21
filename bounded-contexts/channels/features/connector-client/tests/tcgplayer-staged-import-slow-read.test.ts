@@ -63,7 +63,8 @@ describe("a slow Staged read in the seller's staged import", () => {
 
   it("proves an unknown bracket with one reconciliation read that takes 100 seconds", async () => {
     const { f, seen, holders } = await slowReads({ 4: 100_000 });
-    f.settings.withholdProof.add(3);
+    // The final read arrives without a declared length, so one reconciliation read has to prove the bracket.
+    provider.state.framing.set(3, "no-length");
     expect((await f.run()).outcome).toBe("unknown");
     expect(holders()).toBe(0);
     const result = await f.restart();

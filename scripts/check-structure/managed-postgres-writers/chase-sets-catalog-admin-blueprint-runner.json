@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/catalog/features/blueprints/read-model/admin-blueprint-runner",
+  "holds": "The Catalog admin blueprint detail page runner holds Catalog's admin blueprint detail page refreshes and deletes, gates on the blueprint, component, field and dimension projections' checkpoints, and reads the shared Fact.",
+  "manifest": "65853d917b0f44581387b7bd37696946f09b45fb8dca95be6a93b948bd35562b",
+  "consumers": {
+    "examples/catalog_admin_blueprint_runner_parity.rs": "5e0be1924b86a38f6726634c77663fbce721c25d579a8dcb54619383f76edbe1",
+    "src/lib.rs": "7558ff4fb7986a97f359e28c31eebf66a3605e5e181fba685c47ab516ca5f846",
+    "src/postgres.rs": "276bb3f689b84b5139860f63f12443b8d817050e8682d2ed486a81270feb7330",
+    "src/tests.rs": "d7613d04fc571a2a34f94a029a26caebf41dda8bc4ce0bd3e1b69412c69adec9"
+  }
+}

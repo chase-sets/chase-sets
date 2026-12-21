@@ -37,6 +37,7 @@ import {
 import { admitSellerMarketEvidence, claimSellerMarketEvidence } from "../read-model/seller-market-evidence";
 import { assertHistoryResult } from "../../tcgplayer-orders/domain/history";
 import { claimHistory, settleHistory } from "../../tcgplayer-orders/read-model/history";
+import { readTcgplayerSellerBinding } from "../../tcgplayer-orders/read-model/seller-binding";
 import { assertClosedRecord } from "../../connections/domain/validation";
 import type { DerivedTcgplayerSnapshot } from "../../tcgplayer-csv/domain/derived-snapshot";
 import {
@@ -545,6 +546,11 @@ export function createConnectorTransport(
           { ...input, operation: "report" },
           async (authority, db) => {
             if (!authority.pairingId) throw new ConnectorPairingError("invalid-credential");
+            // A Staged export names no seller, so a run binds only for the seller this connection already
+            // answers for. No binding yet, or another seller signed in, refuses before anything is written:
+            // the first binding never happens on a write. Issue: https://github.com/chase-sets/chase-sets/issues/12625
+            const bound = await readTcgplayerSellerBinding(db, authority.connectionId);
+            if (!bound || bound.seller !== value.seller) throw new OutboundSyncError("invalid-input");
             const context = await readConnectorPairingContext(db, authority.connectionId, authority.pairingId);
             try {
               await stagedRuns.bindConnectorReadbackRun(

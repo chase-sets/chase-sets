@@ -12,6 +12,8 @@ import * as liveExportExecution from "../domain/live-export-execution";
 import * as liveExportHandoff from "../domain/live-export-handoff";
 import * as stagedImport from "../domain/staged-import-dispatch";
 import * as stagedBasis from "../domain/staged-basis";
+import * as stagedSellerIdentity from "../domain/staged-seller-identity";
+import * as stagedQualification from "../domain/tcgplayer-staged-import-qualification";
 import * as historyRead from "../domain/history-read";
 import * as skuRead from "../domain/sku-read";
 import * as scheduler from "../domain/tcgplayer-scheduler";
@@ -71,6 +73,8 @@ export function evaluate(source: string, dependencies: Record<string, unknown>):
       require: (specifier: string) => {
         if (Object.hasOwn(dependencies, specifier)) return dependencies[specifier];
         if (specifier === "./staged-basis") return stagedBasis;
+        if (specifier === "./staged-seller-identity") return stagedSellerIdentity;
+        if (specifier === "./tcgplayer-staged-import-qualification") return stagedQualification;
         if (specifier === "./history-read") return historyRead;
         if (specifier === "./sku-read") return skuRead;
         if (specifier === "./tcgplayer-scheduler") return scheduler;

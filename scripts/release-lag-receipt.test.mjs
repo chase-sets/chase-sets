@@ -218,6 +218,9 @@ describe("release-lag/v1", () => {
       '"repos/${GITHUB_REPOSITORY}/actions/workflows/platform-production.yml/runs?per_page=100" |',
     );
     expect(workflow).toContain('jq --arg sha "$main_sha"');
+    expect(workflow).toContain(
+      '(.status as $status | (["queued", "in_progress", "waiting", "requested", "pending"] | index($status) != null))',
+    );
     expect(workflow).not.toContain('--jq --arg sha "$main_sha"');
     expect(workflow).toContain("Enforce main-to-production lag SLO");
     expect(workflow).toContain(

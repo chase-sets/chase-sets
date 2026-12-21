@@ -64,7 +64,6 @@ describe("Move to Live qualification gate", () => {
         moveToLive,
         clock: { now: () => 0 },
         settle: () => ({ outcomes: [] }),
-        basis: { url: `${loopback}/x`, inspect: () => null },
       });
     expect(() => executor(stage)).not.toThrow();
     expect(() => executor(stage, "http://127.0.0.1:10")).toThrow("staged-qualification-mismatch");

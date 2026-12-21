@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/catalog/features/alias-equivalence/read-model/alias-runner",
+  "holds": "The Catalog alias runner holds Catalog's alias upserts and review updates, the resolved-alias recompute work they enqueue and their admin realtime invalidations, reads its alias rows to route reviews, and reads the shared Fact.",
+  "manifest": "2bf48236f049dd8d1962bc809e04b33cb4b86973bccbf341356444bac3f35598",
+  "consumers": {
+    "examples/catalog_alias_runner_parity.rs": "490a7304640ad6752d9c2f4e09ac6d92adec4273973ffab41b5143b6371dc186",
+    "src/lib.rs": "b796be2ef05fb2fbc16ecaf99d095742a145ac72915e32c2d47e898aa61c7a95",
+    "src/postgres.rs": "7ab5e5b0a202fee2e5e80138876162aa4e0a2861cd558e11837c4466a179db06",
+    "src/tests.rs": "2cb317eaf02966c4047587920c21346580adbbf2b3ea04ecce48c0c5930abd03"
+  }
+}

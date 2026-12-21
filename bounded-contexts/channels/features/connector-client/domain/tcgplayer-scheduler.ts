@@ -277,7 +277,11 @@ function validOrigin(host: TcgplayerHost, request: Request, storeStandIn?: strin
   const url = new URL(request.url);
   return (
     url.origin === providerOrigins[host] ||
-    (host === "store" && url.protocol === "http:" && url.hostname === "127.0.0.1" && url.origin === storeStandIn)
+    // The loopback stand-in also answers the seller identity read that brackets a staged import's reads.
+    ((host === "store" || host === "sp-api") &&
+      url.protocol === "http:" &&
+      url.hostname === "127.0.0.1" &&
+      url.origin === storeStandIn)
   );
 }
 function retryable(status: number): boolean {

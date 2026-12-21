@@ -1,6 +1,7 @@
 import { StagedImportDispatchError } from "../../connector-feed/domain/staged-import-dispatch-policy";
 import { closedRecord, connectorValue, utcInstant } from "./extension-records";
 import { stagedImportQualifiedReadPath } from "./staged-import-dispatch";
+import { tcgplayerStagedImportReadbackLimits } from "./tcgplayer-staged-import-readback-verdict";
 import {
   decodeTcgplayerStagedImportFieldClassification,
   tcgplayerStagedImportCandidateClassification,
@@ -16,7 +17,11 @@ import {
  * Issue: https://github.com/chase-sets/chase-sets/issues/9976
  */
 export type TcgplayerStagedImportQualification = Readonly<{
-  schemaVersion: 1;
+  /**
+   * Version 1 is the write-hop capture alone and can never build an executor. Version 2 adds what a live
+   * Staged read relies on (`stagedRead`) and the write-hop ceiling floor, both required.
+   */
+  schemaVersion: 1 | 2;
   grammarVersion: typeof tcgplayerStagedImportGrammarVersion;
   source: "founder-session";
   /** Provenance: the portal build observed during the capture. */
@@ -32,15 +37,66 @@ export type TcgplayerStagedImportQualification = Readonly<{
    * provider-wide maximum. A slower write stops as unknown. A Staged read may also use time the reservation
    * can spare, up to `stagedImportReadCeilingMs`, because one measurement understates TCGplayer's slow export
    * (issue https://github.com/chase-sets/chase-sets/issues/12625). The request floor still separates every start.
+   * A write hop's client ceiling is this measured time or `writeHopCeilingFloorMs`, whichever is larger.
    */
   hops: Readonly<Record<TcgplayerStagedImportHop, Readonly<{ maximumDurationMs: number }>>>;
+  /**
+   * The least client ceiling of a write hop: the bound the founder probe itself gave each request, so an
+   * answer that slow was still inside what the capture admitted. Null on a version 1 record.
+   */
+  writeHopCeilingFloorMs: number | null;
   /** The only response each mutation hop may return to continue; anything else is outcome-unknown. */
   acknowledgement: Readonly<Record<TcgplayerStagedImportMutationHop, TcgplayerStagedImportAcknowledgement>>;
   /** Where the initialize acknowledgement carries the staged upload continuation, and its value type. */
   continuation: Readonly<{ kind: "json-field"; field: string; type: TcgplayerStagedImportContinuationType }>;
   /** The Staged export header pinned at capture. A different header is a changed contract. */
   readbackHeader: readonly string[];
+  /** What a live Staged read relies on. Null on a version 1 record, which keeps every executor unbuildable. */
+  stagedRead: TcgplayerStagedImportReadAuthority | null;
 }>;
+
+/**
+ * What the read-only founder window observed about a Staged read from the extension worker, in the closed
+ * classes of its receipt. Every field holds the one observed class; nothing else decodes.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12625
+ */
+export type TcgplayerStagedImportReadAuthority = Readonly<{
+  source: "founder-session-read-only";
+  /** When the read-only window captured its receipt. */
+  observedAt: string;
+  /** SHA-256 of the closed read-only receipt, which holds classes only. */
+  receiptDigest: string;
+  /**
+   * The seller binding: the same-session identity read named a seller before and after the Staged read, the
+   * same one both times. The executor repeats that bracket and reports the seller as a connection-salted
+   * digest; the Staged export itself names no seller.
+   */
+  sellerBinding: Readonly<{
+    source: "sp-api-account-auth-detail";
+    before: TcgplayerStagedImportIdentityRead;
+    after: TcgplayerStagedImportIdentityRead;
+    sameSeller: "yes";
+  }>;
+  /** How the Staged export arrived. A gzip body's Content-Length counts compressed bytes. */
+  framing: Readonly<{
+    status: 200;
+    contentType: "csv";
+    redirected: "no";
+    finalUrl: "same";
+    contentLength: "present";
+    contentEncoding: "gzip";
+    contentRange: "absent";
+    link: "absent";
+    terminator: "crlf";
+  }>;
+  /**
+   * When a read counts as every row: the framing above (the browser fails a body shorter than its declared
+   * length), the pinned structure, and agreement between the bracket's reads. No row count is claimed and
+   * no verified size limits it; only the hard readback cap does.
+   */
+  completeness: Readonly<{ rule: "framing-structure-bracket"; maxBytes: number; maxRows: number }>;
+}>;
+export type TcgplayerStagedImportIdentityRead = Readonly<{ status: 200; contentType: "json"; sellerKey: "present" }>;
 
 export type TcgplayerStagedImportHop = "priorRead" | "initialize" | "upload" | "finalize" | "finalRead";
 export type TcgplayerStagedImportMutationHop = "initialize" | "upload" | "finalize";
@@ -101,7 +157,13 @@ export const tcgplayerStagedImportAuthority = Object.freeze({
   initializePath: "/admin/pricing/initializeexportcsv",
   uploadPath: "/admin/pricing/uploadexportcsv",
   finalizePath: "/admin/pricing/finalizeexportcsv",
+  /** The same-session read that names the signed-in seller, as order history and market evidence read it. */
+  identityOrigin: "https://sp-api.tcgplayer.com",
+  identityPath: "/account/auth-detail?api-version=1.0",
 } as const);
+
+/** The probe's own bound on each request, and the only write-hop ceiling floor a record may state. */
+export const tcgplayerStagedImportWriteHopCeilingFloorMs = 20_000;
 
 const stagedImportLiveOrigin = `https://${tcgplayerStagedImportAuthority.host}`;
 
@@ -133,14 +195,15 @@ export function stagedImportProviderOrigin(origin: string = stagedImportLiveOrig
  * refusal grammar, Retry-After, commit or no-commit beyond the success literal, and lookup or idempotency were
  * not observed; each stays outcome-unknown because only these acknowledgements admit the next hop.
  *
- * Recording it does not make the qualified host buildable. A live Staged read also needs a seller binding that ties
- * the export to the paired seller and a completeness discriminator that proves every row arrived (never a count
- * inferred from the CSV itself). This window observed neither, so the executor still refuses the qualified host
- * with read-authority-unobserved. Recording them is a schema change to this record, in its own reviewed change.
+ * `stagedRead` and `writeHopCeilingFloorMs` come from the read-only founder window of 2026-12-21 (run 7, probe
+ * built from 15260571be), which sent no write. Its receipt holds classes only. Both identity reads answered 200
+ * with a seller key, the same seller; the Staged read answered 200 CSV at the same URL, gzip-encoded with a
+ * Content-Length, no Content-Range or Link and a CRLF terminator, and equalled an independent page export.
+ * A signed-out Staged response was not observed, so sign-out is taken from the identity read alone.
  * Issue: https://github.com/chase-sets/chase-sets/issues/12625
  */
 export const recordedTcgplayerStagedImportQualification: unknown = deepFreeze({
-  schemaVersion: 1,
+  schemaVersion: 2,
   grammarVersion: "TcgplayerStagedImportGrammar/v3",
   source: "founder-session",
   providerBuild: "unobserved",
@@ -319,6 +382,7 @@ export const recordedTcgplayerStagedImportQualification: unknown = deepFreeze({
       maximumDurationMs: 20908,
     },
   },
+  writeHopCeilingFloorMs: 20000,
   acknowledgement: {
     initialize: {
       status: 200,
@@ -409,6 +473,41 @@ export const recordedTcgplayerStagedImportQualification: unknown = deepFreeze({
     "TCG Marketplace Price",
     "Photo URL",
   ],
+  stagedRead: {
+    source: "founder-session-read-only",
+    observedAt: "2026-12-21T00:33:12.394Z",
+    receiptDigest: "4b75f6168c5127a1ae1abeda1aad39cb2dfd9884c51566e919de03b9870d09b9",
+    sellerBinding: {
+      source: "sp-api-account-auth-detail",
+      before: {
+        status: 200,
+        contentType: "json",
+        sellerKey: "present",
+      },
+      after: {
+        status: 200,
+        contentType: "json",
+        sellerKey: "present",
+      },
+      sameSeller: "yes",
+    },
+    framing: {
+      status: 200,
+      contentType: "csv",
+      redirected: "no",
+      finalUrl: "same",
+      contentLength: "present",
+      contentEncoding: "gzip",
+      contentRange: "absent",
+      link: "absent",
+      terminator: "crlf",
+    },
+    completeness: {
+      rule: "framing-structure-bracket",
+      maxBytes: 16777216,
+      maxRows: 100000,
+    },
+  },
 });
 
 function deepFreeze<T>(value: T): T {
@@ -525,10 +624,107 @@ function decodeAcknowledgement(input: unknown, continuationField: string | null)
   });
 }
 
+/** Every field is the one class the read-only window observed; any other value is unobserved and refuses. */
+function exact(input: unknown, expected: Readonly<Record<string, string | number>>): void {
+  const row = record(input, Object.keys(expected));
+  for (const [key, value] of Object.entries(expected)) if (row[key] !== value) invalid();
+}
+
+function decodeReadAuthority(input: unknown): TcgplayerStagedImportReadAuthority {
+  const row = record(input, ["source", "observedAt", "receiptDigest", "sellerBinding", "framing", "completeness"]);
+  if (row.source !== "founder-session-read-only" || !utcInstant(row.observedAt)) invalid();
+  if (typeof row.receiptDigest !== "string" || !/^[a-f0-9]{64}$/.test(row.receiptDigest)) invalid();
+  const identity = { status: 200, contentType: "json", sellerKey: "present" } as const;
+  const binding = record(row.sellerBinding, ["source", "before", "after", "sameSeller"]);
+  if (binding.source !== "sp-api-account-auth-detail" || binding.sameSeller !== "yes") invalid();
+  exact(binding.before, identity);
+  exact(binding.after, identity);
+  const framing = {
+    status: 200,
+    contentType: "csv",
+    redirected: "no",
+    finalUrl: "same",
+    contentLength: "present",
+    contentEncoding: "gzip",
+    contentRange: "absent",
+    link: "absent",
+    terminator: "crlf",
+  } as const;
+  exact(row.framing, framing);
+  // The hard readback cap is the only size limit; a record cannot state a tighter or a looser one.
+  const completeness = { rule: "framing-structure-bracket", ...tcgplayerStagedImportReadbackLimits } as const;
+  exact(row.completeness, completeness);
+  return Object.freeze({
+    source: "founder-session-read-only",
+    observedAt: row.observedAt as string,
+    receiptDigest: row.receiptDigest,
+    sellerBinding: Object.freeze({
+      source: "sp-api-account-auth-detail",
+      before: Object.freeze({ ...identity }),
+      after: Object.freeze({ ...identity }),
+      sameSeller: "yes",
+    }),
+    framing: Object.freeze({ ...framing }),
+    completeness: Object.freeze({ ...completeness }),
+  });
+}
+
+/**
+ * One hop's client ceiling. A read keeps its measured time (the dispatch may extend it from spare time); a
+ * write gets its measured time or the recorded floor, whichever is larger.
+ */
+export function tcgplayerStagedImportHopCeilingMs(
+  qualification: TcgplayerStagedImportQualification,
+  hop: TcgplayerStagedImportHop,
+): number {
+  const measured = qualification.hops[hop].maximumDurationMs;
+  return hop === "priorRead" || hop === "finalRead" || qualification.writeHopCeilingFloorMs === null
+    ? measured
+    : Math.max(measured, qualification.writeHopCeilingFloorMs);
+}
+
+/** A decoded record that carries the read authority, so an executor may be built on it. */
+export type TcgplayerStagedImportReadQualification = TcgplayerStagedImportQualification &
+  Readonly<{ stagedRead: TcgplayerStagedImportReadAuthority }>;
+
+/**
+ * Where an executor on this provider origin reads the Staged export and the seller identity. A loopback
+ * stand-in serves both; the qualified host reads the identity from its own recorded origin.
+ */
+export function stagedImportReadUrls(providerOrigin: string): Readonly<{ url: string; identityUrl: string }> {
+  const origin = stagedImportProviderOrigin(providerOrigin);
+  return Object.freeze({
+    url: origin + tcgplayerStagedImportAuthority.readPath,
+    identityUrl:
+      (origin === stagedImportLiveOrigin ? tcgplayerStagedImportAuthority.identityOrigin : origin) +
+      tcgplayerStagedImportAuthority.identityPath,
+  });
+}
+
+/**
+ * Whether a Staged read and its seller identity read may leave for these URLs. A loopback stand-in must serve
+ * both from one origin. The real hosts are admitted only as the exact recorded pair, and only while the
+ * recorded qualification decodes with its read authority; until then a live Staged read stays refused.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12625
+ */
+export function stagedImportReadUrlsAuthorized(url: string, identityUrl: string): boolean {
+  try {
+    const origin = new URL(url).origin;
+    const expected = stagedImportReadUrls(origin);
+    if (url !== expected.url || identityUrl !== expected.identityUrl) return false;
+    if (origin !== stagedImportLiveOrigin) return true;
+    return decodeTcgplayerStagedImportQualification(recordedTcgplayerStagedImportQualification).stagedRead !== null;
+  } catch {
+    return false;
+  }
+}
+
 /** Decode the closed qualification. Candidate, partial or hand-widened records never decode. */
 export function decodeTcgplayerStagedImportQualification(input: unknown): TcgplayerStagedImportQualification {
   if (input === null || input === undefined)
     throw new TcgplayerStagedImportQualificationError("qualification-unrecorded");
+  const version: unknown = typeof input === "object" ? Reflect.get(input, "schemaVersion") : undefined;
+  if (version !== 1 && version !== 2) invalid();
   const row = record(input, [
     "schemaVersion",
     "grammarVersion",
@@ -541,8 +737,9 @@ export function decodeTcgplayerStagedImportQualification(input: unknown): Tcgpla
     "acknowledgement",
     "continuation",
     "readbackHeader",
+    // A version 1 record cannot carry the read authority, and a version 2 record cannot omit it.
+    ...(version === 2 ? ["writeHopCeilingFloorMs", "stagedRead"] : []),
   ]);
-  if (row.schemaVersion !== 1) invalid();
   if (row.grammarVersion !== tcgplayerStagedImportGrammarVersion)
     throw new TcgplayerStagedImportQualificationError("grammar-version-changed");
   if (row.source !== "founder-session") throw new TcgplayerStagedImportQualificationError("founder-session-required");
@@ -597,8 +794,12 @@ export function decodeTcgplayerStagedImportQualification(input: unknown): Tcgpla
   });
   if (new Set(header).size !== header.length || requiredReadbackColumns.some((column) => !header.includes(column)))
     throw new TcgplayerStagedImportQualificationError("readback-header-unusable");
+  if (version === 2 && row.writeHopCeilingFloorMs !== tcgplayerStagedImportWriteHopCeilingFloorMs) invalid();
+  const stagedRead = version === 2 ? decodeReadAuthority(row.stagedRead) : null;
+  // The read-only window can only follow the capture it qualifies.
+  if (stagedRead && Date.parse(stagedRead.observedAt) < Date.parse(row.recordedAt as string)) invalid();
   return Object.freeze({
-    schemaVersion: 1,
+    schemaVersion: version,
     grammarVersion: tcgplayerStagedImportGrammarVersion,
     source: "founder-session",
     providerBuild,
@@ -606,8 +807,10 @@ export function decodeTcgplayerStagedImportQualification(input: unknown): Tcgpla
     captureDigest: row.captureDigest,
     classification,
     hops: Object.freeze(decodedHops),
+    writeHopCeilingFloorMs: version === 2 ? tcgplayerStagedImportWriteHopCeilingFloorMs : null,
     acknowledgement: Object.freeze(acknowledgement),
     continuation: Object.freeze({ kind: "json-field", field, type: continuationType }),
     readbackHeader: Object.freeze(header),
+    stagedRead,
   });
 }

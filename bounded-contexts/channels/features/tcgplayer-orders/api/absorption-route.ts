@@ -2,11 +2,12 @@ import { Hono } from "hono";
 import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { ChannelsApiEnv } from "../../../api";
 import { assertClosedRecord } from "../../connections/domain/validation";
-import { readSaleAbsorptionState, setSaleAbsorption } from "../read-model/absorption";
+import { readAutomaticSalesStatus, setSaleAbsorption } from "../read-model/absorption";
 
 /**
  * The seller's automatic-sales switch for one TCGplayer connection. Turning it on fixes the cutoff
- * from which order-history details record sales; the response is the committed cutoff.
+ * from which order-history details record sales; the response is the committed cutoff with what
+ * the connection's order reads show (`TcgplayerAutomaticSalesStatus`), read and answered alike.
  */
 export function automaticSalesRoutes(pool: PgTransactionalPool) {
   const app = new Hono<ChannelsApiEnv>();
@@ -18,11 +19,11 @@ export function automaticSalesRoutes(pool: PgTransactionalPool) {
     return next();
   });
   app.get("/:connectionId/automatic-sales", async (c) => {
-    const state = await readSaleAbsorptionState(pool, {
+    const status = await readAutomaticSalesStatus(pool, {
       accountId: c.get("actor").accountId,
       connectionId: c.req.param("connectionId"),
     });
-    return state ? c.json(state) : c.json({ error: { code: "connection-not-found" } }, 404);
+    return status ? c.json(status) : c.json({ error: { code: "connection-not-found" } }, 404);
   });
   app.post("/:connectionId/automatic-sales", async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
@@ -34,15 +35,17 @@ export function automaticSalesRoutes(pool: PgTransactionalPool) {
     } catch {
       return c.json({ error: { code: "invalid-input" } }, 400);
     }
-    const change = await withPgTransaction(pool, (db) =>
-      setSaleAbsorption(
-        db,
-        { accountId: c.get("actor").accountId, connectionId: c.req.param("connectionId"), enabled },
-        new Date(),
-      ),
-    );
-    if (change.kind === "state") return c.json(change.state);
-    return c.json({ error: { code: change.kind } }, change.kind === "connection-not-found" ? 404 : 409);
+    const scope = { accountId: c.get("actor").accountId, connectionId: c.req.param("connectionId") };
+    const change = await withPgTransaction(pool, async (db) => {
+      const set = await setSaleAbsorption(db, { ...scope, enabled }, new Date());
+      // The committed cutoff, read under the cutoff lock with the reads it answers beside.
+      return set.kind === "state"
+        ? { kind: "status" as const, status: await readAutomaticSalesStatus(db, scope) }
+        : set;
+    });
+    if (change.kind === "status" && change.status) return c.json(change.status);
+    const code = change.kind === "status" ? "connection-not-found" : change.kind;
+    return c.json({ error: { code } }, code === "connection-not-found" ? 404 : 409);
   });
   return app;
 }

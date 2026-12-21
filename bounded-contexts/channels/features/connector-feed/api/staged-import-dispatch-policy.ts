@@ -10,7 +10,9 @@ import {
   stagedImportDispatchApplicability,
   stagedImportDispatchPolicyKey,
   StagedImportDispatchError,
+  stagedImportMaxBatchRows,
 } from "../domain/staged-import-dispatch-policy";
+import { readTcgplayerSellerBinding } from "../../tcgplayer-orders/read-model/seller-binding";
 import { ConnectorPairingError } from "../domain/contracts";
 import { connectorRecord, connectorString } from "../../../support/request-support/connector-oauth";
 import type { ConnectorFeedServices } from "./runtime";
@@ -55,7 +57,10 @@ export function createStagedImportDispatchPolicyReader(eventStore: EventStore, a
         });
         if (!basis) return dispatch;
         const batch = await createPolicyRuntime({ eventStore, db }).resolvePolicy(tcgplayerStagedImportPolicy, { at });
-        const maxRows = Math.min(500, batch.value.maxRowsPerBatch);
+        const maxRows = Math.min(stagedImportMaxBatchRows, batch.value.maxRowsPerBatch);
+        // The seller this connection answers for, which the extension must find signed in before it reads
+        // Staged; null until order history or market evidence has confirmed one.
+        const seller = (await readTcgplayerSellerBinding(db, current.connectionId))?.seller ?? null;
         // A Catalog product number is not a SKU. Only return a seller's own publication link,
         // and only while the exact claimed desire is still current.
         const members = await db.query(
@@ -75,7 +80,7 @@ export function createStagedImportDispatchPolicyReader(eventStore: EventStore, a
             ORDER BY o.operation_id LIMIT $5`,
           [reservationId, current.connectionId, current.pairingId, at, maxRows + 1],
         );
-        return { dispatch, maxRows, members: members.rows };
+        return { dispatch, maxRows, members: members.rows, seller };
       },
       identify,
     );

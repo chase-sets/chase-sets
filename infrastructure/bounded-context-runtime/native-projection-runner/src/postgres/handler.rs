@@ -1,6 +1,6 @@
 use super::{
     Error,
-    source::{Audit, Source},
+    source::{Audit, PROJECTION_APPLIED, Source},
 };
 use crate::{Cascades, Fact, Replay, rejection_kind};
 use chase_sets_bounded_context_runtime::{
@@ -304,6 +304,39 @@ impl<'a> Handler<'a> {
             .map_err(|_| Error::Source)??;
         self.guard()?;
         Ok(applied)
+    }
+
+    /// The incumbent's `hasProjectionAppliedEvent` asked on the target
+    /// transaction, bound to the fact this handler applies: what a handler
+    /// whose source projection writes to the same database asks, as
+    /// Catalog's admin projections do through `resolveProjectionDb(context,
+    /// db)` and as the worker does whenever the source shares the target's
+    /// pool. It reads inside the open transaction under READ COMMITTED, so it
+    /// sees the source projection's latest commit; a rejection is the
+    /// statement's own, as in the incumbent's transaction. A handler with no
+    /// fact bound is a state error.
+    pub async fn target_projection_applied(&self, key: &str) -> Result<bool, Error> {
+        let (_, fact) = self.source.ok_or(Error::State)?;
+        let statement = self.prepare(PROJECTION_APPLIED).await?;
+        let types = statement.params();
+        if types.len() != 4
+            || types[..3]
+                .iter()
+                .any(|t| *t != tokio_postgres::types::Type::TEXT)
+            || types[3] != tokio_postgres::types::Type::INT8
+        {
+            return Err(Error::State);
+        }
+        let rows = self
+            .query(&statement, &[&key, &fact.id, &fact.stream, &fact.position])
+            .await?;
+        match rows.as_slice() {
+            [row] => row
+                .try_get::<_, Option<bool>>(0)
+                .map(|applied| applied == Some(true))
+                .map_err(|_| Error::Database),
+            _ => Err(Error::Database),
+        }
     }
 
     /// The stored audit and tenant of the fact this handler applies (the
