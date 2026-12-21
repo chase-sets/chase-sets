@@ -18,8 +18,10 @@
 //! browser from the page: Pair this browser's extension (`{id}/extension-pairing`) asks Channels to
 //! open a ten-minute pairing request, and the seller then clicks Pair this browser in the extension, which
 //! finds the request through the same Chase Sets sign-in. The page never sees or shows the request's
-//! code. It offers the action only while the connection is active and nothing is paired, as asking
-//! again replaces the current pairing.
+//! code. It offers the action only while the connection is active and nothing working is paired, as
+//! asking again replaces the current pairing. A pairing made by someone who has since left the
+//! account no longer works (Channels gives it no work), so the page says sync has stopped and
+//! offers the same action, which Channels then accepts.
 //!
 //! The manual sync panel is Channels' (`ManualSyncPanel`): which actions the run allows is its
 //! answer. Its writes post to `{id}/manual-sync` (an export's ingest, a file, to the connection's
@@ -214,9 +216,10 @@ pub struct PairingPanel {
 
 impl PairingPanel {
     /// Whether the page offers Pair this browser's extension: the connection is active and Channels
-    /// says nothing is paired. Asking again replaces a pairing, so an unread state offers nothing.
+    /// says nothing working is paired (nothing at all, or a pairing whose grantor left the
+    /// account). Asking again replaces a pairing, so an unread state offers nothing.
     pub fn offers_pairing(&self) -> bool {
-        self.active && self.pairing.as_ref().is_some_and(|pairing| pairing.state != "paired")
+        self.active && self.pairing.as_ref().is_some_and(|pairing| !pairing.holds())
     }
 }
 
@@ -637,10 +640,11 @@ pub(crate) async fn automatic_sales(
 /// Pair this browser's extension: Channels opens a ten-minute pairing request, which the seller's
 /// extension finishes when they click Pair this browser in it. With a script, the panel in place saying
 /// what to do next; without one, the connection at the panel. It is asked only when Channels says
-/// the connection is active and nothing is paired, and the request itself asks Channels to keep a
-/// live pairing, so a page drawn before the extension paired or the connection paused is refused
-/// with 409 and the panel as it is now, rather than undoing the pairing. Otherwise a refusal says
-/// so: 422 when Channels refused it, 502 when Channels failed.
+/// the connection is active and nothing working is paired, and the request itself asks Channels to
+/// keep a live pairing, so a page drawn before the extension paired or the connection paused is
+/// refused with 409 and the panel as it is now, rather than undoing the pairing. A pairing whose
+/// grantor left the account is asked, as Channels replaces that one. Otherwise a refusal says so:
+/// 422 when Channels refused it, 502 when Channels failed.
 pub(crate) async fn extension_pairing(
     req: Req,
     Caller(ChannelsMember(viewer)): Caller<ChannelsMember>,
@@ -672,7 +676,7 @@ pub(crate) async fn extension_pairing(
         Some(StatusCode::UNPROCESSABLE_ENTITY) => (p.extension_pairing_refused(), StatusCode::UNPROCESSABLE_ENTITY),
         Some(status) => (p.extension_pairing_failed(), status),
         None if !active => (p.extension_pairing_not_active(), StatusCode::CONFLICT),
-        None if pairing.as_ref().is_some_and(|pairing| pairing.state == "paired") => {
+        None if pairing.as_ref().is_some_and(ConnectorPairing::holds) => {
             (p.extension_pairing_already_paired(), StatusCode::CONFLICT)
         }
         None => match caller.request_connector_pairing(id).await {
@@ -680,8 +684,11 @@ pub(crate) async fn extension_pairing(
                 let Some(script) = req.action() else {
                     return req.redirect(&connection_url(id, None).at(views::ExtensionPairingId));
                 };
-                let waiting =
-                    ConnectorPairing { state: "code".to_owned(), code_expires_at: Some(request.expires_at), last_seen_at: None };
+                let waiting = ConnectorPairing {
+                    state: "code".to_owned(),
+                    code_expires_at: Some(request.expires_at),
+                    ..ConnectorPairing::default()
+                };
                 let panel = PairingPanel { id: id.to_owned(), active, paused, pairing: Some(waiting), error: None };
                 return script.patch(html! { <views::ExtensionPairingPanel p={p} panel={&panel} /> });
             }
@@ -695,7 +702,7 @@ pub(crate) async fn extension_pairing(
                         .await
                         .map_err(|read| tracing::warn!("a connection's extension pairing read failed: {read}"))
                         .ok();
-                    let paired = pairing.as_ref().is_some_and(|pairing| pairing.state == "paired");
+                    let paired = pairing.as_ref().is_some_and(ConnectorPairing::holds);
                     let words = if paired { p.extension_pairing_already_paired() } else { p.extension_pairing_failed() };
                     (words, StatusCode::CONFLICT)
                 }

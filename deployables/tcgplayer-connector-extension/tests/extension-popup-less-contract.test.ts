@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { chromeAction, optionalHosts } from "../src/adapters/chrome-action";
+import { chromeAction, optionalHosts, workRefusedTitle } from "../src/adapters/chrome-action";
 import { buildConnectorManifest } from "@chase-sets/channels";
 import { connectorHostRegistry } from "../src/host-registry";
 import { chromeStorage } from "../src/adapters/chrome-storage";
@@ -202,6 +202,44 @@ describe("extension-popup-less-contract", () => {
     expect(fixture.chrome.action.setTitle).toHaveBeenCalledExactlyOnceWith({
       title: "2 listings on hold. Check your listings on TCGplayer.",
     });
+  });
+  it("shows a pairing refused work as needing attention, ahead of an earlier hold and without asking for access", async () => {
+    const fixture = chromeFixture();
+    const permissions = { contains: vi.fn(async () => false), request: vi.fn(async () => true) };
+    vi.stubGlobal("chrome", { ...fixture.chrome, permissions });
+    await fixture.chrome.storage.session.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
+    const status = {
+      state: "paired-idle",
+      connectionId: "secret-id-marker",
+      pauseReason: null,
+      pollWindowSeconds: 60,
+      pollWindowClamped: false,
+      needsHistoryAccess: true,
+      workRefused: true,
+    } as const;
+    const orders = optionalHosts(connectorHostRegistry, ["order-history", "sku-resolution", "market-evidence"], 4);
+    const action = chromeAction(orders, optionalHosts(connectorHostRegistry, "buyer-messages", 1));
+    await action.setBadge(status);
+    await action.setTitle(status);
+    expect(fixture.chrome.action.setBadgeText).toHaveBeenLastCalledWith({ text: "!" });
+    expect(fixture.chrome.action.setTitle).toHaveBeenLastCalledWith({ title: workRefusedTitle });
+    expect(workRefusedTitle).toContain("pair this browser's extension again");
+    expect(workRefusedTitle).not.toMatch(/paired-idle|secret-id-marker|[_{}]|error|403|authoriz/i);
+    expect(fixture.chrome.storage.session.set).not.toHaveBeenCalledWith({ orderHistoryPrompt: true });
+    const held = {
+      ...status,
+      stagedHold: { heldListings: 2, summary: "2 listings on hold.", nextAction: "Check your listings on TCGplayer." },
+    };
+    await action.setBadge(held);
+    await action.setTitle(held);
+    expect(fixture.chrome.action.setBadgeText).toHaveBeenLastCalledWith({ text: "!" });
+    expect(fixture.chrome.action.setTitle).toHaveBeenLastCalledWith({ title: workRefusedTitle });
+    // Without the refusal the same status is the ordinary paired one.
+    const { workRefused: _refused, needsHistoryAccess: _needs, ...paired } = status;
+    await action.setBadge(paired);
+    await action.setTitle(paired);
+    expect(fixture.chrome.action.setBadgeText).toHaveBeenLastCalledWith({ text: "ON" });
+    expect(fixture.chrome.action.setTitle).toHaveBeenLastCalledWith({ title: "paired-idle" });
   });
   it.each([
     ["unpaired", ""],

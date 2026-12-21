@@ -47,7 +47,20 @@ export type ConnectorPairingDetail = Readonly<{
   revision: number | null;
   codeExpiresAt: string | null;
   lastSeenAt: string | null;
+  /**
+   * Whether the user who paired the extension is still a member of the seller account: true or
+   * false while paired, null otherwise (and null from an older Channels that does not say). False
+   * means the pairing still takes inbound facts but its claims and reports are refused, so a
+   * current member has to pair again.
+   */
+  grantorActive: boolean | null;
 }>;
+/** Whether a live pairing's grantor is still a member of the seller account; null when nothing is live. */
+export function connectorGrantorActive(
+  authority: Pick<ConnectorAuthority, "inbound" | "claimReportAllowed">,
+): boolean | null {
+  return authority.inbound === "live" ? authority.claimReportAllowed : null;
+}
 export type GeneratedPairingCode = Readonly<{ pairingId: string; revision: number; code: string; expiresAt: string }>;
 export class ConnectorPairingError extends Error {
   constructor(

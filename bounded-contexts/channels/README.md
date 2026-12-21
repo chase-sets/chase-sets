@@ -174,7 +174,10 @@ composition never invoke this helper; it is not a production entrypoint.
 Manual Sync panels derive Channel Inbound Coverage from the connector feed's
 fenced `readAuthority` on every read, composition and clamp retry. A live pairing
 on an active or paused connection stays live after the grantor loses membership;
-seller panel permission is resolved separately. Missing authority is dark, and
+seller panel permission is resolved separately. Such a pairing still admits
+inbound facts but is refused claims and reports, so the seller's pairing detail
+reports it as `grantorActive: false` and a current member's kept pairing request
+(`keepPaired`) replaces it instead of being refused. Missing authority is dark, and
 known pairing removal is dark with the revoked reason. Coverage does not infer
 health from claim heartbeats, release listing clamps, or change manual actions.
 
