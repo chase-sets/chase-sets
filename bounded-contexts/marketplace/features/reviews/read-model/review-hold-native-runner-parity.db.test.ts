@@ -255,10 +255,12 @@ async function rows(db: PgQueryable) {
       )
     ).rows,
     // The opportunity trigger on the hold and review pages marks each changed
-    // order in the same transaction.
+    // order in the same transaction. Its generation counts writes, which the
+    // two sides' different recovery and handback steps repeat differently, so
+    // only which orders are marked and pending is compared.
     opportunities: (
       await db.query(
-        "SELECT order_id,generation::text AS generation,published_generation::text AS published FROM marketplace_review_opportunity_work ORDER BY order_id",
+        "SELECT order_id,generation > published_generation AS pending FROM marketplace_review_opportunity_work ORDER BY order_id",
       )
     ).rows,
   };
