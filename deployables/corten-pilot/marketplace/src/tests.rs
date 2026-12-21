@@ -15947,6 +15947,16 @@ async fn the_inventory_list_pages_and_a_slow_read_says_so() {
 }
 
 #[tokio::test]
+async fn an_empty_inventory_list_uses_the_shared_empty_state_surface() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/inventory?offset=100", Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"class="empty-state__empty-state""#), "{html}");
+    assert!(html.contains(r#"aria-label="No inventory items yet" data-state="empty""#), "{html}");
+    assert!(html.contains("Create your first inventory item to start tracking availability."), "{html}");
+}
+
+#[tokio::test]
 async fn the_inventory_list_needs_inventory_view_and_record_sale_inventory_manage() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(INVENTORY_SCREEN, Some("reader"))).await;
