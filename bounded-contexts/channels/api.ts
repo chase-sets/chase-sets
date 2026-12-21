@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { historyRoutes } from "./features/tcgplayer-orders/api/history-route";
+import { automaticSalesRoutes } from "./features/tcgplayer-orders/api/absorption-route";
 import { marketCoverageRoutes } from "./features/connector-feed/api/market-coverage";
 import { createEbayConnectionRoutes } from "./features/ebay-connection/api/route";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
@@ -63,6 +64,7 @@ export function buildChannelsApi(
   app.route("/connections", createChannelDriftRoutes(services.reconciliation));
   app.route("/connections", createSellerConnectorRoutes(services.connectorFeed));
   app.route("/connections", marketCoverageRoutes(services.db));
+  app.route("/connections", automaticSalesRoutes(services.db));
   app.route("/connections", createOutboundOperationRoutes(services.connections, services.outboundSync));
   app.route("/publication", channelListingCompositionRoutes(services.listingComposition));
   app.route("/order-history", historyRoutes(services.db));

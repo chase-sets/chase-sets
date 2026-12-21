@@ -1117,6 +1117,25 @@
       }
     },
     {
+      "id": "channels.automatic-sales-switch",
+      "owner": "channels",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/channels/features/tcgplayer-orders/api/absorption-route.ts:POST /:connectionId/automatic-sales"
+      ],
+      "visibleDestination": {
+        "description": "The seller receives whether automatic sales are on and the committed cutoff from which order-history details record sales. No sale is recorded by the command itself."
+      },
+      "proof": {
+        "authoritativeResponse": "The response is the committed cutoff row. Repeating the command returns the same cutoff, and turning sales off returns the cleared one; a connection that is missing or cannot run is refused without a write.",
+        "tests": [
+          "bounded-contexts/channels/features/tcgplayer-orders/tests/tcgplayer-orders.db.test.ts",
+          "bounded-contexts/channels/features/tcgplayer-orders/tests/absorption.test.ts"
+        ]
+      }
+    },
+    {
       "id": "channels.ready-to-ship-canary-arming",
       "owner": "channels",
       "risk": "critical",
