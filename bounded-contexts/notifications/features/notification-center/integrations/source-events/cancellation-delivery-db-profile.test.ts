@@ -7,7 +7,10 @@ import { DB_TEST_SCRIPT_SELECTOR, runWorkspaceScripts } from "../../../../../../
 
 const repoRoot = fileURLToPath(new URL("../../../../../../", import.meta.url));
 const roots = ["bounded-contexts", "contracts", "deployables", "infrastructure", "packages"];
-const dbFile = "features/notification-center/integrations/source-events/cancellation-delivery.db.test.ts";
+const dbFiles = [
+  "features/notification-center/integrations/source-events/cancellation-delivery.db.test.ts",
+  "features/notification-center/integrations/source-events/outbox-replay-guard.db.test.ts",
+];
 
 function trackedFiles() {
   return execFileSync("git", ["ls-files", "--cached", "-z", "--", ...roots], {
@@ -53,7 +56,7 @@ describe("cancellation delivery ownership", () => {
       expect(invocations[0]?.slice(-4)).toEqual(["--filter", "@chase-sets/notifications", "run", "test:db"]);
       const selected = candidates.find((workspace) => workspace.name === notifications!.name)!;
       expect(selected.packageJson.chaseSets?.testProfile).toBe("db");
-      expect(selected.packageJson.scripts["test:db"]).toBe(`vitest run --config ./tests/vitest.config.mjs ${dbFile}`);
+      expect(selected.packageJson.scripts["test:db"]).toBe(`vitest run --config ./tests/vitest.config.mjs ${dbFiles.join(" ")}`);
       for (const script of ["test", "test:unit", "test:fast", "test:watch"])
         expect(selected.packageJson.scripts[script], `${script} excludes DB tests`).toContain(
           "--exclude **/*.db.test.ts",
