@@ -358,6 +358,9 @@ infrastructure/**/target
 !bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner/**/*.rs
 !bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner/**/Cargo.toml
 !bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner/**/Cargo.lock
+!bounded-contexts/settlement/features/protection-coverage/read-model/coverage-runner/**/*.rs
+!bounded-contexts/settlement/features/protection-coverage/read-model/coverage-runner/**/Cargo.toml
+!bounded-contexts/settlement/features/protection-coverage/read-model/coverage-runner/**/Cargo.lock
 !bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-runner/**/*.rs
 !bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-runner/**/Cargo.toml
 !bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-runner/**/Cargo.lock
@@ -493,6 +496,7 @@ bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-r
 bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner/**/target
 bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner/**/target
 bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner/**/target
+bounded-contexts/settlement/features/protection-coverage/read-model/coverage-runner/**/target
 bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-runner/**/target
 infrastructure/bounded-context-runtime/native/**/target
 infrastructure/bounded-context-runtime/native-projection-runner/**/target
