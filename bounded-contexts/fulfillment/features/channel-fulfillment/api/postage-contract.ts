@@ -45,6 +45,14 @@ export function createTestModeLabelFunding(
   };
 }
 
+/**
+ * The most orders one review or confirmation takes: a seller's whole day of ready orders. Each
+ * package is quoted, held and bought on its own, the confirmation is recorded in parts of the event
+ * store's payload limit, and labels print in sheets of a hundred packages, so this bounds the work
+ * one batch asks of the provider and the size of what the page sends and shows.
+ */
+export const maxPostageOrders = 500;
+
 /** The selected orders, and those the seller chose to ship on their own rather than combined. */
 export type PostageSelection = Readonly<{
   recordIds: readonly string[];
@@ -120,6 +128,13 @@ export type PostagePreview = Readonly<{
    * package with one of them ships on its own too. Send them back with the confirmation.
    */
   separate: readonly string[];
+  /**
+   * Present while the review is still getting rates: how many of its packages have one. Each review
+   * request quotes for a bounded time and keeps what it got, so sending the review again with its
+   * `attempt` continues it. Until every package has a rate there are no packages, no digest to
+   * confirm and nothing to buy.
+   */
+  quoting?: Readonly<{ quotedCount: number; packageCount: number }>;
 }>;
 
 export type PostageBatchPackage = PostagePackageView &
@@ -201,12 +216,20 @@ export type PackageSlip = Readonly<{
   shipped?: boolean;
 }>;
 
-/** A printable sheet is split by paper stock and provider mode. */
+/**
+ * A printable sheet is split by paper stock and provider mode, and by each hundred packages of the
+ * batch, in package order.
+ */
 export type LabelSheetSummary = Readonly<{
   size: LabelSheetSize;
   mode: PostageProviderMode;
   count: number;
   testCount: number;
+  /** Which hundred packages of the batch it covers, from 1; send it to read this sheet. */
+  part: number;
+  /** The package numbers of its first and last label. */
+  firstPackage: number;
+  lastPackage: number;
 }>;
 
 /**

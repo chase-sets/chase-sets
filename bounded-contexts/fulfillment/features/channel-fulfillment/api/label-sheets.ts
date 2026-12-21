@@ -17,6 +17,13 @@ export function labelSheetSize(mailpiece: "letter" | "parcel"): LabelSheetSize {
 export const maxLabelSheetBytes = 32 * 1024 * 1024;
 export const maxLabelSheetPages = 250;
 
+/**
+ * How many of a batch's packages, in package order, one sheet covers. A batch of more is printed as
+ * several sheets of each size and mode, one per hundred packages, so every sheet stays within the
+ * limits above and names the same packages each time it is printed, however many are bought since.
+ */
+export const labelSheetPartPackages = 100;
+
 /** Each size's page in points, as it feeds the printer: 4x6 portrait, 7x3 landscape. */
 const pagePoints: Record<LabelSheetSize, readonly [number, number]> = {
   "4x6": [288, 432],

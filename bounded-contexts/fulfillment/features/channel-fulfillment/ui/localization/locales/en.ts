@@ -122,6 +122,6 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.ratesUnavailableAction": "Try again in a moment.",
   "fulfillment.features.channelFulfillment.postage.stale":
     "One or more selected orders are no longer ready for labels.",
-  "fulfillment.features.channelFulfillment.postage.tooMany": "Buy labels for at most 100 orders at a time.",
+  "fulfillment.features.channelFulfillment.postage.tooMany": "Buy labels for at most 500 orders at a time.",
   "fulfillment.features.channelFulfillment.postage.tooManyAction": "Select fewer orders.",
 } as const;

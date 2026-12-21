@@ -305,6 +305,8 @@ groups! {
         streams: &[];
     "offer-policy" => chase_sets_marketplace_offer_policy_runner,
         streams: chase_sets_marketplace_offer_policy_runner::STREAM_PREFIXES;
+    "review-hold" => chase_sets_marketplace_review_hold_runner,
+        streams: chase_sets_marketplace_review_hold_runner::STREAM_PREFIXES;
     "ordering-supply" => chase_sets_ordering_inventory_supply_runner,
         streams: &[];
     "ordering-account" => chase_sets_ordering_account_runner,
