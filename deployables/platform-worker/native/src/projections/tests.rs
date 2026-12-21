@@ -702,6 +702,24 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_settlement_payout_runner::REPLAY.subscription,
             chase_sets_settlement_payout_runner::STREAM_PREFIXES,
         ),
+        // The Fulfillment shipment email group reads its own context.
+        (
+            "shipment-email",
+            chase_sets_fulfillment_shipment_email_runner::REPLAY.subscription,
+            chase_sets_fulfillment_shipment_email_runner::STREAM_PREFIXES,
+        ),
+        // The Settlement payout email group reads its own context.
+        (
+            "payout-email",
+            chase_sets_settlement_payout_email_runner::REPLAY.subscription,
+            chase_sets_settlement_payout_email_runner::STREAM_PREFIXES,
+        ),
+        // The Ordering order email group reads its own context.
+        (
+            "order-email",
+            chase_sets_ordering_order_email_runner::REPLAY.subscription,
+            chase_sets_ordering_order_email_runner::STREAM_PREFIXES,
+        ),
         // The Payments refund group reads its own context.
         (
             "refunds",
@@ -726,6 +744,18 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_customer_feedback_csat_analytics_runner::REPLAY.subscription,
             chase_sets_customer_feedback_csat_analytics_runner::STREAM_PREFIXES,
         ),
+        // The Payments payment email group reads its own context.
+        (
+            "payment-email",
+            chase_sets_payments_payment_email_runner::REPLAY.subscription,
+            chase_sets_payments_payment_email_runner::STREAM_PREFIXES,
+        ),
+        // The Payments refund email group reads its own context.
+        (
+            "refund-email",
+            chase_sets_payments_refund_email_runner::REPLAY.subscription,
+            chase_sets_payments_refund_email_runner::STREAM_PREFIXES,
+        ),
         (
             "product-contents",
             chase_sets_catalog_product_contents_runner::REPLAY.subscription,
@@ -736,6 +766,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             "ops-feedback",
             chase_sets_platform_feedback_runner::REPLAY.subscription,
             chase_sets_platform_feedback_runner::STREAM_PREFIXES,
+        ),
+        // The Marketplace offer payment authorization group reads its own context.
+        (
+            "offer-payment",
+            chase_sets_marketplace_offer_payment_authorization_runner::REPLAY.subscription,
+            chase_sets_marketplace_offer_payment_authorization_runner::STREAM_PREFIXES,
         ),
         // The Marketplace buyer offer policy group reads its own context.
         (
@@ -772,6 +808,13 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             "fraud-alert",
             chase_sets_payments_fraud_alert_runner::REPLAY.subscription,
             chase_sets_payments_fraud_alert_runner::STREAM_PREFIXES,
+        ),
+        // The Platform Operations support request email group reads its own
+        // context's durable support. streams.
+        (
+            "support-email",
+            chase_sets_support_request_email_runner::REPLAY.subscription,
+            chase_sets_support_request_email_runner::STREAM_PREFIXES,
         ),
     ] {
         let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
