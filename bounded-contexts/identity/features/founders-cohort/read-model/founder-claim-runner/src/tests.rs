@@ -121,7 +121,10 @@ fn the_statement_is_the_incumbent_text() {
     let incumbent = include_str!("../../projection.ts");
     assert_eq!(incumbent.matches(&format!("`{CLAIMED_SQL}`")).count(), 1);
     assert_eq!(incumbent.matches(".query(").count(), 1);
-    let mut binds: Vec<String> = MEMBERS.iter().map(|name| format!("claim.{name},")).collect();
+    let mut binds: Vec<String> = MEMBERS
+        .iter()
+        .map(|name| format!("claim.{name},"))
+        .collect();
     binds.push("event.streamVersion,".into());
     let block = format!("[\n          {}\n        ],", binds.join("\n          "));
     assert_eq!(incumbent.matches(&block).count(), 1, "{block}");
@@ -159,7 +162,8 @@ fn members_bind_as_node_postgres_sends_them() {
         write(json!({"accountId": null, "founderNumber": 7.0, "qualifyingActId": true})).values,
         vec![None, s("7"), None, s("true"), None, s("4")]
     );
-    let odd = r#"{"accountId":["a\"b",null,[1]],"founderNumber":1e21,"qualifyingActId":{"b":1,"10":2}}"#;
+    let odd =
+        r#"{"accountId":["a\"b",null,[1]],"founderNumber":1e21,"qualifyingActId":{"b":1,"10":2}}"#;
     assert_eq!(
         write(serde_json::from_str(odd).unwrap()).values,
         vec![
@@ -178,5 +182,8 @@ fn a_non_object_payload_stalls_and_other_types_write_nothing() {
     for payload in [json!("text"), json!([1]), Value::Null] {
         assert_eq!(plan(&fact(CLAIMED, payload)), Err(NotAnObject));
     }
-    assert_eq!(plan(&fact("identity.other.recorded", json!("text"))), Ok(None));
+    assert_eq!(
+        plan(&fact("identity.other.recorded", json!("text"))),
+        Ok(None)
+    );
 }

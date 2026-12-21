@@ -161,7 +161,8 @@ pub fn plan(row: &Fact) -> Result<Option<Statement>, NotAnObject> {
         return Ok(None);
     }
     let data = row.payload.as_object().ok_or(NotAnObject)?;
-    let mut values: Vec<Option<String>> = MEMBERS.iter().map(|name| bind(data.get(*name))).collect();
+    let mut values: Vec<Option<String>> =
+        MEMBERS.iter().map(|name| bind(data.get(*name))).collect();
     values.push(Some(row.version.to_string()));
     Ok(Some(Statement {
         sql: CLAIMED_SQL,

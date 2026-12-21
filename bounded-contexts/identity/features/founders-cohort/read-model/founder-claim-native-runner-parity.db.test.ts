@@ -547,7 +547,25 @@ it.skipIf(!config)(
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused page is a stall.
       expect(receipts).toEqual([
-        "UNPINNED",
+        "empty=applied 0 0",
+        "a=applied 9 7",
+        "b-incumbent=1",
+        "b-native=applied 11 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 11 0",
+        "g-steps=reset,completed",
+        "g-after=applied 11 0",
+        "h-rebuild=recovery stalled",
+        "d=applied 19 8",
+        'd-blocked=[["identity.founders-cohort-q1",1],["identity.founders-cohort-q2",0],["identity.founders-cohort-q3",0],["identity.founders-cohort-q4",0],["identity.founders-cohort-q5",0],["identity.founders-cohort-q6",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'identity.identity-founders-cohort-projection' cannot complete rebuild with blocked streams.",
       ]);
     } finally {
       await closeMultiContextTestPools(pools);
