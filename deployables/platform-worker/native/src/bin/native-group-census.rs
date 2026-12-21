@@ -9,17 +9,13 @@
 //! each group's outcome, step count, processed events and checkpoints, and each
 //! reference table it copied with its row count. No URL, payload, stream or
 //! event identifier is ever written.
-// The host's registry; this tool uses only each group's replay contract and recovery.
-#[allow(dead_code)]
-#[path = "../projections/shared.rs"]
-mod shared;
-
 use chase_sets_projection_runner::postgres::{
     Endpoint, Endpoints, Error, GroupRecovered, GroupRecovery, Recovered, Recovery, Request,
     copy_reference_rows, read_only_sources,
 };
 use serde_json::{Map, Value, json};
-use shared::{GROUPS, Group, MULTI_GROUPS, MultiGroup, Sources};
+// The host's registry; this tool uses only each group's replay contract and recovery.
+use chase_sets_platform_worker::shared::{GROUPS, Group, MULTI_GROUPS, MultiGroup, Sources};
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
 use url::Url;

@@ -2,12 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import { discoverEbayOffers } from "../api/listing-discovery";
 import type { ListingCheckpoint as Checkpoint } from "../domain/listing-matches";
 import { matchEbayListings, parseMatchCommand, type Scan, type EbayOffer, type Stock } from "../domain/listing-matches";
+import type { LegacyCensus } from "../domain/legacy-listings";
 import { channelListingEventCodec } from "../../listing-composition/domain/codecs";
 import { evolveChannelListing, initialChannelListingAggregateState } from "../../listing-composition/domain/link";
 import { composeChannelListingPublication } from "../../listing-composition/domain/compose";
 import { listingInput, publishedLink } from "../../listing-composition/tests/test-support";
 
 const scope = { connectionId: "conn", bindingId: "seller", generation: 1, setupGeneration: 2, writable: true };
+const complete: LegacyCensus = { status: "complete", listings: [] };
 const offer: EbayOffer = {
   listingId: "123",
   offerId: "900",
@@ -38,20 +40,27 @@ const item: Stock = {
 const second = { ...item, listingId: "listing-2", itemId: "item-2", priceUsd: "16.00" };
 const other = { ...offer, offerId: "901", variation: "b".repeat(64) };
 const scan = (offers: EbayOffer[], stock: Stock[], previous: Scan | null = null, target = scope) =>
-  matchEbayListings(target, offers, stock, previous, { intent: "scan" });
+  matchEbayListings(target, offers, stock, previous, { intent: "scan" }, complete);
 const match = (offers: EbayOffer[], stock: Stock[], choices?: string[]) => {
   const initial = scan(offers, stock);
   return choices
-    ? matchEbayListings(scope, offers, stock, initial.scan, {
-        intent: "review",
-        proof: initial.screen.proof,
-        choices,
-        confirmUnknown: true,
-      })
+    ? matchEbayListings(
+        scope,
+        offers,
+        stock,
+        initial.scan,
+        {
+          intent: "review",
+          proof: initial.screen.proof,
+          choices,
+          confirmUnknown: true,
+        },
+        complete,
+      )
     : initial;
 };
 const manage = (prior: Scan, offers = [offer], stock = [item]) =>
-  matchEbayListings(scope, offers, stock, prior, { intent: "manage", proof: prior.proof, choices: [] });
+  matchEbayListings(scope, offers, stock, prior, { intent: "manage", proof: prior.proof, choices: [] }, complete);
 
 describe("existing eBay listing matches", () => {
   it("reserves a unique match without a publication identity until the seller accepts an exact preview", () => {
@@ -109,11 +118,18 @@ describe("existing eBay listing matches", () => {
     const changed = [{ ...offer, priceUsd: "19.00" }];
     const latest = scan(changed, [item], first.scan);
     expect(() =>
-      matchEbayListings(scope, changed, [item], latest.scan, {
-        intent: "manage",
-        choices: [],
-        proof: first.screen.proof,
-      }),
+      matchEbayListings(
+        scope,
+        changed,
+        [item],
+        latest.scan,
+        {
+          intent: "manage",
+          choices: [],
+          proof: first.screen.proof,
+        },
+        complete,
+      ),
     ).toThrow("generation-conflict");
   });
   it("retains the original physical choice across reconnect but never carries over management", () => {
@@ -142,12 +158,19 @@ describe("existing eBay listing matches", () => {
     const check = match([unknown], [item]);
     expect(check.scan.unidentified).toBe(true);
     expect(
-      matchEbayListings(scope, [unknown], [item], check.scan, {
-        intent: "review",
-        proof: check.scan.proof,
-        choices: [],
-        confirmUnknown: false,
-      }).scan.unidentified,
+      matchEbayListings(
+        scope,
+        [unknown],
+        [item],
+        check.scan,
+        {
+          intent: "review",
+          proof: check.scan.proof,
+          choices: [],
+          confirmUnknown: false,
+        },
+        complete,
+      ).scan.unidentified,
     ).toBe(true);
     const resolved = match([unknown], [item], []);
     expect(resolved.scan.unidentified).toBe(false);
@@ -227,11 +250,18 @@ describe("existing eBay listing matches", () => {
     ]) {
       const initial = match([offer], [item, second]);
       expect(() =>
-        matchEbayListings({ ...scope, ...changed }, [offer], [item, second], initial.scan, {
-          intent: "review",
-          proof: initial.scan.proof,
-          choices: [key],
-        }),
+        matchEbayListings(
+          { ...scope, ...changed },
+          [offer],
+          [item, second],
+          initial.scan,
+          {
+            intent: "review",
+            proof: initial.scan.proof,
+            choices: [key],
+          },
+          complete,
+        ),
       ).toThrow("generation-conflict");
     }
     expect(() => match([offer], [{ ...item, revision: "3" }, second], [key])).toThrow("generation-conflict");
@@ -473,7 +503,7 @@ describe("Sandbox inventory and offer observations", () => {
     });
     const result = await discoverEbayOffers(read, "fake", AbortSignal.timeout(2000));
     expect(result).toHaveLength(2);
-    expect(matchEbayListings(scope, result, [], null, { intent: "scan" }).screen.rows).toEqual([
+    expect(matchEbayListings(scope, result, [], null, { intent: "scan" }, complete).screen.rows).toEqual([
       expect.objectContaining({ status: "duplicate" }),
       expect.objectContaining({ status: "duplicate" }),
     ]);

@@ -14,7 +14,13 @@ export class EbaySetupError extends Error {
       | "invalid-selection"
       | "generation-conflict"
       | "credential-not-current"
-      | "read-only",
+      | "read-only"
+      | "move-unconfirmed"
+      | "adoption-uncertain"
+      // The listing census answered in a shape Chase Sets does not read.
+      | "legacy-unreadable"
+      // The check's reserved listing census calls ran out.
+      | "census-deferred",
   ) {
     super(code);
   }

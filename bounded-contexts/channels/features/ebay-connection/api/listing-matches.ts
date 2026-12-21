@@ -7,7 +7,14 @@ import {
 } from "@chase-sets/event-core-postgres";
 import { channelListingEventCodec } from "../../listing-composition/domain/codecs";
 import type { ChannelStockAllocationBufferPolicyValue } from "../../listing-composition/domain/allocation";
-import { matchEbayListings, parseMatchCommand, type Assignment } from "../domain/listing-matches";
+import {
+  matchEbayListings,
+  parseMatchCommand,
+  type Assignment,
+  type ListingCheckpoint,
+  type Scan,
+} from "../domain/listing-matches";
+import { censusLimits, type CensusLimits, type LegacyCensus } from "../domain/legacy-listings";
 import { EbaySetupError } from "../domain/setup-material";
 import { lockEbayConnectionBinding } from "../read-model/binding";
 import { matchingStock, linkVersion, readScanHead } from "../read-model/listing-matches";
@@ -15,8 +22,17 @@ import { lockCurrentSetup } from "../read-model/setup-reconciliation-schedule";
 import { readSetupSelection } from "../read-model/setup-selection";
 import type { SetupTarget } from "../read-model/setup-reconciliation-connection";
 import type { EbayConnectionServices } from "./runtime";
-import { claimCheck, finishCheck, interruptCheck, listingCheck, saveProgress } from "../read-model/listing-checks";
+import {
+  claimCheck,
+  extendCheck,
+  finishCheck,
+  interruptCheck,
+  listingCheck,
+  saveProgress,
+} from "../read-model/listing-checks";
+import { spendListingCensusCall } from "../read-model/listing-census-budget";
 import { discoverEbayOffers } from "./listing-discovery";
+import { discoverLegacyListings, migrateEbayListings, postEbayJson, type EbayPost } from "./legacy-discovery";
 import { readEbaySetupJson, type SetupRead } from "./setup-listing";
 
 export function createEbayListingMatches(deps: {
@@ -24,7 +40,9 @@ export function createEbayListingMatches(deps: {
   eventStore: PostgresEventStore;
   ebayConnection: Pick<EbayConnectionServices, "withSellerSetupCredential">;
   read?: SetupRead;
+  post?: EbayPost;
   resolveBuffer?: (db: PgQueryable) => Promise<ChannelStockAllocationBufferPolicyValue>;
+  censusLimits?: CensusLimits;
 }) {
   const prepare = async (target: SetupTarget, db: PgQueryable, rowId: string, generation: number) => {
     const binding = await lockEbayConnectionBinding(db, target.connectionId);
@@ -57,7 +75,9 @@ export function createEbayListingMatches(deps: {
     const streamId = "channels.ebay-listing-scan-" + binding.binding_id;
     const head = await readScanHead(db, streamId, target.accountId);
     const versionFence = (version?: string) => JSON.stringify([scope, rowId, current.version, version]);
-    return { scope, setup, streamId, head, fence: versionFence(head?.stream_version), versionFence };
+    // Kept outside the scope so earlier proofs stay comparable.
+    const census = binding.capabilities.includes("listingCensus");
+    return { scope, census, setup, streamId, head, fence: versionFence(head?.stream_version), versionFence };
   };
   async function listingMatches(target: SetupTarget, command?: { value: unknown; context: EventStoreContext }) {
     const action = command ? parseMatchCommand(command.value) : null;
@@ -76,22 +96,32 @@ export function createEbayListingMatches(deps: {
         command && action
           ? { action, context: { tenantId: command.context.tenantId, audit: command.context.audit } }
           : undefined,
+        before.census ? (deps.censusLimits ?? censusLimits) : null,
       );
-      if (receipt) return receipt;
-      const prior = before.head?.payload;
-      const current =
-        prior?.connectionId === target.connectionId && prior.setupGeneration === before.scope.setupGeneration;
-      return {
-        summary: true,
-        linked: current ? prior.assigned.length : 0,
-        needsAccess: !before.scope.writable,
-        held:
-          !current ||
-          prior.unidentified ||
-          prior.heldItems.length > 0 ||
-          prior.heldProducts.length > 0 ||
-          prior.assigned.some((link) => !link.managed),
+      const summary = () => {
+        const prior = before.head?.payload;
+        const current =
+          prior?.connectionId === target.connectionId && prior.setupGeneration === before.scope.setupGeneration;
+        return {
+          summary: true,
+          linked: current ? prior.assigned.length : 0,
+          needsAccess: !before.scope.writable,
+          held:
+            !current ||
+            prior.unidentified ||
+            prior.heldItems.length > 0 ||
+            prior.heldProducts.length > 0 ||
+            prior.legacy !== "complete" ||
+            prior.assigned.some((link) => !link.managed),
+        };
       };
+      // Out of census calls: nothing starts and the last results stay on screen with the reason.
+      if (receipt && "deferred" in receipt)
+        return {
+          ...((await listingCheck(db, target, before.scope.bindingId, before.fence)) ?? summary()),
+          deferred: receipt.deferred,
+        };
+      return receipt ?? summary();
     });
   }
 
@@ -125,19 +155,52 @@ export function createEbayListingMatches(deps: {
         return { ...state, token: material.accessToken };
       });
       const skus: Record<string, string> = {};
-      const offers = await discoverEbayOffers(
-        deps.read ?? readEbaySetupJson,
-        before.token,
-        AbortSignal.timeout(Math.min(60000, job.remainingMs)),
-        {
-          resume: job.checkpoint ? JSON.parse(job.checkpoint) : undefined,
-          save: (checkpoint) => saveProgress(deps.db, job, checkpoint),
-          prior: before.head?.payload.assigned ?? [],
-          previousSkus: job.skus,
-          skus,
-        },
-      );
-      await deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope) => {
+      const signal = AbortSignal.timeout(Math.min(60000, job.remainingMs));
+      let latest: ListingCheckpoint | undefined = job.checkpoint ? JSON.parse(job.checkpoint) : undefined;
+      const save = async (checkpoint: ListingCheckpoint) => {
+        latest = checkpoint;
+        await saveProgress(deps.db, job, checkpoint);
+      };
+      const offers = await discoverEbayOffers(deps.read ?? readEbaySetupJson, before.token, signal, {
+        resume: latest,
+        save,
+        prior: before.head?.payload.assigned ?? [],
+        previousSkus: job.skus,
+        skus,
+      });
+      // The census resumes only with the inventory census it was saved beside.
+      // Each request spends one call of the reservation taken when the check started.
+      const reservation = job.censusReservation;
+      const readCensus = async (): Promise<LegacyCensus> => {
+        if (!before.census) return { status: "needs-access" };
+        try {
+          return {
+            status: "complete",
+            listings: await discoverLegacyListings(deps.post ?? postEbayJson, before.token, signal, {
+              resume: latest?.legacy,
+              save: (legacy) => save({ ...latest!, legacy }),
+              spend: async () => reservation !== null && (await spendListingCensusCall(deps.db, reservation)),
+            }),
+          };
+        } catch (error) {
+          // Neither leaves anything to move: matching stock stays held.
+          if (error instanceof EbaySetupError && error.code === "legacy-unreadable") return { status: "unreadable" };
+          if (error instanceof EbaySetupError && error.code === "census-deferred") return { status: "deferred" };
+          throw error;
+        }
+      };
+      const census = await readCensus();
+      const identities = [
+        ...offers,
+        ...(census.status === "complete"
+          ? census.listings.flatMap((listing) =>
+              listing.items.flatMap((item) =>
+                item.product || item.variation ? [{ product: item.product, variation: item.variation ?? "" }] : [],
+              ),
+            )
+          : []),
+      ];
+      const pending = await deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope) => {
         const { scope, setup, streamId, head, fence, versionFence } = await prepare(
           target,
           db,
@@ -145,18 +208,19 @@ export function createEbayListingMatches(deps: {
           envelope.tokenGeneration,
         );
         if (fence !== job.fence) throw new EbaySetupError("generation-conflict");
-        const stock = await matchingStock(db, target.accountId, setup, offers, await deps.resolveBuffer?.(db));
-        const { approved, ended, screen, scan } = matchEbayListings(
+        const stock = await matchingStock(db, target.accountId, setup, identities, await deps.resolveBuffer?.(db));
+        const { approved, ended, adopt, screen, scan } = matchEbayListings(
           scope,
           offers,
           stock,
           head?.payload ?? null,
           action,
+          census,
         );
         if (!scope.writable) {
           await finishCheck(db, job, fence, screen, null);
           await reconcile(db);
-          return;
+          return null;
         }
         const record = async (data: Omit<Assignment, "managed">, ending: boolean) => {
           const id = "channels.channel-listing-" + data.channelListingId;
@@ -175,7 +239,8 @@ export function createEbayListingMatches(deps: {
         };
         for (const { managed: _, ...link } of ended) await record(link, true);
         for (const link of approved) await record(link, false);
-        const changed = head?.payload.proof !== scan.proof;
+        const committed = (payload?: Scan) => JSON.stringify([payload?.proof, payload?.legacy, payload?.adopted ?? []]);
+        const changed = committed(head?.payload) !== committed(scan);
         if (changed)
           await deps.eventStore.appendToStreamInTransaction(db, {
             streamId,
@@ -187,14 +252,74 @@ export function createEbayListingMatches(deps: {
         const savedSkus = Object.fromEntries(
           scan.assigned.map((link) => [link.variation, skus[link.variation] ?? job.skus[link.variation]]),
         );
+        const version = changed ? Number(head?.stream_version ?? 0) + 1 : Number(head?.stream_version);
+        if (adopt.length) {
+          // The move happens after this commit, so keep the lease for it.
+          await extendCheck(db, job);
+          return { adopt, screen, scan, version, savedSkus };
+        }
+        await finishCheck(db, job, changed ? versionFence(String(version)) : fence, screen, savedSkus);
+        if (!changed) await reconcile(db);
+        return null;
+      });
+      if (!pending) return 1;
+      // A provider write: never inside a transaction and never repeated here.
+      const outcome = await migrateEbayListings(
+        deps.post ?? postEbayJson,
+        before.token,
+        pending.adopt,
+        AbortSignal.timeout(30000),
+      );
+      const recorded = deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope) => {
+        // The move already happened: record it even if the grant refreshed
+        // meanwhile. The version check still refuses a concurrent scan.
+        const { streamId, fence, versionFence } = await prepare(target, db, envelope.rowId, envelope.tokenGeneration);
+        let finalFence = fence;
+        if (outcome.moved.length) {
+          // The scan records which listings Chase Sets moved, so their offers
+          // can link despite the location eBay created for the move.
+          await deps.eventStore.appendToStreamInTransaction(db, {
+            streamId,
+            expectedVersion: pending.version,
+            context,
+            wakeSourceContextName: "channels",
+            events: [
+              {
+                eventType: "channels.ebay-listing-scan.completed",
+                payload: {
+                  ...pending.scan,
+                  adopted: [...new Set([...(pending.scan.adopted ?? []), ...outcome.moved])].sort(),
+                },
+              },
+            ],
+          });
+          finalFence = versionFence(String(pending.version + 1));
+        }
+        const titles = new Map(
+          census.status === "complete" ? census.listings.map((listing) => [listing.listingId, listing.title]) : [],
+        );
         await finishCheck(
           db,
           job,
-          changed ? versionFence(String(Number(head?.stream_version ?? 0) + 1)) : fence,
-          screen,
-          savedSkus,
+          finalFence,
+          {
+            ...pending.screen,
+            adoption: {
+              moved: outcome.moved.length,
+              refused: outcome.refused.map((refusal) => ({
+                title: titles.get(refusal.listingId) ?? null,
+                errorId: refusal.errorId,
+              })),
+            },
+          },
+          pending.savedSkus,
         );
-        if (!changed) await reconcile(db);
+        if (!outcome.moved.length) await reconcile(db);
+      });
+      // eBay may have moved listings that could not be recorded: say so
+      // rather than reporting the confirmation as not applied.
+      await recorded.catch(() => {
+        throw new EbaySetupError("adoption-uncertain");
       });
     } catch (error) {
       await withPgTransaction(deps.db, async (db) => {
