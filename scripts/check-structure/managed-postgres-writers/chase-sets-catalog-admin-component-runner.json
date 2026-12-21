@@ -6,6 +6,6 @@
     "examples/catalog_admin_component_runner_parity.rs": "43e6ffa5960d85a1553fb3082e8113e603001b3c19d89c5b751175c2ec2bbf17",
     "src/lib.rs": "8e081a76bbb92cf9623e1ed888d7e4763d7741cd30946524ac11e2c5aaa039ad",
     "src/postgres.rs": "e39357ac0f405b984d3fb5cbcc628da139ef1f9f0763aa105456bf5aed0ef86e",
-    "src/tests.rs": "ae76ba8fbc6e4da0d3ab1d0514d7a4a5a1f129b76880dfe55c9f03b49d34599e"
+    "src/tests.rs": "33fa55f1fd5b533c37046fc4205348fda468bf8fc217e3009f1a4d5497a8c0ca"
   }
 }
