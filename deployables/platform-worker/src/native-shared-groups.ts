@@ -591,6 +591,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "experience-platform-feedback-projection",
     sourceContextName: "platform-operations",
   }),
+  "csat-analytics": Object.freeze({
+    targetContextName: "customer-feedback",
+    projectionName: "customer-feedback-csat-analytics-projection",
+    sourceContextName: "customer-feedback",
+  }),
   "affected-line": Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "support-affected-line-amount-projection",

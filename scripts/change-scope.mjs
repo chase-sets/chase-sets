@@ -295,6 +295,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/customer-feedback/features/csat/read-model/csat-invitation-runner",
   "bounded-contexts/customer-feedback/features/cases/read-model/feedback-case-runner",
   "bounded-contexts/customer-feedback/features/attention/read-model/case-attention-runner",
+  "bounded-contexts/customer-feedback/features/csat/read-model/csat-analytics-runner",
   "bounded-contexts/discovery/features/categories/read-model/category-projection-backend",
   "bounded-contexts/discovery/features/categories/read-model/category-projection-runner",
   "bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-backend",

@@ -714,6 +714,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_payments_wallet_funding_runner::REPLAY.subscription,
             chase_sets_payments_wallet_funding_runner::STREAM_PREFIXES,
         ),
+        // The Customer Feedback CSAT analytics group reads its own context.
+        (
+            "csat-analytics",
+            chase_sets_customer_feedback_csat_analytics_runner::REPLAY.subscription,
+            chase_sets_customer_feedback_csat_analytics_runner::STREAM_PREFIXES,
+        ),
         (
             "product-contents",
             chase_sets_catalog_product_contents_runner::REPLAY.subscription,

@@ -155,6 +155,9 @@ infrastructure/**/target
 !bounded-contexts/customer-feedback/features/attention/read-model/case-attention-runner/**/*.rs
 !bounded-contexts/customer-feedback/features/attention/read-model/case-attention-runner/**/Cargo.toml
 !bounded-contexts/customer-feedback/features/attention/read-model/case-attention-runner/**/Cargo.lock
+!bounded-contexts/customer-feedback/features/csat/read-model/csat-analytics-runner/**/*.rs
+!bounded-contexts/customer-feedback/features/csat/read-model/csat-analytics-runner/**/Cargo.toml
+!bounded-contexts/customer-feedback/features/csat/read-model/csat-analytics-runner/**/Cargo.lock
 !bounded-contexts/discovery/features/categories/read-model/category-projection-backend/**/*.rs
 !bounded-contexts/discovery/features/categories/read-model/category-projection-backend/**/Cargo.toml
 !bounded-contexts/discovery/features/categories/read-model/category-projection-backend/**/Cargo.lock
@@ -453,6 +456,7 @@ bounded-contexts/commercial-terms/features/resolutions/integrations/account-sour
 bounded-contexts/customer-feedback/features/csat/read-model/csat-invitation-runner/**/target
 bounded-contexts/customer-feedback/features/cases/read-model/feedback-case-runner/**/target
 bounded-contexts/customer-feedback/features/attention/read-model/case-attention-runner/**/target
+bounded-contexts/customer-feedback/features/csat/read-model/csat-analytics-runner/**/target
 bounded-contexts/discovery/features/categories/read-model/category-projection-backend/**/target
 bounded-contexts/discovery/features/categories/read-model/category-projection-runner/**/target
 bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-backend/**/target
