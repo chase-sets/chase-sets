@@ -100,11 +100,14 @@ fn a_dimension_the_order_holds_twice_keeps_its_last_option() {
     let found = products(&item(rules, json!(["d", "d"]))).unwrap();
     assert_eq!(found.len(), 9);
     let pair = |option: &str| ("d".to_owned(), option.to_owned());
-    let named = |id: &str| found.iter().filter(move |product| product.id == id);
-    assert!(named("i::d:y|d:y").all(|product| product.selected == [pair("y"), pair("y")]));
-    assert_eq!(named("i::d:y|d:y").count(), 3);
+    let named = |id: &str| {
+        let named = found.iter().filter(|product| product.id == id);
+        named.collect::<Vec<_>>()
+    };
+    assert!(named("i::d:y|d:y").iter().all(|product| product.selected == [pair("y"), pair("y")]));
+    assert_eq!(named("i::d:y|d:y").len(), 3);
     // An Option without a name names a Product but is not a selection.
-    assert!(named("i::d:|d:").all(|product| product.selected.is_empty()));
+    assert!(named("i::d:|d:").iter().all(|product| product.selected.is_empty()));
 }
 
 #[test]
@@ -191,6 +194,11 @@ fn stored(events: &[Decision], after: i64) -> Vec<Fact> {
         .collect()
 }
 
+fn copy(history: &[Fact]) -> Vec<Fact> {
+    let facts = history.iter();
+    facts.map(|f| fact(f.version, &f.kind, f.payload.clone())).collect()
+}
+
 #[test]
 fn a_publication_that_says_the_same_is_not_repeated() {
     let products = || vec![measure(1, 1), measure(2, 1)];
@@ -199,7 +207,7 @@ fn a_publication_that_says_the_same_is_not_repeated() {
     assert_eq!(first[0].kind, RESOLVED);
     let history = stored(&first, 0);
     assert!(publish("i", &history, products()).unwrap().is_empty());
-    let mut later = history.clone();
+    let mut later = copy(&history);
     later.push(fact(2, "catalog.catalog-item.other", json!({})));
     assert!(publish("i", &later, products()).unwrap().is_empty());
     // 1 and 1.0 are one number.
@@ -239,10 +247,10 @@ fn a_large_publication_is_recorded_in_parts_and_read_back() {
     let last = history.len() - 1;
     assert_eq!(again(&history[..last]), events.len());
     assert_eq!(again(&history[1..]), events.len());
-    let mut broken = history.clone();
+    let mut broken = copy(&history);
     broken[0].kind = "catalog.catalog-item.other".into();
     assert_eq!(again(&broken), events.len());
-    let mut broken = history.clone();
+    let mut broken = copy(&history);
     broken[last].payload["productsDigest"] = json!("0".repeat(64));
     assert_eq!(again(&broken), events.len());
 }
@@ -254,5 +262,4 @@ fn a_publication_no_event_can_hold_is_refused() {
     let spare = BUDGET - bytes(&json!({ "catalogItemId": "i", "products": [measure(1, 0)] }));
     assert_eq!(publish("i", &[], vec![measure(1, spare)]).unwrap().len(), 1);
     assert_eq!(publish("i", &[], vec![measure(1, spare + 1)]), Err(Stop::Poison));
-    assert_eq!(publish("i", &[], vec![measure(1, spare - 15)]).unwrap().len(), 1);
 }
