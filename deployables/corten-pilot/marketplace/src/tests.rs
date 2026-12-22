@@ -26565,10 +26565,10 @@ async fn listings_that_differ_show_both_sides_and_keep_the_ones_that_may_have_so
         "Listings that differ on TCGplayer",
         "Last compared Dec 22, 2026",
         "Changed on TCGplayer",
-        "Charizard Base Set · Near Mint TCGplayer $1,200.00 1 for sale Chase Sets $999.50 1 for sale",
-        "Pikachu Base Set · Near Mint TCGplayer $4.00 9 for sale Chase Sets $4.00 3 for sale",
+        "Charizard Base Set · Near Mint TCGplayer $1,200.00 1 for sale From Chase Sets $999.50 1 for sale",
+        "Pikachu Base Set · Near Mint TCGplayer $4.00 9 for sale From Chase Sets $4.00 3 for sale",
         "Fewer for sale on TCGplayer",
-        "Blastoise Base Set · Near Mint TCGplayer $80.00 1 for sale Chase Sets $80.00 2 for sale",
+        "Blastoise Base Set · Near Mint TCGplayer $80.00 1 for sale From Chase Sets $80.00 2 for sale",
         "Showing 3 of 60.",
         "2 listings or sales on TCGplayer match nothing in Chase Sets.",
     ] {
