@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/marketplace/features/listings/integrations/supply/account-page-runner",
+  "holds": "the Marketplace account page and account review tables, and the offer patches a status change re-records",
+  "manifest": "ad557941f411c93dcfa13a7b52ca02c839456229c0e3a69c2cfc244f1fddc42b",
+  "consumers": {
+    "examples/marketplace_account_page_runner_parity.rs": "6e5514273f2a1087c06e10970769cae3f395c37e0b4e7892fafda06b7a981469",
+    "src/lib.rs": "4e4f9d9fed9156ba9e5fb00a0422989134f393f07cdc892f007dbbf9364cbdd9",
+    "src/postgres.rs": "a6d6ebb05bec2612912393e046f4c97ba9c92f1e371a1c44383ebf99290552ff",
+    "src/tests.rs": "a96835791003377310456b4f5d2a349e990d32b7b6b5764d8e6e8dba937469f3"
+  }
+}

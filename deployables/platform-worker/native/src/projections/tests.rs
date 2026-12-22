@@ -1270,7 +1270,15 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&waitlist_email::ACCOUNTS, waitlist_email::ACCOUNTS_ORDER),
         ])
     );
-    // Only that group's subscriptions declare stream prefixes.
+    use chase_sets_marketplace_account_page_runner as account_page;
+    assert_eq!(
+        members("account-page"),
+        expect(&[
+            (&account_page::IDENTITY, account_page::IDENTITY_ORDER),
+            (&account_page::MARKETPLACE, account_page::MARKETPLACE_ORDER),
+        ])
+    );
+    // Only these two groups' subscriptions declare stream prefixes.
     for group in shared::MULTI_GROUPS {
         let streams: Vec<_> = group.members.iter().map(|m| m.streams).collect();
         if group.name == "waitlist-email" {
@@ -1281,6 +1289,8 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
                     waitlist_email::ACCOUNT_STREAM_PREFIXES
                 ]
             );
+        } else if group.name == "account-page" {
+            assert_eq!(streams, [&[][..], account_page::MARKETPLACE_STREAM_PREFIXES]);
         } else {
             assert!(streams.iter().all(|s| s.is_empty()), "{}", group.name);
         }
