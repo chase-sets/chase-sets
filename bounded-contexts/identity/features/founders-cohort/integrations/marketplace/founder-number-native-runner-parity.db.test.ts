@@ -722,6 +722,7 @@ it.skipIf(!config)(
           ]);
         await opened(18, [["account.badge-assigned", { badgeKey: 4 }]]);
         await opened(19);
+        await opened(20);
         await listed(18);
         note("t-badge", await probe());
         for (const { pool } of targets)
@@ -741,7 +742,6 @@ it.skipIf(!config)(
               version,
             ]);
         };
-        await opened(20);
         await moveHead(3);
         const unmoved = await events(native);
         await listed(20);
@@ -775,6 +775,12 @@ it.skipIf(!config)(
         await ts();
         await parity();
         expect((await claimed()).slice(unclaimed)).toEqual(pair(28, 16));
+        // The incumbent appends the closed account's number, then rolls it back.
+        const unused = async (db: PgQueryable) => {
+          const appended = await events(db);
+          return Number(appended.at(-1)!.global_position) - appended.length;
+        };
+        note("d-unused", JSON.stringify([await unused(native), await unused(inc)]));
         note(
           "d-blocked",
           JSON.stringify(
