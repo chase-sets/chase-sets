@@ -255,6 +255,14 @@ groups! {
     "founder-number" => chase_sets_identity_founder_number_runner,
         reaction: FounderNumber,
         streams: &[];
+    "case-opening" => chase_sets_customer_feedback_case_reaction_runner,
+        group: Opening, replay: OPENING_REPLAY,
+        reaction: CaseOpening,
+        streams: &[];
+    "case-delivery" => chase_sets_customer_feedback_case_reaction_runner,
+        group: Delivery, replay: DELIVERY_REPLAY,
+        reaction: DeliveryRecording,
+        streams: &[];
     "order-page" => chase_sets_ordering_order_page_runner,
         group: Orders, replay: ORDER_REPLAY,
         signals: Orders,

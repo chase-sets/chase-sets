@@ -1007,6 +1007,8 @@ describe("Discovery category host configuration", () => {
       "evidence-erasure",
       "founders-window",
       "founder-number",
+      "case-opening",
+      "case-delivery",
       "order-page",
       "ship-cancel",
       "listing-supply",

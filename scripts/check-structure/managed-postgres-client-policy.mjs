@@ -279,7 +279,7 @@ const projectionRunner = {
     // Recovers and retries a group's member subscriptions under its one lease.
     "src/postgres/group_recovery.rs": "38e245506faaf28deb7625a1e344334e89305a039ad86da8141f509941acb9e8",
     // A reaction's read of one target stream and its append to it.
-    "src/postgres/append.rs": "2f23eadb77896d18daded53c7d3011a82ff9c6d67a48d3d86820c42e7816d505",
+    "src/postgres/append.rs": "6585e02f1332e01d0be665cd006a0d20d0b1f4113e000ddf29493b2f96cb15e4",
     // Reads and settles the reservation an append to a listing must respect.
     "src/postgres/predicate.rs": "5e792e02d643422e68b851f034c27ed22c0aada7704a83e7c14dcda6372e52b8",
     "src/postgres/handler.rs": "3a233ad88a662863b938a8f7f11d1faeac491bf049b3c65fc2cc87cc146be187",
@@ -311,15 +311,15 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "e4278a1cb520bfa61f8d1fef1c5b870e22e7a145a8f261c2028d53de3bdb1454",
+  manifest: "b9a63eb7fd794723e3b56f71402528fb42b136bdc53558a3b8862ff98f1e39cb",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "ef4e8ff9f5e96217a61051ef8f09bc10504a1f355612648671076e806f098c81",
     "src/bin/discovery-projections.rs": "15819cfaecded0860f689e8e9adf003b39b1f0a6863880391a02aa13fe534a1d",
     "src/projections/config.rs": "8c10b43bd0bd612bb970419f7f32568b734777357e24d101407aeca84858784b",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "34d74af9ce63c87f1580a0eeeff467fb09d51f697e82d616c7d8b96e94223a78",
-    "src/projections/tests.rs": "b63d9897b33d0e3e782c5c6bc69625dd1f3500a4525cde90b65da2d4b489df1e",
+    "src/projections/shared.rs": "525dedb8fee1afb2209bc5b14301e28aa96dee2ca254e29664aa65f7874996fb",
+    "src/projections/tests.rs": "b8fc9324eb7070f078aa3293758bdb0a4117e9b85583a7bf3bcb571fe10743dd",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "b6b4d95aa4d349c32ee784b7e68ce4527d59f72b434a5b0f0a89f33da49eaf16",
   },

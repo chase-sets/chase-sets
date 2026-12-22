@@ -737,6 +737,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-customer-feedback-case-reaction-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-customer-feedback-case-runner"
 version = "0.1.0"
 dependencies = [
@@ -1879,6 +1890,7 @@ dependencies = [
  "chase-sets-commercial-terms-attention-runner",
  "chase-sets-commercial-terms-founders-window-runner",
  "chase-sets-customer-feedback-attention-runner",
+ "chase-sets-customer-feedback-case-reaction-runner",
  "chase-sets-customer-feedback-case-runner",
  "chase-sets-customer-feedback-csat-analytics-runner",
  "chase-sets-customer-feedback-csat-invitation-runner",

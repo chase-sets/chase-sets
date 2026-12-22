@@ -164,6 +164,9 @@ infrastructure/**/target
 !bounded-contexts/customer-feedback/features/csat/read-model/csat-invitation-runner/**/*.rs
 !bounded-contexts/customer-feedback/features/csat/read-model/csat-invitation-runner/**/Cargo.toml
 !bounded-contexts/customer-feedback/features/csat/read-model/csat-invitation-runner/**/Cargo.lock
+!bounded-contexts/customer-feedback/features/cases/integrations/case-reaction-runner/**/*.rs
+!bounded-contexts/customer-feedback/features/cases/integrations/case-reaction-runner/**/Cargo.toml
+!bounded-contexts/customer-feedback/features/cases/integrations/case-reaction-runner/**/Cargo.lock
 !bounded-contexts/customer-feedback/features/cases/read-model/feedback-case-runner/**/*.rs
 !bounded-contexts/customer-feedback/features/cases/read-model/feedback-case-runner/**/Cargo.toml
 !bounded-contexts/customer-feedback/features/cases/read-model/feedback-case-runner/**/Cargo.lock
@@ -600,6 +603,7 @@ bounded-contexts/collections/features/saved-lists/read-model/shared-page-runner/
 bounded-contexts/commercial-terms/features/agreements/integrations/identity/founders-window-runner/**/target
 bounded-contexts/commercial-terms/features/resolutions/integrations/account-source/account-runner/**/target
 bounded-contexts/customer-feedback/features/csat/read-model/csat-invitation-runner/**/target
+bounded-contexts/customer-feedback/features/cases/integrations/case-reaction-runner/**/target
 bounded-contexts/customer-feedback/features/cases/read-model/feedback-case-runner/**/target
 bounded-contexts/customer-feedback/features/attention/read-model/case-attention-runner/**/target
 bounded-contexts/customer-feedback/features/csat/read-model/csat-analytics-runner/**/target
