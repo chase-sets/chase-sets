@@ -444,19 +444,15 @@ it.skipIf(!config)(
         readiness,
       });
       const affordances = (accountId: string, savedCheckoutInstruments: JsonValue) =>
-        append(
-          "payments",
-          "payments.checkout-affordances-" + accountId,
-          "payments.checkout-affordances-published",
-          { accountId, savedCheckoutInstruments, publishedAt: at(8) },
-        );
+        append("payments", "payments.checkout-affordances-" + accountId, "payments.checkout-affordances-published", {
+          accountId,
+          savedCheckoutInstruments,
+          publishedAt: at(8),
+        });
       const hold = (accountId: string, change: string, stream = accountId) =>
-        append(
-          "settlement",
-          "settlement.payout-review-hold-" + stream,
-          "settlement.payout-review-hold." + change,
-          { accountId },
-        );
+        append("settlement", "settlement.payout-review-hold-" + stream, "settlement.payout-review-hold." + change, {
+          accountId,
+        });
       const ts = (db = inc, c = otherControl, owner = "settlement-risk-incumbent") =>
         leased(c, owner, (ctx) =>
           createProjectionGroupWorkerRunner(incumbent(db, sources)).runOnce({ ...ctx, settleIdleCheckpoints: true }),
@@ -665,7 +661,10 @@ it.skipIf(!config)(
         expect((await checkpoints(native)).map((c) => c.owner)).toEqual(keys.map(() => "settlement-risk-native"));
         await ts();
         await parity();
-        expect(await risk("acc_a")).toMatchObject({ shared_instrument_cluster_count: 0, shared_address_cluster_count: 1 });
+        expect(await risk("acc_a")).toMatchObject({
+          shared_instrument_cluster_count: 0,
+          shared_address_cluster_count: 1,
+        });
         console.info("b: handback to the incumbent and back on one fenced target");
 
         // An array the incumbent binds as a PostgreSQL array literal stalls the member without writing.

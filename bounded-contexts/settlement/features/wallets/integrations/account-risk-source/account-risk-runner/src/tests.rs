@@ -78,7 +78,10 @@ fn the_replays_match_the_worker_graph_contract() {
             replay.checkpoint,
             format!("{PROJECTION}:{}:v{}", replay.source, replay.version)
         );
-        assert_eq!(replay.lease, format!("projection-group:settlement.{PROJECTION}"));
+        assert_eq!(
+            replay.lease,
+            format!("projection-group:settlement.{PROJECTION}")
+        );
         let s = declared(replay.source);
         assert_eq!(s["subscriptionName"], json!(replay.subscription));
         assert_eq!(s["handlerKind"], json!("projection"));
@@ -143,25 +146,79 @@ fn the_statements_are_the_incumbent_text() {
         (sql::ADDRESS_REFRESH, "    [accountId, updatedAt],"),
         (sql::ADDRESS_ACCOUNTS, "    [addressClusterKeyValue],"),
         (sql::REVIEW_REFRESH, "    [accountId, updatedAt],"),
-        (sql::BADGE, "    [params.accountId, params.assigned, params.updatedAt],"),
+        (
+            sql::BADGE,
+            "    [params.accountId, params.assigned, params.updatedAt],",
+        ),
         (sql::ACCOUNT_CREATED, "        [data.accountId, createdAt],"),
-        (sql::ADDRESS_WRITTEN, "        [data.accountId, data.shippingAddressId, clusterKey, data.addedAt],"),
-        (sql::ADDRESS_PREVIOUS, "        [data.accountId, data.shippingAddressId],"),
-        (sql::ADDRESS_WRITTEN, "        [data.accountId, data.shippingAddressId, clusterKey, data.updatedAt],"),
-        (sql::ADDRESS_PREVIOUS, "        [data.accountId, data.shippingAddressId],"),
-        (sql::ADDRESS_ARCHIVED, "        [data.accountId, data.shippingAddressId, data.archivedAt],"),
-        (sql::PAYOUT_HOLD, "      [data.accountId, active, version, event.timing.recordedAt],"),
-        (sql::REVIEW_SUBMITTED, "        [\n          data.reviewId,\n          data.orderId,\n          data.subjectAccountId,\n          data.authorRole,\n          data.rating,\n          data.submittedAt,\n          scoring.scoringDisposition,\n          scoring.reasonCode,\n          scoring.policyVersion,\n          JSON.stringify(scoring.sourceFactVersions),\n          scoring.operationalSignal,\n        ],"),
-        (sql::REVIEW_UPDATED, "        [data.reviewId, data.rating, data.updatedAt],"),
-        (sql::REVIEW_WITHDRAWN, "        [data.reviewId, data.withdrawnAt],"),
-        (sql::REVIEW_REVEALED, "        [data.reviewId, data.revealedAt],"),
-        (sql::REVIEW_SCORED, "        [\n          fact.orderId,\n          fact.buyerToSeller.scoringDisposition,\n          fact.buyerToSeller.reasonCode,\n          fact.sellerToBuyer.scoringDisposition,\n          fact.sellerToBuyer.reasonCode,\n          fact.buyerToSeller.policyVersion,\n          JSON.stringify(fact.buyerToSeller.sourceFactVersions),\n          fact.buyerToSeller.operationalSignal ?? fact.sellerToBuyer.operationalSignal,\n          event.streamVersion,\n          fact.projectedAt,\n        ],"),
-        (sql::REVIEW_HELD, "            [data.orderId, data.heldDirections, data.lifecycleAt],"),
-        (sql::FRAUD_WARNING, "        [data.buyerAccountId, data.receivedAt],"),
-        (sql::FRAUD_REVIEW_OPENED, "        [data.buyerAccountId, data.openedAt],"),
-        (sql::FRAUD_REVIEW_CLOSED, "        [data.buyerAccountId, data.outcome !== \"approved\", data.closedAt],"),
-        (sql::INSTRUMENT_PREVIOUS, "          [data.accountId, instrument.instrumentId],"),
-        (sql::INSTRUMENT_WRITTEN, "          [\n            data.accountId,\n            instrument.instrumentId,\n            instrument.instrumentRiskClusterKey,\n            instrument.readiness !== \"removed\" && instrument.instrumentRiskClusterKey !== null,\n            data.publishedAt,\n          ],"),
+        (
+            sql::ADDRESS_WRITTEN,
+            "        [data.accountId, data.shippingAddressId, clusterKey, data.addedAt],",
+        ),
+        (
+            sql::ADDRESS_PREVIOUS,
+            "        [data.accountId, data.shippingAddressId],",
+        ),
+        (
+            sql::ADDRESS_WRITTEN,
+            "        [data.accountId, data.shippingAddressId, clusterKey, data.updatedAt],",
+        ),
+        (
+            sql::ADDRESS_PREVIOUS,
+            "        [data.accountId, data.shippingAddressId],",
+        ),
+        (
+            sql::ADDRESS_ARCHIVED,
+            "        [data.accountId, data.shippingAddressId, data.archivedAt],",
+        ),
+        (
+            sql::PAYOUT_HOLD,
+            "      [data.accountId, active, version, event.timing.recordedAt],",
+        ),
+        (
+            sql::REVIEW_SUBMITTED,
+            "        [\n          data.reviewId,\n          data.orderId,\n          data.subjectAccountId,\n          data.authorRole,\n          data.rating,\n          data.submittedAt,\n          scoring.scoringDisposition,\n          scoring.reasonCode,\n          scoring.policyVersion,\n          JSON.stringify(scoring.sourceFactVersions),\n          scoring.operationalSignal,\n        ],",
+        ),
+        (
+            sql::REVIEW_UPDATED,
+            "        [data.reviewId, data.rating, data.updatedAt],",
+        ),
+        (
+            sql::REVIEW_WITHDRAWN,
+            "        [data.reviewId, data.withdrawnAt],",
+        ),
+        (
+            sql::REVIEW_REVEALED,
+            "        [data.reviewId, data.revealedAt],",
+        ),
+        (
+            sql::REVIEW_SCORED,
+            "        [\n          fact.orderId,\n          fact.buyerToSeller.scoringDisposition,\n          fact.buyerToSeller.reasonCode,\n          fact.sellerToBuyer.scoringDisposition,\n          fact.sellerToBuyer.reasonCode,\n          fact.buyerToSeller.policyVersion,\n          JSON.stringify(fact.buyerToSeller.sourceFactVersions),\n          fact.buyerToSeller.operationalSignal ?? fact.sellerToBuyer.operationalSignal,\n          event.streamVersion,\n          fact.projectedAt,\n        ],",
+        ),
+        (
+            sql::REVIEW_HELD,
+            "            [data.orderId, data.heldDirections, data.lifecycleAt],",
+        ),
+        (
+            sql::FRAUD_WARNING,
+            "        [data.buyerAccountId, data.receivedAt],",
+        ),
+        (
+            sql::FRAUD_REVIEW_OPENED,
+            "        [data.buyerAccountId, data.openedAt],",
+        ),
+        (
+            sql::FRAUD_REVIEW_CLOSED,
+            "        [data.buyerAccountId, data.outcome !== \"approved\", data.closedAt],",
+        ),
+        (
+            sql::INSTRUMENT_PREVIOUS,
+            "          [data.accountId, instrument.instrumentId],",
+        ),
+        (
+            sql::INSTRUMENT_WRITTEN,
+            "          [\n            data.accountId,\n            instrument.instrumentId,\n            instrument.instrumentRiskClusterKey,\n            instrument.readiness !== \"removed\" && instrument.instrumentRiskClusterKey !== null,\n            data.publishedAt,\n          ],",
+        ),
     ] {
         let text = format!("`{sql}`,\n{binds}\n");
         let at = INCUMBENT[from..]
@@ -247,10 +304,17 @@ fn only_the_trusted_seller_badge_is_written() {
         ("identity.account.badge-removed", "false"),
     ] {
         assert_eq!(
-            steps(kind, json!({"badgeKey": "trusted-seller", "accountId": "ignored"})),
+            steps(
+                kind,
+                json!({"badgeKey": "trusted-seller", "accountId": "ignored"})
+            ),
             [Step::Run(statement(sql::BADGE, &["acc_1", assigned, AT]))]
         );
-        for other in [json!("founding-account"), json!(null), json!(["trusted-seller"])] {
+        for other in [
+            json!("founding-account"),
+            json!(null),
+            json!(["trusted-seller"]),
+        ] {
             assert_eq!(steps(kind, json!({ "badgeKey": other })), []);
         }
         assert_eq!(steps(kind, json!({})), []);
@@ -280,7 +344,11 @@ fn an_address_key_is_normalized_as_the_incumbent_does() {
         (json!(["US"]), "|||||"),
         (json!(0), "|||||"),
     ] {
-        assert_eq!(address_cluster_key(Some(&address)).unwrap(), key, "{address}");
+        assert_eq!(
+            address_cluster_key(Some(&address)).unwrap(),
+            key,
+            "{address}"
+        );
     }
     for address in [None, Some(json!(null))] {
         assert_eq!(
@@ -303,7 +371,10 @@ fn an_address_refreshes_every_account_that_shares_it() {
             "address": {"country": "US", "line1": "1 Main St"}})
     };
     let key = "us||||1 main st|";
-    let written = Step::Run(statement(sql::ADDRESS_WRITTEN, &["acc_9", "adr_1", key, "t"]));
+    let written = Step::Run(statement(
+        sql::ADDRESS_WRITTEN,
+        &["acc_9", "adr_1", key, "t"],
+    ));
     let read = Step::ReadPrevious(statement(sql::ADDRESS_PREVIOUS, &["acc_9", "adr_1"]));
     let own = Step::Run(statement(sql::ADDRESS_REFRESH, &["acc_9", "t"]));
     let earlier = Step::RefreshPrevious {
@@ -333,7 +404,10 @@ fn an_address_refreshes_every_account_that_shares_it() {
         ]
     );
     // An address the incumbent cannot read throws before a bind stalls.
-    for kind in ["identity.shipping-address.added", "identity.shipping-address.updated"] {
+    for kind in [
+        "identity.shipping-address.added",
+        "identity.shipping-address.updated",
+    ] {
         assert_eq!(
             plan(kind, json!({"accountId": ["acc_9"]})),
             Err(Stop::Poison("address"))
@@ -528,7 +602,13 @@ fn instrument(id: Option<&str>, key: Option<&str>, active: &str, shared: bool) -
         }),
         Step::Run(Statement {
             sql: sql::INSTRUMENT_WRITTEN,
-            values: vec![text("acc_b"), owned(id), owned(key), text(active), text("t")],
+            values: vec![
+                text("acc_b"),
+                owned(id),
+                owned(key),
+                text(active),
+                text("t"),
+            ],
         }),
         Step::RefreshPrevious {
             cluster: Cluster::Instrument,
@@ -566,7 +646,10 @@ fn affordances_write_each_instrument_then_the_account() {
             instrument(Some("i"), None, "false", false),
         ),
         // An absent key is not null, so the instrument is active without one.
-        (json!({"instrumentId": "i"}), instrument(Some("i"), None, "true", false)),
+        (
+            json!({"instrumentId": "i"}),
+            instrument(Some("i"), None, "true", false),
+        ),
         (
             json!({"instrumentId": "i", "instrumentRiskClusterKey": ""}),
             instrument(Some("i"), Some(""), "true", false),
@@ -599,10 +682,7 @@ fn affordances_write_each_instrument_then_the_account() {
         (json!(1), "savedCheckoutInstruments"),
         (json!([{"instrumentId": []}, null]), "instrument"),
     ] {
-        assert_eq!(
-            plan(kind, published(instruments)),
-            Err(Stop::Poison(stop))
-        );
+        assert_eq!(plan(kind, published(instruments)), Err(Stop::Poison(stop)));
     }
     assert_eq!(
         plan(kind, json!({"accountId": "acc_b"})),
