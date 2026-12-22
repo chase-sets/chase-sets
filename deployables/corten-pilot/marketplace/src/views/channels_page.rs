@@ -15,8 +15,8 @@ use corten::{
 use super::EmptyState;
 use crate::{
     api::{
-        AutomaticSales, ChannelConnection, ChannelPublication, ChannelPublicationSummary, EbayOrderToCheck, EbaySetupList,
-        IngestReceipt, ManualSyncPanel, MappingCandidate, SetupLocation, SyncRun,
+        AutomaticSales, ChannelConnection, ChannelPublication, ChannelPublicationSummary, EbaySetupList, IngestReceipt,
+        ManualSyncPanel, MappingCandidate, SetupLocation, SyncRun,
     },
     app::url,
     channels::{
@@ -1010,7 +1010,7 @@ fn EbaySalesRead<'a>(t: ChannelsMsg, p: Pilot, panel: &'a EbaySalesScreen) -> im
 }
 
 /// Why the seller should look at an order line, and what to do about it.
-fn order_words(t: ChannelsMsg, order: &EbayOrderToCheck) -> &'static str {
+fn order_words(t: ChannelsMsg, order: &crate::api::EbayOrderToCheck) -> &'static str {
     match (order.reason.as_str(), order.detail.as_deref()) {
         ("cancelled", _) => t.ebay_sales_cancelled(),
         ("quantity-changed", _) => t.ebay_sales_quantity_changed(),
