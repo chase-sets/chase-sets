@@ -312,9 +312,7 @@
       "priority": -5,
       "title_template": "{item.title} {reference.nope}",
       "subtitle_template": "{item.subtitle}",
-      "required_field_keys": [
-        "other"
-      ]
+      "required_field_keys": ["other"]
     },
     {
       "key": "blueprint-default",
@@ -323,11 +321,7 @@
       "priority": 10,
       "title_template": "{field.card-name} {field.card-number}[/{reference.expansion.attributes.printed-card-count}]",
       "subtitle_template": " {reference.series.relationship.game.name} : {reference.series} ,{field.rarity}[ ({field.nope})]",
-      "required_field_keys": [
-        "card-name",
-        "card-number",
-        "expansion"
-      ]
+      "required_field_keys": ["card-name", "card-number", "expansion"]
     },
     {
       "key": "blueprint-missing",
@@ -336,13 +330,7 @@
       "priority": 10,
       "title_template": "{item.title}",
       "subtitle_template": null,
-      "required_field_keys": [
-        "zeta",
-        "Éclair",
-        "alpha",
-        "alpha",
-        "eclair"
-      ]
+      "required_field_keys": ["zeta", "Éclair", "alpha", "alpha", "eclair"]
     },
     {
       "key": "blueprint-worse",
@@ -351,9 +339,7 @@
       "priority": 9,
       "title_template": "{item.title}",
       "subtitle_template": null,
-      "required_field_keys": [
-        "unused"
-      ]
+      "required_field_keys": ["unused"]
     },
     {
       "key": "category",
@@ -389,9 +375,7 @@
       "priority": 999,
       "title_template": "shallow {reference.deep} {reference.region.name} {reference.deeper}",
       "subtitle_template": null,
-      "required_field_keys": [
-        "marker"
-      ]
+      "required_field_keys": ["marker"]
     },
     {
       "key": "record-direct",
@@ -400,9 +384,7 @@
       "priority": 0,
       "title_template": "{reference.expansion.name}|{reference.expansion.relationship.series.relationship.game.attributes.live}|{reference.expansion.relationship.series.relationship.parent}",
       "subtitle_template": null,
-      "required_field_keys": [
-        "twin"
-      ]
+      "required_field_keys": ["twin"]
     },
     {
       "key": "item",
@@ -642,12 +624,7 @@
           }
         }
       ],
-      "category_ids": [
-        "cat_z",
-        "Cat_a",
-        "cat_b",
-        5
-      ]
+      "category_ids": ["cat_z", "Cat_a", "cat_b", 5]
     },
     {
       "catalog_item_id": "i_tie",
@@ -656,9 +633,7 @@
       "subtitle": null,
       "blueprint_id": null,
       "field_values": [],
-      "category_ids": [
-        "cat_c"
-      ]
+      "category_ids": ["cat_c"]
     },
     {
       "catalog_item_id": "i_deep",
@@ -741,9 +716,7 @@
       "field_values": [
         {
           "fieldId": "fld_rarity",
-          "value": [
-            "list"
-          ]
+          "value": ["list"]
         }
       ],
       "category_ids": []
@@ -801,7 +774,7 @@
               }
             ],
             "10": 1,
-            "é": 1.5e+21,
+            "é": 1.5e21,
             "ez": -0.1,
             "e": null,
             "4294967295": 0
@@ -823,13 +796,7 @@
           "fieldId": "a b"
         }
       ],
-      "category_ids": [
-        "b",
-        "B",
-        "a",
-        "10",
-        "9"
-      ]
+      "category_ids": ["b", "B", "a", "10", "9"]
     }
   ],
   "expected": [
@@ -843,9 +810,7 @@
       "templateTargetId": null,
       "resolverVersion": 3,
       "resolutionStatus": "degraded",
-      "missingTokens": [
-        "other"
-      ],
+      "missingTokens": ["other"],
       "hash": "a0f02a42fbd5938dc2a40f03e5e5eefe6b5fa26803119e18b12693c9e6d1ba7a"
     },
     {
@@ -884,12 +849,7 @@
       "templateTargetId": null,
       "resolverVersion": 3,
       "resolutionStatus": "degraded",
-      "missingTokens": [
-        "alpha",
-        "eclair",
-        "Éclair",
-        "zeta"
-      ],
+      "missingTokens": ["alpha", "eclair", "Éclair", "zeta"],
       "hash": "6e1dd91ab863d32df0fbc216fa1ae786b94847f203062d1df72adde1842f71e2"
     },
     {
@@ -902,10 +862,7 @@
       "templateTargetId": "cat_b",
       "resolverVersion": 3,
       "resolutionStatus": "degraded",
-      "missingTokens": [
-        "nope",
-        "reference.expansion.key"
-      ],
+      "missingTokens": ["nope", "reference.expansion.key"],
       "hash": "1c353b861e1c231ec5bf5b300fd97469398844ab71871f984f89c62e46078037"
     },
     {
@@ -931,9 +888,7 @@
       "templateTargetId": "ref_series",
       "resolverVersion": 3,
       "resolutionStatus": "degraded",
-      "missingTokens": [
-        "reference.deeper"
-      ],
+      "missingTokens": ["reference.deeper"],
       "hash": "13e8afd4c1dbf9e46166a647abe3c4fb7314102b90ddc03fa9d3636c4e4643d3"
     },
     {
@@ -988,9 +943,7 @@
       "templateTargetId": null,
       "resolverVersion": 3,
       "resolutionStatus": "degraded",
-      "missingTokens": [
-        "other"
-      ],
+      "missingTokens": ["other"],
       "hash": "a5e0b5bc63be433ed029a5b9f34d0f73e898d0bb86d77c4abd5e01fe7d70bca4"
     },
     {
@@ -1003,9 +956,7 @@
       "templateTargetId": null,
       "resolverVersion": 3,
       "resolutionStatus": "degraded",
-      "missingTokens": [
-        "reference.nope"
-      ],
+      "missingTokens": ["reference.nope"],
       "hash": "8ee5c108384a268b036f9a41c6f6806834c2b6b881c00f3de6691da9bddf1fd3"
     },
     {
@@ -1018,9 +969,7 @@
       "templateTargetId": null,
       "resolverVersion": 3,
       "resolutionStatus": "degraded",
-      "missingTokens": [
-        "other"
-      ],
+      "missingTokens": ["other"],
       "hash": "38e5155641e7c2873ba1e9711474d058334079fd01f7dfcf889209dc61d37fba"
     },
     {
@@ -1033,9 +982,7 @@
       "templateTargetId": null,
       "resolverVersion": 3,
       "resolutionStatus": "degraded",
-      "missingTokens": [
-        "other"
-      ],
+      "missingTokens": ["other"],
       "hash": "c7b9f63f918482e6ce9cd08bc33fa13facdf785af408d80058bd7712015f5dd4"
     }
   ]
