@@ -133,13 +133,6 @@
   ],
   "findings": [
     {
-      "workflowFile": ".github/workflows/catalog-provider-refresh-watch.yml",
-      "outPath": "artifacts/release-health/catalog-provider-refresh-status.json",
-      "uploadPath": "artifacts/release-health/catalog-provider-refresh-status.json",
-      "kind": "missing-file-behavior",
-      "observed": "ignore"
-    },
-    {
       "workflowFile": ".github/workflows/checkout-order-readiness-trace.yml",
       "outPath": "artifacts/checkout-order-readiness-trace/staging-checkout-order-readiness-trace.json",
       "uploadPath": "artifacts/checkout-order-readiness-trace",
@@ -152,13 +145,6 @@
       "uploadPath": "artifacts/release-health/ci-flake-digest*",
       "kind": "directory-masks-missing-payload",
       "observed": true
-    },
-    {
-      "workflowFile": ".github/workflows/platform-digitalocean-drift-digest.yml",
-      "outPath": "artifacts/release-health/digitalocean-drift-digest.json",
-      "uploadPath": "artifacts/release-health/digitalocean-drift-digest.json",
-      "kind": "missing-file-behavior",
-      "observed": "ignore"
     },
     {
       "workflowFile": ".github/workflows/platform-merge-gate-verification.yml",
