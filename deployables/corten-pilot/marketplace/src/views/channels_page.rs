@@ -734,87 +734,87 @@ fn EbaySetupForm<'a>(t: ChannelsMsg, setup: &'a SetupScreen, connection_id: &'a 
     let f = EbayForm::FIELDS;
     html! {
         if let SetupState::Loaded { setup: read, locations, active, draft } = &setup.state {
-                    <form class={(Form, Setup)} method="post" action={here}>
-                        <input type="hidden" name={f.connection_id} value={connection_id}>
-                        <input
-                            type="hidden"
-                            name={f.setup_generation}
-                            value={read.selection.as_ref().map_or(0, |s| s.setup_generation).to_string()}
+            <form class={(Form, Setup)} method="post" action={here}>
+                <input type="hidden" name={f.connection_id} value={connection_id}>
+                <input
+                    type="hidden"
+                    name={f.setup_generation}
+                    value={read.selection.as_ref().map_or(0, |s| s.setup_generation).to_string()}
+                >
+                for (index, (kind, id_key)) in POLICY_TYPES.iter().enumerate() {
+                    <label class={Field}>
+                        <span class={Strong}>{policy_word(t, kind)}</span>
+                        <select
+                            class={Control}
+                            name={[f.fulfillment_policy_id, f.payment_policy_id, f.return_policy_id][index]}
+                            required
                         >
-                        for (index, (kind, id_key)) in POLICY_TYPES.iter().enumerate() {
-                            <label class={Field}>
-                                <span class={Strong}>{policy_word(t, kind)}</span>
-                                <select
-                                    class={Control}
-                                    name={[f.fulfillment_policy_id, f.payment_policy_id, f.return_policy_id][index]}
-                                    required
+                            <option value="">{t.ebay_setup_choose()}</option>
+                            for item in &read.lists.policies()[index].items {
+                                <option
+                                    value={item_text(item, id_key)}
+                                    selected={item_text(item, id_key) == draft.policies[index]}
                                 >
-                                    <option value="">{t.ebay_setup_choose()}</option>
-                                    for item in &read.lists.policies()[index].items {
+                                    {item_text(item, "name")}
+                                </option>
+                            }
+                        </select>
+                    </label>
+                }
+                <p>{t.ebay_setup_pairs()}</p>
+                <ol class={Pairs}>
+                    for pair in &draft.pairs {
+                        <li class={Pair}>
+                            <label class={Field}>
+                                <span class={Strong}>{t.connections_locations()}</span>
+                                <select class={Control} name={f.storage_location_id}>
+                                    <option value="">{t.ebay_setup_unpaired()}</option>
+                                    for location in locations {
                                         <option
-                                            value={item_text(item, id_key)}
-                                            selected={item_text(item, id_key) == draft.policies[index]}
+                                            value={&location.storage_location_id}
+                                            selected={location.storage_location_id == pair.storage_location_id}
                                         >
-                                            {item_text(item, "name")}
+                                            {&location.name}
                                         </option>
                                     }
                                 </select>
                             </label>
-                        }
-                        <p>{t.ebay_setup_pairs()}</p>
-                        <ol class={Pairs}>
-                            for pair in &draft.pairs {
-                                <li class={Pair}>
-                                    <label class={Field}>
-                                        <span class={Strong}>{t.connections_locations()}</span>
-                                        <select class={Control} name={f.storage_location_id}>
-                                            <option value="">{t.ebay_setup_unpaired()}</option>
-                                            for location in locations {
-                                                <option
-                                                    value={&location.storage_location_id}
-                                                    selected={location.storage_location_id == pair.storage_location_id}
-                                                >
-                                                    {&location.name}
-                                                </option>
-                                            }
-                                        </select>
-                                    </label>
-                                    <label class={Field}>
-                                        <span class={Strong}>{t.ebay_setup_location()}</span>
-                                        <select class={Control} name={f.merchant_location_key}>
-                                            <option value="">{t.ebay_setup_unpaired()}</option>
-                                            for item in &read.lists.locations.items {
-                                                <option
-                                                    value={item_text(item, "merchantLocationKey")}
-                                                    selected={item_text(item, "merchantLocationKey") == pair.merchant_location_key}
-                                                >
-                                                    {match item_text(item, "name") {
-                                                        "" => item_text(item, "merchantLocationKey"),
-                                                        name => name,
-                                                    }}
-                                                </option>
-                                            }
-                                        </select>
-                                    </label>
-                                </li>
-                            }
-                        </ol>
-                        <p class={Row}>
-                            <button
-                                type="submit"
-                                class={(Button, Secondary)}
-                                name={f.intent}
-                                value="add-pair"
-                                formnovalidate
-                                disabled={draft.pairs.len() >= MAX_PAIRS}
-                            >
-                                {t.ebay_setup_add_pair()}
-                            </button>
-                            <button type="submit" class={Button} name={f.intent} value="select-setup">
-                                {if *active { t.ebay_setup_replace() } else { t.ebay_setup_activate() }}
-                            </button>
-                        </p>
-                    </form>
+                            <label class={Field}>
+                                <span class={Strong}>{t.ebay_setup_location()}</span>
+                                <select class={Control} name={f.merchant_location_key}>
+                                    <option value="">{t.ebay_setup_unpaired()}</option>
+                                    for item in &read.lists.locations.items {
+                                        <option
+                                            value={item_text(item, "merchantLocationKey")}
+                                            selected={item_text(item, "merchantLocationKey") == pair.merchant_location_key}
+                                        >
+                                            {match item_text(item, "name") {
+                                                "" => item_text(item, "merchantLocationKey"),
+                                                name => name,
+                                            }}
+                                        </option>
+                                    }
+                                </select>
+                            </label>
+                        </li>
+                    }
+                </ol>
+                <p class={Row}>
+                    <button
+                        type="submit"
+                        class={(Button, Secondary)}
+                        name={f.intent}
+                        value="add-pair"
+                        formnovalidate
+                        disabled={draft.pairs.len() >= MAX_PAIRS}
+                    >
+                        {t.ebay_setup_add_pair()}
+                    </button>
+                    <button type="submit" class={Button} name={f.intent} value="select-setup">
+                        {if *active { t.ebay_setup_replace() } else { t.ebay_setup_activate() }}
+                    </button>
+                </p>
+            </form>
         }
     }
 }
@@ -829,11 +829,11 @@ const PERMISSIONS: [&str; 5] =
 fn EbayConsentCard<'a>(t: ChannelsMsg, screen: &'a EbayScreen, here: &'a str) -> impl Render {
     let f = EbayForm::FIELDS;
     let live = screen.live();
-    let name = |scope: &'a String| scope.rsplit('/').next().unwrap_or_default();
-    let asked = |permission: &str| screen.scopes.iter().any(|scope| name(scope) == permission);
-    let unexplained = screen.scopes.iter().any(|scope| !PERMISSIONS.contains(&name(scope)));
+    let asked: Vec<&str> = screen.scopes.iter().filter_map(|scope| scope.rsplit('/').next()).collect();
+    let unexplained = asked.iter().any(|permission| !PERMISSIONS.contains(permission));
     // Updating inventory includes reading it.
-    let shown = PERMISSIONS.into_iter().filter(|p| asked(p) && !(*p == "sell.inventory.readonly" && asked("sell.inventory")));
+    let updates = asked.contains(&"sell.inventory");
+    let shown = PERMISSIONS.into_iter().filter(move |p| asked.contains(p) && !(updates && *p == "sell.inventory.readonly"));
     html! {
         <div class={(Card, Tinted)}>
             <p>{t.ebay_consent()}</p>
@@ -1412,8 +1412,7 @@ pub fn ChannelPublicationsPage<'a>(t: ChannelsMsg, p: Pilot, connections: &'a [C
 /// its settings, blocked listings and mappings to review; or that there is no such connection.
 #[component(css = ChannelsPage)]
 pub fn ChannelPublicationPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a PublicationScreen) -> impl Render {
-    let title =
-        screen.detail.as_ref().map_or(t.publication_connection_title(), |d| provider_word(t, &d.connection.provider_key));
+    let title = screen.detail.as_ref().map_or(t.publication_connection_title(), |d| provider_word(t, &d.connection.provider_key));
     html! {
         <div class={Page}>
             <header class={Header}>

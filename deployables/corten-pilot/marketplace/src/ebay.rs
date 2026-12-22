@@ -47,8 +47,8 @@ use serde::Deserialize;
 
 use crate::{
     api::{
-        ApiError, ChannelCalls as _, EbayCalls as _, EbayLocationPair, EbaySetup, EbaySetupCommand, EbaySetupList,
-        EbaySetupPair, EbaySetupPolicy, SetupLocation,
+        ApiError, ChannelCalls as _, EbayCalls as _, EbayLocationPair, EbaySetup, EbaySetupCommand, EbaySetupList, EbaySetupPair,
+        EbaySetupPolicy, SetupLocation,
     },
     app::{Shared, read_failed, sign_in, url},
     auth::{ChannelsManager, EbayReturn, Viewer},

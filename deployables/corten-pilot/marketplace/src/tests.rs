@@ -25781,7 +25781,7 @@ async fn a_connections_publication_shows_its_settings_blocked_listings_and_mappi
     assert_eq!(status, StatusCode::OK, "{html}");
     let words = text(&html);
     assert!(
-        words.contains("Sales Channels tcgplayer Review publication settings") && words.contains("Back to publication"),
+        words.contains("Sales Channels TCGplayer Review publication settings") && words.contains("Back to publication"),
         "{words}"
     );
     assert!(
@@ -26948,10 +26948,7 @@ async fn ebay_seller_setup_picks_policies_and_location_pairs_and_activates_the_c
     let words = text(&html);
     assert!(words.contains("eBay is connected") && words.contains("Fulfillment policy: Ground shipping"), "{words}");
     assert!(words.contains("Main shelf: Dallas warehouse") && words.contains("Replace selection"), "{words}");
-    assert!(
-        html.contains(r#"<details class="channels-page__fold"><summary>Change policies and locations</summary>"#),
-        "{html}"
-    );
+    assert!(html.contains(r#"<details class="channels-page__fold"><summary>Change policies and locations</summary>"#), "{html}");
     assert!(html.contains(r#"<option value="fp_1" selected>"#) && html.contains(r#"name="setupGeneration" value="3""#), "{html}");
     assert!(html.contains(r#"<option value="loc_main" selected>"#) && html.contains(r#"<option value="wh_1" selected>"#));
 
