@@ -537,6 +537,10 @@ groups! {
         streams: chase_sets_customer_feedback_csat_analytics_runner::STREAM_PREFIXES;
     "evidence-locator" => chase_sets_support_cleanup_locator_runner,
         streams: chase_sets_support_cleanup_locator_runner::STREAM_PREFIXES;
+    "ebay-setup" => chase_sets_channels_ebay_setup_runner,
+        streams: chase_sets_channels_ebay_setup_runner::STREAM_PREFIXES;
+    "support-page" => chase_sets_support_request_page_runner,
+        streams: chase_sets_support_request_page_runner::STREAM_PREFIXES;
 }
 
 /// One subscription of a group that reads several sources: its replay contract,
