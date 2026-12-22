@@ -1986,10 +1986,7 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
          pricing=pricing_db.pricing.pricing_role@localhost:5433 \
          control=control_db.control.control_role@localhost:5433\n"
     );
-    assert_eq!(
-        line(false),
-        line(true).replace(" handler=reaction ", " ")
-    );
+    assert_eq!(line(false), line(true).replace(" handler=reaction ", " "));
     // It comes before the indexing decision of a group that reads it.
     assert!(
         group_fingerprint("build-1", group.members, true, Some(true), &binding)

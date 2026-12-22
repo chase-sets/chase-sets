@@ -177,7 +177,9 @@ describe("multi-source group socket", () => {
     const checkpoint = BigInt(position);
     const nine = <T>(value: T) => Array.from({ length: 9 }, () => value);
     expect(
-      await read(`applied ${owner} ${position} 9${` ${position} 100`.repeat(9)}\n`, (port) => port.run(HOST_LINE, signal())),
+      await read(`applied ${owner} ${position} 9${` ${position} 100`.repeat(9)}\n`, (port) =>
+        port.run(HOST_LINE, signal()),
+      ),
     ).toMatchObject({ kind: "applied", members: nine({ checkpoint, processed: 100 }) });
     expect(
       await read(`recovery ${owner} ${position} replayed 9${` ${position} 999999999`.repeat(9)}\n`, (port) =>
@@ -234,7 +236,10 @@ describe("multi-source group dispatch", () => {
     const reaction: GroupBinding = { ...binding, handlerKind: "reaction" };
     const fingerprint = groupHostFingerprint({ ...host, binding: reaction });
     expect(fingerprint).toBe(
-      f.fingerprint.replace(" events=payments.fixture-happened ", " events=payments.fixture-happened handler=reaction "),
+      f.fingerprint.replace(
+        " events=payments.fixture-happened ",
+        " events=payments.fixture-happened handler=reaction ",
+      ),
     );
     const make = (b: GroupBinding, group: "projection" | "reaction", runners: readonly ("projection" | "reaction")[]) =>
       createGroupProjectionDispatch({
@@ -242,7 +247,10 @@ describe("multi-source group dispatch", () => {
           {
             ...f.group,
             handlerKind: group,
-            subscriptionRunners: f.group.subscriptionRunners.map((runner, i) => ({ ...runner, handlerKind: runners[i] })),
+            subscriptionRunners: f.group.subscriptionRunners.map((runner, i) => ({
+              ...runner,
+              handlerKind: runners[i],
+            })),
           } as ContextProjectionGroup,
         ],
         binding: b,

@@ -758,7 +758,12 @@ describe("Discovery category host configuration", () => {
           (b) => (projectionGroup({ ...b, handlerKind }) as Group).subscriptionRunners[0],
         ),
       };
-      const contexts = ["discovery", "control", NATIVE_SHARED_GROUPS[name].targetContextName, ...sharedGroupSources(name)];
+      const contexts = [
+        "discovery",
+        "control",
+        NATIVE_SHARED_GROUPS[name].targetContextName,
+        ...sharedGroupSources(name),
+      ];
       const dispatch = createSharedGroupDispatch(name, {
         projectionGroups: [group as never],
         host: {
