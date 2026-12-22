@@ -1126,7 +1126,7 @@ export function createChannelPostage(deps: Deps) {
     pkg: FrozenBatchPackage,
     access: Buyer,
     closedReason: string,
-    from: "reserved" | "invoking" = "reserved",
+    from: "reserved" | "invoking" | "ambiguous" = "reserved",
   ) {
     if (!(await operations.transition({ claim, from, to: "reserved", providerInvoked: false, closedReason }))) return;
     try {
@@ -1199,7 +1199,7 @@ export function createChannelPostage(deps: Deps) {
     const yieldClaim = () => operations.release(claim).catch(() => {});
     if (halted()) return yieldClaim();
     const funds = hold(access, claim.operation_id, pkg);
-    const close = (closedReason: string, from?: "invoking") => closeUnbought(claim, pkg, access, closedReason, from);
+    const close = (closedReason: string) => closeUnbought(claim, pkg, access, closedReason);
     if (claim.closed_reason) return close(claim.closed_reason);
     if (!usable) return close(plan as "order-unavailable" | "order-changed");
     // Every other order in the package is fenced before anything is bought: while the package's
@@ -1274,7 +1274,13 @@ export function createChannelPostage(deps: Deps) {
     } catch (error) {
       // This is the shipment's first buy, so a refusal made before buying is final.
       const refused = refusedBeforeBuying(error);
-      if (refused) return close(refused, "invoking");
+      if (refused) {
+        // The claim may have lapsed while the provider answered. The refusal still closes the
+        // purchase then, unless another request has claimed it since: that moves its generation on.
+        await operations.expireInvoking(claim.operation_id, claim.tenant_id);
+        const lapsed = await operations.claimAmbiguous(claim);
+        return closeUnbought(lapsed ?? claim, pkg, access, refused, lapsed ? "ambiguous" : "invoking");
+      }
       // The provider may have bought it, or may still: keep the hold and the purchase open until checked.
       const unknown = await operations.transition({
         claim,

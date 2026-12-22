@@ -1120,6 +1120,24 @@ describe("seller batch postage", () => {
     expect(release).toHaveBeenLastCalledWith(expect.objectContaining({ context }));
   });
 
+  it("closes a refused purchase even when the carrier answers after the claim lapsed", async () => {
+    const money = wallet(10_000);
+    const { accept, postage, provider, confirm, advance } = setup({ funding: money.funding });
+    const { input } = await confirm([await accept()]);
+    provider.setBehavior(() => {
+      advance(61_000);
+      return "refuse-rate";
+    });
+    const refused = (await postage.buy(actor, context, input)) as PostageBatch;
+    expect(refused).toMatchObject({ done: true, packages: [{ state: "not-bought", reason: "rate-changed" }] });
+    expect(money.available()).toBe(10_000);
+
+    provider.setBehavior(() => "buy");
+    await postage.buy(actor, context, input);
+    expect(provider.buys).toHaveLength(1);
+    expect(provider.charges).toEqual([]);
+  });
+
   it("never buys a label on money a slower request is still returning", async () => {
     const money = wallet(10_000);
     let answer: () => void = () => {};
