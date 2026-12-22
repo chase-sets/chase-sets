@@ -939,6 +939,7 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
           CHASE_SETS_BROWSER_E2E_SYSTEM: corten-admin
+          BROWSER_E2E_ADMIN_SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
           pnpm exec playwright test \
