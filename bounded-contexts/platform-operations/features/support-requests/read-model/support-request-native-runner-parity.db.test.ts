@@ -660,7 +660,23 @@ function malformed(random: ReturnType<typeof seeded>, payload: Facts): Facts {
   };
   walk(copy);
   const [parent, key] = random.pick(places);
-  const junk = random.pick([undefined, null, 0, 5, 2.5, "", "x", "\u00e9", day(7), true, false, [], ["a"], {}, { a: 1 }]);
+  const junk = random.pick([
+    undefined,
+    null,
+    0,
+    5,
+    2.5,
+    "",
+    "x",
+    "\u00e9",
+    day(7),
+    true,
+    false,
+    [],
+    ["a"],
+    {},
+    { a: 1 },
+  ]);
   if (junk === undefined && !Array.isArray(parent)) delete parent[key];
   else parent[key] = junk ?? null;
   return copy;
@@ -754,6 +770,13 @@ it.skipIf(!config)(
           resolvedByRole: "support",
           resolvedAt: day(3),
         });
+      // What the domain requires each satisfied financial effect to state.
+      const money = { amount: "6.00", currencyCode: "usd" };
+      const stated: Record<string, Facts> = {
+        "coverage-reservation": money,
+        "refund-completion": money,
+        "settlement-reconciliation": { allocation: terms("sup_any").allocation },
+      };
       const recordEffect = (id: string, effect: string, when: string, data: Facts = {}) =>
         act(id, {
           type: "RecordSupportRemedyEffect",
@@ -766,6 +789,7 @@ it.skipIf(!config)(
           idempotencyKey: effect,
           occurredAt: when,
           reasonCode: effect + "-confirmed",
+          ...stated[effect],
           ...data,
         });
       const approve = (id: string, by: string, permissionUsed: string = platformRemedyCapabilities.approve) =>
