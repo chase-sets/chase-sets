@@ -560,13 +560,7 @@
     {
       "projectionName": "tcgplayer-csv-projection",
       "sourceContextNames": ["channels"],
-      "ownedTables": [
-        "channel_export_schema_pins",
-        "channel_inventory_snapshots",
-        "channel_inventory_snapshot_rows",
-        "channel_sync_runs",
-        "channel_sync_run_rows"
-      ],
+      "ownedTables": ["channel_sync_runs", "channel_sync_run_rows"],
       "requiredDuringBootstrap": true,
       "resetStrategy": "truncate-owned-tables"
     },
