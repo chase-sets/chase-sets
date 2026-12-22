@@ -317,7 +317,8 @@ pub(crate) async fn package_action(
 ) -> HtmlResult {
     let t: Pilot = req.t();
     let segment = |value: &str| !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
-    let valid = route.action == "retry" && segment(&route.package) && attempt_id(&input.batch) && attempt_id(&input.idempotency_key);
+    let valid =
+        route.action == "retry" && segment(&route.package) && attempt_id(&input.batch) && attempt_id(&input.idempotency_key);
     let (true, Some(record), Ok(expected_version)) =
         (valid, input.record.as_deref().filter(|record| segment(record)), input.expected_version.parse::<u64>())
     else {

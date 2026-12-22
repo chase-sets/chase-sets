@@ -30032,7 +30032,10 @@ async fn a_whole_batch_is_marked_shipped_at_once_and_names_what_it_could_not() {
     assert!(form.contains(r#"method="post""#) && form.contains("format=thermal-4x6"), "{form}");
     assert_eq!(form.matches(r#"type="checkbox""#).count(), 7, "{form}");
     assert_eq!(form.matches(" checked").count(), 7, "{form}");
-    assert!(!form.contains("<details open") && !form.contains(r#"value="pkg_1""#) && !form.contains(r#"value="pkg_2""#), "{form}");
+    assert!(
+        !form.contains("<details open") && !form.contains(r#"value="pkg_1""#) && !form.contains(r#"value="pkg_2""#),
+        "{form}"
+    );
     // One package can go on its own, from its place in the list of labels.
     let labels = page.split("<ol").nth(1).and_then(|list| list.split("</ol>").next()).expect("the labels");
     assert_eq!(text(labels).matches("Mark shipped").count(), 7, "{labels}");
@@ -30042,9 +30045,8 @@ async fn a_whole_batch_is_marked_shipped_at_once_and_names_what_it_could_not() {
     assert_eq!(status, StatusCode::SEE_OTHER, "{sent}");
     assert_eq!(headers["location"], uri);
 
-    let (status, _, left) = pilot
-        .send(post(uri, "shipper", "package=pkg_3&package=pkg_7&package=pkg_8&package=pkg_9&package=pkg_gone", false))
-        .await;
+    let (status, _, left) =
+        pilot.send(post(uri, "shipper", "package=pkg_3&package=pkg_7&package=pkg_8&package=pkg_9&package=pkg_gone", false)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{left}");
     let words = text(left.split(r#"role="alert""#).nth(1).and_then(|part| part.split("</div>").next()).expect("the notice"));
     for said in [
