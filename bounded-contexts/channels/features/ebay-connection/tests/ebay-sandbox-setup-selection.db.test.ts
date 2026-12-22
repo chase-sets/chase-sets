@@ -208,11 +208,9 @@ describe("eBay location created during setup", () => {
     const ebay = account();
     const open = async () =>
       (
-        await f
-          .db()
-          .query<{
-            open: number;
-          }>("SELECT count(*)::int AS open FROM pg_stat_activity WHERE datname=current_database() AND state='idle in transaction'")
+        await f.db().query<{
+          open: number;
+        }>("SELECT count(*)::int AS open FROM pg_stat_activity WHERE datname=current_database() AND state='idle in transaction'")
       ).rows[0]!.open;
     const during: Record<"read" | "write", number[]> = { read: [], write: [] };
     const read: SetupRead = async (...input) => {
@@ -247,6 +245,38 @@ describe("eBay location created during setup", () => {
     expect(await s.snapshot()).toEqual(before);
     expect((await runtime.select(s.target, requested(), context())).status).toBe("active");
     expect(ebay.write).toHaveBeenCalledTimes(1);
+  });
+
+  it("turns its own location back on when the seller disabled it, and never activates with it off", async () => {
+    const s = await setup();
+    await allow(s.target.connectionId);
+    const ebay = account();
+    const first = await s.runtime(ebay.read, ebay.write).select(s.target, requested(), context());
+    const [key] = [...ebay.keys];
+    let enabled = false;
+    let answers = false;
+    const read: SetupRead = async (url, token, signal) =>
+      url.includes("/location")
+        ? {
+            total: 1,
+            limit: 100,
+            locations: [{ ...location(key), merchantLocationStatus: enabled ? "ENABLED" : "DISABLED" }],
+          }
+        : setupRead(url, token, signal);
+    const write = vi.fn<SetupWrite>(async (url) => {
+      expect(url.endsWith(`/${key}/enable`)).toBe(true);
+      enabled = answers;
+      return "answered";
+    });
+    const before = await s.snapshot();
+    await expect(s.runtime(read, write).select(s.target, requested(1), context())).rejects.toMatchObject({
+      code: "location-unconfirmed",
+    });
+    expect(await s.snapshot()).toEqual(before);
+    answers = true;
+    const second = await s.runtime(read, write).select(s.target, requested(1), context());
+    expect(second.selection.locationPairs).toEqual(first.selection.locationPairs);
+    expect(write).toHaveBeenCalledTimes(2);
   });
 
   it("sends eBay nothing when the choice could not be saved anyway", async () => {

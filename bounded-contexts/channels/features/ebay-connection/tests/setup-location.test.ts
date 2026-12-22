@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createdLocationKey, createEbayLocation, usableShipFrom, writeEbayLocation } from "../api/setup-location";
+import {
+  createdLocationKey,
+  createEbayLocation,
+  enableEbayLocation,
+  usableShipFrom,
+  writeEbayLocation,
+} from "../api/setup-location";
 import { parseSetupCommand, parseSetupSelection } from "../domain/setup-selection";
 import { choice, grant } from "./setup-fixtures";
 
@@ -50,6 +56,20 @@ describe("eBay location creation", () => {
     expect(await writeEbayLocation("https://api.ebay.com/x", "t", "{}", soon())).toBe("answered");
     vi.unstubAllGlobals();
     expect(await createEbayLocation(grant(), "cs-key", shipFrom, AbortSignal.abort())).toBe("location-unconfirmed");
+  });
+
+  it("turns a disabled location back on by its key, sending nothing about it", async () => {
+    const answers = { 204: "location-unconfirmed", 400: "location-unconfirmed", 403: "location-permission" };
+    for (const [status, code] of Object.entries(answers)) {
+      const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: Number(status) }));
+      vi.stubGlobal("fetch", fetch);
+      expect(await enableEbayLocation(grant(), "cs-key", soon())).toBe(code);
+      const [url, init] = fetch.mock.calls[0]!;
+      expect(url).toBe("https://api.sandbox.ebay.com/sell/inventory/v1/location/cs-key/enable");
+      expect(init).toMatchObject({ method: "POST", body: null });
+    }
+    vi.unstubAllGlobals();
+    expect(await enableEbayLocation(grant(), "cs-key", AbortSignal.abort())).toBe("location-unconfirmed");
   });
 
   it("gives one storage location and address one key, and a corrected address another", () => {

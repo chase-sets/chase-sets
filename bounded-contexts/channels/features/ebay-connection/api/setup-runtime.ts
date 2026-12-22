@@ -28,6 +28,7 @@ import { readSetupLists, type SetupRead } from "./setup-listing";
 import {
   createdLocationKey,
   createEbayLocation,
+  enableEbayLocation,
   locationCreationBudgetMs,
   usableShipFrom,
   type SetupWrite,
@@ -119,8 +120,12 @@ export function createEbaySellerSetupRuntime(deps: {
     if (command.locationPairs.some(({ merchantLocationKey: key }) => key !== null && !location(key)))
       throw new EbaySetupError("invalid-selection");
     const budget = AbortSignal.timeout(locationCreationBudgetMs);
-    for (const { key, shipFrom } of requested.values())
-      if (!location(key)) unseen.set(key, await createEbayLocation(grant, key, shipFrom, budget, deps.write));
+    for (const { key, shipFrom } of requested.values()) {
+      const existing = location(key);
+      if (!existing) unseen.set(key, await createEbayLocation(grant, key, shipFrom, budget, deps.write));
+      else if (existing.merchantLocationStatus !== "ENABLED")
+        unseen.set(key, await enableEbayLocation(grant, key, budget, deps.write));
+    }
     const locationPairs = command.locationPairs.map(({ storageLocationId, merchantLocationKey }) => ({
       storageLocationId,
       merchantLocationKey: merchantLocationKey ?? requested.get(storageLocationId)!.key,
@@ -165,8 +170,10 @@ export function createEbaySellerSetupRuntime(deps: {
               const item = location(key);
               if (!item) throw new EbaySetupError(unseen.get(key) ?? "invalid-selection");
               const authority = await requireStorage(target.accountId, choice.storageLocationId);
-              // The storage location changed after its eBay location was made from it.
               const made = requested.get(choice.storageLocationId);
+              if (made && item.merchantLocationStatus !== "ENABLED")
+                throw new EbaySetupError(unseen.get(key) ?? "location-unconfirmed");
+              // The storage location changed after its eBay location was made from it.
               if (made && made.revision !== authority.revision) throw new EbaySetupError("invalid-selection");
               if (!bindings.some((binding) => binding.storageLocationId === choice.storageLocationId))
                 bindings.push({ storageLocationId: choice.storageLocationId, revision: authority.revision });

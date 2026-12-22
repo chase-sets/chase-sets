@@ -6,7 +6,7 @@ import { EbaySetupError } from "../domain/setup-material";
 export type SetupWrite = (
   url: string,
   accessToken: string,
-  body: string,
+  body: string | null,
   signal: AbortSignal,
 ) => Promise<"answered" | "refused" | "forbidden">;
 
@@ -52,15 +52,18 @@ export function createdLocationKey(
   return `cs-${createHash("sha256").update(material, "utf8").digest("hex").slice(0, 32)}`;
 }
 
-/** How long one save may spend creating eBay locations; any left over are created by the next save. */
+/** How long one save may spend on new eBay locations; any left over are finished by the next save. */
 export const locationCreationBudgetMs = 20_000;
+
+const locationUrl = ({ environment }: EbayGrant, key: string) =>
+  `${ebayHosts(environment).api}/sell/inventory/v1/location/${key}`;
 
 /**
  * Sends one creation, and says what to tell the seller if eBay's own list does not show the
  * location afterwards. This answer alone never counts as created.
  */
 export async function createEbayLocation(
-  { environment, accessToken }: EbayGrant,
+  grant: EbayGrant,
   key: string,
   { name, postalCode, country }: ChannelStorageLocationShipFrom,
   signal: AbortSignal,
@@ -73,9 +76,23 @@ export async function createEbayLocation(
     merchantLocationStatus: "ENABLED",
   });
   try {
-    const url = `${ebayHosts(environment).api}/sell/inventory/v1/location/${key}`;
-    const answer = await write(url, accessToken, body, signal);
+    const answer = await write(locationUrl(grant, key), grant.accessToken, body, signal);
     if (answer === "refused") return "location-address";
+    return answer === "forbidden" ? "location-permission" : "location-unconfirmed";
+  } catch {
+    return "location-unconfirmed";
+  }
+}
+
+/** Turns a location Chase Sets made earlier back on, when the seller disabled it and now asks for it again. */
+export async function enableEbayLocation(
+  grant: EbayGrant,
+  key: string,
+  signal: AbortSignal,
+  write: SetupWrite = writeEbayLocation,
+): Promise<EbaySetupError["code"]> {
+  try {
+    const answer = await write(`${locationUrl(grant, key)}/enable`, grant.accessToken, null, signal);
     return answer === "forbidden" ? "location-permission" : "location-unconfirmed";
   } catch {
     return "location-unconfirmed";
