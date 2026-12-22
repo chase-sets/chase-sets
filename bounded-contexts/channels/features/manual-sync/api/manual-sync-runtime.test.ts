@@ -125,6 +125,10 @@ describe("manual-sync runtime binding", () => {
                   environment: connection.environment,
                   status: scenario.status ?? connection.status,
                   created_at: connection.createdAt,
+                  bindings: connection.storageLocationIds.map((storageLocationId) => ({
+                    storageLocationId,
+                    revision: 1,
+                  })),
                 },
               ]
             : [],
