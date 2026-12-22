@@ -805,15 +805,20 @@ it.skipIf(!config)(
         console.info("b: handback to the incumbent and back on one fenced target with increasing tokens");
 
         // A host given Ordering as a wake context notifies as the incumbent
-        // does: once for each append, so once for each order of a payment.
+        // does: once for each append, so once for each order of a payment, even
+        // one it names twice. A card payment starts over a page time with
+        // microseconds, and a released request's confirmation is told again.
         await placed("ord_w", [held("r1")]);
         for (const id of ["ord_w1", "ord_w2"]) await awaiting(id);
+        await page("ord_u", "pending-payment", "2026-12-02T10:00:00.123456Z");
+        await paid("u", "created", ["ord_u"], { createdAt: "2026-12-03T10:00:00-05:00" });
+        await told("c1", "confirmed", "ord_c", "r1");
         await told("w1", "confirmed", "ord_w", "r2");
         await told("w1", "confirmed", "ord_w", "r2");
         await paid(
           "w",
           "captured",
-          ["ord_w1", "ord_w2"],
+          ["ord_w1", "ord_w2", "ord_w1"],
           {},
           { trace: { traceId: "0af7651916cd43dd8448eb211c80319c" } },
         );
@@ -839,6 +844,10 @@ it.skipIf(!config)(
           readied,
         ]);
         await parity();
+        const { rows: started } = await native.query(
+          "SELECT payment_method_category AS category,payment_deadline_policy AS policy,payment_deadline_at AS at FROM ordering_payment_deadline_inputs WHERE order_id='ord_u'",
+        );
+        expect(started).toEqual([{ category: null, policy: policy("card"), at: new Date("2026-12-02T11:00:00.123Z") }]);
         console.info("w: commit wakes");
 
         // Lost recovery markers replay every fact. The orders recorded each
@@ -999,8 +1008,9 @@ it.skipIf(!config)(
         // What the commands and tables refuse, each on its own stream: an order
         // nobody placed (deferring its second confirmation), a confirmation that
         // names another hold, a rejection of confirmed stock, a release of stock
-        // never confirmed, a blank reason and an order with a fact the aggregate
-        // does not know. For payments: a capture of one order that awaits payment
+        // never confirmed, a blank reason, a release that names another hold, a
+        // confirmation of a request the order does not have, and an order with a
+        // fact the aggregate does not know. For payments: a capture of one order that awaits payment
         // and one that does not, which takes back the first one's (deferring a
         // failure), one without an amount, one of an order nobody placed, a
         // failure at no time and a start at none. The k streams keep moving.
@@ -1016,6 +1026,8 @@ it.skipIf(!config)(
         await told("q4", "released", "ord_q", "r2");
         await told("q5", "rejected", "ord_q", "r2", { reason: " " });
         await told("q6", "confirmed", "ord_q6", "r1");
+        await told("q7", "released", "ord_q", "r1", { holdId: "hld_other" });
+        await told("q8", "confirmed", "ord_q", "r9");
         await told("k1", "confirmed", "ord_k", "r1");
         await paid("p1", "captured", ["ord_late1", "ord_late2"]);
         await paid("p1", "failed", ["ord_late2"]);
@@ -1089,25 +1101,25 @@ it.skipIf(!config)(
         "a-outputs=[1,0,2,0,1,2,0,1,1,0,1,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,1]",
         "b-incumbent=1,1",
         "b-native=applied 36 3; applied 36 2",
-        "w=applied 39 2; applied 39 1",
+        "w=applied 41 3; applied 41 2",
         "f-steps=reset,completed; reset,completed",
         "f-incumbent=completed; completed",
         'f-generation=[{"state":"active","rebuilding":false,"projection_revision":1},{"state":"active","rebuilding":false,"projection_revision":1}]',
         "f-current=current; current",
-        "f-after=applied 39 0; applied 39 0",
+        "f-after=applied 41 0; applied 41 0",
         "g-steps=reset,completed; reset,completed",
-        "g-after=applied 39 0; applied 39 0",
-        "i-raced=applied 40 1",
-        "i-again=applied 40 0; applied 40 0",
+        "g-after=applied 41 0; applied 41 0",
+        "i-raced=applied 42 1",
+        "i-again=applied 42 0; applied 42 0",
         "j-refused=page refused",
-        "j-again=applied 41 0; applied 41 1",
+        "j-again=applied 43 0; applied 43 1",
         "t-stalled=page refused; page refused",
-        "t-corrected=applied 43 1; applied 43 1",
-        "s=applied 44 0; source refused",
+        "t-corrected=applied 45 1; applied 45 1",
+        "s=applied 46 0; source refused",
         "s-incumbent=stalled",
-        "s-mended=applied 44 0; applied 44 1",
-        "d=applied 59 8; applied 59 7",
-        'd-blocked-reservation=[["inventory.reservation-q1",1],["inventory.reservation-q2",0],["inventory.reservation-q3",0],["inventory.reservation-q4",0],["inventory.reservation-q5",0],["inventory.reservation-q6",0]]',
+        "s-mended=applied 46 0; applied 46 1",
+        "d=applied 63 10; applied 63 7",
+        'd-blocked-reservation=[["inventory.reservation-q1",1],["inventory.reservation-q2",0],["inventory.reservation-q3",0],["inventory.reservation-q4",0],["inventory.reservation-q5",0],["inventory.reservation-q6",0],["inventory.reservation-q7",0],["inventory.reservation-q8",0]]',
         'd-blocked-payment=[["payments.payment-pay_p1",1],["payments.payment-pay_p2",0],["payments.payment-pay_p3",0],["payments.payment-pay_p4",0],["payments.payment-pay_p5",0]]',
         "d-retry-reservation=still blocked",
         "d-retry-reservation-incumbent=still-blocked",
