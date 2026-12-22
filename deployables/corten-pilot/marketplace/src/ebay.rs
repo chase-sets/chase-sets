@@ -356,7 +356,7 @@ impl EbaySalesScreen {
 
     /// Something to say; else the panel is empty.
     pub fn shown(&self) -> bool {
-        self.failed || self.needs_access() || self.reads()  || self.sales.to_check.count > 0
+        self.failed || self.needs_access() || self.reads() || self.sales.to_check.count > 0
     }
 }
 
