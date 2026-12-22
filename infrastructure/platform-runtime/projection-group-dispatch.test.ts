@@ -17,7 +17,7 @@ const OWNER = "native-affected-line-" + "a".repeat(32);
 const HOST_LINE = "fingerprint v1 build=abc target=platform-operations\n";
 
 describe("multi-source group socket", () => {
-  function socket(members = 2) {
+  function socket(members = 2, budgets: readonly number[] = []) {
     const writes: string[] = [];
     const peer = new Duplex({
       allowHalfOpen: true,
@@ -28,11 +28,15 @@ describe("multi-source group socket", () => {
       },
     });
     const connect = vi.spyOn(net, "createConnection").mockReturnValue(peer as net.Socket);
-    const port = createGroupProjectionSocket("/private/fixture.sock", "affected-line", members);
+    const port = createGroupProjectionSocket("/private/fixture.sock", "affected-line", members, budgets);
     return { connect, peer, writes, port };
   }
-  async function answer(reply: string, call: (port: GroupProjectionPort) => Promise<unknown>) {
-    const { connect, peer, writes, port } = socket();
+  async function answer(
+    reply: string,
+    call: (port: GroupProjectionPort) => Promise<unknown>,
+    budgets: readonly number[] = [],
+  ) {
+    const { connect, peer, writes, port } = socket(2, budgets);
     try {
       const result = call(port);
       peer.push(reply);
@@ -84,6 +88,34 @@ describe("multi-source group socket", () => {
         error: expect.objectContaining({ message: expect.stringMatching("unavailable") }),
       });
     }
+  });
+
+  it("lets a cascading member report up to its budget of refreshes beyond its events", async () => {
+    const run = (reply: string) => answer(reply, (port) => port.run(HOST_LINE, signal()), [0, 100]);
+    // The second member's page plus its budget, and more refreshes than events behind its checkpoint.
+    expect((await run(`applied ${OWNER} 7 2 40 3 150 200\n`)).result).toMatchObject({
+      value: {
+        members: [
+          { checkpoint: 40n, processed: 3 },
+          { checkpoint: 150n, processed: 200 },
+        ],
+      },
+    });
+    for (const bad of [
+      // Beyond a page plus the budget, beyond the checkpoint plus the budget, and a page too many on the member
+      // without one.
+      `applied ${OWNER} 7 2 40 3 150 201\n`,
+      `applied ${OWNER} 7 2 40 3 5 106\n`,
+      `applied ${OWNER} 7 1 400 101\n`,
+    ]) {
+      const { result } = await run(bad);
+      expect(result, bad).toMatchObject({
+        error: expect.objectContaining({ message: expect.stringMatching("unavailable") }),
+      });
+    }
+    // One budget for each member, or none, each from 0 to 899.
+    for (const budgets of [[100], [0, 0, 0], [0, -1], [0, 900], [0, 1.5]])
+      expect(() => createGroupProjectionSocket("/p.sock", "affected-line", 2, budgets)).toThrow();
   });
 
   it("parses each recovery step and names its member on a retry", async () => {
@@ -165,7 +197,15 @@ describe("multi-source group dispatch", () => {
     } as HostDatabases,
   };
 
-  function fixture() {
+  // The binding whose second member cascades by `budget`.
+  const cascading = (budget: number): GroupBinding => ({
+    ...binding,
+    members: [members[0]!, { ...members[1]!, cascadeBudget: budget }],
+  });
+
+  // With `budget`, the second member's subscription cascades by it, and so does its binding.
+  function fixture(budget?: number) {
+    const bound = budget === undefined ? binding : cascading(budget);
     // `marker` null stands for a checkpoint with no recovery marker; otherwise the marker covers it.
     const state = members.map(() => ({
       position: 5n,
@@ -190,6 +230,7 @@ describe("multi-source group dispatch", () => {
       checkpointKey: m.checkpointKey,
       order: m.order,
       eventTypes: [...m.eventTypes],
+      ...(i === 1 && budget !== undefined ? { projectionCascadeChunkSize: budget } : {}),
       nativeHost: true,
       handlers: {},
       refreshStatus: async () => status(i),
@@ -219,7 +260,7 @@ describe("multi-source group dispatch", () => {
       refreshStatus: async () => ({ storedProjectionRevision: 1, revisionSyncToken: { activeGeneration: "1" } }),
       getStatus: () => ({ subscriptions: members.map((_, i) => status(i)) }),
     } as unknown as ContextProjectionGroup;
-    const fingerprint = groupHostFingerprint({ ...host, binding });
+    const fingerprint = groupHostFingerprint({ ...host, binding: bound });
     // The host applies each listed member: its checkpoint moves to `to` under the
     // reply's owner and fence.
     let fence = 1n;
@@ -244,7 +285,7 @@ describe("multi-source group dispatch", () => {
       retry: vi.fn<GroupProjectionPort["retry"]>(async () => ({ kind: "contended" as const })),
     };
     const publish = vi.fn(async () => true);
-    const dispatch = createGroupProjectionDispatch({ projectionGroups: [group], binding, port, publish, host });
+    const dispatch = createGroupProjectionDispatch({ projectionGroups: [group], binding: bound, port, publish, host });
     return { state, group, fingerprint, apply, port, publish, dispatch };
   }
 
@@ -285,6 +326,44 @@ describe("multi-source group dispatch", () => {
     expect(f.port.run).toHaveBeenCalledTimes(1);
     // A checkpoint that is not one of the group's members is refused.
     await expect(f.dispatch.pass({ checkpointKey: "other:ordering:v1" })).rejects.toThrow("handback");
+  });
+
+  it("binds a cascading member at its subscription's chunk size and accepts up to that many refreshes", async () => {
+    const f = fixture(10);
+    // The budget is the worker's own setting: the host's line does not carry it.
+    expect(f.fingerprint).toBe(fixture().fingerprint);
+    // The second member applied its 4 events and 10 refreshes for the event it stopped at.
+    f.port.run.mockImplementationOnce(async () => {
+      const reply = f.apply([9n, 9n]);
+      return { ...reply, members: [reply.members[0]!, { checkpoint: 9n, processed: 14 }] };
+    });
+    await expect(f.dispatch.pass()).resolves.toMatchObject({ kind: "applied", processed: 18 });
+    // One refresh more than its budget is refused.
+    for (const s of f.state) s.head = 12n;
+    f.port.run.mockImplementationOnce(async () => {
+      const reply = f.apply([12n, 12n]);
+      return { ...reply, members: [reply.members[0]!, { checkpoint: 12n, processed: 14 }] };
+    });
+    await expect(f.dispatch.pass()).rejects.toThrow("handback");
+    // A budget other than the member's chunk size, on a member that does not cascade, or missing is refused, and
+    // the host's line refuses a budget outside 1 to 899.
+    const make = (b: GroupBinding, group = f.group) =>
+      createGroupProjectionDispatch({ projectionGroups: [group], binding: b, port: f.port, publish: f.publish, host });
+    for (const b of [
+      binding,
+      cascading(11),
+      {
+        ...binding,
+        members: [
+          { ...members[0]!, cascadeBudget: 10 },
+          { ...members[1]!, cascadeBudget: 10 },
+        ],
+      },
+    ])
+      expect(() => make(b)).toThrow("handback");
+    expect(() => make(cascading(10), fixture().group)).toThrow("handback");
+    for (const budget of [0, 900, 1.5])
+      expect(() => groupHostFingerprint({ ...host, binding: cascading(budget) })).toThrow();
   });
 
   it("runs a member whose checkpoint never left 0 without a recovery marker, and refuses one past 0", async () => {

@@ -265,7 +265,7 @@
       "podLabels": {}
     }
   },
-  "stagingApiEnv": [
+  "stagingEbayEnv": [
     {
       "name": "EBAY_APPLICATION_CLIENT_ID",
       "secret": true,
@@ -280,7 +280,9 @@
       "name": "EBAY_OAUTH_RUNAME",
       "secret": true,
       "secretKey": "EBAY_SANDBOX_RUNAME"
-    },
+    }
+  ],
+  "stagingApiEnv": [
     {
       "name": "EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON",
       "secret": true,
@@ -396,6 +398,43 @@
         "enabled": false,
         "clusterIssuer": "",
         "dnsNames": []
+      }
+    },
+    "uploads": {
+      "connector": {
+        "service": "platform-api",
+        "maxBodySize": "32m",
+        "paths": ["/channel-connector/oauth/connections"]
+      },
+      "catalog-observations": {
+        "service": "platform-api",
+        "maxBodySize": "3m",
+        "paths": ["/api/public/catalog/operator-session"]
+      },
+      "seller-files": {
+        "service": "marketplace-corten",
+        "maxBodySize": "34m",
+        "paths": [
+          "/account/channels",
+          "/account/bulk-reprice",
+          "/account/inventory/imports",
+          "/account/inventory/switching"
+        ]
+      },
+      "seller-photos": {
+        "service": "marketplace-corten",
+        "maxBodySize": "61m",
+        "paths": ["/account/listings", "/account/sell-list/evidence", "/account/support"]
+      },
+      "held-sets": {
+        "service": "admin-corten",
+        "maxBodySize": "17m",
+        "paths": ["/catalog/scopes/sync-batches"]
+      },
+      "return-photos": {
+        "service": "admin-corten",
+        "maxBodySize": "101m",
+        "paths": ["/commerce/return-intake"]
       }
     },
     "hosts": []
@@ -1794,6 +1833,10 @@
         {
           "name": "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE",
           "value": ""
+        },
+        {
+          "name": "CHASE_SETS_MARKETPLACE_INDEXING",
+          "value": "false"
         },
         {
           "name": "CHASE_SETS_RUNTIME_PROFILE",

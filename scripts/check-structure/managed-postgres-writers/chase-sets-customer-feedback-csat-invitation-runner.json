@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/customer-feedback/features/csat/read-model/csat-invitation-runner",
+  "holds": "The Customer Feedback CSAT invitation runner holds the invitation insert and guarded updates, the response privacy audit insert and the truncating reset, and reads the shared Fact and Customer Feedback's policy documents.",
+  "manifest": "6c3481506af7435a04b610abc4085e45cdee7cf3dcbd11d9151f6d6f9f0eac7d",
+  "consumers": {
+    "examples/customer_feedback_csat_invitation_runner_parity.rs": "9489c4e3beebf37fdd3388d290ff78ec46ec1f0fe21216273a424f82c2feaf66",
+    "src/lib.rs": "9fe26cd04d125e95a75122b3c8a35a17816f760dcea24faa85cad0226fa2e03b",
+    "src/policy.rs": "f9f9c8d3aa8560d7a4656949bc15c69aef3bc4128406288ac1eadea71402d639",
+    "src/postgres.rs": "93e69a7459569e6b6236c4ce75668094d5963b0ff87a4616db80d30816099a7d",
+    "src/tests.rs": "b9a0bec4eea9b54b882eb079f6698ed5f624b978d7cf8ece49ed07133d8fc1ac"
+  }
+}

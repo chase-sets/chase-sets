@@ -313,7 +313,7 @@ export default {
       startPath: "/account/channels",
       role: "seller",
       host: "marketplace",
-      goal: "Find the eBay Sandbox connection options. Explain what connecting would allow, whether authorization is available, and whether connecting would start syncing or publishing. Do not authorize, disconnect, or leave this site.",
+      goal: "Find the eBay connection options. Explain what connecting would allow, whether authorization is available, and whether connecting would start syncing or publishing. Do not authorize, disconnect, or leave this site.",
       checks: ["authorization-state", "consent-scope", "setup-boundary"],
       oracle: {
         "authorization-state":

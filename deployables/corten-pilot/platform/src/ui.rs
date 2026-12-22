@@ -20,6 +20,7 @@ pub mod checkboxes;
 pub mod combobox;
 pub mod dialog;
 pub mod dropdown_menu;
+pub mod empty_state;
 pub mod field;
 pub mod icon;
 pub mod input;
@@ -64,6 +65,7 @@ pub const COMPONENTS: &[Component] = &[
     combobox::Combobox,
     dialog::Dialog,
     dropdown_menu::DropdownMenu,
+    empty_state::EmptyState,
     field::Field,
     icon::Icon,
     input::Input,

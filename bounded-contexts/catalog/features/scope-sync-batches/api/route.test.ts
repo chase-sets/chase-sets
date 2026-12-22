@@ -324,6 +324,81 @@ describe("Scope Sync Batch routes", () => {
     },
   );
 
+  it("quotes a Lorcana set beside a no-equivalent duplicate scope, counting only the mapped scope", async () => {
+    const records = ["scope-synthetic", "scope-synthetic-duplicate"].map((scope_record_id) => ({
+      scope_record_id,
+      product_domain: "lorcana",
+      scope_kind: "set",
+      lifecycle_status: "active",
+    }));
+    const unit_key = "scrydex:lorcana:single-card:source-observation-import";
+    const mapped = {
+      scope_record_id: "scope-synthetic",
+      provider_key: "scrydex",
+      unit_key,
+      set_id: null,
+      set_name: "TFC",
+    };
+    const noEquivalent = {
+      scope_record_id: "scope-synthetic-duplicate",
+      provider_key: "scrydex",
+      unit_key,
+      set_id: null,
+      set_name: null,
+      disposition: "no-equivalent",
+      disposition_reason: "duplicate of the seeded scope",
+    };
+    const quote = async (mappings: readonly object[]) => {
+      const history = periodHistoryPool(periodUsage(0));
+      const fetch = vi.fn<typeof globalThis.fetch>(async () => {
+        throw new Error("Unexpected synthetic provider call");
+      });
+      const counts = createScopeSyncCountRuntime({
+        pool: {
+          query: async (sql: string) => {
+            if (sql.includes("FROM catalog_scope_records")) return { rows: records };
+            if (sql.includes("FROM catalog_provider_scope_mappings")) return { rows: mappings };
+            throw new Error("Unexpected membership read");
+          },
+        } as never,
+        store: createCountStore(history.pool, "synthetic-slot", () => periodAt),
+        environment: "staging",
+        accountRevision: "synthetic",
+        profiles: {
+          listProfileVersions: async () =>
+            catalogProviderIntegrationProfileVersions.filter((version) => version.providerKey === "scrydex"),
+        } as never,
+        adapterOptions: { fetch },
+        now: () => periodAt,
+      });
+      const response = await app(counts, countActor("platform-admin")).request("/counts/quote", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "http://localhost" },
+        body: JSON.stringify({
+          selection: { mode: "matching-scope", query: { productDomain: "lorcana", scopeKind: "set" } },
+        }),
+      });
+      expect(fetch).not.toHaveBeenCalled();
+      return { status: response.status, body: await response.json() };
+    };
+    const withDisposition = await quote([mapped, noEquivalent]);
+    expect(withDisposition.status, JSON.stringify(withDisposition.body)).toBe(200);
+    expect(withDisposition.body.targets).toEqual([
+      expect.objectContaining({
+        scopeRecordId: "scope-synthetic",
+        query: expect.objectContaining({ parentValue: "TFC" }),
+      }),
+    ]);
+    // The disposition is part of the membership, so it changes the quote's fingerprint.
+    const without = await quote([mapped]);
+    expect(without.status).toBe(200);
+    expect(without.body.membershipFingerprint).not.toBe(withDisposition.body.membershipFingerprint);
+    // The same mapping without a disposition still refuses for its missing coordinates.
+    const undispositioned = await quote([mapped, { ...noEquivalent, disposition: null, disposition_reason: null }]);
+    expect(undispositioned.status).toBe(409);
+    expect(undispositioned.body.error.reason).toBe("provider-set-id-missing");
+  });
+
   it("a staging acquire whose retained usage goes missing or stale refuses usage-period-cap with zero sends", async () => {
     const quotedAt = "2026-10-13T08:03:00.000Z";
     const record = {

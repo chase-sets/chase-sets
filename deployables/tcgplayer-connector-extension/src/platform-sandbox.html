@@ -5,10 +5,18 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Chase Sets platform</title>
     <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+      html,
       body {
-        min-width: 18rem;
         margin: 0;
-        padding: 1rem;
+        overflow-x: hidden;
+      }
+      body {
+        padding: 0.75rem;
         font:
           14px/1.4 system-ui,
           sans-serif;
@@ -16,15 +24,16 @@
         background: #f8f5f1;
       }
       h1 {
-        margin: 0 0 0.75rem;
+        margin: 0 0 0.5rem;
         font-size: 1rem;
       }
       section {
         margin-top: 0.5rem;
-        padding: 0.65rem;
+        padding: 0.6rem 0.65rem;
         border: 1px solid #e5ded4;
         border-radius: 0.6rem;
         background: #fff;
+        overflow-wrap: anywhere;
       }
       .label {
         font-weight: 650;
@@ -33,13 +42,34 @@
         margin-top: 0.15rem;
         color: #4b5563;
       }
-      button {
+      .detail {
+        margin: 0.5rem 0 0;
+        padding: 0.5rem 0.6rem;
+        border-radius: 0.4rem;
+        color: #7c2d12;
+        background: #fff7ed;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
         margin-top: 0.75rem;
+      }
+      button {
         border: 0;
         border-radius: 0.4rem;
         padding: 0.45rem 0.7rem;
+        font: inherit;
         color: #fff;
         background: #4338ca;
+        cursor: pointer;
+      }
+      button.secondary {
+        color: #1d183f;
+        background: #e5ded4;
+      }
+      [hidden] {
+        display: none !important;
       }
     </style>
   </head>
@@ -48,15 +78,18 @@
       <h1>Chase Sets platform extension</h1>
       <section>
         <div class="label">Seller connection</div>
-        <div class="state" id="seller">Checking…</div>
+        <div class="state" id="seller" role="status">Checking...</div>
+        <p class="detail" id="seller-detail" role="alert" hidden></p>
       </section>
       <section>
         <div class="label">Catalog operator</div>
-        <div class="state" id="catalog">Checking…</div>
+        <div class="state" id="catalog">Checking...</div>
       </section>
-      <button id="refresh" type="button">Refresh status</button>
-      <button id="pair" type="button">Pair seller</button>
-      <button id="permissions" type="button">Allow order access</button>
+      <div class="actions">
+        <button id="pair" type="button" hidden>Pair this browser</button>
+        <button id="permissions" type="button" class="secondary">Allow order access</button>
+        <button id="refresh" type="button" class="secondary">Refresh status</button>
+      </div>
     </main>
     <script type="module" src="/sandbox.js"></script>
   </body>

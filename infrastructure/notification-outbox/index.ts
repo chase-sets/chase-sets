@@ -28,6 +28,23 @@ const DEFAULT_MAX_ATTEMPTS = 5;
 const DEFAULT_BATCH_SIZE = 50;
 const DEFAULT_CLAIM_TTL_MS = 60_000;
 const STRANDED_SENDING_LAST_ERROR = "attempts exhausted after crash";
+/**
+ * How long a terminal delivery stays in the outbox before the shared
+ * retention sweep deletes it (platform-runtime's
+ * `sharedNotificationOutboxRetentionSweep`). A projection replay that reaches
+ * a fact older than this can no longer find the sent row its delivery id
+ * names, so it inserts a new pending row.
+ */
+export const NOTIFICATION_OUTBOX_TERMINAL_RETENTION = "30 days";
+/**
+ * The error recorded on a pending delivery that was created at least
+ * `NOTIFICATION_OUTBOX_TERMINAL_RETENTION` after its source fact occurred.
+ * A first apply happens soon after its fact; only a replay past the sweep,
+ * or a projection reaching facts that old for the first time, writes such a
+ * row, and its notification is no longer current. The dispatcher marks it
+ * failed without sending it.
+ */
+export const REPLAYED_AFTER_RETENTION_LAST_ERROR = "not sent: created after the outbox retention horizon";
 
 export const notificationOutboxSchemaSql = `CREATE TABLE IF NOT EXISTS ${DEFAULT_TABLE_NAME} (
   outbox_id bigserial PRIMARY KEY,
@@ -206,6 +223,27 @@ export function createPostgresNotificationOutbox(options: PostgresNotificationOu
            WHERE outbox.outbox_id = exhausted.outbox_id
            RETURNING outbox.outbox_id
          ),
+         replayed AS (
+           SELECT outbox_id
+           FROM ${tableName}
+           WHERE status = 'pending'
+             AND next_attempt_at <= $1::timestamptz
+             AND created_at >= source_occurred_at + $6::interval
+           ORDER BY next_attempt_at ASC, outbox_id ASC
+           LIMIT $2
+           FOR UPDATE SKIP LOCKED
+         ),
+         -- PostgreSQL runs a data-modifying WITH to completion whether or not
+         -- the query reads it; the claim below excludes these rows itself.
+         suppressed AS (
+           UPDATE ${tableName} AS outbox
+           SET status = 'failed',
+               last_error = $7,
+               updated_at = $1
+           FROM replayed
+           WHERE outbox.outbox_id = replayed.outbox_id
+           RETURNING outbox.outbox_id
+         ),
          claimable AS (
            SELECT outbox_id
            FROM ${tableName}
@@ -214,6 +252,7 @@ export function createPostgresNotificationOutbox(options: PostgresNotificationOu
                  status = 'pending'
                  AND next_attempt_at <= $1::timestamptz
                  AND attempt_count < max_attempts
+                 AND created_at < source_occurred_at + $6::interval
                )
                OR (
                  status = 'sending'
@@ -254,7 +293,15 @@ export function createPostgresNotificationOutbox(options: PostgresNotificationOu
            outbox.updated_at,
            outbox.next_attempt_at,
            outbox.last_error`,
-        [claimStartedAt, limit, input.claimOwnerId, claimedUntil, STRANDED_SENDING_LAST_ERROR],
+        [
+          claimStartedAt,
+          limit,
+          input.claimOwnerId,
+          claimedUntil,
+          STRANDED_SENDING_LAST_ERROR,
+          NOTIFICATION_OUTBOX_TERMINAL_RETENTION,
+          REPLAYED_AFTER_RETENTION_LAST_ERROR,
+        ],
       );
 
       return result.rows.map(rowToClaimedNotificationDelivery);

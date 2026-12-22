@@ -2,9 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import { isTransientProjectionError } from "@chase-sets/event-core/projector";
 import { isPgRetryableTransientError } from "@chase-sets/event-core-postgres";
 import {
+  buildIdentityRiskAlertProjectionHandlers,
   buildMarketplaceRiskAlertProjectionHandlers,
   buildPaymentsRiskAlertProjectionHandlers,
-  buildRiskAlertProjectionHandlers,
+  buildPlatformOperationsRiskAlertProjectionHandlers,
 } from "./projection";
 
 function createDb() {
@@ -269,7 +270,12 @@ describe("risk alert projection", () => {
 
   it("creates threshold alerts with evidence and records manual operator actions", async () => {
     const db = createDb();
-    const handlers = buildRiskAlertProjectionHandlers(db as never);
+    const handlers = {
+      ...buildIdentityRiskAlertProjectionHandlers(db as never),
+      ...buildMarketplaceRiskAlertProjectionHandlers(db as never),
+      ...buildPaymentsRiskAlertProjectionHandlers(db as never),
+      ...buildPlatformOperationsRiskAlertProjectionHandlers(db as never),
+    };
 
     await handlers["identity.account.created"]!(
       event("identity.account.created", { accountId: "acc_seller", createdAt: "2026-07-01T00:00:00.000Z" }),

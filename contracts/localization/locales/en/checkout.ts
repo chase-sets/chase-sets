@@ -38,6 +38,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.cart.ui.cartPage.buy.cart": "Buy cart",
   "checkout.features.cart.ui.cartPage.cart.update.pending": "Updating cart",
   "checkout.features.cart.ui.cartPage.cart.update.pending.title": "Your cart is catching up",
+  "checkout.features.cart.ui.cartPage.cart.update.pending.description": "{title}: {message}",
   "checkout.features.cart.ui.cartPage.cart.update.refreshing": "Refreshing cart",
   "checkout.features.cart.ui.cartPage.checkout.issue": "Checkout issue",
   "checkout.features.cart.ui.cartPage.decrease": "Decrease",

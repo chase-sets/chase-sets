@@ -3,6 +3,11 @@ import {
   decodeStagedImportDispatchPolicyResponse,
   stagedImportMaxBatchRows,
 } from "../../connector-feed/domain/staged-import-dispatch-policy";
+import {
+  decodeStagedLiveBasis,
+  stagedLiveBasisMaxEncodedBytes,
+  type StagedLiveBasis,
+} from "../../connector-feed/domain/staged-live-basis";
 import type { ChannelListingDelistDirective } from "../../listing-composition/domain/contracts";
 import { canonicalJson } from "../../outbound-sync/domain/validation";
 import type { StagedHoldReason } from "../../outbound-sync/domain/contracts";
@@ -16,6 +21,7 @@ import {
   isTcgplayerStagedSkuRowId,
   readStagedExport,
   preflightTcgplayerStagedImport,
+  tcgplayerStagedRowOf,
   TcgplayerStagedImportReadbackError,
   type TcgplayerStagedImportReadback,
 } from "./tcgplayer-staged-import-readback-verdict";
@@ -61,6 +67,12 @@ export type StagedBasisRun = Readonly<{
       csvRow: Readonly<Record<string, string>> | null;
     }>)[];
   composedRows: readonly Readonly<Record<string, string>>[];
+  /**
+   * The members TCGplayer's sparse Staged list did not hold at the basis read, by operation id. Their basis is the
+   * seller's stored Live export, so the bracket requires each to be still absent before the write and to appear,
+   * with exactly the composed change, after it. Like `seller`, it is not part of the batch digest the server binds.
+   */
+  absentFromStaged: readonly string[];
 }>;
 
 type Held = Readonly<{
@@ -115,7 +127,7 @@ async function boundedText(response: Response, maxBytes: number): Promise<string
 async function current(ports: Ports) {
   const { reservation, members } = ports.unit;
   const requestNonce = crypto.randomUUID().replaceAll("-", "");
-  const query = new URLSearchParams({ reservationId: reservation.reservationId, requestNonce, basis: "current" });
+  const query = new URLSearchParams({ reservationId: reservation.reservationId, requestNonce, basis: "sparse-staged" });
   const response = await ports.request(
     new Request(`${ports.platformOrigin}/channel-connector/oauth/tcgplayer-staged-import-dispatch-policy?${query}`, {
       redirect: "error",
@@ -128,8 +140,12 @@ async function current(ports: Ports) {
     await response.body?.cancel().catch(() => {});
     return response.status === 401 ? held("session") : changed();
   }
-  // The policy has the same 8 KiB envelope as dispatch; each claimed link adds a bounded row.
-  const text = await boundedText(response, 8192 + Math.min(stagedImportMaxBatchRows, members.length) * 4096);
+  // The policy has the same 8 KiB envelope as dispatch; each claimed link adds a bounded row and its Live basis,
+  // which the server sends only within the same encoded bound the decoder enforces.
+  const text = await boundedText(
+    response,
+    8192 + Math.min(stagedImportMaxBatchRows, members.length) * (4096 + stagedLiveBasisMaxEncodedBytes),
+  );
   if (!text) return held("unavailable");
   const body = closedRecord(JSON.parse(text), ["dispatch", "maxRows", "members", "seller"]);
   const dispatch = decodeStagedImportDispatchPolicyResponse(body.dispatch);
@@ -149,6 +165,7 @@ async function current(ports: Ports) {
   if (members.length > body.maxRows) return held("batch");
   if (!Array.isArray(body.members) || body.members.length !== members.length) return changed();
   const targets: Target[] = [];
+  const live = new Map<string, Readonly<{ basis: StagedLiveBasis; chaseSetsPriceAmountMinor: number | null }>>();
   const links = new Map<string, string>();
   const unlinked: string[] = [];
   const invalid: string[] = [];
@@ -165,8 +182,18 @@ async function current(ports: Ports) {
       "listingRevision",
       "externalListingId",
       "current",
+      "liveBasis",
+      "chaseSetsPriceAmountMinor",
     ]);
     const member = members.find((item) => item.operationId === row.operationId);
+    const own = row.chaseSetsPriceAmountMinor;
+    if (own !== null && !(typeof own === "number" && Number.isSafeInteger(own) && own >= 0)) return changed();
+    let basis: StagedLiveBasis;
+    try {
+      basis = decodeStagedLiveBasis(row.liveBasis);
+    } catch {
+      return changed();
+    }
     if (
       !member ||
       !("desiredStateSequence" in member) ||
@@ -182,6 +209,7 @@ async function current(ports: Ports) {
       return changed();
     if (seen.has(member.operationId)) return changed();
     seen.add(member.operationId);
+    live.set(member.operationId, { basis, chaseSetsPriceAmountMinor: own as number | null });
     if (row.externalListingId === null) {
       unlinked.push(member.operationId);
       continue;
@@ -227,6 +255,7 @@ async function current(ports: Ports) {
   return {
     kind: "current" as const,
     targets,
+    live,
     policy: dispatch.policy,
     maxRows: body.maxRows,
     pairingId: dispatch.pairingId,
@@ -242,7 +271,8 @@ function same(before: Current, after: Current | Held) {
     before.maxRows === after.maxRows &&
     before.pairingId === after.pairingId &&
     before.seller === after.seller &&
-    canonicalJson(before.targets) === canonicalJson(after.targets)
+    canonicalJson(before.targets) === canonicalJson(after.targets) &&
+    canonicalJson([...before.live]) === canonicalJson([...after.live])
   );
 }
 
@@ -320,6 +350,42 @@ async function read(ports: Ports) {
   }
 }
 
+type StagedListing = Readonly<{
+  externalKey: string;
+  totalQuantity: number;
+  pendingQuantityDelta: number;
+  priceAmountMinor: number | null;
+  referenceColumns: Readonly<Record<string, string>>;
+}>;
+
+/**
+ * Why a member that TCGplayer's sparse Staged list already holds cannot be composed, or null when its staged row
+ * may be replaced. A row is someone else's pending change when it carries a quantity delta, or a price that is
+ * neither Live's (from a fresh stored Live export) nor the price Chase Sets itself last proved for the listing.
+ * Without a fresh Live export such a price cannot be told apart from a foreign edit, so the member waits for one.
+ *
+ * After a Move to Live a moved row either leaves Staged (the member is then absent, and its Live basis waits for an
+ * export captured after the move) or stays with nothing pending at the moved price, which is Chase Sets' own proven
+ * price. Both are accepted here.
+ * TODO: accept only the behavior the Move to Live qualification records in `stagedAfterMove`
+ * (`TcgplayerMoveToLiveQualification`, added by https://github.com/chase-sets/chase-sets/pull/13219) once this
+ * composition reads that qualification.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12495
+ */
+function foreignPending(
+  staged: StagedListing,
+  live: StagedLiveBasis,
+  chaseSetsPriceAmountMinor: number | null,
+): StagedHoldReason | null {
+  if (staged.pendingQuantityDelta !== 0) return "pending";
+  if (staged.priceAmountMinor === null) return "invalid";
+  if (chaseSetsPriceAmountMinor !== null && staged.priceAmountMinor === chaseSetsPriceAmountMinor) return null;
+  if (live.state === "fresh") return live.priceAmountMinor === staged.priceAmountMinor ? null : "pending";
+  // Staged holds the listing while Live does not: a staged change Chase Sets did not make.
+  if (live.state === "missing") return "pending";
+  return "liveSnapshot";
+}
+
 async function compose(
   ports: Ports,
   current: Current,
@@ -331,27 +397,21 @@ async function compose(
   // Signed in only once the readback parsed and proved its rows: an empty body or a sign-in page
   // served as CSV is no observation, since it cannot be told apart from an outage reliably.
   await ports.signedIn?.(true);
-  const links = new Map<
-    string,
-    {
-      externalKey: string;
-      totalQuantity: number;
-      priceAmountMinor: number | null;
-      referenceColumns: Readonly<Record<string, string>>;
-    }
-  >();
+  const links = new Map<string, StagedListing>();
   for (const record of pre.rows) {
     // A row the import cannot address by SKU is never a target; it stays in the readback for the bracket.
     if (!isTcgplayerStagedSkuRowId(record.id)) continue;
     const referenceColumns = { ...record.sellerColumns, ...record.marketColumns };
     const stock = normalizeTcgplayerExportRow(referenceColumns);
     if (stock.kind !== "observed") return incomplete();
-    if (stock.pendingQuantityDelta !== 0) return held("pending");
+    // A pending change on a row that is not a member is someone else's: it stays in the foreign set, which the
+    // bracket proves unchanged, and holds nothing.
     const externalKey = `product:${stock.sku.id}`;
     const key = tcgplayerExternalListingId(externalKey, referenceColumns.Condition || null);
     links.set(key, {
       externalKey,
       totalQuantity: stock.totalQuantity,
+      pendingQuantityDelta: stock.pendingQuantityDelta,
       priceAmountMinor: stock.askingPriceMinor,
       referenceColumns,
     });
@@ -359,11 +419,55 @@ async function compose(
   const members: StagedBasisRun["members"][number][] = [];
   const memberReasons = new Map<string, StagedHoldReason>();
   const projections = [];
+  const absentFromStaged: string[] = [];
   for (const target of targets) {
-    const row = links.get(target.externalListingId);
-    if (!row || row.priceAmountMinor === null) {
-      memberReasons.set(target.operationId, row ? "invalid" : "absent");
-      continue;
+    const live = current.live.get(target.operationId)!;
+    const staged = links.get(target.externalListingId);
+    let row: Readonly<{
+      externalKey: string;
+      totalQuantity: number;
+      priceAmountMinor: number;
+      referenceColumns: Readonly<Record<string, string>>;
+    }>;
+    if (staged) {
+      const reason = foreignPending(staged, live.basis, live.chaseSetsPriceAmountMinor);
+      if (reason || staged.priceAmountMinor === null) {
+        memberReasons.set(target.operationId, reason ?? "invalid");
+        continue;
+      }
+      row = { ...staged, priceAmountMinor: staged.priceAmountMinor };
+    } else {
+      // Not in the sparse Staged list: the basis is the seller's stored Live export, when it is fresh.
+      const basis = live.basis;
+      if (basis.state !== "fresh") {
+        memberReasons.set(target.operationId, basis.state === "missing" ? "absent" : "liveSnapshot");
+        continue;
+      }
+      if (basis.priceAmountMinor === null) {
+        memberReasons.set(target.operationId, "invalid");
+        continue;
+      }
+      // The row as the pinned Staged header names it; a Live export without one of its columns is not this contract.
+      const shaped = tcgplayerStagedRowOf(ports.reader.header, {
+        ...basis.referenceColumns,
+        "Total Quantity": String(basis.totalQuantity),
+        "Add to Quantity": "0",
+        "TCG Marketplace Price": formatTcgplayerMinorUnits(basis.priceAmountMinor),
+      });
+      const externalKey = shaped ? `product:${shaped.id}` : null;
+      if (
+        !shaped ||
+        !externalKey ||
+        tcgplayerExternalListingId(externalKey, shaped.sellerColumns.Condition || null) !== target.externalListingId
+      )
+        return held("unavailable");
+      row = {
+        externalKey,
+        totalQuantity: basis.totalQuantity,
+        priceAmountMinor: basis.priceAmountMinor,
+        referenceColumns: { ...shaped.sellerColumns, ...shaped.marketColumns },
+      };
+      absentFromStaged.push(target.operationId);
     }
     const csvRow = {
       ...row.referenceColumns,
@@ -375,7 +479,7 @@ async function compose(
       basisTotalQuantity: row.totalQuantity,
       basisPriceAmountMinor: row.priceAmountMinor,
     };
-    projections.push({ ...before, csvRow });
+    projections.push({ ...before, ...(staged ? {} : { basisAbsentFromStaged: true as const }), csvRow });
     const satisfied =
       row.totalQuantity === target.targetQuantity && row.priceAmountMinor === target.targetPriceAmountMinor;
     members.push({ ...target, ...before, csvRow: satisfied ? null : csvRow });
@@ -389,9 +493,11 @@ async function compose(
   const run = { connectionId, reservationId, pairingId: current.pairingId, members, composedRows };
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonicalJson(run)));
   const batchDigest = Array.from(new Uint8Array(bytes), (n) => n.toString(16).padStart(2, "0")).join("");
-  return { kind: "composed" as const, run: { ...run, batchDigest, seller } satisfies StagedBasisRun };
+  return {
+    kind: "composed" as const,
+    run: { ...run, batchDigest, seller, absentFromStaged } satisfies StagedBasisRun,
+  };
 }
-
 export async function prepareStagedBasis(ports: Ports) {
   if (!ports.unit.members.length) return { kind: "empty" as const };
   try {

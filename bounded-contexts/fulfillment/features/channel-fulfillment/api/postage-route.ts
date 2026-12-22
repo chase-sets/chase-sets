@@ -2,9 +2,10 @@ import { Hono, type Context } from "hono";
 import type { FulfillmentApiEnv } from "../../../api";
 import { weighedOunces } from "../domain/postage";
 import { t } from "../ui/localization/translator";
-import { labelSheetSizes, type LabelSheetSize } from "./label-sheets";
+import { labelSheetPartPackages, labelSheetSizes, type LabelSheetSize } from "./label-sheets";
 import type { PostageProviderMode } from "@chase-sets/postage-labels";
 import type { createChannelPostage } from "./postage";
+import { maxPostageOrders } from "./postage-contract";
 
 type Postage = ReturnType<typeof createChannelPostage>;
 
@@ -13,6 +14,8 @@ const attemptId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 const digestValue = /^[a-f0-9]{64}$/;
 const cursorValue = /^[a-f0-9]{128}$/;
 const postageModes = ["test", "production"] as const satisfies readonly PostageProviderMode[];
+/** How many label sheets of each size and mode the largest batch prints as. */
+const maxSheetParts = Math.ceil(maxPostageOrders / labelSheetPartPackages);
 
 function body(input: unknown, keys: readonly string[]): Record<string, unknown> | null {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
@@ -24,7 +27,7 @@ function recordIds(value: unknown): value is string[] {
   return (
     Array.isArray(value) &&
     value.length > 0 &&
-    value.length <= 100 &&
+    value.length <= maxPostageOrders &&
     new Set(value).size === value.length &&
     value.every((id) => typeof id === "string" && recordId.test(id))
   );
@@ -34,32 +37,34 @@ function recordIds(value: unknown): value is string[] {
 function separateIds(value: unknown): value is string[] | undefined {
   return (
     value === undefined ||
-    (Array.isArray(value) && value.length <= 100 && value.every((id) => typeof id === "string" && recordId.test(id)))
+    (Array.isArray(value) &&
+      value.length <= maxPostageOrders &&
+      value.every((id) => typeof id === "string" && recordId.test(id)))
   );
 }
 
 /**
- * What the seller's scale read for packages, by each package's first order: absent, or at most 100
- * weights in ounces to the tenth, above zero and at most 70 pounds.
+ * What the seller's scale read for packages, by each package's first order: absent, or at most one
+ * weight per order a review takes, in ounces to the tenth, above zero and at most 70 pounds.
  */
 function weightsOf(value: unknown): value is Record<string, number> | undefined {
   if (value === undefined) return true;
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const entries = Object.entries(value);
   return (
-    entries.length <= 100 &&
+    entries.length <= maxPostageOrders &&
     entries.every(([id, ounces]) => recordId.test(id) && typeof ounces === "number" && weighedOunces(ounces) === ounces)
   );
 }
 
-/** A body with exactly `keys`, plus `separate` and `weights` when sent. */
-function selection(input: unknown, keys: readonly string[]) {
-  return (
-    body(input, [...keys, "separate", "weights"]) ??
-    body(input, [...keys, "separate"]) ??
-    body(input, [...keys, "weights"]) ??
-    body(input, keys)
-  );
+/** A body with exactly `keys`, plus any of `optional` when sent: `separate` and `weights` by default. */
+function selection(input: unknown, keys: readonly string[], optional: readonly string[] = ["separate", "weights"]) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const record = input as Record<string, unknown>;
+  return keys.every((key) => key in record) &&
+    Object.keys(record).every((key) => keys.includes(key) || optional.includes(key))
+    ? record
+    : null;
 }
 
 function writer(c: Context<FulfillmentApiEnv>) {
@@ -177,10 +182,26 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
     return c.json(result);
   });
   app.post("/preview", async (c) => {
-    const input = selection(await c.req.json().catch(() => null), ["recordIds"]);
-    if (!input || !recordIds(input.recordIds) || !separateIds(input.separate) || !weightsOf(input.weights))
+    // A review keeps the rates it gets, as the seller who asked, so it runs in their own context.
+    const scope = writer(c);
+    if (!scope) return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    const input = selection(await c.req.json().catch(() => null), ["recordIds"], ["separate", "weights", "attempt"]);
+    if (
+      !input ||
+      !recordIds(input.recordIds) ||
+      !separateIds(input.separate) ||
+      !weightsOf(input.weights) ||
+      (input.attempt !== undefined && (typeof input.attempt !== "string" || !attemptId.test(input.attempt)))
+    )
       return c.json({ error: { code: "validation_failed" } }, 400);
-    const result = await postage!.preview(c.get("actor")!, input.recordIds, input.separate ?? [], input.weights ?? {});
+    const result = await postage!.preview(
+      scope.actor,
+      scope.context,
+      input.recordIds,
+      input.separate ?? [],
+      input.weights ?? {},
+      input.attempt as string | undefined,
+    );
     if ("error" in result) return failure(c, result.error);
     return c.json(result);
   });
@@ -235,23 +256,26 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
   app.post("/labels", async (c) => {
     const scope = writer(c);
     if (!scope) return c.json({ error: { code: "authorization_forbidden" } }, 403);
-    const input = body(await c.req.json().catch(() => null), ["attempt", "size", "mode"]);
+    const input = selection(await c.req.json().catch(() => null), ["attempt", "size", "mode"], ["part"]);
     if (
       !input ||
       typeof input.attempt !== "string" ||
       !attemptId.test(input.attempt) ||
       !labelSheetSizes.includes(input.size as LabelSheetSize) ||
-      !postageModes.includes(input.mode as PostageProviderMode)
+      !postageModes.includes(input.mode as PostageProviderMode) ||
+      (input.part !== undefined &&
+        (!Number.isSafeInteger(input.part) || (input.part as number) < 1 || (input.part as number) > maxSheetParts))
     )
       return c.json({ error: { code: "validation_failed" } }, 400);
     const size = input.size as LabelSheetSize;
     const mode = input.mode as PostageProviderMode;
-    const result = await postage!.labels(scope.actor, scope.context, input.attempt, size, mode);
+    const part = (input.part as number | undefined) ?? 1;
+    const result = await postage!.labels(scope.actor, scope.context, input.attempt, size, mode, part);
     if (!result) return c.json({ error: { code: "not_found" } }, 404);
     if ("error" in result) return failure(c, result.error);
     return c.body(new Uint8Array(result.pdf), 200, {
       "Content-Type": "application/pdf",
-      "Content-Disposition": `inline; filename="labels-${size}-${mode}.pdf"`,
+      "Content-Disposition": `inline; filename="labels-${size}-${mode}${part > 1 ? `-${part}` : ""}.pdf"`,
       "X-Label-Count": String(result.count),
     });
   });

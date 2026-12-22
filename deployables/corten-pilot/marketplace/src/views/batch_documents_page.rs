@@ -1,8 +1,11 @@
 //! A label batch's labels and packing slips. First what is ready (`All 42 labels are ready` or
 //! `40 of 42 labels are ready`), then one Print button per label size and provider mode that opens every bought
-//! label of that group as one PDF in package order (`Print 40 4x6 test labels`), with each package's
+//! label of that group as one PDF in package order (`Print 40 4x6 test labels`), one per hundred packages
+//! in a larger batch (`Print 100 7x3 test labels, packages 101 to 200`), with each package's
 //! own label folded under it, then the slip size and Print, then one slip per package: its number,
 //! where it goes and where from, and every order it holds with that order's lines and no prices.
+//! A shipped package says how marking its orders shipped on their channel went, and what is left for
+//! the seller to do; the folded list opens when something is.
 //! A test label never counts as ready: it says `Test label, not valid for shipping` beside its
 //! link and on its slip.
 //!
@@ -13,11 +16,12 @@ use corten::prelude::*;
 use corten_ui::PrintButton;
 use platform::ui::button::{Button, ButtonSize, ButtonVariant};
 
+use super::channels_page::provider_word;
 use crate::{
     app::url,
-    batch_documents::{Documents, Slip, SlipOrder},
+    batch_documents::{ChannelState, Documents, Sheet, Slip, SlipOrder, SlipOrderChannel},
     packing_slips::Format,
-    text::{Pilot, pilot},
+    text::{ChannelsMsg, Pilot, pilot},
 };
 
 #[derive(Fields)]
@@ -46,9 +50,42 @@ fn known_sheet_mode(mode: &Option<String>) -> Option<&str> {
     mode.as_deref().filter(|mode| matches!(*mode, "test" | "production"))
 }
 
+/// One sheet's Print button: what it prints and, when the batch prints in parts of a hundred
+/// packages, which packages. Its `part` is sent only past the first, as the API reads no part as 1.
+struct SheetLink<'a> {
+    sheet: &'a Sheet,
+    mode: Option<&'a str>,
+    part: Option<String>,
+    text: String,
+}
+
+fn sheet_links<'a>(t: Pilot, sheets: &'a [Sheet]) -> Vec<SheetLink<'a>> {
+    let parts = sheets.iter().any(|sheet| sheet.part.is_some_and(|part| part > 1));
+    sheets
+        .iter()
+        .map(|sheet| {
+            let mode = known_sheet_mode(&sheet.mode);
+            let size = sheet.size.as_str();
+            let count = sheet.count;
+            let text = match mode {
+                Some("test") => t.postage_docs_sheet_test(pilot::PostageDocsSheetTest { count, size }).to_string(),
+                Some(_) => t.postage_docs_sheet_production(pilot::PostageDocsSheetProduction { count, size }).to_string(),
+                None => t.postage_docs_sheet(pilot::PostageDocsSheet { count, size }).to_string(),
+            };
+            let text = match (parts, sheet.first_package, sheet.last_package) {
+                (true, Some(first), Some(last)) => {
+                    t.postage_docs_sheet_range(pilot::PostageDocsSheetRange { sheet: &text, first, last }).to_string()
+                }
+                _ => text,
+            };
+            SheetLink { sheet, mode, part: sheet.part.filter(|part| *part > 1).map(|part| part.to_string()), text }
+        })
+        .collect()
+}
+
 /// The page.
 #[component(css)]
-pub fn BatchDocumentsPage<'a>(t: Pilot, documents: &'a Documents, format: Format) -> impl Render {
+pub fn BatchDocumentsPage<'a>(t: Pilot, c: ChannelsMsg, documents: &'a Documents, format: Format) -> impl Render {
     let fields = DocumentsFields::FIELDS;
     let status = if documents.labels_ready {
         t.postage_docs_ready(documents.label_count).to_string()
@@ -56,6 +93,7 @@ pub fn BatchDocumentsPage<'a>(t: Pilot, documents: &'a Documents, format: Format
         t.postage_docs_missing(pilot::PostageDocsMissing { ready: documents.label_count, total: documents.package_count })
             .to_string()
     };
+    let sheets = sheet_links(t, &documents.sheets);
     html! {
         <div class={Page}>
             <div class={Screen}>
@@ -65,6 +103,9 @@ pub fn BatchDocumentsPage<'a>(t: Pilot, documents: &'a Documents, format: Format
                 if documents.test_label_count > 0 {
                     <p class={Test}>{t.postage_docs_tests(documents.test_label_count)}</p>
                 }
+                if documents.to_mark_shipped_count > 0 {
+                    <p class={Attention}>{t.postage_docs_to_mark(documents.to_mark_shipped_count)}</p>
+                }
                 if documents.omitted_count > 0 {
                     <p class={Muted}>{t.postage_docs_omitted(documents.omitted_count)}</p>
                 }
@@ -72,29 +113,23 @@ pub fn BatchDocumentsPage<'a>(t: Pilot, documents: &'a Documents, format: Format
                     <h2>{t.postage_docs_labels()}</h2>
                     if !documents.sheets.is_empty() {
                         <div class={Actions}>
-                            for sheet in &documents.sheets {
-                                if let Some(mode) = known_sheet_mode(&sheet.mode) {
+                            for link in &sheets {
+                                if let Some(mode) = link.mode {
                                     <a
                                         class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
-                                        href={url::PostageLabels{batch:Some(&documents.attempt),size:Some(&sheet.size),mode:Some(mode)}}
+                                        href={url::PostageLabels{batch:Some(&documents.attempt),size:Some(&link.sheet.size),mode:Some(mode),part:link.part.as_deref()}}
                                         target="_blank"
                                         rel="noopener"
                                     >
-                                        if mode == "test" {
-                                            {t.postage_docs_sheet_test(pilot::PostageDocsSheetTest { count: sheet.count, size: &sheet.size })}
-                                        } else {
-                                            {t.postage_docs_sheet_production(pilot::PostageDocsSheetProduction { count: sheet.count, size: &sheet.size })}
-                                        }
+                                        {&link.text}
                                     </a>
                                 } else {
-                                    <span>
-                                        {t.postage_docs_sheet(pilot::PostageDocsSheet { count: sheet.count, size: &sheet.size })}
-                                    </span>
+                                    <span>{&link.text}</span>
                                 }
                             }
                         </div>
                     }
-                    <details class={Each} open={documents.sheets.is_empty()}>
+                    <details class={Each} open={documents.sheets.is_empty() || documents.to_mark_shipped_count > 0}>
                         <summary>{t.postage_docs_each_label()}</summary>
                         <ol class={Labels}>
                             for slip in &documents.packages {
@@ -112,7 +147,13 @@ pub fn BatchDocumentsPage<'a>(t: Pilot, documents: &'a Documents, format: Format
                                         if let Some(package_id) = &slip.package_id {
                                             <div class={PackageActions}>
                                                 if slip.shipped {
-                                                    <span class={Muted}>{t.postage_package_shipped()}</span>
+                                                    <ShippedPackage
+                                                        t={t}
+                                                        c={c}
+                                                        batch={&documents.attempt}
+                                                        package={package_id}
+                                                        slip={slip}
+                                                    />
                                                 } else if slip.packing_state.as_deref() == Some("packed") {
                                                     <span class={Muted}>{t.postage_package_packed()}</span>
                                                     <form
@@ -186,6 +227,64 @@ pub fn BatchDocumentsPage<'a>(t: Pilot, documents: &'a Documents, format: Format
     }
 }
 
+/// A shipped package: one line while its channel has it or is being told, and otherwise each order
+/// that is left for the seller, with the tracking number to give the channel.
+#[component(css = BatchDocumentsPage)]
+fn ShippedPackage<'a>(t: Pilot, c: ChannelsMsg, batch: &'a str, package: &'a str, slip: &'a Slip) -> impl Render {
+    let told: Vec<(&SlipOrder, &SlipOrderChannel)> =
+        slip.orders.iter().filter_map(|order| Some((order, order.channel.as_ref()?))).collect();
+    let left: Vec<_> = told.iter().filter(|(_, channel)| !channel.state.settled()).copied().collect();
+    let several = slip.orders.len() > 1;
+    html! {
+        if left.is_empty() {
+            <span class={Muted}>
+                {match told.iter().find(|(_, channel)| channel.state == ChannelState::Sending).or(told.first()) {
+                    None => t.postage_package_shipped().to_string(),
+                    Some((_, channel)) => channel_note(t, c, channel),
+                }}
+            </span>
+        } else {
+            <div class={Left}>
+                if let Some(number) = &slip.tracking_number { <p class={Muted}>{t.postage_tracking(number)}</p> }
+                for (order, channel) in left {
+                    <div>
+                        if several { <strong>{t.postage_order(&order.external_order_reference)}</strong> }
+                        <p>{channel_note(t, c, channel)}</p>
+                        if channel.state.can_retry() {
+                            <div class={PackageActions}>
+                                if channel.state == ChannelState::Reconnect {
+                                    <a href={url::Channels::default()}>{t.postage_channel_open()}</a>
+                                }
+                                <form method="post" action={url::PostageDocumentAction { package, action: "retry" }}>
+                                    <input type="hidden" name="batch" value={batch}>
+                                    <input type="hidden" name="record" value={&channel.record_id}>
+                                    <input type="hidden" name="expectedVersion" value={slip.package_version}>
+                                    <input type="hidden" name="idempotencyKey" value={uuid::Uuid::new_v4().to_string()}>
+                                    <button class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}} type="submit">
+                                        {t.postage_channel_retry()}
+                                    </button>
+                                </form>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        }
+    }
+}
+
+fn channel_note(t: Pilot, c: ChannelsMsg, channel: &SlipOrderChannel) -> String {
+    let name = provider_word(c, &channel.provider_key);
+    match channel.state {
+        ChannelState::Sending => t.postage_channel_sending(name).to_string(),
+        ChannelState::Sent => t.postage_channel_sent(name).to_string(),
+        ChannelState::Refused => t.postage_channel_refused(name).to_string(),
+        ChannelState::Reconnect => t.postage_channel_reconnect(name).to_string(),
+        ChannelState::Check => t.postage_channel_check(name).to_string(),
+        ChannelState::Manual => t.postage_channel_manual(name).to_string(),
+    }
+}
+
 /// One package's slip: every order it holds, each with its lines.
 #[component(css = BatchDocumentsPage)]
 fn PackageSlip<'a>(t: Pilot, slip: &'a Slip, total: u64) -> impl Render {
@@ -197,10 +296,12 @@ fn PackageSlip<'a>(t: Pilot, slip: &'a Slip, total: u64) -> impl Render {
             </header>
             if slip.test_label { <p class={Test}>{t.postage_docs_test_label()}</p> }
             <section class={Addresses}>
-                <div>
-                    <h3 class={SectionTitle}>{t.postage_docs_ship_to()}</h3>
-                    for line in slip.ship_to.lines() { <div class={Line}>{line}</div> }
-                </div>
+                if let Some(to) = &slip.ship_to {
+                    <div>
+                        <h3 class={SectionTitle}>{t.postage_docs_ship_to()}</h3>
+                        for line in to.lines() { <div class={Line}>{line}</div> }
+                    </div>
+                }
                 if let Some(from) = &slip.ship_from {
                     <div>
                         <h3 class={SectionTitle}>{t.postage_docs_ship_from()}</h3>

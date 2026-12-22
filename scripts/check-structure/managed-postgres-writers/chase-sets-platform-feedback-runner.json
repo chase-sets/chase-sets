@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/platform-operations/features/platform-feedback/read-model/platform-feedback-runner",
+  "holds": "The platform feedback runner holds Platform Operations' feedback and prompt page upserts and their review, archive and note updates, writes the Operations Attention realtime patch through the shared outbox, and reads the shared Fact.",
+  "manifest": "5f6d4395005edb0efe39e6c995109f0934b10180e38867dfd2314e07da7d2f1e",
+  "consumers": {
+    "examples/platform_feedback_runner_parity.rs": "8908ebc31311838d6b471d039796e8a9f750fcc624cbd6c3ac5fc6c8b783ffa7",
+    "src/lib.rs": "7d0c0399e526a65b10d50a32a032ae441cabe7238e38a938ce2d5a98d3ce2da8",
+    "src/postgres.rs": "6300a292f3dad5fbe962d678f135485ddd8161456c7eaaace606bb68a65db980",
+    "src/tests.rs": "8c37ed959086c4597864b98cea9f292d92d29777f3885f725a9db6e917ad76c6"
+  }
+}

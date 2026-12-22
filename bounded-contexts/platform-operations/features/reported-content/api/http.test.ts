@@ -41,7 +41,6 @@ describe("reported-content HTTP authorization", () => {
       acknowledge: vi
         .fn<ReportedContentServices["acknowledge"]>()
         .mockResolvedValue({ acknowledgedAt: recorded.recordedAt }),
-      projectors: [],
     } satisfies ReportedContentServices;
     const actions = Object.entries(REPORTED_CONTENT_ACTIONS_BY_TARGET_TYPE).flatMap(([targetType, targetActions]) =>
       targetActions.map((action) => ({ targetType, action })),

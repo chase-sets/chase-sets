@@ -19,7 +19,7 @@ import {
   decodeConnectorPolicy,
 } from "../domain/policy";
 import { assertConnectorInbound, assertConnectorReport, isConnectorStagedRunBinding } from "../domain/transport";
-import { createConnectorTransportRoutes } from "../api/transport-routes";
+import { createConnectorTransportRoutes, type ConnectorTransportRouteServices } from "../api/transport-routes";
 import type { ConnectorTransportServices } from "../api/transport";
 import { ConnectorPairingError } from "../domain/contracts";
 
@@ -102,6 +102,7 @@ describe("connector-settlement-wire-contract client graph", () => {
 function http() {
   const query = vi.fn<PgQueryable["query"]>().mockResolvedValue({ rows: [] });
   const services = {
+    verifyCredential: vi.fn<ConnectorTransportRouteServices["verifyCredential"]>(),
     resolveTransportPolicy: vi
       .fn<ConnectorTransportServices["resolveTransportPolicy"]>()
       .mockResolvedValue(connectorPolicyDefaults),
@@ -122,6 +123,13 @@ function http() {
         headers: { authorization: "Bearer sentinel-token", "content-type": "application/json", ...headers },
         body: JSON.stringify(value),
       }),
+    send: (operation: string, body: ReadableStream<Uint8Array>) =>
+      app.request(`/connections/connection_test/${operation}`, {
+        method: "POST",
+        headers: { authorization: "Bearer sentinel-token", "content-type": "application/json" },
+        body,
+        duplex: "half",
+      } as RequestInit),
   };
 }
 
@@ -611,6 +619,32 @@ describe("connector-feed-audit-completeness", () => {
         expect.any(Function),
       );
       expect(h.query).toHaveBeenCalledTimes(1);
+    },
+  );
+  it.each(["ingest", "report"])(
+    "reads no %s body for a credential this connection does not know",
+    async (operation) => {
+      const h = http();
+      h.services.verifyCredential.mockRejectedValue(new ConnectorPairingError("invalid-credential"));
+      const pull = vi.fn<(controller: ReadableStreamDefaultController<Uint8Array>) => void>((controller) =>
+        controller.enqueue(new Uint8Array(1024)),
+      );
+      const response = await h.send(operation, new ReadableStream({ pull }, { highWaterMark: 0 }));
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({ code: "authorization-refused" });
+      expect(pull).not.toHaveBeenCalled();
+      expect(h.services.verifyCredential).toHaveBeenCalledExactlyOnceWith({
+        token: "sentinel-token",
+        connectionId: "connection_test",
+      });
+      expect(h.services[operation as "ingest" | "report"]).not.toHaveBeenCalled();
+      expect(h.query.mock.calls[0]?.[1]?.slice(1, 6)).toEqual([
+        null,
+        null,
+        operation,
+        "refused",
+        "authorization-refused",
+      ]);
     },
   );
   it.each(["ingest", "report"])(

@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { ConnectorTransportServices } from "../../connector-feed/api/transport";
+import type { ConnectorTransportRouteServices } from "../../connector-feed/api/transport-routes";
 import {
   describeDb,
   target,
@@ -32,7 +33,7 @@ describeDb("channels outbound paths on a single-connection pool", { timeout: 30_
     resolveTcgplayerOrderPullAuthority: async () => syntheticAuthority,
   });
   async function claim(
-    service: ConnectorTransportServices = h.services.connectorFeed,
+    service: ConnectorTransportRouteServices = h.services.connectorFeed,
     db = h.db,
   ): Promise<ClaimedOperationReservation<ClaimedOutboundOperation> | null> {
     const response = await h.request("claim", { capabilities: ["publish"] }, { service, db });

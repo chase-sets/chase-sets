@@ -56,6 +56,7 @@ import {
   NATIVE_SHARED_GROUPS,
   sharedGroupCascadeBudget,
   sharedGroupIndexingVariable,
+  sharedGroupMemberCascadeBudget,
   sharedGroupReadsIndexing,
   sharedGroupSources,
   type NativeSharedGroupName,
@@ -396,13 +397,13 @@ describe("Discovery category host configuration", () => {
       "checkout",
       "identity",
       "ordering",
+      "payments",
       "pricing",
       "public-presence",
       "settlement",
       "auth",
       "channels",
       "marketplace",
-      "payments",
       "commercial-terms",
       "fulfillment",
       "customer-feedback",
@@ -440,9 +441,9 @@ describe("Discovery category host configuration", () => {
     const multis = shared.slice(shared.indexOf("\nmulti_groups! {"));
     const entry = /^ {4}"([a-z0-9-]+)" => ([a-z0-9_]+),$/gmu;
     const single = [...singles.matchAll(entry)].map((match) => match[1]!);
-    // Each multi-source entry names its sources in binding order.
-    const multi = [...multis.matchAll(/^ {4}"([a-z0-9-]+)" => [a-z0-9_]+,\n {8}sources: \[([a-z_, ]+)\],$/gmu)].map(
-      (match) => [match[1]!, match[2]!.split(", ").map((source) => source.replaceAll("_", "-"))] as const,
+    // Each multi-source entry names its sources in binding order, on one line or one to a line.
+    const multi = [...multis.matchAll(/^ {4}"([a-z0-9-]+)" => [a-z0-9_]+,\n {8}sources: \[([a-z_,\s]+)\],$/gmu)].map(
+      (match) => [match[1]!, match[2]!.match(/[a-z_]+/gu)!.map((source) => source.replaceAll("_", "-"))] as const,
     );
     expect(multi.length).toBeGreaterThan(0);
     expect([...single, ...multi.map(([name]) => name)]).toEqual(Object.keys(NATIVE_SHARED_GROUPS));
@@ -479,11 +480,67 @@ describe("Discovery category host configuration", () => {
         runners.map((runner) => runner.sourceContextName),
         name,
       ).toEqual(sources);
-      // A shared group cascades only by its registered budget; the contract renders an absent value
-      // this way.
-      const budget = sharedGroupCascadeBudget(name as NativeSharedGroupName) ?? "<undefined>";
-      for (const runner of runners) expect(runner.projectionCascadeChunkSize, name).toBe(budget);
+      // A shared group cascades only by its registered budget, and a multi-source group's member only
+      // by the one registered for its source; the contract renders an absent value this way.
+      const registered = name as NativeSharedGroupName;
+      for (const runner of runners)
+        expect(runner.projectionCascadeChunkSize, name).toBe(
+          (isMultiSourceGroup(registered)
+            ? sharedGroupMemberCascadeBudget(registered, runner.sourceContextName as string)
+            : sharedGroupCascadeBudget(registered)) ?? "<undefined>",
+        );
     }
+  });
+
+  it("binds a multi-source group's cascading member at the budget registered for its source", () => {
+    const graph = JSON.parse(
+      readFileSync(
+        new URL("../../../bounded-contexts/collections/tests/worker-graph.contract.json", import.meta.url),
+        "utf8",
+      ),
+    ) as { runners: Array<Record<string, unknown> & { projectionName?: string; eventTypes: string[] }> };
+    const members = graph.runners
+      .filter((r) => r.projectionName === "collections-saved-list-valuation-projection")
+      .sort((a, b) => (a.order as number) - (b.order as number))
+      .map(
+        (runner): ProjectionBinding => ({
+          targetContextName: "collections",
+          projectionName: "collections-saved-list-valuation-projection",
+          projectionRevision: 1,
+          subscriptionName: runner.subscriptionName as string,
+          sourceContextName: runner.sourceContextName as string,
+          subscriptionVersion: runner.subscriptionVersion as number,
+          checkpointKey: runner.checkpointKey as string,
+          order: runner.order as number,
+          ...(runner.projectionCascadeChunkSize === "<undefined>"
+            ? {}
+            : { cascadeBudget: runner.projectionCascadeChunkSize as number }),
+          eventTypes: runner.eventTypes,
+        }),
+      );
+    // Only Pricing's member cascades.
+    expect(members.map((m) => [m.sourceContextName, m.cascadeBudget])).toEqual([
+      ["collections", undefined],
+      ["pricing", 100],
+    ]);
+    type Group = Record<string, unknown> & { subscriptionRunners: unknown[] };
+    const group = (bindings: readonly ProjectionBinding[]) =>
+      ({
+        ...(projectionGroup(bindings[0]!) as Group),
+        sourceContextNames: bindings.map((b) => b.sourceContextName),
+        subscriptionRunners: bindings.map((b) => (projectionGroup(b) as Group).subscriptionRunners[0]),
+      }) as never;
+    const binding = sharedGroupMultiBinding([categoryGroup(), group(members)], "list-valuation");
+    expect(binding.members).toEqual(members);
+    // A Pricing member without that budget or with another, or a cascading Collections member, is refused.
+    const [lists, estimates] = members as [ProjectionBinding, ProjectionBinding];
+    const { cascadeBudget: _budget, ...uncascaded } = estimates;
+    for (const bindings of [
+      [lists, uncascaded],
+      [lists, { ...estimates, cascadeBudget: 50 }],
+      [{ ...lists, cascadeBudget: 100 }, estimates],
+    ])
+      expect(() => sharedGroupMultiBinding([group(bindings)], "list-valuation")).toThrow("binding refused");
   });
 
   it("binds a multi-source group's members to its worker graph's subscriptions, in order", () => {
@@ -1532,6 +1589,60 @@ describe("Discovery category host admission", () => {
     await expect(again).resolves.toBe("search ran");
     expect(order).toEqual(["search", "category", "search"]);
     expect(calls).toEqual([acquire, "release 1", acquire, "release 2", acquire, "release 3"]);
+  });
+
+  it("gives every waiting projection its turn in arrival order, none of them contention", async () => {
+    const { calls, port } = leases();
+    const admission = createHostAdmission(port, "worker-a");
+    const order: string[] = [];
+    const finish: (() => void)[] = [];
+    const run = (name: string) =>
+      admittedHostPort(
+        socket(async () => {
+          order.push(name);
+          await new Promise<void>((resolve) => finish.push(resolve));
+          return `${name} ran`;
+        }),
+        admission,
+      ).run("fp", live());
+    const names = ["search", "category", "item", "hold", "field"];
+    const passes = [];
+    for (const name of names) {
+      passes.push(run(name));
+      await vi.waitFor(() => expect(order).toEqual(["search"]));
+    }
+    for (const [i, name] of names.entries()) {
+      await vi.waitFor(() => expect(order).toEqual(names.slice(0, i + 1)));
+      expect(finish).toHaveLength(i + 1);
+      finish[i]!();
+      await expect(passes[i]).resolves.toBe(`${name} ran`);
+    }
+    // One admission at a time throughout.
+    expect(calls).toEqual(names.flatMap((_, i) => [acquire, `release ${i + 1}`]));
+  });
+
+  it("bounds a projection's whole wait, not each turn of it", async () => {
+    vi.useFakeTimers();
+    try {
+      const { port } = leases();
+      const admission = createHostAdmission(port, "worker-a", { turnWaitMs: 100 });
+      const order: string[] = [];
+      const run = (name: string) =>
+        admittedHostPort(
+          socket(async () => {
+            order.push(name);
+            await new Promise<void>((resolve) => setTimeout(resolve, 60));
+            return name;
+          }),
+          admission,
+        ).run("fp", live());
+      const passes = Promise.all([run("search"), run("category"), run("item")]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(passes).resolves.toEqual(["search", "category", { kind: "contended" }]);
+      expect(order).toEqual(["search", "category"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("stops waiting for the other projection's turn when cancelled, without calling the host", async () => {

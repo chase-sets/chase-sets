@@ -292,7 +292,7 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
         "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0), observe, ), input.admission, ),",
       ) &&
       categoryHostSource.includes(
-        "port: admittedGroupPort( timedGroupPort( createGroupProjectionSocket(() => served.socket, name, binding.members.length), observe, ), input.admission, ),",
+        "port: admittedGroupPort( timedGroupPort( createGroupProjectionSocket( () => served.socket, name, binding.members.length, binding.members.map((member) => member.cascadeBudget ?? 0), ), observe, ), input.admission, ),",
       ) &&
       categoryHostSource.includes("logger: input.logger, admission });") &&
       categoryHostSource.includes("const end = await admission.start(() => uptimeMs() >= deadlineMs);") &&

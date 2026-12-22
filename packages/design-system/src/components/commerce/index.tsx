@@ -27,6 +27,8 @@ export {
 
 export { MarketplaceCartLineItem, type MarketplaceCartLineItemProps } from "./cart-line-item";
 
+export { MarketplaceState, type MarketplaceStateKind, type MarketplaceStateProps } from "./marketplace-state";
+
 export {
   SearchFilterPanel,
   type SearchFilterPanelProps,

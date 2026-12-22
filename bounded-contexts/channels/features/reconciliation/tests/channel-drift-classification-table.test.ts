@@ -200,7 +200,7 @@ describe("drift-material", () => {
           externalOfferId: null,
           expectedPrice: { amountMinor: 1000, currency: "USD" },
         },
-        indexClaimedMaterial("connection-1", source, 10),
+        indexClaimedMaterial("connection-1", source),
       ),
     };
   }
@@ -344,8 +344,8 @@ describe("claimed-row-authority", () => {
     externalOfferId: null,
     expectedPrice: { amountMinor: 1000, currency: "USD" },
   };
-  function input(read = source, maxListings = 10): ChannelDriftObservation {
-    const index: ClaimedMaterialIndex | null = indexClaimedMaterial("connection-1", read, maxListings);
+  function input(read = source): ChannelDriftObservation {
+    const index: ClaimedMaterialIndex | null = indexClaimedMaterial("connection-1", read);
     return {
       ...observation({
         expectedPrice: listing.expectedPrice,
@@ -430,8 +430,11 @@ describe("claimed-row-authority", () => {
     ["negative quantity", { rows: [{ ...row, totalQuantity: -1 }] }],
     ["unsafe quantity", { rows: [{ ...row, totalQuantity: Number.MAX_SAFE_INTEGER + 1 }] }],
     [
-      "incomplete local membership",
-      { sourceAuthority: { kind: "present-rows", collectedCount: 1, snapshotRowTotal: 2 } },
+      "more rows than the snapshot holds",
+      {
+        rows: [row, { ...row, externalKey: "product:90000099" }],
+        sourceAuthority: { kind: "present-rows", collectedCount: 2, snapshotRowTotal: 1 },
+      },
     ],
     ["wrong collected count", { sourceAuthority: { kind: "present-rows", collectedCount: 0, snapshotRowTotal: 1 } }],
     ["negative local total", { sourceAuthority: { kind: "present-rows", collectedCount: -1, snapshotRowTotal: -1 } }],
@@ -468,25 +471,16 @@ describe("claimed-row-authority", () => {
     },
   );
 
-  it("claimed-row-authority-rejections: local cap refuses authority even with every applied row present", () => {
-    expect(classifyChannelDrift(input(source, 1))).toBe("in-sync");
-    expect(classifyChannelDrift(input(source, 0))).toBe("source-unavailable");
-    const extra = { ...row, externalKey: "product:90000099" };
-    const overflow: ClaimedChannelStateRead = {
-      ...source,
-      rows: [row, extra],
-      sourceAuthority: { kind: "present-rows", collectedCount: 2, snapshotRowTotal: 2 },
-    };
-    expect(classifyChannelDrift(input(overflow, 1))).toBe("source-unavailable");
-    expect(classifyChannelDrift(input(overflow, 2))).toBe("in-sync");
-    expect(indexClaimedMaterial("connection-1", source, Number.NaN)).toBeNull();
-    expect(
-      indexClaimedMaterial(
-        "connection-1",
-        { ...source, appliedChannelListingIds: ["channel-foreign", "SYNTHETIC-beyond-cap"] },
-        1,
-      ),
-    ).toBeNull();
+  it("claimed-row-authority-classification: the rest of a large store never blocks its managed listings", () => {
+    const managed = (sourceAuthority: ClaimedChannelStateRead["sourceAuthority"]) =>
+      input({ ...source, sourceAuthority });
+    expect(classifyChannelDrift(managed({ kind: "present-rows", collectedCount: 1, snapshotRowTotal: 250_000 }))).toBe(
+      "in-sync",
+    );
+    // A complete census still has to collect every row it declares.
+    expect(classifyChannelDrift(managed({ kind: "complete", collectedCount: 1, authorityTotal: 250_000 }))).toBe(
+      "source-unavailable",
+    );
   });
 
   it("claimed-row-authority-rejections: identity and revision arms cannot bypass material validation", () => {
@@ -504,7 +498,7 @@ describe("claimed-row-authority", () => {
       expect(
         classifyChannelDrift({
           ...candidate,
-          ...resolveClaimedMaterial({ ...listing, ...override }, indexClaimedMaterial("connection-1", source, 10)),
+          ...resolveClaimedMaterial({ ...listing, ...override }, indexClaimedMaterial("connection-1", source)),
         }),
       ).toBe("source-unavailable");
     }

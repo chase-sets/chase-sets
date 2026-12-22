@@ -5,7 +5,6 @@ import type { ChannelsServices } from "./services";
 import { isChannelsServices } from "./services";
 import { createEbayReceiptExpiryRunner } from "../../features/ebay-account-deletion/api/expiry-runner";
 import { createEbayAccountDeletionConsumerRunner } from "../../features/ebay-account-deletion/api/consumer-runner";
-import { channelProviderRegistry } from "../../features/publication-port/api/registry";
 import type { ChannelProviderRegistry } from "../../features/publication-port/domain/contracts";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
@@ -131,24 +130,23 @@ export function createChannelsOutboundRunners({
 }: Pick<WorkerJobInput<CreateChannelsOutboundRunnersConfig>, "services" | "config">): readonly WorkerRunner[] {
   const candidate = services.channels;
   if (!isChannelsServices(candidate)) return [];
+  const registry = candidate.providerRegistry;
 
   return createDurableJobLaneRunners({
     workflowName: "channels.outbound-operations",
     laneCount: input.channelsOutboundOperationLaneCount,
     runLane: async (lane) => {
       const recovered = await candidate.outboundSync.recoverExpiredClaimedOperations();
-      const scheduling = await candidate.outboundSync.scheduleDueOrderPulls({ registry: channelProviderRegistry }).then(
+      const scheduling = await candidate.outboundSync.scheduleDueOrderPulls({ registry }).then(
         (scheduled) => ({ kind: "scheduled" as const, scheduled }),
         (error: unknown) => ({ kind: "failed" as const, error }),
       );
-      const liveExports = await candidate.outboundSync
-        .scheduleDueLiveExports({ registry: channelProviderRegistry })
-        .then(
-          (scheduled) => ({ kind: "scheduled" as const, scheduled }),
-          (error: unknown) => ({ kind: "failed" as const, error }),
-        );
+      const liveExports = await candidate.outboundSync.scheduleDueLiveExports({ registry }).then(
+        (scheduled) => ({ kind: "scheduled" as const, scheduled }),
+        (error: unknown) => ({ kind: "failed" as const, error }),
+      );
       const processed = await candidate.outboundSync.processNextInlineOperation({
-        registry: channelProviderRegistry,
+        registry,
         claimOwnerId: `${input.workerId}:${lane.laneName}`,
       });
       // A scheduler failure never stalls this pass's listing work, then fails the pass so the worker's
@@ -178,7 +176,7 @@ export function createChannelsReconciliationRunners(
       );
       const results = await input.services.reconciliation.reconcileDueConnections(
         {
-          registry: input.registry ?? channelProviderRegistry,
+          registry: input.registry ?? input.services.providerRegistry,
           sourceAttempt: 1,
           readConnectionHealth: input.services.connectionHealth.readConnectionHealth,
           limit: 100,
@@ -202,6 +200,21 @@ export function createChannelsReconciliationRunners(
       const interpreted = await input.services.tcgplayerOrders.interpretDueConnections();
       if (withdrawals.kind === "failed") throw withdrawals.error;
       return interpreted + withdrawals.published;
+    }),
+    // Side by side, so a slow one never delays the others. The pass still fails so the runner reports it.
+    createScheduledJobRunner("channels-ebay-orders", 60_000, input.controlPlane, async () => {
+      const { ebayOrders, ebayPublication } = input.services;
+      const steps = await Promise.allSettled([
+        ebayOrders.sendDueShipments(),
+        ebayPublication.resumeListings(),
+        ebayOrders.readDueOrders(),
+      ]);
+      let done = 0;
+      for (const step of steps) {
+        if (step.status === "rejected") throw step.reason;
+        done += step.value;
+      }
+      return done;
     }),
     createScheduledJobRunner("channels-live-export-snapshots", 60_000, input.controlPlane, async () =>
       input.services.liveExportSnapshots.consumeDueConnections(),

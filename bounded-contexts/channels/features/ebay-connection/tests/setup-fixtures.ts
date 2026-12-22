@@ -1,6 +1,11 @@
 import type { SetupRead } from "../api/setup-listing";
+import type { EbayGrant } from "../domain/configuration";
 import type { PolicyType } from "../domain/setup-material";
 
+export const grant = (
+  accessToken = "synthetic-token",
+  environment: EbayGrant["environment"] = "sandbox",
+): EbayGrant => ({ environment, accessToken });
 export const policy = (type: PolicyType, name = `${type} policy`) => ({
   [`${type}PolicyId`]: `${type}-1`,
   marketplaceId: "EBAY_US",

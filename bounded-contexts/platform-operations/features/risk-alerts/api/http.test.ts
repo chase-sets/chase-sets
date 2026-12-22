@@ -70,7 +70,6 @@ describe("risk-alerts HTTP authorization", () => {
         manual_payout_review_candidate_count: 0,
       }),
       recordRiskAlertAction: vi.fn<RiskAlertServices["recordRiskAlertAction"]>().mockResolvedValue(recorded),
-      projectors: [],
     } satisfies RiskAlertServices;
     const actions = ["acknowledge", "request-manual-payout-review"] as const;
     const reads = [
@@ -277,7 +276,6 @@ describe("risk-alerts HTTP action outcomes", () => {
         manual_payout_review_candidate_count: 0,
       }),
       recordRiskAlertAction,
-      projectors: [],
     };
   }
 

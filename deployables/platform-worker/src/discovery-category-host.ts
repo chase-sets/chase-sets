@@ -10,6 +10,7 @@ import {
   hostContexts,
   isMultiSourceGroup,
   sharedGroupCascadeBudget,
+  sharedGroupMemberCascadeBudget,
   isNativeSharedGroupName,
   NATIVE_SHARED_GROUPS,
   sharedGroupIndexingVariable,
@@ -220,7 +221,8 @@ export function sharedGroupBinding(
  * The binding of a registered group that reads several sources: one member per
  * subscription, in the worker's subscription order, which must name the
  * registered sources in the host's binding order. Each member is bound as a
- * single-source group's one subscription is, and none cascades.
+ * single-source group's one subscription is, and cascades only by the budget the
+ * registry entry declares for its source, which its chunk size must equal.
  */
 export function sharedGroupMultiBinding(
   projectionGroups: readonly ContextProjectionGroup[],
@@ -245,7 +247,7 @@ export function sharedGroupMultiBinding(
         subscription.sourceContextName === sources[i] &&
         subscription.targetContextName === registered.targetContextName &&
         subscription.projectionName === registered.projectionName &&
-        subscription.projectionCascadeChunkSize === undefined &&
+        subscription.projectionCascadeChunkSize === sharedGroupMemberCascadeBudget(name, sources[i]!) &&
         !!subscription.eventTypes?.length,
     )
   )
@@ -265,6 +267,9 @@ export function sharedGroupMultiBinding(
           subscriptionVersion: subscription.subscriptionVersion,
           checkpointKey: subscription.checkpointKey,
           order: subscription.order,
+          ...(subscription.projectionCascadeChunkSize === undefined
+            ? {}
+            : { cascadeBudget: subscription.projectionCascadeChunkSize }),
           eventTypes: Object.freeze([...subscription.eventTypes!]),
           ...(subscription.streamPrefixes ? { streamPrefixes: Object.freeze([...subscription.streamPrefixes]) } : {}),
         }),
@@ -1027,7 +1032,12 @@ export function createSharedGroupDispatch(
       binding,
       port: admittedGroupPort(
         timedGroupPort(
-          createGroupProjectionSocket(() => served.socket, name, binding.members.length),
+          createGroupProjectionSocket(
+            () => served.socket,
+            name,
+            binding.members.length,
+            binding.members.map((member) => member.cascadeBudget ?? 0),
+          ),
           observe,
         ),
         input.admission,
@@ -1103,9 +1113,10 @@ export const HOST_UNANSWERED_PASS_MS = 90_000;
 const HOST_ADMISSION_RENEW_MS = 10_000;
 const HOST_ADMISSION_RETRY_MS = 2_000;
 /**
- * The longest a pass waits for this worker's pass of another of the host's projections.
- * That pass ends within the host's 75 s envelope; waiting no longer leaves the
- * waiter's own reads and pass (envelope plus I/O) inside the dispatcher's 165 s limit.
+ * The longest a pass waits, in arrival order, behind this worker's passes of the
+ * host's other projections. One pass ends within the host's 75 s envelope; waiting
+ * no longer leaves the waiter's own reads and pass (envelope plus I/O) inside the
+ * dispatcher's 165 s limit.
  */
 export const HOST_TURN_WAIT_MS = 75_000;
 /**
@@ -1156,7 +1167,7 @@ export function createHostAdmission(
     renewIntervalMs?: number;
     unansweredMs?: number;
     retryMs?: number;
-    /** How long a pass waits for another of the host's projections' pass to end. */
+    /** How long a pass waits for its turn behind passes of the host's other projections. */
     turnWaitMs?: number;
     /** Whether another owner's start is waiting; passes yield while it is. */
     startWaiting?: () => Promise<boolean>;
@@ -1225,9 +1236,7 @@ export function createHostAdmission(
       const attempt = () =>
         serial(async (): Promise<Attempt> => {
           if (signal.aborted) return false;
-          // Another projection's pass in this worker: take the next turn once it ends.
-          // When two wait on it, the first to retry is admitted and the other
-          // reports contention; its dispatcher retries on its next pass.
+          // Another projection's pass in this worker: wait for it to end.
           if (busy === "pass" && localPassEnded) return { after: localPassEnded.promise };
           if (busy !== "idle") return false;
           // A probe that cannot answer does not hold passes back.
@@ -1242,27 +1251,36 @@ export function createHostAdmission(
           localPassEnded = { promise, resolve };
           return true;
         });
-      let first = await attempt();
-      if (typeof first !== "boolean") {
-        const { after } = first;
-        await new Promise<void>((resolve) => {
-          const done = () => {
-            clearTimeout(timer);
-            signal.removeEventListener("abort", done);
-            resolve();
-          };
-          // Past this a waiter's own pass could outrun its pass limit; it reports
-          // contention instead.
-          const timer = setTimeout(done, turnWaitMs);
-          timer.unref?.();
-          signal.addEventListener("abort", done, { once: true });
-          void after.then(done);
+      let turn = await attempt();
+      if (typeof turn !== "boolean") {
+        let expired = false;
+        let stopWaiting!: () => void;
+        const stopped = new Promise<void>((resolve) => {
+          stopWaiting = resolve;
         });
-        // One more attempt only: a pass that ends unanswered, or another
-        // replica's, still reports contention.
-        first = await attempt();
+        // Past this a waiter's own pass could outrun its pass limit; it reports
+        // contention instead.
+        const timer = setTimeout(() => {
+          expired = true;
+          stopWaiting();
+        }, turnWaitMs);
+        timer.unref?.();
+        if (signal.aborted) stopWaiting();
+        else signal.addEventListener("abort", stopWaiting, { once: true });
+        try {
+          // Each turn that ends admits the first waiter to arrive and the others wait
+          // for the next one, so every projection of the host gets its turn. A pass that
+          // ends unanswered, or another replica's, still reports contention.
+          while (typeof turn !== "boolean" && !expired) {
+            await Promise.race([turn.after, stopped]);
+            turn = await attempt();
+          }
+        } finally {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", stopWaiting);
+        }
       }
-      const admitted = first === true;
+      const admitted = turn === true;
       if (!admitted) {
         if (signal.aborted) throw new Error("Discovery category host admission cancelled.");
         return { admitted: false };
@@ -1730,7 +1748,12 @@ export async function startDiscoveryCategoryNative(
         // the same replay contract now: a subscription that drifted from the native
         // runner keeps its TypeScript runner rather than stalling every pass.
         const socket = isMultiSourceGroup(name)
-          ? createGroupProjectionSocket(() => served!.socket, name, sharedGroupSources(name).length)
+          ? createGroupProjectionSocket(
+              () => served!.socket,
+              name,
+              sharedGroupSources(name).length,
+              sharedGroupSources(name).map((source) => sharedGroupMemberCascadeBudget(name, source) ?? 0),
+            )
           : createProjectionSocket(() => served!.socket, name, sharedGroupCascadeBudget(name) ?? 0);
         const attested = await socket.attest(AbortSignal.timeout(SHARED_ATTEST_TIMEOUT_MS));
         if (attested !== dispatch.fingerprint) throw new Error("Native group attestation refused.");

@@ -64,14 +64,14 @@
             ],
             "profileVersions": [
               {
-                "unitKey": "scrydex:one-piece:sealed-product:source-observation-import",
-                "profileKey": "one-piece-sealed-product-source-observation",
+                "unitKey": "scrydex:one-piece:single-card:source-observation-import",
+                "profileKey": "one-piece-card-print-source-observation",
                 "providerKey": "scrydex",
                 "profileVersion": "2026.06.22"
               },
               {
-                "unitKey": "scrydex:one-piece:single-card:source-observation-import",
-                "profileKey": "one-piece-card-print-source-observation",
+                "unitKey": "scrydex:one-piece:sealed-product:source-observation-import",
+                "profileKey": "one-piece-sealed-product-source-observation",
                 "providerKey": "scrydex",
                 "profileVersion": "2026.06.22"
               }
@@ -183,14 +183,14 @@
             "profileVersions": [
               {
                 "providerKey": "scrydex",
-                "unitKey": "scrydex:one-piece:sealed-product:source-observation-import",
-                "profileKey": "one-piece-sealed-product-source-observation",
+                "unitKey": "scrydex:one-piece:single-card:source-observation-import",
+                "profileKey": "one-piece-card-print-source-observation",
                 "profileVersion": "2026.06.22"
               },
               {
                 "providerKey": "scrydex",
-                "unitKey": "scrydex:one-piece:single-card:source-observation-import",
-                "profileKey": "one-piece-card-print-source-observation",
+                "unitKey": "scrydex:one-piece:sealed-product:source-observation-import",
+                "profileKey": "one-piece-sealed-product-source-observation",
                 "profileVersion": "2026.06.22"
               }
             ]
@@ -291,14 +291,14 @@
             "profileVersions": [
               {
                 "providerKey": "scrydex",
-                "unitKey": "scrydex:one-piece:sealed-product:source-observation-import",
-                "profileKey": "one-piece-sealed-product-source-observation",
+                "unitKey": "scrydex:one-piece:single-card:source-observation-import",
+                "profileKey": "one-piece-card-print-source-observation",
                 "profileVersion": "2026.06.22"
               },
               {
                 "providerKey": "scrydex",
-                "unitKey": "scrydex:one-piece:single-card:source-observation-import",
-                "profileKey": "one-piece-card-print-source-observation",
+                "unitKey": "scrydex:one-piece:sealed-product:source-observation-import",
+                "profileKey": "one-piece-sealed-product-source-observation",
                 "profileVersion": "2026.06.22"
               }
             ]
@@ -394,14 +394,14 @@
             ],
             "profileVersions": [
               {
-                "unitKey": "scrydex:one-piece:sealed-product:source-observation-import",
-                "profileKey": "one-piece-sealed-product-source-observation",
+                "unitKey": "scrydex:one-piece:single-card:source-observation-import",
+                "profileKey": "one-piece-card-print-source-observation",
                 "providerKey": "scrydex",
                 "profileVersion": "2026.06.22"
               },
               {
-                "unitKey": "scrydex:one-piece:single-card:source-observation-import",
-                "profileKey": "one-piece-card-print-source-observation",
+                "unitKey": "scrydex:one-piece:sealed-product:source-observation-import",
+                "profileKey": "one-piece-sealed-product-source-observation",
                 "providerKey": "scrydex",
                 "profileVersion": "2026.06.22"
               }

@@ -31,6 +31,8 @@ export const privacyFactFamilies = [
   "provider-injected-client-storage",
   "cache-storage",
   "social-provider-profile",
+  // Seller data Chase Sets reads from a marketplace account the seller connects.
+  "connected-seller-account",
 ] as const;
 export type PrivacyFactFamily = (typeof privacyFactFamilies)[number];
 
@@ -186,6 +188,11 @@ export type PrivacyPilotEvidencedFact = Readonly<{
 }>;
 
 const pilotMarketplace = "deployables/corten-pilot/marketplace/src";
+// Channels' eBay seller connection is not a browser surface, so no inventory
+// family derives it; its reads are evidenced here the same way.
+const ebayConnection = "bounded-contexts/channels/features/ebay-connection";
+const ebayOrders = "bounded-contexts/channels/features/ebay-orders";
+const channelFulfillment = "bounded-contexts/fulfillment/features/channel-fulfillment";
 const pilotAdmin = "deployables/corten-pilot/admin/src";
 // The TypeScript inventory still derives Identity's writer. The Rust writers for
 // the same subject supplement those mandatory refs; they do not replace them.
@@ -390,6 +397,128 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
         ref: "deployables/corten-pilot/platform/src/ui/appearance.rs#notice-storage",
         token: "in sessionStorage as corten-notice",
         after: 1,
+      },
+    ],
+  },
+  {
+    factId: "ebay-listing-census",
+    reason:
+      "With the listing scope a seller grants, Channels reads every active eBay listing on the connected account, including ones made outside Chase Sets, keeps a hash of each custom label rather than the label, stores the check's results and records each check's call reservation.",
+    evidence: [
+      {
+        ref: `${ebayConnection}/domain/oauth.ts#listing-scope`,
+        token: '...(publication ? ["sell.inventory", "sell.listing.read", "sell.fulfillment"] : []),',
+      },
+      {
+        ref: `${ebayConnection}/api/legacy-discovery.ts#listing-search`,
+        token: "ebayHosts(environment).listings + listingSearchPath;",
+      },
+      { ref: `${ebayConnection}/api/legacy-discovery.ts#listing-fields`, token: "const listingFields = `", after: 22 },
+      { ref: `${ebayConnection}/api/legacy-discovery.ts#sku-hash`, token: "variation: sku && hash(sku)," },
+      { ref: `${ebayConnection}/domain/listing-matches.ts#census-row`, token: "title: listing.title,", after: 8 },
+      {
+        ref: `${ebayConnection}/read-model/listing-census-budget.ts#reservations`,
+        token: "CREATE TABLE IF NOT EXISTS channels_ebay_listing_census_reservations (",
+        after: 4,
+      },
+    ],
+  },
+  {
+    factId: "ebay-location-creation",
+    reason:
+      "When a seller asks for a new eBay location during setup, Channels sends eBay the storage location's name, postal code and country, and nothing else about it.",
+    evidence: [
+      {
+        ref: `${ebayConnection}/api/setup-location.ts#location-body`,
+        token: "const body = JSON.stringify({",
+        after: 5,
+      },
+      {
+        ref: `${ebayConnection}/api/setup-location.ts#location-address`,
+        token: "/sell/inventory/v1/location/${key}`;",
+      },
+    ],
+  },
+  {
+    factId: "ebay-order-lines",
+    reason:
+      "With the order scope a seller grants, Channels reads the connected account's eBay orders, takes only the order line facts its parser returns, and stores a line only when it sold a listing the seller manages in Chase Sets.",
+    evidence: [
+      {
+        ref: `${ebayConnection}/domain/oauth.ts#order-scope`,
+        token: '...(publication ? ["sell.inventory", "sell.listing.read", "sell.fulfillment"] : []),',
+      },
+      { ref: `${ebayOrders}/api/provider.ts#order-read`, token: "/sell/fulfillment/v1/order`);", after: 5 },
+      { ref: `${ebayOrders}/domain/orders.ts#order-line`, token: "export type EbayOrderLine = Readonly<{", after: 12 },
+      {
+        ref: `${ebayOrders}/domain/orders.ts#order-sku-hash`,
+        token: 'createHash("sha256").update(line.sku).digest("hex")',
+      },
+      {
+        ref: `${ebayOrders}/read-model/store.ts#managed-lines`,
+        token: "observed.filter((line) => managed.has(line.listingId))",
+      },
+      {
+        ref: `${ebayOrders}/read-model/schema.ts#order-lines`,
+        token: "CREATE TABLE IF NOT EXISTS channels_ebay_order_lines (",
+        after: 6,
+      },
+      {
+        ref: `${ebayOrders}/read-model/schema.ts#order-retention`,
+        token: 'name: "settled-ebay-order-lines",',
+        after: 7,
+      },
+    ],
+  },
+  {
+    factId: "ebay-order-shipped",
+    reason:
+      "When a seller marks a package holding an eBay order shipped, Channels sends eBay the carrier, tracking number, ship time and the order's line items, and nothing else about the package.",
+    evidence: [
+      {
+        ref: `${ebayOrders}/domain/shipped.ts#shipment-body`,
+        token: "export const ebayShipmentBody = (",
+        after: 5,
+      },
+      {
+        ref: `${ebayOrders}/api/provider.ts#shipment-address`,
+        token: "/shipping_fulfillment`,",
+      },
+      {
+        ref: `${ebayOrders}/read-model/schema.ts#shipments`,
+        token: "CREATE TABLE IF NOT EXISTS channels_ebay_shipments (",
+        after: 5,
+      },
+    ],
+  },
+  {
+    factId: "ebay-order-shipping",
+    reason:
+      "Channels hands an eBay order that is ready to ship to Fulfillment without an address. Fulfillment asks eBay, through Channels, for the name and delivery address each time a label or slip needs them, holds them for that request only, and keeps a hash of the reviewed shipment.",
+    evidence: [
+      {
+        ref: `${ebayOrders}/read-model/shipping.ts#no-address`,
+        token: "shipTo: null,",
+        before: 1,
+      },
+      {
+        ref: `${ebayOrders}/domain/shipping.ts#delivery-address`,
+        token: "export const parseEbayShipTo = (value: unknown) =>",
+        before: 1,
+        after: 21,
+      },
+      { ref: `${ebayOrders}/api/runtime.ts#address-read`, token: "async shippingAddresses(", before: 4, after: 27 },
+      {
+        ref: `${channelFulfillment}/api/postage.ts#address-use`,
+        token: "async function addressed(",
+        before: 5,
+        after: 21,
+      },
+      {
+        ref: `${channelFulfillment}/domain/postage.ts#shipment-hash`,
+        token: "export function shipmentInputs(request: QuoteUspsLabelRequest) {",
+        before: 5,
+        after: 14,
       },
     ],
   },
@@ -673,6 +802,67 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     disclosures: [],
   },
 
+  {
+    factId: "ebay-listing-census",
+    classification: { noticeBoundary: "consumer-notice", factFamily: "connected-seller-account" },
+    inventorySubject: "ebay-listing-census",
+    evidenceRefs: pilotEvidenceRefs("ebay-listing-census"),
+    factualSummary:
+      "When a seller connects an eBay account with the listing scope, Channels reads every active listing on it through eBay's Listing API, including listings made outside Chase Sets: the listing ID, marketplace, format, lot size, hold status, title, card condition descriptors (grader, grade and certificate number), and for each item its eBay product ID, quantity available and fixed price. The seller's custom label (SKU) is kept only as a SHA-256 hash. The latest check's results stay with the seller's listing check until the next check replaces them, the scan records the eBay product IDs it holds back and the listings Chase Sets moved, and each check records its binding, kind and call counts for two days to stay within eBay's call limits.",
+    disclosures: [
+      {
+        sectionId: sourcesSection,
+        requiredTokens: [
+          "ebay",
+          "title",
+          "productId",
+          "quantityAvailable",
+          "fixedPrice",
+          "conditionDescriptors",
+          "sku",
+          "hash",
+        ],
+      },
+    ],
+  },
+  {
+    factId: "ebay-location-creation",
+    classification: { noticeBoundary: "consumer-notice", factFamily: "connected-seller-account" },
+    inventorySubject: "ebay-location-creation",
+    evidenceRefs: pilotEvidenceRefs("ebay-location-creation"),
+    factualSummary:
+      "When a seller asks Chase Sets to create an eBay inventory location during eBay setup, Channels sends eBay the storage location's name, postal code and country through eBay's Inventory API. The street address and contact details stay in Inventory.",
+    disclosures: [{ sectionId: recipientsSection, requiredTokens: ["ebay", "name", "postalCode", "country"] }],
+  },
+  {
+    factId: "ebay-order-lines",
+    classification: { noticeBoundary: "consumer-notice", factFamily: "connected-seller-account" },
+    inventorySubject: "ebay-order-lines",
+    evidenceRefs: pilotEvidenceRefs("ebay-order-lines"),
+    factualSummary:
+      "When a seller connects an eBay account with the order scope, Channels reads the orders on it through eBay's Fulfillment API from when the seller first manages a listing in Chase Sets. eBay's answer also holds buyer details, which Channels neither takes from the answer nor stores. For a line that sold a listing the seller manages in Chase Sets it keeps the order ID, line item ID, listing ID, a SHA-256 hash of the custom label (SKU), quantity, unit price, sale time and whether the order was canceled. A settled line is deleted 180 days after the sale, one the seller still has to check stays until they do, and disconnecting deletes them all. A sale recorded in Inventory stays there.",
+    disclosures: [{ sectionId: sourcesSection, requiredTokens: ["ebay", "order", "quantity", "buyer", "sku", "hash"] }],
+  },
+  {
+    factId: "ebay-order-shipped",
+    classification: { noticeBoundary: "consumer-notice", factFamily: "connected-seller-account" },
+    inventorySubject: "ebay-order-shipped",
+    evidenceRefs: pilotEvidenceRefs("ebay-order-shipped"),
+    factualSummary:
+      "When a seller marks a package holding an eBay order shipped, Channels sends eBay the order's line items and quantities, the carrier, the tracking number and the ship time through eBay's Fulfillment API. It first reads the shipments eBay already lists for the order and keeps nothing from them. Channels keeps the order ID, carrier, tracking number and ship time as part of the order's shipping history, without the buyer's name or address.",
+    disclosures: [{ sectionId: recipientsSection, requiredTokens: ["ebay", "carrier", "trackingNumber", "ship"] }],
+  },
+  {
+    factId: "ebay-order-shipping",
+    classification: { noticeBoundary: "consumer-notice", factFamily: "connected-seller-account" },
+    inventorySubject: "ebay-order-shipping",
+    evidenceRefs: pilotEvidenceRefs("ebay-order-shipping"),
+    factualSummary:
+      "An eBay order that is ready to ship is recorded in Fulfillment with its order ID, items, amounts and shipping choice, and no address. When the seller reviews or buys its label or prints its slip, Channels reads the buyer's name and delivery address from eBay's Fulfillment API and Fulfillment passes them to the postage provider and the slip. Neither stores them; the confirmed batch keeps a SHA-256 hash of the reviewed shipment, which covers both addresses and the parcel. Phone number and email are not taken from eBay's answer.",
+    disclosures: [
+      { sectionId: sourcesSection, requiredTokens: ["ebay", "buyer", "name", "address", "label", "slip", "hash"] },
+    ],
+  },
   {
     factId: "social-provider-google",
     classification: { noticeBoundary: "consumer-notice", factFamily: "social-provider-profile" },

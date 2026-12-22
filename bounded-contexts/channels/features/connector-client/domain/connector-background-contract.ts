@@ -11,6 +11,21 @@ import type { CoordinatorInput, CoordinatorResult } from "./operation-coordinato
 export type ConnectorRequestOptions = Readonly<{ beforeSend?: () => boolean | Promise<boolean> }>;
 
 export type ConnectorCommand = Readonly<{ type: "start-pairing" | "pause" | "resume" | "unpair" | "status" }>;
+/**
+ * Why the last Pair did not finish, so the seller can be told what to do next. The platform's
+ * authorization refusal does not separate a missing sign-in from a missing permission, and a
+ * connection that is not active cannot open a pairing request, so it reads as a missing one.
+ */
+export const connectorPairingFailures = [
+  "sign-in-needed",
+  "pairing-code-missing",
+  "pairing-code-ambiguous",
+  "cancelled",
+  "network",
+  "refused",
+  "unavailable",
+] as const;
+export type ConnectorPairingFailure = (typeof connectorPairingFailures)[number];
 export type ConnectorStatus = Readonly<{
   state: ExtensionProfileState;
   connectionId: string | null;
@@ -19,7 +34,41 @@ export type ConnectorStatus = Readonly<{
   pollWindowClamped: boolean;
   stagedHold?: CoordinatorResult["stagedHold"];
   needsHistoryAccess?: boolean;
+  /** Present only while unpaired after a Pair that did not finish. */
+  pairingFailure?: ConnectorPairingFailure;
+  /**
+   * Present only while paired after the platform refused this pairing's last claim or report (403),
+   * as it does once the person who paired is no longer on the seller account. The pairing still
+   * sends in what it sees but is given no work, so nothing syncs until someone on the account pairs
+   * again from the connection page. An accepted claim ends it.
+   */
+  workRefused?: true;
 }>;
+/** Who sent an external message, as the browser reports it. */
+export type ConnectorExternalSender = Readonly<{
+  /** Set only when another extension sent it. */
+  id?: string;
+  origin?: string;
+  url?: string;
+  frameId?: number;
+  hasTab: boolean;
+  documentLifecycle?: string;
+}>;
+/**
+ * Everything the connection page learns from asking the extension to pair. `paired` means this
+ * browser now holds a working pairing for the connection asked for; `failed` says why Pair did not
+ * finish, as the popup would; `paired-elsewhere` means the extension did not try because it holds
+ * a pairing to another connection, which it does not name; `not-started` means it did not try for
+ * any other reason (it is busy, was asked too often, or holds a pairing the platform refuses work
+ * but has not ended); `refused` means the message or its sender was not accepted. No code, token
+ * or other secret is ever part of it.
+ */
+export type ConnectorExternalPairingReply =
+  | Readonly<{ outcome: "paired" }>
+  | Readonly<{ outcome: "failed"; reason: ConnectorPairingFailure }>
+  | Readonly<{ outcome: "paired-elsewhere" }>
+  | Readonly<{ outcome: "not-started" }>
+  | Readonly<{ outcome: "refused" }>;
 type Sender = Readonly<{ id?: string; origin?: string }>;
 type Result = Readonly<{ ok: true; status: ConnectorStatus }> | Readonly<{ ok: false; error: "message-refused" }>;
 export type ConnectorBackgroundPorts = Readonly<{
@@ -43,6 +92,14 @@ export type ConnectorBackgroundPorts = Readonly<{
     onInstalled(listener: (details: Readonly<{ reason: string }>) => Promise<void>): void;
     onStartup(listener: () => Promise<void>): void;
     onMessage(listener: (message: unknown, sender: Sender) => Promise<Result>): void;
+    /**
+     * Messages from web pages the manifest's `externally_connectable` admits. The listener answers
+     * null, at once, for a message that is not the connection page's pairing request, and otherwise
+     * a promise of the only answer that page gets.
+     */
+    onMessageExternal?(
+      listener: (message: unknown, sender: ConnectorExternalSender) => Promise<ConnectorExternalPairingReply> | null,
+    ): void;
   }>;
   sweep: Readonly<{
     inspect?(): Promise<"ready" | "upgrade-required" | "cleanup-failed">;

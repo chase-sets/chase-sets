@@ -9,7 +9,7 @@ vi.hoisted(() => {
   vi.stubEnv("VITE_CONNECTOR_CLIENT_ID", "");
 });
 
-import { connectorManifestInput, connectorTargets, connectorViteConfig } from "../vite.config";
+import { connectorBuildManifest, connectorManifestInput, connectorTargets, connectorViteConfig } from "../vite.config";
 
 beforeEach(() => {
   vi.stubEnv("VITE_PLATFORM_API_URL", "");
@@ -35,6 +35,44 @@ describe("extension-build-target-contract", () => {
     expect(buildConnectorManifest(connectorManifestInput("connector-staging")).host_permissions).toContain(
       `${connectorTargets.staging}/*`,
     );
+  });
+
+  it("admits external messages from each build's one marketplace origin, plus the admin origins in platform builds", () => {
+    vi.stubEnv("VITE_CONNECTOR_CLIENT_ID", clientId);
+    const admin = ["https://admin.staging.chasesets.com/*", "https://admin.chasesets.com/*"];
+    const marketplace = {
+      local: "http://localhost:6182/*",
+      staging: `${connectorTargets.staging}/*`,
+      production: `${connectorTargets.production}/*`,
+    };
+    for (const target of ["local", "staging", "production"] as const) {
+      const seller = connectorBuildManifest(`connector-${target}`);
+      expect(seller.externally_connectable).toEqual({ matches: [marketplace[target]] });
+      // The seller build is otherwise exactly the closed base manifest.
+      expect(seller).toEqual(buildConnectorManifest(connectorManifestInput(`connector-${target}`)));
+      const platform = connectorBuildManifest(`platform-${target}`);
+      expect(platform.externally_connectable).toEqual({ matches: [marketplace[target], ...admin] });
+    }
+    // A deployed build never admits a loopback page, another environment's marketplace, or a pattern.
+    for (const mode of [
+      "connector-staging",
+      "connector-production",
+      "platform-staging",
+      "platform-production",
+    ] as const)
+      for (const match of connectorBuildManifest(mode).externally_connectable.matches) {
+        expect(match).toMatch(/^https:\/\/[a-z0-9.-]+\.chasesets\.com\/\*$/);
+        expect(match.slice(0, -2)).not.toContain("*");
+      }
+    expect(connectorBuildManifest("platform-production").externally_connectable.matches).not.toContain(
+      marketplace.staging,
+    );
+    expect(connectorBuildManifest("platform-staging").externally_connectable.matches).not.toContain(
+      marketplace.production,
+    );
+    expect(marketplace.staging).not.toBe(marketplace.production);
+    for (const mode of ["connector-local", "connector-production", "platform-production"] as const)
+      expect(connectorBuildManifest(mode)).not.toHaveProperty("externally_connectable.ids");
   });
 
   it("accepts a deployed environment only when its explicit origin matches", () => {

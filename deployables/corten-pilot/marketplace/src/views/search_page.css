@@ -864,6 +864,12 @@
 .price .muted {
   margin-inline-end: 0.25em;
 }
+.unavailable {
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-secondary);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
 .intents {
   display: flex;
   flex-wrap: wrap;

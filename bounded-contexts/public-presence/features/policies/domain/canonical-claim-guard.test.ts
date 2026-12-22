@@ -805,7 +805,7 @@ const registrationCitationAuthorityRows: readonly RegistrationCitationAuthorityR
     occurrence: {
       policyKey: "privacy-policy",
       sectionId: "data-categories-and-sources",
-      fieldPath: "reviewManifest.productTruthRefs[4]",
+      fieldPath: "reviewManifest.productTruthRefs[22]",
       ref: registrationFieldsRef,
     },
     union: "fields",
@@ -1134,7 +1134,19 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // Repinned for #12097: the cookies section names the Corten marketplace's own storage keys and the Corten
   // runtime's notice and time-zone values, and drops the deleted TypeScript modules' keys and citations. C1-C7
   // normalization is unchanged.
-  [citationFencePaths.privacyPolicy]: "3418c031ff10f33191b9f2cd1824e26caf26968b5979be68327acadd8288b5a4",
+  // Repinned for #12503: the categories section discloses the eBay listing census a connected seller allows, names
+  // eBay as a source and adds its counsel question. The section's six pilot-evidenced eBay refs now precede the
+  // registration ref, which moves from productTruthRefs[4] to [10] with its whole-construct citation unchanged.
+  // C1-C7 normalization is unchanged.
+  // Repinned for #13298: the recipients section says what eBay receives when a seller asks Chase Sets to create an
+  // eBay location. No citation moved; C1-C7 normalization is unchanged.
+  // Repinned for #9324: the categories section discloses the eBay order lines a connected seller's account shares.
+  // Its seven pilot-evidenced refs move the registration ref from productTruthRefs[10] to [17] with its citation
+  // unchanged. C1-C7 normalization is unchanged.
+  // Repinned for #7802: the categories section says what happens to an eBay buyer's name and address when a label
+  // or slip is made. Its five pilot-evidenced refs move the registration ref from productTruthRefs[17] to [22] with
+  // its citation unchanged. C1-C7 normalization is unchanged.
+  [citationFencePaths.privacyPolicy]: "cdeb5d43694721cbca6f2b0c949776af0683b366b6c000c7e5632edb1c8c922d",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.
@@ -1153,7 +1165,8 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // leaves the localization surface, whose evidence range follows the check's shorter predicate. The C1-C7
   // normalization is unchanged.
   // Repinned for the Corten paint drift guard's verify:static surface entry. C1-C7 normalization is unchanged.
-  [citationFencePaths.staticSurfaces]: "397bd05f3a6e7cad286014e4db77046dc686e7db819153769230eb6d39ce1716",
+  // Repinned for the Corten semantic CSS guard's verify:static surface entry. C1-C7 normalization is unchanged.
+  [citationFencePaths.staticSurfaces]: "110ccf43797a56510cc28e33c2a5e57c395ea14040185265a11576cbf224900e",
 };
 
 const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {

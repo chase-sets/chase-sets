@@ -163,7 +163,7 @@ describeDb("Channel Reconciliation guarded production path", () => {
     expect(withoutReader.counts).toMatchObject({ inSync: 0, sourceUnavailable: 3 });
   });
 
-  it("claimed-reconcile-production-day-after installed readers retain absence and consent, then settle health without sales authority", async () => {
+  it("claimed-reconcile-production-day-after installed readers retain absence and consent while listing differences never pause the channel", async () => {
     const fixture = await materialRuntime();
     await seedConnectionLifecycle(new Date());
     const rows = fixture.source.rows;
@@ -223,17 +223,29 @@ describeDb("Channel Reconciliation guarded production path", () => {
     await capture(rows);
     await capture(rows);
     await capture(rows);
-    const failureSeries = (
+    const observationSeries = (
       await pools.channels.query<{ fingerprint: string }>(
         "SELECT observation->>'fingerprint' AS fingerprint FROM channel_health_observations ORDER BY occurred_at",
       )
     ).rows;
-    expect(failureSeries).toHaveLength(5);
-    expect(failureSeries.slice(-3)).toEqual(Array(3).fill(failureSeries.at(-1)));
+    expect(observationSeries).toHaveLength(5);
+    expect(observationSeries).toEqual(Array(5).fill(observationSeries[0]));
     expect(
       (await services.connectionHealth.readConnectionHealth({ accountId: "account-1", connectionId: "connection-1" }))
         .systemPaused,
-    ).toBe(true);
+    ).toBe(false);
+    const queue = () =>
+      createChannelActionAttentionSourceFromReadModel(pools.channels).load({
+        accountId: "account-1",
+        now: new Date().toISOString(),
+      });
+    // The difference stays in the seller's queue even though no health reason is open.
+    expect(await queue()).toEqual([
+      expect.objectContaining({
+        severity: "warning",
+        summary: { code: "channel-action-open", params: { reasonCount: 0, affectedListingCount: 1, hasMore: 0 } },
+      }),
+    ]);
     const atAccept = (await services.reconciliation.readChannelDriftAttentionContribution(input))!;
     expect(atAccept.members).toEqual([
       {
@@ -269,6 +281,7 @@ describeDb("Channel Reconciliation guarded production path", () => {
     await expect(capture(rows)).resolves.toMatchObject({ clean: false, counts: { inSync: 3, foreignEdit: 0 } });
     const settled = (await services.reconciliation.readChannelDriftAttentionContribution(input))!;
     expect(settled.resolution).toBe("recovered-automatically");
+    expect(await queue()).toEqual([]);
     expect(settled.members).toEqual([
       { ...atAccept.members[0]!, settlement: "accepted" },
       { ...atAccept.members[1]!, settlement: "recovered" },
@@ -285,15 +298,16 @@ describeDb("Channel Reconciliation guarded production path", () => {
           "SELECT observation->>'outcome' AS outcome FROM channel_health_observations ORDER BY occurred_at",
         )
       ).rows.map((row) => row.outcome),
-    ).toEqual(["failure", "failure", "failure", "failure", "failure", "success", "failure"]);
+    ).toEqual(Array(7).fill("success"));
     const snapshots = await readLatestLiveSnapshotMetadata(pools.channels, "connection-1");
     const persisted = await readPersistedClaimedState(pools.channels, {
       connectionId: "connection-1",
       snapshots,
       freshness: "current",
-      maxListings: 10,
+      externalListingIds: [],
     });
     expect(persisted.appliedChannelListingIds).toHaveLength(3);
+    expect(persisted.rows).toHaveLength(3);
     await pools.channels.query("UPDATE channel_sync_runs SET member_digest=$1", [fingerprint("0")]);
     expect(
       (
@@ -301,10 +315,10 @@ describeDb("Channel Reconciliation guarded production path", () => {
           connectionId: "connection-1",
           snapshots,
           freshness: "current",
-          maxListings: 10,
+          externalListingIds: [],
         })
-      ).sourceAuthority.kind,
-    ).toBe("declared-incomplete");
+      ).sourceAuthority,
+    ).toEqual({ kind: "declared-incomplete", reason: "applied-membership-unavailable" });
   });
 
   it("claimed-reconcile-missed-sale PostgreSQL joins original facts once after late commit and rejects missing/tail facts", async () => {
@@ -528,7 +542,7 @@ describeDb("Channel Reconciliation guarded production path", () => {
 
   bypassControl(
     ["F5-accounting-unknown"],
-    "F5 installed reader capped pair facts fail health without inventing a missed sale",
+    "F5 installed reader capped pair facts stay unavailable without inventing a missed sale or pausing",
     async () => {
       const fixture = await installedPairRuntime();
       await fixture.captureDrop();
@@ -552,7 +566,7 @@ describeDb("Channel Reconciliation guarded production path", () => {
             "SELECT payload->>'outcome' AS outcome FROM channel_reconciliation_health_observations",
           )
         ).rows,
-      ).toEqual([{ outcome: "failure" }]);
+      ).toEqual([{ outcome: "success" }]);
     },
   );
 
@@ -584,7 +598,7 @@ describeDb("Channel Reconciliation guarded production path", () => {
 
   bypassControl(
     ["F2-linked-close"],
-    "F2 installed unlinked finding survives absence and unlinked presence, then recovers health when linked",
+    "F2 installed unlinked finding survives absence and unlinked presence without pausing, then closes when linked",
     async () => {
       const fixture = await installedPairRuntime();
       const saved = (
@@ -598,7 +612,7 @@ describeDb("Channel Reconciliation guarded production path", () => {
       await fixture.capture(fixture.rows);
       for (let repeat = 0; repeat < 3; repeat += 1) await fixture.run();
       expect((await fixture.services.connectionHealth.readConnectionHealth(fixture.connection)).systemPaused).toBe(
-        true,
+        false,
       );
       const findings = () =>
         pools.channels.query("SELECT open FROM channel_reconciliation_findings WHERE kind='unmapped-channel-state'");
@@ -715,7 +729,8 @@ describeDb("Channel Reconciliation guarded production path", () => {
         connectionId: "connection-1",
         snapshots: await readLatestLiveSnapshotMetadata(pools.channels, "connection-1"),
         freshness: refusal === "stale" ? "stale" : "current",
-        maxListings: refusal === "cap" ? 3 : 10,
+        externalListingIds: [],
+        maxAppliedRows: refusal === "cap" ? 3 : 10,
       });
       if (refusal === "refused") {
         expect(
@@ -1023,9 +1038,16 @@ describeDb("Channel Reconciliation guarded production path", () => {
   it.each(["stale", "unknown"] as const)(
     "claimed-reconcile-staleness claimed-snapshot-age-retained %s repeat, recovery, steady state and reopen through actual attention",
     async (initial) => {
-      const at = new Date();
+      // Health refuses observations from the future, so the later day must also have passed.
+      const at = new Date(Date.now() - 2 * 86_400_000);
+      let clock = at;
       await seedAgeConnection(at);
-      let runtime = reconciliationAt(at);
+      const unmanaged = [{ ...syntheticLiveRow(), externalKey: "product:90000099" }];
+      const runtime = s5Runtime({
+        clock: { now: () => clock },
+        readClaimedChannelState: (read) => readPersistedClaimedState(pools.channels, read),
+        resolveKillSwitch: async () => ({ heldProviderKeys: [], heldConnectionIds: [] }),
+      });
       const services = channelsModule.createServices(pools.channels, {
         channelSaleRecorder: createInventoryExternalChannelSaleRecorderForPool(pools.inventory, context),
       });
@@ -1038,7 +1060,7 @@ describeDb("Channel Reconciliation guarded production path", () => {
       };
       if (initial === "stale") await ageSnapshot(1, new Date(at.getTime() - 86_400_001).toISOString(), at);
       const source = createChannelActionAttentionSourceFromReadModel(pools.channels);
-      const queue = () => source.load({ accountId: "account-1", now: at.toISOString() });
+      const queue = () => source.load({ accountId: "account-1", now: clock.toISOString() });
       const run = async () => {
         expect(await runtime.reconcileConnection(input, context)).toMatchObject({
           clean: false,
@@ -1068,8 +1090,8 @@ describeDb("Channel Reconciliation guarded production path", () => {
           safe_reason: initial === "stale" ? "snapshot-capture-stale" : "snapshot-missing",
         },
       ]);
-      await ageSnapshot(2, new Date(at.getTime() - 2_000).toISOString(), at);
-      await ageSnapshot(3, new Date(at.getTime() - 1_000).toISOString(), at);
+      await persistMaterialCapture(unmanaged, 2, new Date(at.getTime() - 2_000).toISOString());
+      await persistMaterialCapture(unmanaged, 3, new Date(at.getTime() - 1_000).toISOString());
       await run();
       const recovered = await runtime.readChannelDriftAttentionContribution(input);
       expect(recovered).toMatchObject({ generation: open!.generation, affectedListingCount: 0, resolution: null });
@@ -1103,12 +1125,12 @@ describeDb("Channel Reconciliation guarded production path", () => {
       expect((await pools.channels.query("SELECT 1 FROM channel_reconciliation_attention_resolutions")).rows).toEqual(
         [],
       );
-      await ageSnapshot(5, new Date(at.getTime() - 500).toISOString(), at);
-      await ageSnapshot(6, at.toISOString(), at);
+      await persistMaterialCapture(unmanaged, 5, new Date(at.getTime() - 500).toISOString());
+      await persistMaterialCapture(unmanaged, 6, at.toISOString());
       await run();
       await run();
       expect(await queue()).toEqual([]);
-      runtime = reconciliationAt(new Date(at.getTime() + 86_400_001));
+      clock = new Date(at.getTime() + 86_400_001);
       await run();
       await run();
       expect(await queue()).toHaveLength(1);
@@ -1430,6 +1452,7 @@ describeDb("Channel Reconciliation guarded production path", () => {
     const present = [...fixture.source.rows, extra];
     fixture.source = {
       ...fixture.source,
+      ...appliedMembership(present),
       rows: present,
       sourceAuthority: { kind: "present-rows", collectedCount: 4, snapshotRowTotal: 4 },
     };
@@ -1504,12 +1527,24 @@ describeDb("Channel Reconciliation guarded production path", () => {
     ]);
     expect((await pools.channels.query("SELECT 1 FROM channel_reconciliation_attention_resolutions")).rows).toEqual([]);
     expect((await fixture.runtime.readPendingHealthObservations({ limit: 10 })).map((row) => row.outcome)).toEqual([
-      "failure",
-      "failure",
-      "failure",
-      "failure",
-      "failure",
+      "success",
+      "success",
+      "success",
+      "success",
+      "success",
     ]);
+    // Once TCGplayer shows none left, the listing Chase Sets no longer links is settled.
+    const withdrawn = [...fixture.source.rows, { ...extra, totalQuantity: 0 }];
+    for (let day = 0; day < 2; day += 1) {
+      fixture.source = {
+        ...fixture.source,
+        rows: withdrawn,
+        sourceAuthority: { kind: "present-rows", collectedCount: 4, snapshotRowTotal: 4 },
+      };
+      fixture.advanceDay();
+      await expect(run()).resolves.toMatchObject({ clean: false, counts: { inSync: 3, structural: 0 } });
+      expect((await attention())!.resolution).toBe("recovered-automatically");
+    }
   });
 
   it("claimed-row-authority-retained-runtime all equal rows still lack claimed sales authority", async () => {
@@ -1532,6 +1567,39 @@ describeDb("Channel Reconciliation guarded production path", () => {
       { last_clean_run_at: null },
     ]);
   });
+
+  it.each([
+    ["completed", false],
+    ["held", true],
+  ] as const)(
+    "claimed-settlement-replay rebuilds a TCGplayer settlement recorded by a %s run without its snapshot",
+    async (state, held) => {
+      const fixture = await materialRuntime();
+      const run = async () => {
+        await fixture.captureCurrent();
+        return fixture.run(true);
+      };
+      const attention = () => fixture.runtime.readChannelDriftAttentionContribution({ connectionId: "connection-1" });
+      await expect(run()).resolves.toMatchObject({ counts: { inSync: 2, foreignEdit: 1 } });
+      expect((await attention())!.resolution).toBeNull();
+      fixture.source = {
+        ...fixture.source,
+        rows: fixture.source.rows.map((row) => ({ ...row, priceAmountMinor: 1000 })),
+      };
+      fixture.held = held;
+      fixture.advanceDay();
+      await expect(run()).resolves.toMatchObject({ state, clean: false, counts: { inSync: 3, foreignEdit: 0 } });
+      const settled = await attention();
+      expect(settled!.resolution).toBe("recovered-automatically");
+      const dropped = await pools.channels.query(
+        "DELETE FROM event_store_aggregate_snapshots WHERE stream_id='channels.channel-reconciliation-connection-1'",
+      );
+      expect(dropped.rowCount).toBe(1);
+      fixture.advanceDay();
+      await expect(run()).resolves.toMatchObject({ state, clean: false, counts: { inSync: 3, foreignEdit: 0 } });
+      expect(await attention()).toEqual(settled);
+    },
+  );
 
   it("claimed-row-authority-accepted-successor and digest-roundtrip retain the exact observed/full-expected pair", async () => {
     const fixture = await materialRuntime();
@@ -1617,6 +1685,7 @@ describeDb("Channel Reconciliation guarded production path", () => {
     const extra = { ...syntheticLiveRow(), externalKey: "product:90000099" };
     fixture.source = {
       ...fixture.source,
+      ...appliedMembership([...fixture.source.rows, extra]),
       rows: [...fixture.source.rows, extra],
       sourceAuthority: { kind: "complete", collectedCount: 4, authorityTotal: 4 },
     };
@@ -1660,7 +1729,7 @@ describeDb("Channel Reconciliation guarded production path", () => {
   });
 
   it.each(["missing", "fresh"] as const)(
-    "drift-material-projection-parity bounds the observed sweep independently of census authority with %s age metadata",
+    "drift-material-projection-parity compares managed listings in a store larger than the run limit with %s age metadata",
     async (ageMetadata) => {
       const fixture = await materialRuntime(3);
       if (ageMetadata === "fresh") {
@@ -1669,13 +1738,25 @@ describeDb("Channel Reconciliation guarded production path", () => {
       }
       fixture.source = {
         ...fixture.source,
-        rows: [...fixture.source.rows, { ...syntheticLiveRow(), externalKey: "product:90000099" }],
-        sourceAuthority: { kind: "complete", collectedCount: 4, authorityTotal: 4 },
+        ...appliedMembership(fixture.source.rows),
+        // The seller's own unpriced listing shares a SKU read but is not Chase Sets' to compare.
+        rows: [
+          ...fixture.source.rows,
+          { ...syntheticLiveRow(), externalKey: "product:90000099", priceAmountMinor: null },
+        ],
+        sourceAuthority: { kind: "present-rows", collectedCount: 4, snapshotRowTotal: 250_000 },
       };
       await expect(fixture.run()).resolves.toMatchObject({
-        state: "bounded-unknown",
+        state: "completed",
         clean: false,
-        counts: { listingsReconciled: 3, inSync: 0, sourceUnavailable: 3, repairsEnqueued: 0 },
+        counts: {
+          listingsReconciled: 3,
+          inSync: 2,
+          foreignEdit: 1,
+          structural: 0,
+          sourceUnavailable: 0,
+          repairsEnqueued: 0,
+        },
       });
       expect(
         (await pools.channels.query("SELECT finding_id,kind,safe_reason,open FROM channel_reconciliation_findings"))
@@ -5596,6 +5677,21 @@ async function seedAgeConnection(at: Date) {
   await seedConnectionLifecycle(at);
 }
 
+/** Applied membership for the three seeded listings, then any row Chase Sets applied and no longer links. */
+function appliedMembership(
+  rows: readonly ChannelInventorySnapshotRow[],
+): Pick<ClaimedChannelStateRead, "appliedChannelListingIds" | "appliedMaterialIdentities"> {
+  const applied = rows.map((row, index) => ({
+    channelListingId:
+      ["channel-repairable", "channel-foreign", "channel-structural"][index] ?? `channel-extra-${index}`,
+    materialIdentity: tcgplayerExternalListingId(row.externalKey, row.conditionText),
+  }));
+  return {
+    appliedChannelListingIds: applied.map((member) => member.channelListingId),
+    appliedMaterialIdentities: applied,
+  };
+}
+
 async function seedConnectionLifecycle(at: Date) {
   await createPostgresEventStore({ pool: pools.channels }).appendToStream({
     streamId: "channels.connection-connection-1",
@@ -5646,13 +5742,14 @@ async function materialRuntime(maxListingsPerRun = CHANNEL_RECONCILIATION_POLICY
   };
   let at = new Date("2026-09-12T06:00:00.000Z");
   let snapshotGeneration = 0;
+  let held = false;
   const runtime = s5Runtime({
     readClaimedChannelState: async () => source,
     resolvePolicy: async () => ({
       value: { ...CHANNEL_RECONCILIATION_POLICY_FALLBACK, maxListingsPerRun },
       revision: 0,
     }),
-    resolveKillSwitch: async () => ({ heldProviderKeys: [], heldConnectionIds: [] }),
+    resolveKillSwitch: async () => ({ heldProviderKeys: held ? ["tcgplayer"] : [], heldConnectionIds: [] }),
     clock: { now: () => at },
   });
   const registry = createChannelProviderRegistry([descriptor("tcgplayer", { execution: "claimed" })]);
@@ -5663,6 +5760,9 @@ async function materialRuntime(maxListingsPerRun = CHANNEL_RECONCILIATION_POLICY
     },
     set source(value: ClaimedChannelStateRead) {
       source = value;
+    },
+    set held(value: boolean) {
+      held = value;
     },
     advanceDay() {
       at = new Date(at.getTime() + 86_400_000);

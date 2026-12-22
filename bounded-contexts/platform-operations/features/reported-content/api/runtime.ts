@@ -1,6 +1,5 @@
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { EventStore } from "@chase-sets/event-core/event-store";
-import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { EVENT_STORE_READ_PAGE_SIZE_MAX, type StoredEvent } from "@chase-sets/event-core/storage";
 import {
@@ -15,7 +14,6 @@ import {
   ReportedContentActionRejectedError,
   type ReportedContentModerationAction,
 } from "./contracts";
-import { buildReportedContentProjectionHandlers } from "../read-model/projection";
 import {
   getReportedContentQueueItem,
   getReportedContentQueueMetrics,
@@ -49,7 +47,6 @@ export type ReportedContentServices = Readonly<{
     }>,
     context: EventStoreContext,
   ) => Promise<{ actionId: string; recordedAt: string }>;
-  projectors: readonly ProjectionHandlerSet[];
 }>;
 
 export function createReportedContentRuntime(deps: ReportedContentRuntimeDeps): ReportedContentServices {
@@ -161,13 +158,6 @@ export function createReportedContentRuntime(deps: ReportedContentRuntimeDeps): 
       recordCommittedEvents(stored, "platform-operations");
       return { actionId, recordedAt };
     },
-    projectors: [
-      createProjectionHandlerSet({
-        projectionName: "platform-operations-reported-content-action-projection",
-        handlers: buildReportedContentProjectionHandlers(deps.db),
-        streamPrefixes: ["platform-operations.reported-content-"],
-      }),
-    ],
   };
 }
 

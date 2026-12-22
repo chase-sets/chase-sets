@@ -36,6 +36,7 @@ export function backgroundFixture(
   let installed!: Parameters<ConnectorBackgroundPorts["runtime"]["onInstalled"]>[0];
   let startup!: Parameters<ConnectorBackgroundPorts["runtime"]["onStartup"]>[0];
   let message!: Parameters<ConnectorBackgroundPorts["runtime"]["onMessage"]>[0];
+  let external!: Parameters<NonNullable<ConnectorBackgroundPorts["runtime"]["onMessageExternal"]>>[0];
   let alarm!: Parameters<ConnectorBackgroundPorts["alarms"]["onAlarm"]>[0];
   let click!: () => Promise<void>;
   const ports: ConnectorBackgroundPorts = {
@@ -66,6 +67,9 @@ export function backgroundFixture(
       },
       onMessage: (listener) => {
         message = listener;
+      },
+      onMessageExternal: (listener) => {
+        external = listener;
       },
     },
     alarms: {
@@ -106,6 +110,7 @@ export function backgroundFixture(
     installed: (reason = "install") => installed({ reason }),
     startup: () => startup(),
     message: (input: unknown, from = sender) => message(input, from),
+    external: (input: unknown, from: Parameters<typeof external>[1]) => external(input, from),
     command: (type: ConnectorCommand["type"]) => message({ type }, sender),
     alarm: (name: string) => alarm({ name }),
     click: () => click(),

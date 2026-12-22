@@ -139,7 +139,7 @@ async function refreshAddressClusterAccounts(
 // count here — see the schema comment on settlement_account_review_sources.
 // Composes with the m107 trust-signal-eligible join: both filters must hold
 // for a review to count toward funds-release risk.
-async function refreshAccountReviews(db: PgQueryable, accountId: string, updatedAt: string) {
+export async function refreshAccountReviews(db: PgQueryable, accountId: string, updatedAt: string) {
   await db.query(
     `INSERT INTO settlement_account_risk_sources (
        account_id,

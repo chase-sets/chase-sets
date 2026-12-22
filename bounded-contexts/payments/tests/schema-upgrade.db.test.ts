@@ -91,11 +91,11 @@ describeDb("payments schema upgrades", () => {
     await pool.query("UPDATE payments_account_risk_sources SET manual_payout_review = false WHERE account_id = $1", [
       heldAccountId,
     ]);
-    expect((await getPaymentAccountRiskSource(pool, heldAccountId))?.manual_payout_review).toBe(true);
+    expect((await getPaymentAccountRiskSource(pool, heldAccountId)).manual_payout_review).toBe(true);
     await handlers[payoutReviewHoldFactTypes.released]!(
       buildTransportEvent(payoutReviewHoldFactTypes.released, payload),
     );
-    expect((await getPaymentAccountRiskSource(pool, heldAccountId))?.manual_payout_review).toBe(false);
+    expect((await getPaymentAccountRiskSource(pool, heldAccountId)).manual_payout_review).toBe(false);
   });
 
   it("converges fresh and migration-only decline stores and preserves windows on repeated startup", async () => {

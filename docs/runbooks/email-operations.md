@@ -86,6 +86,7 @@ DigitalOcean DNS hosts `chasesets.com`; do not enable Route 53 automatic publish
 - Use SES for transactional email first: magic links, account security, order/payment, fulfillment, refund, and payout notices.
 - Keep marketing/lifecycle email separate until preference, unsubscribe, segmentation, and campaign operations are ready.
 - Keep engagement tracking disabled for security and commerce-critical transactional email unless a later policy explicitly allows it.
+- A delivery enqueued 30 days or more after its source fact is never sent; the dispatcher marks it `failed` with "not sent: created after the outbox retention horizon". This keeps a projection replay past the outbox retention sweep from emailing people again (see `docs/architecture/postgres-retention-sweeps.md`).
 - Use Virtual Deliverability Manager and optimized shared delivery in shared environments.
 - Do not start with dedicated IPs. Revisit only after steady, clean volume justifies separate IP reputation management.
 - Do not use SES Tenant Management until Chase Sets sends on behalf of distinct seller brands or business units.

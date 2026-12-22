@@ -1,10 +1,11 @@
+import { createCheckpointKey } from "@chase-sets/bounded-context-runtime";
 import { payoutReviewHoldFactTypes } from "@chase-sets/event-core/payout-review-hold-facts";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { expect, it, vi } from "vitest";
 import { module as paymentsModule } from "../../../../index";
 import type { PaymentsServices } from "../../../../support/runtime-support/services";
-import { getPaymentAccountRiskSource } from "../../read-model/queries";
+import { accountRiskCheckpointKeys, getPaymentAccountRiskSource } from "../../read-model/queries";
 
 it("payments risk source follows payout review hold facts", async () => {
   const rows = new Map<string, { hold: boolean; updatedAt: string }>();
@@ -20,6 +21,10 @@ it("payments risk source follows payout review hold facts", async () => {
     "payments",
     "settlement",
   ]);
+  // The risk read watches these checkpoints for a rebuild.
+  expect(subscriptions.map((subscription) => createCheckpointKey(subscription)).sort()).toEqual(
+    [...accountRiskCheckpointKeys].sort(),
+  );
   const settlement = subscriptions.find((subscription) => subscription.sourceContextName === "settlement")!;
   expect(settlement.eventTypes).toEqual(Object.values(payoutReviewHoldFactTypes));
 
@@ -60,9 +65,10 @@ it("payments risk source follows payout review hold facts", async () => {
 });
 
 it("reads the hold signal, not a retained Identity badge flag", async () => {
-  const query = vi.fn(async (_sql: string) => ({ rows: [] }));
-  await getPaymentAccountRiskSource({ query }, "acc_synthetic_removed_badge");
-  expect(query).toHaveBeenCalledWith(expect.stringContaining("payout_review_hold AS manual_payout_review"), [
-    "acc_synthetic_removed_badge",
-  ]);
+  const query = vi.fn(async (_sql: string) => ({ rows: [{}] }));
+  await getPaymentAccountRiskSource({ query } as unknown as PgQueryable, "acc_synthetic_removed_badge");
+  expect(query).toHaveBeenCalledWith(
+    expect.stringContaining("COALESCE(risk.payout_review_hold, FALSE) AS manual_payout_review"),
+    expect.arrayContaining(["acc_synthetic_removed_badge"]),
+  );
 });

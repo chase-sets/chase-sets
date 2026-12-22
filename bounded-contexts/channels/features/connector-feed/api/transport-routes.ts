@@ -16,9 +16,13 @@ import { ConnectorTransportError } from "../domain/transport";
 import { parseSellerSignIn, sellerSignInHeader } from "../domain/seller-sign-in-observation";
 import { connectorReportMaxBytes } from "../domain/policy";
 import { recordConnectorAudit } from "../read-model/audit";
+import type { ConnectorFeedServices } from "./runtime";
 import type { ConnectorTransportServices } from "./transport";
 
-export function createConnectorTransportRoutes(services: ConnectorTransportServices, db: PgQueryable) {
+export type ConnectorTransportRouteServices = ConnectorTransportServices &
+  Pick<ConnectorFeedServices, "verifyCredential">;
+
+export function createConnectorTransportRoutes(services: ConnectorTransportRouteServices, db: PgQueryable) {
   const app = new Hono<ChannelsApiEnv>();
   for (const operation of connectorOperations) {
     app.post(`/connections/:connectionId/${operation}`, async (c) => {
@@ -31,6 +35,9 @@ export function createConnectorTransportRoutes(services: ConnectorTransportServi
         const authorization = c.req.header("authorization");
         if (!authorization || !/^Bearer [A-Za-z0-9._~-]+$/.test(authorization))
           throw new ConnectorPairingError("invalid-credential");
+        const input = { token: authorization.slice(7), connectionId: c.req.param("connectionId") };
+        // An upload can be tens of megabytes: read it only for a connector this connection knows.
+        if (operation !== "claim") await services.verifyCredential(input);
         // Report results are bounded by the producer's closed result grammar, not the inbound payload limit.
         const maxBytes =
           operation === "claim"
@@ -39,7 +46,6 @@ export function createConnectorTransportRoutes(services: ConnectorTransportServi
               ? (await services.resolveTransportPolicy()).maxIngestBytes
               : connectorReportMaxBytes(await services.resolveTransportPolicy());
         const value = await readBody(c.req.raw, maxBytes);
-        const input = { token: authorization.slice(7), connectionId: c.req.param("connectionId") };
         const identify = (verified: ConnectorIdentity) => {
           identity = verified;
           c.set("connectorIdentity", verified);

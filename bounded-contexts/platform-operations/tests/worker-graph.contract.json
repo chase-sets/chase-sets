@@ -55,89 +55,6 @@
       "order": 0
     },
     {
-      "subscriptionName": "platform-operations.platform-operations-public-doc-review-confirmation-projection",
-      "handlerKind": "projection",
-      "projectionName": "platform-operations-public-doc-review-confirmation-projection",
-      "sourceContextName": "platform-operations",
-      "targetContextName": "platform-operations",
-      "subscriptionVersion": 1,
-      "checkpointKey": "platform-operations-public-doc-review-confirmation-projection:platform-operations:v1",
-      "handlers": {
-        "platform-operations.public-doc-article-review.confirmed": "<function>"
-      },
-      "inlineApply": false,
-      "errorPolicy": "strict-per-stream",
-      "checkpointBatchSize": 100,
-      "projectionCascadeChunkSize": "<undefined>",
-      "projectionTransactionTimeoutMs": "<undefined>",
-      "projectionStatementTimeoutMs": "<undefined>",
-      "eventTypes": ["platform-operations.public-doc-article-review.confirmed"],
-      "streamPrefixes": ["platform-operations.public-doc-review-"],
-      "order": 1
-    },
-    {
-      "subscriptionName": "platform-operations.platform-operations-reported-content-action-projection",
-      "handlerKind": "projection",
-      "projectionName": "platform-operations-reported-content-action-projection",
-      "sourceContextName": "platform-operations",
-      "targetContextName": "platform-operations",
-      "subscriptionVersion": 1,
-      "checkpointKey": "platform-operations-reported-content-action-projection:platform-operations:v1",
-      "handlers": {
-        "marketplace.report.submitted": "<function>",
-        "marketplace.listing.auto-unlisted": "<function>",
-        "platform-operations.reported-content.action-recorded": "<function>",
-        "platform-operations.reported-content.acknowledged": "<function>"
-      },
-      "inlineApply": false,
-      "errorPolicy": "strict-per-stream",
-      "checkpointBatchSize": 100,
-      "projectionCascadeChunkSize": "<undefined>",
-      "projectionTransactionTimeoutMs": "<undefined>",
-      "projectionStatementTimeoutMs": "<undefined>",
-      "eventTypes": [
-        "marketplace.listing.auto-unlisted",
-        "marketplace.report.submitted",
-        "platform-operations.reported-content.acknowledged",
-        "platform-operations.reported-content.action-recorded"
-      ],
-      "streamPrefixes": ["platform-operations.reported-content-"],
-      "order": 2
-    },
-    {
-      "subscriptionName": "platform-operations.platform-operations-risk-alert-action-projection",
-      "handlerKind": "projection",
-      "projectionName": "platform-operations-risk-alert-action-projection",
-      "sourceContextName": "platform-operations",
-      "targetContextName": "platform-operations",
-      "subscriptionVersion": 1,
-      "checkpointKey": "platform-operations-risk-alert-action-projection:platform-operations:v1",
-      "handlers": {
-        "identity.account.created": "<function>",
-        "marketplace.listing.created": "<function>",
-        "marketplace.review.submitted": "<function>",
-        "payments.payment-created": "<function>",
-        "payments.payment-disputed": "<function>",
-        "platform-operations.risk-alert.action-recorded": "<function>"
-      },
-      "inlineApply": false,
-      "errorPolicy": "strict-per-stream",
-      "checkpointBatchSize": 100,
-      "projectionCascadeChunkSize": "<undefined>",
-      "projectionTransactionTimeoutMs": "<undefined>",
-      "projectionStatementTimeoutMs": "<undefined>",
-      "eventTypes": [
-        "identity.account.created",
-        "marketplace.listing.created",
-        "marketplace.review.submitted",
-        "payments.payment-created",
-        "payments.payment-disputed",
-        "platform-operations.risk-alert.action-recorded"
-      ],
-      "streamPrefixes": ["platform-operations.risk-alert-"],
-      "order": 3
-    },
-    {
       "subscriptionName": "platform-operations.platform-policy-document-projection",
       "handlerKind": "projection",
       "projectionName": "platform-policy-document-projection",
@@ -157,7 +74,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": ["platform-policy.document.created", "platform-policy.document.revised"],
       "streamPrefixes": ["platform-policy.document-"],
-      "order": 7
+      "order": 4
     },
     {
       "subscriptionName": "platform-operations.public-doc-review-queue-projection",
@@ -561,7 +478,7 @@
         "support.attachment-operation.stored"
       ],
       "streamPrefixes": ["support.attachment-operation-"],
-      "order": 5
+      "order": 2
     },
     {
       "subscriptionName": "platform-operations.support-inventory-hold-collision",
@@ -680,7 +597,7 @@
         "support.support-request.review-reminder-emitted"
       ],
       "streamPrefixes": ["support."],
-      "order": 4
+      "order": 1
     },
     {
       "subscriptionName": "platform-operations.support-request-transactional-email-projection",
@@ -702,7 +619,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": ["support.support-request.opened", "support.support-request.resolved"],
       "streamPrefixes": ["support."],
-      "order": 6
+      "order": 3
     },
     {
       "subscriptionName": "support.return-label-source-projection",

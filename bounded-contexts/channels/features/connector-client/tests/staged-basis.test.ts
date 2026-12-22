@@ -6,6 +6,7 @@ import { marketEvidenceSellerDigest } from "../domain/market-evidence";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
 import { browserPayloadDigest, type ConnectorExecutor } from "../domain/operation-protocol";
 import { stagedImportReadUrls } from "../domain/tcgplayer-staged-import-qualification";
+import { stagedLiveBasisMaxEncodedBytes } from "../../connector-feed/domain/staged-live-basis";
 import { backgroundFixture } from "./connector-background-test-support";
 import { floorFixture, validationRejectedResult } from "./staged-import-floor-test-support";
 import { mutatedStagedImport } from "./coordinator-mutation-support";
@@ -58,6 +59,19 @@ afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
+/** A member's Live basis from Live export rows in the fixture's column order, or `missing` when none lists the SKU. */
+function liveBasisOf(rows: readonly string[], sku: string) {
+  const row = rows.map((line) => line.split(",")).find((cells) => cells[0] === sku);
+  if (!row) return { state: "missing" };
+  const [id, condition, title, total, , price] = row;
+  return {
+    state: "fresh",
+    totalQuantity: Number(total),
+    priceAmountMinor: Math.round(Number(price) * 100),
+    referenceColumns: { "TCGplayer Id": id, Condition: condition, Title: title, "Total Quantity": total },
+  };
+}
+
 async function fixture(rows = records, invalidTargets = false, create = createConnectorOperationCoordinator) {
   calls = [];
   status = 200;
@@ -109,6 +123,17 @@ async function fixture(rows = records, invalidTargets = false, create = createCo
     oversizedAuthority: false,
     reportFailure: false,
     inventoryHold: null as string | null,
+    /**
+     * Each member's Live basis as the server answers it, by operation id. By default the stored Live export holds
+     * the same row as the Staged export, so a listing Staged holds shows no foreign pending change.
+     */
+    liveBasis: new Map<string, unknown>(),
+    /** The price Chase Sets last proved for each member's listing, by operation id; by default none. */
+    chaseSetsPrice: new Map<string, number>(),
+    /** Every Live export row as `TCGplayer Id,Condition,Title,Total Quantity,Add to Quantity,TCG Marketplace Price`. */
+    live: rows,
+    /** Each member's Live basis once the paced wait has passed, by operation id, as if a new export landed. */
+    liveBasisAfterWait: new Map<string, unknown>(),
   };
   const windows: { phase: string; cooldownMs: number }[] = [];
   // Every claim, whether it was a provider-window claim, and the sign-in observation it carried.
@@ -155,11 +180,22 @@ async function fixture(rows = records, invalidTargets = false, create = createCo
       if (settings.changedAfterWait && f.ports.clock.monotonic() > 0) dispatch.policy.revision = "a".repeat(64);
       if (settings.wrongPairing) dispatch.pairingId = "changed";
       if (settings.staleAfterRead && calls.length) members[0]!.current = false;
+      const answered = members.map((member, i) => ({
+        ...member,
+        liveBasis:
+          f.ports.clock.monotonic() > 0 && settings.liveBasisAfterWait.has(member.operationId)
+            ? settings.liveBasisAfterWait.get(member.operationId)
+            : settings.liveBasis.has(member.operationId)
+              ? settings.liveBasis.get(member.operationId)
+              : liveBasisOf(settings.live, String(101 + i)),
+        chaseSetsPriceAmountMinor: settings.chaseSetsPrice.get(member.operationId) ?? null,
+      }));
       if (settings.oversizedAuthority)
         return new Response(
-          " ".repeat(20000) + JSON.stringify({ dispatch, maxRows: settings.maxRows, members, seller: settings.seller }),
+          " ".repeat(20000 * 16) +
+            JSON.stringify({ dispatch, maxRows: settings.maxRows, members: answered, seller: settings.seller }),
         );
-      return Response.json({ dispatch, maxRows: settings.maxRows, members, seller: settings.seller });
+      return Response.json({ dispatch, maxRows: settings.maxRows, members: answered, seller: settings.seller });
     }
     return f.request(req);
   });
@@ -452,8 +488,7 @@ describe("automatic Staged reservation preparation", () => {
   });
   it.each([
     ["absent", records.slice(0, 1), "couldn't match a listing"],
-    ["pending", [records[0]!, "102,Near Mint,b,1,-1,1.00"], "pending quantity changes"],
-    ["nonmember pending", [...records, "103,Near Mint,c,1,1,1.00"], "pending quantity changes"],
+    ["pending", [records[0]!, "102,Near Mint,b,1,-1,1.00"], "changes waiting in TCGplayer Staged"],
     [
       "oversize",
       [records[0]!, "102,Near Mint," + "x".repeat(16_777_216) + ",1,0,1.00"],
@@ -467,11 +502,14 @@ describe("automatic Staged reservation preparation", () => {
     ["no final terminator", records, "couldn't verify all"],
     ["no declared length", records, "couldn't verify all"],
     ["another encoding", records, "couldn't verify all"],
-    ["no rows", [], "couldn't verify all"],
+    ["no header", [], "couldn't verify all"],
     ["schema", records, "couldn't check TCGplayer inventory"],
     ["desired changed", records, "seller or listing details changed"],
   ] as const)("returns no partial run: %s", async (reason, rows, expected) => {
     const f = await fixture([...rows]);
+    // The stored Live export lists the two members; only the Staged read is oversized.
+    if (reason === "oversize" || reason === "too many rows") f.settings.live = [...records];
+    if (reason === "no header") body = "";
     if (reason === "no final terminator") body = body.slice(0, -2);
     if (reason === "no declared length") framing = "chunked";
     if (reason === "another encoding") framing = "brotli";
@@ -480,7 +518,7 @@ describe("automatic Staged reservation preparation", () => {
     const hold = (await f.run()).stagedHold;
     if (reason === "no final terminator") expect(hold?.nextAction).toContain("No partial inventory");
     expect(hold).toMatchObject({
-      heldListings: reason === "absent" ? 1 : 2,
+      heldListings: reason === "absent" || reason === "pending" ? 1 : 2,
       summary: expect.stringContaining(expected),
       nextAction: expect.any(String),
     });
@@ -549,6 +587,179 @@ describe("automatic Staged reservation preparation", () => {
     f.basisReader.identityUrl = reader.identityUrl.replace("api-version=1.0", "x=1");
     expect((await f.run()).stagedHold?.summary).toContain("couldn't check TCGplayer inventory");
     expect(identity.reads).toBe(0);
+    expect(calls).toEqual([]);
+  });
+});
+
+/**
+ * TCGplayer's Staged inventory is a sparse list of staged rows, not a mirror of Live. These cases are shaped like the
+ * founder's account (2026-12-21): 34 Staged rows against a much larger Live inventory, most of them someone else's
+ * pending price changes, two equal to Live and one not on Live at all, every row with Add to Quantity 0.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12625
+ */
+describe("a basis over a sparse Staged list", () => {
+  const foreign = [
+    ...Array.from({ length: 30 }, (_, i) => `${2001 + i},Near Mint,foreign-pending,${1 + i},0,9.99`),
+    "2031,Near Mint,equal-to-live,2,0,1.00",
+    "2032,Near Mint,equal-to-live,4,0,3.00",
+    "2033,Near Mint,not-on-live,0,0,5.00",
+  ];
+  /** Member 101 is in Staged; member 102 is not, and Live holds it at 2 for 0.90. */
+  const sparse = [records[0]!, ...foreign];
+  const live102 = "102,Near Mint,live-title,2,0,0.90";
+  const reasons = (f: Awaited<ReturnType<typeof fixture>>) =>
+    JSON.parse(f.reports[0]!).outcomes.map((item: { outcome: { reason: string } }) => item.outcome.reason);
+
+  it("composes the member in Staged from its row and the absent member from the stored Live export", async () => {
+    const f = await fixture(sparse);
+    f.settings.live = [records[0]!, live102];
+    expect(await f.run()).toMatchObject({ outcome: "ok" });
+    expect(calls).toEqual([basisCall]);
+    const run = f.prepare.mock.calls[0]![1]!;
+    expect(run.absentFromStaged).toEqual(["operation-2"]);
+    expect(run.members).toMatchObject([
+      { operationId: "operation-1", basisTotalQuantity: 3, basisPriceAmountMinor: 115 },
+      { operationId: "operation-2", basisTotalQuantity: 2, basisPriceAmountMinor: 90 },
+    ]);
+    // The added row carries the Live export's own cells, in the pinned Staged header's order.
+    expect(run.composedRows[1]).toEqual({
+      "TCGplayer Id": "102",
+      Condition: "Near Mint",
+      Title: "live-title",
+      "Total Quantity": "2",
+      "Add to Quantity": "-1",
+      "TCG Marketplace Price": "1.00",
+    });
+    expect(Object.keys(run.composedRows[1]!)).toEqual(header);
+    // The foreign pending rows hold nothing and are never composed.
+    expect(run.composedRows.map((row) => row["TCGplayer Id"])).toEqual(["101", "102"]);
+    expect(f.dispatchOnce).toHaveBeenCalledOnce();
+  });
+
+  it("composes both members from Live when the Staged list holds only its header", async () => {
+    const f = await fixture([]);
+    f.settings.live = ["101,Near Mint,a,3,0,1.15", live102];
+    expect(await f.run()).toMatchObject({ outcome: "ok" });
+    expect(f.prepare.mock.calls[0]![1]!.absentFromStaged).toEqual(["operation-1", "operation-2"]);
+  });
+
+  it.each([
+    // Someone else's price waits in Staged for the member: overwriting it would lose their edit.
+    ["a foreign pending price", ["101,Near Mint,a,3,0,1.50", ...foreign], null, null, "pending"],
+    ["a foreign pending quantity", ["101,Near Mint,a,3,2,1.15", ...foreign], null, null, "pending"],
+    // Chase Sets' own proven price is not someone else's change, but a pending quantity still is.
+    ["Chase Sets' own price with a pending quantity", ["101,Near Mint,a,3,2,1.50", ...foreign], null, 150, "pending"],
+    ["a staged row Live does not list", sparse, { state: "missing" }, null, "pending"],
+    [
+      "no fresh Live export to compare a staged price with",
+      ["101,Near Mint,a,3,0,1.50", ...foreign],
+      { state: "stale" },
+      null,
+      "liveSnapshot",
+    ],
+  ] as const)("holds only the member with %s", async (_label, rows, basis, own, reason) => {
+    const f = await fixture([...rows]);
+    f.settings.live = ["101,Near Mint,a,3,0,1.15", live102];
+    if (basis) f.settings.liveBasis.set("operation-1", basis);
+    if (own !== null) f.settings.chaseSetsPrice.set("operation-1", own);
+    const hold = (await f.run()).stagedHold;
+    expect(hold).toMatchObject({ heldListings: 1, summary: expect.stringMatching(/^1 listing on hold\. /) });
+    expect(reasons(f)).toEqual([`staged-${reason}`, "claimant-cancelled"]);
+    expect(f.prepare).not.toHaveBeenCalled();
+    expect(f.dispatchOnce).not.toHaveBeenCalled();
+  });
+
+  it("replaces a staged price that is Chase Sets' own proven change", async () => {
+    const f = await fixture(["101,Near Mint,a,3,0,1.50", ...foreign]);
+    f.settings.live = ["101,Near Mint,a,3,0,1.15", live102];
+    f.settings.chaseSetsPrice.set("operation-1", 150);
+    expect(await f.run()).toMatchObject({ outcome: "ok" });
+    expect(f.prepare.mock.calls[0]![1]!.members[0]).toMatchObject({ basisPriceAmountMinor: 150 });
+  });
+
+  it.each([
+    ["no Live export inside the age bound", { state: "stale" }, "liveSnapshot", "recent read of your TCGplayer Live"],
+    ["a Live export that does not list it", { state: "missing" }, "absent", "couldn't match a listing"],
+    [
+      "a Live row without a price",
+      { state: "fresh", totalQuantity: 2, priceAmountMinor: null, referenceColumns: {} },
+      "invalid",
+      "invalid price or quantity",
+    ],
+  ] as const)("holds an absent member with %s", async (_label, basis, reason, copy) => {
+    const f = await fixture(sparse);
+    f.settings.liveBasis.set("operation-2", basis);
+    const hold = (await f.run()).stagedHold;
+    expect(hold?.summary).toContain(copy);
+    expect(hold?.heldListings).toBe(1);
+    expect(reasons(f)).toEqual(["claimant-cancelled", `staged-${reason}`]);
+    expect(f.prepare).not.toHaveBeenCalled();
+  });
+
+  it("refuses a Live row that does not fill the pinned Staged header", async () => {
+    const f = await fixture(sparse);
+    f.settings.liveBasis.set("operation-2", {
+      state: "fresh",
+      totalQuantity: 2,
+      priceAmountMinor: 90,
+      referenceColumns: { "TCGplayer Id": "102", Condition: "Near Mint", "Total Quantity": "2" },
+    });
+    expect((await f.run()).stagedHold?.summary).toContain("couldn't check TCGplayer inventory");
+    expect(f.prepare).not.toHaveBeenCalled();
+  });
+
+  it("reads every member's Live basis at the largest encoded size the server sends", async () => {
+    const f = await fixture(sparse);
+    const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+    const padded = (id: string) => {
+      const basis = liveBasisOf([records[0]!, live102], id) as { referenceColumns: Record<string, string> };
+      // Columns of up to 1,024 characters each, as the grammar allows, filling the encoded bound exactly.
+      for (let i = 0; bytes(basis) < stagedLiveBasisMaxEncodedBytes; i++) {
+        const room = stagedLiveBasisMaxEncodedBytes - bytes(basis) - `,"pad${i}":""`.length;
+        basis.referenceColumns = {
+          ...basis.referenceColumns,
+          [`pad${i}`]: "x".repeat(Math.max(0, Math.min(1024, room))),
+        };
+      }
+      expect(bytes(basis)).toBe(stagedLiveBasisMaxEncodedBytes);
+      return basis;
+    };
+    f.settings.liveBasis.set("operation-1", padded("101"));
+    f.settings.liveBasis.set("operation-2", padded("102"));
+    expect(await f.run()).toMatchObject({ outcome: "ok" });
+    expect(f.prepare.mock.calls[0]![1]!.absentFromStaged).toEqual(["operation-2"]);
+  });
+
+  it("refuses a Live row for another listing", async () => {
+    const f = await fixture(sparse);
+    f.settings.live = [records[0]!, "102,Lightly Played,live-title,2,0,0.90"];
+    f.settings.liveBasis.set("operation-2", {
+      state: "fresh",
+      totalQuantity: 2,
+      priceAmountMinor: 90,
+      referenceColumns: { "TCGplayer Id": "102", Condition: "Lightly Played", Title: "x", "Total Quantity": "2" },
+    });
+    expect((await f.run()).stagedHold?.summary).toContain("couldn't check TCGplayer inventory");
+    expect(f.prepare).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an unknown state", { state: "unknown" }],
+    ["a fresh basis without its row", { state: "fresh" }],
+    ["a negative quantity", { state: "fresh", totalQuantity: -1, priceAmountMinor: 90, referenceColumns: {} }],
+    ["an extra field", { state: "stale", capturedAt: "2026-12-21T00:00:00Z" }],
+  ])("treats %s as a changed contract and reads nothing", async (_label, basis) => {
+    const f = await fixture(sparse);
+    f.settings.liveBasis.set("operation-2", basis);
+    expect((await f.run()).stagedHold?.summary).toContain("seller or listing details changed");
+    expect(calls).toEqual([]);
+  });
+
+  it("treats a Live basis that changed across the paced wait as changed", async () => {
+    const f = await fixture(sparse);
+    f.settings.live = [records[0]!, live102];
+    f.settings.liveBasisAfterWait.set("operation-2", { state: "stale" });
+    expect((await f.run()).stagedHold?.summary).toContain("seller or listing details changed");
     expect(calls).toEqual([]);
   });
 });

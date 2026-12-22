@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/payments/features/payments/integrations/fraud-alerts/fraud-alert-runner",
+  "holds": "The Payments fraud alert runner holds Payments' notification outbox enqueue and reads the shared Fact.",
+  "manifest": "713e4d60811fbf875c841a4efcacdcb765aaad1d40b980fe8b975d04e7b01400",
+  "consumers": {
+    "examples/payments_fraud_alert_runner_parity.rs": "8f7e5a82bdd8ee2426eba4b49559f64eeff40cd96d36203ad4104cb2b80662b2",
+    "src/lib.rs": "30c965ff58d6f36a5e0632ebb1a6c320414ea5e5fe7da62883b0f2a700b0862c",
+    "src/postgres.rs": "fe513d33f8bd5444777b27c43397f84f4442e053b2b92cfdf669d010cc1714af",
+    "src/tests.rs": "f1cf90d5352400a77471e2a82da7325cece090f076d3e010e3685b206333595d"
+  }
+}

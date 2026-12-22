@@ -510,7 +510,7 @@ describeDb("tcgplayer-run-order-and-lease", () => {
       expect(rowReads).toHaveLength(2);
       for (const read of rowReads) {
         expect(read.sql, "remove-row-limit: SQL must bound materialization").toMatch(/ORDER BY row_number LIMIT \$2/);
-        expect(read.values).toEqual(["synthetic-cap", maxRows + 1]);
+        expect(read.values).toEqual(["synthetic-cap", maxRows + 1, null]);
         expect(read.count).toBe(Math.min(4, maxRows + 1));
       }
     }

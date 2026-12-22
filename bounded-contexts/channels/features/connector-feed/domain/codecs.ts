@@ -12,8 +12,12 @@ export function decodeGeneratedPairingCode(value: unknown): GeneratedPairingCode
 }
 
 export function decodeConnectorPairingDetail(value: unknown): ConnectorPairingDetail {
-  assertClosedRecord(value, ["state", "pairingId", "revision", "codeExpiresAt", "lastSeenAt"], "connector pairing");
-  const { state, pairingId, revision, codeExpiresAt, lastSeenAt } = value;
+  assertClosedRecord(
+    value,
+    ["state", "pairingId", "revision", "codeExpiresAt", "lastSeenAt", "grantorActive"],
+    "connector pairing",
+  );
+  const { state, pairingId, revision, codeExpiresAt, lastSeenAt, grantorActive } = value;
   if (state !== "unpaired" && state !== "code" && state !== "expired" && state !== "paired")
     throw new ConnectorPairingError("invalid-request");
   if (pairingId !== null) assertOpaqueId(pairingId, "pairingId");
@@ -28,5 +32,14 @@ export function decodeConnectorPairingDetail(value: unknown): ConnectorPairingDe
     throw new ConnectorPairingError("invalid-request");
   if (pairingId !== null && (revision === null || codeExpiresAt === null))
     throw new ConnectorPairingError("invalid-request");
-  return { state, pairingId, revision, codeExpiresAt, lastSeenAt };
+  // An older Channels does not send the field, which reads as not known. One that sends it says
+  // whether the grantor is still a member exactly when an extension is paired.
+  if (grantorActive === undefined)
+    return { state, pairingId, revision, codeExpiresAt, lastSeenAt, grantorActive: null };
+  if (
+    (grantorActive !== null && typeof grantorActive !== "boolean") ||
+    (grantorActive === null) === (state === "paired")
+  )
+    throw new ConnectorPairingError("invalid-request");
+  return { state, pairingId, revision, codeExpiresAt, lastSeenAt, grantorActive };
 }

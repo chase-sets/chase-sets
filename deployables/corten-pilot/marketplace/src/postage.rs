@@ -1,7 +1,9 @@
 //! Buying USPS labels for a seller's selected ready orders as one batch. Fulfillment quotes each
 //! package, freezes exactly what the seller reviewed, buys each package at most once and reports
 //! every package's state; this host only sends the seller's choice and renders what the API says.
-//! A confirmation is sent again to continue its batch; the API never buys a package twice.
+//! A confirmation is sent again to continue its batch; the API never buys a package twice. A review
+//! of many packages gets its rates over several requests the same way: sent again with its attempt,
+//! it continues, and nothing can be bought until every package has a rate.
 use std::time::Duration;
 
 use corten::{
@@ -21,8 +23,11 @@ use crate::{
 };
 
 pub(crate) const ROOT: &str = "/api/marketplace/account/sales/channel-postage";
-/// Quoting a hundred packages, or buying one request's share of them, can outlast the client's 10 s.
+/// One request's share of a batch's quotes or purchases, which the API bounds well inside this, can
+/// outlast the client's 10 s.
 pub(crate) const WAIT: Duration = Duration::from_secs(60);
+/// The most orders one review or batch takes, as the API takes them: a seller's whole day.
+const MAX_ORDERS: usize = 500;
 
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(default)]
@@ -31,6 +36,9 @@ pub struct PostageInput {
     pub step: String,
     /// The reviewed batch's attempt, which names it.
     pub batch: String,
+    /// Set only by the form that continues a review the API said is still getting rates: only then
+    /// is the review's attempt sent with it.
+    pub quoting: String,
     pub digest: String,
     pub record: String,
     /** Where the next page of ready orders starts. */
@@ -132,6 +140,14 @@ pub struct Blocker {
     pub next_action: String,
 }
 
+/// How far a review still getting rates has come.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Quoting {
+    pub quoted_count: u64,
+    pub package_count: u64,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preview {
@@ -152,6 +168,9 @@ pub struct Preview {
     pub combined_order_count: u64,
     #[serde(default)]
     pub separate: Vec<String>,
+    /// Present while the review is still getting rates; until then there is nothing to buy.
+    #[serde(default)]
+    pub quoting: Option<Quoting>,
 }
 
 #[derive(Deserialize)]
@@ -187,6 +206,14 @@ pub struct Batch {
     pub bought_count: u64,
     pub paid_cents: i64,
     pub done: bool,
+    #[serde(default)]
+    pub waiting_count: u64,
+    #[serde(default)]
+    pub buying_count: u64,
+    #[serde(default)]
+    pub checking_count: u64,
+    #[serde(default)]
+    pub not_bought_count: u64,
     pub packages: Vec<BatchPackage>,
     pub notices: Vec<Notice>,
 }
@@ -248,7 +275,7 @@ pub(crate) async fn act(
 ) -> HtmlResult {
     let t: Pilot = req.t();
     let unavailable = |message: &str| show(&req, &viewer, &input, &Screen::Unavailable(message.to_owned()));
-    if input.order.len() > 100 || input.separate.len() > 100 || input.weighed.len() > 100 {
+    if input.order.len() > MAX_ORDERS || input.separate.len() > MAX_ORDERS || input.weighed.len() > MAX_ORDERS {
         return unavailable(t.postage_limit());
     }
     if input.order.iter().chain(&input.separate).any(|id| !record_id(id))
@@ -266,8 +293,7 @@ pub(crate) async fn act(
         weights.remove(&input.split);
         let mut separate = input.separate.clone();
         separate.push(input.split.clone());
-        let body = json!({ "recordIds": input.order, "separate": separate, "weights": weights });
-        let Ok((status, value)) = call(&config, &headers, "preview", &body).await else {
+        let Ok((status, value)) = review(&config, &headers, &input, &separate, weights).await else {
             return unavailable(t.postage_rates_unavailable());
         };
         return answer(&req, &viewer, &input, status, value, None);
@@ -278,8 +304,7 @@ pub(crate) async fn act(
     match input.step.as_str() {
         "review" | "buy" if input.order.is_empty() => unavailable(t.postage_select()),
         "review" => {
-            let body = json!({ "recordIds": input.order, "separate": input.separate, "weights": weights });
-            let Ok((status, value)) = call(&config, &headers, "preview", &body).await else {
+            let Ok((status, value)) = review(&config, &headers, &input, &input.separate, weights).await else {
                 return unavailable(t.postage_rates_unavailable());
             };
             answer(&req, &viewer, &input, status, value, None)
@@ -306,6 +331,29 @@ pub(crate) async fn act(
         }
         "buy" | "check" => unavailable(t.postage_select()),
         _ => choose(&req, &viewer, &config, &headers, &input).await,
+    }
+}
+
+/// Reviews the chosen orders. Continuing a review the API said is still getting rates names its
+/// attempt, so the rates it already has are kept; any other review starts afresh. An API from before
+/// reviews could be continued refuses an attempt as a bad request: the review is then asked for once
+/// more without it and that answer shown, so a rollback never leaves the seller stuck on Continue.
+async fn review(
+    config: &Shared,
+    headers: &HeaderMap,
+    input: &PostageInput,
+    separate: &[String],
+    weights: serde_json::Map<String, Value>,
+) -> Result<(StatusCode, Value), ()> {
+    let fresh = json!({ "recordIds": input.order, "separate": separate, "weights": weights });
+    if input.quoting.is_empty() || !attempt_id(&input.batch) {
+        return call(config, headers, "preview", &fresh).await;
+    }
+    let mut continued = fresh.clone();
+    continued["attempt"] = json!(input.batch);
+    match call(config, headers, "preview", &continued).await? {
+        (StatusCode::BAD_REQUEST, _) => call(config, headers, "preview", &fresh).await,
+        answer => Ok(answer),
     }
 }
 

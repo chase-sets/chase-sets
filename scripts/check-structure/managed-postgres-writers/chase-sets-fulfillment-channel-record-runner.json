@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner",
+  "holds": "the Fulfillment channel record and package page tables",
+  "manifest": "725bb2132b657eaabac60e417a7658cafa4e8acfcea678e15cd84357edf5809f",
+  "consumers": {
+    "examples/fulfillment_channel_record_runner_parity.rs": "330a1ed800ff6501a30d150da852dd6e406cf668d3286b09577e947d86399651",
+    "src/lib.rs": "81edcc08d733ef0111b2e8ce6ae0b74af76796348f07fa59ae11a89bc10751de",
+    "src/postgres.rs": "473a6105d90e2bca2600da7ecd4530e78663cce212f282f7c69c10974aa75d36",
+    "src/tests.rs": "4a2b53c9c876d1ebc72f30d7e601dddd370c14f3de38d87196e22d61e80ae6d8"
+  }
+}

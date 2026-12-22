@@ -12,8 +12,19 @@
 //! seller with `channels.manage`, as Channels answers none to the rest) and which actions each
 //! connection allows (its `allowedActions`); Connect sends the provider chosen and Channels refuses
 //! one it cannot connect. A write goes to the connection with its receipt; a refusal is the page
-//! with Channels' words for it (422), a failure the same with a 502. A connection's drift, health,
-//! pairing and operation log are on marketplace for now.
+//! with Channels' words for it (422), a failure the same with a 502.
+//!
+//! A TCGplayer connection's seller (`channels.manage`) pairs the Chase Sets extension in their
+//! browser from the page: Pair this browser's extension (`{id}/extension-pairing`) asks Channels to
+//! open a ten-minute pairing request, which the extension finishes through the same Chase Sets
+//! sign-in. With a script, the answer to that press asks the extension in this browser to finish
+//! at once (one message naming the connection, answered only with how its Pair ended), and the
+//! panel then reads itself again; without the extension, or without a script, the seller clicks
+//! Pair this browser in the extension, and Check pairing reads the panel again. The page never sees or shows the request's
+//! code. It offers the action only while the connection is active and nothing working is paired, as
+//! asking again replaces the current pairing. A pairing made by someone who has since left the
+//! account no longer works (Channels gives it no work), so the page says sync has stopped and
+//! offers the same action, which Channels then accepts.
 //!
 //! The manual sync panel is Channels' (`ManualSyncPanel`): which actions the run allows is its
 //! answer. Its writes post to `{id}/manual-sync` (an export's ingest, a file, to the connection's
@@ -42,8 +53,8 @@ use serde::Deserialize;
 use crate::{
     api::{
         ApiError, AutomaticSales, ChannelCalls as _, ChannelConnection, ChannelConnectionPage, ChannelPublication,
-        ChannelPublicationSummary, ImportSummary, IngestReceipt, Inventory as _, ManualSyncCalls as _, ManualSyncPanel,
-        MappingDecision, MarketCoverage, PublicationSettings, RunAt,
+        ChannelPublicationSummary, ConnectorPairing, ImportSummary, IngestReceipt, Inventory as _, ManualSyncCalls as _,
+        ManualSyncPanel, MappingDecision, MarketCoverage, PublicationSettings, RunAt,
     },
     app::{CHANNELS_MANAGE, ORDERS_MANAGE, ORDERS_VIEW, Shared, VIEW, read_failed, sign_in, url},
     auth::{ChannelsMember, Viewer},
@@ -193,6 +204,39 @@ pub struct SalesPanel {
     pub error: Option<String>,
 }
 
+/// The Chase Sets TCGplayer extensions a connection's page asks to finish a pairing request, in
+/// the order asked and separated by spaces: the seller build, then the platform build. Each id is
+/// pinned by its build's key, so it is the same in every environment (Channels'
+/// `TCGPLAYER_CONNECTOR_EXTENSION_ID` and the platform profile's `operatorExtensionId`). The
+/// script is given them here and names none itself. Each build admits messages only from its own
+/// environment's marketplace origin, so an id reaching another environment's page answers nothing.
+pub const CONNECTOR_EXTENSION_IDS: &str = "ebnhngdhefamkdjajldafonajgkadfhh ghemdloifdkoadnapmigabiekchlholm";
+
+/// A TCGplayer connection's browser-extension pairing, for a seller who may manage it.
+pub struct PairingPanel {
+    pub id: String,
+    /// The connection is active, the only time the page offers to pair.
+    pub active: bool,
+    /// The connection is paused, so resuming it is what lets the seller pair.
+    pub paused: bool,
+    /// Channels' answer; `None` when the read failed.
+    pub pairing: Option<ConnectorPairing>,
+    /// What asking to pair was refused for.
+    pub error: Option<String>,
+    /// This is the answer to the seller's own Pair, so the script asks this browser's extension
+    /// to finish the request. Never set on a page that is opened, reloaded or read again.
+    pub hand_off: bool,
+}
+
+impl PairingPanel {
+    /// Whether the page offers Pair this browser's extension: the connection is active and Channels
+    /// says nothing working is paired (nothing at all, or a pairing whose grantor left the
+    /// account). Asking again replaces a pairing, so an unread state offers nothing.
+    pub fn offers_pairing(&self) -> bool {
+        self.active && self.pairing.as_ref().is_some_and(|pairing| !pairing.holds())
+    }
+}
+
 /// What the list shows.
 pub struct ChannelsScreen {
     /// Channels' page; `None` when the read failed.
@@ -226,6 +270,12 @@ pub struct ConnectionScreen {
     /// The automatic-sales switch, for a seller who may see orders on an active or paused
     /// TCGplayer connection.
     pub sales: Option<SalesPanel>,
+    /// The browser extension's pairing, for a seller who may manage an active or paused TCGplayer
+    /// connection.
+    pub pairing: Option<PairingPanel>,
+    /// The connection is active and keeping it in sync has not been started, for a seller who may
+    /// start it.
+    pub sync_waits: bool,
 }
 
 fn noindex() -> impl Render {
@@ -320,7 +370,7 @@ pub(crate) async fn connect(
     }
 }
 
-fn refusal_status(status: Option<StatusCode>) -> StatusCode {
+pub(crate) fn refusal_status(status: Option<StatusCode>) -> StatusCode {
     if status.is_some_and(|s| s.is_client_error()) { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::BAD_GATEWAY }
 }
 
@@ -398,7 +448,21 @@ async fn render_connection_with(
     // A refused change on a connection that no longer shows the switch says so above it all.
     let (error, sales_error) = if shows_sales { (error, sales_error) } else { (error.or(sales_error), None) };
     let sales = async { if shows_sales { Some(caller.automatic_sales(id).await) } else { None } };
-    let (manual, coverage, sales, locations) = tokio::join!(caller.manual_sync(id), coverage, sales, async {
+    let shows_pairing = manage && is_sales_connection(&connection);
+    let pairing = async { if shows_pairing { Some(caller.connector_pairing(id).await) } else { None } };
+    let sync_waits = async {
+        if !(manage && connection.status == "active") {
+            return false;
+        }
+        match caller.channel_publications().await {
+            Ok(channels) => channels.iter().any(|channel| channel.connection_id == id && channel.sync_waits()),
+            Err(read) => {
+                tracing::warn!("a connection's sync state read failed: {read}");
+                false
+            }
+        }
+    };
+    let locations = async {
         if !(manage && connection.status == "pending-setup") {
             return Some(Vec::new());
         }
@@ -415,7 +479,9 @@ async fn render_connection_with(
                 None
             }
         }
-    });
+    };
+    let (manual, coverage, sales, pairing, locations, sync_waits) =
+        tokio::join!(caller.manual_sync(id), coverage, sales, pairing, locations, sync_waits);
     let manual = manual.map_err(|read| tracing::warn!("a connection's manual sync read failed: {read}")).ok();
     let sales = sales.map(|read| SalesPanel {
         id: id.to_owned(),
@@ -423,7 +489,15 @@ async fn render_connection_with(
         manage: manage && viewer.actor.can(ORDERS_MANAGE),
         error: sales_error,
     });
-    let screen = ConnectionScreen { connection, manage, locations, error, manual, coverage, said, sales };
+    let pairing = pairing.map(|read| PairingPanel {
+        id: id.to_owned(),
+        active: connection.status == "active",
+        paused: connection.status == "paused",
+        pairing: read.map_err(|read| tracing::warn!("a connection's extension pairing read failed: {read}")).ok(),
+        error: None,
+        hand_off: false,
+    });
+    let screen = ConnectionScreen { connection, manage, locations, error, manual, coverage, said, sales, pairing, sync_waits };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.connections_connection_meta_title()} head={noindex()}>
             <views::ChannelConnectionPage t={t} p={req.t()} screen={&screen} />
@@ -593,6 +667,155 @@ pub(crate) async fn automatic_sales(
     let read = read.map_err(|read| tracing::warn!("a connection's automatic sales read failed: {read}")).ok();
     let panel = SalesPanel { id: id.to_owned(), sales: read, manage: true, error: Some(words.to_owned()) };
     script.patch_with_status(status, html! { <views::AutomaticSalesPanel p={p} panel={&panel} /> })
+}
+
+/// Pair this browser's extension: Channels opens a ten-minute pairing request, which the seller's
+/// extension finishes. With a script, the panel in place saying what to do next, and asking the
+/// extension in this browser to finish now (`hand_off`, set on this answer alone, so only the
+/// seller's press starts it); without one, the connection at the panel, where the seller clicks
+/// Pair this browser in the extension. It is asked only when Channels says
+/// the connection is active and nothing working is paired, and the request itself asks Channels to
+/// keep a live pairing, so a page drawn before the extension paired or the connection paused is
+/// refused with 409 and the panel as it is now, rather than undoing the pairing. A pairing whose
+/// grantor left the account is asked, as Channels replaces that one. Otherwise a refusal says so:
+/// 422 when Channels refused it, 502 when Channels failed.
+pub(crate) async fn extension_pairing(
+    req: Req,
+    Caller(ChannelsMember(viewer)): Caller<ChannelsMember>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<url::channels::ChannelExtensionPairing<'_>>,
+) -> HtmlResult {
+    if !viewer.actor.can(CHANNELS_MANAGE) {
+        return Err(corten::Error::status(StatusCode::FORBIDDEN));
+    }
+    let p: Pilot = req.t();
+    let id: &str = &route.id;
+    let caller = config.platform.caller(&headers, config.proto, None);
+    let (connection, pairing) = tokio::join!(caller.channel_connection(id), caller.connector_pairing(id));
+    let read_error = connection.as_ref().err().or(pairing.as_ref().err());
+    match read_error.and_then(ApiError::status) {
+        Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
+        Some(StatusCode::NOT_FOUND) => return Err(corten::Error::status(StatusCode::NOT_FOUND)),
+        _ => {}
+    }
+    let read_status = read_error.map(|read| {
+        tracing::warn!("reading a connection's extension pairing before asking to pair failed: {read}");
+        refusal_status(read.status())
+    });
+    let status_is = |status: &str| connection.as_ref().is_ok_and(|connection| connection.status == status);
+    let (active, paused) = (status_is("active"), status_is("paused"));
+    let mut pairing = pairing.ok();
+    let (words, status) = match read_status {
+        Some(StatusCode::UNPROCESSABLE_ENTITY) => (p.extension_pairing_refused(), StatusCode::UNPROCESSABLE_ENTITY),
+        Some(status) => (p.extension_pairing_failed(), status),
+        None if !active => (p.extension_pairing_not_active(), StatusCode::CONFLICT),
+        None if pairing.as_ref().is_some_and(ConnectorPairing::holds) => {
+            (p.extension_pairing_already_paired(), StatusCode::CONFLICT)
+        }
+        None => match caller.request_connector_pairing(id).await {
+            Ok(request) => {
+                let Some(script) = req.action() else {
+                    return req.redirect(&connection_url(id, None).at(views::ExtensionPairingId));
+                };
+                let waiting = ConnectorPairing {
+                    state: "code".to_owned(),
+                    code_expires_at: Some(request.expires_at),
+                    ..ConnectorPairing::default()
+                };
+                let panel =
+                    PairingPanel { id: id.to_owned(), active, paused, pairing: Some(waiting), error: None, hand_off: true };
+                return script.patch(html! { <views::ExtensionPairingPanel p={p} panel={&panel} /> });
+            }
+            Err(error) => match error.status() {
+                Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
+                Some(StatusCode::NOT_FOUND) => return Err(corten::Error::new(error).with_status(StatusCode::NOT_FOUND)),
+                // The extension paired, or the pairing changed, since the read: the panel shows it now.
+                Some(StatusCode::CONFLICT) => {
+                    pairing = caller
+                        .connector_pairing(id)
+                        .await
+                        .map_err(|read| tracing::warn!("a connection's extension pairing read failed: {read}"))
+                        .ok();
+                    let paired = pairing.as_ref().is_some_and(ConnectorPairing::holds);
+                    let words = if paired { p.extension_pairing_already_paired() } else { p.extension_pairing_failed() };
+                    (words, StatusCode::CONFLICT)
+                }
+                status if status.is_some_and(|s| s.is_client_error()) => {
+                    tracing::warn!("asking to pair a connection's extension was refused: {error}");
+                    (p.extension_pairing_refused(), StatusCode::UNPROCESSABLE_ENTITY)
+                }
+                _ => {
+                    tracing::warn!("asking to pair a connection's extension failed: {error}");
+                    (p.extension_pairing_failed(), StatusCode::BAD_GATEWAY)
+                }
+            },
+        },
+    };
+    let Some(script) = req.action() else {
+        let here = ConnectionPlace::default();
+        return render_connection(&req, &viewer, &config, &headers, id, &here, None, Some(words.to_owned()), status).await;
+    };
+    // A refused or failed request changed nothing, so the panel shows what was last read.
+    let panel = PairingPanel { id: id.to_owned(), active, paused, pairing, error: Some(words.to_owned()), hand_off: false };
+    script.patch_with_status(status, html! { <views::ExtensionPairingPanel p={p} panel={&panel} /> })
+}
+
+/// Check pairing: the panel as Channels has it now. The waiting panel's form asks, as does the
+/// script once this browser's extension says it paired. With a script, the panel in place (502
+/// with the panel saying it could not be loaded when a read failed); without one, or once the
+/// connection no longer shows the panel, the connection's page. It reads only, and never asks the
+/// extension again.
+pub(crate) async fn extension_pairing_state(
+    req: Req,
+    Caller(ChannelsMember(viewer)): Caller<ChannelsMember>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<url::channels::ChannelExtensionPairing<'_>>,
+) -> HtmlResult {
+    if !viewer.actor.can(CHANNELS_MANAGE) {
+        return Err(corten::Error::status(StatusCode::FORBIDDEN));
+    }
+    let id: &str = &route.id;
+    let Some(script) = req.action() else {
+        return req.redirect(&connection_url(id, None).at(views::ExtensionPairingId));
+    };
+    let p: Pilot = req.t();
+    let caller = config.platform.caller(&headers, config.proto, None);
+    let (connection, pairing) = tokio::join!(caller.channel_connection(id), caller.connector_pairing(id));
+    match connection.as_ref().err().or(pairing.as_ref().err()).and_then(ApiError::status) {
+        Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
+        Some(StatusCode::NOT_FOUND) => return Err(corten::Error::status(StatusCode::NOT_FOUND)),
+        _ => {}
+    }
+    let connection = match connection {
+        Ok(connection) if is_sales_connection(&connection) => Some(connection),
+        // Disconnected or pending setup since the page was drawn: its page no longer has the panel.
+        Ok(_) => return req.redirect(&connection_url(id, None)),
+        Err(read) => {
+            tracing::warn!("reading a connection for its extension pairing failed: {read}");
+            None
+        }
+    };
+    let status_is = |status: &str| connection.as_ref().is_some_and(|connection| connection.status == status);
+    let pairing = match (&connection, pairing) {
+        (Some(_), Ok(pairing)) => Some(pairing),
+        (Some(_), Err(read)) => {
+            tracing::warn!("a connection's extension pairing read failed: {read}");
+            None
+        }
+        (None, _) => None,
+    };
+    let status = if pairing.is_some() { StatusCode::OK } else { StatusCode::BAD_GATEWAY };
+    let panel = PairingPanel {
+        id: id.to_owned(),
+        active: status_is("active"),
+        paused: status_is("paused"),
+        pairing,
+        error: None,
+        hand_off: false,
+    };
+    script.patch_with_status(status, html! { <views::ExtensionPairingPanel p={p} panel={&panel} /> })
 }
 
 /// A manual sync write Channels refused: signed out goes to sign in, a forbidden or missing
@@ -801,8 +1024,9 @@ impl PublicationPlace {
     }
 }
 
-/// A publication write, in marketplace's names: `replace-settings` with the settings, or
-/// `decide-mapping` with the mapping and its decision; each made at `expectedStreamVersion`.
+/// A publication write, in marketplace's names: `start-sync` with the default settings (every
+/// category, no limits), `replace-settings` with the settings, or `decide-mapping` with the
+/// mapping and its decision; each made at `expectedStreamVersion`.
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PublicationForm {
@@ -854,11 +1078,12 @@ fn whole(text: &str) -> Result<Option<i64>, ()> {
 impl PublicationForm {
     /// The settings the form sends, or `Err` when a number is not a whole number.
     pub fn settings(&self) -> Result<PublicationSettings, ()> {
+        let categories = lines(&self.category_allowlist);
         Ok(PublicationSettings {
             title_prefix: self.title_prefix.clone(),
             title_suffix: self.title_suffix.clone(),
             description_footer: self.description_footer.clone(),
-            category_allowlist: lines(&self.category_allowlist),
+            category_allowlist: (!categories.is_empty()).then_some(categories),
             excluded_listing_ids: lines(&self.excluded_listing_ids),
             publish_quantity_cap: whole(&self.publish_quantity_cap)?,
             low_stock_withhold_units: whole(&self.low_stock_withhold_units)?,
@@ -979,8 +1204,8 @@ pub(crate) async fn publication(
     .await
 }
 
-/// Save publication settings or decide a mapping, at the version the page was drawn with: the page
-/// waiting for the version the write made; or the page with what was refused (422), with the
+/// Start syncing, save publication settings or decide a mapping, at the version the page was drawn
+/// with: the page waiting for the version the write made; or the page with what was refused (422), with the
 /// settings as sent; a version that is no longer current is a 409 that says to reload.
 pub(crate) async fn publication_write(
     req: Req,
@@ -1006,6 +1231,7 @@ pub(crate) async fn publication_write(
     };
     let caller = config.platform.caller(&headers, config.proto, None);
     let answer = match form.intent.as_str() {
+        "start-sync" => caller.replace_publication_settings(id, &PublicationSettings::default(), expected).await,
         "replace-settings" => match form.settings() {
             Ok(settings) => caller.replace_publication_settings(id, &settings, expected).await,
             Err(()) => {

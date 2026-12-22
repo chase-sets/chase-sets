@@ -11,6 +11,7 @@ import {
   describeSealedShape,
   sealedDetailIdentityKeys,
   sealedShapeKind,
+  sealedShapeLimits,
   type SealedShapeIssue,
 } from "./response-shape";
 
@@ -19,9 +20,9 @@ const object = (value: unknown): value is Record<string, unknown> =>
 const identifier = z.number().int().min(1).max(2_147_483_647);
 // The provider shape is checked independently before the closed Catalog grammar.
 // Object schemas deliberately project only catalog facts, dropping prices at every depth.
+// The provider sends an attribute a product lacks either as null or not at all; both mean not provided.
 const providerDetail = z.object({
   productTypeName: z.string(),
-  // Sealed products may lack these; absent or null means not provided.
   rarityName: z.string().nullish(),
   sealed: z.boolean(),
   productName: z.string(),
@@ -34,18 +35,18 @@ const providerDetail = z.object({
   productLineName: z.string(),
   customAttributes: z.object({
     number: z.string().nullish(),
-    releaseDate: z.string().optional(),
+    releaseDate: z.string().nullish(),
     cardType: z.array(z.string()).nullish(),
-    detailNote: z.string().optional(),
-    barcode: z.string().optional(),
-    gtin: z.string().optional(),
-    upc: z.string().optional(),
-    packCount: z.union([identifier, z.string()]).optional(),
+    detailNote: z.string().nullish(),
+    barcode: z.string().nullish(),
+    gtin: z.string().nullish(),
+    upc: z.string().nullish(),
+    packCount: z.union([identifier, z.string()]).nullish(),
   }),
-  barcode: z.string().optional(),
-  gtin: z.string().optional(),
-  upc: z.string().optional(),
-  formattedAttributes: z.object({ Artist: z.string().optional() }).optional(),
+  barcode: z.string().nullish(),
+  gtin: z.string().nullish(),
+  upc: z.string().nullish(),
+  formattedAttributes: z.object({ Artist: z.string().nullish() }).nullish(),
   skus: z
     .array(z.object({ sku: identifier, condition: z.string(), variant: z.string(), language: z.string() }))
     .min(1)
@@ -53,6 +54,14 @@ const providerDetail = z.object({
 });
 // Exported so tests can bind the shape path allowlist to this schema.
 export { providerDetail as sealedDetailResponse };
+
+type Provided<T> = { [K in keyof T as null extends T[K] ? never : K]: T[K] } & {
+  [K in keyof T as null extends T[K] ? K : never]?: NonNullable<T[K]>;
+};
+// Leaves out what the provider did not provide, so it is omitted and never guessed.
+const provided = <T extends object>(value: T) =>
+  Object.fromEntries(Object.entries(value).filter(([, entry]) => entry != null)) as Provided<T>;
+
 export function reduceSealedProducts(
   details: unknown[],
   selection: SealedSelection,
@@ -61,14 +70,26 @@ export function reduceSealedProducts(
 ): TcgplayerSealedProductObservationPost[] | null {
   if (!validSealedSelection(selection)) return null;
   const products: TcgplayerSealedProductDetail[] = [];
+  // One answer names every distinct problem in the set, so a refusal does not hide the next one.
+  const refused = new Map<string, SealedShapeIssue>();
+  let unreadable = false;
+  const refuse = (shape: readonly SealedShapeIssue[]) => {
+    for (const issue of shape)
+      if (refused.size < sealedShapeLimits.maxIssues) refused.set(Object.values(issue).join("|"), issue);
+  };
   for (const entry of details) {
-    if (!object(entry) || !object(entry.body)) return null;
-    if (Object.hasOwn(entry.body, "errors") && (!Array.isArray(entry.body.errors) || entry.body.errors.length !== 0))
-      return null;
+    if (
+      !object(entry) ||
+      !object(entry.body) ||
+      (Object.hasOwn(entry.body, "errors") && (!Array.isArray(entry.body.errors) || entry.body.errors.length !== 0))
+    ) {
+      unreadable = true;
+      continue;
+    }
     const decoded = providerDetail.safeParse(entry.body);
     if (!decoded.success) {
-      onShape?.(describeSealedShape("detail", entry.body, decoded.error));
-      return null;
+      refuse(describeSealedShape("detail", entry.body, decoded.error));
+      continue;
     }
     const body = decoded.data;
     const expected = {
@@ -80,7 +101,7 @@ export function reduceSealedProducts(
     };
     const mismatched = sealedDetailIdentityKeys.filter((key) => body[key] !== expected[key]);
     if (mismatched.length) {
-      onShape?.(
+      refuse(
         mismatched.map((key) => ({
           stage: "detail-identity",
           path: key,
@@ -88,30 +109,25 @@ export function reduceSealedProducts(
           received: sealedShapeKind(body[key]),
         })),
       );
-      return null;
+      continue;
     }
-    // A missing rarity, number or card type is omitted, never guessed.
-    const { rarityName, customAttributes, ...rest } = body;
-    const { number, cardType, ...attributes } = customAttributes;
     const reduced = {
-      ...rest,
-      ...(rarityName == null ? {} : { rarityName }),
-      customAttributes: {
-        ...attributes,
-        ...(number == null ? {} : { number }),
-        ...(cardType == null ? {} : { cardType }),
-      },
+      ...provided(body),
+      customAttributes: provided(body.customAttributes),
+      ...(body.formattedAttributes ? { formattedAttributes: provided(body.formattedAttributes) } : {}),
       // Validate single-card detail fields too, but never post them.
       sealed: true,
     };
     const candidate = { contractVersion: 1, observedAt, products: [reduced] };
     const parsed = tcgplayerSealedProductObservationPostSchema.safeParse(candidate);
     if (!parsed.success) {
-      onShape?.(describeSealedShape("post", candidate, parsed.error));
-      return null;
+      refuse(describeSealedShape("post", candidate, parsed.error));
+      continue;
     }
     if (body.sealed) products.push(parsed.data.products[0]!);
   }
+  if (refused.size) onShape?.([...refused.values()]);
+  if (refused.size || unreadable) return null;
   if (new Set(products.map((product) => product.productId)).size !== products.length) return null;
   const posts: TcgplayerSealedProductObservationPost[] = [];
   for (const product of products) {

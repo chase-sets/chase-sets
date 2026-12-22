@@ -150,8 +150,8 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await paySource.query(
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO account_risk_payments_reader",
   );
-  // The writer owns only the group's table and the subscription runtime.
-  await native.query(`GRANT SELECT,INSERT,UPDATE ON ${owned.join(",")} TO account_risk_target_writer;
+  // A pass upserts the group's rows; its reset truncates the table.
+  await native.query(`GRANT SELECT,INSERT,UPDATE,TRUNCATE ON ${owned.join(",")} TO account_risk_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_poison_events,event_projection_blocked_streams,event_projection_cascade_progress TO account_risk_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO account_risk_target_writer`);
   await control.query(
@@ -187,7 +187,7 @@ function incumbent(target: PgTransactionalPool, sources: Sources) {
   );
   const group = resolved.find((g) => g.projectionName === projection);
   expect(group?.subscriptionRunners.map((r) => r.checkpointKey)).toEqual(keys);
-  expect(group).toMatchObject({ resetStrategy: "replay-only", projectionRevision: 1 });
+  expect(group).toMatchObject({ resetStrategy: "truncate-owned-tables", projectionRevision: 2 });
   return group!;
 }
 
@@ -445,19 +445,25 @@ it.skipIf(!config)(
         await parity();
         console.info("b: handback to the incumbent and back on one fenced target");
 
-        // A lost recovery marker on one member makes the native step reset the
-        // whole group and replay both subscriptions to the incumbent's rows,
-        // then settle revision 1, as the incumbent's own sync does.
+        // A lost recovery marker on one member makes the native step truncate
+        // the table and replay both subscriptions to the incumbent's rows,
+        // then settle revision 2, as the incumbent's own sync does.
+        const risk = async () => (await rows(native)).map(({ updated_at: _, ...row }) => row);
+        const beforeReset = await risk();
         for (const db of [native, inc])
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [keys[1]]);
         note("f-steps", await recoverUntilSettled(probe));
         note("f-incumbent", await incumbentSync());
         await parity();
+        // The replay counts every warning and open review once, not on top of the
+        // old rows. It reads one source after the other, so the last to touch a row,
+        // and with it updated_at, can differ from the live order.
+        expect(await risk()).toEqual(beforeReset);
         note("f-generation", JSON.stringify(await generation(native)));
         expect(await generation(native)).toEqual(await generation(inc));
         note("f-current", await probe({ step: "recover" }));
         note("f-after", await probe());
-        console.info("f: one member's lost marker resets and replays the whole group to the incumbent's rows");
+        console.info("f: one member's lost marker truncates and replays the whole group to the incumbent's rows");
 
         // An operator's rebuild resets even a current group and replays it, as
         // the incumbent's rebuild does.
@@ -544,7 +550,7 @@ it.skipIf(!config)(
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [keys[0]]);
         note("h-steps", await recoverUntilSettled(probe));
         note("h-incumbent", await incumbentSync());
-        const stalledGeneration = { state: "rebuilding", rebuilding: true, projection_revision: 1 };
+        const stalledGeneration = { state: "rebuilding", rebuilding: true, projection_revision: 2 };
         expect(await generation(native)).toEqual(stalledGeneration);
         expect(await generation(inc)).toEqual(stalledGeneration);
         console.info("h: a reset with blocked streams leaves both rebuilds unfinished");
@@ -561,7 +567,7 @@ it.skipIf(!config)(
         // as the incumbent's sync does; an operator rebuild does the same.
         "f-steps=reset,completed 5:5:0 1010:10:0",
         "f-incumbent=completed",
-        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":2}',
         "f-current=current",
         "f-after=applied 5:0:0 1010:0:0",
         "g-steps=reset,completed 5:5:0 1010:10:0",

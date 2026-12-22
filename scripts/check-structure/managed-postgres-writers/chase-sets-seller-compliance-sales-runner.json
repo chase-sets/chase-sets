@@ -1,0 +1,13 @@
+{
+  "dir": "bounded-contexts/platform-operations/features/seller-compliance-sales/read-model/seller-compliance-sales-runner",
+  "holds": "The seller compliance sales runner holds Platform Operations' seller compliance order facts and sales writes, and reads those rows to build each sale.",
+  "manifest": "9e15c31e2b1dc2a476985936995188ab38261f741d3df10a64884f85cbc6ef66",
+  "consumers": {
+    "examples/seller_compliance_sales_runner_parity.rs": "1c0a380da39e239ca309d78ec29233255d436b05f16214cd8c6e2067dcd91ef3",
+    "src/facts.rs": "e13131831594c157acd820c549ba3b75937fbe8899864f09e1ec6eabe4e1a773",
+    "src/lib.rs": "64d172c403497c7c973a2d0af080ebbc77a06be4615237a80f6943f35dcac216",
+    "src/postgres.rs": "36f3e48369147e8eaf332723bae99b7e81ebc6ee89527995f1dc96c672242e91",
+    "src/sql.rs": "528174e3144769e80c0459cf4e1e37a31fcad44f355c908f7ae26bdda5e530d6",
+    "src/tests.rs": "d84a684301c2d6443dd6e335458ce76bebbc18bf7e01862f408f18fbe2953b61"
+  }
+}

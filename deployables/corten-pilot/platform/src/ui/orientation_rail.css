@@ -79,7 +79,16 @@
 @media (max-width: 30rem) {
   .orientation-rail {
     gap: var(--space-1);
-    padding: var(--space-2) var(--space-3);
+    padding: var(--space-2);
+  }
+  .orientation-head {
+    gap: 0;
+  }
+  .orientation-head h2 {
+    font-size: 1.125rem;
+  }
+  .orientation-head > p:last-child {
+    display: none;
   }
   .orientation-choices {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -88,7 +97,7 @@
   .orientation-choice {
     display: flex;
     flex-direction: column;
-    gap: var(--space-1);
+    gap: 0.25rem;
     padding: var(--space-1) var(--space-2);
   }
   .orientation-choice > svg {

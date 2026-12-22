@@ -9,6 +9,7 @@ import {
   type DerivedTcgplayerSnapshot,
 } from "../../tcgplayer-csv/domain/derived-snapshot";
 import { liveExportShadowRows, type LiveExportShadowImportPort } from "../domain/shadow-import";
+import { listedSkus, type LiveExportSkuLinkPort } from "../domain/listed-skus";
 
 type Dependencies = Readonly<{
   db: PgTransactionalPool;
@@ -16,6 +17,8 @@ type Dependencies = Readonly<{
   resolveConnectorPolicy: () => Promise<Pick<ConnectorPolicy, "maxIngestBytes" | "maxIngestRecords">>;
   /** Inventory checks the newest export of each pass before the cursor moves past it. */
   shadowImport?: LiveExportShadowImportPort;
+  /** Inventory links the SKUs an export lists. Absent, exports open no links. */
+  noteListed?: LiveExportSkuLinkPort;
 }>;
 type IngestLimits = Readonly<{ maxRecords: number; maxBytes: number }>;
 type PlannedEvent =
@@ -136,9 +139,63 @@ export function createTcgplayerLiveExportSnapshotRuntime(deps: Dependencies) {
       );
     }
   }
+  /**
+   * Gives Inventory the SKUs of each connection's newest export once its paired connector can read
+   * SKUs, however long after the export that access was reported. Until then nothing is linked,
+   * because a link holds its listing from import until the connector has read it. A failure leaves
+   * the export unnoted, so the next pass offers it again.
+   */
+  async function openListedSkuLinks(noteListed: LiveExportSkuLinkPort, failures: unknown[]): Promise<void> {
+    const due = await deps.db.query<{
+      connection_id: string;
+      account_id: string;
+      provider_event_id: string;
+      admitted_sequence: string;
+    }>(`SELECT connection.connection_id,connection.account_id,newest.provider_event_id,newest.admitted_sequence::text
+      FROM channel_connections AS connection
+      JOIN channel_connector_pairings AS pairing ON pairing.connection_id=connection.connection_id
+        AND pairing.state='paired' AND pairing.sku_reads_granted
+      JOIN LATERAL (SELECT event.provider_event_id,event.admitted_sequence FROM channel_connector_inbound_events AS event
+        WHERE event.connection_id=connection.connection_id AND event.event_kind='export'
+        ORDER BY event.admitted_sequence DESC LIMIT 1) AS newest ON true
+      LEFT JOIN channel_live_export_consumer AS consumer ON consumer.connection_id=connection.connection_id
+      WHERE connection.provider_key='tcgplayer' AND connection.status='active'
+        AND newest.admitted_sequence > COALESCE(consumer.links_noted_sequence,0)
+      ORDER BY newest.admitted_sequence LIMIT 20`);
+    for (const row of due.rows)
+      try {
+        const stored = await deps.db.query<{ payload: unknown }>(
+          `SELECT payload FROM channel_connector_inbound_payloads WHERE provider_event_id=$1`,
+          [row.provider_event_id],
+        );
+        const policy = await deps.resolveConnectorPolicy();
+        const payload = stored.rows[0]?.payload;
+        const limits = { maxRecords: policy.maxIngestRecords, maxBytes: policy.maxIngestBytes };
+        // An expired or refused export lists nothing; the next one lists every SKU again.
+        const listings = isReadableSnapshot(payload, limits) ? listedSkus(payload.parsed) : [];
+        if (listings.length)
+          await noteListed({
+            accountId: row.account_id,
+            connectionId: row.connection_id,
+            listings,
+            exportSequence: row.admitted_sequence,
+          });
+        await deps.db.query(
+          `INSERT INTO channel_live_export_consumer (connection_id,links_noted_sequence) VALUES ($1,$2::bigint)
+          ON CONFLICT (connection_id) DO UPDATE SET links_noted_sequence=
+            GREATEST(channel_live_export_consumer.links_noted_sequence,EXCLUDED.links_noted_sequence)`,
+          [row.connection_id, row.admitted_sequence],
+        );
+      } catch (error) {
+        failures.push(error);
+      }
+  }
   return {
     consumeConnection,
+    /** One connection's failure never keeps the others waiting; the pass still fails so it is reported. */
     async consumeDueConnections() {
+      const failures: unknown[] = [];
+      if (deps.noteListed) await openListedSkuLinks(deps.noteListed, failures);
       const connections = await deps.db.query<{ connection_id: string }>(`SELECT connection.connection_id
         FROM channel_connections AS connection LEFT JOIN channel_live_export_consumer AS consumer USING (connection_id)
         WHERE connection.provider_key='tcgplayer'
@@ -147,10 +204,25 @@ export function createTcgplayerLiveExportSnapshotRuntime(deps: Dependencies) {
               AND event.admitted_sequence > COALESCE((consumer.cursor::jsonb->>'completedHorizon')::bigint,0))
         ORDER BY consumer.last_scanned_at NULLS FIRST,connection.connection_id LIMIT 20`);
       let count = 0;
-      for (const row of connections.rows) count += await consumeConnection(row.connection_id);
+      for (const row of connections.rows)
+        try {
+          count += await consumeConnection(row.connection_id);
+        } catch (error) {
+          failures.push(error);
+        }
+      if (failures.length) throw failures[0];
       return count;
     },
   };
+}
+
+function isReadableSnapshot(payload: unknown, limits: IngestLimits): payload is DerivedTcgplayerSnapshot {
+  try {
+    assertDerivedTcgplayerSnapshot(payload, limits);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function readCheckpoint(cursor: string | null): Readonly<{ after: string | null; completedHorizon: string }> {
@@ -173,16 +245,12 @@ function planEvent(event: AdmittedConnectorInboundEvent, limits: IngestLimits): 
   // An identity row without payload is not a snapshot; it must never relabel an older one.
   if (event.content.state === "expired") return { kind: "expired" };
   const payload: unknown = event.content.payload;
-  try {
-    assertDerivedTcgplayerSnapshot(payload, limits);
-    return {
-      kind: "snapshot",
-      snapshotId: liveExportSnapshotId(event.providerEventId),
-      sequence: event.sequence,
-      payload,
-    };
-  } catch {
-    // tcgplayer-orders invalid-record precedent: a payload the effective policy refuses persists nothing and is passed.
-    return { kind: "refused" };
-  }
+  // tcgplayer-orders invalid-record precedent: a payload the effective policy refuses persists nothing and is passed.
+  if (!isReadableSnapshot(payload, limits)) return { kind: "refused" };
+  return {
+    kind: "snapshot",
+    snapshotId: liveExportSnapshotId(event.providerEventId),
+    sequence: event.sequence,
+    payload,
+  };
 }

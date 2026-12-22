@@ -101,7 +101,9 @@ authoring seed and the representative catalog replay) drain it with Catalog's
 handler sets under this group's lease, so a seed and the native runner never
 apply it at once. Its checkpoint and recovery marker are compared too.
 
-Catalog's admin catalog item projection reads `catalog_items` directly
-without waiting on this group, so moving this group to a separate native
-schedule changes how far behind those reads can be: wire the two together, or
-this group first.
+Catalog's admin catalog item projection builds its pages from the item's event
+history without waiting on this group, and on `created` it also inserts a
+draft `catalog_items` row if none exists (`ON CONFLICT DO NOTHING`), under its
+own lease. This group's `created` upsert overwrites that placeholder, and the
+placeholder never touches an existing row, so the two stay independent as they
+are under TypeScript: wire them together, or this group first.

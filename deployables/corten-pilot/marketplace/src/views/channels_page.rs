@@ -11,21 +11,24 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::api::segment;
 
+use super::EmptyState;
 use crate::{
     api::{
-        AutomaticSales, ChannelConnection, ChannelPublication, ChannelPublicationSummary, IngestReceipt, ManualSyncPanel,
-        MappingCandidate, SyncRun,
+        AutomaticSales, ChannelConnection, ChannelPublication, ChannelPublicationSummary, EbaySetupList, IngestReceipt,
+        ManualSyncPanel, MappingCandidate, PublicationSettings, SetupLocation, SyncRun,
     },
     app::url,
     channels::{
-        AutomaticSalesForm, ChannelsScreen, ConnectForm, ConnectionForm, ConnectionScreen, IngestForm, ListPlace, ManualSaid,
-        ManualSyncForm, PublicationForm, PublicationPlace, PublicationSaid, PublicationScreen, STATUSES, SalesPanel, actions,
+        AutomaticSalesForm, CONNECTOR_EXTENSION_IDS, ChannelsScreen, ConnectForm, ConnectionForm, ConnectionScreen, IngestForm,
+        ListPlace, ManualSaid, ManualSyncForm, PairingPanel, PublicationForm, PublicationPlace, PublicationSaid,
+        PublicationScreen, STATUSES, SalesPanel, actions,
     },
-    ebay::{EbayForm, EbayPlace, EbayScreen, EbayState, MAX_PAIRS, POLICY_TYPES, SetupScreen, SetupState},
+    ebay::{
+        EbayForm, EbayOrderForm, EbayPlace, EbaySalesScreen, EbayScreen, EbayState, MAX_PAIRS, POLICY_TYPES, SetupRefusal,
+        SetupScreen, SetupState,
+    },
     text::{ChannelsMsg, Pilot, pilot},
-    views::on_marketplace,
 };
 
 /// A status's words (`statusLabelKeys`).
@@ -35,6 +38,15 @@ fn status_word(t: ChannelsMsg, status: &str) -> &str {
         "active" => t.connections_status_active(),
         "paused" => t.connections_status_paused(),
         "disconnected" => t.connections_status_disconnected(),
+        other => other,
+    }
+}
+
+/// A sales channel's name.
+pub(super) fn provider_word(t: ChannelsMsg, key: &str) -> &str {
+    match key {
+        "tcgplayer" => t.connections_provider_name_tcgplayer(),
+        "ebay" => t.connections_provider_name_ebay(),
         other => other,
     }
 }
@@ -98,7 +110,7 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
                             <span class={Strong}>{t.connections_provider()}</span>
                             <select class={Control} name={f.provider_key} required>
                                 for provider in &screen.providers {
-                                    <option value={provider}>{provider}</option>
+                                    <option value={provider}>{provider_word(t, provider)}</option>
                                 }
                             </select>
                         </label>
@@ -133,10 +145,9 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
                         </div>
                     }
                     Some(page) if page.items.is_empty() => {
-                        <div class={Banner} role="status">
-                            <p class={Strong}>{t.connections_empty_title()}</p>
+                        <EmptyState title={t.connections_empty_title()}>
                             <p>{t.connections_empty_description()}</p>
-                        </div>
+                        </EmptyState>
                     }
                     Some(page) => {
                         <ul class={Cards} role="list">
@@ -162,7 +173,7 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
 fn ConnectionCard<'a>(t: ChannelsMsg, connection: &'a ChannelConnection) -> impl Render {
     html! {
         <li class={Card}>
-            <p class={Strong}>{&connection.provider_key}</p>
+            <p class={Strong}>{provider_word(t, &connection.provider_key)}</p>
             <Badges t={t} connection={connection} />
             <p class={Row}>
                 if connection.provider_key == "ebay" {
@@ -185,12 +196,15 @@ fn ConnectionCard<'a>(t: ChannelsMsg, connection: &'a ChannelConnection) -> impl
     }
 }
 
+/// A connection's status, and that its account is one of eBay's test accounts when it is.
 #[component(css = ChannelsPage)]
 fn Badges<'a>(t: ChannelsMsg, connection: &'a ChannelConnection) -> impl Render {
     html! {
         <p class={Badges}>
             <span class={Badge} data-tone={tone(&connection.status)}>{status_word(t, &connection.status)}</span>
-            <span class={Badge}>{&connection.environment}</span>
+            if connection.provider_key == "ebay" && connection.environment == "sandbox" {
+                <span class={Badge}>{t.ebay_test_account()}</span>
+            }
         </p>
     }
 }
@@ -206,7 +220,7 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
         <div class={Page}>
             <header class={Header}>
                 <p class={Eyebrow}>{t.connections_eyebrow()}</p>
-                <h1 class={Title}>{&connection.provider_key}</h1>
+                <h1 class={Title}>{provider_word(t, &connection.provider_key)}</h1>
                 <p class={Muted}>{t.connections_connection_description()}</p>
                 <nav class={Row} aria-label={p.channels_pages()}>
                     <a class={(Button, Ghost)} href={publication_href(&connection.connection_id)}>
@@ -219,6 +233,16 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                 <div class={Banner} data-tone="danger" role="alert">
                     <p class={Strong}>{t.connections_error_title()}</p>
                     <p>{error}</p>
+                </div>
+            }
+            if screen.sync_waits {
+                let channel = provider_word(t, &connection.provider_key);
+                <div class={Banner} role="status">
+                    <p class={Strong}>{t.publication_start_title(channel)}</p>
+                    <p>{t.publication_start_prompt(channel)}</p>
+                    <p class={Row}>
+                        <a class={Button} href={publication_href(&connection.connection_id)}>{t.publication_start_action()}</a>
+                    </p>
                 </div>
             }
             <section class={Section} id="channel-connection" aria-labelledby="channel-status">
@@ -251,6 +275,9 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                     }
                 </div>
             </section>
+            if let Some(panel) = &screen.pairing {
+                <ExtensionPairingPanel p={p} panel={panel} />
+            }
             if let Some(panel) = &screen.sales {
                 <AutomaticSalesPanel p={p} panel={panel} />
             }
@@ -301,17 +328,134 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                     </div>
                 }
             }
-            <section class={Section}>
-                <p class={Muted}>{p.channels_more_on_marketplace()}</p>
-                <p class={Row}>
-                    <a
-                        class={(Button, Secondary)}
-                        href={on_marketplace(&format!("/account/channels/{}", segment(&connection.connection_id)))}
+        </div>
+    }
+}
+
+/// The browser-extension panel, patched in place when the seller asks to pair.
+#[derive(Id)]
+pub struct ExtensionPairingId;
+
+/// A TCGplayer connection's Chase Sets extension, as Channels answers its pairing: paired, with
+/// when it last checked in; paired by someone no longer on the account, so sync has stopped;
+/// waiting for the seller to finish in the extension before the request ends; or, while the
+/// connection is active and nothing working is paired, Pair this browser's extension.
+/// How pairing works is behind a disclosure. The action posts and works without a script; with
+/// one, Channels' answer replaces this panel and the page asks this browser's extension to finish
+/// (`ExtensionPairingWaiting`). Nothing is offered when the pairing could not be read, as asking
+/// again replaces a pairing.
+#[component(css = ChannelsPage)]
+pub fn ExtensionPairingPanel<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Patch {
+    let action = url::ChannelExtensionPairing { id: &panel.id }.href();
+    let state = panel.pairing.as_ref().map(|pairing| pairing.state.as_str());
+    let waiting = state == Some("code");
+    let resume = panel.paused && panel.pairing.as_ref().is_some_and(|pairing| !pairing.holds());
+    html! {
+        <section id={ExtensionPairingId} class={Section} aria-labelledby="extension-pairing-title">
+            <h2 id="extension-pairing-title" class={PartTitle}>{p.extension_pairing_title()}</h2>
+            <div class={Card}>
+                if let Some(error) = &panel.error {
+                    <div class={Banner} data-tone="danger" role="alert"><p>{error}</p></div>
+                }
+                match &panel.pairing {
+                    None => { <p class={Muted}>{p.extension_pairing_unavailable()}</p> }
+                    Some(pairing) if pairing.orphaned() => {
+                        <div class={Banner} data-tone="warning" role="status">
+                            <p class={Strong}>{p.extension_pairing_orphaned()}</p>
+                            if panel.active {
+                                <p>{p.extension_pairing_orphaned_next()}</p>
+                            }
+                        </div>
+                    }
+                    Some(pairing) if pairing.state == "paired" => {
+                        <p class={Strong}>{p.extension_pairing_paired()}</p>
+                        <p class={Muted}>
+                            match &pairing.last_seen_at {
+                                Some(at) => { {p.extension_pairing_last_seen(&sales_when(p, at))} }
+                                None => { {p.extension_pairing_not_seen()} }
+                            }
+                        </p>
+                    }
+                    Some(pairing) if pairing.state == "code" => {
+                        <div class={Banner} data-tone="info" role="status">
+                            <p class={Strong}>{p.extension_pairing_waiting()}</p>
+                            <p>
+                                match &pairing.code_expires_at {
+                                    Some(at) => { {p.extension_pairing_waiting_until(&sales_when(p, at))} }
+                                    None => { {p.extension_pairing_waiting_soon()} }
+                                }
+                            </p>
+                        </div>
+                    }
+                    Some(pairing) => {
+                        <p>{p.extension_pairing_explain()}</p>
+                        if pairing.state == "expired" {
+                            <p class={Muted}>{p.extension_pairing_expired()}</p>
+                        }
+                    }
+                }
+                if waiting {
+                    <ExtensionPairingWaiting p={p} panel={panel} />
+                } else if panel.offers_pairing() {
+                    <form class={Inline} method="post" action={&action} data-patch>
+                        <button type="submit" class={Button}>{p.extension_pairing_pair()}</button>
+                    </form>
+                }
+                if resume && !panel.offers_pairing() {
+                    <p class={Muted}>{p.extension_pairing_resume()}</p>
+                }
+                <details>
+                    <summary>{p.extension_pairing_how()}</summary>
+                    <p>{p.extension_pairing_how_browser()}</p>
+                    <p>{p.extension_pairing_how_time()}</p>
+                </details>
+            </div>
+        </section>
+    }
+}
+
+/// A waiting pairing request's actions: Check pairing, which reads the panel again (the
+/// connection at the panel without a script), and Start pairing again while pairing is offered.
+///
+/// In the answer to the seller's own Pair (`panel.hand_off`), and only there, the script asks the
+/// Chase Sets extension in this browser to finish the request (`handOff` in `channels_page.js`):
+/// the extension runs the same Pair as its own button and answers only how that ended. Paired
+/// reads the panel again; an extension paired to a different connection is said to be; anything
+/// else says to finish in the extension, as the banner does. A page opened or reloaded while a
+/// request waits never asks, so only that press starts it.
+#[component(css = ChannelsPage, js = ChannelsPage)]
+fn ExtensionPairingWaiting<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Render {
+    let (trying, unfinished, elsewhere) = refs();
+    let action = url::ChannelExtensionPairing { id: &panel.id }.href();
+    html! {
+        <div class={Section}>
+            if panel.hand_off {
+                <p class={Muted} role="status" ref={trying} hidden>{p.extension_pairing_trying()}</p>
+                <p role="status" ref={unfinished} hidden>{p.extension_pairing_unfinished()}</p>
+                <p role="status" ref={elsewhere} hidden>{p.extension_pairing_elsewhere()}</p>
+            }
+            <div class={Row}>
+                if panel.hand_off {
+                    <form
+                        class={Inline}
+                        method="get"
+                        action={&action}
+                        data-patch
+                        on:connect={js::handOff(target, trying, unfinished, elsewhere, CONNECTOR_EXTENSION_IDS, panel.id.as_str(), signal)}
                     >
-                        {p.channels_open_on_marketplace()}
-                    </a>
-                </p>
-            </section>
+                        <button type="submit" class={Button}>{p.extension_pairing_check()}</button>
+                    </form>
+                } else {
+                    <form class={Inline} method="get" action={&action} data-patch>
+                        <button type="submit" class={Button}>{p.extension_pairing_check()}</button>
+                    </form>
+                }
+                if panel.offers_pairing() {
+                    <form class={Inline} method="post" action={&action} data-patch>
+                        <button type="submit" class={(Button, Secondary)}>{p.extension_pairing_again()}</button>
+                    </form>
+                }
+            </div>
         </div>
     }
 }
@@ -501,22 +645,54 @@ fn policy_word(t: ChannelsMsg, kind: &str) -> &'static str {
     }
 }
 
-/// eBay seller setup (`EbaySellerSetup`): why it cannot be chosen yet, the current selection once
-/// the connection is active, and the form that saves a selection. Its selects take the form's
-/// width, and a pair's two selects sit side by side from 48rem.
+/// The name of `list`'s item whose `key` is `id`, or `id` when eBay gives none.
+fn item_name<'a>(list: &'a EbaySetupList, key: &str, id: &'a str) -> &'a str {
+    list.items
+        .iter()
+        .find(|item| item_text(item, key) == id)
+        .map(|item| item_text(item, "name"))
+        .filter(|name| !name.is_empty())
+        .unwrap_or(id)
+}
+
+/// eBay seller setup (`EbaySellerSetup`): why it cannot be chosen yet, the current selection by
+/// name once the connection is active, and the form that saves a selection, folded once there is one.
 #[component(css = ChannelsPage)]
-fn EbaySetupPart<'a>(t: ChannelsMsg, setup: &'a SetupScreen, connection_id: &'a str, here: &'a str) -> impl Render {
+fn EbaySetupPart<'a>(
+    t: ChannelsMsg,
+    setup: &'a SetupScreen,
+    connection_id: &'a str,
+    here: &'a str,
+    test_account: bool,
+) -> impl Render {
     let blocked = setup.blocked();
     let empty = setup.empty();
-    let f = EbayForm::FIELDS;
-    let failed = setup.failed || matches!(setup.state, SetupState::Error);
+    let needs_access = !blocked && !empty && setup.needs_access();
+    let refused = setup.refused.or(matches!(setup.state, SetupState::Error).then_some(SetupRefusal::Failed));
+    let current = match &setup.state {
+        SetupState::Loaded { setup: read, active: true, .. } => read.selection.as_ref(),
+        _ => None,
+    };
     html! {
         <section class={Section} aria-labelledby="ebay-setup">
             <h2 id="ebay-setup" class={PartTitle}>{t.ebay_setup_title()}</h2>
-            if failed {
+            if let Some(refused) = refused {
                 <div class={Banner} data-tone="danger" role="alert">
                     <p class={Strong}>{t.ebay_setup_error()}</p>
-                    <p>{t.ebay_setup_retry()}</p>
+                    <p>
+                        {match refused {
+                            SetupRefusal::Failed => t.ebay_setup_retry(),
+                            SetupRefusal::LocationPermission => t.ebay_setup_location_permission(),
+                            SetupRefusal::LocationAddress => t.ebay_setup_location_address(),
+                            SetupRefusal::LocationUnconfirmed => t.ebay_setup_location_unconfirmed(),
+                        }}
+                    </p>
+                    if refused == SetupRefusal::LocationAddress {
+                        <p><a href={url::inventory::Locations::default()}>{t.connections_locations()}</a></p>
+                    }
+                    if refused == SetupRefusal::LocationPermission && !needs_access {
+                        <EbayAuthorizeForm t={t} connection_id={Some(connection_id)} publication={true} here={here} />
+                    }
                 </div>
             }
             if blocked {
@@ -525,81 +701,163 @@ fn EbaySetupPart<'a>(t: ChannelsMsg, setup: &'a SetupScreen, connection_id: &'a 
                     <p>{t.ebay_setup_retry()}</p>
                 </div>
             }
-            if let SetupState::Loaded { setup: read, locations, active, draft } = &setup.state {
-                if *active {
-                    if let Some(selection) = &read.selection {
-                        <div class={Banner} data-tone="success" role="status">
-                            <p class={Strong}>{t.ebay_setup_activated()}</p>
-                            <p>{t.ebay_setup_saved()}</p>
-                        </div>
-                        <ul class={Scopes}>
-                            for choice in &selection.policies {
-                                <li>{format!("{}: {}", policy_word(t, &choice.policy_type), choice.policy_id)}</li>
+            if let SetupState::Loaded { setup: read, locations, .. } = &setup.state {
+                if let Some(selection) = current {
+                    <div class={Banner} data-tone="success" role="status">
+                        <p class={Strong}>{t.ebay_setup_activated()}</p>
+                        <p>{t.ebay_setup_saved()}</p>
+                    </div>
+                    <ul class={Scopes}>
+                        for ((kind, key), list) in POLICY_TYPES.into_iter().zip(read.lists.policies()) {
+                            for choice in selection.policies.iter().filter(|c| c.policy_type == kind) {
+                                <li>{format!("{}: {}", policy_word(t, kind), item_name(list, key, &choice.policy_id))}</li>
                             }
-                            for pair in &selection.location_pairs {
-                                <li>{format!("{}: {}", pair.storage_location_id, pair.merchant_location_key)}</li>
-                            }
-                        </ul>
-                    }
+                        }
+                        for pair in &selection.location_pairs {
+                            <li>
+                                {format!(
+                                    "{}: {}",
+                                    locations
+                                        .iter()
+                                        .find(|l| l.storage_location_id == pair.storage_location_id)
+                                        .map_or(pair.storage_location_id.as_str(), |l| l.name.as_str()),
+                                    item_name(&read.lists.locations, "merchantLocationKey", &pair.merchant_location_key)
+                                )}
+                            </li>
+                        }
+                    </ul>
                 }
                 if !blocked && empty {
                     <p>{t.ebay_setup_empty()}</p>
                     <p class={Row}>
-                        <a class={(Button, Secondary)} href="https://www.sandbox.ebay.com/sh/ovw">{t.ebay_setup_seller_hub()}</a>
+                        <a
+                            class={(Button, Secondary)}
+                            href={if test_account { "https://www.sandbox.ebay.com/sh/ovw" } else { "https://www.ebay.com/sh/ovw" }}
+                        >
+                            {t.ebay_setup_seller_hub()}
+                        </a>
                         <a class={(Button, Secondary)} href={url::inventory::Locations::default()}>{t.connections_locations()}</a>
                     </p>
                 }
-                if !blocked && !empty {
-                    <form class={(Form, Setup)} method="post" action={here}>
-                        <input type="hidden" name={f.connection_id} value={connection_id}>
-                        <input
-                            type="hidden"
-                            name={f.setup_generation}
-                            value={read.selection.as_ref().map_or(0, |s| s.setup_generation).to_string()}
+                if needs_access {
+                    <p>{t.ebay_setup_needs_access()}</p>
+                    <EbayAuthorizeForm t={t} connection_id={Some(connection_id)} publication={true} here={here} />
+                }
+                if !blocked && !empty && !needs_access {
+                    if current.is_some() {
+                        <details class={Fold} open={setup.editing}>
+                            <summary>{t.ebay_setup_change()}</summary>
+                            <EbaySetupForm t={t} setup={setup} connection_id={connection_id} here={here} />
+                        </details>
+                    } else {
+                        <EbaySetupForm t={t} setup={setup} connection_id={connection_id} here={here} />
+                    }
+                }
+            }
+        </section>
+    }
+}
+
+/// Continue to eBay's consent, or Renew for a connection it already has.
+#[component(css = ChannelsPage)]
+fn EbayAuthorizeForm<'a>(t: ChannelsMsg, connection_id: Option<&'a str>, publication: bool, here: &'a str) -> impl Render {
+    let f = EbayForm::FIELDS;
+    html! {
+        <form class={Form} method="post" action={here}>
+            <input type="hidden" name={f.intent} value="authorize">
+            <input type="hidden" name={f.connection_id} value={connection_id.unwrap_or_default()}>
+            <input type="hidden" name={f.publication} value={if publication { "true" } else { "false" }}>
+            <p class={Row}>
+                <button type="submit" class={Button}>
+                    {if connection_id.is_some() { t.ebay_reauthorize() } else { t.ebay_connect() }}
+                </button>
+            </p>
+        </form>
+    }
+}
+
+/// A storage location by name, with the postal code and country a new eBay location would get.
+fn ships_from(location: &SetupLocation) -> String {
+    let from = &location.ship_from_address;
+    let place: Vec<&str> = [from.postal_code.as_str(), from.country.as_str()].into_iter().filter(|p| !p.is_empty()).collect();
+    if place.is_empty() { location.name.clone() } else { format!("{} ({})", location.name, place.join(", ")) }
+}
+
+/// The form that saves a selection. Its selects take the form's width, and a pair's two selects
+/// sit side by side from 48rem. Where Channels may create an eBay location, a pair without one
+/// says so, and a seller with one storage location and nothing on eBay is only told what is made.
+#[component(css = ChannelsPage)]
+fn EbaySetupForm<'a>(t: ChannelsMsg, setup: &'a SetupScreen, connection_id: &'a str, here: &'a str) -> impl Render {
+    let f = EbayForm::FIELDS;
+    html! {
+        if let SetupState::Loaded { setup: read, locations, active, draft } = &setup.state {
+            let creates = read.can_create_locations;
+            let on_ebay = &read.lists.locations.items;
+            let settled = match locations.as_slice() {
+                [location] if creates && on_ebay.is_empty() => Some(location),
+                _ => None,
+            };
+            <form class={(Form, Setup)} method="post" action={here}>
+                <input type="hidden" name={f.connection_id} value={connection_id}>
+                <input
+                    type="hidden"
+                    name={f.setup_generation}
+                    value={read.selection.as_ref().map_or(0, |s| s.setup_generation).to_string()}
+                >
+                for (index, (kind, id_key)) in POLICY_TYPES.iter().enumerate() {
+                    <label class={Field}>
+                        <span class={Strong}>{policy_word(t, kind)}</span>
+                        <select
+                            class={Control}
+                            name={[f.fulfillment_policy_id, f.payment_policy_id, f.return_policy_id][index]}
+                            required
                         >
-                        for (index, (kind, id_key)) in POLICY_TYPES.iter().enumerate() {
-                            <label class={Field}>
-                                <span class={Strong}>{policy_word(t, kind)}</span>
-                                <select
-                                    class={Control}
-                                    name={[f.fulfillment_policy_id, f.payment_policy_id, f.return_policy_id][index]}
-                                    required
+                            <option value="">{t.ebay_setup_choose()}</option>
+                            for item in &read.lists.policies()[index].items {
+                                <option
+                                    value={item_text(item, id_key)}
+                                    selected={item_text(item, id_key) == draft.policies[index]}
                                 >
-                                    <option value="">{t.ebay_setup_choose()}</option>
-                                    for item in &[&read.lists.fulfillment, &read.lists.payment, &read.lists.return_][index].items {
-                                        <option
-                                            value={item_text(item, id_key)}
-                                            selected={item_text(item, id_key) == draft.policies[index]}
-                                        >
-                                            {item_text(item, "name")}
-                                        </option>
-                                    }
-                                </select>
-                            </label>
-                        }
-                        <p>{t.ebay_setup_pairs()}</p>
-                        <ol class={Pairs}>
-                            for pair in &draft.pairs {
-                                <li class={Pair}>
-                                    <label class={Field}>
-                                        <span class={Strong}>{t.connections_locations()}</span>
-                                        <select class={Control} name={f.storage_location_id}>
-                                            <option value="">{t.ebay_setup_unpaired()}</option>
-                                            for location in locations {
-                                                <option
-                                                    value={&location.storage_location_id}
-                                                    selected={location.storage_location_id == pair.storage_location_id}
-                                                >
-                                                    {&location.name}
-                                                </option>
-                                            }
-                                        </select>
-                                    </label>
+                                    {item_text(item, "name")}
+                                </option>
+                            }
+                        </select>
+                    </label>
+                }
+                if let Some(location) = settled {
+                    <input type="hidden" name={f.storage_location_id} value={&location.storage_location_id}>
+                    <p>
+                        <span class={Strong}>{t.ebay_setup_will_create()}</span>
+                        " "
+                        {ships_from(location)}
+                    </p>
+                } else {
+                    <p>{t.ebay_setup_pairs()}</p>
+                    <ol class={Pairs}>
+                        for pair in &draft.pairs {
+                            <li class={Pair}>
+                                <label class={Field}>
+                                    <span class={Strong}>{t.connections_locations()}</span>
+                                    <select class={Control} name={f.storage_location_id}>
+                                        <option value="">{t.ebay_setup_unpaired()}</option>
+                                        for location in locations {
+                                            <option
+                                                value={&location.storage_location_id}
+                                                selected={location.storage_location_id == pair.storage_location_id}
+                                            >
+                                                {if creates { ships_from(location) } else { location.name.clone() }}
+                                            </option>
+                                        }
+                                    </select>
+                                </label>
+                                if !(creates && on_ebay.is_empty()) {
                                     <label class={Field}>
                                         <span class={Strong}>{t.ebay_setup_location()}</span>
                                         <select class={Control} name={f.merchant_location_key}>
-                                            <option value="">{t.ebay_setup_unpaired()}</option>
-                                            for item in &read.lists.locations.items {
+                                            <option value="">
+                                                {if creates { t.ebay_setup_create_location() } else { t.ebay_setup_unpaired() }}
+                                            </option>
+                                            for item in on_ebay {
                                                 <option
                                                     value={item_text(item, "merchantLocationKey")}
                                                     selected={item_text(item, "merchantLocationKey") == pair.merchant_location_key}
@@ -612,48 +870,241 @@ fn EbaySetupPart<'a>(t: ChannelsMsg, setup: &'a SetupScreen, connection_id: &'a 
                                             }
                                         </select>
                                     </label>
-                                </li>
-                            }
-                        </ol>
-                        <p class={Row}>
-                            <button
-                                type="submit"
-                                class={(Button, Secondary)}
-                                name={f.intent}
-                                value="add-pair"
-                                formnovalidate
-                                disabled={draft.pairs.len() >= MAX_PAIRS}
-                            >
-                                {t.ebay_setup_add_pair()}
-                            </button>
-                            <button type="submit" class={Button} name={f.intent} value="select-setup">
-                                {if *active { t.ebay_setup_replace() } else { t.ebay_setup_activate() }}
-                            </button>
-                        </p>
-                    </form>
+                                }
+                            </li>
+                        }
+                    </ol>
                 }
-            }
-        </section>
+                if creates { <p class={Muted}>{t.ebay_setup_create_note()}</p> }
+                <p class={Row}>
+                    if settled.is_none() {
+                        <button
+                            type="submit"
+                            class={(Button, Secondary)}
+                            name={f.intent}
+                            value="add-pair"
+                            formnovalidate
+                            disabled={draft.pairs.len() >= MAX_PAIRS}
+                        >
+                            {t.ebay_setup_add_pair()}
+                        </button>
+                    }
+                    <button type="submit" class={Button} name={f.intent} value="select-setup">
+                        {if *active { t.ebay_setup_replace() } else { t.ebay_setup_activate() }}
+                    </button>
+                </p>
+            </form>
+        }
     }
 }
 
-/// Connect eBay Sandbox (`EbayConnectionJourney`): where the journey is, consent's scopes with
-/// Continue (Reauthorize for a live connection) where eBay is configured, Disconnect for a live
+/// eBay's permissions by the last word of their scope, in the order consent explains them.
+const PERMISSIONS: [&str; 6] = [
+    "commerce.identity.readonly",
+    "sell.account.readonly",
+    "sell.inventory",
+    "sell.inventory.readonly",
+    "sell.listing.read",
+    "sell.fulfillment",
+];
+
+/// What consent asks for: what each permission allows, the scopes themselves folded (open when one
+/// has no words here), and Continue, or Renew for a live connection.
+#[component(css = ChannelsPage)]
+fn EbayConsentCard<'a>(t: ChannelsMsg, screen: &'a EbayScreen, here: &'a str) -> impl Render {
+    let live = screen.live();
+    let asked: Vec<&str> = screen.scopes.iter().filter_map(|scope| scope.rsplit('/').next()).collect();
+    let unexplained = asked.iter().any(|permission| !PERMISSIONS.contains(permission));
+    // Updating inventory includes reading it.
+    let updates = asked.contains(&"sell.inventory");
+    let shown = PERMISSIONS.into_iter().filter(move |p| asked.contains(p) && !(updates && *p == "sell.inventory.readonly"));
+    html! {
+        <div class={(Card, Tinted)}>
+            <p>{t.ebay_consent()}</p>
+            <ul class={Scopes}>
+                for permission in shown {
+                    <li>
+                        {match permission {
+                            "commerce.identity.readonly" => t.ebay_allows_identity(),
+                            "sell.account.readonly" => t.ebay_allows_policies(),
+                            "sell.inventory" => t.ebay_allows_inventory(),
+                            "sell.inventory.readonly" => t.ebay_allows_inventory_read(),
+                            "sell.listing.read" => t.ebay_allows_listings(),
+                            _ => t.ebay_allows_orders(),
+                        }}
+                    </li>
+                }
+            </ul>
+            <details class={Fold} open={unexplained}>
+                <summary>{t.ebay_permissions()}</summary>
+                <ul class={Scopes}>
+                    for scope in &screen.scopes {
+                        <li>{scope}</li>
+                    }
+                </ul>
+            </details>
+            if screen.state == EbayState::Reauthorize { <p class={Muted}>{t.ebay_stays_paused()}</p> }
+            <EbayAuthorizeForm t={t} connection_id={live} publication={screen.publication} here={here} />
+        </div>
+    }
+}
+
+/// The eBay sales panel, patched in place when the seller answers an order.
+#[derive(Id)]
+pub struct EbaySalesId;
+
+/// What a live connection's eBay orders show (`EbaySalesStatus`): access to renew, or how far the
+/// orders were read, then the orders to check. Empty while there is nothing to say.
+#[component(css = ChannelsPage)]
+pub fn EbaySalesPanel<'a>(t: ChannelsMsg, p: Pilot, panel: Option<&'a EbaySalesScreen>) -> impl Patch {
+    html! {
+        <div id={EbaySalesId}>
+            if let Some(panel) = panel.filter(|panel| panel.shown()) {
+                <section class={Section} aria-labelledby="ebay-sales-title">
+                    <h2 id="ebay-sales-title" class={PartTitle}>{t.ebay_sales_title()}</h2>
+                    if panel.failed {
+                        <div class={Banner} data-tone="danger" role="alert"><p>{t.ebay_sales_failed()}</p></div>
+                    }
+                    if panel.needs_access() {
+                        <EbaySalesAccess t={t} panel={panel} />
+                    } else if panel.reads() {
+                        <EbaySalesRead t={t} p={p} panel={panel} />
+                    }
+                    if panel.sales.to_check.count > 0 {
+                        <EbayOrdersToCheck t={t} p={p} panel={panel} />
+                    }
+                </section>
+            }
+        </div>
+    }
+}
+
+/// Orders eBay will not show until the seller renews access, with the one button that does it.
+#[component(css = ChannelsPage)]
+fn EbaySalesAccess<'a>(t: ChannelsMsg, panel: &'a EbaySalesScreen) -> impl Render {
+    let f = EbayForm::FIELDS;
+    html! {
+        <div class={Banner} data-tone="warning" role="status">
+            <p class={Strong}>{t.ebay_sales_access_title()}</p>
+            <p>{if panel.sales.access { t.ebay_sales_access_refused() } else { t.ebay_sales_access_needed() }}</p>
+            if panel.renewable {
+                <form class={Row} method="post" action={url::EbayConnect { place: EbayPlace::connection(&panel.id) }}>
+                    <input type="hidden" name={f.intent} value="authorize">
+                    <input type="hidden" name={f.connection_id} value={&panel.id}>
+                    <input type="hidden" name={f.publication} value="true">
+                    <button type="submit" class={Button}>{t.ebay_reauthorize()}</button>
+                </form>
+            }
+        </div>
+    }
+}
+
+/// How far the orders were read, and that reads are failing while they are.
+#[component(css = ChannelsPage)]
+fn EbaySalesRead<'a>(t: ChannelsMsg, p: Pilot, panel: &'a EbaySalesScreen) -> impl Render {
+    html! {
+        <p class={Muted}>{t.ebay_sales_explain()}</p>
+        <dl class={Facts}>
+            <div>
+                <dt>{t.ebay_sales_read_through()}</dt>
+                <dd>
+                    match &panel.sales.read_through {
+                        Some(at) => { {sales_when(p, at)} }
+                        None => { {t.ebay_sales_not_read()} }
+                    }
+                </dd>
+            </div>
+        </dl>
+        if panel.sales.problem.is_some() { <p role="status">{t.ebay_sales_problem()}</p> }
+    }
+}
+
+/// Why the seller should look at an order line, and what to do about it.
+fn order_words(t: ChannelsMsg, order: &crate::api::EbayOrderToCheck) -> &'static str {
+    match (order.reason.as_str(), order.detail.as_deref()) {
+        ("cancelled", _) => t.ebay_sales_cancelled(),
+        ("quantity-changed", _) => t.ebay_sales_quantity_changed(),
+        ("in-check", _) => t.ebay_sales_in_check(),
+        ("unmapped", Some("storage-location-not-bound")) => t.ebay_sales_unmapped_location(),
+        ("unmapped", _) => t.ebay_sales_unmapped(),
+        _ => t.ebay_sales_refused(),
+    }
+}
+
+/// The orders to check, latest first: the item (a link to its stock), the order, why, and the
+/// answers a seller who may change orders can give.
+#[component(css = ChannelsPage)]
+fn EbayOrdersToCheck<'a>(t: ChannelsMsg, p: Pilot, panel: &'a EbaySalesScreen) -> impl Render {
+    let f = EbayOrderForm::FIELDS;
+    let to_check = &panel.sales.to_check;
+    let shown = to_check.orders.len() as u64;
+    html! {
+        <h3 class={Strong}>{t.ebay_sales_to_check(to_check.count)}</h3>
+        if shown < to_check.count { <p class={Muted}>{t.ebay_sales_shown(shown)}</p> }
+        <ul class={Cards}>
+            for order in &to_check.orders {
+                let title = order.title.as_deref().unwrap_or(t.ebay_sales_untitled());
+                <li class={Card}>
+                    <p class={Strong}>
+                        if let Some(item) = order.inventory_item_id.as_deref() {
+                            <a href={url::StockItem { id: item, place: Default::default(), check: Default::default() }}>
+                                {title}
+                            </a>
+                        } else {
+                            {title}
+                        }
+                    </p>
+                    <p class={Muted}>
+                        {t.ebay_sales_order(&order.order_id)} " · " {sales_when(p, &order.sold_at)}
+                        if let Some(quantity) = order.quantity { " · " {t.ebay_sales_quantity(quantity)} }
+                    </p>
+                    <p>{order_words(t, order)}</p>
+                    if panel.manage {
+                        <form class={Row} method="post" action={url::EbayOrders { id: &panel.id }} data-patch>
+                            <input type="hidden" name={f.order_id} value={&order.order_id}>
+                            <input type="hidden" name={f.line_item_id} value={&order.line_item_id}>
+                            if order.reason == "in-check" {
+                                <button type="submit" class={Button} name={f.outcome} value="record">
+                                    {t.ebay_sales_record()}
+                                </button>
+                            }
+                            <button type="submit" class={(Button, Secondary)} name={f.outcome} value="handled">
+                                {if order.reason == "in-check" { t.ebay_sales_counted() } else { t.ebay_sales_done() }}
+                            </button>
+                        </form>
+                    }
+                </li>
+            }
+        </ul>
+    }
+}
+
+/// Connect eBay (`EbayConnectionJourney`): where the journey is, what consent asks for with
+/// Continue (Renew for a live connection) where eBay is configured, Disconnect for a live
 /// connection, and Back to channels.
 #[component(css = ChannelsPage)]
-pub fn EbayPage<'a>(t: ChannelsMsg, screen: &'a EbayScreen, place: &'a EbayPlace) -> impl Render {
+pub fn EbayPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a EbayScreen, place: &'a EbayPlace) -> impl Render {
     let here = url::EbayConnect { place: place.clone() }.href();
     let live = screen.live();
     let state = ebay_state_word(t, screen.state);
     let f = EbayForm::FIELDS;
+    // A connection that needs nothing from eBay's consent folds it.
+    let settled = matches!(screen.state, EbayState::Connected | EbayState::PendingSetup);
     html! {
         <div class={Page}>
             <header class={Header}>
-                <h1 class={Title}>{t.ebay_title()}</h1>
-                <p class={Muted}>{t.ebay_description()}</p>
+                <h1 class={Title}>{if live.is_some() { t.ebay_title_connected() } else { t.ebay_title() }}</h1>
+                if live.is_none() { <p class={Muted}>{t.ebay_description()}</p> }
+                if screen.test_account {
+                    <p class={Row}>
+                        <span class={Badge}>{t.ebay_test_account()}</span>
+                        <span class={Muted}>{t.ebay_test_note()}</span>
+                    </p>
+                }
             </header>
+            <EbaySalesPanel t={t} p={p} panel={screen.sales.as_ref()} />
             if let (Some(setup), Some(id)) = (&screen.setup, screen.connection_id.as_deref()) {
-                <EbaySetupPart t={t} setup={setup} connection_id={id} here={&here} />
+                <EbaySetupPart t={t} setup={setup} connection_id={id} here={&here} test_account={screen.test_account} />
             }
             <section class={Section} aria-labelledby="ebay-state">
                 <h2 id="ebay-state" class={PartTitle}>{state}</h2>
@@ -676,24 +1127,14 @@ pub fn EbayPage<'a>(t: ChannelsMsg, screen: &'a EbayScreen, place: &'a EbayPlace
                     <p>{t.ebay_setup_required()}</p>
                 }
                 if screen.authorization_available {
-                    <div class={(Card, Tinted)}>
-                        <p>{t.ebay_consent()}</p>
-                        <ul class={Scopes}>
-                            for scope in &screen.scopes {
-                                <li>{scope}</li>
-                            }
-                        </ul>
-                        <form class={Form} method="post" action={&here}>
-                            <input type="hidden" name={f.intent} value="authorize">
-                            <input type="hidden" name={f.connection_id} value={live.unwrap_or_default()}>
-                            <input type="hidden" name={f.publication} value={if screen.publication { "true" } else { "false" }}>
-                            <p class={Row}>
-                                <button type="submit" class={Button}>
-                                    {if live.is_some() { t.ebay_reauthorize() } else { t.ebay_connect() }}
-                                </button>
-                            </p>
-                        </form>
-                    </div>
+                    if settled {
+                        <details class={Fold}>
+                            <summary>{t.ebay_reauthorize()}</summary>
+                            <EbayConsentCard t={t} screen={screen} here={&here} />
+                        </details>
+                    } else {
+                        <EbayConsentCard t={t} screen={screen} here={&here} />
+                    }
                 }
                 <div class={Row}>
                     if let Some(id) = live {
@@ -729,6 +1170,9 @@ pub fn EbayCheckPanel<'a>(
 ) -> impl Patch {
     html! {
         <div id={EbayCheckId}>
+            if let Some(words) = screen.and_then(|m| m.deferred.as_deref()).map(|reason| deferred_words(t, reason)) {
+                <p class={Muted} role="status">{words}</p>
+            }
             if let Some(check) = screen.filter(|m| !m.state.is_empty()) {
                 <EbayCheck t={t} id={id} check={check} compact={true} />
             } else {
@@ -773,6 +1217,7 @@ fn EbayCheck<'a>(t: ChannelsMsg, id: &'a str, check: &'a crate::ebay_matches::Ma
                     {match check.reason.as_deref() {
                         Some("generation-conflict") => t.ebay_matches_stale(),
                         Some("inventory-changing") => t.ebay_matches_changing(),
+                        Some("adoption-uncertain") => t.ebay_matches_legacy_uncertain(),
                         _ if check.confirmation_failed => t.ebay_matches_not_applied(),
                         _ => t.ebay_matches_incomplete(),
                     }}
@@ -802,10 +1247,13 @@ pub fn EbayMatchesPage<'a>(
     html! {
         <section id={EbayMatchesId} class={Page}>
             <header class={Header}>
-                <p class={Eyebrow}>{t.ebay_matches_sandbox()}</p>
+                <p class={Eyebrow}>{t.ebay_matches_eyebrow()}</p>
                 <h1 class={Title}>{t.ebay_matches_title()}</h1>
                 <p class={Muted}>{t.ebay_matches_intro()}</p>
             </header>
+            if let Some(words) = screen.and_then(|m| m.deferred.as_deref()).map(|reason| deferred_words(t, reason)) {
+                <p class={Banner} role="status">{words}</p>
+            }
             if let Some(check) = screen.filter(|m| !m.state.is_empty()) {
                 <EbayCheck t={t} id={id} check={check} compact={false} />
             } else if let Some(screen) = screen {
@@ -818,7 +1266,7 @@ pub fn EbayMatchesPage<'a>(
                 if screen.summary && screen.held {
                     <p class={Banner}>{t.ebay_matches_summary()}</p>
                 }
-                if !screen.summary && screen.found == 0 {
+                if !screen.summary && screen.found == 0 && screen.legacy.as_ref().is_none_or(|l| l.rows.is_empty()) {
                     <p class={Strong}>{t.ebay_matches_empty()}</p>
                 }
                 if screen.needs_access {
@@ -845,6 +1293,12 @@ pub fn EbayMatchesPage<'a>(
                                 <div class={Card}>
                                     <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
                                     <OfferFacts t={t} row={row} />
+                                </div>
+                            }
+                            for row in screen.legacy.iter().flat_map(|l| &l.rows).filter(|r| r.identity == "unknown") {
+                                <div class={Card}>
+                                    <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
+                                    <LegacyFacts t={t} row={row} />
                                 </div>
                             }
                             <label class={Row}>
@@ -912,6 +1366,9 @@ pub fn EbayMatchesPage<'a>(
                         </section>
                     }
                 </div>
+                if let Some(legacy) = &screen.legacy {
+                    <EbayLegacyPanel t={t} id={id} screen={screen} legacy={legacy} />
+                }
                 <p class={Muted}>{t.ebay_matches_scope()}</p>
             } else {
                 <div class={Banner} role="alert">
@@ -929,6 +1386,149 @@ pub fn EbayMatchesPage<'a>(
                 <a href={url::EbayConnect { place: EbayPlace::connection(id) }}>{t.ebay_matches_back()}</a>
             </p>
         </section>
+    }
+}
+
+/// Why a listing made outside Chase Sets stays on eBay, and the one thing the seller can do.
+fn blocker_words(t: ChannelsMsg, blocker: &str) -> &str {
+    match blocker {
+        "format" => t.ebay_matches_legacy_blocker_format(),
+        "marketplace" => t.ebay_matches_legacy_blocker_marketplace(),
+        "on-hold" => t.ebay_matches_legacy_blocker_on_hold(),
+        "variations" => t.ebay_matches_legacy_blocker_variations(),
+        "missing-sku" => t.ebay_matches_legacy_blocker_missing_sku(),
+        "lot" => t.ebay_matches_legacy_blocker_lot(),
+        "price" => t.ebay_matches_legacy_blocker_price(),
+        "quantity" => t.ebay_matches_legacy_blocker_quantity(),
+        "grading" => t.ebay_matches_legacy_blocker_grading(),
+        "duplicate" => t.ebay_matches_legacy_blocker_duplicate(),
+        "listed-twice" => t.ebay_matches_legacy_blocker_listed_twice(),
+        "unmatched" => t.ebay_matches_legacy_blocker_unmatched(),
+        "stock" => t.ebay_matches_legacy_blocker_stock(),
+        _ => t.ebay_matches_unsupported(),
+    }
+}
+
+/// Why a requested check did not start; the page still shows the last results.
+fn deferred_words(t: ChannelsMsg, reason: &str) -> &str {
+    match reason {
+        "seller-cooldown" => t.ebay_matches_deferred_seller_cooldown(),
+        "seller-daily" => t.ebay_matches_deferred_seller_daily(),
+        _ => t.ebay_matches_deferred_app_daily(),
+    }
+}
+
+/// The census of listings made outside the Inventory API: counts first, then the move form with
+/// every listing that can move preselected (up to the per-move limit), and the listings that stay
+/// folded behind a disclosure with their reasons.
+#[component(css = ChannelsPage)]
+fn EbayLegacyPanel<'a>(
+    t: ChannelsMsg,
+    id: &'a str,
+    screen: &'a crate::ebay_matches::Matches,
+    legacy: &'a crate::ebay_matches::Legacy,
+) -> impl Render {
+    let model = matches_url(id, false);
+    let f = crate::ebay_matches::Choices::FIELDS;
+    let staying = legacy.rows.iter().filter(|r| r.adopt_key.is_none()).count();
+    html! {
+        <section class={Section}>
+            <h2 class={PartTitle}>{t.ebay_matches_legacy_title()}</h2>
+            if legacy.census == "needs-access" {
+                <div class={Banner} data-tone="warning">
+                    <p>{t.ebay_matches_legacy_needs_access()}</p>
+                    <a
+                        href={url::EbayConnect { place: EbayPlace { publication: Some("true".to_owned()), ..EbayPlace::connection(id) } }}
+                    >
+                        {t.ebay_matches_legacy_reconnect()}
+                    </a>
+                </div>
+            } else if legacy.census == "unreadable" {
+                <p class={Banner} data-tone="warning">{t.ebay_matches_legacy_unreadable()}</p>
+            } else if legacy.census == "deferred" {
+                <p class={Banner} data-tone="warning">{t.ebay_matches_legacy_deferred()}</p>
+            } else if legacy.rows.is_empty() {
+                <p class={Muted}>{t.ebay_matches_legacy_none()}</p>
+            } else {
+                <p class={Muted}>{t.ebay_matches_legacy_intro()}</p>
+                <div class={Row} role="status">
+                    <span class={Badge} data-tone="success">{t.ebay_matches_legacy_can_move(legacy.adoptable)}</span>
+                    <span class={Badge}>{t.ebay_matches_legacy_stay(staying)}</span>
+                </div>
+                if let Some(adoption) = &screen.adoption {
+                    <div class={Banner} data-tone="success" role="status">
+                        if adoption.moved == 1 {
+                            <p>{t.ebay_matches_legacy_moved_single()}</p>
+                        } else if adoption.moved > 1 {
+                            <p>{t.ebay_matches_legacy_moved(adoption.moved)}</p>
+                        }
+                    </div>
+                    for refusal in &adoption.refused {
+                        <div class={Card}>
+                            <span class={Strong}>{refusal.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
+                            if let Some(code) = refusal.error_id {
+                                <p class={Muted}>{t.ebay_matches_legacy_refused(code)}</p>
+                            } else {
+                                <p class={Muted}>{t.ebay_matches_legacy_refused_later()}</p>
+                            }
+                        </div>
+                    }
+                } else if legacy.adoptable > 0 && !screen.needs_access {
+                    <form class={Section} method="post" action={&model} data-patch>
+                        <h3 class={Strong}>{t.ebay_matches_legacy_move_title()}</h3>
+                        <p class={Muted}>{t.ebay_matches_legacy_move_intro()}</p>
+                        <input type="hidden" name={f.intent} value="adopt">
+                        <input type="hidden" name={f.proof} value={&screen.proof}>
+                        for (index, (row, key)) in legacy.rows.iter().filter_map(|r| r.adopt_key.as_ref().map(|k| (r, k))).enumerate() {
+                            <label class={(Card, Check)}>
+                                <input type="checkbox" name={f.choices} value={key} checked={index < 25}>
+                                <span>
+                                    <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
+                                    <LegacyFacts t={t} row={row} />
+                                </span>
+                            </label>
+                        }
+                        if legacy.adoptable > 25 { <p class={Muted}>{t.ebay_matches_legacy_move_limit()}</p> }
+                        <label class={Check}>
+                            <input type="checkbox" name={f.confirm_move} value="yes" required={true}>
+                            <span class={Strong}>{t.ebay_matches_legacy_confirm()}</span>
+                        </label>
+                        <p class={Row}><button type="submit" class={Button}>{t.ebay_matches_legacy_move()}</button></p>
+                    </form>
+                }
+                if staying > 0 {
+                    <details class={Fold}>
+                        <summary>{t.ebay_matches_legacy_staying()}</summary>
+                        <div class={FoldBody}>
+                            for row in legacy.rows.iter().filter(|r| r.adopt_key.is_none()) {
+                                <section class={Card}>
+                                    <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
+                                    <LegacyFacts t={t} row={row} />
+                                    <p class={Muted}>{blocker_words(t, row.blocker.as_deref().unwrap_or_default())}</p>
+                                </section>
+                            }
+                        </div>
+                    </details>
+                }
+            }
+        </section>
+    }
+}
+
+#[component(css = ChannelsPage)]
+fn LegacyFacts<'a>(t: ChannelsMsg, row: &'a crate::ebay_matches::LegacyListing) -> impl Render {
+    html! {
+        <span class={Row}>
+            if let Some(price) = offer_price(t, row.price_usd.as_deref()) { <strong>{price}</strong> }
+            if let Some(quantity) = row.quantity { <span>{t.ebay_matches_quantity(quantity)}</span> }
+            if row.items > 1 { <span>{t.ebay_matches_legacy_variations(row.items)}</span> }
+            if let Some(number) = &row.certificate { <span>{t.ebay_matches_certificate(number)}</span> }
+            if row.matches > 0 {
+                <span>{t.ebay_matches_legacy_in_stock(row.matches)}</span>
+            } else if row.identity == "unknown" || row.identity == "missing" {
+                <span>{t.ebay_matches_legacy_not_in_stock()}</span>
+            }
+        </span>
     }
 }
 
@@ -960,6 +1560,27 @@ pub fn ChannelsPending<'a>(t: ChannelsMsg, p: Pilot, words: &'a str, refresh: &'
     }
 }
 
+/// Whether Chase Sets keeps a connection's listings up to date.
+fn sync_word(t: ChannelsMsg, connection: &ChannelPublicationSummary) -> &'static str {
+    if !connection.sync_available {
+        t.publication_state_unavailable()
+    } else if connection.sync_waits() {
+        t.publication_state_off()
+    } else {
+        t.publication_state_on()
+    }
+}
+
+fn sync_tone(connection: &ChannelPublicationSummary) -> &'static str {
+    if !connection.sync_available {
+        "neutral"
+    } else if connection.sync_waits() {
+        "warning"
+    } else {
+        "success"
+    }
+}
+
 /// The publication list.
 #[component(css = ChannelsPage)]
 pub fn ChannelPublicationsPage<'a>(t: ChannelsMsg, p: Pilot, connections: &'a [ChannelPublicationSummary]) -> impl Render {
@@ -976,15 +1597,14 @@ pub fn ChannelPublicationsPage<'a>(t: ChannelsMsg, p: Pilot, connections: &'a [C
             <section class={Section} aria-labelledby="publication-connections">
                 <h2 id="publication-connections" class={PartTitle}>{t.publication_connections()}</h2>
                 if connections.is_empty() {
-                    <div class={Banner} role="status">
-                        <p class={Strong}>{t.publication_empty_title()}</p>
+                    <EmptyState title={t.publication_empty_title()}>
                         <p>{t.publication_empty_description()}</p>
-                    </div>
+                    </EmptyState>
                 } else {
                     <ul class={Cards} role="list">
                         for connection in connections {
                             <li class={Card}>
-                                <p class={Strong}>{&connection.provider_key}</p>
+                                <p class={Strong}>{provider_word(t, &connection.provider_key)}</p>
                                 <p class={Badges}>
                                     <span
                                         class={Badge}
@@ -992,15 +1612,12 @@ pub fn ChannelPublicationsPage<'a>(t: ChannelsMsg, p: Pilot, connections: &'a [C
                                     >
                                         {status_word(t, &connection.connection_status)}
                                     </span>
-                                    <span
-                                        class={Badge}
-                                        data-tone={if connection.settings_state == "configured" { "success" } else { "warning" }}
-                                    >
-                                        {&connection.settings_state}
-                                    </span>
-                                    <span class={Badge} data-tone={if connection.review_count == 0 { "neutral" } else { "info" }}>
-                                        {t.publication_review_count(connection.review_count)}
-                                    </span>
+                                    <span class={Badge} data-tone={sync_tone(connection)}>{sync_word(t, connection)}</span>
+                                    if connection.review_count > 0 {
+                                        <span class={Badge} data-tone="info">
+                                            {t.publication_review_count(connection.review_count)}
+                                        </span>
+                                    }
                                 </p>
                                 <p class={Row}>
                                     <a class={(Button, Secondary)} href={publication_href(&connection.connection_id)}>
@@ -1016,17 +1633,20 @@ pub fn ChannelPublicationsPage<'a>(t: ChannelsMsg, p: Pilot, connections: &'a [C
     }
 }
 
-/// A connection's publication: the header with Back to publication, what the last write did, and
-/// its settings, blocked listings and mappings to review; or that there is no such connection.
+/// A connection's sync: the header with the way back, what the last write did, and the one choice
+/// that starts it; once started its settings, and the listings held back and mappings to review when
+/// there are any; or that there is no such connection.
 #[component(css = ChannelsPage)]
 pub fn ChannelPublicationPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a PublicationScreen) -> impl Render {
-    let title = screen.detail.as_ref().map_or(t.publication_connection_title(), |d| d.connection.provider_key.as_str());
+    let title = screen.detail.as_ref().map_or(t.publication_connection_title(), |d| provider_word(t, &d.connection.provider_key));
     html! {
         <div class={Page}>
             <header class={Header}>
                 <p class={Eyebrow}>{t.publication_eyebrow()}</p>
                 <h1 class={Title}>{title}</h1>
-                <p class={Muted}>{t.publication_connection_description()}</p>
+                if screen.detail.as_ref().is_some_and(|d| d.connection.sync_available && !d.connection.sync_waits()) {
+                    <p class={Muted}>{t.publication_connection_description()}</p>
+                }
                 <p class={Row}>
                     <a class={(Button, Secondary)} href={url::ChannelPublications}>{t.publication_back()}</a>
                 </p>
@@ -1073,12 +1693,25 @@ pub fn ChannelPublicationPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Publicat
                     </div>
                 }
                 Some(detail) => {
+                    if !detail.connection.sync_available {
+                        let channel = provider_word(t, &detail.connection.provider_key);
+                        <div class={Banner} role="status">
+                            <p class={Strong}>{t.publication_unavailable_title(channel)}</p>
+                            <p>{t.publication_unavailable_description(channel)}</p>
+                        </div>
+                    } else if detail.settings.is_none() {
+                        <SyncStart t={t} screen={screen} detail={detail} />
+                    }
+                    if let Some(settings) = &detail.settings {
+                        <PublicationSettingsForm t={t} screen={screen} detail={detail} settings={settings} />
+                    }
                     if detail.connection.provider_key == "tcgplayer" {
                         <ShippedMessageForm t={t} screen={screen} detail={detail} />
                     }
-                    <PublicationSettingsForm t={t} screen={screen} detail={detail} />
-                    <BlockedListings t={t} detail={detail} />
-                    <MappingReview t={t} p={p} screen={screen} detail={detail} />
+                    if detail.settings.is_some() {
+                        <BlockedListings t={t} detail={detail} />
+                        <MappingReview t={t} p={p} screen={screen} detail={detail} />
+                    }
                 }
             }
         </div>
@@ -1128,11 +1761,42 @@ fn ShippedMessageForm<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, detail:
     }
 }
 
-/// The settings form, with the settings as read, or as sent after a refusal.
+/// What syncing does to the seller's listings on the channel, and the one button that starts it.
 #[component(css = ChannelsPage)]
-fn PublicationSettingsForm<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, detail: &'a ChannelPublication) -> impl Render {
+fn SyncStart<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, detail: &'a ChannelPublication) -> impl Render {
     let f = PublicationForm::FIELDS;
-    let read = detail.settings.clone().unwrap_or_default();
+    let channel = provider_word(t, &detail.connection.provider_key);
+    let here = url::ChannelPublication { id: &screen.id, place: screen.place.here() };
+    html! {
+        <section class={Section} aria-labelledby="publication-start">
+            <h2 id="publication-start" class={PartTitle}>{t.publication_start_title(channel)}</h2>
+            <form class={(Card, Form)} method="post" action={&here}>
+                <p>{t.publication_start_description(channel)}</p>
+                <p>{t.publication_start_replaces(channel)}</p>
+                if detail.connection.connection_status != "active" {
+                    <p class={Muted}>{t.publication_start_inactive()}</p>
+                }
+                <fieldset class={Choices} disabled={screen.disabled()}>
+                    <input type="hidden" name={f.intent} value="start-sync">
+                    <input type="hidden" name={f.expected_stream_version} value={detail.configuration_stream_version.to_string()}>
+                    <p class={Row}><button type="submit" class={Button}>{t.publication_start_action()}</button></p>
+                </fieldset>
+            </form>
+        </section>
+    }
+}
+
+/// The settings form, with the settings as read, or as sent after a refusal. What few sellers
+/// change is folded away, and the texts a channel never shows go back as they are.
+#[component(css = ChannelsPage)]
+fn PublicationSettingsForm<'a>(
+    t: ChannelsMsg,
+    screen: &'a PublicationScreen,
+    detail: &'a ChannelPublication,
+    settings: &'a PublicationSettings,
+) -> impl Render {
+    let f = PublicationForm::FIELDS;
+    let read = settings;
     let number = |n: Option<i64>| n.map(|n| n.to_string()).unwrap_or_default();
     let shown = screen.sent.clone().unwrap_or_else(|| PublicationForm {
         title_prefix: read.title_prefix.clone(),
@@ -1140,7 +1804,7 @@ fn PublicationSettingsForm<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, de
         description_footer: read.description_footer.clone(),
         publish_quantity_cap: number(read.publish_quantity_cap),
         low_stock_withhold_units: number(read.low_stock_withhold_units),
-        category_allowlist: read.category_allowlist.join("\n"),
+        category_allowlist: read.category_allowlist.as_deref().unwrap_or_default().join("\n"),
         excluded_listing_ids: read.excluded_listing_ids.join("\n"),
         ..PublicationForm::default()
     });
@@ -1148,30 +1812,13 @@ fn PublicationSettingsForm<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, de
     html! {
         <section class={Section} aria-labelledby="publication-settings">
             <h2 id="publication-settings" class={PartTitle}>{t.publication_settings_title()}</h2>
-            if detail.settings.is_none() {
-                <div class={Banner} data-tone="warning">
-                    <p class={Strong}>{t.publication_settings_missing_title()}</p>
-                    <p>{t.publication_settings_missing_description()}</p>
-                </div>
+            if read.category_allowlist.as_ref().is_some_and(Vec::is_empty) {
+                <div class={Banner} data-tone="warning"><p>{t.publication_settings_category_allowlist_none()}</p></div>
             }
             <form class={(Card, Form)} method="post" action={&here}>
                 <fieldset class={Choices} disabled={screen.disabled()}>
                     <input type="hidden" name={f.intent} value="replace-settings">
                     <input type="hidden" name={f.expected_stream_version} value={detail.configuration_stream_version.to_string()}>
-                    <label class={Field}>
-                        <span class={Strong}>{t.publication_settings_title_prefix()}</span>
-                        <input class={Control} type="text" name={f.title_prefix} value={&shown.title_prefix} maxlength="1000">
-                    </label>
-                    <label class={Field}>
-                        <span class={Strong}>{t.publication_settings_title_suffix()}</span>
-                        <input class={Control} type="text" name={f.title_suffix} value={&shown.title_suffix} maxlength="1000">
-                    </label>
-                    <label class={Field}>
-                        <span class={Strong}>{t.publication_settings_description_footer()}</span>
-                        <textarea class={(Control, Area)} name={f.description_footer} rows="3" maxlength="5000">
-                            {&shown.description_footer}
-                        </textarea>
-                    </label>
                     <label class={Field}>
                         <span class={Strong}>{t.publication_settings_publish_quantity_cap()}</span>
                         <input
@@ -1200,18 +1847,63 @@ fn PublicationSettingsForm<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, de
                             placeholder={t.publication_settings_low_stock_withhold_placeholder()}
                         >
                     </label>
-                    <label class={Field}>
-                        <span class={Strong}>{t.publication_settings_category_allowlist()}</span>
-                        <textarea class={(Control, Area)} name={f.category_allowlist} rows="4">
-                            {&shown.category_allowlist}
-                        </textarea>
-                    </label>
-                    <label class={Field}>
-                        <span class={Strong}>{t.publication_settings_excluded_listings()}</span>
-                        <textarea class={(Control, Area)} name={f.excluded_listing_ids} rows="4">
-                            {&shown.excluded_listing_ids}
-                        </textarea>
-                    </label>
+                    <details class={Fold} open={screen.sent.is_some()}>
+                        <summary>{t.publication_settings_more()}</summary>
+                        <div class={Choices}>
+                            <label class={Field}>
+                                <span class={Strong}>{t.publication_settings_category_allowlist()}</span>
+                                <textarea
+                                    class={(Control, Area)}
+                                    name={f.category_allowlist}
+                                    rows="4"
+                                    aria-describedby="publication-categories-hint"
+                                >
+                                    {&shown.category_allowlist}
+                                </textarea>
+                            </label>
+                            <p id="publication-categories-hint" class={Muted}>
+                                {t.publication_settings_category_allowlist_hint()}
+                            </p>
+                            <label class={Field}>
+                                <span class={Strong}>{t.publication_settings_excluded_listings()}</span>
+                                <textarea class={(Control, Area)} name={f.excluded_listing_ids} rows="4">
+                                    {&shown.excluded_listing_ids}
+                                </textarea>
+                            </label>
+                            if detail.connection.uses_listing_text {
+                                <label class={Field}>
+                                    <span class={Strong}>{t.publication_settings_title_prefix()}</span>
+                                    <input
+                                        class={Control}
+                                        type="text"
+                                        name={f.title_prefix}
+                                        value={&shown.title_prefix}
+                                        maxlength="1000"
+                                    >
+                                </label>
+                                <label class={Field}>
+                                    <span class={Strong}>{t.publication_settings_title_suffix()}</span>
+                                    <input
+                                        class={Control}
+                                        type="text"
+                                        name={f.title_suffix}
+                                        value={&shown.title_suffix}
+                                        maxlength="1000"
+                                    >
+                                </label>
+                                <label class={Field}>
+                                    <span class={Strong}>{t.publication_settings_description_footer()}</span>
+                                    <textarea class={(Control, Area)} name={f.description_footer} rows="3" maxlength="5000">
+                                        {&shown.description_footer}
+                                    </textarea>
+                                </label>
+                            } else {
+                                <input type="hidden" name={f.title_prefix} value={&shown.title_prefix}>
+                                <input type="hidden" name={f.title_suffix} value={&shown.title_suffix}>
+                                <input type="hidden" name={f.description_footer} value={&shown.description_footer}>
+                            }
+                        </div>
+                    </details>
                     <p class={Row}><button type="submit" class={Button}>{t.publication_settings_save()}</button></p>
                 </fieldset>
             </form>
@@ -1219,50 +1911,92 @@ fn PublicationSettingsForm<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, de
     }
 }
 
-/// The listings recorded as blocked, each with its reasons.
+/// Why a listing is held back, in the seller's words: what they can act on, else what is awaited.
+fn held_back_words(t: ChannelsMsg, channel: &str, code: &str) -> String {
+    match code {
+        "listing-not-active" => t.publication_blocked_reason_inactive().to_owned(),
+        "seller-unavailable" => t.publication_blocked_reason_seller_unavailable().to_owned(),
+        "sold-out" => t.publication_blocked_reason_sold_out().to_owned(),
+        "low-stock-withheld" => t.publication_blocked_reason_low_stock().to_owned(),
+        "listing-excluded" => t.publication_blocked_reason_excluded().to_owned(),
+        "category-not-allowed" => t.publication_blocked_reason_category().to_owned(),
+        "provider-product-reference-unlinked" | "provider-catalog-item-reference-unlinked" => {
+            t.publication_blocked_reason_unmatched(channel).to_string()
+        }
+        "provider-product-reference-ambiguous" | "provider-catalog-item-reference-ambiguous" => {
+            t.publication_blocked_reason_ambiguous(channel).to_string()
+        }
+        "connection-not-active" => t.publication_blocked_reason_connection().to_owned(),
+        "missing-price" | "price-out-of-range" | "invalid-currency" => t.publication_blocked_reason_price(channel).to_string(),
+        "quantity-out-of-range" => t.publication_blocked_reason_quantity(channel).to_string(),
+        "category-unmapped"
+        | "category-ambiguous"
+        | "condition-unmapped"
+        | "condition-ambiguous"
+        | "attribute-unmapped"
+        | "category-key-out-of-bounds"
+        | "condition-key-out-of-bounds"
+        | "attribute-limit-exceeded" => t.publication_blocked_reason_details(channel).to_string(),
+        "missing-title" | "title-too-long" | "description-too-long" | "forbidden-content" => {
+            t.publication_blocked_reason_text(channel).to_string()
+        }
+        "publication-settings-missing" | "listing-facts-unavailable" | "inventory-facts-unavailable" => {
+            t.publication_blocked_reason_checking().to_owned()
+        }
+        "provider-scope-not-current" => t.publication_blocked_reason_scope(channel).to_string(),
+        "provider-composition-profile-unregistered" => t.publication_blocked_reason_unavailable(channel).to_string(),
+        _ => t.publication_blocked_reason_unknown().to_owned(),
+    }
+}
+
+/// The listings held back, each a link with its reasons; nothing when there are none.
 #[component(css = ChannelsPage)]
 fn BlockedListings<'a>(t: ChannelsMsg, detail: &'a ChannelPublication) -> impl Render {
     let blocked = &detail.blocked_listings;
     let shown = blocked.items.len() as u64;
+    let channel = provider_word(t, &detail.connection.provider_key);
+    let reasons = |codes: &[String]| {
+        let mut out: Vec<String> = Vec::new();
+        for words in codes.iter().map(|code| held_back_words(t, channel, code)) {
+            if !out.contains(&words) {
+                out.push(words);
+            }
+        }
+        if out.is_empty() {
+            out.push(t.publication_blocked_reason_unknown().to_owned());
+        }
+        out
+    };
     html! {
-        <section class={Section} aria-labelledby="publication-blocked">
-            <h2 id="publication-blocked" class={PartTitle}>{t.publication_blocked_title()}</h2>
-            if blocked.items.is_empty() {
-                <div class={Banner} role="status">
-                    <p class={Strong}>{t.publication_blocked_empty_title()}</p>
-                    <p>{t.publication_blocked_empty_description()}</p>
-                </div>
-            } else {
+        if !blocked.items.is_empty() {
+            <section class={Section} aria-labelledby="publication-blocked">
+                <h2 id="publication-blocked" class={PartTitle}>{t.publication_blocked_title()}</h2>
                 if blocked.total > shown {
-                    <div class={Banner} data-tone="warning">
-                        <p class={Strong}>{t.publication_blocked_truncated_title()}</p>
-                        <p>
-                            {t.publication_blocked_truncated_description(crate::text::channels_msg::PublicationBlockedTruncatedDescription { shown, total: blocked.total })}
-                        </p>
-                    </div>
+                    <p class={Muted}>
+                        {t.publication_blocked_truncated_description(crate::text::channels_msg::PublicationBlockedTruncatedDescription { shown, total: blocked.total })}
+                    </p>
                 }
                 <ul class={Cards} role="list">
                     for item in &blocked.items {
                         <li class={Card}>
-                            <p class={Strong}>{&item.listing_id}</p>
-                            <p class={Muted}>{&item.channel_listing_id}</p>
-                            <p class={Badges}>
-                                if item.blocking_reason_codes.is_empty() {
-                                    <span class={Badge} data-tone="warning">{t.publication_blocked_reason_unknown()}</span>
-                                }
-                                for code in &item.blocking_reason_codes {
-                                    <span class={Badge} data-tone="warning">{code}</span>
-                                }
+                            <p class={Strong}>
+                                <a href={url::SellerListing { id: &item.listing_id, place: Default::default() }}>
+                                    {item.item_title.as_deref().unwrap_or(t.publication_blocked_untitled())}
+                                </a>
                             </p>
+                            for words in reasons(&item.blocking_reason_codes) {
+                                <p>{words}</p>
+                            }
                         </li>
                     }
                 </ul>
-            }
-        </section>
+            </section>
+        }
     }
 }
 
-/// The mappings to review, each with its target and Accept, Reject and Revoke, and the next page.
+/// The mappings to review, each with its target and Accept, Reject and Revoke, and the next page;
+/// nothing when all are decided.
 #[component(css = ChannelsPage)]
 fn MappingReview<'a>(t: ChannelsMsg, p: Pilot, screen: &'a PublicationScreen, detail: &'a ChannelPublication) -> impl Render {
     let review = &detail.mapping_review;
@@ -1270,33 +2004,31 @@ fn MappingReview<'a>(t: ChannelsMsg, p: Pilot, screen: &'a PublicationScreen, de
         .next_cursor
         .as_deref()
         .map(|cursor| url::ChannelPublication { id: &screen.id, place: PublicationPlace::next(cursor) });
+    let incomplete = review.completeness.kind == "incomplete";
     html! {
-        <section class={Section} aria-labelledby="publication-mapping">
-            <h2 id="publication-mapping" class={PartTitle}>{t.publication_mapping_title()}</h2>
-            if review.completeness.kind == "incomplete" {
-                <div class={Banner} data-tone="warning">
-                    <p class={Strong}>{t.publication_mapping_incomplete_title()}</p>
-                    if let Some(reason) = &review.completeness.reason {
-                        <p>{reason}</p>
-                    }
-                </div>
-            }
-            if review.items.is_empty() {
-                <div class={Banner} role="status">
-                    <p class={Strong}>{t.publication_mapping_empty_title()}</p>
-                    <p>{t.publication_mapping_empty_description()}</p>
-                </div>
-            } else {
-                <ul class={Cards} role="list">
-                    for item in &review.items {
-                        <Mapping t={t} p={p} screen={screen} detail={detail} item={item} />
-                    }
-                </ul>
-            }
-            if let Some(next) = &next {
-                <p class={Row}><a class={(Button, Secondary)} href={next}>{t.publication_mapping_next()}</a></p>
-            }
-        </section>
+        if incomplete || !review.items.is_empty() || next.is_some() {
+            <section class={Section} aria-labelledby="publication-mapping">
+                <h2 id="publication-mapping" class={PartTitle}>{t.publication_mapping_title()}</h2>
+                if incomplete {
+                    <div class={Banner} data-tone="warning">
+                        <p class={Strong}>{t.publication_mapping_incomplete_title()}</p>
+                        if let Some(reason) = &review.completeness.reason {
+                            <p>{reason}</p>
+                        }
+                    </div>
+                }
+                if !review.items.is_empty() {
+                    <ul class={Cards} role="list">
+                        for item in &review.items {
+                            <Mapping t={t} p={p} screen={screen} detail={detail} item={item} />
+                        }
+                    </ul>
+                }
+                if let Some(next) = &next {
+                    <p class={Row}><a class={(Button, Secondary)} href={next}>{t.publication_mapping_next()}</a></p>
+                }
+            </section>
+        }
     }
 }
 
@@ -1391,13 +2123,18 @@ const OPEN_RUN_STATES: [&str; 3] = ["composed", "claimed", "awaiting-verificatio
 
 /// A connection's manual TCGplayer sync (`ManualSyncPanelView`): the run's state, inbound
 /// coverage, the counts and the lease, and the actions Channels allows, each a form; an export's
-/// ingest posts the file. A reader sees the panel without its forms.
+/// ingest posts the file. A reader sees the panel without its forms. Automatic sync through the
+/// seller's extension is the usual path, so everything under the title and the state's badge is
+/// behind a disclosure: open while a run is in progress, while Channels raises attention on the
+/// run (an inbound clamp to recover, an unknown outcome) and to show a write's answer, and closed
+/// otherwise. Its forms are in the page either way, so they work without a script.
 #[component(css = ChannelsPage)]
 fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said: &'a ManualSaid, manage: bool) -> impl Render {
     let run = panel.run.as_ref();
     let state = run.map_or("none", |run| run.state.as_str());
     let recovery = panel.attention_reason.as_deref() == Some("recovery");
     let open = run.is_some_and(|run| OPEN_RUN_STATES.contains(&run.state.as_str()));
+    let unfolded = open || panel.attention_reason.is_some() || !matches!(said, ManualSaid::Nothing);
     let live = panel.inbound_coverage.state == "live";
     let write = url::ChannelManualSync { id }.href();
     let download = url::ChannelManualSyncDownload { id }.href();
@@ -1414,181 +2151,200 @@ fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said:
                     <span class={Badge} data-tone={run_tone(state)}>{run_state_word(t, state)}</span>
                 }
             </div>
-            <p class={Muted}>{t.manual_sync_description()}</p>
-            if recovery {
-                <div class={Banner} data-tone="warning" role="status">
-                    <p class={Strong}>{t.manual_sync_recovery_title()}</p>
-                    <p>{t.manual_sync_recovery_description()}</p>
-                </div>
-            }
-            <div class={Banner} data-tone={if live { "success" } else { "warning" }}>
-                if live {
-                    <p class={Strong}>{t.manual_sync_coverage_live()}</p>
-                    <p>{t.manual_sync_coverage_live_description()}</p>
-                } else {
-                    <p class={Strong}>{t.manual_sync_coverage_dark()}</p>
-                    <p>{dark_words(t, panel.inbound_coverage.reason.as_deref())}</p>
-                }
-            </div>
-            <dl class={Facts}>
-                <div>
-                    <dt>{t.manual_sync_metric_requested()}</dt>
-                    <dd>{panel.requested_listing_count}</dd>
-                </div>
-                <div>
-                    <dt>{t.manual_sync_metric_composed()}</dt>
-                    <dd>{panel.composed_listing_count}</dd>
-                </div>
-                if open {
-                    <div>
-                        <dt>{t.manual_sync_metric_lease()}</dt>
-                        match panel.lease_countdown_ms {
-                            Some(ms) => {
-                                <dd>
-                                    {t.manual_sync_lease_value(crate::text::channels_msg::ManualSyncLeaseValue { minutes: ms / 60_000, seconds: ms % 60_000 / 1_000 })}
-                                </dd>
-                            }
-                            None => { <dd>{t.manual_sync_lease_none()}</dd> }
-                        }
-                    </div>
-                }
-                if let Some(run) = run {
-                    <div>
-                        <dt>{t.manual_sync_lease_expires_at()}</dt>
-                        <dd>{&run.lease_expires_at}</dd>
-                    </div>
-                    if let Some(at) = &run.upload_attempted_at {
-                        <div>
-                            <dt>{t.manual_sync_lease_upload_attempted_at()}</dt>
-                            <dd>{at}</dd>
+            <details class={Fold} open={unfolded}>
+                <summary>{t.manual_sync_fallback_summary()}</summary>
+                <div class={FoldBody}>
+                    <p class={Muted}>{t.manual_sync_description()}</p>
+                    if recovery {
+                        <div class={Banner} data-tone="warning" role="status">
+                            <p class={Strong}>{t.manual_sync_recovery_title()}</p>
+                            <p>{t.manual_sync_recovery_description()}</p>
                         </div>
                     }
-                }
-            </dl>
-            match said {
-                ManualSaid::StagedBasis => {
-                    <div class={Banner} data-tone="warning" role="alert">
-                        <p class={Strong}>{t.manual_sync_compose_staged_basis_title()}</p>
-                        <p>{t.manual_sync_compose_staged_basis_description()}</p>
+                    <div class={Banner} data-tone={if live { "success" } else { "warning" }}>
+                        if live {
+                            <p class={Strong}>{t.manual_sync_coverage_live()}</p>
+                            <p>{t.manual_sync_coverage_live_description()}</p>
+                        } else {
+                            <p class={Strong}>{t.manual_sync_coverage_dark()}</p>
+                            <p>{dark_words(t, panel.inbound_coverage.reason.as_deref())}</p>
+                        }
                     </div>
-                }
-                ManualSaid::Failed => {
-                    <div class={Banner} data-tone="danger" role="alert">
-                        <p class={Strong}>{t.manual_sync_action_failed()}</p>
-                        <p>{t.manual_sync_action_failed_description()}</p>
-                    </div>
-                }
-                ManualSaid::Invalid => {
-                    <div class={Banner} data-tone="danger" role="alert">
-                        <p class={Strong}>{t.manual_sync_action_failed()}</p>
-                        <p>{t.manual_sync_action_invalid()}</p>
-                    </div>
-                }
-                ManualSaid::Ingested(receipt) => { <Receipt t={t} receipt={receipt} /> }
-                ManualSaid::Nothing => {}
-            }
-            if manage {
-                <div class={Row}>
-                    if can("compose") {
-                        <form class={Inline} method="post" action={&write}>
-                            <input type="hidden" name={f.intent} value="compose">
-                            <button type="submit" class={Button}>{t.manual_sync_action_compose()}</button>
-                        </form>
+                    <dl class={Facts}>
+                        <div>
+                            <dt>{t.manual_sync_metric_requested()}</dt>
+                            <dd>{panel.requested_listing_count}</dd>
+                        </div>
+                        <div>
+                            <dt>{t.manual_sync_metric_composed()}</dt>
+                            <dd>{panel.composed_listing_count}</dd>
+                        </div>
+                        if open {
+                            <div>
+                                <dt>{t.manual_sync_metric_lease()}</dt>
+                                match panel.lease_countdown_ms {
+                                    Some(ms) => {
+                                        <dd>
+                                            {t.manual_sync_lease_value(crate::text::channels_msg::ManualSyncLeaseValue { minutes: ms / 60_000, seconds: ms % 60_000 / 1_000 })}
+                                        </dd>
+                                    }
+                                    None => { <dd>{t.manual_sync_lease_none()}</dd> }
+                                }
+                            </div>
+                        }
+                        if let Some(run) = run {
+                            <div>
+                                <dt>{t.manual_sync_lease_expires_at()}</dt>
+                                <dd>{&run.lease_expires_at}</dd>
+                            </div>
+                            if let Some(at) = &run.upload_attempted_at {
+                                <div>
+                                    <dt>{t.manual_sync_lease_upload_attempted_at()}</dt>
+                                    <dd>{at}</dd>
+                                </div>
+                            }
+                        }
+                    </dl>
+                    match said {
+                        ManualSaid::StagedBasis => {
+                            <div class={Banner} data-tone="warning" role="alert">
+                                <p class={Strong}>{t.manual_sync_compose_staged_basis_title()}</p>
+                                <p>{t.manual_sync_compose_staged_basis_description()}</p>
+                            </div>
+                        }
+                        ManualSaid::Failed => {
+                            <div class={Banner} data-tone="danger" role="alert">
+                                <p class={Strong}>{t.manual_sync_action_failed()}</p>
+                                <p>{t.manual_sync_action_failed_description()}</p>
+                            </div>
+                        }
+                        ManualSaid::Invalid => {
+                            <div class={Banner} data-tone="danger" role="alert">
+                                <p class={Strong}>{t.manual_sync_action_failed()}</p>
+                                <p>{t.manual_sync_action_invalid()}</p>
+                            </div>
+                        }
+                        ManualSaid::Ingested(receipt) => { <Receipt t={t} receipt={receipt} /> }
+                        ManualSaid::Nothing => {}
                     }
-                    if let Some(run) = run {
-                        if can("retry-clamp") {
-                            <RunForm to={&write} intent="retry-clamp" label={t.manual_sync_action_retry_clamp()} run={run} />
+                    if manage {
+                        <div class={Row}>
+                            if can("compose") {
+                                <form class={Inline} method="post" action={&write}>
+                                    <input type="hidden" name={f.intent} value="compose">
+                                    <button type="submit" class={Button}>{t.manual_sync_action_compose()}</button>
+                                </form>
+                            }
+                            if let Some(run) = run {
+                                if can("retry-clamp") {
+                                    <RunForm
+                                        to={&write}
+                                        intent="retry-clamp"
+                                        label={t.manual_sync_action_retry_clamp()}
+                                        run={run}
+                                    />
+                                }
+                                if can("download") {
+                                    <RunForm to={&download} intent="download" label={t.manual_sync_action_download()} run={run} />
+                                }
+                                if can("record-validation-cancellation") {
+                                    <RunForm
+                                        to={&write}
+                                        intent="validation-cancelled"
+                                        label={t.manual_sync_action_cancel()}
+                                        run={run}
+                                    />
+                                }
+                                if can("release") {
+                                    <RunForm to={&write} intent="release" label={t.manual_sync_action_release()} run={run} />
+                                }
+                            }
+                        </div>
+                        if let Some(run) = run.filter(|_| can("record-upload-attempt")) {
+                            <form class={Form} method="post" action={&write}>
+                                <input type="hidden" name={f.intent} value="upload-attempt">
+                                <input type="hidden" name={f.run_id} value={&run.run_id}>
+                                <input type="hidden" name={f.expected_revision} value={run.revision}>
+                                <label class={Field}>
+                                    <span class={Strong}>{t.manual_sync_file_staged_label()}</span>
+                                    <input class={Control} name={f.file_name} required>
+                                </label>
+                                <p class={Row}>
+                                    <button type="submit" class={Button}>{t.manual_sync_action_upload_attempt()}</button>
+                                </p>
+                            </form>
                         }
-                        if can("download") {
-                            <RunForm to={&download} intent="download" label={t.manual_sync_action_download()} run={run} />
+                        for (surface, allowed, label, action) in [
+                            ("live", can("ingest-live"), t.manual_sync_file_live_label(), t.manual_sync_action_ingest_live()),
+                            ("staged", can("ingest-staged"), t.manual_sync_file_staged_label(), t.manual_sync_action_ingest_staged()),
+                        ] {
+                            if allowed {
+                                <form
+                                    class={Form}
+                                    method="post"
+                                    action={url::ChannelConnection { id, place: Default::default() }.ingest()}
+                                    enctype="multipart/form-data"
+                                >
+                                    <input type="hidden" name={g.surface} value={surface}>
+                                    <label class={Field}>
+                                        <span class={Strong}>{label}</span>
+                                        <span class={Muted}>{t.manual_sync_file_description()}</span>
+                                        <input class={Control} type="file" name={g.export} accept=".csv,text/csv" required>
+                                    </label>
+                                    <p class={Row}><button type="submit" class={(Button, Secondary)}>{action}</button></p>
+                                </form>
+                            }
                         }
-                        if can("record-validation-cancellation") {
-                            <RunForm to={&write} intent="validation-cancelled" label={t.manual_sync_action_cancel()} run={run} />
-                        }
-                        if can("release") {
-                            <RunForm to={&write} intent="release" label={t.manual_sync_action_release()} run={run} />
+                        if let Some(run) = run.filter(|_| can("verify")) {
+                            match &panel.verification_candidate {
+                                Some(candidate) => {
+                                    <form class={Form} method="post" action={&write}>
+                                        <input type="hidden" name={f.intent} value="verify">
+                                        <input type="hidden" name={f.run_id} value={&run.run_id}>
+                                        <input type="hidden" name={f.expected_revision} value={run.revision}>
+                                        <input type="hidden" name={f.verification_snapshot_id} value={&candidate.snapshot_id}>
+                                        <dl class={Facts}>
+                                            <div>
+                                                <dt>{t.manual_sync_verify_snapshot()}</dt>
+                                                <dd>{&candidate.snapshot_id}</dd>
+                                            </div>
+                                            <div>
+                                                <dt>{t.manual_sync_verify_captured_at()}</dt>
+                                                <dd>{&candidate.captured_at}</dd>
+                                            </div>
+                                            <div>
+                                                <dt>{t.manual_sync_verify_parsed_row_count()}</dt>
+                                                <dd>{candidate.parsed_row_count}</dd>
+                                            </div>
+                                        </dl>
+                                        <label class={Field}>
+                                            <span class={Strong}>{t.manual_sync_verify_file_name()}</span>
+                                            <input class={Control} name={f.file_name} required>
+                                        </label>
+                                        <label class={Field}>
+                                            <span class={Strong}>{t.manual_sync_verify_date_imported()}</span>
+                                            <input class={Control} name={f.date_imported_text} required>
+                                        </label>
+                                        <label class={Field}>
+                                            <span class={Strong}>{t.manual_sync_verify_number_of_products()}</span>
+                                            <input class={Control} name={f.number_of_products} inputmode="numeric" required>
+                                        </label>
+                                        <p class={Row}>
+                                            <button type="submit" class={Button}>{t.manual_sync_action_verify()}</button>
+                                        </p>
+                                    </form>
+                                }
+                                None => {
+                                    <div class={Banner} data-tone="info" role="status">
+                                        <p class={Strong}>{t.manual_sync_verify_none_title()}</p>
+                                        <p>{t.manual_sync_verify_none_description()}</p>
+                                    </div>
+                                }
+                            }
                         }
                     }
                 </div>
-                if let Some(run) = run.filter(|_| can("record-upload-attempt")) {
-                    <form class={Form} method="post" action={&write}>
-                        <input type="hidden" name={f.intent} value="upload-attempt">
-                        <input type="hidden" name={f.run_id} value={&run.run_id}>
-                        <input type="hidden" name={f.expected_revision} value={run.revision}>
-                        <label class={Field}>
-                            <span class={Strong}>{t.manual_sync_file_staged_label()}</span>
-                            <input class={Control} name={f.file_name} required>
-                        </label>
-                        <p class={Row}><button type="submit" class={Button}>{t.manual_sync_action_upload_attempt()}</button></p>
-                    </form>
-                }
-                for (surface, allowed, label, action) in [
-                    ("live", can("ingest-live"), t.manual_sync_file_live_label(), t.manual_sync_action_ingest_live()),
-                    ("staged", can("ingest-staged"), t.manual_sync_file_staged_label(), t.manual_sync_action_ingest_staged()),
-                ] {
-                    if allowed {
-                        <form
-                            class={Form}
-                            method="post"
-                            action={url::ChannelConnection { id, place: Default::default() }.ingest()}
-                            enctype="multipart/form-data"
-                        >
-                            <input type="hidden" name={g.surface} value={surface}>
-                            <label class={Field}>
-                                <span class={Strong}>{label}</span>
-                                <span class={Muted}>{t.manual_sync_file_description()}</span>
-                                <input class={Control} type="file" name={g.export} accept=".csv,text/csv" required>
-                            </label>
-                            <p class={Row}><button type="submit" class={(Button, Secondary)}>{action}</button></p>
-                        </form>
-                    }
-                }
-                if let Some(run) = run.filter(|_| can("verify")) {
-                    match &panel.verification_candidate {
-                        Some(candidate) => {
-                            <form class={Form} method="post" action={&write}>
-                                <input type="hidden" name={f.intent} value="verify">
-                                <input type="hidden" name={f.run_id} value={&run.run_id}>
-                                <input type="hidden" name={f.expected_revision} value={run.revision}>
-                                <input type="hidden" name={f.verification_snapshot_id} value={&candidate.snapshot_id}>
-                                <dl class={Facts}>
-                                    <div>
-                                        <dt>{t.manual_sync_verify_snapshot()}</dt>
-                                        <dd>{&candidate.snapshot_id}</dd>
-                                    </div>
-                                    <div>
-                                        <dt>{t.manual_sync_verify_captured_at()}</dt>
-                                        <dd>{&candidate.captured_at}</dd>
-                                    </div>
-                                    <div>
-                                        <dt>{t.manual_sync_verify_parsed_row_count()}</dt>
-                                        <dd>{candidate.parsed_row_count}</dd>
-                                    </div>
-                                </dl>
-                                <label class={Field}>
-                                    <span class={Strong}>{t.manual_sync_verify_file_name()}</span>
-                                    <input class={Control} name={f.file_name} required>
-                                </label>
-                                <label class={Field}>
-                                    <span class={Strong}>{t.manual_sync_verify_date_imported()}</span>
-                                    <input class={Control} name={f.date_imported_text} required>
-                                </label>
-                                <label class={Field}>
-                                    <span class={Strong}>{t.manual_sync_verify_number_of_products()}</span>
-                                    <input class={Control} name={f.number_of_products} inputmode="numeric" required>
-                                </label>
-                                <p class={Row}><button type="submit" class={Button}>{t.manual_sync_action_verify()}</button></p>
-                            </form>
-                        }
-                        None => {
-                            <div class={Banner} data-tone="info" role="status">
-                                <p class={Strong}>{t.manual_sync_verify_none_title()}</p>
-                                <p>{t.manual_sync_verify_none_description()}</p>
-                            </div>
-                        }
-                    }
-                }
-            }
+            </details>
         </section>
     }
 }

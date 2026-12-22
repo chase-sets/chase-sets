@@ -38,6 +38,11 @@ export type TcgplayerStagedImportReadbackMember = Readonly<{
   basisTotalQuantity: number;
   basisPriceAmountMinor: number;
   basisPendingAddToQuantity?: number;
+  /**
+   * TCGplayer's Staged list is sparse: this member was not in it, and its basis is the seller's stored Live export.
+   * The bracket then requires it to be still absent before the write and to be the only kind of row the write adds.
+   */
+  basisAbsentFromStaged?: true;
   csvRow: Readonly<{ "Add to Quantity": string; "TCG Marketplace Price": string }>;
 }>;
 
@@ -166,6 +171,28 @@ function idOf(value: unknown): string | null {
  */
 export function isTcgplayerStagedSkuRowId(id: string): boolean {
   return /^\d+$/.test(id);
+}
+
+/**
+ * The row a Staged export would hold for these cells under its pinned header, split into seller and market columns
+ * exactly as the export scanner splits them, or null when a header column has no cell. Used for a member TCGplayer's
+ * sparse Staged list does not hold yet, whose cells come from the seller's stored Live export.
+ */
+export function tcgplayerStagedRowOf(
+  header: readonly string[],
+  cells: Readonly<Record<string, string>>,
+): TcgplayerStagedImportReadbackRow | null {
+  const id = idOf(cells["TCGplayer Id"]);
+  if (!id) return null;
+  const sellerColumns: Record<string, string> = {};
+  const market: Record<string, string> = {};
+  for (const key of header) {
+    const cell = cells[key];
+    if (typeof cell !== "string") return null;
+    if (marketColumns.has(key)) market[key] = cell;
+    else sellerColumns[key] = cell;
+  }
+  return { id, sellerColumns: Object.freeze(sellerColumns), marketColumns: Object.freeze(market) };
 }
 
 function rowIdOf(value: unknown): string | null {
@@ -410,8 +437,10 @@ export async function readStagedExport(
   expectedHeader: readonly string[],
 ): Promise<TcgplayerStagedImportReadback> {
   try {
-    const { rows } = await scanExport(response, tcgplayerStagedImportReadbackLimits, expectedHeader, true);
-    if (!rows.length) return Object.freeze({ rows: [], completeness: { kind: "incomplete", reason: "missing" } });
+    const { header, rows } = await scanExport(response, tcgplayerStagedImportReadbackLimits, expectedHeader, true);
+    // No pinned header is no observation. The header alone, framed and terminated, is an empty Staged list: Staged
+    // holds only staged rows, so a seller with nothing staged has none. Issue: https://github.com/chase-sets/chase-sets/issues/12625
+    if (!header) return Object.freeze({ rows: [], completeness: { kind: "incomplete", reason: "missing" } });
     return Object.freeze({ rows: Object.freeze(rows), completeness: { kind: "complete", expectedRows: rows.length } });
   } catch (error) {
     if (error instanceof ExportOverflow) return overflow();
@@ -436,9 +465,13 @@ function decodeMember(value: unknown): TcgplayerStagedImportReadbackMember | nul
     !exactKeys(
       value,
       ["externalKey", "basisTotalQuantity", "basisPriceAmountMinor", "csvRow"],
-      ["basisPendingAddToQuantity"],
+      ["basisPendingAddToQuantity", "basisAbsentFromStaged"],
     )
   )
+    return null;
+  const absent = Object.hasOwn(value, "basisAbsentFromStaged");
+  // An absent member has no staged row, so it cannot carry a pending basis to compensate.
+  if (absent && (value.basisAbsentFromStaged !== true || Object.hasOwn(value, "basisPendingAddToQuantity")))
     return null;
   const csv = isRecord(value.csvRow) ? value.csvRow : null;
   if (
@@ -487,6 +520,7 @@ function decodeMember(value: unknown): TcgplayerStagedImportReadbackMember | nul
     basisTotalQuantity,
     basisPriceAmountMinor,
     ...(typeof basisPendingAddToQuantity === "number" ? { basisPendingAddToQuantity } : {}),
+    ...(absent ? { basisAbsentFromStaged: true as const } : {}),
     csvRow: {
       "Add to Quantity": addToQuantity,
       "TCG Marketplace Price": marketplacePrice,
@@ -507,7 +541,8 @@ function complete(readback: TcgplayerStagedImportReadback): "ok" | "missing" | "
   if (!readback.completeness) return "missing";
   if (readback.completeness.kind === "overflow") return "overflow";
   if (readback.completeness.kind === "incomplete") return "incomplete";
-  return readback.completeness.expectedRows === readback.rows.length && readback.rows.length > 0 ? "ok" : "incomplete";
+  // A sparse Staged list may hold no rows at all; a complete read of the pinned header alone is that observation.
+  return readback.completeness.expectedRows === readback.rows.length ? "ok" : "incomplete";
 }
 
 /**
@@ -548,7 +583,9 @@ export function preflightTcgplayerStagedImport(
   const rows = new Map(pre.rows.map((row) => [row.id, row]));
   for (const member of decoded) {
     const row = rows.get(idOf(member.externalKey)!);
-    if (!row || !basisMatches(row, member)) return { kind: "basis-diverged", counts };
+    // A member composed against Live must still be absent: a row staged since is someone else's change.
+    if (member.basisAbsentFromStaged ? row : !row || !basisMatches(row, member))
+      return { kind: "basis-diverged", counts };
   }
   return { kind: "proceed", counts };
 }
@@ -559,6 +596,30 @@ function sellerEqual(a: Readonly<Record<string, string>>, b: Readonly<Record<str
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
   for (const key of keys) if (a[key] !== b[key]) return false;
   return true;
+}
+
+/**
+ * The columns a member that was absent from Staged must show once its upload landed. Its other cells are TCGplayer's
+ * own catalog text for the SKU, which the bracket does not compose and does not claim. Its total is the Live basis
+ * plus the delta: Staged Total tracks Live, so the same read also proves Live still held the basis.
+ */
+function addedMemberColumns(member: TcgplayerStagedImportReadbackMember): Record<string, string> | null {
+  const delta = Number(member.csvRow["Add to Quantity"]);
+  if (!Number.isSafeInteger(delta)) return null;
+  return {
+    "Total Quantity": String(member.basisTotalQuantity + delta),
+    "Add to Quantity": member.csvRow["Add to Quantity"],
+    "TCG Marketplace Price": canonicalPrice(member.csvRow["TCG Marketplace Price"]),
+  };
+}
+
+function projectAdded(columns: Readonly<Record<string, string>>): Record<string, string> {
+  const canonical = canonicalSellerColumns(columns);
+  return {
+    "Total Quantity": canonical["Total Quantity"] ?? "",
+    "Add to Quantity": canonical["Add to Quantity"] ?? "",
+    "TCG Marketplace Price": canonical["TCG Marketplace Price"] ?? "",
+  };
 }
 
 function expectedMemberRow(
@@ -606,13 +667,22 @@ export function deriveTcgplayerStagedImportReadbackVerdict(
   const decoded = decodeMembers(input.members)!;
   const preRows = new Map(input.pre.rows.map((row) => [row.id, row]));
   const postRows = new Map(input.post.rows.map((row) => [row.id, row]));
-  if (preRows.size !== postRows.size || [...preRows.keys()].some((id) => !postRows.has(id)))
-    return { kind: "outcome-unknown", reason: "id-set-changed", counts };
   const members = new Map(decoded.map((member) => [idOf(member.externalKey)!, member]));
+  // The write may add exactly the members that were absent, and nothing else may appear or leave.
+  const added = new Set([...members].flatMap(([id, member]) => (member.basisAbsentFromStaged ? [id] : [])));
+  if (postRows.size !== preRows.size + added.size || [...preRows.keys(), ...added].some((id) => !postRows.has(id)))
+    return { kind: "outcome-unknown", reason: "id-set-changed", counts };
   for (const [id, member] of members) {
     const before = preRows.get(id);
     const after = postRows.get(id);
-    if (!before || !after || !sellerEqual(expectedMemberRow(before, member), after.sellerColumns))
+    if (!after) return { kind: "outcome-unknown", reason: "member-projection-mismatch", counts };
+    if (member.basisAbsentFromStaged) {
+      const expected = addedMemberColumns(member);
+      if (!expected || !sellerEqual(expected, projectAdded(after.sellerColumns)))
+        return { kind: "outcome-unknown", reason: "member-projection-mismatch", counts };
+      continue;
+    }
+    if (!before || !sellerEqual(expectedMemberRow(before, member), after.sellerColumns))
       return { kind: "outcome-unknown", reason: "member-projection-mismatch", counts };
   }
   for (const before of input.pre.rows) {
@@ -628,6 +698,10 @@ export function deriveTcgplayerStagedImportReadbackVerdict(
  * The exact Staged state a completed bracket must leave, kept as digests so a later read can prove it
  * without retaining any seller row. Members are named by a hash of their row id; every digest covers
  * seller columns only, so provider-computed market columns may move between reads.
+ *
+ * A member that TCGplayer's sparse Staged list did not hold is in `addedKeys` as well as `memberKeys`. Its expected
+ * row is the projection `addedMembers` covers (total, delta and price), the id digest includes it, and `preRows`
+ * does not count it. A record without `addedKeys` is a bracket whose members were all in Staged.
  * Issue: https://github.com/chase-sets/chase-sets/issues/12624
  */
 export type TcgplayerStagedImportExpectedState = Readonly<{
@@ -638,6 +712,8 @@ export type TcgplayerStagedImportExpectedState = Readonly<{
   expectedMembers: string;
   priorMembers: string;
   others: string;
+  addedKeys?: readonly string[];
+  addedMembers?: string;
 }>;
 
 const hexDigest = /^[a-f0-9]{64}$/;
@@ -672,40 +748,86 @@ export async function deriveTcgplayerStagedImportExpectedState(
   const decoded = decodeMembers(members)!;
   const rows = new Map(pre.rows.map((row) => [row.id, row]));
   const memberIds = new Set(decoded.map((member) => idOf(member.externalKey)!));
-  const expected = decoded.map((member) => {
+  const present = decoded.filter((member) => !member.basisAbsentFromStaged);
+  const added = decoded.filter((member) => member.basisAbsentFromStaged);
+  const expected = present.map((member) => {
     const id = idOf(member.externalKey)!;
     return [id, expectedMemberRow(rows.get(id)!, member)] as const;
   });
+  const addedRows: (readonly [string, Record<string, string>])[] = [];
+  for (const member of added) {
+    const columns = addedMemberColumns(member);
+    if (!columns) return null;
+    addedRows.push([idOf(member.externalKey)!, columns]);
+  }
+  const presentIds = present.map((member) => idOf(member.externalKey)!);
+  const addedIds = addedRows.map(([id]) => id);
   return {
     preRows: pre.rows.length,
     members: decoded.length,
     memberKeys: (await Promise.all([...memberIds].map(memberKey))).sort(),
-    ids: await sha256(JSON.stringify(pre.rows.map((row) => row.id).sort())),
+    ids: await sha256(JSON.stringify([...pre.rows.map((row) => row.id), ...addedIds].sort())),
     expectedMembers: await stateDigest(expected),
-    priorMembers: await stateDigest([...memberIds].map((id) => [id, rows.get(id)!.sellerColumns] as const)),
+    priorMembers: await stateDigest(presentIds.map((id) => [id, rows.get(id)!.sellerColumns] as const)),
     others: await stateDigest(
       pre.rows.filter((row) => !memberIds.has(row.id)).map((row) => [row.id, row.sellerColumns] as const),
     ),
+    ...(addedIds.length
+      ? {
+          addedKeys: (await Promise.all(addedIds.map(memberKey))).sort(),
+          addedMembers: await stateDigest(addedRows),
+        }
+      : {}),
   };
 }
+
+const sortedDigests = (value: unknown, length: number): boolean =>
+  Array.isArray(value) &&
+  value.length === length &&
+  value.every(
+    (key, index, keys) => typeof key === "string" && hexDigest.test(key) && (!index || keys[index - 1] < key),
+  );
 
 /** Whether a journaled expected state is well formed; anything else cannot prove a bracket. */
 export function isTcgplayerStagedImportExpectedState(value: unknown): value is TcgplayerStagedImportExpectedState {
   if (!isRecord(value) || Object.getPrototypeOf(value) !== Object.prototype) return false;
+  const sparse = Object.hasOwn(value, "addedKeys") || Object.hasOwn(value, "addedMembers");
   if (
-    !exactKeys(value, ["preRows", "members", "memberKeys", "ids", "expectedMembers", "priorMembers", "others"]) ||
+    !exactKeys(
+      value,
+      [
+        "preRows",
+        "members",
+        "memberKeys",
+        "ids",
+        "expectedMembers",
+        "priorMembers",
+        "others",
+        ...(sparse ? ["addedKeys", "addedMembers"] : []),
+      ],
+      [],
+    ) ||
     !Number.isSafeInteger(value.preRows) ||
-    Number(value.preRows) < 1 ||
+    Number(value.preRows) < 0 ||
     Number(value.preRows) > tcgplayerStagedImportReadbackLimits.maxRows ||
     !Number.isSafeInteger(value.members) ||
     Number(value.members) < 1 ||
     Number(value.members) > 500 ||
-    Number(value.members) > Number(value.preRows) ||
-    !Array.isArray(value.memberKeys) ||
-    value.memberKeys.length !== value.members ||
-    !value.memberKeys.every(
-      (key, index, keys) => typeof key === "string" && hexDigest.test(key) && (!index || keys[index - 1] < key),
-    )
+    !sortedDigests(value.memberKeys, Number(value.members))
+  )
+    return false;
+  const added = sparse && Array.isArray(value.addedKeys) ? value.addedKeys.length : 0;
+  if (
+    (sparse &&
+      (added < 1 ||
+        !sortedDigests(value.addedKeys, added) ||
+        !(value.addedKeys as string[]).every((key) => (value.memberKeys as string[]).includes(key)) ||
+        typeof value.addedMembers !== "string" ||
+        !hexDigest.test(value.addedMembers))) ||
+    // The members that were in Staged are part of the prior read.
+    Number(value.members) - added > Number(value.preRows) ||
+    // A read with no rows is only a basis when every member was added to Staged.
+    (Number(value.preRows) < 1 && added !== Number(value.members))
   )
     return false;
   return (["ids", "expectedMembers", "priorMembers", "others"] as const).every(
@@ -742,16 +864,24 @@ export async function deriveTcgplayerStagedImportReconciliationVerdict(
   if ((await sha256(JSON.stringify(post.rows.map((row) => row.id).sort()))) !== expected.ids)
     return { kind: "outcome-unknown", reason: "id-set-changed", counts };
   const keys = new Set(expected.memberKeys);
+  const addedKeys = new Set(expected.addedKeys ?? []);
   const memberRows: (readonly [string, Readonly<Record<string, string>>])[] = [];
+  const addedRows: (readonly [string, Readonly<Record<string, string>>])[] = [];
   const otherRows: (readonly [string, Readonly<Record<string, string>>])[] = [];
-  for (const row of post.rows)
-    (keys.has(await memberKey(row.id)) ? memberRows : otherRows).push([row.id, row.sellerColumns]);
+  for (const row of post.rows) {
+    const key = await memberKey(row.id);
+    if (addedKeys.has(key)) addedRows.push([row.id, projectAdded(row.sellerColumns)]);
+    else (keys.has(key) ? memberRows : otherRows).push([row.id, row.sellerColumns]);
+  }
   const observed = await stateDigest(memberRows);
-  // An expected state equal to the prior basis proves nothing about whether the upload landed.
+  // An expected state equal to the prior basis proves nothing about whether the upload landed. Rows the upload
+  // added to Staged were not there before, so their appearance with the composed change is that proof.
   if (
-    memberRows.length !== expected.members ||
-    expected.expectedMembers === expected.priorMembers ||
-    observed !== expected.expectedMembers
+    memberRows.length + addedRows.length !== expected.members ||
+    addedRows.length !== addedKeys.size ||
+    (!addedKeys.size && expected.expectedMembers === expected.priorMembers) ||
+    observed !== expected.expectedMembers ||
+    (addedKeys.size > 0 && (await stateDigest(addedRows)) !== expected.addedMembers)
   )
     return { kind: "outcome-unknown", reason: "member-projection-mismatch", counts };
   if ((await stateDigest(otherRows)) !== expected.others)

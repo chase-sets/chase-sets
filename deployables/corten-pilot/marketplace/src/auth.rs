@@ -194,7 +194,7 @@ impl Identify<Shared> for ChannelsMember {
     }
 }
 
-/// A seller connecting eBay Sandbox (Channels' `channels-ebay-connection` route): reading and
+/// A seller connecting eBay (Channels' `channels-ebay-connection` route): reading and
 /// writing both need `channels.manage`, as its loader and action require (the API checks again).
 /// Anyone not signed in is sent to the sign-in, back to the page.
 #[derive(Clone, Debug, Hash)]

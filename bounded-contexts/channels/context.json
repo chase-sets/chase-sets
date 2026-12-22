@@ -112,6 +112,21 @@
       "lockScope": "job:channels-tcgplayer-orders"
     },
     {
+      "id": "channels-ebay-orders",
+      "schedule": {
+        "kind": "interval",
+        "intervalMs": 60000
+      },
+      "runnerExport": "createChannelsScheduledReconciliationRunners",
+      "group": "scheduled",
+      "order": 200,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:channels-ebay-orders"
+    },
+    {
       "id": "channels-live-export-snapshots",
       "schedule": {
         "kind": "interval",
@@ -166,6 +181,8 @@
   "apiBasePath": "/api/channels",
   "slices": [
     "ebay-connection",
+    "ebay-orders",
+    "ebay-publication",
     "ebay-account-deletion",
     "connector-feed",
     "connections",
@@ -196,7 +213,7 @@
     {
       "portName": "ebayOAuthConfiguration",
       "providedBy": "platform-api",
-      "purpose": "Supply Sandbox-only eBay OAuth application credentials and RuName; absent configuration disables connection."
+      "purpose": "Supply the deployment's eBay OAuth credentials and RuName, Sandbox or Production; absent configuration disables connection."
     },
     {
       "portName": "ebayAccountDeletionConfiguration",
@@ -324,7 +341,7 @@
         "channels.channel-listing-reconciliation.run-settled"
       ],
       "order": 40,
-      "projectionHandlerSetNames": ["channel-connection-publication-facts", "channel-listing-state-projection"]
+      "projectionHandlerSetNames": ["channel-owned-publication-state"]
     },
     {
       "sourceContextName": "channels",
@@ -560,22 +577,16 @@
     {
       "projectionName": "tcgplayer-csv-projection",
       "sourceContextNames": ["channels"],
-      "ownedTables": [
-        "channel_export_schema_pins",
-        "channel_inventory_snapshots",
-        "channel_inventory_snapshot_rows",
-        "channel_sync_runs",
-        "channel_sync_run_rows"
-      ],
+      "ownedTables": ["channel_sync_runs", "channel_sync_run_rows"],
       "requiredDuringBootstrap": true,
       "resetStrategy": "truncate-owned-tables"
     },
     {
       "projectionName": "channel-tracking-writeback",
       "sourceContextNames": ["fulfillment"],
-      "ownedTables": ["channel_tracking_writeback_operations"],
+      "ownedTables": ["channel_tracking_writeback_operations", "channels_ebay_shipments"],
       "requiredDuringBootstrap": true,
-      "resetStrategy": "truncate-owned-tables"
+      "resetStrategy": "replay-only"
     }
   ],
   "apiDeployables": ["platform-api"],
@@ -921,7 +932,37 @@
         "authoritativeResponse": "The locked seller binding, active connection and fresh observations are checked again before appending link events in one transaction. The response does not depend on projection lag.",
         "tests": [
           "bounded-contexts/channels/features/ebay-connection/tests/listing-matches.db.test.ts",
-          "bounded-contexts/channels/features/ebay-connection/tests/listing-matches.test.ts"
+          "bounded-contexts/channels/features/ebay-connection/tests/listing-matches.test.ts",
+          "bounded-contexts/channels/features/ebay-connection/tests/legacy-listings.test.ts"
+        ]
+      }
+    },
+    {
+      "id": "channels.ebay-order-checked",
+      "owner": "channels",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": ["api-route:bounded-contexts/channels/features/ebay-connection/api/route.ts:POST /connections/:id/orders/checked"],
+      "visibleDestination": {
+        "description": "The seller receives the remaining eBay orders to check. Stock changes only when the worker records a sale the seller asked for."
+      },
+      "proof": {
+        "authoritativeResponse": "The answer commits before the same connection's sales status is read back. Repeating an answer, or answering a line Chase Sets already settled, changes nothing.",
+        "tests": ["bounded-contexts/channels/features/ebay-orders/tests/ebay-orders.db.test.ts"]
+      }
+    },
+    {
+      "id": "channels.ebay-legacy-listing-move",
+      "owner": "channels",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": ["api-client:bounded-contexts/channels/features/ebay-connection/api/legacy-discovery.ts:POST Hb44fa85eb449#1"],
+      "visibleDestination": { "description": "The matching page that confirmed a move shows how many listings eBay moved and why it refused any. The next check shows moved listings as Inventory offers to link; listings that stay on eBay keep their reason and one action." },
+      "proof": {
+        "authoritativeResponse": "The listing census is a read, budgeted by a call reservation taken before the check starts; an unreadable or deferred census issues no move. A move runs only after the seller's one-way confirmation is checked against the current proof in the locked matching transaction, outside any transaction and at most once per confirmation. eBay's per-listing answers are the outcome; an uncertain answer is never retried and the scan records only listings eBay reported moved.",
+        "tests": [
+          "bounded-contexts/channels/features/ebay-connection/tests/legacy-listings.test.ts",
+          "bounded-contexts/channels/features/ebay-connection/tests/listing-matches.db.test.ts"
         ]
       }
     },
@@ -930,7 +971,7 @@
       "owner": "channels",
       "risk": "critical",
       "strategy": "snapshot-return",
-      "surfaces": ["api-client:bounded-contexts/channels/features/ebay-connection/api/provider.ts:POST H1c570cc9e4fb#1"],
+      "surfaces": ["api-client:bounded-contexts/channels/features/ebay-connection/api/provider.ts:POST Hc385bca115a0#1"],
       "visibleDestination": { "description": "Background refresh commits custody, its successor schedule and the immutable credential health observation together. No browser mutation or redirect is introduced." },
       "proof": {
         "authoritativeResponse": "Only a current generation/cycle/attempt/lease can commit an outcome. Failed admission and terminal/exhausted work have no due schedule and expose credential reconnect attention through the existing health contract.",
@@ -947,8 +988,8 @@
       "risk": "critical",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-client:bounded-contexts/channels/features/ebay-connection/api/provider.ts:POST Hafb45c76765c#1",
-        "api-client:bounded-contexts/channels/features/ebay-connection/api/provider.ts:POST Hb4bf3d7f7bc7#1",
+        "api-client:bounded-contexts/channels/features/ebay-connection/api/provider.ts:POST H37d33f864e3f#1",
+        "api-client:bounded-contexts/channels/features/ebay-connection/api/provider.ts:POST Hf6e71f145cf7#1",
         "api-client:bounded-contexts/channels/features/ebay-connection/ui/api-client.ts:POST H547d4165826d#1",
         "api-route:bounded-contexts/channels/features/ebay-connection/api/route.ts:POST /callback",
         "api-route:bounded-contexts/channels/features/ebay-connection/api/route.ts:POST /declined",
@@ -970,6 +1011,36 @@
           "bounded-contexts/channels/features/ebay-connection/tests/ebay-sandbox-connection-journey.test.tsx",
           "bounded-contexts/channels/features/ebay-connection/tests/ebay-sandbox-setup-selection.db.test.ts",
           "bounded-contexts/channels/features/ebay-connection/tests/ebay-sandbox-setup-page.test.tsx"
+        ]
+      }
+    },
+    {
+      "id": "channels.ebay-setup-location-creation",
+      "owner": "channels",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": ["api-client:bounded-contexts/channels/features/ebay-connection/api/setup-location.ts:POST H9dd53121e244#1"],
+      "visibleDestination": { "description": "Setup shows the saved eBay location with the rest of the seller's choices, or says why eBay does not show it yet and offers the same save again." },
+      "proof": {
+        "authoritativeResponse": "eBay's answer to the write never counts as created. The save reads eBay's own location list afterwards and commits the selection and activation only when that list shows the location enabled. The key comes from the storage location and its address, so saving again after a lost answer finds the first location instead of making another.",
+        "tests": [
+          "bounded-contexts/channels/features/ebay-connection/tests/setup-location.test.ts",
+          "bounded-contexts/channels/features/ebay-connection/tests/ebay-sandbox-setup-selection.db.test.ts"
+        ]
+      }
+    },
+    {
+      "id": "channels.ebay-order-shipped",
+      "owner": "channels",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": ["api-client:bounded-contexts/channels/features/ebay-orders/api/provider.ts:POST H6d738585d514#1"],
+      "visibleDestination": { "description": "The shipped package says it is updating eBay until eBay answers, and then that eBay has the shipment or what is left for the seller to do." },
+      "proof": {
+        "authoritativeResponse": "The worker sends it, not the seller's request. eBay's list of the order's shipments is read first, so a try whose answer was lost is not sent again, and the outcome is recorded once per try.",
+        "tests": [
+          "bounded-contexts/channels/features/ebay-orders/tests/ebay-shipments.test.ts",
+          "bounded-contexts/channels/features/ebay-orders/tests/ebay-orders.db.test.ts"
         ]
       }
     },
@@ -1268,6 +1339,16 @@
         "Channels module composition",
         "Account channels routes"
       ]
+    },
+    "ebay-orders": {
+      "classification": "slice",
+      "purpose": "The ebay-orders slice reads each eBay seller's orders, records managed listings' sales through Inventory once, and keeps the few lines the seller must check. It never keeps buyer data.",
+      "expectedConsumers": ["Channels module composition, eBay connection routes and platform worker"]
+    },
+    "ebay-publication": {
+      "classification": "slice",
+      "purpose": "The ebay-publication slice sends price and quantity changes to the eBay listings a seller manages in Chase Sets, and holds back stock eBay sold before its order was read.",
+      "expectedConsumers": ["Channels module composition and platform worker"]
     },
     "ebay-account-deletion": {
       "classification": "slice",

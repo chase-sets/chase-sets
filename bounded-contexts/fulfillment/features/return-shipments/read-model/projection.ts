@@ -28,11 +28,14 @@ function milestoneJson(status: string, occurredAt: string, detail: string | null
 
 /**
  * Projects the ReturnShipment stream into two separate read models. The
- * `requested.v1` handler seeds both rows with an idempotent upsert (so a
- * projection rebuild replays cleanly); later milestone handlers advance status,
- * stamp the matching timestamp, and append to the operator custody timeline. The
- * customer projection never receives the ship-from address, facility postal
- * address, facility id/version, operational routing, or cost allocation.
+ * `requested` handler seeds both rows with an upsert. On the operator row it
+ * also restarts the lists and the count that later facts add to: a rebuild
+ * keeps the rows, so replaying over them would otherwise add every entry again.
+ * That is safe only because `requested` is the stream's one first fact. Later
+ * milestone handlers advance status, stamp the matching timestamp, and append
+ * to the operator custody timeline. The customer projection never receives the
+ * ship-from address, facility postal address, facility id/version, operational
+ * routing, or cost allocation.
  */
 export function buildFulfillmentReturnShipmentProjectionHandlers(db: PgQueryable): ProjectorHandlerMap {
   async function advanceStatus(
@@ -101,7 +104,11 @@ export function buildFulfillmentReturnShipmentProjectionHandlers(db: PgQueryable
            ship_by_deadline_at = EXCLUDED.ship_by_deadline_at,
            return_by_deadline_at = EXCLUDED.return_by_deadline_at,
            policy_version = EXCLUDED.policy_version,
-           idempotency_key = EXCLUDED.idempotency_key`,
+           idempotency_key = EXCLUDED.idempotency_key,
+           milestones = EXCLUDED.milestones,
+           exceptions = EXCLUDED.exceptions,
+           intake_corrections = DEFAULT,
+           duplicate_intake_scan_count = DEFAULT`,
       [
         data.returnShipmentId,
         data.remedyId,

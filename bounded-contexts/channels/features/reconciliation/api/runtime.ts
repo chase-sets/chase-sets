@@ -9,7 +9,7 @@ import {
 } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import { classifyChannelDrift } from "../domain/classification";
-import { ChannelDriftError } from "../domain/contracts";
+import { APPLIED_MEMBERSHIP_UNAVAILABLE, ChannelDriftError } from "../domain/contracts";
 import { readChannelDriftDetail } from "../read-model/detail";
 import type {
   AcceptChannelDrift,
@@ -197,20 +197,24 @@ export function createChannelReconciliationRuntime(
           const source = await readClaimedState({
             connectionId: connection.connectionId,
             observedAt: startedAt,
-            maxListings: policy.maxListingsPerRun,
+            externalListingIds: expected.items.flatMap((listing) => listing.externalListingId ?? []),
             snapshots,
             freshness,
           });
           claimedSource = source;
-          claimedMaterial = indexClaimedMaterial(connection.connectionId, source, policy.maxListingsPerRun);
+          claimedMaterial = indexClaimedMaterial(connection.connectionId, source);
         } catch {
           claimedMaterial = null;
         }
       }
       const absentByDesign = publication?.execution !== "inline" && !readClaimedState;
+      const linkedIdentities = new Set<string>(expected.items.flatMap((listing) => listing.externalListingId ?? []));
+      const appliedIdentities = new Set<string>(claimedMaterial?.appliedMaterialIdentities?.values() ?? []);
+      const managed = (identity: string) => linkedIdentities.has(identity) || appliedIdentities.has(identity);
       let stateComparisonAvailable =
         stateResult.kind === "complete" ||
-        (claimedMaterial !== null && [...claimedMaterial.items.values()].every((item) => item !== null));
+        (claimedMaterial !== null &&
+          [...claimedMaterial.items].every(([identity, item]) => item !== null || !managed(identity)));
       const stateCensusComplete =
         stateResult.kind === "complete" ||
         (stateComparisonAvailable && claimedMaterial?.sourceAuthority.kind === "complete");
@@ -488,18 +492,26 @@ export function createChannelReconciliationRuntime(
       }
 
       if (claimedMaterial) {
-        const linked = new Set(expected.items.map((listing) => listing.externalListingId));
         for (const [identity, item] of claimedMaterial.items) {
-          if (linked.has(identity)) {
+          if (linkedIdentities.has(identity)) {
             if (resolvedClaimedIdentities.has(identity))
               await withRunFence((db) =>
                 closeFinding(db, connection.connectionId, `state-${digest(identity)}`, startedAt, claim.generation),
               );
             continue;
           }
+          // A row Chase Sets never applied is the seller's own listing, not drift.
+          if (!appliedIdentities.has(identity)) continue;
           counts.listingsReconciled += 1;
           if (!item) {
             counts.sourceUnavailable += 1;
+            continue;
+          }
+          // Chase Sets withdrew this listing and TCGplayer agrees.
+          if (item.quantity === 0) {
+            await withRunFence((db) =>
+              closeFinding(db, connection.connectionId, `state-${digest(identity)}`, startedAt, claim.generation),
+            );
             continue;
           }
           counts.structural += 1;
@@ -517,6 +529,15 @@ export function createChannelReconciliationRuntime(
             ),
           );
         }
+        if (claimedMaterial.appliedMaterialIdentities)
+          await withRunFence((db) =>
+            closeUnmanagedStateFindings(
+              db,
+              connection.connectionId,
+              [...linkedIdentities, ...appliedIdentities],
+              startedAt,
+            ),
+          );
       }
 
       if (readClaimedState) stateComparisonAvailable = stateComparisonAvailable && counts.sourceUnavailable === 0;
@@ -680,31 +701,43 @@ export function createChannelReconciliationRuntime(
           : retainDriftGeneration(claim.driftGeneration, members, listingOnly ? listingSettled : clean, listingOnly);
       listingSettled = listingSettled && (!driftGeneration || driftGeneration.resolution !== null);
       clean = clean && (!driftGeneration || driftGeneration.resolution !== null);
+      // A claimed channel's health is whether its Live evidence is usable. A newer Live export restores that by
+      // itself; a listing difference does not, so differences stay visible without stopping the seller's channel.
+      const liveEvidenceUsable =
+        freshness === "current" &&
+        !(expected.bounded && expected.items.length === 0) &&
+        (!readClaimedState ||
+          expected.bounded ||
+          claimedMaterial !== null ||
+          (claimedSource?.sourceAuthority.kind === "declared-incomplete" &&
+            claimedSource.sourceAuthority.reason === APPLIED_MEMBERSHIP_UNAVAILABLE));
+      const openDrift = input.healthAuthority?.reasons?.find((reason) => reason.reasonCode === "drift");
       const health =
         input.healthAuthority &&
         (!absentByDesign || snapshotAgeAttention) &&
-        (heldInline
-          ? counts.structural + counts.sourceUnavailable > 0 || persistentGaps.length > 0
-          : (listingOnly ? listingSettled : clean) ||
-            counts.repairable + counts.foreignEdit + counts.structural + counts.sourceUnavailable > 0 ||
-            !stateComparisonAvailable ||
-            persistentGaps.length > 0 ||
-            driftGeneration?.resolution === null)
+        (snapshotAgeScope ||
+          (heldInline
+            ? counts.structural + counts.sourceUnavailable > 0 || persistentGaps.length > 0
+            : clean ||
+              counts.repairable + counts.foreignEdit + counts.structural + counts.sourceUnavailable > 0 ||
+              !stateComparisonAvailable ||
+              persistentGaps.length > 0 ||
+              driftGeneration?.resolution === null))
           ? mapChannelDriftToHealthObservation({
               connectionId: connection.connectionId,
               runGeneration: claim.generation,
               sourceAttempt: input.sourceAttempt,
               resultOrdinal: 1,
               ...input.healthAuthority,
-              classification: !listingOnly && clean ? "in-sync" : "source-unavailable",
-              listingSettled: listingOnly && listingSettled,
+              classification: !snapshotAgeScope && clean ? "in-sync" : "source-unavailable",
+              listingSettled: snapshotAgeScope && liveEvidenceUsable,
               sourceAuthority: heldInline ? saleSourceAuthority : sourceAuthority,
-              // Removing recovered snapshot-age membership changes the drift digest.
-              // A closing success must still identify the failure it settles.
-              materialFingerprint:
-                listingOnly && listingSettled && claim.driftGeneration?.resolution === null
-                  ? claim.driftGeneration.fingerprint
-                  : (driftGeneration?.fingerprint ?? digest(`connection:${connection.connectionId}`)),
+              // Live evidence keeps one fingerprint per connection. A success must name the failure it closes,
+              // including one recorded before that fingerprint existed.
+              materialFingerprint: snapshotAgeScope
+                ? ((liveEvidenceUsable ? openDrift?.fingerprint : undefined) ??
+                  digest(`live-evidence:${connection.connectionId}`))
+                : (driftGeneration?.fingerprint ?? digest(`connection:${connection.connectionId}`)),
               occurredAt: startedAt,
               snapshotAgeAttention,
             })
@@ -847,7 +880,7 @@ async function claimRun(
     driftGeneration: RetainedDriftGeneration | null;
   }>
 > {
-  const history = await loadRunHistory(dependencies, connection.connectionId);
+  const history = await loadRunHistory(dependencies, connection);
   if (
     history.state === "running" &&
     history.leaseExpiresAt !== null &&
@@ -1668,6 +1701,20 @@ async function countOpenFindings(db: PgQueryable, connectionId: string): Promise
   return Number(result.rows[0]?.count ?? 0);
 }
 
+/** Closes unmapped-state findings for listings Chase Sets no longer links or has applied. */
+async function closeUnmanagedStateFindings(
+  db: PgQueryable,
+  connectionId: string,
+  managedIdentities: readonly string[],
+  now: string,
+) {
+  await db.query(
+    `UPDATE channel_reconciliation_findings SET open=false,updated_at=$3,revision=revision+1
+     WHERE connection_id=$1 AND open AND kind='unmapped-channel-state' AND NOT (finding_id=ANY($2::text[]))`,
+    [connectionId, managedIdentities.map((identity) => `state-${digest(identity)}`), now],
+  );
+}
+
 async function writeAttentionResolution(
   db: PgQueryable,
   connectionId: string,
@@ -1754,7 +1801,7 @@ type RunSnapshotState = Omit<RunHistory, "version">;
 
 async function loadRunHistory(
   dependencies: ChannelReconciliationRuntimeDependencies,
-  connectionId: string,
+  { connectionId, providerKey }: Pick<ReconciliationConnectionSource, "connectionId" | "providerKey">,
 ): Promise<RunHistory> {
   const streamId = runStreamId(connectionId);
   const snapshot = await loadRunSnapshot(dependencies, streamId);
@@ -1893,7 +1940,10 @@ async function loadRunHistory(
         if (
           next?.resolution &&
           next.resolution !== driftGeneration?.resolution &&
-          (payload.clean !== true || payload.state !== "completed")
+          // A TCGplayer run compares listings only, so it settles drift without ever being clean, even while held.
+          (providerKey === "tcgplayer"
+            ? payload.state === "bounded-unknown"
+            : payload.clean !== true || payload.state !== "completed")
         )
           invalidRunHistory("drift resolved without complete clean authority");
         driftGeneration = next;

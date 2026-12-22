@@ -11,6 +11,7 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as settlementModule } from "../../../../index";
+import { buildSettlementPaymentInputProjectionHandlers } from "../payment-source/payment-source-projection";
 import { buildSettlementReputationAccountRiskSourceProjectionHandlers } from "./account-risk-source-projection";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -66,6 +67,47 @@ function reviewRevealedEvent(data: { reviewId: string; revealedAt: string }): Tr
       tenantId: "tnt_test",
       audit: { performedByUserId: "usr_test", forAccountId: "acc_test" },
       timing: { occurredAt: data.revealedAt, recordedAt: data.revealedAt },
+    },
+  );
+}
+
+function paymentCreatedEvent(data: {
+  paymentId: string;
+  orderId: string;
+  sellerAccountId: string;
+  createdAt: string;
+}): TransportEvent {
+  return buildTransportEvent(
+    "payments.payment-created",
+    {
+      paymentId: data.paymentId,
+      buyerAccountId: "acc_payer",
+      orderIds: [data.orderId],
+      sellerPayouts: [
+        {
+          orderId: data.orderId,
+          sellerAccountId: data.sellerAccountId,
+          sellerItemNetAmount: "20.00",
+          sellerShippingPayoutAmount: "3.00",
+          sellerPayoutAmount: "23.00",
+        },
+      ],
+      amount: "25.00",
+      balanceCreditAmount: "0.00",
+      processorAmount: "25.00",
+      marketplaceSalesFeeAmount: "2.00",
+      currencyCode: "usd",
+      processorName: "stripe",
+      processorPaymentReference: "pi_review_count",
+      processorStatus: "requires_capture",
+      createdAt: data.createdAt,
+    },
+    {
+      id: "evt_4",
+      streamId: `payments.payment-${data.paymentId}`,
+      tenantId: "tnt_test",
+      audit: { performedByUserId: "usr_test", forAccountId: "acc_payer" },
+      timing: { occurredAt: data.createdAt, recordedAt: data.createdAt },
     },
   );
 }
@@ -233,6 +275,51 @@ describeDb("settlement account risk source review-role SQL persistence boundary"
     await expect(getRisk("acc_seller")).resolves.toEqual(
       expect.objectContaining({ review_count: 0, average_rating: null }),
     );
+  });
+
+  it("keeps hidden, held, excluded and as-buyer reviews out of review_count when a new payment recounts them", async () => {
+    const reviews = buildSettlementReputationAccountRiskSourceProjectionHandlers(pool);
+    const payments = buildSettlementPaymentInputProjectionHandlers(pool);
+    const submitted = [
+      { reviewId: "rev_counted", authorRole: "buyer", rating: 4 },
+      { reviewId: "rev_hidden", authorRole: "buyer", rating: 1 },
+      { reviewId: "rev_held", authorRole: "buyer", rating: 1 },
+      { reviewId: "rev_excluded", authorRole: "buyer", rating: 1 },
+      { reviewId: "rev_as_buyer", authorRole: "seller", rating: 1 },
+    ] as const;
+    for (const review of submitted) {
+      const orderId = `ord_${review.reviewId}`;
+      await seedTrustSignal({ orderId, sellerAccountId: "acc_seller", eligible: true });
+      await reviews["marketplace.review.submitted"]!(
+        reviewSubmittedEvent({
+          ...review,
+          orderId,
+          authorAccountId: "acc_buyer",
+          subjectAccountId: "acc_seller",
+          submittedAt: "2026-07-08T00:00:00.000Z",
+        }),
+      );
+      if (review.reviewId !== "rev_hidden") {
+        await reviews["marketplace.review.revealed"]!(
+          reviewRevealedEvent({ reviewId: review.reviewId, revealedAt: "2026-07-09T00:00:00.000Z" }),
+        );
+      }
+    }
+    await pool.query("UPDATE settlement_account_review_sources SET held = true WHERE review_id = 'rev_held'");
+    await pool.query(
+      "UPDATE settlement_account_review_sources SET scoring_disposition = 'excluded' WHERE review_id = 'rev_excluded'",
+    );
+
+    await payments["payments.payment-created"]!(
+      paymentCreatedEvent({
+        paymentId: "pay_next",
+        orderId: "ord_next",
+        sellerAccountId: "acc_seller",
+        createdAt: "2026-07-10T00:00:00.000Z",
+      }),
+    );
+
+    await expect(getRisk("acc_seller")).resolves.toEqual({ review_count: 1, average_rating: "4.00" });
   });
 
   async function seedTrustSignal(params: { orderId: string; sellerAccountId: string; eligible: boolean }) {

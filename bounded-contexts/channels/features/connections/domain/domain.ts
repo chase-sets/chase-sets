@@ -69,10 +69,7 @@ export const decideChannelConnection: AggregateDecider<
       ];
     case "ActivateChannelConnection":
       requirePresent(state);
-      if (
-        state.status !== "pending-setup" &&
-        !(state.providerKey === "ebay" && state.environment === "sandbox" && state.status === "active")
-      )
+      if (state.status !== "pending-setup" && !(state.providerKey === "ebay" && state.status === "active"))
         throw new ChannelConnectionError("invalid-transition");
       return [
         {

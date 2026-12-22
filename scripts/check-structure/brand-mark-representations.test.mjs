@@ -295,6 +295,7 @@ export const committedCallers = [
   "deployables/platform-api/__tests__/fixtures/bootstrap-db-capture-41551303861.json",
   "docs/campaigns/brand-distribution-kit.md",
   "packages/design-system/COMPONENT_INDEX.md",
+  "packages/design-system/COMPONENT_DOCS_BASELINE.json",
   "packages/design-system/src/__tests__/design-system-components.test.tsx",
   "packages/design-system/src/brand/chase-sets-logo.tsx",
   "scripts/check-design-system-dead-exports.mjs",

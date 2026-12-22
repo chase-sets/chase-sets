@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/marketplace/features/offers/read-model/managed-offer-runner",
+  "holds": "The Marketplace managed offer runner holds the managed offer work and evaluation upserts and the truncating reset, and reads the shared Fact.",
+  "manifest": "e586d6216f0cbcfd44eebbb1f2551167bc630593e438a281e9d32ab5d540d17c",
+  "consumers": {
+    "examples/marketplace_managed_offer_runner_parity.rs": "4e767500cf128b80a954d59af5b5f7c5b1e4b548945405c30a5ca314acb069af",
+    "src/lib.rs": "27a021f1ca092dc6434f9f2a60efe9e809fe0c3cdad1382e8bc18bed03594d69",
+    "src/postgres.rs": "e6afa0f8de6f6f4ce1cb77f2f49222e75781c9780c5bf90aeac639319a020103",
+    "src/tests.rs": "068c07bb55543f277335b8c1a10b8ff32fd95a5c991c222a7ca300af16ea4586"
+  }
+}

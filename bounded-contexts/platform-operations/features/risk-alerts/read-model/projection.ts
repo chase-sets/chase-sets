@@ -538,12 +538,3 @@ export function buildPlatformOperationsRiskAlertProjectionHandlers(db: PgQueryab
     },
   };
 }
-
-export function buildRiskAlertProjectionHandlers(db: PgQueryable, deps: RiskAlertPolicyDeps = {}): ProjectorHandlerMap {
-  return {
-    ...buildIdentityRiskAlertProjectionHandlers(db, deps),
-    ...buildMarketplaceRiskAlertProjectionHandlers(db, deps),
-    ...buildPaymentsRiskAlertProjectionHandlers(db, deps),
-    ...buildPlatformOperationsRiskAlertProjectionHandlers(db),
-  };
-}

@@ -18,9 +18,16 @@ export function createChannelActionAttentionSource(
         );
         const top = reasons[0];
         const order = row.orders?.items[0];
-        if (!top && !row.manual && !order) return [];
+        const driftObservedAt = row.drift?.observedAt;
+        const drift =
+          row.drift &&
+          row.drift.affectedListingCount > 0 &&
+          (driftObservedAt || reasons.some((reason) => reason.reasonCode === "drift"))
+            ? row.drift
+            : null;
+        if (!top && !row.manual && !order && !driftObservedAt) return [];
         const summary =
-          top || order
+          top || order || driftObservedAt
             ? {
                 code: "channel-action-open",
                 params: {
@@ -34,7 +41,7 @@ export function createChannelActionAttentionSource(
                         orderReason: order.reason,
                       }
                     : {}),
-                  ...(reasons.some((reason) => reason.reasonCode === "drift") && row.drift ? row.drift : {}),
+                  ...(drift ? { affectedListingCount: drift.affectedListingCount, hasMore: drift.hasMore } : {}),
                   ...(row.manual ? { manualReason: row.manual.reason, connectionId: row.connectionId } : {}),
                 },
               }
@@ -43,6 +50,7 @@ export function createChannelActionAttentionSource(
           ...reasons.map((reason) => reason.opening.occurredAt),
           ...(row.manual ? [row.manual.observedAt] : []),
           ...(order ? [order.openedAt] : []),
+          ...(driftObservedAt ? [driftObservedAt] : []),
         ];
         return [
           buildSellerAttentionItem({
@@ -51,7 +59,7 @@ export function createChannelActionAttentionSource(
             severity:
               top?.state === "failing"
                 ? "critical"
-                : top || order || row.manual?.reason !== "ready"
+                : top || order || driftObservedAt || row.manual?.reason !== "ready"
                   ? "warning"
                   : "info",
             summary,

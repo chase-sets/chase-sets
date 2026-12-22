@@ -1,0 +1,32 @@
+/* An intentional empty state is a quiet surface with one clear next step. */
+.empty-state {
+  display: grid;
+  gap: var(--space-3);
+  align-content: start;
+  min-width: 0;
+  padding: var(--card-padding, var(--space-5));
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) + 4px);
+  background: var(--muted);
+  color: var(--foreground);
+}
+.title {
+  margin: 0;
+  color: var(--foreground);
+  font: 600 var(--card-heading-font-size, 1.125rem) / 1.25 var(--font-display);
+  letter-spacing: -0.01em;
+}
+.body {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.body > p {
+  margin: 0;
+  max-width: 48rem;
+  color: var(--muted-foreground);
+}
+@media (forced-colors: active) {
+  .empty-state { border: 1px solid CanvasText; background: Canvas; color: CanvasText; }
+  .title, .body > p { color: CanvasText; }
+}

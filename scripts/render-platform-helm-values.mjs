@@ -218,18 +218,11 @@ export const doksWorkerPickerHostEnv = [
   { name: "BOOTSTRAP_DATABASE_URL_COLLECTIONS", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_COLLECTIONS" },
 ];
 
-// Staging and production also hand the Inventory channel allocation projection, a registered
-// shared group, to the same host under the same admission. Its passes read and write Inventory on its
-// direct app-role URL in place of Catalog and Discovery.
-export const doksWorkerAllocationHostEnv = [
-  { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: "allocation" },
-  { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
-];
-
-// Staging also hands Inventory's other registered single-source groups to the host on the same Inventory
-// binding. Their read-only censuses came back clean in staging and production on 2026-12-20.
-// Parents come before the groups whose rows reference them.
-export const doksStagingNativeProjectionGroups = [
+// Staging and production also hand Inventory's registered single-source groups to the same host under the
+// same admission. Their passes read and write Inventory on its direct app-role URL in place of Catalog and
+// Discovery. Their read-only censuses came back clean in both environments by 2026-12-20. For a census,
+// storage locations and items come before the groups whose rows reference them.
+export const doksInventoryNativeProjectionGroups = [
   "allocation",
   "storage-location",
   "item",
@@ -241,11 +234,55 @@ export const doksStagingNativeProjectionGroups = [
   "reservation",
   "turnaround",
 ];
-export const doksStagingWorkerNativeGroupsEnv = doksWorkerAllocationHostEnv.map((entry) =>
-  entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
-    ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") }
-    : entry,
-);
+export const doksWorkerInventoryHostEnv = [
+  { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksInventoryNativeProjectionGroups.join(",") },
+  { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
+];
+
+// Staging also hands the host Identity's single-source groups on a direct Identity binding, Catalog's
+// single-source groups on the Catalog binding the host always has, and Discovery's Google Shopping feed rows
+// (from Catalog into Discovery, both bindings the host always has). Their read-only censuses came back clean in
+// staging and production on 2026-12-20, and Catalog's reference data, dimension, blueprint, component, display
+// template, alias, admin page, catalog item and product measures groups on 2026-12-21. For a census, parents
+// come before the groups whose rows reference them: Catalog's categories, blueprints and components before the
+// admin page groups, and catalog items before product measures. No Identity read model references another
+// group's table.
+export const doksStagingNativeProjectionGroups = [
+  ...doksInventoryNativeProjectionGroups,
+  "identity-user",
+  "identity-account",
+  "membership",
+  "invitation",
+  "api-key",
+  "user-preferences",
+  "shipping-address",
+  "consent",
+  "consent-state",
+  "catalog-category",
+  "catalog-field",
+  "scope-mapping",
+  "dismissal",
+  "reference-data",
+  "dimension",
+  "blueprint",
+  "component",
+  "catalog-template",
+  "alias",
+  "admin-category",
+  "admin-component",
+  "admin-blueprint",
+  "catalog-item",
+  "measures",
+  "feed-row",
+];
+export const doksStagingWorkerNativeGroupsEnv = [
+  ...doksWorkerInventoryHostEnv.map((entry) =>
+    entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
+      ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") }
+      : entry,
+  ),
+  { name: "BOOTSTRAP_DATABASE_URL_IDENTITY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_IDENTITY" },
+];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
 // before the native host gets its own 85 s drain. The grace covers that sequence
@@ -429,6 +466,7 @@ export function buildPlatformHelmValues(options = {}) {
   const {
     schemaVersion: _schemaVersion,
     productionEnvOverrides: _productionEnvOverrides,
+    stagingEbayEnv,
     stagingApiEnv,
     stagingComponents: _stagingComponents,
     productionComponents: _productionComponents,
@@ -446,12 +484,12 @@ export function buildPlatformHelmValues(options = {}) {
   );
   if (options.deploymentEnvironment === "production" || options.deploymentEnvironment === "preview") {
     // Preview releases run category and search only; production also hands the host the picker and
-    // the Inventory allocation group, as staging does.
+    // Inventory's single-source groups, as staging does.
     const hostEnv = [
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
       ...(options.deploymentEnvironment === "production"
-        ? [...doksWorkerPickerHostEnv, ...doksWorkerAllocationHostEnv]
+        ? [...doksWorkerPickerHostEnv, ...doksWorkerInventoryHostEnv]
         : []),
     ];
     components["platform-worker"] = {
@@ -465,13 +503,16 @@ export function buildPlatformHelmValues(options = {}) {
     };
   }
   if (options.deploymentEnvironment === "staging") {
+    // The API connects eBay test accounts and the worker keeps their access current, so both
+    // carry the same Sandbox application.
+    const apiEnv = [...stagingEbayEnv, ...stagingApiEnv];
     components["platform-api"] = {
       ...components["platform-api"],
       env: [
         ...(components["platform-api"].env ?? []).filter(
-          (entry) => !stagingApiEnv.some((override) => override.name === entry.name),
+          (entry) => !apiEnv.some((override) => override.name === entry.name),
         ),
-        ...stagingApiEnv,
+        ...apiEnv,
       ],
     };
     components["platform-worker"] = {
@@ -480,6 +521,7 @@ export function buildPlatformHelmValues(options = {}) {
         ...(components["platform-worker"].env ?? []).filter(
           (entry) =>
             ![
+              ...stagingEbayEnv,
               ...doksStagingWorkerScalerEnv,
               ...doksWorkerCategoryHostEnv,
               ...doksWorkerSearchHostEnv,
@@ -487,6 +529,7 @@ export function buildPlatformHelmValues(options = {}) {
               ...doksStagingWorkerNativeGroupsEnv,
             ].some((stagingEntry) => stagingEntry.name === entry.name),
         ),
+        ...stagingEbayEnv,
         ...doksStagingWorkerScalerEnv,
         ...doksWorkerCategoryHostEnv,
         ...doksWorkerSearchHostEnv,

@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/payments/features/refunds/read-model/refund-runner",
+  "holds": "The Payments refund runner holds the refund page upsert and updates, and reads the shared Fact.",
+  "manifest": "8a7f7786b4e03399121d6c6a6f53364c368e8dc7bee389ce51f3665d6ea82083",
+  "consumers": {
+    "examples/payments_refund_runner_parity.rs": "36411b7c0be7e07edfc5e2a763a8c893452306efc3012ed1f4f86d75a6081e13",
+    "src/lib.rs": "6c20377e9c7db23da266bd6283dd6abf69d10f203484037b5bf5dbb1e568660f",
+    "src/postgres.rs": "90857606087b404058deba3141c95b90fc33602c4f6c09f3ed7adb4b839b5858",
+    "src/tests.rs": "3b4ac96b5b92755bdbc43866cb88c1a4b4d6e201ab7a1ef273bfebd6bd387ca0"
+  }
+}

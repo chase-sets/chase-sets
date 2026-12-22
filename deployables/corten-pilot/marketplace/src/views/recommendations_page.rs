@@ -9,6 +9,7 @@ use corten::prelude::*;
 use platform::{
     numeric_value::MoneyDisplay,
     ui::{
+        empty_state::EmptyState,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         visually_hidden::VisuallyHidden,
     },
@@ -194,10 +195,9 @@ fn Part<'a>(t: RepricingMsg, p: Pilot, screen: &'a RecommendationsScreen) -> imp
                         </div>
                     }
                     if items.is_empty() {
-                        <div class={(Card, Empty)} data-recommendations-empty="true">
-                            <p class={Strong}>{t.recs_no_recommendations()}</p>
+                        <EmptyState title={t.recs_no_recommendations()}>
                             <p class={Muted}>{t.recs_feed_data_will_appear()}</p>
-                        </div>
+                        </EmptyState>
                     } else {
                         <table class={Table} data-recommendations="true">
                             <caption class={VisuallyHidden {}}>{t.recs_recommendations()}</caption>

@@ -34,6 +34,7 @@ import {
   recordReconciledRefundLiability,
 } from "../../../liability-allocation/read-model/liability-allocation-store";
 import type { ProtectionCoverageSettlementPort } from "../../../liability-allocation/api/ports";
+import { refreshAccountReviews } from "../account-risk-source/account-risk-source-projection";
 
 async function debitAppliedBalanceCredit(
   wallets: WalletServices | undefined,
@@ -429,43 +430,6 @@ async function recordOrderTrustSignalSources(
          trust_signal_eligible = EXCLUDED.trust_signal_eligible,
          updated_at = EXCLUDED.updated_at`,
       [payout.orderId, payout.sellerAccountId, trustSignalEligible, data.updatedAt],
-    );
-  }
-}
-
-async function refreshTrustSignalEligibleReviewCounts(
-  db: PgQueryable,
-  sellerAccountIds: readonly string[],
-  updatedAt: string,
-) {
-  for (const sellerAccountId of [...new Set(sellerAccountIds)]) {
-    await db.query(
-      `INSERT INTO settlement_account_risk_sources (
-         account_id,
-         review_count,
-         average_rating,
-         revision,
-         updated_at
-       )
-       SELECT
-         $1,
-         COUNT(*)::integer,
-         CASE WHEN COUNT(*) = 0 THEN NULL ELSE ROUND(AVG(rating)::numeric, 2) END,
-         1,
-         $2
-       FROM settlement_account_review_sources
-       INNER JOIN settlement_order_trust_signal_sources trust_source
-         ON trust_source.order_id = settlement_account_review_sources.order_id
-        AND trust_source.seller_account_id = settlement_account_review_sources.subject_account_id
-        AND trust_source.trust_signal_eligible = TRUE
-       WHERE subject_account_id = $1
-         AND status = 'active'
-       ON CONFLICT (account_id) DO UPDATE SET
-         review_count = EXCLUDED.review_count,
-         average_rating = EXCLUDED.average_rating,
-         revision = settlement_account_risk_sources.revision + 1,
-         updated_at = EXCLUDED.updated_at`,
-      [sellerAccountId, updatedAt],
     );
   }
 }
@@ -1069,11 +1033,9 @@ export function buildSettlementPaymentInputProjectionHandlers(
         marketplaceSalesFeeAmount: data.marketplaceSalesFeeAmount ?? "0.00",
         updatedAt: data.createdAt,
       });
-      await refreshTrustSignalEligibleReviewCounts(
-        db,
-        sellerPayouts.map((payout) => payout.sellerAccountId),
-        data.createdAt,
-      );
+      for (const sellerAccountId of new Set(sellerPayouts.map((payout) => payout.sellerAccountId))) {
+        await refreshAccountReviews(db, sellerAccountId, data.createdAt);
+      }
     },
     "payments.payment-authorized": async (event) => {
       const data = event.data as {

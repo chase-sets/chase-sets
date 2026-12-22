@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/fulfillment/features/shipments/integrations/transactional-email/shipment-email-runner",
+  "holds": "The Fulfillment shipment email runner holds Fulfillment's notification outbox enqueue and reads the shared Fact.",
+  "manifest": "8acf1cf35ecf6c7773fdcdaec69d012080403fa5150d9b356aebd6fd79c87026",
+  "consumers": {
+    "examples/fulfillment_shipment_email_runner_parity.rs": "90e349f0a24d076d340eb187fef3e6bc5580a203213eb2753acfc69f864f40b3",
+    "src/lib.rs": "16d92a2e5da734d37673fe01368661b7fe0bcbb8478427740ce43055f442aee1",
+    "src/postgres.rs": "1a1901bfa3e2ee768c80e6233b37e4b874cee46177038f081b6b3e14e86df1b0",
+    "src/tests.rs": "4c4d40be2890c409cfc517c84d81a47b64070115c6fb3781a26a0c2636844e59"
+  }
+}

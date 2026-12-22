@@ -1267,6 +1267,26 @@
     min-height: 12rem;
   }
 }
+@media (width < 30rem) {
+  /* Keep the first visit scannable on a phone without removing the product story. */
+  .hero-grid {
+    gap: var(--space-3);
+  }
+  .examples .note {
+    font-size: 0.6875rem;
+    line-height: 1.35;
+  }
+  .invitation {
+    padding-block: var(--space-4);
+  }
+  .invitation-copy:not([hidden]) .highlights {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+  }
+  .invitation-copy:not([hidden]) .highlight:last-child {
+    grid-column: 1 / -1;
+  }
+}
 @media (width < 64rem) {
   .roster-grid > :first-child:nth-last-child(odd) {
     grid-column: 1 / -1;

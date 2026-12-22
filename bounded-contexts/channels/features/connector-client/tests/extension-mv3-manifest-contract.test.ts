@@ -15,12 +15,20 @@ describe("extension-mv3-manifest-contract", () => {
       background: { service_worker: "background.js", type: "module" },
       permissions: ["identity", "storage", "alarms"],
       host_permissions: ["http://localhost:6182/*"],
+      externally_connectable: { matches: ["http://localhost:6182/*"] },
       action: { default_title: "unpaired" },
       content_security_policy: { extension_pages: "script-src 'self'; object-src 'none'" },
     });
     expect(() => assertConnectorManifest(manifest, input)).not.toThrow();
     const { key: _key, ...withoutKey } = manifest;
     expect(() => assertConnectorManifest(withoutKey, input)).toThrow("connector-manifest-graph-refused");
+  });
+
+  it("admits external messages from exactly the platform origin of each build", () => {
+    for (const platformOrigin of ["https://marketplace.example", "http://127.0.0.1:46174", "http://localhost:6182"])
+      expect(buildConnectorManifest({ ...input, platformOrigin }).externally_connectable).toEqual({
+        matches: [`${platformOrigin}/*`],
+      });
   });
 
   it.each([
@@ -71,6 +79,18 @@ describe("extension-mv3-manifest-contract", () => {
     ["tabs", { permissions: ["identity", "storage", "alarms", "tabs"] }],
     ["CSP", { content_security_policy: { extension_pages: "script-src 'self' 'unsafe-eval'; object-src 'none'" } }],
     ["external messages", { externally_connectable: { matches: ["https://example.com/*"] } }],
+    ["no external messages", { externally_connectable: undefined }],
+    [
+      "a second external origin",
+      { externally_connectable: { matches: ["http://localhost:6182/*", "https://example.com/*"] } },
+    ],
+    ["wildcard external origin", { externally_connectable: { matches: ["http://localhost:*/*"] } }],
+    ["all external origins", { externally_connectable: { matches: ["<all_urls>"] } }],
+    ["external extensions", { externally_connectable: { matches: ["http://localhost:6182/*"], ids: ["*"] } }],
+    [
+      "TLS channel ID",
+      { externally_connectable: { matches: ["http://localhost:6182/*"], accepts_tls_channel_id: true } },
+    ],
     ["remote code", { background: { service_worker: "https://example.com/background.js", type: "module" } }],
     ["nested unknown", { background: { service_worker: "background.js", type: "module", extra: true } }],
     ["popup", { action: { default_title: "unpaired", default_popup: "popup.html" } }],

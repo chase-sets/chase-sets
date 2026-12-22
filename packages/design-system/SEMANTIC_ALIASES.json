@@ -110,7 +110,6 @@
     "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts": 1,
     "bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-risk-source-projection.ts": 9,
     "bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-risk-source-schema.ts": 1,
-    "bounded-contexts/settlement/features/wallets/integrations/payment-source/payment-source-projection.ts": 1,
     "deployables/corten-pilot/admin/src/support/views/feedback_page.css": 1,
     "deployables/corten-pilot/marketplace/src/views/account_page.css": 2,
     "deployables/corten-pilot/marketplace/src/views/cart_item.css": 1,

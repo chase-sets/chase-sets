@@ -139,6 +139,7 @@ export const TESTED_DESIGN_SYSTEM_ROOT_EXPORTS = Object.freeze([
   "MarketplaceFacetStrip",
   "MarketplaceNotice",
   "MarketplaceProductCard",
+  "MarketplaceState",
   "MarketplaceStatusTimeline",
   "MarketplaceTemplateGallery",
   "MediaFrame",

@@ -1,12 +1,10 @@
 // @ts-check
-// Shared layout enhancement. Corten owns data-keep-place swaps; this fills the gap where an
-// intercepted browser traversal redraws a page before native history restoration can apply.
-
-/** @typedef {{ left: number, top: number }} ScrollPosition */
+// The page's entrance after a visit. Corten restores scroll and focus on Back and forward, and
+// keeps the place in data-keep-place swaps; this scrolls only where the browser does not.
 
 /**
- * Mount once on a stable layout main. Browsers without the Navigation API retain native history
- * behavior. A missing saved position never causes a new scroll.
+ * Mount once on a stable layout main. A browser without the Navigation API loads each page in
+ * full, with no entrance.
  * @param {HTMLElement} main
  * @param {AbortSignal} signal
  */
@@ -14,86 +12,42 @@ export function mount(main, signal) {
   const navigation = window.navigation;
   if (!navigation) return;
 
-  /** @type {WeakMap<NavigationHistoryEntry, ScrollPosition>} */
-  const positions = new WeakMap();
-  let pendingTraverse = false;
-  let pendingTransition = false;
-  let waitingForSwap = false;
-  let frame = 0;
-
-  const remember = () => {
-    const entry = navigation.currentEntry;
-    if (entry) positions.set(entry, { left: scrollX, top: scrollY });
-  };
-  const onScroll = () => {
-    if (frame) return;
-    frame = requestAnimationFrame(() => {
-      frame = 0;
-      remember();
-    });
-  };
-  const finish = () => {
-    if (signal.aborted) return;
-    main.dataset.uiTransitionState = "entering";
-    const clear = () => {
-      if (main.dataset.uiTransitionState === "entering") delete main.dataset.uiTransitionState;
-    };
-    main.addEventListener("animationend", clear, { once: true, signal });
-    setTimeout(clear, 180);
-  };
-  const restore = () => {
-    if (signal.aborted || !pendingTransition) return;
-    const shouldRestore = pendingTraverse;
-    pendingTransition = false;
-    waitingForSwap = false;
-    pendingTraverse = false;
-    const entry = navigation.currentEntry;
-    const position = entry && positions.get(entry);
-    finish();
-    if (!shouldRestore || !position || location.hash) return;
-    let attempts = 0;
-    const apply = () => {
-      if (signal.aborted || attempts++ >= 12) return;
-      const maxTop = Math.max(0, document.documentElement.scrollHeight - innerHeight);
-      const top = Math.min(position.top, maxTop);
-      const maxLeft = Math.max(0, document.documentElement.scrollWidth - innerWidth);
-      scrollTo({ left: Math.min(position.left, maxLeft), top, behavior: "instant" });
-      if (Math.abs(scrollY - top) > 2) requestAnimationFrame(apply);
-    };
-    requestAnimationFrame(apply);
-  };
-  const waitForSwap = () => {
-    if (waitingForSwap) return;
-    waitingForSwap = true;
-    const transition = navigation.transition;
-    if (transition?.finished) transition.finished.then(restore, restore);
-    else requestAnimationFrame(restore);
-  };
-
-  remember();
-  addEventListener("scroll", onScroll, { passive: true, signal });
+  let visiting = false;
+  let fromTop = false;
   navigation.addEventListener(
     "navigate",
     (event) => {
-      if (
-        !event.canIntercept ||
-        event.navigationType === "reload" ||
-        event.hashChange ||
-        event.downloadRequest !== null
-      )
-        return;
-      remember();
-      pendingTransition = true;
-      if (event.navigationType === "traverse") {
-        pendingTraverse = true;
-      }
+      // An address written in place (history.replaceState, a fragment) draws no page.
+      visiting =
+        event.canIntercept &&
+        event.navigationType !== "reload" &&
+        !event.hashChange &&
+        event.downloadRequest === null &&
+        (event.navigationType === "traverse" || !event.destination.sameDocument);
+      const source = event.sourceElement;
+      fromTop =
+        visiting &&
+        event.navigationType === "push" &&
+        source instanceof Element &&
+        !source.closest("[data-keep-place]") &&
+        new URL(event.destination.url).hash === "";
     },
     { signal },
   );
   navigation.addEventListener(
-    "currententrychange",
+    "navigatesuccess",
     () => {
-      if (pendingTransition) waitForSwap();
+      if (!visiting) return;
+      visiting = false;
+      // Chromium 148 and older leave a page opened from a link where the last one was scrolled,
+      // and Back then misses its place. See workarounds/open/corten-3572.md.
+      if (fromTop && scrollY > 0) scrollTo({ top: 0, behavior: "instant" });
+      main.dataset.uiTransitionState = "entering";
+      const clear = () => {
+        if (main.dataset.uiTransitionState === "entering") delete main.dataset.uiTransitionState;
+      };
+      main.addEventListener("animationend", clear, { once: true, signal });
+      setTimeout(clear, 180);
     },
     { signal },
   );

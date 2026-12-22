@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/marketplace/features/offer-payment-authorization/read-model/offer-payment-authorization-runner",
+  "holds": "The Marketplace offer payment authorization runner holds the authorization page upsert and the truncating reset, and reads the shared Fact.",
+  "manifest": "e9e1accfc568fd6fc1e4ab9769a8682adfb5c4e531b09bb60466cb234516b5b3",
+  "consumers": {
+    "examples/marketplace_offer_payment_authorization_runner_parity.rs": "a78cdbe0123136dace0c704562ca55ca5d6e4ed95ff191b3734e9209fa255204",
+    "src/lib.rs": "7f1486edf1789aff9a1c4703b211beae7ab0b6d3bdb817e03bb37f945c4fe4c8",
+    "src/postgres.rs": "180ecd96a0a8aa735c0909730c5734254d72613ef86319fafc3dc8f038d40941",
+    "src/schema.rs": "617199e21848d1c3b1fda79fa6f85f94b965653214b37875f3fd15e2cd150a36",
+    "src/tests.rs": "818458e1cee9f741fd54915ef7f22c267c2a98c18a3aaa799bf815b29b14004e"
+  }
+}

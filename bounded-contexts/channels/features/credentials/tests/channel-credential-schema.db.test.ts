@@ -5,6 +5,7 @@ import { createChannelCredentialRuntime } from "../api/runtime";
 import { channelCredentialSchemaMigrations, channelCredentialSchemaSql } from "../read-model/schema";
 import { ebayConnectionSchemaMigrations, ebayConnectionSchemaSql } from "../../ebay-connection/read-model/schema";
 import { listingCheckMigrations } from "../../ebay-connection/read-model/listing-checks";
+import { listingCensusBudgetMigrations } from "../../ebay-connection/read-model/listing-census-budget";
 import {
   ebayDeletionConsumerSchemaMigrations,
   ebayDeletionConsumerSchemaSql,
@@ -28,6 +29,7 @@ describe("Channel credential schema convergence", () => {
             ...channelCredentialSchemaMigrations,
             ...ebayConnectionSchemaMigrations,
             ...listingCheckMigrations,
+            ...listingCensusBudgetMigrations,
             ...ebayDeletionConsumerSchemaMigrations,
           ].some((next) => next.migrationId === migration.migrationId),
       ),

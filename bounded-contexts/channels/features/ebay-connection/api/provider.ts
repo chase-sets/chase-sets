@@ -1,5 +1,5 @@
 import type { ChannelOAuthTokenSet } from "../../credentials/domain/contracts";
-import type { EbayOAuthConfiguration } from "../domain/configuration";
+import { ebayHosts, type EbayOAuthConfiguration } from "../domain/configuration";
 import { EbayConnectionError, parseIdentity, parseTokenResponse, parseRefreshResponse } from "../domain/oauth";
 
 export interface EbayOAuthProvider {
@@ -42,6 +42,8 @@ export function createEbayOAuthProvider(
   transport: typeof fetch = globalThis.fetch,
 ): EbayOAuthProvider {
   const basic = `Basic ${Buffer.from(`${config.clientId}:${config.clientSecret}`).toString("base64")}`;
+  const hosts = ebayHosts(config.environment);
+  const tokenUrl = `${hosts.api}/identity/v1/oauth2/token`;
   async function request(url: string, init: RequestInit) {
     try {
       return await transport(url, { ...init, redirect: "error", cache: "no-store" });
@@ -52,7 +54,7 @@ export function createEbayOAuthProvider(
   return {
     async refresh(tokens, signal) {
       if (tokens.refresh.kind !== "present") throw new EbayConnectionError("provider-unavailable");
-      const response = await request("https://api.sandbox.ebay.com/identity/v1/oauth2/token", {
+      const response = await request(tokenUrl, {
         method: "POST",
         signal,
         headers: { authorization: basic, "content-type": "application/x-www-form-urlencoded" },
@@ -62,7 +64,7 @@ export function createEbayOAuthProvider(
       return parseRefreshResponse(await readEbayProviderJson(response), new Date().toISOString(), tokens);
     },
     async exchange(code, signal) {
-      const response = await request("https://api.sandbox.ebay.com/identity/v1/oauth2/token", {
+      const response = await request(tokenUrl, {
         method: "POST",
         signal,
         headers: { authorization: basic, "content-type": "application/x-www-form-urlencoded" },
@@ -73,7 +75,7 @@ export function createEbayOAuthProvider(
     async identity(accessToken, signal) {
       return parseIdentity(
         await readEbayProviderJson(
-          await request("https://apiz.sandbox.ebay.com/commerce/identity/v1/user/", {
+          await request(`${hosts.identity}/commerce/identity/v1/user/`, {
             signal,
             headers: { authorization: `Bearer ${accessToken}` },
           }),
@@ -81,7 +83,7 @@ export function createEbayOAuthProvider(
       );
     },
     async revoke(refreshToken, signal) {
-      const response = await request("https://api.sandbox.ebay.com/identity/v1/oauth2/token/revoke", {
+      const response = await request(`${tokenUrl}/revoke`, {
         method: "POST",
         signal,
         headers: { authorization: basic, "content-type": "application/x-www-form-urlencoded" },

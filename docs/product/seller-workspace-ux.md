@@ -216,7 +216,7 @@ Progress, with no action and never a retry: `Confirming with TCGplayer that orde
 
 ### 2.11 eBay And Graded Items
 
-- **Runs by itself:** reads the seller's existing eBay listings through eBay's official access and proposes only matches that are proven (listing, variation, seller, Catalog printing, options, certificate and quantity) and writable. Nothing is managed until the seller confirms once. Unsupported or unproven listings stay exactly as they are, and a missing listing never counts as a sale.
+- **Runs by itself:** reads the seller's existing eBay listings through eBay's official access and proposes only matches that are proven (listing, variation, seller, Catalog printing, options, certificate and quantity) and writable. Nothing is managed until the seller confirms once. Unsupported or unproven listings stay exactly as they are, and a missing listing never counts as a sale. Listings made in Seller Hub or other tools are read too and hold their stock; an eligible one moves to Chase Sets only after a confirmed, one-way move through eBay, and the rest stay on eBay with the reason and the one thing the seller can do.
 - **Always visible:** grader, grade and certificate number are part of the card's identity, so they show wherever the card shows, with photos, price and where it is listed.
 - **Disclosed:** eBay listing format detail and the comparable sales behind a price.
 - **Graded prices:** evidence comes from eligible Chase Sets trades first, then licensed data only after a rights review. Seller Hub is never scraped and the seller's own sales are never used as market comparisons. Without evidence the seller's existing price is kept, and a price is asked for only when there is none to keep.

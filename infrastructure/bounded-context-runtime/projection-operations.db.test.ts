@@ -2207,6 +2207,58 @@ describeDb("projection operations Postgres integration", () => {
     });
   });
 
+  it("projection-sync-blocked-rebuild keeps a rebuild refused for blocked streams rebuilding until a clean drain", async () => {
+    const runtime = createMountedContextTestRuntime([
+      { contextName: "source", module: sourceModule, pool: pools.source, ports: {} },
+      { contextName: "target", module: createTargetModule(), pool: pools.target, ports: targetPorts },
+    ]);
+    const [group] = runtime.projectionGroups;
+    const [runner] = runtime.subscriptionRunners;
+    await createPostgresEventStore({ pool: pools.source }).appendToStream({
+      streamId: "source.item-1",
+      expectedVersion: "no_stream",
+      context: createEventStoreContext(),
+      events: [{ eventType: "source.item-recorded", payload: { itemId: "item-1" } }],
+    });
+    targetPorts.failProjectionOnce = () => true;
+    await expect(rebuildProjectionGroup(group)).rejects.toThrow("cannot complete rebuild with blocked streams");
+    const refused = await readGeneration();
+    expect(refused).toMatchObject({ state: "rebuilding", rebuildingGeneration: expect.any(String) });
+    const refreshed = await group.refreshStatus({ captureRevisionSyncToken: true });
+    expect(refreshed).toMatchObject({ revisionStale: false, recoveryRequired: false });
+
+    // The reset left no recovery requirement and the revision is current, so
+    // the routine sync drains; the stream is still blocked, so it must refuse.
+    await expect(syncProjectionGroup(group)).rejects.toThrow("cannot complete rebuild with blocked streams");
+    await expect(readGeneration()).resolves.toEqual(refused);
+    await expect(readProjectedItems()).resolves.toEqual([]);
+
+    targetPorts.failProjectionOnce = undefined;
+    await expect(retryProjectionBlockedStream(runtime, runner.checkpointKey, "source.item-1")).resolves.toMatchObject({
+      state: "resolved",
+    });
+    await syncProjectionGroup(group);
+    await expect(readGeneration()).resolves.toEqual({
+      activeGeneration: refused!.rebuildingGeneration,
+      rebuildingGeneration: null,
+      state: "active",
+    });
+    await expect(readProjectedItems()).resolves.toEqual([{ item_id: "item-1", seen_count: 1 }]);
+
+    // Outside a rebuild, a blocked stream does not stop the routine sync.
+    const active = await readGeneration();
+    await createPostgresEventStore({ pool: pools.source }).appendToStream({
+      streamId: "source.item-2",
+      expectedVersion: "no_stream",
+      context: createEventStoreContext(),
+      events: [{ eventType: "source.item-recorded", payload: { itemId: "item-2" } }],
+    });
+    targetPorts.failProjectionOnce = () => true;
+    await expect(syncProjectionGroup(group)).resolves.toBeUndefined();
+    expect(group.getStatus().blockedStreamCount).toBe(1);
+    await expect(readGeneration()).resolves.toEqual(active);
+  });
+
   it("load-projection-group-generation qualified folded query captures absence and active idle sync issues no marker statement", async () => {
     const queries: string[] = [];
     const group = createGroup(createTargetModule(), createQueryCapturePool(pools.target, queries));

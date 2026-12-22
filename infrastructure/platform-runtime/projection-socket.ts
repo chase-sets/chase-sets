@@ -255,7 +255,7 @@ export function groupHostFingerprint(
       member.targetContextName !== target ||
       member.projectionName !== binding.projectionName ||
       member.projectionRevision !== binding.projectionRevision ||
-      member.cascadeBudget !== undefined ||
+      (member.cascadeBudget !== undefined && !validCascadeBudget(member.cascadeBudget, 1)) ||
       !member.eventTypes.length ||
       !(member.streamPrefixes ?? []).every((prefix) => STREAM_PREFIX.test(prefix)) ||
       members
@@ -325,6 +325,9 @@ const PAGE_LIMIT = 100;
 // The largest cascade budget a socket accepts: a receipt's processed count has at most three digits,
 // so a full page plus the budget must stay below 1000.
 const MAX_CASCADE_BUDGET = 999 - PAGE_LIMIT;
+function validCascadeBudget(budget: number, least: 0 | 1) {
+  return Number.isSafeInteger(budget) && budget >= least && budget <= MAX_CASCADE_BUDGET;
+}
 
 // Each socket's owner names its projection; another projection's reply is refused.
 // A name is lowercase letters, digits and hyphens, so it needs no escaping.
@@ -457,15 +460,22 @@ function receipts(count: string, fields: string, width: 1 | 2, members: number):
   return Array.from({ length: n }, (_, i) => numbers.slice(i * width, (i + 1) * width));
 }
 
-function parseGroupReply(frame: string, projection: HostProjection, members: number): GroupProjectionReply {
+function parseGroupReply(
+  frame: string,
+  projection: HostProjection,
+  members: number,
+  budgets: readonly number[],
+): GroupProjectionReply {
   if (frame === "contended\n") return { kind: "contended" };
   if (frame === "failed\n") return { kind: "failed" };
   const match = GROUP_APPLIED(projection).exec(frame);
   if (!match) throw unavailable();
   const fencingToken = BigInt(match[2]!);
   if (fencingToken > MAX_I64) throw unavailable();
-  const ran = receipts(match[3]!, match[4]!, 2, members).map(([checkpoint, processed]) => {
-    if (processed! > BigInt(PAGE_LIMIT) || processed! > checkpoint!) throw unavailable();
+  // A cascading member may also have committed up to its budget of refreshes for the event it stopped at.
+  const ran = receipts(match[3]!, match[4]!, 2, members).map(([checkpoint, processed], i) => {
+    const budget = BigInt(budgets[i] ?? 0);
+    if (processed! > BigInt(PAGE_LIMIT) + budget || processed! > checkpoint! + budget) throw unavailable();
     return Object.freeze({ checkpoint: checkpoint!, processed: Number(processed) });
   });
   return { kind: "applied", ownerId: match[1]!, fencingToken, members: Object.freeze(ran) };
@@ -547,14 +557,20 @@ export function createProjectionSocket(
 
 /**
  * A client for a multi-source group's socket on the native host: the same verbs,
- * with each member's receipt in a reply and the member's index in a retry.
+ * with each member's receipt in a reply and the member's index in a retry. A
+ * group whose members cascade gives each member's budget, in member order (0 for
+ * a member that does not cascade).
  */
 export function createGroupProjectionSocket(
   path: string | (() => string),
   projection: HostProjection,
   members: number,
+  cascadeBudgets: readonly number[] = [],
 ): GroupProjectionPort {
   if (!Number.isSafeInteger(members) || members < 2 || members > 8) throw unavailable();
+  if (cascadeBudgets.length !== 0 && cascadeBudgets.length !== members) throw unavailable();
+  if (!cascadeBudgets.every((budget) => validCascadeBudget(budget, 0))) throw unavailable();
+  const budgets = Object.freeze([...cascadeBudgets]);
   const { request, verbs } = projectionConnection(path, projection, members);
   const expected = (fingerprint: string) => {
     if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
@@ -571,7 +587,7 @@ export function createGroupProjectionSocket(
     },
     run: async (fingerprint, signal) => {
       expected(fingerprint);
-      return parseGroupReply(await request(verbs.run, signal, fingerprint), projection, members);
+      return parseGroupReply(await request(verbs.run, signal, fingerprint), projection, members, budgets);
     },
     recover: async (fingerprint, signal, step = "recover") => {
       expected(fingerprint);

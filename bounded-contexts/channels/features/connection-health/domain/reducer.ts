@@ -74,14 +74,15 @@ export function observeReason(
   policy: ChannelHealthPolicy,
 ): ChannelHealthReasonGeneration {
   const changed = previous?.fingerprint !== observation.fingerprint;
-  const nextLivenessSeries =
-    observation.reasonCode === "connector-liveness" &&
+  // These reasons may keep one fingerprint per connection, so a failure after recovery opens the next generation.
+  const nextSeries =
+    (observation.reasonCode === "connector-liveness" || observation.reasonCode === "drift") &&
     previous?.state === "closed" &&
     observation.outcome === "failure" &&
     previous.opening.sourceWorkId !== observation.sourceWorkId;
   const reason: ChannelHealthReasonGeneration = {
     reasonCode: observation.reasonCode,
-    generation: changed || nextLivenessSeries ? (previous?.generation ?? 0) + 1 : previous.generation,
+    generation: changed || nextSeries ? (previous?.generation ?? 0) + 1 : previous.generation,
     fingerprint: observation.fingerprint,
     state:
       observation.outcome === "success" ? "closed" : !changed && previous.state === "failing" ? "failing" : "degraded",

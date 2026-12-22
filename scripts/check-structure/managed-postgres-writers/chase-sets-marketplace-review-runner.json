@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/marketplace/features/reviews/read-model/review-runner",
+  "holds": "The Marketplace review runner holds Marketplace's review and review scoring page writes, and refreshes the subject's review summary through the review hold runner's statement.",
+  "manifest": "1b9b9350682c75f15aaf0c5c343f3fb52a5e1fee9c01db78d1214ec27d95edb4",
+  "consumers": {
+    "examples/marketplace_review_runner_parity.rs": "24d31b26db9003359514023ea10c524735c817384174c646e0785a1d1ca5262e",
+    "src/lib.rs": "845977fd8220e2cc1dccdd8a137a364115fbe8236ad1830ecad8dab6fe0058f2",
+    "src/postgres.rs": "f070083fdb7998f3e6b183f9f445c2b9f21ec14a7dda7253d476270570a7c6a0",
+    "src/sql.rs": "16636d2967680efb227f9eecd7b46977bb26984568a68eaad1162199c512e114",
+    "src/tests.rs": "62c947ee83b60b0c72189034ec0b5a44c01382e18643cc3ae0790f3a9c9d47c4"
+  }
+}

@@ -10509,6 +10509,43 @@ pub struct AutomaticSales {
     pub open_attention: u64,
 }
 
+/// A connection's browser-extension pairing (`ConnectorPairingDetail`), read only by a seller with
+/// `channels.manage`. Channels decides the state; the page only draws it.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ConnectorPairing {
+    /// `unpaired`, `code` (waiting for the extension to finish), `expired` or `paired`.
+    pub state: String,
+    /// When the waiting request ends.
+    pub code_expires_at: Option<String>,
+    /// The last time the paired extension checked in.
+    pub last_seen_at: Option<String>,
+    /// While paired, whether who paired it is still on the seller's account (`None` otherwise, and
+    /// from a Channels that does not say).
+    pub grantor_active: Option<bool>,
+}
+
+impl ConnectorPairing {
+    /// Paired by someone Channels says is no longer on the account: Channels gives that extension
+    /// no work, so sync has stopped until someone on the account pairs again.
+    pub fn orphaned(&self) -> bool {
+        self.state == "paired" && self.grantor_active == Some(false)
+    }
+
+    /// Paired and working, so asking to pair again would undo it.
+    pub fn holds(&self) -> bool {
+        self.state == "paired" && !self.orphaned()
+    }
+}
+
+/// The pairing request Channels opened (`GeneratedPairingCode`). Only its end is kept: the
+/// extension finds the request through the seller's own sign-in, so its code is never read here.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairingRequest {
+    pub expires_at: String,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketCoverage {
@@ -10552,7 +10589,18 @@ pub struct ChannelPublicationSummary {
     pub connection_status: String,
     /// `configured` or `missing`.
     pub settings_state: String,
+    /// Whether Chase Sets can update this channel; no from a Channels that does not say.
+    pub sync_available: bool,
+    /// Whether the channel shows the listing's own title or description.
+    pub uses_listing_text: bool,
     pub review_count: u64,
+}
+
+impl ChannelPublicationSummary {
+    /// Chase Sets can keep this channel up to date and the seller has not started it.
+    pub fn sync_waits(&self) -> bool {
+        self.sync_available && self.settings_state != "configured"
+    }
 }
 
 #[derive(Deserialize)]
@@ -10600,7 +10648,8 @@ pub struct PublicationSettings {
     pub title_prefix: String,
     pub title_suffix: String,
     pub description_footer: String,
-    pub category_allowlist: Vec<String>,
+    /// `None` is every category; an empty list is none.
+    pub category_allowlist: Option<Vec<String>>,
     pub excluded_listing_ids: Vec<String>,
     pub publish_quantity_cap: Option<i64>,
     pub low_stock_withhold_units: Option<i64>,
@@ -10649,6 +10698,7 @@ pub struct BlockedListings {
 pub struct BlockedChannelListing {
     pub listing_id: String,
     pub channel_listing_id: String,
+    pub item_title: Option<String>,
     pub blocking_reason_codes: Vec<String>,
 }
 
@@ -10672,15 +10722,18 @@ pub struct ChannelCommandAnswer {
     pub code: Option<String>,
 }
 
-/// Channels' eBay Sandbox connection (`/api/channels/ebay`, marketplace's `createEbayConnectionClient`):
+/// Channels' eBay connection (`/api/channels/ebay`, marketplace's `createEbayConnectionClient`):
 /// its consent, start, callback and declined calls and a connection's detail. Channels answers
 /// every refusal 409 with only a code, and 404 from consent while eBay is not configured.
 const EBAY: &str = "/api/channels/ebay";
 
-/// What eBay is asked for (`GET /consent`): the OAuth scopes the consent lists.
+/// What eBay is asked for (`GET /consent`): the OAuth scopes the consent lists, and whether this
+/// deployment connects real accounts.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct EbayConsent {
+    /// `sandbox` or `production`; `None` from a Channels that does not say.
+    pub environment: Option<String>,
     pub scopes: Vec<String>,
 }
 
@@ -10689,9 +10742,63 @@ pub struct EbayConsent {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct EbayConnection {
+    /// `sandbox` or `production`; `None` from a Channels that does not say.
+    pub environment: Option<String>,
     /// `pending-setup`, `active`, `paused` or `disconnected`.
     pub status: String,
     pub authorization_available: bool,
+    /// What the connection's eBay orders show; `None` without `orders.view`.
+    pub sales: Option<EbaySales>,
+}
+
+/// How far a connection's eBay orders were read and what the seller must check
+/// (`EbaySalesStatus`). Channels decides each; the page only draws them.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EbaySales {
+    /// The seller lets Chase Sets read their eBay orders.
+    pub access: bool,
+    /// The listings on eBay whose stock the seller manages here.
+    pub listings: u64,
+    /// Every order up to this moment was read.
+    pub read_through: Option<String>,
+    /// `access-denied`, `unavailable`, `unreadable` or `too-many-orders` while reads fail.
+    pub problem: Option<String>,
+    pub to_check: EbayOrdersToCheck,
+}
+
+/// The order lines Channels could not settle: how many, and the latest of them.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct EbayOrdersToCheck {
+    pub count: u64,
+    pub orders: Vec<EbayOrderToCheck>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EbayOrderToCheck {
+    pub order_id: String,
+    pub line_item_id: String,
+    pub title: Option<String>,
+    /// The stock the listing sells, when Channels knows it.
+    pub inventory_item_id: Option<String>,
+    pub quantity: Option<u64>,
+    pub sold_at: String,
+    /// `unmapped`, `refused`, `in-check`, `cancelled` or `quantity-changed`.
+    pub reason: String,
+    /// Why Channels could not match an `unmapped` line.
+    pub detail: Option<String>,
+}
+
+/// The seller's answer for one order line (`POST /connections/{id}/orders/checked`).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EbayOrderAnswer<'a> {
+    pub order_id: &'a str,
+    pub line_item_id: &'a str,
+    /// `handled`, or `record` to take a line sold during a listing check out of stock.
+    pub outcome: &'a str,
 }
 
 #[derive(Deserialize)]
@@ -10733,6 +10840,13 @@ pub struct EbaySetupLists {
     pub locations: EbaySetupList,
 }
 
+impl EbaySetupLists {
+    /// The fulfillment, payment and return policies, in the setup form's order.
+    pub fn policies(&self) -> [&EbaySetupList; 3] {
+        [&self.fulfillment, &self.payment, &self.return_]
+    }
+}
+
 /// A policy the seller chose (`SetupSelection.policies`).
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -10767,6 +10881,9 @@ pub struct EbaySetupSelection {
 pub struct EbaySetup {
     pub selection: Option<EbaySetupSelection>,
     pub lists: EbaySetupLists,
+    /// The seller lets Chase Sets create eBay inventory locations.
+    #[serde(rename = "canCreateLocations")]
+    pub can_create_locations: bool,
 }
 
 /// A selection to save (`SelectEbaySellerSetup`), as marketplace's action builds it.
@@ -10789,7 +10906,8 @@ pub struct EbaySetupPolicy {
 #[serde(rename_all = "camelCase")]
 pub struct EbaySetupPair {
     pub storage_location_id: String,
-    pub merchant_location_key: String,
+    /// `None` asks Channels to create the eBay location from the storage location.
+    pub merchant_location_key: Option<String>,
 }
 
 /// What saving a selection answered: the connection's status after it (`active` once activated).
@@ -10805,6 +10923,15 @@ pub struct EbaySetupSaved {
 pub struct SetupLocation {
     pub storage_location_id: String,
     pub name: String,
+    pub ship_from_address: ShipsFrom,
+}
+
+/// The part of a storage location's address (`AddressSnapshot`) an eBay location is made from.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ShipsFrom {
+    pub postal_code: String,
+    pub country: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -10813,12 +10940,14 @@ struct SetupLocations {
     items: Vec<SetupLocation>,
 }
 
-/// The eBay Sandbox connection's calls.
+/// The eBay connection's calls.
 pub trait EbayCalls {
     /// The scopes eBay is asked for, with `publication` or without.
     async fn ebay_consent(&self, publication: bool) -> Result<EbayConsent, ApiError>;
     /// The account's eBay connection `id`; `None` when it is not one of the account's.
     async fn ebay_connection(&self, id: &str) -> Result<Option<EbayConnection>, ApiError>;
+    /// Answer one of connection `id`'s orders to check (`orders.manage`): its sales as they are now.
+    async fn answer_ebay_order(&self, id: &str, answer: &EbayOrderAnswer<'_>) -> Result<EbayConnection, ApiError>;
     /// Start consent, again for `connection` or for a new one: eBay's authorization address.
     async fn start_ebay(&self, connection: Option<&str>, publication: bool) -> Result<String, ApiError>;
     /// eBay's answer to consent: the connection it committed.
@@ -10840,6 +10969,11 @@ impl EbayCalls for Caller<'_> {
 
     async fn ebay_connection(&self, id: &str) -> Result<Option<EbayConnection>, ApiError> {
         self.read(&format!("{EBAY}/connections/{}", segment(id)), CHANNELS).await
+    }
+
+    async fn answer_ebay_order(&self, id: &str, answer: &EbayOrderAnswer<'_>) -> Result<EbayConnection, ApiError> {
+        let path = format!("{EBAY}/connections/{}/orders/checked", segment(id));
+        Ok(self.write(self.request(Method::POST, &path, CHANNELS).json(answer)).await?.0)
     }
 
     async fn start_ebay(&self, connection: Option<&str>, publication: bool) -> Result<String, ApiError> {
@@ -10888,6 +11022,13 @@ pub trait ChannelCalls {
     async fn automatic_sales(&self, id: &str) -> Result<AutomaticSales, ApiError>;
     /// Turn automatic sales on or off (`orders.manage`): the committed switch, read again.
     async fn set_automatic_sales(&self, id: &str, enabled: bool) -> Result<AutomaticSales, ApiError>;
+    /// A connection's browser-extension pairing (`channels.manage`).
+    async fn connector_pairing(&self, id: &str) -> Result<ConnectorPairing, ApiError>;
+    /// Open a ten-minute request for the seller's extension to pair with a connection
+    /// (`channels.manage`; Channels refuses one that is not active or paused). It replaces an
+    /// earlier request, a pairing that is no longer live or one whose grantor has left the account,
+    /// and Channels refuses it with 409 while someone on the account has the extension paired.
+    async fn request_connector_pairing(&self, id: &str) -> Result<PairingRequest, ApiError>;
     /// The providers this seller may connect in this deployment's environment (none without
     /// `channels.manage`).
     async fn channel_providers(&self) -> Result<Vec<ChannelProvider>, ApiError>;
@@ -10955,6 +11096,18 @@ impl ChannelCalls for Caller<'_> {
     async fn set_automatic_sales(&self, id: &str, enabled: bool) -> Result<AutomaticSales, ApiError> {
         let body = serde_json::json!({ "enabled": enabled });
         let path = format!("{CHANNEL_CONNECTIONS}/{}/automatic-sales", segment(id));
+        Ok(self.write(self.request(Method::POST, &path, CHANNELS).json(&body)).await?.0)
+    }
+
+    async fn connector_pairing(&self, id: &str) -> Result<ConnectorPairing, ApiError> {
+        self.read(&format!("{CHANNEL_CONNECTIONS}/{}/connector-pairing", segment(id)), CHANNELS).await
+    }
+
+    async fn request_connector_pairing(&self, id: &str) -> Result<PairingRequest, ApiError> {
+        // Channels refuses with 409, under the connection's lock, while someone on the account has
+        // the extension paired.
+        let path = format!("{CHANNEL_CONNECTIONS}/{}/connector-pairing/code", segment(id));
+        let body = serde_json::json!({ "keepPaired": true });
         Ok(self.write(self.request(Method::POST, &path, CHANNELS).json(&body)).await?.0)
     }
 

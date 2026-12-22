@@ -1,7 +1,10 @@
 export const channelsEnglishTranslations = {
-  "channels.ebay.title": "Connect eBay Sandbox",
+  "channels.ebay.title": "Connect eBay",
+  "channels.ebay.titleConnected": "eBay connection",
   "channels.ebay.description":
-    "Connect an eBay Sandbox seller account. This does not enable publication or connect a production account.",
+    "Link your eBay seller account so Chase Sets can match your listings to your inventory. Connecting changes nothing on eBay.",
+  "channels.ebay.testAccount": "Test account",
+  "channels.ebay.testNote": "This site connects eBay test accounts, not real ones.",
   "channels.ebay.state.connect": "Not connected",
   "channels.ebay.state.consent": "Review access before continuing",
   "channels.ebay.state.awaiting-callback": "Waiting for eBay",
@@ -11,12 +14,52 @@ export const channelsEnglishTranslations = {
   "channels.ebay.state.connected": "Connected",
   "channels.ebay.state.reauthorize": "Review access to your eBay account",
   "channels.ebay.state.disconnected": "Disconnected from Chase Sets",
-  "channels.ebay.consent":
-    "Reauthorizing does not resume a paused connection. Continue to eBay to review and approve these permissions:",
-  "channels.ebay.connect": "Continue to eBay Sandbox",
-  "channels.ebay.reauthorize": "Reauthorize with eBay Sandbox",
+  "channels.ebay.consent": "eBay will ask you to let Chase Sets:",
+  "channels.ebay.allows.identity": "See which eBay account you connected",
+  "channels.ebay.allows.policies": "Read your shipping, payment and return policies",
+  "channels.ebay.allows.inventoryRead": "Read your eBay inventory",
+  "channels.ebay.allows.inventory": "Read and update your eBay inventory and listings",
+  "channels.ebay.allows.listings": "See all your active listings, so nothing is listed twice",
+  "channels.ebay.allows.orders":
+    "See your eBay orders, so an item sold there leaves your stock here, and mark them shipped",
+  "channels.ebay.permissions": "Exact eBay permissions",
+  "channels.ebay.staysPaused": "Renewing access doesn’t resume a paused connection.",
+  "channels.ebay.connect": "Continue to eBay",
+  "channels.ebay.reauthorize": "Renew eBay access",
   "channels.ebay.disconnect": "Disconnect",
   "channels.ebay.back": "Back to channels",
+  "channels.ebay.sales.title": "eBay sales",
+  "channels.ebay.sales.explain":
+    "When a listing you manage with Chase Sets sells on eBay, the item leaves your stock here.",
+  "channels.ebay.sales.accessTitle": "Renew eBay access to count your sales",
+  "channels.ebay.sales.accessNeeded":
+    "Chase Sets can’t see your eBay orders yet, so an item that sells there stays in stock here.",
+  "channels.ebay.sales.accessRefused":
+    "eBay stopped sharing your orders with Chase Sets. Until you renew access, an item that sells there stays in stock here.",
+  "channels.ebay.sales.readThrough": "Orders checked up to",
+  "channels.ebay.sales.notRead": "Not checked yet",
+  "channels.ebay.sales.problem": "We couldn’t read your latest eBay orders. We’ll keep trying.",
+  "channels.ebay.sales.toCheck": "Orders to check: {count}",
+  "channels.ebay.sales.shown": "These are the latest {count}. More appear as you finish them.",
+  "channels.ebay.sales.untitled": "eBay listing",
+  "channels.ebay.sales.order": "Order {number}",
+  "channels.ebay.sales.quantity": "Quantity: {count}",
+  "channels.ebay.sales.cancelled":
+    "This order was canceled after the sale was counted. If you still have the item, add it back to your stock.",
+  "channels.ebay.sales.quantityChanged":
+    "eBay changed the quantity after the sale was counted. Check that your stock is right.",
+  "channels.ebay.sales.inCheck":
+    "This sold while your listings were being checked, so your stock may not include it yet.",
+  "channels.ebay.sales.unmappedLocation":
+    "This item’s storage location isn’t in your eBay setup. Add it there and we’ll count the sale, or change the quantity yourself and choose Done.",
+  "channels.ebay.sales.unmapped":
+    "We couldn’t tell which item in your stock this was. Change the quantity yourself, then choose Done.",
+  "channels.ebay.sales.refused":
+    "We couldn’t take this sale out of your stock. Change the quantity yourself, then choose Done.",
+  "channels.ebay.sales.done": "Done",
+  "channels.ebay.sales.record": "Take it out of stock",
+  "channels.ebay.sales.counted": "Already counted",
+  "channels.ebay.sales.failed": "We couldn’t save that. Try again.",
   "channels.ebay.matches.open": "Check for existing eBay listings",
   "channels.ebay.matches.checking": "Checking your eBay listings",
   "channels.ebay.matches.starting": "Getting your inventory from eBay…",
@@ -27,10 +70,10 @@ export const channelsEnglishTranslations = {
   "channels.ebay.matches.results": "View listing matches",
   "channels.ebay.matches.title": "Existing eBay listings",
   "channels.ebay.matches.back": "Back to eBay connection",
-  "channels.ebay.matches.sandbox": "eBay Sandbox",
+  "channels.ebay.matches.eyebrow": "eBay",
   "channels.ebay.matches.intro": "Match listings to your inventory without adding stock or changing anything on eBay.",
   "channels.ebay.matches.scope":
-    "Only listings available through eBay Inventory are shown. Other listings stay untouched.",
+    "Listings made in Seller Hub or other tools are shown separately. Chase Sets never changes them unless you move them.",
   "channels.ebay.matches.empty": "No listings were available to match.",
   "channels.ebay.matches.linked": "Linked",
   "channels.ebay.matches.preview": "Ready to manage",
@@ -71,10 +114,71 @@ export const channelsEnglishTranslations = {
   "channels.ebay.matches.retry": "Check listings again",
   "channels.ebay.matches.readOnly": "Your eBay connection is read-only. Review access before linking listings.",
   "channels.ebay.matches.access": "Review eBay access",
+  "channels.ebay.matches.legacy.title": "Listings made outside Chase Sets",
+  "channels.ebay.matches.legacy.intro":
+    "These were made in Seller Hub or another tool. Chase Sets holds matching stock so it’s never listed twice.",
+  "channels.ebay.matches.legacy.none": "No other active eBay listings.",
+  "channels.ebay.matches.legacy.unreadable":
+    "We couldn’t read your eBay listings. Nothing was moved, and stock that could match them stays held. Check again later.",
+  "channels.ebay.matches.legacy.deferred":
+    "This check stopped reading your eBay listings to stay within eBay’s request limits. Nothing was moved, and stock that could match them stays held. Check again later.",
+  "channels.ebay.matches.deferred.seller-cooldown":
+    "You checked eBay a moment ago, so these are your latest results. Check again in a few minutes.",
+  "channels.ebay.matches.deferred.seller-daily":
+    "You’ve used today’s eBay checks for this account, so these are your latest results. Check again tomorrow.",
+  "channels.ebay.matches.deferred.app-daily":
+    "Chase Sets has reached today’s eBay request limit, so these are your latest results. Check again tomorrow.",
+  "channels.ebay.matches.legacy.needs_access":
+    "Reconnect eBay so Chase Sets can check listings made in Seller Hub or other tools. Until then, only stock Chase Sets already manages is published.",
+  "channels.ebay.matches.legacy.reconnect": "Reconnect eBay",
+  "channels.ebay.matches.legacy.can_move": "Can move to Chase Sets: {count}",
+  "channels.ebay.matches.legacy.stay": "Stay on eBay: {count}",
+  "channels.ebay.matches.legacy.in_stock": "In your inventory: {count}",
+  "channels.ebay.matches.legacy.not_in_stock": "Not found in your inventory",
+  "channels.ebay.matches.legacy.variations": "Variations: {count}",
+  "channels.ebay.matches.legacy.move_title": "Move listings to Chase Sets",
+  "channels.ebay.matches.legacy.move_intro":
+    "eBay keeps each listing live and moves it to the Inventory API, so Chase Sets can update its price and stock. Nothing is relisted. After a move, Seller Hub can’t change that listing’s buyer requirements or upgrades such as a bold title.",
+  "channels.ebay.matches.legacy.move_limit": "You can move up to 25 listings at a time.",
+  "channels.ebay.matches.legacy.confirm": "I understand that moving a listing can’t be undone",
+  "channels.ebay.matches.legacy.move": "Move selected listings",
+  "channels.ebay.matches.legacy.unconfirmed": "Confirm that moving can’t be undone, then move the listings again.",
+  "channels.ebay.matches.legacy.staying": "Why some listings stay on eBay",
+  "channels.ebay.matches.legacy.blocker.format":
+    "Auctions and classified ads can’t move. Let it end on eBay, then list the item from Chase Sets.",
+  "channels.ebay.matches.legacy.blocker.marketplace":
+    "Listed on another eBay site. Manage it there; Chase Sets lists on eBay US.",
+  "channels.ebay.matches.legacy.blocker.on-hold":
+    "eBay is reviewing this listing. Resolve any issue in Seller Hub, then check again.",
+  "channels.ebay.matches.legacy.blocker.variations":
+    "Listings with variations stay on eBay. Keep managing it in Seller Hub.",
+  "channels.ebay.matches.legacy.blocker.missing-sku":
+    "Add a custom label (SKU) to this listing in Seller Hub, then check again.",
+  "channels.ebay.matches.legacy.blocker.lot": "Lots stay on eBay. Keep managing it in Seller Hub.",
+  "channels.ebay.matches.legacy.blocker.price": "Give it a fixed price in US dollars in Seller Hub, then check again.",
+  "channels.ebay.matches.legacy.blocker.quantity":
+    "Set the quantity available in Seller Hub (1 for a graded card), then check again.",
+  "channels.ebay.matches.legacy.blocker.grading":
+    "Add the grader, grade and certificate number in Seller Hub, then check again.",
+  "channels.ebay.matches.legacy.blocker.duplicate":
+    "This graded card is listed more than once on eBay. End the extra listing in Seller Hub.",
+  "channels.ebay.matches.legacy.blocker.listed-twice":
+    "This item is already on another live eBay listing. End the extra listing in Seller Hub, then check again.",
+  "channels.ebay.matches.legacy.blocker.unmatched":
+    "This exact card isn’t in your inventory. Add it to your inventory, then check again.",
+  "channels.ebay.matches.legacy.blocker.stock":
+    "Your inventory doesn’t have this copy in the listed quantity and grade. Correct the listing or your inventory, then check again.",
+  "channels.ebay.matches.legacy.moved": "Moved {count} listings. Check again to link them to your inventory.",
+  "channels.ebay.matches.legacy.moved_single": "Moved 1 listing. Check again to link it to your inventory.",
+  "channels.ebay.matches.legacy.refused":
+    "eBay didn’t move this listing (error {code}). It usually needs business policies with immediate payment and an item location; set them in Seller Hub, then check again.",
+  "channels.ebay.matches.legacy.refused_later": "eBay didn’t move this listing. Try again later.",
+  "channels.ebay.matches.legacy.uncertain":
+    "We couldn’t confirm every move. Check again to see which listings moved; Chase Sets doesn’t retry a move on its own.",
   "channels.ebay.awaiting": "Complete consent on eBay. You will return here when you finish.",
   "channels.ebay.tryAgain": "We could not confirm authorization. Review the permissions and try again.",
   "channels.ebay.setupRequired":
-    "This connection is not active and cannot publish listings. Complete seller setup before activating it. Reauthorizing does not complete setup.",
+    "Choose your policies and locations to finish connecting. Nothing is listed on eBay until you do.",
   "channels.ebay.unconfirmed":
     "Chase Sets has removed the credentials for this connection. eBay revocation is unconfirmed. Remove Chase Sets access in your eBay account settings.",
   "channels.ebayDeletion.title": "eBay account-deletion lookup",
@@ -96,6 +200,8 @@ export const channelsEnglishTranslations = {
     "Both counts must be zero before Production Save. Operator-held data must be checked separately.",
   "channels.connections.connect": "Connect a channel",
   "channels.connections.provider": "Sales Channel",
+  "channels.connections.providerName.ebay": "eBay",
+  "channels.connections.providerName.tcgplayer": "TCGplayer",
   "channels.connections.setup": "Connection setup",
   "channels.connections.locations": "Storage locations",
   "channels.connections.activate": "Activate",
@@ -107,6 +213,10 @@ export const channelsEnglishTranslations = {
   "channels.attention.orderCancelled": "This order was canceled on TCGplayer. Inventory has not been reversed.",
   "channels.attention.orderInSnapshotInterval":
     "This order was sold around your last TCGplayer stock read, so its sale was not recorded automatically. Check each item's quantity.",
+  "channels.attention.ebayOrderCancelled":
+    "This order was canceled on eBay after its sale was recorded. Put the item back in stock if you still have it.",
+  "channels.attention.ebayOrderInCheckInterval":
+    "This eBay order came in while your listings were being checked, so its sale was not recorded automatically. Check the item's quantity.",
   "channels.attention.orderBackdated": "This sale was recorded after the expected reporting window.",
   "channels.attention.ordersCount": "Order issues needing attention: {orderCount}.",
   "channels.attention.ordersOverflow": "Order issues needing attention: more than {orderCount}.",
@@ -259,6 +369,7 @@ export const channelsEnglishTranslations = {
   "channels.manualSync.title": "Manual TCGplayer sync",
   "channels.manualSync.description":
     "Download the exact Staged batch, upload it in TCGplayer, then ingest the resulting export for verification.",
+  "channels.manualSync.fallback.summary": "Use manual sync only if automatic sync can't run",
   "channels.manualSync.staged.title": "Staged: changes were proven and are moving to Live",
   "channels.manualSync.staged.description":
     "Your connector proved these changes in TCGplayer Staged. It will move them to Live automatically when the next check is ready.",
@@ -385,8 +496,10 @@ export const channelsEnglishTranslations = {
   "channels.ebay.setup.retry": "Reload the current lists and try again. No partial selection is saved.",
   "channels.ebay.setup.incomplete": "eBay returned an incomplete list",
   "channels.ebay.setup.empty":
-    "Create the missing policies or inventory locations in eBay Seller Hub, and add an active Chase storage location before selecting setup.",
-  "channels.ebay.setup.sellerHub": "Open Sandbox Seller Hub",
+    "Create the missing policies in eBay Seller Hub, and add an active Chase storage location, before selecting setup.",
+  "channels.ebay.setup.needsAccess":
+    "This eBay account has no inventory location yet. Renew access and Chase Sets can create one from your storage location.",
+  "channels.ebay.setup.sellerHub": "Open Seller Hub",
   "channels.ebay.setup.fulfillment": "Fulfillment policy",
   "channels.ebay.setup.payment": "Payment policy",
   "channels.ebay.setup.return": "Return policy",
@@ -394,9 +507,20 @@ export const channelsEnglishTranslations = {
   "channels.ebay.setup.unpaired": "Not paired",
   "channels.ebay.setup.pairs": "Pair at least one Chase storage location with an eBay inventory location.",
   "channels.ebay.setup.location": "eBay inventory location",
+  "channels.ebay.setup.createLocation": "Create a new eBay location",
+  "channels.ebay.setup.willCreate": "Chase Sets will create your eBay location from:",
+  "channels.ebay.setup.createNote":
+    "A new eBay location gets the storage location's name, postal code and country. Chase Sets does not send eBay the street address.",
+  "channels.ebay.setup.locationPermission":
+    "eBay does not let Chase Sets create a location yet. Renew access, or choose a location you already have on eBay.",
+  "channels.ebay.setup.locationAddress":
+    "eBay cannot use this storage location's address. Check its postal code and two-letter country code, then save again.",
+  "channels.ebay.setup.locationUnconfirmed":
+    "eBay does not show the new location yet. Wait a moment, then save again. It will not be created twice.",
   "channels.ebay.setup.addPair": "Add location pair",
   "channels.ebay.setup.activate": "Save selection and activate",
+  "channels.ebay.setup.change": "Change policies and locations",
   "channels.ebay.setup.replace": "Replace selection",
-  "channels.ebay.setup.activated": "Sandbox connection activated",
+  "channels.ebay.setup.activated": "eBay is connected",
   "channels.ebay.setup.saved": "These policies and location pairs are the current selection.",
 } as const;

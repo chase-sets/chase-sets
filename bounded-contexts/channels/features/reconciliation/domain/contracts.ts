@@ -75,6 +75,9 @@ export type ChannelDriftObservation = Omit<ChannelDriftObservationV1, "observed"
     observed: ChannelObservedListing | ChannelObservedMaterial;
   }>;
 
+/** Why a readable snapshot still cannot be compared: Chase Sets' own record of applied listings is unusable. */
+export const APPLIED_MEMBERSHIP_UNAVAILABLE = "applied-membership-unavailable";
+
 /** The evidence reader owns freshness and applied membership. Local snapshot totals never prove provider census. */
 export type ClaimedChannelStateRead = Readonly<{
   sourceAuthority: ChannelSourceAuthority;
@@ -208,13 +211,17 @@ export type ChannelReconciliationRunResult = Readonly<{
   clean: boolean;
 }>;
 
+/** `reasons` lets a recovery name the open drift failure it closes. */
+export type ReconciliationHealthAuthority = Pick<ChannelHealthSnapshot, "policyRevision" | "evaluationGeneration"> &
+  Partial<Pick<ChannelHealthSnapshot, "reasons">>;
+
 export interface ChannelReconciliationServices {
   reconcileConnection(
     input: Readonly<{
       connectionId: string;
       registry: ChannelProviderRegistry;
       sourceAttempt: number;
-      healthAuthority: Pick<ChannelHealthSnapshot, "policyRevision" | "evaluationGeneration"> | null;
+      healthAuthority: ReconciliationHealthAuthority | null;
     }>,
     context: EventStoreContext,
   ): Promise<ChannelReconciliationRunResult>;
@@ -222,7 +229,7 @@ export interface ChannelReconciliationServices {
     input: Readonly<{
       registry: ChannelProviderRegistry;
       sourceAttempt: number;
-      healthAuthority?: Pick<ChannelHealthSnapshot, "policyRevision" | "evaluationGeneration"> | null;
+      healthAuthority?: ReconciliationHealthAuthority | null;
       readConnectionHealth?: ConnectionHealthServices["readConnectionHealth"];
       limit?: number;
     }>,
@@ -265,7 +272,7 @@ export type ChannelReconciliationRuntimeDependencies = Readonly<{
     input: Readonly<{
       connectionId: string;
       observedAt: string;
-      maxListings: number;
+      externalListingIds: readonly string[];
       snapshots: readonly import("./snapshot-age").SnapshotAgeMetadata[];
       freshness: ClaimedChannelStateRead["freshness"];
     }>,

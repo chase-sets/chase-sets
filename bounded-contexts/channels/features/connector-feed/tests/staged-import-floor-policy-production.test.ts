@@ -9,6 +9,7 @@ import * as policy from "../domain/staged-import-dispatch-policy";
 import * as contracts from "../domain/contracts";
 import * as oauth from "../../../support/request-support/connector-oauth";
 import * as sellerBinding from "../../tcgplayer-orders/read-model/seller-binding";
+import * as liveBasis from "../api/staged-live-basis";
 import { evaluate } from "../../connector-client/tests/coordinator-mutation-support";
 import { createStagedImportDispatchPolicyRoutes } from "../api/staged-import-dispatch-policy-routes";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
@@ -85,6 +86,7 @@ describe("staged-import producer fresh transactional resolver controls", () => {
         "../domain/contracts": contracts,
         "../../../support/request-support/connector-oauth": oauth,
         "../../tcgplayer-orders/read-model/seller-binding": sellerBinding,
+        "./staged-live-basis": liveBasis,
       });
       resolve = result.resolveStagedImportDispatchPolicy as typeof resolveStagedImportDispatchPolicy;
     }

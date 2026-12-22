@@ -4,10 +4,6 @@
     {
       "file": "bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-risk-source-projection.ts",
       "count": 9
-    },
-    {
-      "file": "bounded-contexts/settlement/features/wallets/integrations/payment-source/payment-source-projection.ts",
-      "count": 1
     }
   ],
   "revisionMigration": "20261104_settlement_account_risk_source_revision",

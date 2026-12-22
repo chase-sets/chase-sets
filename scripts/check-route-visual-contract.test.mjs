@@ -48,12 +48,33 @@ describe("route visual contract", () => {
     });
   });
 
+  it("requires executable visual evidence hooks", () => {
+    const contract = JSON.parse(
+      readFileSync(path.resolve("packages/design-system/ROUTE_VISUAL_CONTRACT.json"), "utf8"),
+    );
+    expect(contract.evidence.scriptRequirements).toEqual(["screenshot", "forced-colors", "reduced-motion"]);
+  });
+
   it("requires every route to declare its rendered interaction assertions", () => {
     const contract = JSON.parse(
       readFileSync(path.resolve("packages/design-system/ROUTE_VISUAL_CONTRACT.json"), "utf8"),
     );
     for (const route of contract.routes) {
       expect(route.assertions).toEqual(["landmark", "focus", "overflow", "actions", "states"]);
+    }
+  });
+
+  it("requires every route to name concrete capture markers for rendered states", () => {
+    const contract = JSON.parse(
+      readFileSync(path.resolve("packages/design-system/ROUTE_VISUAL_CONTRACT.json"), "utf8"),
+    );
+    for (const route of contract.routes) {
+      expect(route.stateEvidence.loading).toContain("recordLoadingEvidence");
+      expect(route.stateEvidence.ready.length).toBeGreaterThan(0);
+      for (const [state, markers] of Object.entries(route.stateEvidence)) {
+        expect(["loading", "ready", "empty", "error"]).toContain(state);
+        expect(markers.every((marker) => typeof marker === "string" && marker.length > 0)).toBe(true);
+      }
     }
   });
 });

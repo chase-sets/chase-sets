@@ -239,11 +239,33 @@ describeDb("live-export-producer", () => {
     await expect(verifyExclusion(capabilityIgnoredStore())).rejects.toThrow("incapable-connector-received-live-export");
   });
 
-  it("live-export-schedule-due-boundary: stale listing facts cannot override paused, held, revoked or unpaired admission", async () => {
+  it("live-export-held-recovery: a connection held for its health still fetches the Live export and no listing write", async () => {
     at(0);
+    await h.enqueue("held_listing");
     held = true;
+    expect(await tick()).toBe(1);
+    const reservation = await claim({ capabilities: ["publish", "tcgplayer-live-export"] });
+    expect(reservation?.operations.map((operation) => operation.operationKind)).toEqual(["tcgplayer-live-export"]);
+    expect(await claim({ capabilities: ["publish"] })).toBeNull();
+    expect(
+      (await h.db.query("SELECT status,attempt_count FROM channel_outbound_operations ORDER BY operation_id")).rows,
+    ).toEqual([{ status: "pending", attempt_count: 0 }]);
+  });
+
+  it("live-export-held-recovery: an operator stop holds a Live export that is already scheduled", async () => {
+    at(0);
+    expect(await tick()).toBe(1);
+    await h.operatorStop([target.connectionId]);
+    expect(await claim()).toBeNull();
+    await h.operatorStop([]);
+    expect((await claimed()).reservation.operations).toHaveLength(1);
+  });
+
+  it("live-export-schedule-due-boundary: stale listing facts cannot override paused, stopped, revoked or unpaired admission", async () => {
+    at(0);
+    await h.operatorStop([target.connectionId]);
     expect(await tick()).toBe(0);
-    held = false;
+    await h.operatorStop([]);
     await h.pause();
     // Synthetic stale listing-publication facts cannot override the connection admission row.
     await h.db.query("UPDATE channels_connection_facts SET status='active' WHERE connection_id=$1", [

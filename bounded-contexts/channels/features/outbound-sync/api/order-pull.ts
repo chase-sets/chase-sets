@@ -1,6 +1,10 @@
 import { withPgTransaction, type PgQueryable } from "@chase-sets/event-core-postgres";
 import type { ChannelProviderIdentity, ChannelProviderRegistry } from "../../publication-port/domain/contracts";
-import { assertAdditionalOutboundHold, resolveConnectionExecutionAdmission } from "../domain/admission";
+import {
+  assertAdditionalOutboundHold,
+  readsAdmittedUnderHold,
+  resolveConnectionExecutionAdmission,
+} from "../domain/admission";
 import {
   OutboundSyncError,
   type ClaimedOperationClaimant,
@@ -215,7 +219,7 @@ async function scheduleConnectionPull(
     db,
   );
   assertAdditionalOutboundHold(hold);
-  if (hold.held) return false;
+  if (!readsAdmittedUnderHold(hold).orderPull) return false;
   const paired = await db.query(
     `SELECT pairing_id FROM channel_connector_pairings
      WHERE connection_id = $1 AND state = 'paired' FOR SHARE`,

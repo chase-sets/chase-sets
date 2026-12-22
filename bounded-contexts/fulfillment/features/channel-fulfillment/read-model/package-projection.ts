@@ -37,16 +37,25 @@ export type ChannelPackageReadModel = Readonly<{
   members: readonly PackageMemberReadModel[];
 }>;
 
-export async function readChannelPackagePages(db: PgQueryable, packageIds: readonly string[]) {
-  if (!packageIds.length)
-    return new Map<string, Pick<ChannelPackageReadModel, "version" | "packing" | "dispatchedAt">>();
+export type ChannelPackagePage = Pick<
+  ChannelPackageReadModel,
+  "version" | "packing" | "dispatchedAt" | "trackingIdentifier" | "members"
+>;
+
+export async function readChannelPackagePages(
+  db: PgQueryable,
+  packageIds: readonly string[],
+): Promise<ReadonlyMap<string, ChannelPackagePage>> {
+  if (!packageIds.length) return new Map();
   const result = await db.query<{
     package_id: string;
     package_version: number;
     packing: ChannelPackageReadModel["packing"];
     dispatched_at: string | null;
+    tracking_identifier: string | null;
+    members: readonly PackageMemberReadModel[];
   }>(
-    `SELECT package_id, package_version, packing, dispatched_at
+    `SELECT package_id, package_version, packing, dispatched_at, tracking_identifier, members
        FROM fulfillment_channel_package_pages
       WHERE package_id = ANY($1::text[])`,
     [packageIds],
@@ -54,7 +63,13 @@ export async function readChannelPackagePages(db: PgQueryable, packageIds: reado
   return new Map(
     result.rows.map((row) => [
       row.package_id,
-      { version: row.package_version, packing: row.packing, dispatchedAt: row.dispatched_at },
+      {
+        version: row.package_version,
+        packing: row.packing,
+        dispatchedAt: row.dispatched_at,
+        trackingIdentifier: row.tracking_identifier,
+        members: row.members,
+      },
     ]),
   );
 }
@@ -267,7 +282,7 @@ export function buildChannelPackageProjectionHandlers(db: PgQueryable) {
              members=(SELECT COALESCE(jsonb_agg(
                CASE WHEN member->>'recordId'=$4 THEN
                  jsonb_set(member,'{writeBacks}',COALESCE(member->'writeBacks','[]'::jsonb) || jsonb_build_array(jsonb_build_object(
-                   'kind',$5,'labelReference',$6,'attemptKey',$7,'state','pending','at',$3
+                   'kind',$5::text,'labelReference',$6::text,'attemptKey',$7::text,'state','pending','at',$8::text
                  )))
                ELSE member END
              ),'[]'::jsonb) FROM jsonb_array_elements(members) member)
@@ -280,6 +295,7 @@ export function buildChannelPackageProjectionHandlers(db: PgQueryable) {
           data.kind,
           data.labelReference,
           data.attemptKey,
+          data.occurredAt,
         ],
       );
     },
@@ -291,9 +307,9 @@ export function buildChannelPackageProjectionHandlers(db: PgQueryable) {
                CASE WHEN member->>'recordId'=$4 THEN
                  jsonb_set(member,'{writeBacks}',COALESCE((SELECT jsonb_agg(
                    CASE WHEN write_back->>'attemptKey'=$5
-                     THEN write_back || jsonb_build_object('state',$6,'at',$7)
-                       || CASE WHEN $8::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('reason',$8) END
-                       || CASE WHEN $9::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('operationId',$9) END
+                     THEN write_back || jsonb_build_object('state',$6::text,'at',$7::text)
+                       || CASE WHEN $8::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('reason',$8::text) END
+                       || CASE WHEN $9::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('operationId',$9::text) END
                      ELSE write_back END
                  ) FROM jsonb_array_elements(COALESCE(member->'writeBacks','[]'::jsonb)) write_back),'[]'::jsonb))
                ELSE member END

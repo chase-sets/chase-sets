@@ -1,4 +1,20 @@
-import type { ChannelDriftClassification, ChannelDriftObservation } from "./contracts";
+import type { ChannelDriftClassification, ChannelDriftObservation, ChannelSourceAuthority } from "./contracts";
+
+/**
+ * A complete census collects every row it declares. Present rows are the managed part of one stored snapshot,
+ * so they may be fewer than the snapshot holds but never more.
+ */
+export function localRowCountsAgree(
+  authority: Extract<ChannelSourceAuthority, { kind: "complete" | "present-rows" }>,
+): boolean {
+  const total = authority.kind === "complete" ? authority.authorityTotal : authority.snapshotRowTotal;
+  return (
+    Number.isSafeInteger(total) &&
+    Number.isSafeInteger(authority.collectedCount) &&
+    authority.collectedCount >= 0 &&
+    (authority.kind === "complete" ? authority.collectedCount === total : authority.collectedCount <= total)
+  );
+}
 
 export function classifyChannelDrift(observation: ChannelDriftObservation): ChannelDriftClassification {
   const authority = observation.sourceAuthority;
@@ -7,16 +23,14 @@ export function classifyChannelDrift(observation: ChannelDriftObservation): Chan
 
   const revisionUnavailable = observation.observed.revision === null;
   if (authority.kind === "present-rows" && !revisionUnavailable) return "source-unavailable";
-  const materialRowTotal = authority.kind === "complete" ? authority.authorityTotal : authority.snapshotRowTotal;
   if (
     revisionUnavailable &&
     (!observation.expectedMaterialIdentity ||
       observation.observed.materialIdentity !== observation.expectedMaterialIdentity ||
       observation.expectedPrice.currency !== "USD" ||
       observation.observed.price.currency !== "USD" ||
-      !Number.isSafeInteger(materialRowTotal) ||
-      materialRowTotal < 1 ||
-      authority.collectedCount !== materialRowTotal ||
+      authority.collectedCount < 1 ||
+      !localRowCountsAgree(authority) ||
       !Number.isSafeInteger(observation.observed.price.amountMinor) ||
       observation.observed.price.amountMinor < 0 ||
       !Number.isSafeInteger(observation.observed.quantity) ||

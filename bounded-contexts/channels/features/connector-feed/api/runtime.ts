@@ -45,6 +45,7 @@ import {
   type ConnectorAuthority,
   type ConnectorIdentity,
   type ConnectorOperation,
+  connectorGrantorActive,
   type ConnectorPairingDetail,
 } from "../domain/contracts";
 
@@ -238,7 +239,7 @@ export function createConnectorFeedRuntime(
     return transact(input, async (db, state) => {
       identify({ connectionId: input.connectionId, pairingId: null });
       const before = await latest(db, input.connectionId);
-      await readAuthorityLocked(db, input, state);
+      const authority = await readAuthorityLocked(db, input, state);
       const pairing = await latest(db, input.connectionId);
       identify({ connectionId: input.connectionId, pairingId: pairing?.pairing_id ?? null });
       const expired = before?.state === "code" && new Date(before.code_expires_at).getTime() <= now().getTime();
@@ -246,21 +247,38 @@ export function createConnectorFeedRuntime(
         "SELECT last_seen_at FROM channel_connector_liveness_authority WHERE connection_id=$1",
         [input.connectionId],
       );
+      const shown = expired ? "expired" : !pairing || pairing.state === "closed" ? "unpaired" : pairing.state;
       return {
-        state: expired ? "expired" : !pairing || pairing.state === "closed" ? "unpaired" : pairing.state,
+        state: shown,
         pairingId: pairing?.pairing_id ?? null,
         revision: pairing?.revision ?? null,
         codeExpiresAt: pairing ? new Date(pairing.code_expires_at).toISOString() : null,
         lastSeenAt: liveness.rows[0]?.last_seen_at?.toISOString() ?? null,
+        // A pairing whose grantor left still takes inbound facts but is refused claims and reports.
+        grantorActive: shown === "paired" ? connectorGrantorActive(authority) : null,
       };
     });
   }
-  async function createPairingCode(input: ConnectionQuery, seller: Seller, identify: Identify = ignoreIdentity) {
+  /**
+   * Open a ten-minute pairing request, closing any earlier pairing of the connection. With
+   * `keepPaired`, a connection whose extension is live-paired by a current member is refused with
+   * `conflict` under the same connection lock instead, so a page drawn before the extension paired
+   * cannot undo it. A live pairing whose grantor has left the account is refused claims and
+   * reports, so `keepPaired` lets a current member replace it.
+   */
+  async function createPairingCode(
+    input: ConnectionQuery,
+    seller: Seller,
+    identify: Identify = ignoreIdentity,
+    options: Readonly<{ keepPaired?: boolean }> = {},
+  ) {
     await sellerAllowed(seller, input);
     return transact(input, async (db, state) => {
       identify({ connectionId: input.connectionId, pairingId: null });
       if (state.status !== "active" && state.status !== "paused")
         throw new ConnectorPairingError("authorization-refused");
+      if (options.keepPaired && connectorGrantorActive(await readAuthorityLocked(db, input, state)) === true)
+        throw new ConnectorPairingError("conflict");
       const previous = await latest(db, input.connectionId);
       if (previous) await close(db, previous);
       const pairingId = `pair_${randomUUID()}`;
@@ -456,6 +474,12 @@ export function createConnectorFeedRuntime(
     context: EventStoreContext,
     remoteRevocation: "unconfirmed",
   ) => disconnect(input, context, db, remoteRevocation);
+  /** The live grant behind a connector's token for this connection. Work still needs `withAuthority`. */
+  async function verifyCredential(input: Readonly<{ token: string; connectionId: string }>) {
+    const grant = await oauth().resolveToken(input.token);
+    if (!grant || grant.connectionId !== input.connectionId) throw new ConnectorPairingError("invalid-credential");
+    return grant;
+  }
   async function withAuthority<T>(
     input: Readonly<{ token: string; connectionId: string; operation: ConnectorOperation }>,
     work: (authority: ConnectorAuthority, db: PgQueryable, accessExpiresAtMs: number) => Promise<T>,
@@ -466,8 +490,7 @@ export function createConnectorFeedRuntime(
     const connectionId = connectorString(checked.connectionId);
     if (!connectorOperations.some((operation) => operation === checked.operation))
       throw new ConnectorPairingError("invalid-request");
-    const grant = await oauth().resolveToken(token);
-    if (!grant || grant.connectionId !== connectionId) throw new ConnectorPairingError("invalid-credential");
+    const grant = await verifyCredential({ token, connectionId });
     return transact({ accountId: grant.accountId, connectionId }, async (db, state) => {
       const current = await oauth().resolveToken(token);
       const authority = await readAuthorityLocked(db, { accountId: grant.accountId, connectionId }, state);
@@ -560,6 +583,7 @@ export function createConnectorFeedRuntime(
       });
     },
     readAuthority,
+    verifyCredential,
     withAuthority,
     async withGrantAuthority<T>(
       token: string,

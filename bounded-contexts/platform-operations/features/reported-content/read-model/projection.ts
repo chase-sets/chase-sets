@@ -280,14 +280,3 @@ export function buildPlatformOperationsReportedContentProjectionHandlers(db: PgQ
     },
   };
 }
-
-export function buildReportedContentProjectionHandlers(db: PgQueryable): ProjectorHandlerMap {
-  const marketplaceHandlers = buildMarketplaceReportedContentProjectionHandlers(db);
-  return {
-    // Keep the existing local action projection's inferred membership unchanged.
-    // Operator removal is consumed by the declared Marketplace-source subscription.
-    "marketplace.report.submitted": marketplaceHandlers["marketplace.report.submitted"]!,
-    "marketplace.listing.auto-unlisted": marketplaceHandlers["marketplace.listing.auto-unlisted"]!,
-    ...buildPlatformOperationsReportedContentProjectionHandlers(db),
-  };
-}

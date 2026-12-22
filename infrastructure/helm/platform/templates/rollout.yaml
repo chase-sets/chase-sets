@@ -38,7 +38,23 @@ spec:
       {{- if $component.rollout.canary.trafficRouting.nginx.enabled }}
       trafficRouting:
         nginx:
-          stableIngress: {{ include "chase-sets-platform.rolloutIngressName" (dict "root" $ "name" $name) | quote }}
+          {{- /* Upload routes live in their own Ingresses and take the same canary weight. */ -}}
+          {{- $served := false }}
+          {{- range $.Values.doksIngress.hosts }}
+          {{- range .paths }}
+          {{- if eq .service $name }}
+          {{- $served = true }}
+          {{- end }}
+          {{- end }}
+          {{- end }}
+          {{- $stableIngresses := list (include "chase-sets-platform.rolloutIngressName" (dict "root" $ "name" $name)) }}
+          {{- range $uploadName, $upload := $.Values.doksIngress.uploads }}
+          {{- if and $served (eq $upload.service $name) }}
+          {{- $stableIngresses = append $stableIngresses (include "chase-sets-platform.uploadsIngressName" (dict "root" $ "name" $uploadName)) }}
+          {{- end }}
+          {{- end }}
+          stableIngresses:
+{{ toYaml $stableIngresses | indent 12 }}
       {{- end }}
       steps:
       {{- range $weight := $component.rollout.canary.weights }}

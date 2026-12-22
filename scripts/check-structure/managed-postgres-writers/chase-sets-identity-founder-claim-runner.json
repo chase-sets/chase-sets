@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/identity/features/founders-cohort/read-model/founder-claim-runner",
+  "holds": "The Identity founder claim runner holds Identity's founders cohort claim upsert and the truncating reset, and reads the shared Fact.",
+  "manifest": "33be6d3a2fde25fac0b1c1a9abd9e718203f7495d73a4e1853b77442e52cc482",
+  "consumers": {
+    "examples/founder_claim_runner_parity.rs": "0c00717f4e32f3582654c576b2914c5d017596ad16a7f06fad8381e2f51707f4",
+    "src/lib.rs": "6b99335314bd1880c9088a1ddf9b7950a4eda49236076fa1b4a9c4ab18b7a0f9",
+    "src/postgres.rs": "3ad015501c3887d68d4e3888356e2f5c2c092f4ace3c214f7da83ba7ecb9663b",
+    "src/tests.rs": "d2d3103fecde3b4c348fe00c0b0313d70a3d03e2cb34d338e53c174d1113bfc8"
+  }
+}

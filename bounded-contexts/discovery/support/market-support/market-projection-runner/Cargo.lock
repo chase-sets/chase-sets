@@ -149,6 +149,7 @@ dependencies = [
  "chase-sets-discovery-feed-row-runner",
  "chase-sets-discovery-projection-slugs",
  "chase-sets-projection-runner",
+ "chase-sets-review-scoring-facts",
  "serde_json",
  "tokio",
  "tokio-postgres",
@@ -200,6 +201,13 @@ dependencies = [
  "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
+]
+
+[[package]]
+name = "chase-sets-review-scoring-facts"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

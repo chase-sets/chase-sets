@@ -12,7 +12,7 @@ import { chromeSession } from "./adapters/chrome-session";
 import { chromeAlarms } from "./adapters/chrome-alarms";
 import { chromeIdentity } from "./adapters/chrome-identity";
 import { chromeAction, optionalHosts } from "./adapters/chrome-action";
-import { chromeKeepAlive, chromeRuntime } from "./adapters/chrome-runtime";
+import { chromeKeepAlive, chromeRuntime, type ExternalReceiver } from "./adapters/chrome-runtime";
 import { chromeIndexedDB } from "./adapters/chrome-indexeddb";
 import { connectorTransport } from "./adapters/connector-transport";
 import { connectorHostRegistry } from "./host-registry";
@@ -21,10 +21,13 @@ export function composeConnectorBackground({
   executors: register,
   extensionId,
   redirectUri,
+  unclaimedExternal,
 }: Readonly<{
   executors: (ports: ConnectorExecutorPorts) => readonly ConnectorExecutor[];
   extensionId?: string;
   redirectUri?: string;
+  /** External messages that are not the connection page's pairing request (the operator handoff). */
+  unclaimedExternal?: ExternalReceiver;
 }>) {
   const session = chromeSession();
   const alarms = chromeAlarms();
@@ -81,7 +84,7 @@ export function composeConnectorBackground({
     alarms,
     identity: chromeIdentity(),
     action: chromeAction(readAccess, messaging, grant),
-    runtime: chromeRuntime(),
+    runtime: chromeRuntime(unclaimedExternal),
     sweep: retentionStore,
     transport: {
       platformOrigin,

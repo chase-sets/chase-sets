@@ -74,6 +74,7 @@ function fixture() {
   const refresh = vi.fn(async () => tokens);
   const maintenance = createEbayCredentialRefresh({
     db,
+    environment: "sandbox",
     now: () => at,
     health,
     credentials,

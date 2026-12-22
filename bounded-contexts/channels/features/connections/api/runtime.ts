@@ -209,11 +209,7 @@ export function createChannelConnectionRuntime(
       if (loaded.state.status === "disconnected") throw new ChannelConnectionError("connection-disconnected");
       if (
         loaded.state.status !== "pending-setup" &&
-        !(
-          loaded.state.providerKey === "ebay" &&
-          loaded.state.environment === "sandbox" &&
-          loaded.state.status === "active"
-        )
+        !(loaded.state.providerKey === "ebay" && loaded.state.status === "active")
       )
         throw new ChannelConnectionError("invalid-transition");
       const declaration = await resolveSetup(loaded.state.providerKey!, loaded.state.environment!);

@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { chromium, expect, test, type BrowserContext, type Worker } from "@playwright/test";
+import { chromium, expect, test, type BrowserContext, type Frame, type Page, type Worker } from "@playwright/test";
 import { build } from "vite";
 import {
   TCGPLAYER_CONNECTOR_EXTENSION_ID,
@@ -158,6 +158,7 @@ test("extension-deterministic-build-and-thin-root", () => {
       "https://order-management-api.tcgplayer.com/*",
       "https://sp-api.tcgplayer.com/*",
     ],
+    externally_connectable: { matches: [`${platform.origin}/*`] },
     action: { default_title: "unpaired" },
     content_security_policy: { extension_pages: "script-src 'self'; object-src 'none'" },
   });
@@ -240,6 +241,64 @@ for (const error of closedErrors)
     await expect.poll(() => worker.evaluate(() => chrome.action.getTitle({}))).toBe("unpaired");
     expect(platform.observation()).toMatchObject({ cookieArrived: true, queryClosed: true, tokenCount: 0 });
   });
+
+/** What a page gets from asking the extension, or why it could not ask. */
+function askExtension(from: Page | Frame, message: unknown) {
+  return from.evaluate(
+    async ([extension, sent]) => {
+      const runtime = Reflect.get(Reflect.get(globalThis, "chrome") ?? {}, "runtime");
+      const send = runtime ? Reflect.get(runtime, "sendMessage") : undefined;
+      if (typeof send !== "function") return "unreachable";
+      try {
+        return (await Reflect.apply(send, runtime, [extension, sent])) as unknown;
+      } catch {
+        return "unanswered";
+      }
+    },
+    [TCGPLAYER_CONNECTOR_EXTENSION_ID, message] as const,
+  );
+}
+
+test("extension-external-pairing-chromium-probe", async () => {
+  platform.select("success");
+  const { worker, page } = await launch();
+  const own = `${platform.origin}/account/channels/connection_synthetic`;
+  const request = { type: "pair-pending-request", connectionId: "connection_synthetic" };
+  const answered = expect.objectContaining({ outcome: expect.anything() });
+  // A page off the platform origin has no way to message the extension.
+  expect(await askExtension(page, request)).toBe("unreachable");
+  // On the platform origin, only the connection's own top-level page is accepted, and only that message.
+  await page.goto(`${platform.origin}/account/channels/connection_other`);
+  expect(await askExtension(page, request)).toEqual({ outcome: "refused" });
+  await page.goto(own);
+  expect(await askExtension(page, { ...request, code: "SYNTHETIC_PAIRING_CODE" })).toEqual({ outcome: "refused" });
+  expect(await askExtension(page, { action: "pair-handoff" })).not.toEqual(answered);
+  await page.evaluate(
+    (source) =>
+      new Promise<void>((loaded) => {
+        const frame = document.createElement("iframe");
+        frame.addEventListener("load", () => loaded(), { once: true });
+        frame.src = source;
+        document.body.append(frame);
+      }),
+    own,
+  );
+  const framed = page.frames().find((frame) => frame !== page.mainFrame());
+  if (!framed) throw new Error("connection-frame-missing");
+  expect(await askExtension(framed, request)).toEqual({ outcome: "refused" });
+  expect(platform.observation().authorizeCount).toBe(0);
+  expect(await worker.evaluate(() => chrome.action.getTitle({}))).toBe("unpaired");
+  // The connection's own page runs the action click's Pair and learns only how it ended.
+  expect(await askExtension(page, request)).toEqual({ outcome: "paired" });
+  expect(platform.observation()).toEqual({
+    authorizeCount: 1,
+    tokenCount: 1,
+    cookieArrived: true,
+    queryClosed: true,
+    tokenClosed: true,
+  });
+  expect(await worker.evaluate(() => chrome.action.getTitle({}))).toBe("paired-idle");
+});
 
 test("extension-popup-less-contract default_popup mutant prevents actual action pairing", async () => {
   platform.select("success");

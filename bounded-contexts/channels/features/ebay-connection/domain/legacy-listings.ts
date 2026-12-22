@@ -1,0 +1,134 @@
+// Listings the seller made outside the Inventory API (Seller Hub, the Trading
+// API or older tools). Inventory discovery cannot see them, so the listing
+// census reads them separately and holds the matching stock. eBay's
+// bulkMigrateListing moves an eligible fixed-price listing into the Inventory
+// API once, after which the ordinary link and manage flow applies.
+
+export type EbayLegacyItem = Readonly<{
+  // sha256 of the seller's SKU, like an Inventory offer's variation. Null when
+  // the item has no custom label (SKU), which eBay requires for a move.
+  variation: string | null;
+  product: string | null;
+  quantity: number | null;
+  priceUsd: string | null;
+  certificate: string | null;
+  // A graded card states its grader, grade and certificate together.
+  graded: "complete" | "partial" | "none";
+}>;
+
+export type EbayLegacyListing = Readonly<{
+  listingId: string;
+  title: string | null;
+  format: string | null;
+  marketplace: string | null;
+  onHold: boolean;
+  lotSize: number | null;
+  items: readonly EbayLegacyItem[];
+}>;
+
+export type LegacyCensus =
+  | Readonly<{ status: "complete"; listings: readonly EbayLegacyListing[] }>
+  // The grant predates the census scope: nothing outside the Inventory API is known.
+  | Readonly<{ status: "needs-access" }>
+  // eBay answered in a shape Chase Sets does not recognize: nothing is known,
+  // nothing moves and matching stock stays held.
+  | Readonly<{ status: "unreadable" }>
+  // The check ran out of its reserved listing census calls before finishing.
+  | Readonly<{ status: "deferred" }>;
+
+export type LegacyBlocker =
+  | "format"
+  | "marketplace"
+  | "on-hold"
+  | "variations"
+  | "missing-sku"
+  | "lot"
+  | "price"
+  | "quantity"
+  | "grading"
+  // The same graded certificate appears on more than one eBay listing.
+  | "duplicate"
+  // The same SKU, product or Chase Sets stock is already on another live eBay
+  // listing (through the Inventory API or outside it): moving this one would
+  // leave two listings selling one copy.
+  | "listed-twice"
+  // No exact Catalog product with these options is in the seller's inventory.
+  | "unmatched"
+  // The inventory has the product but not this copy in the listed quantity and grade.
+  | "stock";
+
+// Moves at most this many listings per confirmation (five per eBay request).
+export const maximumAdoptions = 25;
+export const adoptionBatch = 5;
+
+// eBay moves only fixed-price listings whose every item has a SKU. Chase Sets
+// links one offer to one physical item, so it moves single-item US listings
+// it could then manage: a lot or a multi-variation listing stays on eBay.
+export function legacyBlocker(
+  listing: EbayLegacyListing,
+): Exclude<LegacyBlocker, "duplicate" | "listed-twice" | "unmatched" | "stock"> | null {
+  if (listing.format !== "FIXED_PRICE") return "format";
+  if (listing.marketplace !== "EBAY_US") return "marketplace";
+  if (listing.onHold) return "on-hold";
+  if (listing.items.length !== 1) return "variations";
+  const item = listing.items[0]!;
+  if (!item.variation) return "missing-sku";
+  if (listing.lotSize !== null && listing.lotSize !== 1) return "lot";
+  if (!item.priceUsd) return "price";
+  if (item.quantity === null || item.quantity < 1 || (item.certificate !== null && item.quantity !== 1))
+    return "quantity";
+  if (item.graded === "partial") return "grading";
+  return null;
+}
+// Resumable progress through the census pages, saved with the inventory checkpoint.
+export type LegacyProgress = {
+  cursor: string | null;
+  page: number;
+  total: number | null;
+  done: boolean;
+  listings: EbayLegacyListing[];
+};
+
+// eBay's default limit for sellerListingSearch is 5,000 calls a day per
+// application (developer.ebay.com/develop/api/sell/api_call_limits). The
+// census keeps well under it for the whole app, and spaces each seller's
+// checks so one account cannot spend the day. A check reserves its worst case
+// before it starts and returns what it did not use when it ends.
+export type CensusLimits = Readonly<{
+  // Between two scans the seller asks for (confirmations are not spaced).
+  cooldownSeconds: number;
+  // Checks of any kind per seller in a rolling day.
+  sellerChecksPerDay: number;
+  // Census calls reserved across every seller in a rolling day.
+  appCallsPerDay: number;
+  // Reserved per check: every page of the largest census plus one repeat per attempt.
+  callsPerCheck: number;
+  // The rolling window the daily limits count over.
+  windowSeconds: number;
+}>;
+export const maximumLegacyPages = 30;
+export const censusLimits: CensusLimits = {
+  cooldownSeconds: 120,
+  sellerChecksPerDay: 24,
+  appCallsPerDay: 2000,
+  callsPerCheck: maximumLegacyPages + 3,
+  windowSeconds: 24 * 60 * 60,
+};
+export type CensusDeferral = "seller-cooldown" | "seller-daily" | "app-daily";
+export type CensusUsage = Readonly<{
+  // Seconds since this seller's last scan reservation, or null for none today.
+  sinceScanSeconds: number | null;
+  sellerChecks: number;
+  appCalls: number;
+}>;
+export function censusDeferral(
+  usage: CensusUsage,
+  intent: "scan" | "review" | "manage" | "adopt",
+  limits: CensusLimits = censusLimits,
+): CensusDeferral | null {
+  if (usage.appCalls + limits.callsPerCheck > limits.appCallsPerDay) return "app-daily";
+  if (usage.sellerChecks >= limits.sellerChecksPerDay) return "seller-daily";
+  if (intent === "scan" && usage.sinceScanSeconds !== null && usage.sinceScanSeconds < limits.cooldownSeconds)
+    return "seller-cooldown";
+  return null;
+}

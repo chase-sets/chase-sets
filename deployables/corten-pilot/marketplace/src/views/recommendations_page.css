@@ -84,9 +84,6 @@
 .card > p {
   margin: 0;
 }
-.empty {
-  justify-items: start;
-}
 .banner {
   display: grid;
   gap: var(--space-1);

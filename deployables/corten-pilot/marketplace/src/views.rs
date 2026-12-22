@@ -10,7 +10,7 @@ use platform::{
     section::{PageHeader, Section},
     surface::Surface,
     theme,
-    ui::toasts::Toasts,
+    ui::{empty_state::EmptyState, toasts::Toasts},
 };
 
 use crate::{
@@ -104,7 +104,8 @@ pub use cart_item::{
 };
 pub use channels_page::{
     AutomaticSalesId, AutomaticSalesPanel, ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage,
-    ChannelsPending, EbayCheckPanel, EbayMatchesPage, EbayPage,
+    ChannelsPending, EbayCheckPanel, EbayMatchesPage, EbayPage, EbaySalesId, EbaySalesPanel, ExtensionPairingId,
+    ExtensionPairingPanel,
 };
 pub use checkout_page::{BuyConfirmationPage, CheckoutPage, CheckoutRecovery};
 pub use checkout_start_page::CheckoutStartPage;
@@ -203,6 +204,7 @@ pub const COMPONENTS: &[Component] = &[
 /// makes Record sale's dialog modal.
 pub const INVENTORY: &[Component] = &[
     platform::ui::card::Card,
+    EmptyState,
     PageActions,
     Recovery,
     handlers::COMPONENT,
@@ -211,6 +213,7 @@ pub const INVENTORY: &[Component] = &[
     InventoryPage,
     InventoryItemPage,
     ImportsPage,
+    EmptyState,
     SkuReviewPage,
     platform::ui::badge::Badge,
     crate::ledger::LedgerPage,
@@ -221,8 +224,14 @@ pub const INVENTORY: &[Component] = &[
 
 /// The cart's components (`/account/cart`), and checkout start's page, which a guest's Check out
 /// draws when it cannot start (`checkout_start::cart_as_guest`).
-pub const CART: &[Component] =
-    &[CartItem, CheckoutStartPage, cart_item::handlers::COMPONENT, corten_ui::NumberField, platform::ui::stepper::Stepper];
+pub const CART: &[Component] = &[
+    CartItem,
+    CheckoutStartPage,
+    cart_item::handlers::COMPONENT,
+    corten_ui::NumberField,
+    platform::ui::stepper::Stepper,
+    EmptyState,
+];
 
 /// The offline page (`/offline`), which the service worker keeps for a navigation it cannot make.
 pub const OFFLINE: &[Component] = &[OfflinePage];
@@ -329,7 +338,7 @@ pub const SELLER_LISTING: &[Component] = &[
 
 /// The Sell List (`/account/sell-list`) and the Seller Desk's Offers & sell list (`/account/desk/offers`):
 /// its stylesheet. No script: Decline selected's dialog opens with `command="show-modal"`.
-pub const SELL_LIST: &[Component] = &[SellListPage];
+pub const SELL_LIST: &[Component] = &[SellListPage, EmptyState];
 
 /// Seller checkout (`/checkout/sell/session/{id}`) and its confirmation: their stylesheet. No script:
 /// each saved detail folds its fields under a `<details>`.
@@ -376,17 +385,23 @@ pub const PAYMENT_METHODS: &[Component] =
 /// The account's support (`/account/support`) and a Support Request's participant page
 /// (`/account/support/{id}`), with corten-ui's `CheckboxGroup` on the affected items and
 /// `RequiredWhen` on a partial refund's amount; the handlers check both without a script.
-pub const SUPPORT: &[Component] =
-    &[SupportListPage, SupportPage, corten_ui::CheckboxGroup, corten_ui::RequiredWhen, platform::ui::checkboxes::Checkboxes];
+pub const SUPPORT: &[Component] = &[
+    SupportListPage,
+    SupportPage,
+    corten_ui::CheckboxGroup,
+    corten_ui::RequiredWhen,
+    platform::ui::checkboxes::Checkboxes,
+    EmptyState,
+];
 
 /// The Seller Desk's repricing page (`/account/desk/repricing`), the script that applies an
 /// editor's choice as it changes, and the kit's Stats for the preview's and activity's counts.
 pub const REPRICING: &[Component] = &[RepricingPage, repricing_page::handlers::COMPONENT, platform::ui::stats::Stats];
 /// The pricing recommendations (`/account/repricing`) and the kit's Stats for its signals.
-pub const RECOMMENDATIONS: &[Component] = &[RecommendationsPage, platform::ui::stats::Stats];
+pub const RECOMMENDATIONS: &[Component] = &[RecommendationsPage, platform::ui::stats::Stats, EmptyState];
 /// Pricing health (`/account/desk/pricing-health`).
 pub const PRICING_HEALTH: &[Component] = &[PricingHealthPage];
-pub const CHANNELS: &[Component] = &[ChannelsPage];
+pub const CHANNELS: &[Component] = &[ChannelsPage, EmptyState];
 /// Bulk reprice (`/account/bulk-reprice`) and the kit's Stats for its job's counts.
 pub const BULK_REPRICE: &[Component] = &[BulkRepricePage, platform::ui::stats::Stats];
 

@@ -36,6 +36,56 @@ pub struct Matches {
     pub needs_review: usize,
     pub untouched: usize,
     pub rows: Vec<Listing>,
+    /// Listings made outside the Inventory API; absent from a Channels that predates the census.
+    pub legacy: Option<Legacy>,
+    /// What a confirmed move did, on the screen that confirmed it.
+    pub adoption: Option<Adoption>,
+    /// Why a requested check did not start (`seller-cooldown`, `seller-daily` or `app-daily`): the
+    /// screen is the last result. Absent from a Channels that predates the listing census budget.
+    pub deferred: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Legacy {
+    /// `complete`, `needs-access` (the grant predates the census scope), `unreadable` (eBay answered in a
+    /// shape Channels does not read) or `deferred` (the check ran out of reserved census calls).
+    pub census: String,
+    pub adoptable: usize,
+    pub rows: Vec<LegacyListing>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LegacyListing {
+    pub title: Option<String>,
+    pub price_usd: Option<String>,
+    pub quantity: Option<i64>,
+    pub certificate: Option<String>,
+    #[serde(default)]
+    pub items: usize,
+    /// `matched`, `missing` (an eBay product the inventory does not have), `unknown` or `unmatched`.
+    #[serde(rename = "match")]
+    pub identity: String,
+    #[serde(default)]
+    pub matches: usize,
+    /// Why the listing stays on eBay; none when it can move.
+    pub blocker: Option<String>,
+    pub adopt_key: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Adoption {
+    pub moved: usize,
+    pub refused: Vec<Refusal>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Refusal {
+    pub title: Option<String>,
+    pub error_id: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -73,6 +123,7 @@ pub struct Choices {
     pub intent: String,
     pub proof: String,
     pub confirm_unknown: String,
+    pub confirm_move: String,
 }
 
 pub(crate) async fn page(
@@ -118,6 +169,8 @@ async fn render(
             serde_json::json!({"intent":form.intent,"proof":form.proof,"choices":choices,"confirmUnknown":form.confirm_unknown=="yes"})
         } else if form.intent == "manage" {
             serde_json::json!({"intent":form.intent,"proof":form.proof,"choices":choices})
+        } else if form.intent == "adopt" {
+            serde_json::json!({"intent":form.intent,"proof":form.proof,"choices":choices,"confirm":form.confirm_move=="yes"})
         } else {
             serde_json::json!({"intent":"scan"})
         };
@@ -135,6 +188,7 @@ async fn render(
                 Some("generation-conflict") => t.ebay_matches_stale(),
                 Some("incomplete") => t.ebay_matches_incomplete(),
                 Some("read-only") => t.ebay_matches_read_only(),
+                Some("move-unconfirmed") => t.ebay_matches_legacy_unconfirmed(),
                 _ => t.ebay_matches_failed(),
             };
             (None, StatusCode::CONFLICT, Some(reason))

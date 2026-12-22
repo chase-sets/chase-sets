@@ -68,7 +68,12 @@ export function createScopeSyncCountRuntime(deps: {
     const versions = await deps.profiles.listProfileVersions("scrydex");
     const targets = new Map<string, CountTarget>();
     const mappingsByScope = new Map<string, (typeof membership.mappings)[number][]>();
-    for (const mapping of membership.mappings.filter((mapping) => mapping.provider_key === "scrydex")) {
+    // A no-equivalent disposition carries no provider coordinates and has nothing
+    // to count. It stays in the membership fingerprint, so recording or removing
+    // one still stales a quote.
+    for (const mapping of membership.mappings.filter(
+      (mapping) => mapping.provider_key === "scrydex" && mapping.disposition !== "no-equivalent",
+    )) {
       const entries = mappingsByScope.get(mapping.scope_record_id) ?? [];
       entries.push(mapping);
       mappingsByScope.set(mapping.scope_record_id, entries);

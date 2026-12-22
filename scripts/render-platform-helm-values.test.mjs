@@ -18,7 +18,7 @@ import {
   doksStagingWorkerAutoscaling,
   doksWorkerSearchHostEnv,
   doksWorkerPickerHostEnv,
-  doksWorkerAllocationHostEnv,
+  doksWorkerInventoryHostEnv,
   doksStagingNativeProjectionGroups,
   doksStagingWorkerNativeGroupsEnv,
   doksWorkerCategoryHostEnv,
@@ -322,6 +322,25 @@ describe("render platform Helm values", () => {
       );
     }
   });
+  it("gives the bootstrap Jobs the worker's marketplace indexing decision in every environment", () => {
+    // The scenario seed drains Discovery's feed-row and market projections with
+    // the platform-bootstrap environment while the worker (or its native host) is
+    // quiesced; an unset value reads as indexing on, so both must carry the same one.
+    const base = buildPlatformHelmValues({ repoRoot });
+    const value = (overlay, component) => {
+      const override = overlay?.components?.[component];
+      const find = (env) => env.find((entry) => entry.name === "CHASE_SETS_MARKETPLACE_INDEXING")?.value;
+      // Helm replaces an overlay's env list, so an overlay list alone decides.
+      if (override?.envOverrides?.CHASE_SETS_MARKETPLACE_INDEXING !== undefined)
+        return override.envOverrides.CHASE_SETS_MARKETPLACE_INDEXING;
+      return override?.env ? find(override.env) : find(base.components[component].env);
+    };
+    for (const overlay of [undefined, buildPlatformHelmStagingValues(), buildPlatformHelmProductionValues()]) {
+      expect(value(overlay, "platform-worker")).toBe("false");
+      expect(value(overlay, "platform-bootstrap")).toBe(value(overlay, "platform-worker"));
+    }
+  });
+
   it("keeps generated values current", () => {
     expect(() => syncPlatformHelmValues({ repoRoot, check: true })).not.toThrow();
   });
@@ -671,28 +690,41 @@ describe("render platform Helm values", () => {
 
     // The overlay replaces the worker env list, so it keeps every base entry and adds the scaler value
     // and the native category host's selector and direct bindings, then hands search, the Saved List picker and the Inventory allocation to the same host.
+    // Its eBay application is the Sandbox one, so it can refresh the test accounts the staging API connects.
+    const stagingEbayEnv = [
+      { name: "EBAY_APPLICATION_CLIENT_ID", secret: true, secretKey: "EBAY_SANDBOX_APP_ID" },
+      { name: "EBAY_APPLICATION_CLIENT_SECRET", secret: true, secretKey: "EBAY_SANDBOX_CERT_ID" },
+      { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_SANDBOX_RUNAME" },
+    ];
     expect(stagingWorker.env).toEqual([
-      ...baselineWorker.env,
+      ...baselineWorker.env.filter((entry) => !stagingEbayEnv.some(({ name }) => name === entry.name)),
+      ...stagingEbayEnv,
       scalerEntry,
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
       ...doksWorkerPickerHostEnv,
       ...doksStagingWorkerNativeGroupsEnv,
     ]);
-    // Staging lists the allocation group and Inventory's other censused single-source groups, parents first,
-    // on the same Inventory binding; production lists the allocation group alone.
+    // Staging lists Inventory's censused single-source groups, parents first, on one Inventory binding, then
+    // Identity's on a direct Identity binding and Catalog's on the Catalog binding the host always has.
+    // Production lists the Inventory groups alone.
     expect(doksStagingWorkerNativeGroupsEnv).toEqual([
+      {
+        name: "WORKER_NATIVE_PROJECTION_GROUPS",
+        value:
+          "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row",
+      },
+      { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
+      { name: "BOOTSTRAP_DATABASE_URL_IDENTITY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_IDENTITY" },
+    ]);
+    expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
+    // Staging and production hand Inventory's groups to the host, binding Inventory directly.
+    expect(doksWorkerInventoryHostEnv).toEqual([
       {
         name: "WORKER_NATIVE_PROJECTION_GROUPS",
         value:
           "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround",
       },
-      { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
-    ]);
-    expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
-    // Staging and production hand the Inventory allocation to the host, binding Inventory directly.
-    expect(doksWorkerAllocationHostEnv).toEqual([
-      { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: "allocation" },
       { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
     ]);
     expect(baselineWorker.env.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
@@ -721,9 +753,9 @@ describe("render platform Helm values", () => {
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
       ...doksWorkerPickerHostEnv,
-      ...doksWorkerAllocationHostEnv,
+      ...doksWorkerInventoryHostEnv,
     ]);
-    // Preview releases keep the picker and allocation groups on the TypeScript runtime.
+    // Preview releases keep the picker and Inventory groups on the TypeScript runtime.
     const previewWorkerEnv = buildPlatformHelmPreviewValues().components["platform-worker"].env;
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_DISCOVERY_PICKER_HOST")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
@@ -1394,7 +1426,7 @@ spec:
       Object.fromEntries(Object.entries(values.components).map(([name, component]) => [name, component.env.length])),
     ).toEqual({
       "platform-api": 133,
-      "platform-bootstrap": 59,
+      "platform-bootstrap": 60,
       "platform-worker": 133,
     });
     const retiredNames = Object.values(values.components).flatMap((component) =>
@@ -1526,7 +1558,7 @@ spec:
     expect(rolloutTemplate).toContain("stableService:");
     expect(rolloutTemplate).toContain("canaryService:");
     expect(rolloutTemplate).toContain("trafficRouting:");
-    expect(rolloutTemplate).toContain("stableIngress:");
+    expect(rolloutTemplate).toContain("stableIngresses:");
     expect(rolloutTemplate).toContain("rollbackWindow:");
     expect(rolloutTemplate).toContain("pauseAfterWeight");
     expect(analysisTemplate).toContain("kind: AnalysisTemplate");

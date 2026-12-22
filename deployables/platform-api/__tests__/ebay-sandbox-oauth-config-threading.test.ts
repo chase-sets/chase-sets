@@ -33,7 +33,7 @@ describe("ebay-sandbox-oauth-config-threading", () => {
     vi.stubEnv("EBAY_APPLICATION_CLIENT_SECRET", "");
     expect(loadConfig().ebayOAuthConfiguration).toBeNull();
   });
-  it("never enables OAuth in production even with a complete keyset", () => {
+  it("enables OAuth in production only when that deployment turns it on", () => {
     vi.stubEnv("DEPLOYMENT_ENVIRONMENT", "production");
     vi.stubEnv("CHASE_SETS_RUNTIME_PROFILE", "landing");
     vi.stubEnv("PLATFORM_INTERNAL_AUTH_SECRET", "synthetic-internal-secret");
@@ -43,5 +43,9 @@ describe("ebay-sandbox-oauth-config-threading", () => {
     vi.stubEnv("CATALOG_ASSET_S3_REGION", "nyc3");
     vi.stubEnv("CATALOG_ASSET_PUBLIC_BASE_URL", "https://synthetic.example");
     expect(loadConfig().ebayOAuthConfiguration).toBeNull();
+    vi.stubEnv("EBAY_PRODUCTION_CONNECTION_ENABLED", "true");
+    expect(loadConfig().ebayOAuthConfiguration).toMatchObject({ environment: "production" });
+    vi.stubEnv("EBAY_OAUTH_RUNAME", "");
+    expect(() => loadConfig()).toThrow(/^ebay_production_connection_configuration_invalid$/);
   });
 });

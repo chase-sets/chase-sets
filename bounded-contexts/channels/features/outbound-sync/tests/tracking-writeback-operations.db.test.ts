@@ -1,5 +1,9 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  bootstrapContextDatabase,
+  rebuildProjectionGroup,
+  resolveModuleProjectionGroups,
+} from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -17,6 +21,7 @@ import {
   reserveTrackingWriteBack,
   settleTrackingWriteBack,
 } from "../api/tracking-writeback";
+import { buildTrackingWriteBackProjectionHandlers } from "../read-model/tracking-writeback-projection";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is required for Channels DB tests in CI.");
@@ -272,4 +277,132 @@ describeDb("tracking write-back operation claim/report fences", () => {
     });
     expect(claim).toMatchObject({ operationKind: "tcgplayer-ship-without-tracking", payload: shipPayload });
   });
+
+  it("keeps a finished write-back finished when its projection group is rebuilt", async () => {
+    const dispatch = () =>
+      buildTrackingWriteBackProjectionHandlers(pool)["fulfillment.channel-package.dispatched"]!({
+        tenantId: "tnt_tracking",
+        data: {
+          packageId: payload.packageId,
+          batchId: "batch_tracking",
+          purchaseRecordId: "purchase_tracking",
+          sellerAccountId: "acc_tracking",
+          occurredAt: "2026-12-17T00:00:00.000Z",
+          packageVersion: 2,
+          labelReference: payload.labelReference,
+          trackingIdentifier: payload.trackingIdentifier,
+          publicTrackingUrl: null,
+          carrierName: "USPS",
+          providerMode: "production",
+          members: [
+            {
+              recordId: payload.recordId,
+              externalOrderReference: payload.externalOrderReference,
+              connectionId: payload.connectionId,
+              providerKey: "tcgplayer",
+              kind: "tracking",
+              attemptKey: payload.attemptKey,
+              state: "pending",
+              lines: [],
+            },
+          ],
+        },
+      } as never);
+    const reserve = (suffix: string) =>
+      reserveTrackingWriteBack(pool, {
+        connectionId: payload.connectionId,
+        providerIdentity: { providerKey: "tcgplayer", environment: "production" },
+        claimant: { claimantKind: "connector", claimantId: "connector_tracking" },
+        reservationId: `reservation_${suffix}`,
+        reservedAt: "2026-12-17T00:00:01.000Z",
+        leaseExpiresAt: "2026-12-17T00:01:01.000Z",
+        attemptId: `attempt_id_${suffix}`,
+      });
+    const stored = async () => (await pool.query("SELECT * FROM channel_tracking_writeback_operations")).rows;
+
+    await dispatch();
+    const claim = await reserve("applied");
+    const [member] = await lockReservedTrackingWriteBacks(pool, "reservation_applied");
+    await settleTrackingWriteBack(
+      pool,
+      member!,
+      {
+        operationKind: "tcgplayer-tracking-writeback",
+        operationId: claim!.operationId,
+        attemptId: claim!.attemptId,
+        claimGeneration: claim!.claimGeneration,
+        recordId: payload.recordId,
+        payloadDigest: claim!.payloadDigest,
+        outcome: { kind: "applied", message: "disabled" },
+      },
+      "2026-12-17T00:00:02.000Z",
+    );
+    const before = await stored();
+    expect(before).toMatchObject([{ status: "succeeded", attempt_count: 1 }]);
+
+    const replay = vi.fn(async () => {
+      await dispatch();
+    });
+    await rebuildProjectionGroup(declaredWriteBackGroup(replay));
+
+    expect(replay).toHaveBeenCalledTimes(1);
+    expect(await stored()).toEqual(before);
+    expect(await reserve("after_rebuild")).toBeNull();
+  });
 });
+
+/** The declared projection group over the test database, with `replay` standing in for its one subscription. */
+function declaredWriteBackGroup(replay: () => Promise<void>) {
+  const declared = channelsModule.projectionGroups?.find(
+    (group) => group.projectionName === "channel-tracking-writeback",
+  );
+  if (!declared) throw new Error("Missing the Channels tracking write-back projection group.");
+  let replayed = false;
+  const status = {
+    checkpointKey: "channels-writeback-rebuild",
+    subscriptionName: "channels-writeback-rebuild",
+    projectionName: declared.projectionName,
+    sourceContextName: "fulfillment",
+    targetContextName: "channels",
+    subscriptionVersion: 1,
+    initialized: true,
+    recoveryRequired: false,
+    lastGlobalPosition: "0",
+    sourceHeadGlobalPosition: "0",
+    outstandingEventCount: "0",
+    processedEvents: 0,
+    state: "caught-up",
+    lastError: null,
+    blockedStreamCount: 0,
+    poisonEventCount: 0,
+    updatedAt: "2026-12-17T00:00:00.000Z",
+  } as const;
+  const runner = {
+    ...status,
+    order: 1,
+    runOnce: async () => {
+      if (replayed) return { processed: 0, blockedStreams: 0, poisonEvents: 0 };
+      replayed = true;
+      await replay();
+      return { processed: 1, blockedStreams: 0, poisonEvents: 0 };
+    },
+    getStatus: () => status,
+    refreshStatus: async () => status,
+    reset: async () => {
+      replayed = false;
+    },
+    retryBlockedStream: vi.fn(),
+  };
+  return resolveModuleProjectionGroups(
+    [
+      {
+        contextName: "channels",
+        module: { ...channelsModule, buildProjectionGroups: undefined, projectionGroups: [declared] },
+        services: {},
+        pool,
+        projectionHandlerSets: [],
+      },
+    ] as never,
+    [runner] as never,
+  )[0]!;
+}

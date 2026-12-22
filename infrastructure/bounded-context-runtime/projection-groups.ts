@@ -298,6 +298,26 @@ export async function loadProjectionGroupGeneration(
   return result.rows[0] ? parseProjectionGroupGeneration(result.rows[0]) : null;
 }
 
+/**
+ * A SQL predicate that is true while a projection group's rows can be missing:
+ * its first replay or a rebuild has not finished, or a crash emptied its
+ * unlogged tables and recovery has not begun. A reader whose decision must not
+ * relax on a missing row evaluates it in the same statement as the row, because
+ * a reset commits the generation mark together with the emptied tables. A group
+ * has an active generation only once it has caught up with no stream blocked.
+ */
+export function projectionGroupRowsIncompleteSql(
+  parameters: Readonly<{ targetContextName: number; projectionName: number; checkpointKeys: number }>,
+): string {
+  return `(NOT EXISTS (
+    SELECT 1
+    FROM ${PROJECTION_GROUP_GENERATIONS_TABLE} AS generation
+    WHERE generation.target_context_name = $${parameters.targetContextName}
+      AND generation.projection_name = $${parameters.projectionName}
+      AND generation.state = 'active'
+  ) OR ${subscriptionCheckpointsRequireRecoverySql(parameters.checkpointKeys)})`;
+}
+
 function parseProjectionGroupGeneration(row: unknown): ProjectionGroupGeneration | null {
   if (!isRecordWithExactKeys(row, ["active_generation", "rebuilding_generation", "state"])) {
     return null;
@@ -1182,7 +1202,20 @@ export async function syncProjectionGroup(
 
   await drainContextProcesses({ subscriptionRunners: group.subscriptionRunners }, context);
   context?.throwIfLeaseLost?.();
-  await group.markRevisionSynced(refreshedStatus.revisionSyncToken, context);
+  // A rebuild refused for blocked streams leaves its generation rebuilding at a
+  // current revision with no recovery requirement. Only a drain that leaves no
+  // stream blocked may complete it, as in rebuildProjectionGroup.
+  const token = refreshedStatus.revisionSyncToken;
+  if (token != null && "generation" in token) assertNoBlockedStreams(group);
+  await group.markRevisionSynced(token, context);
+}
+
+function assertNoBlockedStreams(group: ContextProjectionGroup): void {
+  if (group.getStatus().blockedStreamCount > 0) {
+    throw new Error(
+      `Projection group '${group.targetContextName}.${group.projectionName}' cannot complete rebuild with blocked streams.`,
+    );
+  }
 }
 
 export async function resetProjectionGroup(
@@ -1320,11 +1353,7 @@ export async function rebuildProjectionGroup(
     revisionSyncToken = await resetProjectionGroup(group, context, revisionSyncToken ?? undefined);
     await drainContextProcesses({ subscriptionRunners: group.subscriptionRunners }, context);
     context?.throwIfLeaseLost?.();
-    if (group.getStatus().blockedStreamCount > 0) {
-      throw new Error(
-        `Projection group '${group.targetContextName}.${group.projectionName}' cannot complete rebuild with blocked streams.`,
-      );
-    }
+    assertNoBlockedStreams(group);
 
     if (useGenerationRebuild) {
       if (!group.completeGenerationRebuild) {

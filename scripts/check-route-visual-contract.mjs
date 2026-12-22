@@ -21,6 +21,8 @@ const expectedRoutes = new Map([
   ["support", "/account/support/:id"],
 ]);
 const requiredAssertions = ["landmark", "focus", "overflow", "actions", "states"];
+const requiredScriptRequirements = ["screenshot", "forced-colors", "reduced-motion"];
+const allowedStates = new Set(["loading", "ready", "empty", "error"]);
 
 function fail(message) {
   throw new Error(`Route visual contract failed: ${message}`);
@@ -45,6 +47,8 @@ if (JSON.stringify(contract.evidence?.captureScripts) !== JSON.stringify(expecte
   fail("evidence must name the maintained buyer, seller and support capture scripts");
 if (contract.evidence?.referenceDirectory !== "artifacts/corten-pilot")
   fail("evidence must name the maintained reference directory");
+if (JSON.stringify(contract.evidence?.scriptRequirements) !== JSON.stringify(requiredScriptRequirements))
+  fail("evidence must require screenshot, forced-colors and reduced-motion hooks");
 if (
   JSON.stringify(contract.evidence?.requiredDimensions) !==
   JSON.stringify(["viewport", "theme", "motion", "forcedColors", "state"])
@@ -87,6 +91,11 @@ for (const [route, scripts] of Object.entries(contract.evidence.routeCoverage ??
     fail(`route ${route} needs a maintained capture script`);
   for (const script of scripts) {
     if (!existsSync(path.join(repoRoot, script))) fail(`capture script ${script} does not exist`);
+    const source = readFileSync(path.join(repoRoot, script), "utf8");
+    for (const requirement of requiredScriptRequirements) {
+      const marker = requirement === "screenshot" ? "screenshot" : requirement;
+      if (!source.toLowerCase().includes(marker)) fail(`${script} lacks ${requirement} evidence`);
+    }
   }
 }
 if (
@@ -101,6 +110,21 @@ for (const route of contract.routes) {
   if (!/^[a-z0-9-]+$/.test(route.surfaceRole)) fail(`route ${route.name} needs a semantic surface role`);
   if (JSON.stringify(route.assertions) !== JSON.stringify(requiredAssertions)) {
     fail(`route ${route.name} needs the canonical rendered assertion set`);
+  }
+  const stateEvidence = route.stateEvidence;
+  if (!stateEvidence || !Array.isArray(stateEvidence.ready) || stateEvidence.ready.length === 0) {
+    fail(`route ${route.name} needs at least one ready-state capture marker`);
+  }
+  for (const [state, markers] of Object.entries(stateEvidence)) {
+    if (!allowedStates.has(state)) fail(`route ${route.name} declares unknown state ${state}`);
+    if (!Array.isArray(markers) || markers.length === 0 || markers.some((marker) => typeof marker !== "string")) {
+      fail(`route ${route.name} needs non-empty ${state} capture markers`);
+    }
+    const covered = (contract.evidence.routeCoverage[route.name] ?? []).some((script) => {
+      const source = readFileSync(path.join(repoRoot, script), "utf8");
+      return markers.every((marker) => source.includes(marker));
+    });
+    if (!covered) fail(`route ${route.name} state ${state} has no matching capture script markers`);
   }
 }
 console.log(

@@ -9,6 +9,7 @@
 use corten::{i18n::Currency, prelude::*, view::AttrValue};
 use platform::surface::{Elevation, Surface};
 
+use super::EmptyState;
 use super::{WriteForm, cart_item::options, listing_new_page::handlers as picker};
 use crate::{
     api::{InventoryItem, segment},
@@ -367,10 +368,9 @@ fn Items<'a>(t: InventoryMsg, p: Pilot, screen: &'a InventoryScreen) -> impl Ren
     let paged = page.total > limit || offset > 0;
     html! {
         if page.items.is_empty() {
-            <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
-                <p class={Strong}>{t.list_no_inventory_items_yet()}</p>
+            <EmptyState title={t.list_no_inventory_items_yet()}>
                 <p class={Muted}>{t.list_create_your_first_inventory_item_to()}</p>
-            </div>
+            </EmptyState>
         } else {
             <table class={Table}>
                 <thead>

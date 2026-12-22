@@ -5,41 +5,16 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Chase Sets platform</title>
     <style>
+      html,
       body {
-        min-width: 18rem;
         margin: 0;
-        padding: 1rem;
-        font:
-          14px/1.4 system-ui,
-          sans-serif;
-        color: #1d183f;
+        padding: 0;
+        overflow: hidden;
         background: #f8f5f1;
       }
-      h1 {
-        margin: 0 0 0.75rem;
-        font-size: 1rem;
-      }
-      section {
-        margin-top: 0.5rem;
-        padding: 0.65rem;
-        border: 1px solid #e5ded4;
-        border-radius: 0.6rem;
-        background: #fff;
-      }
-      .label {
-        font-weight: 650;
-      }
-      .state {
-        margin-top: 0.15rem;
-        color: #4b5563;
-      }
-      button {
-        margin-top: 0.75rem;
+      iframe {
+        display: block;
         border: 0;
-        border-radius: 0.4rem;
-        padding: 0.45rem 0.7rem;
-        color: #fff;
-        background: #4338ca;
       }
     </style>
   </head>
@@ -48,9 +23,8 @@
       src="sandbox.html"
       sandbox="allow-scripts"
       title="Chase Sets platform extension"
-      width="320"
-      height="260"
-      style="border: 0"
+      width="340"
+      height="220"
     ></iframe>
     <script type="module" src="/popup.js"></script>
   </body>

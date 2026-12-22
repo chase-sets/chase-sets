@@ -3,6 +3,38 @@ import { isSellerAttentionItem } from "@chase-sets/seller-attention-queue";
 import { createChannelActionAttentionSource } from "./attention-source";
 
 describe("channel-action-manual-sync-source-contract", () => {
+  it("lists TCGplayer listing differences on their own, without an open health reason", async () => {
+    const source = createChannelActionAttentionSource(async () => [
+      {
+        connectionId: "connection",
+        healthState: "healthy",
+        health: [],
+        manual: null,
+        drift: { affectedListingCount: 3, hasMore: 0, observedAt: "2026-09-10T12:00:00Z" },
+      },
+    ]);
+    const items = await source.load({ accountId: "account", now: "2026-09-10T13:00:00Z" });
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      severity: "warning",
+      summary: { code: "channel-action-open", params: { reasonCount: 0, affectedListingCount: 3, hasMore: 0 } },
+    });
+    expect(items[0]!.summary.params).not.toHaveProperty("observedAt");
+    expect(items[0]!.summary.params).not.toHaveProperty("topReason");
+    expect(isSellerAttentionItem(items[0]!, "channel-action")).toBe(true);
+  });
+  it("does not list a retained count whose drift reason is closed", async () => {
+    const source = createChannelActionAttentionSource(async () => [
+      {
+        connectionId: "connection",
+        healthState: "healthy",
+        health: [],
+        manual: null,
+        drift: { affectedListingCount: 3, hasMore: 0 },
+      },
+    ]);
+    await expect(source.load({ accountId: "account", now: "2026-09-10T13:00:00Z" })).resolves.toEqual([]);
+  });
   it("keeps order-only and mixed manual work in the existing source with bounded counts", async () => {
     const source = createChannelActionAttentionSource(async () => [
       {

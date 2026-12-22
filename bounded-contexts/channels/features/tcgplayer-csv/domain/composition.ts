@@ -135,6 +135,25 @@ export function tcgplayerExternalListingId(externalKey: string, conditionText: s
   return `tcgplayer:${externalKey.length}:${externalKey}:${condition.length}:${condition}`;
 }
 
+/** The SKU key and condition a listing identity names, or null for anything that is not one. */
+export function parseTcgplayerExternalListingId(
+  externalListingId: string,
+): Readonly<{ externalKey: string; conditionText: string | null }> | null {
+  const match = /^tcgplayer:(\d+):/.exec(externalListingId);
+  if (!match) return null;
+  const keyLength = Number(match[1]);
+  const keyStart = match[0].length;
+  const externalKey = externalListingId.slice(keyStart, keyStart + keyLength);
+  const rest = externalListingId.slice(keyStart + keyLength);
+  const condition = /^:(\d+):/.exec(rest);
+  if (!condition) return null;
+  const conditionText = rest.slice(condition[0].length);
+  const resolved = conditionText === "" ? null : conditionText;
+  return tcgplayerExternalListingId(externalKey, resolved) === externalListingId
+    ? { externalKey, conditionText: resolved }
+    : null;
+}
+
 function composeOperation(
   input: ComposeTcgplayerReservationInput,
   operation: ClaimedOutboundOperation,

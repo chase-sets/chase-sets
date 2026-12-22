@@ -1,6 +1,6 @@
 use crate::{
-    CLOSED_SQL, HOLD_SQL, OPENED_SQL, PAYMENTS, PAYMENTS_ORDER, SETTLEMENT, SETTLEMENT_ORDER, Step,
-    WARNING_SQL, plan,
+    CLOSED_SQL, HOLD_SQL, OPENED_SQL, OWNED_TABLES, PAYMENTS, PAYMENTS_ORDER, SETTLEMENT,
+    SETTLEMENT_ORDER, Step, TRUNCATE, WARNING_SQL, plan,
 };
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
@@ -34,7 +34,7 @@ pub async fn run_group_fenced(
     .await
 }
 
-/// One leased step of the group's replay-only reset and replay over both
+/// One leased step of the group's truncating reset and replay over both
 /// subscriptions (see the shared runner's `recover_group_fenced`).
 pub async fn recover_group_fenced(
     settlement: Endpoint<'_>,
@@ -150,8 +150,12 @@ struct Holds;
 impl Projection for Holds {
     const REPLAY: Replay = SETTLEMENT;
     const ORDER: u32 = SETTLEMENT_ORDER;
-    // context.json: the group resets by replay alone, over both subscriptions.
-    const RESET: Option<Reset> = Some(Reset::ReplayOnly);
+    // context.json: the group resets by truncating its owned table, once for
+    // both subscriptions, from its first member.
+    const RESET: Option<Reset> = Some(Reset::TruncateOwnedTables);
+    async fn reset(&self, handler: &mut Handler<'_>) -> Result<(), Error> {
+        postgres::truncate_owned_tables(handler, TRUNCATE, OWNED_TABLES).await
+    }
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         apply(handler, row).await
     }
@@ -161,7 +165,7 @@ struct Fraud;
 impl Projection for Fraud {
     const REPLAY: Replay = PAYMENTS;
     const ORDER: u32 = PAYMENTS_ORDER;
-    const RESET: Option<Reset> = Some(Reset::ReplayOnly);
+    const RESET: Option<Reset> = Some(Reset::TruncateOwnedTables);
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         apply(handler, row).await
     }

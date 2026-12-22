@@ -2,6 +2,7 @@ import type { DomainEventCodec } from "@chase-sets/event-core/codec";
 import { definePolicy } from "@chase-sets/platform-policy/define-policy";
 import { parseIsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
 import { healthDigest } from "../../connection-health/domain/identity";
+import type { ChannelEnvironment } from "../../connections/domain/contracts";
 import { closed } from "./oauth";
 import { EbaySetupError } from "./setup-material";
 
@@ -110,9 +111,9 @@ export function sellerSetupNextSchedule(result: SellerSetupResult, attempt: numb
   };
 }
 
-/** Host approval for one exact Sandbox Connection, separate from OAuth configuration. */
+/** Host approval for one exact Connection, separate from OAuth configuration. */
 export type EbaySellerSetupReconciliationAdmission = Readonly<{
-  environment: "sandbox";
+  environment: ChannelEnvironment;
   connectionId: string;
   accountId: string;
 }>;

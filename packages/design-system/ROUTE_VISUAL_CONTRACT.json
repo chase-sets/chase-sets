@@ -2,10 +2,26 @@
   "contract": "ink-and-foil-route-visual-reference",
   "schemaVersion": 1,
   "viewports": [
-    { "name": "phone-compact", "width": 320, "height": 640 },
-    { "name": "phone", "width": 390, "height": 844 },
-    { "name": "tablet", "width": 768, "height": 1024 },
-    { "name": "desktop", "width": 1280, "height": 900 }
+    {
+      "name": "phone-compact",
+      "width": 320,
+      "height": 640
+    },
+    {
+      "name": "phone",
+      "width": 390,
+      "height": 844
+    },
+    {
+      "name": "tablet",
+      "width": 768,
+      "height": 1024
+    },
+    {
+      "name": "desktop",
+      "width": 1280,
+      "height": 900
+    }
   ],
   "themes": ["light", "dark"],
   "motion": ["normal", "reduced"],
@@ -52,6 +68,7 @@
       "support": ["deployables/corten-pilot/scripts/smoke-market-support.mjs"]
     },
     "referenceDirectory": "artifacts/corten-pilot",
+    "scriptRequirements": ["screenshot", "forced-colors", "reduced-motion"],
     "requiredDimensions": ["viewport", "theme", "motion", "forcedColors", "state"]
   },
   "routes": [
@@ -59,49 +76,89 @@
       "name": "landing",
       "path": "/",
       "surfaceRole": "editorial",
-      "assertions": ["landmark", "focus", "overflow", "actions", "states"]
+      "assertions": ["landmark", "focus", "overflow", "actions", "states"],
+      "stateEvidence": {
+        "ready": ["catalog"],
+        "loading": ["recordLoadingEvidence"]
+      }
     },
     {
       "name": "browse",
       "path": "/search",
       "surfaceRole": "spotlight",
-      "assertions": ["landmark", "focus", "overflow", "actions", "states"]
+      "assertions": ["landmark", "focus", "overflow", "actions", "states"],
+      "stateEvidence": {
+        "ready": ["catalog-results"],
+        "empty": ["browse-empty"],
+        "error": ["browse-error"],
+        "loading": ["recordLoadingEvidence"]
+      }
     },
     {
       "name": "buy-cart",
       "path": "/account/cart",
       "surfaceRole": "cart-overview",
-      "assertions": ["landmark", "focus", "overflow", "actions", "states"]
+      "assertions": ["landmark", "focus", "overflow", "actions", "states"],
+      "stateEvidence": {
+        "ready": ["cart-delivered", "cart-mixed"],
+        "empty": ["cart-empty"],
+        "error": ["cart-error"],
+        "loading": ["recordLoadingEvidence"]
+      }
     },
     {
       "name": "item-detail",
       "path": "/items/:slug",
       "surfaceRole": "item-detail",
-      "assertions": ["landmark", "focus", "overflow", "actions", "states"]
+      "assertions": ["landmark", "focus", "overflow", "actions", "states"],
+      "stateEvidence": {
+        "ready": ["item-detail"],
+        "loading": ["recordLoadingEvidence"]
+      }
     },
     {
       "name": "seller-inventory",
       "path": "/account/inventory",
       "surfaceRole": "inventory-list",
-      "assertions": ["landmark", "focus", "overflow", "actions", "states"]
+      "assertions": ["landmark", "focus", "overflow", "actions", "states"],
+      "stateEvidence": {
+        "ready": ["locations", "restock", "intake"],
+        "empty": ["listings-empty"],
+        "error": ["locations-error", "imports-error"],
+        "loading": ["recordLoadingEvidence"]
+      }
     },
     {
       "name": "seller-listings",
       "path": "/account/listings",
       "surfaceRole": "seller-listings",
-      "assertions": ["landmark", "focus", "overflow", "actions", "states"]
+      "assertions": ["landmark", "focus", "overflow", "actions", "states"],
+      "stateEvidence": {
+        "ready": ["listings", "floor"],
+        "empty": ["listings-empty"],
+        "loading": ["recordLoadingEvidence"]
+      }
     },
     {
       "name": "checkout",
       "path": "/account/checkout",
       "surfaceRole": "checkout-workflow",
-      "assertions": ["landmark", "focus", "overflow", "actions", "states"]
+      "assertions": ["landmark", "focus", "overflow", "actions", "states"],
+      "stateEvidence": {
+        "ready": ["checkout-recorded", "checkout-quote"],
+        "loading": ["recordLoadingEvidence"]
+      }
     },
     {
       "name": "support",
       "path": "/account/support/:id",
       "surfaceRole": "support-case",
-      "assertions": ["landmark", "focus", "overflow", "actions", "states"]
+      "assertions": ["landmark", "focus", "overflow", "actions", "states"],
+      "stateEvidence": {
+        "ready": ["support-"],
+        "error": ["sup_does_not_exist"],
+        "loading": ["recordLoadingEvidence"]
+      }
     }
   ]
 }

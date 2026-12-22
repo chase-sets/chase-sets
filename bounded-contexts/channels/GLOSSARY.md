@@ -215,6 +215,9 @@ inline sale acquisition for eligible active or paused connections. Independently
 verified inbound sale recording remains available; neither path clears a seller
 pause. Sale-only reconciliation is partial observation, never clean or healthy
 authority. Unknown health is not itself the reconciliation system-pause predicate.
+For TCGplayer, an open `drift` reason means the Live evidence is missing, stale or
+unreadable, and a newer usable Live export closes it. Listing differences are
+Channel Drift attention and never pause the connection by themselves.
 
 ## Channel Action
 
@@ -315,6 +318,10 @@ A **Channel Composition Profile** declares which provider-neutral publication dr
 ## Channel Publication Settings
 
 **Channel Publication Settings** are the account-owned title, description, category, and listing-exclusion choices for one Channel Connection.
+
+Nothing is published to a connection without them. Starting to sync a channel saves the defaults:
+every category, no limits and no exclusions. `categoryAllowlist: string[] | null` is every category
+when `null` and none when empty.
 
 A **Channel Publish Quantity Cap** on Channel Publication Settings bounds every listing's published quantity on that connection.
 
@@ -508,9 +515,10 @@ The **Manual Sync Panel** is the authorized Channel Connection surface for compo
 ## Channel Inbound Clamp
 
 A **Channel Inbound Clamp** is the Marketplace-owned, revision-fenced pause of every active account Listing represented by a genuine Channel Sync Run while Channel Inbound Coverage is dark.
+
 ## Channel Drift
 
-**Channel Drift** is a divergence between a Channel Listing Link's expected material state and qualified channel-reported state. Inline comparison uses complete channel-state authority. Claimed Live comparison uses present-row source authority: a current, uniquely identified USD row from one bound snapshot, fully read within local bounds, with authoritative applied membership. Provider census remains unverified; local row counts, quantity sums and all-applied presence never establish it. An absent applied claimed row is `source-unavailable`, even at expected zero, not structural or inferred zero. Present unlinked rows retain structural attention. Revisionless rows never authorize automatic repair. Exact accepted observed/full-expected pairs can remain in-sync, but clean still requires the full expected set applied, present and in-sync, current capture, independently complete sales authority and no unresolved findings.
+**Channel Drift** is a divergence between a Channel Listing Link's expected material state and qualified channel-reported state. Inline comparison uses complete channel-state authority. Claimed Live comparison uses present-row source authority: a current, uniquely identified USD row from one bound snapshot, fully read within local bounds, with authoritative applied membership. Provider census remains unverified; local row counts, quantity sums and all-applied presence never establish it. An absent applied claimed row is `source-unavailable`, even at expected zero, not structural or inferred zero. A present row that Chase Sets applied but no longer links retains structural attention until its quantity is zero; a row Chase Sets never applied is the seller's own listing, not drift. Revisionless rows never authorize automatic repair. Exact accepted observed/full-expected pairs can remain in-sync, but clean still requires the full expected set applied, present and in-sync, current capture, independently complete sales authority and no unresolved findings. A seller's own TCGplayer price edit stays visible as drift until the seller decides or a later Chase Sets change replaces it; quantity writes are still checked against the Live basis before they leave.
 
 ## Channel Drift Decision
 
@@ -530,7 +538,7 @@ A **Missed-Sale Gap** is a returned external sale line whose exact external Chan
 
 ## Channel Outbound Hold
 
-A **Channel Outbound Hold** is the outbound-only admission result composed from seller pause, failing Channel Health, and the operator kill switch. Eligible inline reconciliation continues bounded sale acquisition and verified recording while suppressing its own channel-state reads and repair/repush work. Independently verified inbound sale recording remains admitted.
+A **Channel Outbound Hold** is the outbound-only admission result composed from seller pause, failing Channel Health, an Inventory cutover, and the operator kill switch. A health or cutover hold still admits the TCGplayer Live export, whose newer evidence releases it, and a health hold also admits the TCGplayer order pull; neither admits a write. Eligible inline reconciliation continues bounded sale acquisition and verified recording while suppressing its own channel-state reads and repair/repush work. Independently verified inbound sale recording remains admitted.
 
 ## `channels.receipt.lookup`
 
@@ -557,16 +565,77 @@ is unchanged; incomplete scans keep publication paused.
 ## `ebay-listing-scan`
 
 An **eBay Listing Scan** records which stock an existing Inventory API offer
-reserves or leaves unresolved for one seller binding, Sandbox connection and
-setup generation. A complete scan releases unrelated stock for normal publication.
-Only the seller's management confirmation installs a publication identity.
-A complete rescan ends links to absent offers without implying a sale.
+reserves or leaves unresolved for one seller binding, connection and setup
+generation. A complete scan releases unrelated stock for normal publication
+only when its eBay Listing Census is also complete. Only the seller's management
+confirmation installs a publication identity. A complete rescan ends links to
+absent offers without implying a sale.
+
+## eBay Listing Census
+
+An **eBay Listing Census** is the complete read of a seller's active eBay
+listings through the Listing API, including listings made in Seller Hub, the
+Trading API or other tools that the Inventory API cannot see. Each such
+**legacy listing** holds the stock and eBay products it could be, never links
+or ends anything, and disappearing from the census never implies a sale. A
+grant without the census scope leaves the census as needs-access, which keeps
+unmanaged stock held until the seller reconnects. An answer in a shape Channels
+does not read leaves it unreadable, and a check that runs out of its reserved
+census calls leaves it deferred; both hold stock like needs-access and move nothing.
+
+## eBay Listing Census Budget
+
+An **eBay Listing Census Budget** reserves a check's worst-case Listing API calls
+before the check starts, per seller (a cooldown between scans and a daily number
+of checks) and across the application (a daily call total well under eBay's
+documented limit). Each request spends one call; the check settles its
+reservation to what it used. A check the budget refuses does not start, and the
+seller sees the last results with the reason.
+
+## eBay Listing Move
+
+An **eBay Listing Move** is the seller's confirmed, one-way request that eBay's
+bulkMigrateListing convert an eligible legacy listing (fixed price, eBay US,
+one item with a custom label, not on hold) into Inventory API objects without
+relisting it. Chase Sets offers a move only when the listing names exact Catalog
+stock in the listed quantity and grade and no other live eBay listing carries the
+same custom label, eBay product or copy. The scan records moved listing IDs so their offers can link
+despite the location eBay created for the move. A move whose outcome is
+uncertain is never repeated automatically; the next check shows what moved.
+
+## eBay Sale Link
+
+An **eBay Sale Link** says that sales of one eBay listing leave one Inventory
+item, and from when. The listing check that confirmed the stock began at
+`countedFrom` and had read eBay's quantities by `salesFrom`: earlier sales are
+already in the confirmed count, later ones are recorded, and one in between is a
+question only the seller can answer. An ended listing keeps its link, because
+the order that ended it may still have to be read.
+
+## eBay Sold Count
+
+An **eBay Sold Count** is how many units eBay says a listing has sold. eBay lowers
+its own quantity the moment something sells, before Channels has read the order.
+Each time Channels changes a listing it compares that count with the order lines
+read so far. Units no recorded or handled order explains are **unread sales**:
+Chase Sets' stock still includes them, so Channels offers that many fewer and
+compares again later. A difference no order ever explains is accepted after seven
+days. If eBay stops reporting the count, Channels only lowers the quantity.
+
+## eBay Order Line
+
+An **eBay Order Line** is one line of an eBay order that sold a listing with an
+eBay Sale Link. Channels keeps only what the sale needs, never anything about the
+buyer. Inventory records each line once, by the seller binding, order and line,
+so a reconnected account does not count it again. Lines Channels cannot settle
+(`unmapped`, `refused`, `in-check`, or changed after recording) are **orders to
+check** until the seller answers them.
 
 ## eBay Seller Setup Selection
 
 An **eBay Seller Setup Selection** is the current choice of one fulfillment,
 payment and return policy and one or more Chase storage location / eBay inventory
-location pairs for a Sandbox connection. `SelectEbaySellerSetup` replaces the
+location pairs for one connection. `SelectEbaySellerSetup` replaces the
 whole selection with a generation-fenced command and activates through the
 connection setup guard. Reselection on an active connection replaces its bindings.
 Paused connections must be resumed before reselection; disconnect is terminal.
@@ -581,10 +650,10 @@ Recurring observation consumes that baseline; it never creates one retroactively
 
 ## eBay Seller Setup Eligibility
 
-`ChannelSellerSetupEligibility/v1` records whether a bounded Sandbox observation
+`ChannelSellerSetupEligibility/v1` records whether a bounded eBay observation
 proved that the current selection's policies and locations still match their
 selection-time material. `current` is eligible; `attention-required` and
 `unknown` are not. This fact is an input to Channel Publication Eligibility,
 not a transport gate or a seller lifecycle change. The scheduled worker needs
-separate host admission for the exact Sandbox account and Connection; OAuth
+separate host admission for the exact eBay account and Connection; OAuth
 configuration alone does not admit it.

@@ -247,9 +247,6 @@ export function createPlatformOperationsServices(
     supportReferenceLookup,
     projectors: [
       ...publishOperationsAttentionChanges(platformFeedback.projectors, db, "platform-feedback-unreviewed"),
-      ...publicDocReviews.projectors,
-      ...publishOperationsAttentionChanges(reportedContent.projectors, db, "reported-content-response"),
-      ...riskAlerts.projectors,
       ...publishOperationsAttentionChanges(
         supportRequests.projectors,
         db,

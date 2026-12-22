@@ -313,7 +313,17 @@ function unitOwnerMetric(unit: CatalogIntegrationControlPlaneOverview["readiness
   return "catalog.integration.unit.ready";
 }
 
+// Providers whose server transport is retired (TCGplayer) are read only through the paired
+// Catalog operator extension, so credential advice would send operators the wrong way.
+const EXTENSION_ONLY_PROVIDER_CODE = "provider-retired";
+
 function unitNextAction(unit: CatalogIntegrationControlPlaneOverview["readiness"]["units"][number]): string {
+  if (
+    unit.credentialDiagnosticCode === EXTENSION_ONLY_PROVIDER_CODE ||
+    unit.diagnostics.some((diagnostic) => diagnostic.code === EXTENSION_ONLY_PROVIDER_CODE)
+  ) {
+    return t("catalog.features.sourceObservations.ui.primaryWorkbench.health.unit.next.extension");
+  }
   if (unit.credentialReadiness === "blocked") {
     return t("catalog.features.sourceObservations.ui.primaryWorkbench.health.unit.next.credentials");
   }
@@ -366,6 +376,9 @@ function providerOwnerMetric(
 function providerNextAction(
   provider: CatalogIntegrationControlPlaneOverview["providerReadiness"]["providers"][number],
 ): string {
+  if (provider.diagnostics.some((diagnostic) => diagnostic.code === EXTENSION_ONLY_PROVIDER_CODE)) {
+    return t("catalog.features.sourceObservations.ui.primaryWorkbench.health.provider.next.extension");
+  }
   if (provider.credentialReadiness === "blocked") {
     return t("catalog.features.sourceObservations.ui.primaryWorkbench.health.provider.next.credentials");
   }

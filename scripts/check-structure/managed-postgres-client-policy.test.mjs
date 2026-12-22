@@ -481,6 +481,7 @@ describe("managed Postgres Rust client recognition", () => {
     "src/lib.rs",
     "src/recovery.rs",
     "src/js.rs",
+    "src/time.rs",
     "src/measures.rs",
     "src/pass.rs",
     "src/postgres.rs",
@@ -491,6 +492,7 @@ describe("managed Postgres Rust client recognition", () => {
     "src/postgres/recovery.rs",
     "src/postgres/retry.rs",
     "src/postgres/row.rs",
+    "src/postgres/reference.rs",
     "src/postgres/realtime.rs",
     "src/postgres/measures.rs",
     "src/postgres/group.rs",
@@ -544,8 +546,8 @@ describe("managed Postgres Rust client recognition", () => {
     expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
     expect(member(ok, writerDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
     expect(member(ok, runnerDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
-    // The manifest and the four statement files precede the consumers.
-    for (const target of runnerPaths.slice(5))
+    // The manifest and the five statement files precede the consumers.
+    for (const target of runnerPaths.slice(6))
       expect(member(ok, runnerDir + "/" + target)?.class).toBe("rust-validated-seam-writer");
     for (const target of ["src/postgres.rs", "examples/category_projection_runner_parity.rs"])
       expect(member(ok, writerDir + "/" + target)?.class).toBe("rust-validated-seam-writer");
@@ -624,6 +626,8 @@ describe("managed Postgres Rust client recognition", () => {
   const hostConfig = hostDir + "/src/projections/config.rs";
   const hostTests = hostDir + "/src/projections/tests.rs";
   const hostShared = hostDir + "/src/projections/shared.rs";
+  // The host library that compiles the registry for both binaries.
+  const hostLib = hostDir + "/src/lib.rs";
   // The census binary that includes the registry to rebuild groups into a disposable target.
   const hostCensus = hostDir + "/src/bin/native-group-census.rs";
   // The registered writers the host serves through its shared group registry.
@@ -634,7 +638,7 @@ describe("managed Postgres Rust client recognition", () => {
   function hostFiles() {
     const files = { ...searchWriterFiles(), ...pickerWriterFiles(), ...allocationWriterFiles() };
     for (const writer of hostRegistered()) Object.assign(files, registeredFiles(writer));
-    for (const path of [hostManifest, hostMain, hostConfig, hostTests, hostShared, hostCensus])
+    for (const path of [hostManifest, hostMain, hostConfig, hostTests, hostShared, hostCensus, hostLib])
       files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
     return files;
   }
@@ -646,12 +650,20 @@ describe("managed Postgres Rust client recognition", () => {
     const ok = scanNativeFixture(files);
     expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
     expect(member(ok, hostManifest)?.class).toBe("rust-bound-writer-manifest");
-    for (const path of [hostMain, hostConfig, hostTests, hostShared, hostCensus])
+    for (const path of [hostMain, hostConfig, hostTests, hostShared, hostCensus, hostLib])
       expect(member(ok, path)?.class).toBe("rust-validated-seam-writer");
     const other = hostDir + "/src/bin/other.rs";
     const extra = scanNativeFixture({ ...files, [other]: files[hostMain] });
     expect(managedPostgresClientPolicyFailures(extra)).toEqual(["indeterminate-members"]);
     expectUnrecognizedRust(extra, other);
+    // A new binary that only calls into the host library's registry is a client too.
+    const caller = scanNativeFixture({
+      ...files,
+      [other]:
+        "use chase_sets_platform_worker::shared;\nfn main() { let _ = (shared::GROUPS[0].run, shared::MULTI_GROUPS.len()); }\n",
+    });
+    expect(managedPostgresClientPolicyFailures(caller)).toEqual(["indeterminate-members"]);
+    expectUnrecognizedRust(caller, other);
   });
 
   it.each([
@@ -675,6 +687,7 @@ describe("managed Postgres Rust client recognition", () => {
     "config",
     "tests",
     "shared",
+    "lib",
   ])("denies the worker host with %s drift", (change) => {
     const files = hostFiles();
     if (change === "relocated connector" || change === "second connector") {
@@ -719,7 +732,8 @@ describe("managed Postgres Rust client recognition", () => {
     } else if (change === "missing registered writer") {
       delete files[posix.join(hostRegistered()[0].dir, "src/postgres.rs")];
     } else {
-      files[{ main: hostMain, config: hostConfig, tests: hostTests, shared: hostShared }[change]] += "\n// drift";
+      files[{ main: hostMain, config: hostConfig, tests: hostTests, shared: hostShared, lib: hostLib }[change]] +=
+        "\n// drift";
     }
     const bad = scanNativeFixture(files);
     expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
@@ -1367,7 +1381,6 @@ describe("managed Postgres Rust client recognition", () => {
     "src/lib.rs",
     "src/decode.rs",
     "src/listing_json.rs",
-    "src/scoring.rs",
     "src/tests.rs",
     "src/postgres.rs",
     "src/postgres/bind.rs",
@@ -1379,6 +1392,8 @@ describe("managed Postgres Rust client recognition", () => {
     "src/postgres/marketplace.rs",
     "src/postgres/marketplace/sql.rs",
     "src/postgres/ordering.rs",
+    "../../../../../infrastructure/event-core-postgres/native-review-scoring/Cargo.toml",
+    "../../../../../infrastructure/event-core-postgres/native-review-scoring/src/lib.rs",
   ];
   function marketWriterFiles() {
     const files = feedRowWriterFiles();
@@ -1412,6 +1427,7 @@ describe("managed Postgres Rust client recognition", () => {
     ["src/postgres/catalog.rs", "WHERE listing.catalog_catalog_item_id = $1", "WHERE true"],
     ["src/postgres/marketplace/sql.rs", "discovery_market_account_reviews", "discovery_market_accounts"],
     ["src/lib.rs", "pub const REVISION: u32 = 2;", "pub const REVISION: u32 = 3;"],
+    ["../../../../../infrastructure/event-core-postgres/native-review-scoring/src/lib.rs", "fn ", "fn  "],
     [
       "../../../../../infrastructure/bounded-context-runtime/native-projection-runner/src/measures.rs",
       "|| !digest",
@@ -2199,7 +2215,6 @@ describe("managed Postgres Rust client recognition", () => {
       "examples/seller_accounts_runner_parity.rs",
       "src/lib.rs",
       "src/postgres.rs",
-      "src/scoring.rs",
       "src/slug.rs",
       "src/tests.rs",
     ]) {
@@ -2236,7 +2251,6 @@ describe("managed Postgres Rust client recognition", () => {
       "Err(Stop::Poison(_)) => return Err(Error::Handler),",
       "Err(Stop::Poison(_)) => return Ok(()),",
     ],
-    ["src/scoring.rs", "fn ", "fn  "],
     ["src/slug.rs", "fn ", "fn  "],
   ])(
     "refuses the unchanged Checkout seller accounts writer manifest after changing %s: %s",

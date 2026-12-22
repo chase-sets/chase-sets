@@ -90,6 +90,11 @@ export type CoordinatorResult = Readonly<{
   inventoryClear?: true;
   /** The server is waiting on TCGplayer read access the seller has not granted (orders, card details or market prices). */
   needsHistoryAccess?: boolean;
+  /**
+   * With `authorization-refused`: only an answer sent in was refused, after the claim that asked for
+   * it was accepted. Without it, the platform refused the pairing's own claim or report.
+   */
+  inboundOnly?: true;
 }>;
 type Ports = Readonly<{
   historyAccess?(): Promise<"granted" | "required" | undefined>;
@@ -106,9 +111,9 @@ type Ports = Readonly<{
   wait?(ms: number, signal: AbortSignal): Promise<void>;
   /**
    * Holds the browser worker alive and returns the release. Chrome ends an idle extension service worker
-   * 30 seconds after its last event or extension API call, and an in-flight fetch does not count, so a
-   * staged-import reservation holds it from preparation through its report, including floor waits, slow
-   * Staged reads and the reconciliation read. Issue: https://github.com/chase-sets/chase-sets/issues/12625
+   * 30 seconds after its last event or extension API call, and an in-flight fetch does not count, so each
+   * coordination holds it to the end: floor waits, slow Staged reads, export downloads and uploads, reports
+   * and seller reads. Issue: https://github.com/chase-sets/chase-sets/issues/12625
    */
   keepAlive?(): () => void;
   /** The extension-wide host scheduler. Every connector profile uses this shared scheduler. */
@@ -483,6 +488,18 @@ export function createConnectorOperationCoordinator(transport: Ports) {
   // transition can release its timing; an acked row never keeps unreleased timing.
   function reconciledTiming(reservation: OperationReservation): StagedImportTiming | undefined {
     if (!reservation.stagedImport || !executors.get(reservation.executorKey)?.reconcileAmbiguous) return undefined;
+    // A worker can crash after a mutation request starts but before it records completion. The intent and
+    // reconciliation evidence are durable, so the next worker may spend the one read directly; its read
+    // helper waits a full floor interval for this unmeasured timing.
+    if (
+      reservation.stagedImport.state === "intent" &&
+      reservation.stagedImport.requestIndex > 0 &&
+      reservation.stagedReconciliation &&
+      reservation.stagedReconciliation.read === "pending" &&
+      reservation.stagedImport.epoch !== epoch &&
+      !reservation.liveMoveReconciliation
+    )
+      return reservation.stagedImport;
     const released: StagedImportTiming = { ...reservation.stagedImport, state: "released" };
     try {
       assertStagedImportTimingTransition(reservation.stagedImport, released);
@@ -743,21 +760,6 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     );
   }
   async function process(
-    input: CoordinatorInput,
-    state: OperationJournal,
-    reservation: OperationReservation,
-  ): Promise<CoordinatorResult> {
-    const release =
-      executors.get(reservation.executorKey)?.providerRequests === "tcgplayer-staged-import"
-        ? ports.keepAlive?.()
-        : undefined;
-    try {
-      return await processReservation(input, state, reservation);
-    } finally {
-      release?.();
-    }
-  }
-  async function processReservation(
     input: CoordinatorInput,
     state: OperationJournal,
     reservation: OperationReservation,
@@ -1531,11 +1533,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         }
         const available = await journal.capacity(input.connectionId);
         if ((await authority(input)) !== "paired-idle") break;
-        const idle =
-          input.reason === "work" &&
-          available > 0 &&
-          count === 0 &&
-          !state.reservations.some((row) => row.phase !== "acked");
+        const idle = available > 0 && count === 0 && !state.reservations.some((row) => row.phase !== "acked");
         const access = idle ? await ports.historyAccess?.() : undefined;
         // A history lease also holds the provider window. Don't take it when
         // we can't read: a local cooldown is not a missing or failed order.
@@ -1683,7 +1681,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                 );
                 if (admitted.status === 401) return { outcome: "invalid-credential" };
                 // Refused authorization ends this claim's remaining reads and answers, as an invalid credential does.
-                if (admitted.status === 403) return { outcome: "authorization-refused" };
+                if (admitted.status === 403) return { outcome: "authorization-refused", inboundOnly: true };
               }
             } catch {
               /* A bad history header or lost reply must not suppress an inventory hold. The lease expires on the server. */
@@ -1752,7 +1750,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                   AbortSignal.timeout(10_000),
                 );
                 if (admitted.status === 401) return { outcome: "invalid-credential" };
-                if (admitted.status === 403) return { outcome: "authorization-refused" };
+                if (admitted.status === 403) return { outcome: "authorization-refused", inboundOnly: true };
               }
             } catch {
               /* Like history: never suppress an inventory hold. Unanswered SKUs are claimed again after their lease. */
@@ -1868,9 +1866,14 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       // Network readers may deliberately absorb transport failures. A wiring
       // bug must instead fail this coordinator and never report a false result.
       if (wiringError) throw wiringError;
-      const result = await coordinate(input);
-      if (wiringError) throw wiringError;
-      return result;
+      const release = ports.keepAlive?.();
+      try {
+        const result = await coordinate(input);
+        if (wiringError) throw wiringError;
+        return result;
+      } finally {
+        release?.();
+      }
     },
   };
 }

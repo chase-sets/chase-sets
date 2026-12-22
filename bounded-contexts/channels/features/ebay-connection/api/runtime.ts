@@ -17,7 +17,7 @@ import type {
   ChannelCredentialKeyring,
   ChannelOAuthTokenSet,
 } from "../../credentials/domain/contracts";
-import type { ChannelConnectionState } from "../../connections/domain/contracts";
+import type { ChannelConnectionState, ChannelEnvironment } from "../../connections/domain/contracts";
 import {
   decideChannelConnection,
   evolveChannelConnection,
@@ -26,7 +26,7 @@ import {
 import { channelConnectionEventCodec } from "../../connections/domain/codec";
 import { assertOpaqueId } from "../../connections/domain/validation";
 import { createConnectionEpochs, type ConnectionEpochs } from "../../connections/api/owner-epochs";
-import type { EbayOAuthConfiguration } from "../domain/configuration";
+import { ebayHosts, type EbayOAuthConfiguration } from "../domain/configuration";
 import {
   capabilitiesForConsent,
   createOAuthState,
@@ -47,6 +47,7 @@ import { resolveChannelHealthPolicy } from "../../connection-health/api/policy";
 import { createConnectorLivenessReader } from "../../connector-feed/read-model/liveness";
 import type { ConnectionHealthServices } from "../../connection-health/domain/contracts";
 import { EbaySetupError } from "../domain/setup-material";
+import { forgetEbayOrders } from "../../ebay-orders/read-model/store";
 
 type Target = Readonly<{ accountId: string; connectionId: string }>;
 type Attempt = {
@@ -54,7 +55,7 @@ type Attempt = {
   candidate_connection_id: string;
   expected_connection_id: string | null;
   expected_generation: string | null;
-  environment: "sandbox";
+  environment: ChannelEnvironment;
   ru_name: string;
   capabilities: string[];
   scopes: string[];
@@ -82,6 +83,9 @@ export function createEbayConnectionRuntime(deps: {
     if (!config || !provider) throw new EbayConnectionError("unavailable");
     return { config, provider };
   };
+  // A grant is only ever sent to the environment that issued it. One left from the other
+  // environment can still be disconnected here, without calling eBay.
+  const issuedHere = (envelope: ChannelCredentialEnvelope) => !config || envelope.environment === config.environment;
   async function connection(db: PgQueryable, connectionId: string) {
     const streamId = `channels.connection-${connectionId}`;
     await db.query("SELECT stream_id FROM event_store_streams WHERE stream_id=$1 FOR UPDATE", [streamId]);
@@ -130,7 +134,8 @@ export function createEbayConnectionRuntime(deps: {
   const withCurrentEnvelope: CurrentEbayEnvelope = async (target, expectedGeneration, work, transaction) => {
     const perform = async (db: PgQueryable) => {
       const { envelope } = await current(db, target);
-      if (envelope.tokenGeneration !== expectedGeneration) throw new EbayConnectionError("stale-authorization");
+      if (envelope.tokenGeneration !== expectedGeneration || !issuedHere(envelope))
+        throw new EbayConnectionError("stale-authorization");
       return work(db, envelope);
     };
     return transaction ? perform(transaction) : withPgTransaction(deps.db, perform);
@@ -149,6 +154,7 @@ export function createEbayConnectionRuntime(deps: {
     current: withCurrentCredential,
     currentEnvelope: withCurrentEnvelope,
     provider,
+    environment: config?.environment ?? null,
     classifyFailure: deps.classifyRefreshFailure,
     health:
       deps.connectionHealth ??
@@ -162,24 +168,30 @@ export function createEbayConnectionRuntime(deps: {
   });
   async function withSellerSetupCredential<T>(
     target: Target,
-    work: (db: PgQueryable, envelope: ChannelCredentialEnvelope, material: ChannelOAuthTokenSet) => Promise<T>,
+    work: (
+      db: PgQueryable,
+      envelope: ChannelCredentialEnvelope,
+      material: ChannelOAuthTokenSet,
+      capabilities: readonly string[],
+    ) => Promise<T>,
     transaction?: PgQueryable,
   ): Promise<T> {
-    if (configured().config.environment !== "sandbox") throw new EbaySetupError("credential-not-current");
+    configured();
     const execute = async (db: PgQueryable) => {
       const { binding, envelope } = await current(db, target);
-      if (binding.environment !== "sandbox" || !binding.capabilities.includes("sellerSetup"))
+      if (!issuedHere(envelope) || !binding.capabilities.includes("sellerSetup"))
         throw new EbaySetupError("credential-not-current");
       const material = await tokens(db, envelope);
       if (!material.accessExpiresAt || Date.parse(material.accessExpiresAt) <= now().getTime())
         throw new EbaySetupError("credential-not-current");
-      return work(db, envelope, material);
+      return work(db, envelope, material, binding.capabilities);
     };
     return transaction ? execute(transaction) : withPgTransaction(deps.db, execute);
   }
   return {
     credentialRefresh,
     enabled: config !== null,
+    environment: config?.environment ?? null,
     withSellerSetupCredential,
     credentialAuthority: {
       async resolve(reference: string) {
@@ -191,7 +203,7 @@ export function createEbayConnectionRuntime(deps: {
               ? {
                   accountId: current.accountId,
                   providerKey: "ebay",
-                  environment: "sandbox" as const,
+                  environment: current.environment,
                   generation: current.tokenGeneration,
                   status: "current" as const,
                 }
@@ -203,6 +215,7 @@ export function createEbayConnectionRuntime(deps: {
       },
     },
     consent: (publication: boolean) => ({
+      environment: config?.environment ?? null,
       scopes: scopesForCapabilities(publication),
       capabilities: capabilitiesForConsent(publication),
     }),
@@ -234,7 +247,7 @@ export function createEbayConnectionRuntime(deps: {
           ],
         );
       });
-      const url = new URL("https://auth.sandbox.ebay.com/oauth2/authorize");
+      const url = new URL(`${ebayHosts(config.environment).consent}/oauth2/authorize`);
       url.search = new URLSearchParams({
         client_id: config.clientId,
         redirect_uri: config.ruName,
@@ -367,7 +380,8 @@ export function createEbayConnectionRuntime(deps: {
         try {
           const { envelope } = await current(db, target);
           const material = await tokens(db, envelope);
-          return material.refresh.kind === "present" &&
+          return issuedHere(envelope) &&
+            material.refresh.kind === "present" &&
             (!material.refresh.expiresAt || Date.parse(material.refresh.expiresAt) > now().getTime())
             ? material.refresh.token
             : null;
@@ -386,6 +400,7 @@ export function createEbayConnectionRuntime(deps: {
         try {
           const material = await tokens(db, envelope);
           if (
+            issuedHere(envelope) &&
             material.refresh.kind === "present" &&
             (!material.refresh.expiresAt || Date.parse(material.refresh.expiresAt) > now().getTime())
           )
@@ -397,6 +412,7 @@ export function createEbayConnectionRuntime(deps: {
       const remote = remoteRevocation ?? (await revokeCurrentGrant(provider, refreshToken));
       await credentials.delete(db, envelope);
       await retireCredentialRefresh(db, target.connectionId);
+      await forgetEbayOrders(db, target.connectionId);
       await db.query(
         `UPDATE channel_outbound_operations SET status='failed',revision=revision+1,terminal_reason='connection-disconnected',terminal_at=$2
         WHERE connection_id=$1 AND status IN ('pending','in-flight')`,
@@ -424,7 +440,7 @@ export function createEbayConnectionRuntime(deps: {
         );
         const loaded = await connection(db, target.connectionId);
         if (!result.rows[0] || loaded.state.accountId !== target.accountId) return null;
-        return { ...result.rows[0], status: loaded.state.status };
+        return { ...result.rows[0], environment: binding.environment, status: loaded.state.status };
       });
     },
     withCurrentCredential,

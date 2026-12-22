@@ -16,9 +16,21 @@ describe("connector dispatch window", () => {
     f.request
       .mockImplementationOnce(f.request.getMockImplementation()!)
       .mockResolvedValueOnce(new Response(null, { status }));
-    expect(await f.coordinator().coordinate(f.input)).toMatchObject({
+    const result = await f.coordinator().coordinate(f.input);
+    expect(result).toMatchObject({
       outcome: status === 401 ? "invalid-credential" : "authorization-refused",
     });
+    // The pairing's own request was refused, which is what the status reports as refused work.
+    expect(result).not.toHaveProperty("inboundOnly");
+    expect(f.dispatchOnce).not.toHaveBeenCalled();
+  });
+
+  it("reports a refused claim as the pairing's own refusal and asks nothing more", async () => {
+    const f = await coordinatorFixture();
+    f.request.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    expect(await f.coordinator().coordinate(f.input)).toEqual({ outcome: "authorization-refused" });
+    expect(f.request).toHaveBeenCalledTimes(1);
+    expect(f.request.mock.calls[0]![0].url.endsWith("/claim")).toBe(true);
     expect(f.dispatchOnce).not.toHaveBeenCalled();
   });
 

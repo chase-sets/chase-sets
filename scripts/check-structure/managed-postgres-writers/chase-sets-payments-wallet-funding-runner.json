@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/payments/features/wallet-funding/read-model/wallet-funding-runner",
+  "holds": "The Payments wallet funding runner holds the funding page read and guarded upsert and the truncating reset, and reads the shared Fact.",
+  "manifest": "9f7e2f4387e229f2eda5d02b7ffc5ad77e1679de7a384c7d5a0d240417def092",
+  "consumers": {
+    "examples/payments_wallet_funding_runner_parity.rs": "35dd1709c8fd760b6d07c2a925705ee90f3d69caa746d971cd787424854eadab",
+    "src/lib.rs": "f5d7578731b1a194788485524441eda8b4f889b710462354a2d6a2976289e57e",
+    "src/postgres.rs": "df355fd728e88ef835505c5427beeea19f3db7f9813c8504ebab1df7e12c5e8c",
+    "src/tests.rs": "56994850b8c3fa81d0d7c45272598c057bd7649e6e5515974b87b7d9d4440214"
+  }
+}

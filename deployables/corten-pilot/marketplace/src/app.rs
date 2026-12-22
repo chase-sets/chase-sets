@@ -40,7 +40,7 @@
 //! | `GET /account/listings/new?<form>`, `POST ..` | Create listing, with its photos (see `listing_new`) |
 //! | `GET /account/listings/{id}?<place>`, `POST ..`, `POST ../photos` | the seller's listing and its writes (see `seller_listing`) |
 //! | `GET /account/channels?<place>`, `POST ..`, `../{id}?after_write=..`, `POST ../{id}`, `../publication`, `../publication/{id}?<place>`, `POST ..`, `POST ../{id}/manual-sync`, `../ingest`, `../download` | the channel connections, Connect, a connection's writes and manual sync, the publication list and a connection's publication with its writes (see `channels`) |
-//! | `GET /account/channels/ebay?<place>`, `POST ..`, `/channels/ebay/callback`, `/channels/ebay/declined` | Connect eBay Sandbox: consent, Authorize and Disconnect, and eBay's return (see `ebay`) |
+//! | `GET /account/channels/ebay?<place>`, `POST ..`, `/channels/ebay/callback`, `/channels/ebay/declined` | Connect eBay: consent, Authorize and Disconnect, and eBay's return (see `ebay`) |
 //! | `GET /search?<terms>` | marketplace search: the results for the words, filters and sort, to anyone |
 //! | `GET /search/suggest?q=..` | the header search's suggestions for its words, as JSON (see `search`) |
 //! | `GET /categories/{slug}?<terms>` | the same, in a category |
@@ -222,15 +222,15 @@ pub mod url {
     pub use cart::{Cart, CartCheckout, CartLock, CartQuantity, CartRemove, DeliveredCart};
     pub use categories::Category;
     pub use channels::{
-        ChannelAutomaticSales, ChannelConnection, ChannelManualSync, ChannelManualSyncDownload, ChannelPublication,
-        ChannelPublications, Channels,
+        ChannelAutomaticSales, ChannelConnection, ChannelExtensionPairing, ChannelManualSync, ChannelManualSyncDownload,
+        ChannelPublication, ChannelPublications, Channels,
     };
     pub use checkout::{BuyCheckout, BuyConfirmation};
     pub use checkout_start::CheckoutStart;
     pub use consents::Consents;
     pub use desk::Desk;
     pub use desk_offers::DeskOffers;
-    pub use ebay::{EbayConnect, EbayMatches};
+    pub use ebay::{EbayConnect, EbayMatches, EbayOrders};
     pub use guest_claims::GuestClaim;
     pub use guest_payments::{GuestPayment, GuestPaymentStatus};
     pub use home::{FakeCdnAsset, Home, Sitemap, SitemapPage, SocialSignIn};
@@ -1444,6 +1444,12 @@ pub mod url {
             pub id: &'a str,
         }
 
+        /// Pair this browser's extension: opens the request its extension finishes; `get` is Check pairing, the panel now.
+        #[route("/account/channels/{id}/extension-pairing", get = crate::channels::extension_pairing_state, post = crate::channels::extension_pairing)]
+        pub struct ChannelExtensionPairing<'a> {
+            pub id: &'a str,
+        }
+
         /// A connection's manual sync writes, but an export's ingest and the download.
         #[route("/account/channels/{id}/manual-sync", post = crate::channels::manual_sync)]
         pub struct ChannelManualSync<'a> {
@@ -1457,7 +1463,7 @@ pub mod url {
         }
     }
 
-    /// Connect eBay Sandbox (Channels' `channels-ebay-connection`): the journey, Authorize and
+    /// Connect eBay (Channels' `channels-ebay-connection`): the journey, Authorize and
     /// Disconnect (see `ebay`). Every handler takes a `ChannelsManager`; nothing keeps an answer.
     #[corten::routes(state = crate::app::Shared, area = EbayConnect, caller = crate::auth::ChannelsManager)]
     pub mod ebay {
@@ -1476,6 +1482,12 @@ pub mod url {
             pub id: &'a str,
             #[route(query)]
             pub place: crate::ebay_matches::Place,
+        }
+
+        /// The seller's answer for one of a connection's orders to check.
+        #[route("/account/channels/ebay/{id}/orders", post = crate::ebay::answer_order, no_store)]
+        pub struct EbayOrders<'a> {
+            pub id: &'a str,
         }
     }
 
@@ -1779,12 +1791,14 @@ pub mod url {
         }
 
         /// A label batch's bought labels of one `size` (`4x6` or `7x3`) and `mode` (`test` or
-        /// `production`) as one PDF in package order, to print (`batch` names it).
+        /// `production`) as one PDF in package order, to print (`batch` names it). A batch of more
+        /// than a hundred packages prints in parts of a hundred: `part`, from 1, absent for the first.
         #[route("/account/sales/shipments/postage/labels", get = crate::batch_documents::labels)]
         pub struct PostageLabels<'a> {
             pub batch: Option<&'a str>,
             pub size: Option<&'a str>,
             pub mode: Option<&'a str>,
+            pub part: Option<&'a str>,
         }
 
         /// The command center (see `command_center`); its actions post to it.
@@ -2215,13 +2229,13 @@ pub(super) fn app_with_middleware<M: corten::middleware::Middleware>(config: Con
         .area(|area| url::recommendations::area(area, shared.clone()).components(views::RECOMMENDATIONS))
         .area(|area| url::pricing_health::area(area, shared.clone()).components(views::PRICING_HEALTH))
         .area(|area| url::channels::area(area, shared.clone()).components(views::CHANNELS))
-        // Authorize redirects to eBay Sandbox's consent, which redirects on through eBay Sandbox's
+        // Authorize redirects to eBay's consent, which redirects on through eBay's
         // hosts, and browsers check each hop against `form-action`; no address here, which may carry
         // eBay's one-time code, goes to another site as a referrer.
         .area(|area| {
             url::ebay::area(area, shared.clone())
                 .components(views::CHANNELS)
-                .policy(|p| p.form_action(crate::ebay::EBAY_SANDBOX_HOSTS).referrer(corten::security::Referrer::NoReferrer))
+                .policy(|p| p.form_action(crate::ebay::EBAY_HOSTS).referrer(corten::security::Referrer::NoReferrer))
         })
         .area(|area| {
             url::ebay_callback::area(area, shared.clone()).policy(|p| p.referrer(corten::security::Referrer::NoReferrer))

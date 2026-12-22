@@ -30,7 +30,20 @@ async function capture(page, name, theme, forcedColors = "none") {
 async function visit(page, path) {
   const response = await page.goto(path, { waitUntil: "domcontentloaded" });
   assert.equal(response?.status(), 200, path);
+  await recordLoadingEvidence(page, path);
   await page.evaluate(() => document.fonts.ready);
+}
+
+async function recordLoadingEvidence(page, path) {
+  const evidence = await page.evaluate(() => {
+    const [navigation] = performance.getEntriesByType("navigation");
+    return {
+      domContentLoadedMs: navigation?.domContentLoadedEventEnd ?? null,
+      busy: document.querySelector("main")?.getAttribute("aria-busy") ?? null,
+    };
+  });
+  assert(evidence.domContentLoadedMs !== null, `${path} loading evidence has navigation timing`);
+  console.log("Loading evidence:", path, JSON.stringify(evidence));
 }
 
 async function audit(page, region, theme) {
@@ -198,6 +211,34 @@ async function expectReviewHeading(region) {
     .toBe(true);
 }
 
+async function sellerStateEvidence(page, account, theme, js) {
+  await account("empty_shop");
+  await visit(page, "/account/listings");
+  await expect(page.getByRole("main").locator("h1")).toHaveCount(1);
+  await expect(page.getByText("No listings yet", { exact: true })).toBeVisible();
+  await expect(page.locator('input[name="listingIds"]')).toHaveCount(0);
+  await expect(page.locator("form#bulk-form, form#bulk-form-id")).toHaveCount(0);
+  if (js) await capture(page, "listings-empty", theme);
+
+  await account("stock_dark");
+  await visit(page, "/account/inventory/locations");
+  await expect(page.getByRole("main").locator("h1")).toHaveCount(1);
+  await expect(
+    page.getByText("Storage locations are temporarily unavailable. Reload this page in a moment.", { exact: true }),
+  ).toBeVisible();
+  if (js) await capture(page, "locations-error", theme);
+
+  await account("batches_dark");
+  await visit(page, imports);
+  await expect(page.getByRole("main").locator("h1")).toHaveCount(1);
+  await expect(
+    page.getByText("Recent imports are temporarily unavailable. Reload this page in a moment.", { exact: true }),
+  ).toBeVisible();
+  if (js) await capture(page, "imports-error", theme);
+
+  await account("seller");
+}
+
 async function seller(width, theme, js, forcedColors = "none") {
   const context = await browser.newContext({
     baseURL: origin,
@@ -220,6 +261,11 @@ async function seller(width, theme, js, forcedColors = "none") {
   page.setDefaultTimeout(8000);
   page.on("pageerror", (err) => errors.push(err.message));
   assert.equal(await page.evaluate(() => matchMedia("(forced-colors: active)").matches), forcedColors === "active");
+  assert.equal(
+    await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches),
+    theme === "light",
+    "seller capture honors reduced-motion mode",
+  );
   const commands = [];
   page.on("request", (request) => {
     if (request.method() === "POST" && request.url().startsWith(origin + imports))
@@ -240,6 +286,9 @@ async function seller(width, theme, js, forcedColors = "none") {
     await expect(focusTarget).toHaveCSS("outline-style", /^(?!none$)/);
     await expect(focusTarget).toHaveCSS("outline-width", /^(?!0px$)/);
     await capture(page, "review", theme, forcedColors);
+  }
+  if (js && width === 390 && theme === "dark" && forcedColors === "none") {
+    await sellerStateEvidence(page, account, theme, js);
   }
   await visit(page, "/account/inventory/locations");
   await checkSectionPanel(page, "Create Location");

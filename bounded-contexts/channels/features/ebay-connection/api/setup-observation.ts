@@ -1,3 +1,4 @@
+import type { EbayGrant } from "../domain/configuration";
 import { materialFingerprint, policyTypes } from "../domain/setup-material";
 import type { SetupSelection } from "../domain/setup-selection";
 import type { SellerSetupResult } from "../domain/setup-reconciliation";
@@ -14,7 +15,7 @@ const maxReads = 50;
 
 export async function observeSelectedSetup(
   baseline: SetupSelection,
-  accessToken: string,
+  grant: EbayGrant,
   read: SetupRead = readEbaySetupJson,
   // The scheduled reader holds credential and Connection locks. Leave 5 s for cancellation and COMMIT
   // before the platform worker's 15 s idle-in-transaction timeout.
@@ -36,7 +37,7 @@ export async function observeSelectedSetup(
       throw error;
     }
   };
-  const lists = await readSetupLists(accessToken, boundedRead, signal, maxReads - policyTypes.length);
+  const lists = await readSetupLists(grant, boundedRead, signal, maxReads - policyTypes.length);
   if (authenticationDenied || signal.aborted || lists.locations.status !== "complete") return "unknown";
   const incomplete = policyTypes.some((type) => lists[type].status !== "complete");
   let drift = false;
@@ -57,7 +58,7 @@ export async function observeSelectedSetup(
   // An exact-key read distinguishes the captured deletion from a changing or inconsistent list.
   for (const key of absent) {
     try {
-      await boundedRead(selectedLocationUrl(key), accessToken, signal);
+      await boundedRead(selectedLocationUrl(grant.environment, key), grant.accessToken, signal);
       return "unknown";
     } catch (error) {
       if (signal.aborted || !(error instanceof EbaySelectedLocationAbsent)) return "unknown";

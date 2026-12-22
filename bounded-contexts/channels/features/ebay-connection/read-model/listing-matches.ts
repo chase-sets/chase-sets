@@ -16,7 +16,8 @@ export async function matchingStock(
   db: PgQueryable,
   accountId: string,
   setup: SetupSelection,
-  offers: readonly EbayOffer[],
+  // Inventory offers and listing census items: an ePID or a hashed seller SKU.
+  offers: readonly Pick<EbayOffer, "product" | "variation">[],
   buffer: ChannelStockAllocationBufferPolicyValue = CHANNEL_STOCK_ALLOCATION_BUFFER_POLICY_FALLBACK,
 ) {
   const products = offers.flatMap((o) => (o.product ? [o.product] : []));
@@ -101,7 +102,9 @@ export async function linkVersion(db: PgQueryable, streamId: string, ending = fa
 
 // Read the committed scan in the same connection and setup generation. A
 // complete scan releases unrelated stock; a link reserves its physical item
-// for that one listing, even when another listing uses the same stock.
+// for that one listing, even when another listing uses the same stock. Stock
+// is only released once the census of listings made outside the Inventory API
+// is complete too; scans from before that census hold it like unknown offers.
 export async function ebayPublicationScope(
   db: PgQueryable,
   accountId: string,
@@ -114,7 +117,7 @@ export async function ebayPublicationScope(
       JOIN event_store_streams h ON h.stream_id='channels.ebay-listing-scan-' || b.binding_id
       JOIN event_store_events e ON e.stream_id=h.stream_id AND e.stream_version=h.current_version
       JOIN channels_listing_publication_facts l ON l.account_id=b.account_id AND l.listing_id=$3
-     WHERE b.account_id=$1 AND b.current_connection_id=$2 AND b.environment='sandbox'
+     WHERE b.account_id=$1 AND b.current_connection_id=$2
        AND e.event_type='channels.ebay-listing-scan.completed' AND e.for_account_id=b.account_id
        AND e.payload->>'connectionId'=b.current_connection_id AND e.payload->>'bindingId'=b.binding_id
        AND e.payload->>'setupGeneration'=s.setup_generation::text
@@ -124,7 +127,7 @@ export async function ebayPublicationScope(
        AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(e.payload->'assigned') a
          WHERE a->>'inventoryItemId'=l.inventory_item_id AND
           (a->>'listingId'<>l.listing_id OR a->>'managed' IS DISTINCT FROM 'true' OR a->>'connectionId' IS DISTINCT FROM b.current_connection_id))
-       AND (e.payload->>'unidentified'='false' OR EXISTS (
+       AND ((e.payload->>'unidentified'='false' AND e.payload->>'legacy'='complete') OR EXISTS (
          SELECT 1 FROM jsonb_array_elements(e.payload->'assigned') a
           WHERE a->>'listingId'=l.listing_id AND a->>'managed'='true' AND a->>'connectionId'=b.current_connection_id))
        AND NOT EXISTS (SELECT 1 FROM channels_external_product_reference_facts r

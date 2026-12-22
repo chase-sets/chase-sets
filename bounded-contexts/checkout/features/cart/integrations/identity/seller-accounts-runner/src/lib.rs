@@ -13,7 +13,7 @@ use std::time::Duration;
 
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
-pub mod scoring;
+pub use chase_sets_review_scoring_facts as scoring;
 pub mod slug;
 #[cfg(test)]
 mod tests;

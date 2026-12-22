@@ -1,3 +1,4 @@
+import type { ChannelFulfillmentRecordSnapshot } from "@chase-sets/event-core/public-event-payloads";
 import type { BoughtPostageLabel, PostageLabelProvider, PostageProviderMode } from "@chase-sets/postage-labels";
 import type { ChannelPostageService, NotBoughtReason, PackageState } from "../domain/postage";
 import type { LabelSheetSize } from "./label-sheets";
@@ -45,6 +46,14 @@ export function createTestModeLabelFunding(
   };
 }
 
+/**
+ * The most orders one review or confirmation takes: a seller's whole day of ready orders. Each
+ * package is quoted, held and bought on its own, the confirmation is recorded in parts of the event
+ * store's payload limit, and labels print in sheets of a hundred packages, so this bounds the work
+ * one batch asks of the provider and the size of what the page sends and shows.
+ */
+export const maxPostageOrders = 500;
+
 /** The selected orders, and those the seller chose to ship on their own rather than combined. */
 export type PostageSelection = Readonly<{
   recordIds: readonly string[];
@@ -55,6 +64,19 @@ export type PostageSelection = Readonly<{
 export type PostageConfirmation = PostageSelection & Readonly<{ attempt: string; digest: string }>;
 
 export type PostageOrderRef = Readonly<{ recordId: string; externalOrderReference: string }>;
+
+type ShipTo = NonNullable<ChannelFulfillmentRecordSnapshot["shipTo"]>;
+export type ChannelAddressPort = Readonly<{
+  /**
+   * Where these orders ship, read from the channel that keeps their buyers' addresses, in the order
+   * asked. Null when the channel says an order is no longer ready to ship. Rejects when the channel
+   * cannot be read right now.
+   */
+  channelShipToResolver: (
+    sellerAccountId: string,
+    orders: readonly Pick<ChannelFulfillmentRecordSnapshot, "connectionId" | "externalOrderReference">[],
+  ) => Promise<readonly (ShipTo | null)[]>;
+}>;
 
 export type PostagePackageView = Readonly<{
   /** The package's first order, which names its purchase. */
@@ -82,7 +104,7 @@ export type PostagePackageView = Readonly<{
 export type PostageExclusion = Readonly<{
   recordId: string;
   externalOrderReference: string;
-  code: "labeled" | "busy" | "package" | "ship-from" | "insurance" | "rate";
+  code: "labeled" | "busy" | "package" | "ship-from" | "insurance" | "rate" | "address" | "on-hold" | "channel-label";
   reason: string;
   nextAction: string;
 }>;
@@ -120,6 +142,13 @@ export type PostagePreview = Readonly<{
    * package with one of them ships on its own too. Send them back with the confirmation.
    */
   separate: readonly string[];
+  /**
+   * Present while the review is still getting rates: how many of its packages have one. Each review
+   * request quotes for a bounded time and keeps what it got, so sending the review again with its
+   * `attempt` continues it. Until every package has a rate there are no packages, no digest to
+   * confirm and nothing to buy.
+   */
+  quoting?: Readonly<{ quotedCount: number; packageCount: number }>;
 }>;
 
 export type PostageBatchPackage = PostagePackageView &
@@ -179,15 +208,29 @@ export type DocumentAddress = Readonly<{
   country: string;
 }>;
 
+/** How marking a shipped order on its channel stands. */
+export type SlipOrderChannel = Readonly<{
+  recordId: string;
+  providerKey: string;
+  /**
+   * `refused` can be tried again, and `reconnect` once the seller reconnects the channel. Nobody saw
+   * how `check` ended. The seller marks a `manual` order shipped on the channel.
+   */
+  state: "sending" | "sent" | "refused" | "reconnect" | "check" | "manual";
+}>;
+
 /** One package's slip: where it goes and, for each order it holds, that order's lines. No prices. */
 export type PackageSlip = Readonly<{
   /** The package's place in the batch, from 1. Labels and slips print in this order. */
   number: number;
-  shipTo: DocumentAddress;
+  /** Null when the channel keeps the address and did not give it now. The label shows it. */
+  shipTo: DocumentAddress | null;
   shipFrom: DocumentAddress | null;
   orders: readonly Readonly<{
     externalOrderReference: string;
     lines: readonly Readonly<{ itemTitle: string; quantity: number }>[];
+    /** Only once the package shipped. */
+    channel?: SlipOrderChannel;
   }>[];
   state: PackageState;
   labelUrl?: string;
@@ -199,14 +242,23 @@ export type PackageSlip = Readonly<{
   packageVersion?: number;
   packingState?: "awaiting-packing" | "packing" | "packed";
   shipped?: boolean;
+  trackingNumber?: string;
 }>;
 
-/** A printable sheet is split by paper stock and provider mode. */
+/**
+ * A printable sheet is split by paper stock and provider mode, and by each hundred packages of the
+ * batch, in package order.
+ */
 export type LabelSheetSummary = Readonly<{
   size: LabelSheetSize;
   mode: PostageProviderMode;
   count: number;
   testCount: number;
+  /** Which hundred packages of the batch it covers, from 1; send it to read this sheet. */
+  part: number;
+  /** The package numbers of its first and last label. */
+  firstPackage: number;
+  lastPackage: number;
 }>;
 
 /**
@@ -225,6 +277,8 @@ export type PostageDocuments = Readonly<{
   labelsReady: boolean;
   /** Packages whose orders can no longer be read, so they have no slip here. */
   omittedCount: number;
+  /** Shipped orders here whose channel still needs the seller to mark them shipped. */
+  toMarkShippedCount: number;
   packages: readonly PackageSlip[];
   /** The bought labels as one PDF per size and provider mode, in package order; empty groups are left out. */
   sheets: readonly LabelSheetSummary[];

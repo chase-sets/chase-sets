@@ -20,7 +20,7 @@ it("exports the eight shared Channel attention reasons", () => {
     "channels.attention.reason.seller-setup": "Connection setup",
     "channels.attention.reason.subscription": "Subscription",
     "channels.attention.reason.polling": "Channel polling",
-    "channels.attention.reason.drift": "Inventory differences",
+    "channels.attention.reason.drift": "Inventory check",
     "channels.attention.reason.provider-rate": "Channel rate limit",
     "channels.attention.reason.provider-availability": "Channel availability",
     "channels.attention.reason.sale-follow-up": "Sale follow-up",

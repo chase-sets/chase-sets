@@ -120,7 +120,6 @@ async function fixture(
       return provider(request);
     },
   });
-  await coordinator.coordinate({ ...f.input, reason: "boot" });
   const lease = (ms: number) => {
     leaseMs = ms;
   };
@@ -433,8 +432,10 @@ describe("paired SKU reads", () => {
 
   it("stops the claim's SKU work when the server refuses authorization for the history answer", async () => {
     const h = await fixture("granted", () => Response.json(detail), 0, { history: true, historyIngestStatus: 403 });
-    expect(await h.coordinator.coordinate({ ...h.f.input, reason: "work" })).toMatchObject({
+    // Only the answer was refused: the claim that asked for it was accepted.
+    expect(await h.coordinator.coordinate({ ...h.f.input, reason: "work" })).toEqual({
       outcome: "authorization-refused",
+      inboundOnly: true,
     });
     expect(providerReads(h.requests)).toEqual([]);
     const kinds = await Promise.all(

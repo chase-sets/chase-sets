@@ -102,6 +102,7 @@ mod lease;
 pub mod measures;
 pub mod realtime;
 mod recovery;
+mod reference;
 mod retry;
 pub mod row;
 pub(crate) mod source;
@@ -113,6 +114,7 @@ pub use group::{
 pub use group_recovery::{GroupRecovered, GroupRecovery, recover_group_fenced, retry_group_fenced};
 pub use lease::{run_fenced, run_once};
 pub use recovery::{Recovered, Recovery, Request, recover_fenced};
+pub use reference::{REFERENCE_ROW_LIMIT, copy_reference_rows};
 pub use retry::{
     BlockedStreamRetried, BlockedStreamRetryState, Retried, STREAM_ID_LIMIT, StillBlocked,
     retry_fenced,

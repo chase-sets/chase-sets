@@ -15,7 +15,11 @@ import {
   buildChannelInventoryFactsProjectionHandlers,
   buildChannelMarketplaceFactsProjectionHandlers,
 } from "../read-model/facts-projection";
-import { readChannelPublicationConnection, resolveChannelPublishableQuantity } from "../read-model/queries";
+import {
+  readChannelPublicationBlockedListings,
+  readChannelPublicationConnection,
+  resolveChannelPublishableQuantity,
+} from "../read-model/queries";
 import { channelListingCompositionSchemaMigrations, channelListingCompositionTableNames } from "../read-model/schema";
 import { buildChannelListingStateProjectionHandlers } from "../read-model/state-projection";
 
@@ -140,6 +144,7 @@ describeDb("channel-projection-concurrent-write", () => {
     );
     let version = 0;
     for (const publishQuantityCap of [null, 2, null]) {
+      const categoryAllowlist = publishQuantityCap === null ? null : [];
       version += 1;
       await state["channels.channel-publication-configuration.settings-replaced"]!(
         event(
@@ -150,7 +155,7 @@ describeDb("channel-projection-concurrent-write", () => {
               titlePrefix: "",
               titleSuffix: "",
               descriptionFooter: "",
-              categoryAllowlist: [],
+              categoryAllowlist,
               excludedListingIds: [],
               publishQuantityCap,
             },
@@ -165,8 +170,8 @@ describeDb("channel-projection-concurrent-write", () => {
             accountId: "account-1",
             connectionId: "connection-1",
           })
-        )?.settings?.publishQuantityCap,
-      ).toBe(publishQuantityCap);
+        )?.settings,
+      ).toMatchObject({ publishQuantityCap, categoryAllowlist });
       await expect(
         resolveChannelPublishableQuantity(pools.channels, { connectionId: "connection-1", listingId: "listing-1" }),
       ).resolves.toEqual({ kind: "resolved", lowStockWithheld: false, publishableQuantity: publishQuantityCap ?? 10 });
@@ -179,6 +184,19 @@ describeDb("channel-projection-concurrent-write", () => {
         lowStockWithheld: false,
       });
     }
+    // A listing held back is named by its title.
+    await pools.channels.query(
+      `INSERT INTO channels_channel_listing_links (connection_id,listing_id,channel_listing_id,publish_state,blocking_reason_codes,updated_at,last_stream_version)
+       VALUES ('connection-1','listing-1','channel-1','blocked','["sold-out"]',now(),1),
+              ('connection-1','listing-2','channel-2','blocked','["sold-out"]',now(),1)`,
+    );
+    expect(await readChannelPublicationBlockedListings(pools.channels, "connection-1")).toMatchObject({
+      total: 2,
+      items: [
+        { listingId: "listing-1", itemTitle: "Synthetic card" },
+        { listingId: "listing-2", itemTitle: null },
+      ],
+    });
   });
 
   it("low_stock_withhold_units migration and read-back preserves old replay and pre-buffer resolver flags", async () => {

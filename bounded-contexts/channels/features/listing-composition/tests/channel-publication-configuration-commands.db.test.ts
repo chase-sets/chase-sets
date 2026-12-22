@@ -223,7 +223,7 @@ describeDb("channel-publication-configuration-commands real DB", () => {
         titlePrefix: "",
         titleSuffix: "",
         descriptionFooter: "",
-        categoryAllowlist: [],
+        categoryAllowlist: null,
         excludedListingIds: [],
         publishQuantityCap: null,
         lowStockWithholdUnits: null,

@@ -7,7 +7,9 @@
  * stalled on a shape the port does not build, or quarantined streams. The
  * deployed environment is only read: the binary makes every source session
  * read-only for its whole life before opening any. Only counts keyed by
- * projection name leave the run; no URL, payload or identifier is written.
+ * projection name leave the run; no URL, payload or identifier is written. That
+ * includes the disposable server's own log, which the workflow prints when the
+ * job ends: a constraint failure there would quote the stored fact's row.
  *
  * Run from a workflow job that exports the source contexts' direct URLs
  * (`DATABASE_URL_<CONTEXT>`) and the managed CA (`PGSSLROOTCERT`), with a
@@ -122,16 +124,42 @@ type GroupReport = Readonly<{
   checkpoints?: readonly number[];
 }>;
 
+type ReferenceReport = Readonly<{ table: string; rows: number }>;
+
 /** The binary's report, accepted only in its closed shape. */
-export function parseBinaryReport(text: string, plan: CensusPlan): readonly GroupReport[] {
+export function parseBinaryReport(
+  text: string,
+  plan: CensusPlan,
+): Readonly<{ groups: readonly GroupReport[]; reference: readonly ReferenceReport[] }> {
   const report: unknown = JSON.parse(text);
-  const shape = report as { target?: unknown; groups?: unknown };
-  if (!report || typeof report !== "object" || shape.target !== plan.target || !Array.isArray(shape.groups))
+  const shape = report as { target?: unknown; groups?: unknown; reference?: unknown };
+  if (
+    !report ||
+    typeof report !== "object" ||
+    shape.target !== plan.target ||
+    !Array.isArray(shape.groups) ||
+    !Array.isArray(shape.reference) ||
+    !Object.keys(report).every((key) => ["groups", "reference", "target"].includes(key))
+  )
     throw new Error("The census binary returned an unexpected report.");
   const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  // Reference tables copied into the target before a group's rebuild: table names and row counts only.
+  const reference = (shape.reference as Record<string, unknown>[]).map((entry, i, all) => {
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      Object.keys(entry).sort().join() !== "rows,table" ||
+      typeof entry.table !== "string" ||
+      !identifier.test(entry.table) ||
+      all.findIndex((other) => other?.table === entry.table) !== i ||
+      !count(entry.rows)
+    )
+      throw new Error("The census binary returned an unexpected reference entry.");
+    return entry as ReferenceReport;
+  });
   const groups = shape.groups as Record<string, unknown>[];
   if (groups.length !== plan.groups.length) throw new Error("The census binary skipped a group.");
-  return groups.map((entry, i) => {
+  const entries = groups.map((entry, i) => {
     const keys = Object.keys(entry).sort();
     const allowed = ["checkpoints", "error", "group", "outcome", "processed", "steps"];
     if (
@@ -148,6 +176,7 @@ export function parseBinaryReport(text: string, plan: CensusPlan): readonly Grou
       throw new Error("The census binary returned an unexpected group entry.");
     return entry as GroupReport;
   });
+  return { groups: entries, reference };
 }
 
 const identifier = /^[a-z][a-z0-9_]{0,62}$/u;
@@ -176,8 +205,17 @@ async function createOwnedDatabase(admin: PgTransactionalPool, name: string) {
   if (existing.rows[0]?.taken) throw new Error("The disposable PostgreSQL is not fresh.");
   const password = randomBytes(32).toString("hex");
   await admin.query(`CREATE ROLE ${name} LOGIN PASSWORD '${password}'`);
+  // PostgreSQL quotes the failing row and statement in its log; no session of this role may write one.
+  await admin.query(`ALTER ROLE ${name} SET log_min_messages = 'panic'`);
   await admin.query(`CREATE DATABASE ${name} OWNER ${name}`);
   return password;
+}
+
+/** Refuses to read any stored fact unless a fresh session of the role keeps its errors out of the server log. */
+async function requireQuietSessions(url: URL) {
+  const shown = await withClient(url, (db) => db.query<{ log_min_messages: string }>("SHOW log_min_messages"));
+  if (shown.rows[0]?.log_min_messages !== "panic")
+    throw new Error("The disposable PostgreSQL would log the facts it refuses.");
 }
 
 /** The census role's own login on the disposable server, to its database of the same name. */
@@ -276,6 +314,7 @@ export async function runNativeGroupCensus(options: CensusOptions) {
     }));
     const target = loginUrl(admin, TARGET_ROLE, passwords.target);
     const control = loginUrl(admin, CONTROL_ROLE, passwords.control);
+    for (const url of [target, control]) await requireQuietSessions(url);
     // Extensions the target schema names need the server's superuser; the rest belongs to the census role.
     const schema = composeModuleSchemaSql(entry.module);
     const extensions = [...schema.matchAll(/CREATE EXTENSION IF NOT EXISTS ([a-z_]+)/gu)].map((m) => m[1]!);
@@ -334,7 +373,7 @@ export async function runNativeGroupCensus(options: CensusOptions) {
       control: verified(control),
       ...(plan.indexing === undefined ? {} : { indexing: plan.indexing }),
     };
-    const groups = parseBinaryReport(
+    const { groups, reference } = parseBinaryReport(
       await runBinary(options.binary, runnerTemp, input, options.timeoutMs ?? 50 * 60_000),
       plan,
     );
@@ -357,6 +396,7 @@ export async function runNativeGroupCensus(options: CensusOptions) {
       disposablePostgres: String(postgres),
       result: clean ? "clean" : "review",
       groups,
+      reference,
       ...counts,
     };
     await mkdir(dirname(options.out), { recursive: true });

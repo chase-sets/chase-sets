@@ -30,7 +30,7 @@ import {
   transitionPostageOperation,
 } from "../../shipments/read-model/postage-operation-authority";
 import { createChannelPostage, type PostageOperations } from "./postage";
-import { createTestModeLabelFunding, type ChannelLabelFunding } from "./postage-contract";
+import { createTestModeLabelFunding, type ChannelAddressPort, type ChannelLabelFunding } from "./postage-contract";
 import {
   appendChannelPackageEvent,
   packageDispatchedEvent,
@@ -92,7 +92,7 @@ function postgresPostageOperations(pool: PgTransactionalPool): PostageOperations
 export function createChannelFulfillmentRuntime(
   pool: PgTransactionalPool,
   store: PostgresEventStore,
-  ports?: Partial<ChannelPackagePlanPorts & ChannelPickPorts> &
+  ports?: Partial<ChannelPackagePlanPorts & ChannelPickPorts & ChannelAddressPort> &
     Readonly<{ postageLabelProvider?: PostageLabelProvider; channelLabelFunding?: ChannelLabelFunding }>,
 ) {
   const append = (input: Parameters<EventStore["appendToStream"]>[0]) =>
@@ -115,10 +115,12 @@ export function createChannelFulfillmentRuntime(
     unfinishedBatches: (input) => unfinishedPostageBatches(pool, input),
     queue: (access, cursor, exclude) => readyQueue(pool, ports ?? {}, access, cursor, exclude),
     plan: (order) => planChannelRecord(order, ports ?? {}),
-    entries: (access, recordIds) => readChannelRecords(pool, store, access, recordIds),
+    entries: (access, recordIds, includeDispatched) =>
+      readChannelRecords(pool, store, access, recordIds, includeDispatched),
     packageState: (packageIds) => readChannelPackagePages(pool, packageIds),
     operations: postgresPostageOperations(pool),
     provider,
+    shipTo: ports?.channelShipToResolver,
     funding: ports?.channelLabelFunding ?? createTestModeLabelFunding(provider),
   });
 

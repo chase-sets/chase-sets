@@ -12,6 +12,8 @@ describe("channel-publication-port-scope-fence", () => {
     expect([...new Set(relativeFiles.map((file) => file.split("/")[0]))].sort()).toEqual(["api", "domain", "tests"]);
     expect(manifest.slices).toEqual([
       "ebay-connection",
+      "ebay-orders",
+      "ebay-publication",
       "ebay-account-deletion",
       "connector-feed",
       "connections",
@@ -40,7 +42,7 @@ describe("channel-publication-port-scope-fence", () => {
         portName: "ebayOAuthConfiguration",
         providedBy: "platform-api",
         purpose:
-          "Supply Sandbox-only eBay OAuth application credentials and RuName; absent configuration disables connection.",
+          "Supply the deployment's eBay OAuth credentials and RuName, Sandbox or Production; absent configuration disables connection.",
       },
       {
         portName: "ebayAccountDeletionConfiguration",

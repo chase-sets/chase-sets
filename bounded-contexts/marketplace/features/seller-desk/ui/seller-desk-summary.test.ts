@@ -72,12 +72,22 @@ describe("resolveAttentionSummary", () => {
       observedAt: "2026-10-08T00:00:00.000Z",
     });
     expect(resolveAttentionSummary(item)).toBe(
-      "Health reasons needing attention: 1. First: Channel polling. Affected listings: 3. " +
+      "Health reasons needing attention: 1. First: Channel polling. Listings that differ from Chase Sets: 3. " +
         "A manual sync is ready to download for connection synthetic-mixed-connection. Order issues needing attention: 2.",
     );
   });
 
   it.each([0, 1])("renders bounded drift count and overflow %s without hiding health or manual work", (hasMore) => {
+    const drift = resolveAttentionSummary(
+      buildSellerAttentionItem({
+        source: "channel-action",
+        entityId: "connection-1",
+        severity: "warning",
+        summary: { code: "channel-action-open", params: { reasonCount: 0, affectedListingCount: 100, hasMore } },
+        observedAt: "2026-09-14T00:00:00.000Z",
+      }),
+    );
+    expect(drift).toBe(`Listings that differ from Chase Sets: ${hasMore ? "more than " : ""}100.`);
     const item = buildSellerAttentionItem({
       source: "channel-action",
       entityId: "connection-1",
@@ -96,7 +106,9 @@ describe("resolveAttentionSummary", () => {
       observedAt: "2026-09-14T00:00:00.000Z",
     });
     const summary = resolveAttentionSummary(item);
-    expect(summary).toContain(hasMore ? "Affected listings: more than 100." : "Affected listings: 100.");
+    expect(summary).toContain(
+      hasMore ? "Listings that differ from Chase Sets: more than 100." : "Listings that differ from Chase Sets: 100.",
+    );
     expect(summary).toContain("Health reasons needing attention: 1.");
     expect(summary).toContain(
       resolveAttentionSummary(

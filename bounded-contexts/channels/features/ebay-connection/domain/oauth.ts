@@ -22,18 +22,24 @@ export function hashOAuthState(state: string) {
     throw new EbayConnectionError("invalid-state");
   return createHash("sha256").update(state).digest("hex");
 }
+// Publication also reads the seller's whole active listing census, including
+// listings made in Seller Hub or older tools, so Chase Sets never lists a second
+// copy of stock that is already live. It reads the seller's orders so an eBay sale
+// takes its stock out everywhere, and marks an order shipped with its tracking number.
+// A grant without `listingCensus` keeps unlinked stock held, and one without `orders`
+// reads no sales, until the seller reconnects.
 export function scopesForCapabilities(publication: boolean): readonly string[] {
   return [
     "commerce.identity.readonly",
     "sell.account.readonly",
     "sell.inventory.readonly",
-    ...(publication ? ["sell.inventory"] : []),
+    ...(publication ? ["sell.inventory", "sell.listing.read", "sell.fulfillment"] : []),
   ].map((scope) => `https://api.ebay.com/oauth/api_scope/${scope}`);
 }
 export const capabilitiesForConsent = (publication: boolean) => [
   "connection",
   "sellerSetup",
-  ...(publication ? ["inventoryPublication"] : []),
+  ...(publication ? ["inventoryPublication", "listingCensus", "orders"] : []),
 ];
 
 export function closed(value: unknown, keys: readonly string[]): asserts value is Record<string, unknown> {
@@ -55,10 +61,14 @@ function text(value: unknown, maximum: number): asserts value is string {
   )
     throw new EbayConnectionError("invalid-provider-response");
 }
+// eBay describes the seller in more detail than Chase Sets needs, and in more detail for some
+// accounts than others. Only the stable user ID is read; the rest is dropped here, never kept.
 export function parseIdentity(value: unknown): string {
-  closed(value, ["accountType", "registrationMarketplaceId", "userId", "username"]);
-  for (const key of ["accountType", "registrationMarketplaceId", "userId", "username"]) text(value[key], 1024);
-  return value.userId as string;
+  if (!value || typeof value !== "object" || Array.isArray(value) || !Object.hasOwn(value, "userId"))
+    throw new EbayConnectionError("invalid-provider-response");
+  const userId: unknown = Reflect.get(value, "userId");
+  text(userId, 1024);
+  return userId;
 }
 export function parseTokenResponse(value: unknown, issuedAt: string): ChannelOAuthTokenSet {
   closed(value, ["access_token", "expires_in", "refresh_token", "refresh_token_expires_in", "token_type"]);

@@ -45,7 +45,9 @@ describe("Corten public staging, first slice", () => {
       // and production no longer disables it.
       // Then for retiring public-web: the base values no longer carry the public-web component.
       // Then for retiring admin-web: the base values no longer carry the admin-web component.
-      "values.yaml": "9d0f0f1a2579aeda129e01a2018e2eed52380f6184e0de70437ed91d92d8ca22",
+      // Then for the upload routes' own Ingress entries (#13285).
+      // Then for giving the bootstrap Jobs the worker's marketplace indexing decision.
+      "values.yaml": "60d55ba912bb54822118a02bd42864f83838cc1c6937c745842404fec6421c1e",
       // Then for retiring admin-web: production keeps no admin-web resources and disables it.
       // Then for retiring public-web: production keeps no public-web resources and disables it.
       // Then for removing public-web from the base values: production no longer needs to disable it.
@@ -53,7 +55,8 @@ describe("Corten public staging, first slice", () => {
       // Then for removing admin-web from the base values: production no longer needs to disable it.
       // Then for the native Discovery search host: the production worker gets WORKER_DISCOVERY_SEARCH_HOST=native.
       // Then for the native picker and allocation groups: the production worker binds Collections and Inventory.
-      "values.production.yaml": "ea749af55daca0ba8cf7cd2e82571557c9aecf26324ad9c0e522f784c2645af5",
+      // Then for Inventory's other single-source groups: the production worker lists all ten.
+      "values.production.yaml": "95ecb8ba7a5d4c802669c03d86b919b0379ec11976234e9e5ee9bd53fec93afa",
     })) {
       expect(
         createHash("sha256")

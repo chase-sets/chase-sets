@@ -1,8 +1,6 @@
 import type { EventStore } from "@chase-sets/event-core/event-store";
-import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { buildPlatformOperationsPublicDocReviewProjectionHandlers } from "../read-model/projection";
 import { getPendingPublicDocReview, listPendingPublicDocReviews } from "../read-model/queries";
 
 export type PublicDocReviewServices = Readonly<{
@@ -11,7 +9,6 @@ export type PublicDocReviewServices = Readonly<{
     identity: Readonly<{ locale: string; articleSlug: string; policyKey: string; operatorUserId: string }>,
     context: EventStoreContext,
   ) => Promise<boolean>;
-  projectors: readonly ProjectionHandlerSet[];
 }>;
 
 export function createPublicDocReviewRuntime(
@@ -44,12 +41,5 @@ export function createPublicDocReviewRuntime(
       });
       return true;
     },
-    projectors: [
-      createProjectionHandlerSet({
-        projectionName: "platform-operations-public-doc-review-confirmation-projection",
-        handlers: buildPlatformOperationsPublicDocReviewProjectionHandlers(deps.db),
-        streamPrefixes: ["platform-operations.public-doc-review-"],
-      }),
-    ],
   };
 }

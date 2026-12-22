@@ -106,11 +106,34 @@ Closed/sleeping browsers do not execute cleanup: the ruled ceiling is read
 refusal plus first-opportunity deletion, not guaranteed wall-clock erasure.
 Pause, resume and unpair messages are reserved for tests pending the product
 command surface; the action click pairs or opens the platform connection page.
+The connection's own page can ask for that same Pair. The manifest's
+`externally_connectable` names only the build's marketplace origin (loopback
+only in local builds, no extension IDs, no patterns), and the background takes
+one external message, `{ type: "pair-pending-request", connectionId }`. It is
+refused unless it has exactly that shape and comes from a web page that is the
+active top-level document of a tab at `/account/channels/{connectionId}` on
+that origin. An accepted request runs the action click's Pair and nothing else:
+it still needs the signed-in member's own pairing request on the server, and
+the answer is only `paired`, `failed` with the typed pairing failure,
+`paired-elsewhere`, `not-started` or `refused`, never a code, token, state,
+cookie or connection ID. One attempt runs at a time, a repeat for the same
+connection shares its answer, and at most five start in five minutes. An
+extension with a working pairing does nothing: it answers `paired` for that
+connection's page and `paired-elsewhere` for any other. The page cannot pause,
+resume or unpair.
+Pair never replaces a pairing by itself. A pairing whose last claim or report
+the platform refused (the grantor has left the account) is the one case Pair
+looks at again: for that connection's page or the platform build's popup, the
+background first runs one ordinary work wake. If the platform has ended the
+pairing, as it does when a current member opens a pairing request from the
+connection page, that wake's answer revokes it locally and Pair proceeds.
+If the platform still refuses or accepts its work, or does not answer, the
+pairing stays and Pair does nothing.
 The extension composes the background and real retention factories with
 Chrome-only adapters. The Channels manifest builder closes the MV3 graph: one module worker,
 identity/storage/alarms, a pinned public key, and the configured platform host.
 There is no popup, HTML page, content script, provider host, or product message
-listener. Both storage areas use trusted access before reads or writes. Builds
+listener beyond that one pairing request. Both storage areas use trusted access before reads or writes. Builds
 use explicit Vite modes: `connector-local` uses a loopback
 `VITE_PLATFORM_API_URL` (default `http://localhost:6182`), while
 `connector-staging` and `connector-production` bind the generated marketplace
@@ -125,7 +148,9 @@ composes a claimed outbound reservation into one Staged Import Batch and ingests
 Live or Staged exports without making a provider call. Reconciliation compares
 complete inline channel observations with expected Link state, retains seller
 drift decisions, records missed external sales through Inventory, and applies
-outbound-only health and operator holds.
+outbound-only health and operator holds. For TCGplayer it compares the listings
+Chase Sets manages with the latest Live export and leaves the seller's other
+rows alone, so the size of the seller's store does not limit it.
 
 The [Order Pull Scalability Worksheet](./docs/order-pull-scalability.md) records
 the governed allocation envelope and conditional intake/follow-up estimates.
@@ -169,18 +194,31 @@ composition never invoke this helper; it is not a production entrypoint.
 - Connector Pairing, connection-scoped operation authority, and safe connector request audit
 - Channel Operation Feed claim/report and membership-independent write-only inbound admission
 
+A projection rebuild keeps rows that commands write and no event carries. Tracking
+write-back operations hold their claim and outcome, so `channel-tracking-writeback`
+resets `replay-only`: a replay adds missing operations and leaves existing ones alone,
+and a finished write-back is never offered to a connector again. Imported inventory
+snapshots and the staged header pin are left out of `tcgplayer-csv-projection`'s
+`ownedTables` for the same reason.
+
 ## Connector Transport
 
 Manual Sync panels derive Channel Inbound Coverage from the connector feed's
 fenced `readAuthority` on every read, composition and clamp retry. A live pairing
 on an active or paused connection stays live after the grantor loses membership;
-seller panel permission is resolved separately. Missing authority is dark, and
+seller panel permission is resolved separately. Such a pairing still admits
+inbound facts but is refused claims and reports, so the seller's pairing detail
+reports it as `grantorActive: false` and a current member's kept pairing request
+(`keepPaired`) replaces it instead of being refused. Missing authority is dark, and
 known pairing removal is dark with the revoked reason. Coverage does not infer
 health from claim heartbeats, release listing clamps, or change manual actions.
 
 The existing sessionless `/channel-connector/oauth` mount also serves POST
 `/connections/:connectionId/claim`, `/report`, and `/ingest`. Each operation uses
-the connection-bound connector bearer, never seller or agent authority. Claim
+the connection-bound connector bearer, never seller or agent authority. Report and
+ingest check that bearer before reading a body, which can be tens of megabytes; the
+ingress accepts the same size on this route (`doksIngress.uploads` in the platform
+Helm chart). Claim
 commits its fenced last-seen and served-window observation before invoking the
 producer's own reservation transaction and canonical health hold. Report preserves
 the producer outcome and context-free run-settlement fields. Client-supplied
@@ -451,6 +489,8 @@ queue, production key provisioning, or deletion policy is supplied here.
    but production reconciliation reads `systemPaused`, set only for `failing`.
 10. Claimed reconciliation reads persisted snapshots through #7034; it never
     invokes a claimed provider. An incomplete source never proves absence.
+    Its drift health says only whether the Live evidence is usable. A listing
+    difference stays visible as attention without pausing the connection.
 11. Seller, health, and operator holds block outbound provider work only;
     eligible active/paused inline reconciliation still acquires bounded sales
     through the existing recorder. Its held completion is non-clean, retains
@@ -462,6 +502,10 @@ queue, production key provisioning, or deletion policy is supplied here.
     guarantee recovery after unavailable authority or an outage beyond lookback.
     Independent account-scoped Inventory recording and effects on other
     connections remain admitted; claimed local snapshot processing is unchanged.
+    A TCGplayer health or Inventory cutover hold still admits the Live export,
+    because newer Live evidence is what releases it, and a health hold also
+    admits the order pull. Listing and tracking writes stay held. An operator
+    stop or seller pause holds these reads too.
 
 ## Connection Health
 

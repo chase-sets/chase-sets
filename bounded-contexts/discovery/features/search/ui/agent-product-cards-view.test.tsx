@@ -66,7 +66,7 @@ describe("agent product cards states", () => {
     expect(screen.getByText("Loading products")).toBeTruthy();
     for (const result of [undefined, { structuredContent: { products: [] } }, retiredEnvelope]) {
       view.rerender(<AgentProductCardsView {...props} state={{ kind: "result", result }} />);
-      expect(screen.getByRole("alert").textContent).toContain("Product results could not be displayed");
+      expect(screen.getByRole("status").textContent).toContain("Product results could not be displayed");
       expect(screen.queryByRole("button")).toBeNull();
     }
   });

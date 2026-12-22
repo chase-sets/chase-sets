@@ -3,7 +3,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EbaySellerSetup, type SellerSetupState } from "../ui/seller-setup";
 import { readSetupLists } from "../api/setup-listing";
-import { choice, setupRead } from "./setup-fixtures";
+import { choice, grant, setupRead } from "./setup-fixtures";
 
 const boundary = vi.hoisted(() => ({ ebay: vi.fn(), locations: vi.fn() }));
 vi.mock("@chase-sets/platform-runtime/auth", () => ({ requireActorFromAuthApi: vi.fn(async () => ({})) }));
@@ -24,7 +24,7 @@ const render = (state: SellerSetupState, failed = false) => {
 describe("ebay-sandbox-setup-page", () => {
   beforeEach(() => vi.clearAllMocks());
   it("renders loading, incomplete, empty, selection, error and activated states with design-system components", async () => {
-    const lists = await readSetupLists("synthetic-token", setupRead);
+    const lists = await readSetupLists(grant(), setupRead);
     const loaded = {
       kind: "loaded" as const,
       lists,
@@ -57,7 +57,7 @@ describe("ebay-sandbox-setup-page", () => {
         locationPairs: choice().locationPairs.map((item) => ({ ...item, materialFingerprint: `v1:${"b".repeat(64)}` })),
       },
     });
-    expect(active).toContain("Sandbox connection activated");
+    expect(active).toContain("eBay is connected");
     expect(active).toContain("warehouse-1");
     expect(active).toContain("Replace selection");
   });

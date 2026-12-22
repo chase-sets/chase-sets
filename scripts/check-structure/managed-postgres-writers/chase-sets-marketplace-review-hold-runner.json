@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/marketplace/features/reviews/read-model/review-hold-runner",
+  "holds": "The Marketplace review hold runner holds Marketplace's review hold pages, the held flags of its review pages, their review summaries and, through the pages' trigger, the review opportunity work, and reads the shared Fact.",
+  "manifest": "9a46c7776de25af833de211feb1a86263de401dbafeea71372145eb4d482555b",
+  "consumers": {
+    "examples/marketplace_review_hold_runner_parity.rs": "b0e9d0a2ce4978cc07217400043a236dcb00bfc0d73906e5d5d70c280a477e7c",
+    "src/lib.rs": "9f736a51a7871dd6e2b92008424f6759822cb8566a462a2e4b9e7444befada24",
+    "src/postgres.rs": "c96305751904fe349f24f08575b0bbb0b52746ff4e5cd252d715e4b8dd177abb",
+    "src/tests.rs": "ee3fa38cd6c847eedef027bbbc92658dc554f18c5de10ca606b4ca81b0d5d495"
+  }
+}

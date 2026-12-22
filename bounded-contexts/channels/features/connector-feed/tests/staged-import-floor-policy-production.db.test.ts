@@ -11,6 +11,7 @@ import { connectorFeedSchemaMigrations } from "../read-model/schema";
 import type { ClaimedOperationReservation } from "../../outbound-sync/domain/contracts";
 import { channelProviderRegistry } from "../../publication-port/api/registry";
 import { connectorPolicyDefaults } from "../domain/policy";
+import { stagedLiveBasisMaxAgeSeconds } from "../domain/staged-live-basis";
 import { describeDb, seller, target, transportContext, transportDatabase } from "./transport-test-support";
 
 describeDb("staged-import-floor-policy-production", () => {
@@ -111,6 +112,79 @@ describeDb("staged-import-floor-policy-production", () => {
     expect((await read("missing", "&basis=current")).status).toBe(403);
     await h.pause();
     expect((await read(reservationId, "&basis=current")).status).toBe(403);
+  });
+  it("answers a sparse Staged basis from the newest Live export only while that export is fresh", async () => {
+    await activate();
+    const reservationId = await reserve();
+    const sparse = async () => (await read(reservationId, "&basis=sparse-staged")).json();
+    const listing = "tcgplayer:11:product:123:0:";
+    // A member with no seller SKU link has no Live row to name.
+    expect((await sparse()).members).toMatchObject([
+      { externalListingId: null, liveBasis: { state: "missing" }, chaseSetsPriceAmountMinor: null },
+    ]);
+    await h.db.query("UPDATE channels_channel_listing_links SET external_listing_id=$1 WHERE connection_id=$2", [
+      listing,
+      target.connectionId,
+    ]);
+    // No Live export yet: nothing on Live can be told.
+    expect((await sparse()).members).toMatchObject([{ externalListingId: listing, liveBasis: { state: "stale" } }]);
+    const capture = async (generation: number, capturedAt: string, externalKey: string, pending = 0) => {
+      const snapshotId = `live_sparse_${generation}`;
+      await h.db.query(
+        `INSERT INTO channel_inventory_snapshots
+         (snapshot_id,snapshot_generation,connection_id,provider_key,surface,parsed_row_count,completeness,ingested_at,captured_at,captured_at_source)
+         VALUES ($1,$2,$3,'tcgplayer','live',1,'unverified',now(),$4,'connector-captured')`,
+        [snapshotId, generation, target.connectionId, capturedAt],
+      );
+      await h.db.query(
+        `INSERT INTO channel_inventory_snapshot_rows
+         (snapshot_id,snapshot_generation,connection_id,provider_key,surface,external_key,condition_text,total_quantity,
+          pending_quantity_delta,price_amount_text,price_amount_minor,currency,reference_columns,row_number,ingested_at,captured_at,captured_at_source)
+         VALUES ($1,$2,$3,'tcgplayer','live',$4,NULL,7,$5,'1.25',125,'USD',$6::jsonb,2,now(),$7,'connector-captured')`,
+        [
+          snapshotId,
+          generation,
+          target.connectionId,
+          externalKey,
+          pending,
+          JSON.stringify({ "Product Name": "Card" }),
+          capturedAt,
+        ],
+      );
+      return snapshotId;
+    };
+    const now = Date.now();
+    await capture(1, new Date(now - 60_000).toISOString(), "product:999");
+    expect((await sparse()).members).toMatchObject([{ liveBasis: { state: "missing" } }]);
+    const fresh = await capture(2, new Date(now - 60_000).toISOString(), "product:123");
+    expect((await sparse()).members).toMatchObject([
+      {
+        liveBasis: {
+          state: "fresh",
+          totalQuantity: 7,
+          priceAmountMinor: 125,
+          referenceColumns: { "Product Name": "Card" },
+        },
+        chaseSetsPriceAmountMinor: null,
+      },
+    ]);
+    // The newest export beyond the age bound is not a basis, even though an older one held the row.
+    const old = new Date(now - (stagedLiveBasisMaxAgeSeconds + 60) * 1000).toISOString();
+    await h.db.query("UPDATE channel_inventory_snapshots SET captured_at=$2 WHERE snapshot_id=$1", [fresh, old]);
+    await h.db.query("UPDATE channel_inventory_snapshot_rows SET captured_at=$2 WHERE snapshot_id=$1", [fresh, old]);
+    expect((await sparse()).members).toMatchObject([{ liveBasis: { state: "stale" } }]);
+    // A Live row with a pending delta is not a Live observation.
+    await capture(3, new Date(now - 60_000).toISOString(), "product:123", 2);
+    expect((await sparse()).members).toMatchObject([{ liveBasis: { state: "stale" } }]);
+    // A capture far ahead of the server clock cannot be aged.
+    await capture(4, new Date(now + 3_600_000).toISOString(), "product:123");
+    expect((await sparse()).members).toMatchObject([{ liveBasis: { state: "stale" } }]);
+    // The installed extensions' shape is unchanged, and an unknown basis is refused.
+    const current = (await (await read(reservationId, "&basis=current")).json()).members[0];
+    expect(current).not.toHaveProperty("liveBasis");
+    expect(current).not.toHaveProperty("chaseSetsPriceAmountMinor");
+    expect((await read(reservationId, "&basis=mirror")).status).toBe(400);
+    expect((await read(reservationId, "&basis=sparse-staged&basis=current")).status).toBe(400);
   });
   it("backs off only affected links and delays every export after an oversized inventory", async () => {
     await h.enqueue("new-listing");

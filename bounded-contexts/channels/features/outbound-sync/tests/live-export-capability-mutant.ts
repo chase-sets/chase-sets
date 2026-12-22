@@ -16,7 +16,7 @@ import * as trackingWriteBack from "../api/tracking-writeback";
 /** In-memory bypass only: the candidate file and database authority are never rewritten. */
 export function capabilityIgnoredStore(): typeof import("../api/store").createOutboundOperationStore {
   const source = readFileSync(new URL("../api/store.ts", import.meta.url), "utf8");
-  const anchor = 'capabilities.includes("tcgplayer-live-export")';
+  const anchor = 'capabilities?.includes("tcgplayer-live-export")';
   if (source.split(anchor).length !== 2) throw new Error("live-export-capability-mutant-anchor-moved");
   const dependencies: Record<string, unknown> = {
     "node:crypto": crypto,

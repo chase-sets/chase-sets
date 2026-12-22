@@ -268,4 +268,75 @@ describe("Catalog primary workbench read model - health triage", () => {
     });
     expect(() => validateCatalogPrimaryWorkbenchReadModelContract(readModel)).not.toThrow();
   });
+
+  it("points extension-only providers at the paired operator extension instead of server credentials", () => {
+    const baseOverview = controlPlaneOverview();
+    const baseUnit = baseOverview.readiness.units[0]!;
+    const baseProvider = baseOverview.providerReadiness.providers[0]!;
+    const retiredUnitKey = "tcgplayer:pokemon:sealed-product:source-observation-import";
+    const retired = {
+      code: "provider-retired",
+      severity: "error" as const,
+      message: "TCGplayer server transport is retired.",
+      unitKey: retiredUnitKey,
+      retryAfterSeconds: null,
+      source: "provider-adapter" as const,
+    };
+    const overview = controlPlaneOverview({
+      readiness: {
+        ...baseOverview.readiness,
+        units: [
+          baseUnit,
+          {
+            ...baseUnit,
+            unitKey: retiredUnitKey,
+            providerKey: "tcgplayer",
+            credentialReadiness: "blocked",
+            credentialReadinessState: "unknown",
+            credentialRequirement: "not-required",
+            credentialDiagnosticCode: "provider-retired",
+            transportReadiness: "blocked",
+            diagnosticCounts: { info: 0, warning: 0, error: 1 },
+            diagnostics: [retired],
+          },
+        ],
+      },
+      providerReadiness: {
+        ...baseOverview.providerReadiness,
+        providers: [
+          baseProvider,
+          {
+            ...baseProvider,
+            providerKey: "tcgplayer",
+            adapterKey: "tcgplayer",
+            readiness: "blocked",
+            credentialReadiness: "blocked",
+            credentialReadinessState: "unknown",
+            credentialRequirement: "not-required",
+            unitKeys: [retiredUnitKey],
+            diagnostics: [retired],
+          },
+        ],
+      },
+    });
+
+    const triage = healthTriageFor({
+      overview,
+      routeContext: parseCatalogPrimaryWorkbenchRouteContext("https://admin.example/catalog/integrations"),
+      importJobs: [],
+    });
+
+    const provider = triage.providers.find((row) => row.providerKey === "tcgplayer");
+    const unit = triage.units.find((row) => row.unitKey === retiredUnitKey);
+    expect(provider?.nextAction).toBe(
+      "Chase Sets servers never contact this provider directly. Keep the Catalog operator extension paired and signed in, and sync from it.",
+    );
+    expect(unit?.nextAction).toBe(
+      "This unit is read only through the paired Catalog operator extension. Keep it paired and signed in; no server credentials apply.",
+    );
+    expect(provider?.nextAction).not.toMatch(/credentials before/);
+    expect(triage.providers.find((row) => row.providerKey === baseProvider.providerKey)?.nextAction).not.toBe(
+      provider?.nextAction,
+    );
+  });
 });
