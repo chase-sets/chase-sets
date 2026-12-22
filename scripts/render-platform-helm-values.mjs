@@ -218,24 +218,11 @@ export const doksWorkerPickerHostEnv = [
   { name: "BOOTSTRAP_DATABASE_URL_COLLECTIONS", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_COLLECTIONS" },
 ];
 
-// Staging and production also hand the Inventory channel allocation projection, a registered
-// shared group, to the same host under the same admission. Its passes read and write Inventory on its
-// direct app-role URL in place of Catalog and Discovery.
-export const doksWorkerAllocationHostEnv = [
-  { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: "allocation" },
-  { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
-];
-
-// Staging also hands Inventory's other registered single-source groups to the host on the same Inventory
-// binding, Identity's single-source groups on a direct Identity binding, Catalog's single-source groups
-// on the Catalog binding the host always has, and Discovery's Google Shopping feed rows (from Catalog into
-// Discovery, both bindings the host always has). Their read-only censuses came back clean in staging and
-// production on 2026-12-20, and Catalog's reference data, dimension, blueprint, component, display template,
-// alias, admin page, catalog item and product measures groups on 2026-12-21. For a census, parents come before
-// the groups whose rows reference them: Inventory's storage locations and items, Catalog's categories, blueprints
-// and components before the admin page groups, and catalog items before product measures. No Identity read model
-// references another group's table.
-export const doksStagingNativeProjectionGroups = [
+// Staging and production also hand Inventory's registered single-source groups to the same host under the
+// same admission. Their passes read and write Inventory on its direct app-role URL in place of Catalog and
+// Discovery. Their read-only censuses came back clean in both environments by 2026-12-20. For a census,
+// storage locations and items come before the groups whose rows reference them.
+export const doksInventoryNativeProjectionGroups = [
   "allocation",
   "storage-location",
   "item",
@@ -246,6 +233,21 @@ export const doksStagingNativeProjectionGroups = [
   "recovered-item",
   "reservation",
   "turnaround",
+];
+export const doksWorkerInventoryHostEnv = [
+  { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksInventoryNativeProjectionGroups.join(",") },
+  { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
+];
+
+// Staging also hands the host Identity's single-source groups on a direct Identity binding, Catalog's
+// single-source groups on the Catalog binding the host always has, and Discovery's Google Shopping feed rows
+// (from Catalog into Discovery, both bindings the host always has). Their read-only censuses came back clean in staging and
+// production on 2026-12-20, and Catalog's reference data, dimension, blueprint, component, display template,
+// alias, admin page, catalog item and product measures groups on 2026-12-21. For a census, parents come before
+// the groups whose rows reference them: Catalog's categories, blueprints and components before the admin page groups, and catalog items before product measures. No Identity read model
+// references another group's table.
+export const doksStagingNativeProjectionGroups = [
+  ...doksInventoryNativeProjectionGroups,
   "identity-user",
   "identity-account",
   "membership",
@@ -273,7 +275,7 @@ export const doksStagingNativeProjectionGroups = [
   "feed-row",
 ];
 export const doksStagingWorkerNativeGroupsEnv = [
-  ...doksWorkerAllocationHostEnv.map((entry) =>
+  ...doksWorkerInventoryHostEnv.map((entry) =>
     entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
       ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") }
       : entry,
@@ -481,12 +483,12 @@ export function buildPlatformHelmValues(options = {}) {
   );
   if (options.deploymentEnvironment === "production" || options.deploymentEnvironment === "preview") {
     // Preview releases run category and search only; production also hands the host the picker and
-    // the Inventory allocation group, as staging does.
+    // Inventory's single-source groups, as staging does.
     const hostEnv = [
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
       ...(options.deploymentEnvironment === "production"
-        ? [...doksWorkerPickerHostEnv, ...doksWorkerAllocationHostEnv]
+        ? [...doksWorkerPickerHostEnv, ...doksWorkerInventoryHostEnv]
         : []),
     ];
     components["platform-worker"] = {
