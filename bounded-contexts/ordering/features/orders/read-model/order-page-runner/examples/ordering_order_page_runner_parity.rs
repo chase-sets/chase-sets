@@ -43,18 +43,18 @@ async fn probe(data: Value) -> Option<String> {
     };
     // The order group reads the Ordering store it appends to, as it is deployed.
     let (schema, reader) = match group {
-        Group::Orders => ("ordering_order_page_native", "ordering_order_page_order_reader"),
-        Group::Shipments => ("ordering_order_page_events", "ordering_order_page_shipment_reader"),
+        Group::Orders => (
+            "ordering_order_page_native",
+            "ordering_order_page_order_reader",
+        ),
+        Group::Shipments => (
+            "ordering_order_page_events",
+            "ordering_order_page_shipment_reader",
+        ),
     };
     let endpoints = || {
         Some(Endpoints {
-            source: endpoint(
-                &data,
-                "source",
-                schema,
-                reader,
-                &comment,
-            )?,
+            source: endpoint(&data, "source", schema, reader, &comment)?,
             target: endpoint(
                 &data,
                 "target",

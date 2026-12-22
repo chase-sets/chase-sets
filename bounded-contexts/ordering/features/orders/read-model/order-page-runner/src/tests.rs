@@ -402,7 +402,7 @@ fn payloads() -> Vec<Value> {
     ];
     let mut clear = |null: bool, with_terms: bool| {
         edit(&|payload| {
-            let mut unset = |at: &mut Value, names: &[&str]| {
+            let unset = |at: &mut Value, names: &[&str]| {
                 for name in names {
                     if null {
                         at[*name] = Value::Null;
@@ -428,7 +428,10 @@ fn payloads() -> Vec<Value> {
         payload["protectionAmount"] = json!(0);
         payload["shippingPlanSnapshot"] = json!(false);
         payload["shippingDestinationSnapshot"] = Value::Null;
-        payload.as_object_mut().unwrap().remove("shippingOriginSnapshot");
+        payload
+            .as_object_mut()
+            .unwrap()
+            .remove("shippingOriginSnapshot");
         payload["commercialTermsSnapshot"]["shippingAllowancePercentageBps"] = json!(0);
         payload["lines"][0]["listingEvidenceSnapshot"] = json!("");
         payload["lines"][0]["marketplaceSalesFeeFixedAmount"] = json!(0.3);
@@ -624,7 +627,12 @@ fn a_crossing_signals_once() {
         Ok(Some((REACHED, account)))
     );
     assert_eq!(signal_stream(" acc_1 "), "ordering.seller-capacity- acc_1 ");
-    assert_eq!(RUNTIME.matches("streamId: `ordering.seller-capacity-${sellerAccountId}`,").count(), 2);
+    assert_eq!(
+        RUNTIME
+            .matches("streamId: `ordering.seller-capacity-${sellerAccountId}`,")
+            .count(),
+        2
+    );
     // A blank account throws before the state is compared.
     for at_capacity in [true, false] {
         assert_eq!(signal(&[], " \t", at_capacity), Err(Stop::Poison));
@@ -662,7 +670,11 @@ fn the_incumbents_throws_quarantine() {
         with("lines", json!("lines")),
         with("lines", json!([{}, null])),
     ] {
-        assert_eq!(plan_of(CREATED, payload.clone()), Err(Stop::Poison), "{payload}");
+        assert_eq!(
+            plan_of(CREATED, payload.clone()),
+            Err(Stop::Poison),
+            "{payload}"
+        );
     }
     // A snapshot that is not an object has no members, which the page refuses.
     let bare = planned(CREATED, with("taxSnapshot", json!("none")));
@@ -722,6 +734,11 @@ fn a_display_reference_is_the_ulids_last_eight_characters() {
             "ORD-MNPQRSTV".to_owned(),
         ),
         (format!("sup_{ULID}"), "SUP-MNPQRSTV".to_owned()),
+        // JavaScript upper-cases a long s to S before it matches.
+        (
+            "ord_01JFXYZ8ABCDEFGHJKMNPQRST\u{17f}".to_owned(),
+            "ORD-MNPQRSTS".to_owned(),
+        ),
     ] {
         assert_eq!(display_reference(&id), reference);
     }
@@ -732,7 +749,6 @@ fn a_display_reference_is_the_ulids_last_eight_characters() {
         "ORD_01JFXYZ8ABCDEFGHJKMNPQRSTV",
         "acc_01JFXYZ8ABCDEFGHJKMNPQRSTV",
         "ord_01JFXYZ8ABCDEFGHJKMNPQRSTU",
-        "ord_01JFXYZ8ABCDEFGHJKMNPQRST\u{17f}",
     ] {
         assert_eq!(display_reference(raw), raw);
     }

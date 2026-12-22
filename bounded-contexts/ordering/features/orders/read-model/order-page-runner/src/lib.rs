@@ -555,7 +555,10 @@ pub fn plan(group: Group, row: &Fact) -> Result<Option<Plan>, Stop> {
     let one = |sql, names: &[&'static str]| {
         Ok::<_, Stop>(vec![Statement {
             sql,
-            values: names.iter().map(|name| get(name)).collect::<Result<_, _>>()?,
+            values: names
+                .iter()
+                .map(|name| get(name))
+                .collect::<Result<_, _>>()?,
         }])
     };
     let mut release = None;
@@ -729,9 +732,7 @@ fn created(data: &Map<String, Value>, recorded_at: &str) -> Result<Vec<Statement
                 line.text("marketplaceSalesFeeTotalAmount")?,
                 line.text("sellerNetUnitAmount")?,
                 line.text("sellerNetTotalAmount")?,
-                evidence
-                    .filter(|_| truthy(evidence))
-                    .map(js::stringify),
+                evidence.filter(|_| truthy(evidence)).map(js::stringify),
             ],
         });
     }

@@ -641,10 +641,7 @@ it.skipIf(!config)(
         "cancelled",
         { orderId: id, cancelledAt, reason: "buyer-cancel" },
       ];
-      const dispatched = (id: string): Fact => [
-        "dispatched",
-        { shipmentId: id, dispatchedAt: "2026-12-04T00:00:00Z" },
-      ];
+      const dispatched = (id: string): Fact => ["dispatched", { shipmentId: id, dispatchedAt: "2026-12-04T00:00:00Z" }];
       const opened = (id: string, orderId: string | null = "ord_" + id): Fact => [
         "created",
         { shipmentId: id, orderId, createdAt: "2026-12-02T00:00:00Z" },
@@ -991,6 +988,8 @@ it.skipIf(!config)(
         expect((await quarantineDetail(native)).poison).toEqual([]);
         note("i-again", await probe("orders"));
         await move(inc);
+        // The refused append spent a position, which the incumbent did not.
+        await inc.query("SELECT nextval('event_store_events_global_position_seq')");
         await ts("orders");
         await parity();
         expect((await signalsSoFar()).slice(-3)).toEqual([
@@ -1056,7 +1055,10 @@ it.skipIf(!config)(
         note("d-shipments", await probe("shipments"));
         await ts("shipments");
         await parity();
-        const blocked = (await quarantineDetail(native)).blocked as { stream_id: string; deferred_event_count: number }[];
+        const blocked = (await quarantineDetail(native)).blocked as {
+          stream_id: string;
+          deferred_event_count: number;
+        }[];
         note(
           "d-blocked",
           JSON.stringify(blocked.map((b) => [b.stream_id.replace(/^.*?-/u, ""), b.deferred_event_count])),

@@ -1050,7 +1050,10 @@ describe("Discovery category host configuration", () => {
       expect(environment(false)[variable + "_WAKES"]).toBe("off");
       expect(asked).toEqual(["ordering", "ordering"]);
       expect(() => environment()).toThrow("refused");
-      const read = sourceContextName === "ordering" ? "" : "fulfillment=fulfillment_db.fulfillment.fulfillment_role@localhost:5433 ";
+      const read =
+        sourceContextName === "ordering"
+          ? ""
+          : "fulfillment=fulfillment_db.fulfillment.fulfillment_role@localhost:5433 ";
       // Byte for byte the line the native host attests for these bindings (its signalling test).
       expect(
         categoryHostFingerprint({

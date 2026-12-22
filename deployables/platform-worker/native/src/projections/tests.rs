@@ -1562,11 +1562,7 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
 }
 
 /// A host with one of Ordering's signalling projections on, given its contexts.
-fn signalling_config(
-    name: &str,
-    contexts: &[&str],
-    wakes: Option<&str>,
-) -> Option<config::Config> {
+fn signalling_config(name: &str, contexts: &[&str], wakes: Option<&str>) -> Option<config::Config> {
     let (socket, decision) = (shared::socket_variable(name), shared::wakes_variable(name));
     config::Config::load(|s| {
         match s {
