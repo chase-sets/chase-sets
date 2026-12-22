@@ -115,6 +115,8 @@ const mergeCandidateSchema = z.object({
   status: z.enum(mergeCandidateStatuses),
   blockingConflictCount: z.number().int().nonnegative(),
   duplicatePreventionBlocked: z.boolean(),
+  // Absent on manifests frozen before set references were told apart.
+  referenceOnly: z.boolean().optional(),
 });
 export type ManifestMergeCandidate = z.infer<typeof mergeCandidateSchema>;
 

@@ -21,7 +21,7 @@ export function renderCompletionSummary(
   );
   lines.push(`  catalog items: ${report.catalogItems.published} published, ${report.catalogItems.draft} draft`);
   lines.push(
-    `  merge candidates: ${report.mergeCandidates.disposed}/${report.mergeCandidates.total} disposed, ${report.mergeCandidates.unresolved} unresolved`,
+    `  merge candidates: ${report.mergeCandidates.disposed}/${report.mergeCandidates.total} disposed, ${report.mergeCandidates.referenceOnly} reference only, ${report.mergeCandidates.unresolved} unresolved`,
   );
 
   if (report.exclusions.length > 0) {
