@@ -565,9 +565,10 @@ async function readSettings(db: PgQueryable, connectionId: string): Promise<Chan
     excluded_listing_ids: unknown;
     publish_quantity_cap: number | null;
     low_stock_withhold_units: number | null;
+    price_increase_percent: number | null;
   }>(
     `SELECT title_prefix,title_suffix,description_footer,category_allowlist,excluded_listing_ids,publish_quantity_cap,
-            low_stock_withhold_units
+            low_stock_withhold_units,price_increase_percent
       FROM channels_connection_publication_settings WHERE connection_id=$1`,
     [connectionId],
   );
@@ -581,6 +582,7 @@ async function readSettings(db: PgQueryable, connectionId: string): Promise<Chan
         excludedListingIds: strings(row.excluded_listing_ids),
         publishQuantityCap: row.publish_quantity_cap,
         lowStockWithholdUnits: row.low_stock_withhold_units,
+        priceIncreasePercent: row.price_increase_percent,
       }
     : null;
 }

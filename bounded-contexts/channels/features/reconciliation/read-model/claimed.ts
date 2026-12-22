@@ -9,8 +9,6 @@ import {
 import { APPLIED_MEMBERSHIP_UNAVAILABLE, type ClaimedChannelStateRead } from "../domain/contracts";
 import type { SnapshotAgeMetadata } from "../domain/snapshot-age";
 
-const maxAppliedMembershipRows = 50_000;
-
 /**
  * Reads the snapshot rows Chase Sets manages: every linked or applied listing's SKU. The rest of the seller's
  * inventory is counted, never loaded, so the size of the seller's store does not limit reconciliation.
@@ -35,7 +33,8 @@ export async function readPersistedClaimedState(
   if (input.freshness !== "current" || !input.snapshots[0]) return unavailable();
   const membership = {
     connectionId: input.connectionId,
-    maxRows: input.maxAppliedRows ?? maxAppliedMembershipRows,
+    // Every listing Chase Sets ever applied counts here, withdrawn ones included.
+    maxRows: input.maxAppliedRows ?? tcgplayerLocalSnapshotRowCeiling,
   };
   const imported = await readAppliedListingMembership(db, membership);
   const changes = await readExtensionLiveChanges(db, membership);

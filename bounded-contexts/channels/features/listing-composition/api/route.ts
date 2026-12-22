@@ -131,7 +131,7 @@ function parseSettingsRequest(value: unknown) {
   const settings = record(
     body.settings,
     ["titlePrefix", "titleSuffix", "descriptionFooter", "categoryAllowlist", "excludedListingIds"],
-    ["publishQuantityCap", "lowStockWithholdUnits"],
+    ["publishQuantityCap", "lowStockWithholdUnits", "priceIncreasePercent"],
   );
   const parsed = {
     expectedStreamVersion: integer(body.expectedStreamVersion),
@@ -143,6 +143,7 @@ function parseSettingsRequest(value: unknown) {
       excludedListingIds: strings(settings.excludedListingIds),
       publishQuantityCap: settings.publishQuantityCap == null ? null : integer(settings.publishQuantityCap),
       lowStockWithholdUnits: settings.lowStockWithholdUnits == null ? null : integer(settings.lowStockWithholdUnits),
+      priceIncreasePercent: settings.priceIncreasePercent == null ? null : integer(settings.priceIncreasePercent),
     },
   };
   assertChannelPublicationSettingsPayload(parsed.settings);

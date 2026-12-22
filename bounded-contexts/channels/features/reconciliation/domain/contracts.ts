@@ -189,6 +189,8 @@ export type ListingDifferences = Readonly<{
   total: number;
   /** Open differences the seller cannot settle by choosing whose values to keep. */
   otherCount: number;
+  /** The newest run has not finished, or could not check everything: a listing, a page of them, or the sales behind a lower quantity. */
+  incomplete: boolean;
   rows: readonly ListingDifference[];
 }>;
 

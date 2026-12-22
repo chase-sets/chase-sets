@@ -5,7 +5,7 @@ import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { createEbaySellerSetupRuntime } from "../api/setup-runtime";
 import { createEbayListingMatches } from "../api/listing-matches";
 import { claimCheck, interruptCheck, saveProgress } from "../read-model/listing-checks";
-import { ebayPublicationScope, linkVersion } from "../read-model/listing-matches";
+import { ebayPublicationScope, linkVersion, matchingStock } from "../read-model/listing-matches";
 import {
   deriveChannelListingId,
   createChannelCompositionProfileRegistry,
@@ -205,6 +205,44 @@ describe("committed existing offer links", () => {
     const streamId = "channels.channel-listing-" + deriveChannelListingId(connectionId, "listing-a");
     const first = await matches(target, command);
     expect(first).toMatchObject({ linked: 1, pending: 1 });
+    // The review compares eBay's price with the one this connection would publish.
+    await db.query(
+      "UPDATE channels_listing_publication_facts SET price_amount='13.64',price_currency_code='USD' WHERE listing_id='listing-a'",
+    );
+    await db.query(
+      `INSERT INTO channels_connection_publication_settings
+       (connection_id,title_prefix,title_suffix,description_footer,category_allowlist,excluded_listing_ids,updated_at,last_stream_version)
+       VALUES ($1,'','','','null','[]',now(),1)`,
+      [connectionId],
+    );
+    for (const [increase, priceUsd] of [
+      [null, "13.64"],
+      [10, "15.00"],
+    ] as const) {
+      await db.query(
+        "UPDATE channels_connection_publication_settings SET price_increase_percent=$2 WHERE connection_id=$1",
+        [connectionId, increase],
+      );
+      expect(
+        await matchingStock(
+          db,
+          owner,
+          {
+            connectionId,
+            setupGeneration: 1,
+            policies: [],
+            locationPairs: [
+              { merchantLocationKey: "warehouse-1", storageLocationId: "storage-1", materialFingerprint: "" },
+            ],
+          },
+          [{ product: "567", variation: "" }],
+        ),
+      ).toMatchObject([{ listingId: "listing-a", priceUsd }]);
+    }
+    await db.query("DELETE FROM channels_connection_publication_settings WHERE connection_id=$1", [connectionId]);
+    await db.query(
+      "UPDATE channels_listing_publication_facts SET price_amount=NULL,price_currency_code=NULL WHERE listing_id='listing-a'",
+    );
     expect(await scope("listing-a")).toBe("stale");
     expect(await readCompleteStream(r.eventStore, { streamId })).toHaveLength(0);
     const readCount = read.mock.calls.length;
