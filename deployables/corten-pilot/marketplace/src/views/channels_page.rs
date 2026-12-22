@@ -1447,7 +1447,9 @@ pub fn ChannelPublicationPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Publicat
             <header class={Header}>
                 <p class={Eyebrow}>{t.publication_eyebrow()}</p>
                 <h1 class={Title}>{title}</h1>
-                <p class={Muted}>{t.publication_connection_description()}</p>
+                if screen.detail.as_ref().is_some_and(|d| d.connection.sync_available && !d.connection.sync_waits()) {
+                    <p class={Muted}>{t.publication_connection_description()}</p>
+                }
                 <p class={Row}>
                     <a class={(Button, Secondary)} href={url::ChannelPublications}>{t.publication_back()}</a>
                 </p>
