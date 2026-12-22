@@ -25823,7 +25823,8 @@ async fn a_connections_publication_shows_its_settings_blocked_listings_and_mappi
     assert_eq!(status, StatusCode::OK, "{html}");
     let words = text(&html);
     assert!(
-        words.contains("Sales Channels TCGplayer Prices and quantities on this channel follow") && words.contains("Back to channel sync"),
+        words.contains("Sales Channels TCGplayer Prices and quantities on this channel follow")
+            && words.contains("Back to channel sync"),
         "{words}"
     );
     assert!(
@@ -25983,8 +25984,7 @@ async fn syncing_a_channel_starts_with_one_choice_that_says_what_it_does() {
         "every category and no limits"
     );
     // Someone else started it meanwhile.
-    let (status, _, _) =
-        pilot.send(post(&at("conn_new"), "channeler", "intent=start-sync&expectedStreamVersion=2", false)).await;
+    let (status, _, _) = pilot.send(post(&at("conn_new"), "channeler", "intent=start-sync&expectedStreamVersion=2", false)).await;
     assert_eq!(status, StatusCode::CONFLICT);
 
     let (_, _, html) = pilot.send(get(&at("conn_new_paused"), Some("channeler"))).await;
@@ -26170,9 +26170,12 @@ async fn channels_lists_the_connections_by_status_and_page_and_shows_a_connectio
     let (status, _, html) = pilot.send(get("/account/channels/publication", Some("channel_reader"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let words = text(&html);
-    for expected in
-        ["Channel sync", "TCGplayer Active Not started 2 mappings to review", "TCGplayer Active Syncing Sync settings", "eBay Active Not available yet Sync settings"]
-    {
+    for expected in [
+        "Channel sync",
+        "TCGplayer Active Not started 2 mappings to review",
+        "TCGplayer Active Syncing Sync settings",
+        "eBay Active Not available yet Sync settings",
+    ] {
         assert!(words.contains(expected), "{expected}: {words}");
     }
 }
