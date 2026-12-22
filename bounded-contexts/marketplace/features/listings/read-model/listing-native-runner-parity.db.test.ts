@@ -756,7 +756,10 @@ it.skipIf(!config)(
         });
         const older = await availability("acc_buyer", "offers-enabled", {}, "elsewhere");
         const back = await availability("acc_buyer", "offers-enabled");
-        const many = await availability("acc_many", "offers-disabled", { reasonCategory: null, availableAgainAt: null });
+        const many = await availability("acc_many", "offers-disabled", {
+          reasonCategory: null,
+          availableAgainAt: null,
+        });
         const none = await availability("acc_u", "offers-disabled", { reasonCategory: null, availableAgainAt: null });
         const never = await availability("acc_other", "offers-enabled");
         note("b", await probe());
@@ -764,13 +767,13 @@ it.skipIf(!config)(
         await parity();
         expect(await seller("acc_t")).toMatchObject({ status: "unavailable", away_window_scope: "offers" });
         expect(await seller("acc_s")).toMatchObject({ status: "available", away_window_starts_at: null });
-        const matches = ["offer-match:ofr_a:acc_seller_a", "offer-match:ofr_a:acc_seller_b"].map((k) => k + "-away");
-        expect(await patchKeys(away)).toEqual([...matches, "offer:ofr_a-away", "offer:ofr_alone-away"]);
+        const matches = ["offer-match-away:ofr_a:acc_seller_a", "offer-match-away:ofr_a:acc_seller_b"];
+        expect(await patchKeys(away)).toEqual(["offer-away:ofr_a", "offer-away:ofr_alone", ...matches]);
         for (const key of matches) {
           expect(await change(away, key)).toMatchObject({ op: "remove" });
           expect(await change(back, key)).toMatchObject({ op: "upsert" });
         }
-        expect(await change(away, "offer:ofr_a-away")).toMatchObject({ value: { offers_away: true } });
+        expect(await change(away, "offer-away:ofr_a")).toMatchObject({ value: { offers_away: true } });
         expect(await patchKeys(many)).toHaveLength(101);
         for (const position of [again, older, none, never]) expect(await patchKeys(position)).toEqual([]);
         // No subscriber sees where the buyer lives.
@@ -786,7 +789,11 @@ it.skipIf(!config)(
         });
         const parts = [
           [measure("cat_b", "prd_b2")],
-          [measure("cat_b", "prd_b1", { physicalFlags: ["slab"] as unknown as ProductMeasureSnapshot["physicalFlags"] })],
+          [
+            measure("cat_b", "prd_b1", {
+              physicalFlags: ["slab"] as unknown as ProductMeasureSnapshot["physicalFlags"],
+            }),
+          ],
         ];
         for (const [partIndex, products] of parts.entries())
           await measures("cat_b", "publication-part-recorded", { catalogItemId: "cat_b", partIndex, products });
@@ -940,7 +947,9 @@ it.skipIf(!config)(
         await parity();
         expect(await marketPosition(native)).toBe(held);
         expect(await page("lst_new")).toMatchObject({ status: "draft" });
-        console.info("e: throws and rejections quarantine the same streams; a blocked Catalog stream holds Marketplace");
+        console.info(
+          "e: throws and rejections quarantine the same streams; a blocked Catalog stream holds Marketplace",
+        );
 
         // An operator's retry of a blocked stream on each member re-applies the
         // same fact, which still fails; retry counts match. A stream with
