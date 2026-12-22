@@ -1406,6 +1406,116 @@ fn the_feed_row_group_comes_with_its_indexing_decision_and_attests_it() {
     assert!(line.len() <= FINGERPRINT_LIMIT);
 }
 
+#[cfg(unix)]
+const SUPPORT_CANCEL_SOCKET: &str = "/private/support-cancel.sock";
+#[cfg(windows)]
+const SUPPORT_CANCEL_SOCKET: &str = r"\\.\pipe\chase-sets-test-support-cancel";
+
+/// A host with the Ordering support cancellation reaction on and its appends
+/// notifying the wake relay. It reads Platform Operations and appends to Ordering.
+fn support_cancel_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
+    config::Config::load(|s| {
+        if let Some((_, value)) = edits.iter().find(|(key, _)| *key == s) {
+            return value.map(String::from);
+        }
+        match s {
+            "DISCOVERY_CATEGORY_SOCKET" => return Some(CATEGORY_SOCKET.into()),
+            "NATIVE_HOST_SUPPORT_CANCEL_SOCKET" => return Some(SUPPORT_CANCEL_SOCKET.into()),
+            "NATIVE_HOST_SUPPORT_CANCEL_WAKES" => return Some("on".into()),
+            _ => {}
+        }
+        let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
+        let (group, key) = rest.rsplit_once('_')?;
+        if ![
+            "CATALOG",
+            "DISCOVERY",
+            "CONTROL",
+            "PLATFORM_OPERATIONS",
+            "ORDERING",
+        ]
+        .contains(&group)
+        {
+            return None;
+        }
+        let name = group.to_ascii_lowercase();
+        Some(match key {
+            "URL" => format!("postgresql://{name}_role:fixture@localhost:5433/{name}_db"),
+            "ROLE" => format!("{name}_role"),
+            "DATABASE" => format!("{name}_db"),
+            "SCHEMA" => name,
+            _ => return None,
+        })
+    })
+}
+
+#[test]
+fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
+    use chase_sets_ordering_support_cancellation_runner as runner;
+    assert_eq!(
+        shared::GROUPS
+            .iter()
+            .filter(|group| group.reaction)
+            .map(|group| group.name)
+            .collect::<Vec<_>>(),
+        ["support-cancel"]
+    );
+    let group = shared::GROUPS.iter().find(|g| g.reaction).unwrap();
+    assert_eq!(group.replay.subscription, runner::REPLAY.subscription);
+    assert_eq!(group.replay.checkpoint, runner::CHECKPOINT);
+    assert!(group.streams.is_empty() && !group.indexing);
+    assert_eq!(
+        shared::wakes_variable(group.name),
+        "NATIVE_HOST_SUPPORT_CANCEL_WAKES"
+    );
+    let on = support_cancel_config(&[]).unwrap();
+    assert_eq!(
+        on.shared_socket("support-cancel"),
+        Some(SUPPORT_CANCEL_SOCKET)
+    );
+    assert_eq!(on.commit_wakes(), ["ordering"]);
+    let off = support_cancel_config(&[("NATIVE_HOST_SUPPORT_CANCEL_WAKES", Some("off"))]).unwrap();
+    assert_eq!(
+        off.shared_socket("support-cancel"),
+        Some(SUPPORT_CANCEL_SOCKET)
+    );
+    assert!(off.commit_wakes().is_empty());
+    // The decision is `on` or `off` and comes with the socket only; a group
+    // that is not a reaction refuses one.
+    for value in ["On", "", "true", " on"] {
+        assert!(
+            support_cancel_config(&[("NATIVE_HOST_SUPPORT_CANCEL_WAKES", Some(value))]).is_none(),
+            "{value:?}"
+        );
+    }
+    assert!(support_cancel_config(&[("NATIVE_HOST_SUPPORT_CANCEL_WAKES", None)]).is_none());
+    assert!(support_cancel_config(&[("NATIVE_HOST_SUPPORT_CANCEL_SOCKET", None)]).is_none());
+    assert!(allocation_config(&[("NATIVE_HOST_ALLOCATION_WAKES", Some("on"))], false).is_none());
+    assert!(
+        allocation_config(&[], false)
+            .unwrap()
+            .commit_wakes()
+            .is_empty()
+    );
+    // The worker's test pins the same line. The wake decision is not in it: it
+    // changes when a consumer hears of an event, never what is stored.
+    let setting = shared_setting(group, true).unwrap();
+    assert_eq!(setting, "handler=reaction ");
+    let binding = on.shared_binding(group).unwrap();
+    assert_eq!(off.shared_binding(group).as_deref(), Some(&*binding));
+    assert_eq!(
+        fingerprint("build-1", group.replay, &setting, &binding).unwrap(),
+        "fingerprint v1 build=build-1 source=platform-operations target=ordering \
+         subscription=ordering.support-cancellation@1 \
+         projection=ordering-support-cancellation@1 \
+         checkpoint=ordering-support-cancellation:platform-operations:v1 \
+         lease=projection-group:ordering.ordering-support-cancellation \
+         events=support.support-request.resolved handler=reaction \
+         platform-operations=platform_operations_db.platform_operations.platform_operations_role@localhost:5433 \
+         ordering=ordering_db.ordering.ordering_role@localhost:5433 \
+         control=control_db.control.control_role@localhost:5433\n"
+    );
+}
+
 /// The registered support affected-line-amount group, which reads Ordering and
 /// Payments.
 fn affected_line_group() -> &'static shared::MultiGroup {

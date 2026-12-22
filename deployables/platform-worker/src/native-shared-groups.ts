@@ -10,7 +10,9 @@
  * whose runner refreshes a bounded cascade declares that budget in
  * `cascadeBudget`, which its worker subscription's chunk size must equal; a
  * multi-source group declares each cascading member's budget in
- * `memberCascadeBudgets`, by the source that member reads.
+ * `memberCascadeBudgets`, by the source that member reads. A single-source group
+ * whose handlers append events to its target declares `reaction`; its host also
+ * takes the worker's decision whether those appends notify the wake relay.
  */
 export const NATIVE_SHARED_GROUPS = Object.freeze({
   allocation: Object.freeze({
@@ -691,6 +693,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "support-evidence-cleanup-locator-projection",
     sourceContextName: "platform-operations",
   }),
+  // A reaction: a support resolution that cancels an order appends Ordering's own event.
+  "support-cancel": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-support-cancellation",
+    sourceContextName: "platform-operations",
+    reaction: true,
+  }),
   "affected-line": Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "support-affected-line-amount-projection",
@@ -823,6 +832,16 @@ export function sharedGroupReadsIndexing(name: NativeSharedGroupName) {
 /** The host's environment variable for a group's indexing decision, `on` or `off`. */
 export function sharedGroupIndexingVariable(name: NativeSharedGroupName) {
   return `NATIVE_HOST_${contextEnvironmentToken(name)}_INDEXING`;
+}
+
+/** Whether a registered group is a reaction: its runner appends events to its target. */
+export function sharedGroupReacts(name: NativeSharedGroupName) {
+  return "reaction" in NATIVE_SHARED_GROUPS[name];
+}
+
+/** The host's environment variable for whether a reaction's appends notify the wake relay, `on` or `off`. */
+export function sharedGroupWakesVariable(name: NativeSharedGroupName) {
+  return `NATIVE_HOST_${contextEnvironmentToken(name)}_WAKES`;
 }
 
 /** The cascade budget a registered single-source group declares, if it cascades. */

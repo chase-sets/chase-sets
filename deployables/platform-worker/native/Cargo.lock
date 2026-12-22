@@ -1459,6 +1459,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-ordering-support-cancellation-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-payments-account-risk-runner"
 version = "0.1.0"
 dependencies = [
@@ -1709,6 +1719,7 @@ dependencies = [
  "chase-sets-ordering-order-email-runner",
  "chase-sets-ordering-postage-policy-runner",
  "chase-sets-ordering-review-opportunity-runner",
+ "chase-sets-ordering-support-cancellation-runner",
  "chase-sets-payments-account-risk-runner",
  "chase-sets-payments-dispute-evidence-runner",
  "chase-sets-payments-fraud-alert-runner",

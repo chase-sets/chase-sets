@@ -33,6 +33,11 @@ export type ProjectionBinding = Readonly<{
    * that reads every stream of its source. The host attests them.
    */
   streamPrefixes?: readonly string[];
+  /**
+   * Set for a reaction, whose handlers append events to its target; absent for a
+   * projection. The host attests it.
+   */
+  handlerKind?: "reaction";
 }>;
 
 /**
@@ -188,6 +193,7 @@ export function createProjectionDispatch(
   const group = input.projectionGroups.find(matches) ?? refuse();
   const pool = group.targetPool ?? refuse();
   const subscription = group.subscriptionRunners[0] ?? refuse();
+  const handlerKind = binding.handlerKind ?? "projection";
   const handlers = binding.eventTypes.map((type) => subscription.handlers?.[type]);
   const sameEvents = (actual: readonly string[] | undefined) =>
     actual?.length === binding.eventTypes.length &&
@@ -207,8 +213,8 @@ export function createProjectionDispatch(
       group.sourceContextNames[0] !== binding.sourceContextName ||
       group.subscriptionRunners.length !== 1 ||
       group.subscriptionRunners[0] !== subscription ||
-      (group.handlerKind ?? "projection") !== "projection" ||
-      subscription.handlerKind !== "projection" ||
+      (group.handlerKind ?? "projection") !== handlerKind ||
+      subscription.handlerKind !== handlerKind ||
       subscription.targetContextName !== binding.targetContextName ||
       subscription.projectionName !== binding.projectionName ||
       subscription.subscriptionName !== binding.subscriptionName ||

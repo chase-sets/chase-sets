@@ -46,11 +46,13 @@ pub struct Picker {
 /// A registered shared group the worker configured, and its private socket. The
 /// host then holds the bindings of the contexts its replay contract names. A
 /// group that reads the marketplace indexing decision comes with it; any other
-/// is `false` and attests none.
+/// is `false` and attests none. A reaction comes with whether its appends notify
+/// the wake relay; any other group is `false`.
 pub struct Shared {
     pub group: &'static Group,
     pub socket: String,
     pub indexing: bool,
+    pub wakes: bool,
 }
 
 /// A registered multi-source group the worker configured, and its private
@@ -229,11 +231,15 @@ impl Config {
         for group in GROUPS {
             let socket = get(&shared::socket_variable(group.name));
             let indexing = get(&shared::indexing_variable(group.name));
+            // So does a reaction's wake decision.
+            let wakes = get(&shared::wakes_variable(group.name));
+            let wakes = decision(socket.clone(), wakes, group.reaction).ok()?;
             if let Some((socket, indexing)) = decision(socket, indexing, group.indexing).ok()? {
                 shared.push(Shared {
                     group,
                     socket,
                     indexing,
+                    wakes: wakes.is_some_and(|(_, on)| on),
                 });
             }
         }
@@ -386,6 +392,18 @@ impl Config {
             .iter()
             .find(|s| s.group.name == name)
             .map(|s| s.socket.as_str())
+    }
+
+    /// The contexts a selected reaction appends to whose appends notify the wake
+    /// relay, each once.
+    pub fn commit_wakes(&self) -> Vec<String> {
+        let mut contexts: Vec<String> = Vec::new();
+        for s in self.shared.iter().filter(|s| s.wakes) {
+            if !contexts.iter().any(|c| c == s.group.replay.target) {
+                contexts.push(s.group.replay.target.to_owned());
+            }
+        }
+        contexts
     }
 
     /// A selected shared group's attested binding.

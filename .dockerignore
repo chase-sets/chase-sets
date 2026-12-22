@@ -332,6 +332,9 @@ infrastructure/**/target
 !bounded-contexts/ordering/features/orders/integrations/transactional-email/order-email-runner/**/*.rs
 !bounded-contexts/ordering/features/orders/integrations/transactional-email/order-email-runner/**/Cargo.toml
 !bounded-contexts/ordering/features/orders/integrations/transactional-email/order-email-runner/**/Cargo.lock
+!bounded-contexts/ordering/features/orders/integrations/support-cancellation/support-cancellation-runner/**/*.rs
+!bounded-contexts/ordering/features/orders/integrations/support-cancellation/support-cancellation-runner/**/Cargo.toml
+!bounded-contexts/ordering/features/orders/integrations/support-cancellation/support-cancellation-runner/**/Cargo.lock
 !bounded-contexts/ordering/features/postage-policies/read-model/postage-policy-runner/**/*.rs
 !bounded-contexts/ordering/features/postage-policies/read-model/postage-policy-runner/**/Cargo.toml
 !bounded-contexts/ordering/features/postage-policies/read-model/postage-policy-runner/**/Cargo.lock
@@ -587,6 +590,7 @@ bounded-contexts/ordering/features/orders/integrations/reputation/review-opportu
 bounded-contexts/ordering/features/orders/integrations/money-timeline/money-timeline-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/transactional-email/order-email-runner/**/target
+bounded-contexts/ordering/features/orders/integrations/support-cancellation/support-cancellation-runner/**/target
 bounded-contexts/ordering/features/postage-policies/read-model/postage-policy-runner/**/target
 bounded-contexts/ordering/support/account-support/account-runner/**/target
 bounded-contexts/payments/features/payments/integrations/account-risk-source/account-risk-runner/**/target

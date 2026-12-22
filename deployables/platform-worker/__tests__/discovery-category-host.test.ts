@@ -57,8 +57,10 @@ import {
   sharedGroupCascadeBudget,
   sharedGroupIndexingVariable,
   sharedGroupMemberCascadeBudget,
+  sharedGroupReacts,
   sharedGroupReadsIndexing,
   sharedGroupSources,
+  sharedGroupWakesVariable,
   type NativeSharedGroupName,
 } from "../src/native-shared-groups";
 
@@ -855,6 +857,131 @@ describe("Discovery category host configuration", () => {
     );
     expect(categoryHostFingerprint({ build: "build-1", binding: b, databases, setting: "indexing=off" })).toBe(
       line.replace(" indexing=on ", " indexing=off "),
+    );
+  });
+  it("binds the support cancellation reaction, whose line attests that it is one and whose host is given the wake decision", () => {
+    const graph = JSON.parse(
+      readFileSync(
+        new URL("../../../bounded-contexts/ordering/tests/worker-graph.contract.json", import.meta.url),
+        "utf8",
+      ),
+    ) as { runners: Array<Record<string, unknown> & { projectionName?: string; eventTypes: string[] }> };
+    const runners = graph.runners.filter((r) => r.projectionName === "ordering-support-cancellation");
+    expect(runners).toHaveLength(1);
+    const runner = runners[0]!;
+    expect(runner).toMatchObject({ handlerKind: "reaction", streamPrefixes: "<undefined>" });
+    // Every registered group is a reaction exactly when its manifest says so.
+    for (const name of Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[]) {
+      const { targetContextName, projectionName } = NATIVE_SHARED_GROUPS[name];
+      const manifest = JSON.parse(
+        readFileSync(new URL(`../../../bounded-contexts/${targetContextName}/context.json`, import.meta.url), "utf8"),
+      ) as { projectionGroups: Array<{ projectionName: string; handlerKind?: string }> };
+      const group = manifest.projectionGroups.find((g) => g.projectionName === projectionName);
+      expect([name, sharedGroupReacts(name)]).toEqual([name, group?.handlerKind === "reaction"]);
+    }
+    expect(sharedGroupWakesVariable("support-cancel")).toBe("NATIVE_HOST_SUPPORT_CANCEL_WAKES");
+    const b: ProjectionBinding = Object.freeze({
+      targetContextName: "ordering",
+      projectionName: "ordering-support-cancellation",
+      projectionRevision: 1,
+      subscriptionName: runner.subscriptionName as string,
+      sourceContextName: "platform-operations",
+      subscriptionVersion: runner.subscriptionVersion as number,
+      checkpointKey: runner.checkpointKey as string,
+      order: runner.order as number,
+      eventTypes: Object.freeze([...runner.eventTypes]),
+      handlerKind: "reaction",
+    });
+    expect(sharedGroupBinding([categoryGroup(), projectionGroup(b)], "support-cancel")).toEqual(b);
+    // A registered reaction whose worker runs a projection is refused, and the reverse.
+    const { handlerKind: _, ...projection } = b;
+    expect(() => sharedGroupBinding([projectionGroup(projection)], "support-cancel")).toThrow("binding refused");
+    expect(() =>
+      sharedGroupBinding([projectionGroup({ ...ALLOCATION_BINDING, handlerKind: "reaction" })], "allocation"),
+    ).toThrow("binding refused");
+
+    const contexts = {
+      "platform-operations": url("cs_production_platform_operations", "chase_sets_production_platform_operations"),
+      ordering: url("cs_production_ordering", "chase_sets_production_ordering"),
+    };
+    const targets = categoryHostTargets({ ...urls, ...contexts }, false, ["support-cancel"]);
+    const asked: string[] = [];
+    const environment = (wakes?: boolean) =>
+      categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        targets,
+        {},
+        undefined,
+        undefined,
+        undefined,
+        { "support-cancel": "/tmp/x/group-0.sock" },
+        undefined,
+        wakes === undefined
+          ? undefined
+          : (contextName) => {
+              asked.push(contextName);
+              return wakes;
+            },
+      );
+    expect(environment(true)).toMatchObject({
+      NATIVE_HOST_SUPPORT_CANCEL_SOCKET: "/tmp/x/group-0.sock",
+      NATIVE_HOST_SUPPORT_CANCEL_WAKES: "on",
+    });
+    expect(environment(false).NATIVE_HOST_SUPPORT_CANCEL_WAKES).toBe("off");
+    // The decision is the target's: the host appends there, not to its source.
+    expect(asked).toEqual(["ordering", "ordering"]);
+    expect(() => environment()).toThrow("refused");
+
+    const databases = {
+      catalog: targets.catalog.database,
+      discovery: targets.discovery.database,
+      control: targets.control.database,
+      "platform-operations": targets["platform-operations"]!.database,
+      ordering: targets.ordering!.database,
+    };
+    const dispatch = (group: never) =>
+      createSharedGroupDispatch("support-cancel", {
+        projectionGroups: [group],
+        host: { build, shared: { "support-cancel": { socket: "/tmp/x/group-0.sock" } }, databases },
+        control: { query: async () => ({ rows: [] }) } as never,
+        admission: { pass: async () => ({ admitted: false as const }) },
+      });
+    expect(dispatch(projectionGroup(b)).fingerprint).toContain(
+      " events=support.support-request.resolved handler=reaction platform-operations=",
+    );
+    // The group and its subscription must both be a reaction.
+    const mismatched = projectionGroup(b) as { handlerKind?: string };
+    delete mismatched.handlerKind;
+    expect(() => dispatch(mismatched as never)).toThrow();
+
+    // Byte for byte the line the native host attests for these bindings (its reaction test).
+    const named = (name: string) => ({
+      database: name + "_db",
+      schema: name,
+      role: name + "_role",
+      server: "localhost:5433",
+    });
+    expect(
+      categoryHostFingerprint({
+        build: "build-1",
+        binding: b,
+        databases: {
+          catalog: named("catalog"),
+          discovery: named("discovery"),
+          control: named("control"),
+          "platform-operations": named("platform_operations"),
+          ordering: named("ordering"),
+        },
+      }),
+    ).toBe(
+      "fingerprint v1 build=build-1 source=platform-operations target=ordering " +
+        "subscription=ordering.support-cancellation@1 projection=ordering-support-cancellation@1 " +
+        "checkpoint=ordering-support-cancellation:platform-operations:v1 " +
+        "lease=projection-group:ordering.ordering-support-cancellation " +
+        "events=support.support-request.resolved handler=reaction " +
+        "platform-operations=platform_operations_db.platform_operations.platform_operations_role@localhost:5433 " +
+        "ordering=ordering_db.ordering.ordering_role@localhost:5433 " +
+        "control=control_db.control.control_role@localhost:5433\n",
     );
   });
   it("binds the allocation dispatcher to the allocation group the Inventory worker graph declares", () => {
@@ -2917,6 +3044,62 @@ describe("Discovery category host supervisor", () => {
     expect(children).toEqual([]);
   });
 
+  it("keeps category native without a reaction when the worker gives no wake decision", async () => {
+    if (process.platform === "win32") return;
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const errors: unknown[][] = [];
+    const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
+    const { createServer } = await import("node:net");
+    const { startup } = await nativeStartup();
+    const reads = Object.fromEntries(
+      ["platform-operations", "ordering"].map((context) => {
+        const token = context.replaceAll("-", "_");
+        return [context, url(`cs_production_${token}`, `chase_sets_production_${token}`)];
+      }),
+    );
+    // The host itself is never started for a reaction without the decision.
+    await expect(
+      startDiscoveryCategoryHost({
+        urls: { ...urls, ...reads },
+        logger,
+        spawnProcess,
+        socketRoot: root,
+        buildFile: await buildFile(root),
+        shared: ["support-cancel"],
+      }),
+    ).rejects.toThrow("refused");
+    expect(children).toEqual([]);
+    const starting = startDiscoveryCategoryNative({
+      startup,
+      projectionGroups: [categoryGroup()],
+      urls: { ...urls, ...reads },
+      control: { query: async () => ({ rows: [] }) } as never,
+      logger: recording,
+      shared: ["support-cancel"],
+      launch: { spawnProcess, socketRoot: root, buildFile: await buildFile(root), readyTimeoutMs: 5_000 },
+    });
+    await waitFor(() => children.length === 1, 5_000);
+    expect(Object.keys(children[0]!.env).filter((name) => /SUPPORT_CANCEL|ORDERING|OPERATIONS/u.test(name))).toEqual(
+      [],
+    );
+    const server = createServer();
+    await new Promise<void>((resolve) => server.listen(children[0]!.env.DISCOVERY_CATEGORY_SOCKET, resolve));
+    const native = await starting;
+    if (native.state !== "native") throw new Error("expected native");
+    expect(Object.keys(native.sharedDispatches)).toEqual([]);
+    expect(errors).toEqual([
+      [
+        expect.stringContaining("TypeScript runner keeps the group"),
+        expect.objectContaining({ type: "discovery-support-cancel-host.boot_refused", stage: "host" }),
+      ],
+    ]);
+    await new Promise((resolve) => server.close(resolve));
+    const stopping = native.host.stop();
+    children[0]!.exit(0);
+    await expect(stopping).resolves.toBe(true);
+  });
+
   it("keeps category native without the market group when the worker gives no indexing decision", async () => {
     if (process.platform === "win32") return;
     const root = await socketRoot();
@@ -3106,7 +3289,7 @@ function categoryGroup() {
 
 function projectionGroup(b: typeof DISCOVERY_CATEGORY_PROJECTION_BINDING) {
   const subscription = {
-    handlerKind: "projection",
+    handlerKind: b.handlerKind ?? "projection",
     targetContextName: b.targetContextName,
     projectionName: b.projectionName,
     subscriptionName: b.subscriptionName,
@@ -3125,6 +3308,7 @@ function projectionGroup(b: typeof DISCOVERY_CATEGORY_PROJECTION_BINDING) {
     projectionRevision: b.projectionRevision,
     sourceContextNames: [b.sourceContextName],
     subscriptionRunners: [subscription],
+    ...(b.handlerKind === undefined ? {} : { handlerKind: b.handlerKind }),
     targetPool: { query: async () => ({ rows: [] }), connect: async () => ({}) },
   } as never;
 }
@@ -3317,7 +3501,7 @@ describe("platform-worker category host wiring", () => {
       "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0), observe, ), input.admission, ),",
     );
     expect(host).toContain(
-      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.local ? { local: input.local } : {}), };",
+      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}), ...(input.local ? { local: input.local } : {}), };",
     );
     expect(host).toContain(
       "startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission });",

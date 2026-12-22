@@ -47,7 +47,8 @@ fn stopped(stop: Stop) -> Error {
     }
 }
 
-struct SupportCancellation;
+/// Public so the host's registry reads that this group is a reaction.
+pub struct SupportCancellation;
 impl Projection for SupportCancellation {
     const REPLAY: Replay = REPLAY;
     // context.json: replay-only. A replay dispatches each command again, and an

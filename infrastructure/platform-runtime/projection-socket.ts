@@ -154,8 +154,8 @@ const STREAM_PREFIX = /^[\x21-\x2b\x2d-\x7e]{1,63}$/u;
 
 /**
  * The exact fingerprint line a projection host must attest for this worker: the
- * same build, replay contract, stream prefixes, setting and database names the
- * worker configured it with, naming the projection's own source and target
+ * same build, replay contract, stream prefixes, handler kind (only a reaction's
+ * is named), setting and database names the worker configured it with, naming the projection's own source and target
  * bindings (once when they are the same database). Only search (its aliases)
  * and the feed-row group (the indexing decision) have a setting.
  */
@@ -207,6 +207,7 @@ export function categoryHostFingerprint(
       `lease=${createProjectionGroupRunnerLeaseName(binding)}`,
       `events=${events}`,
       ...(prefixes.length ? [`streams=${prefixes.join(",")}`] : []),
+      ...(binding.handlerKind === undefined ? [] : [`handler=${binding.handlerKind}`]),
       ...(setting === undefined ? [] : [setting]),
       named(source),
       ...(target === source ? [] : [target === "discovery" ? discovery : named(target)]),

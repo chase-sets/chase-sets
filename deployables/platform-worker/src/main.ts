@@ -92,7 +92,10 @@ import {
   summarizeProjectionInterestIndex,
 } from "@chase-sets/platform-runtime/projection-interest-index";
 import { listProjectionInterestOverridesForPushMigration } from "@chase-sets/platform-runtime/projection-push-migration";
-import { listSourceContextWakeRelayConfigs } from "@chase-sets/platform-runtime/source-context-wake-registry";
+import {
+  createEventStoreWakeNotificationConfigForSourceContext,
+  listSourceContextWakeRelayConfigs,
+} from "@chase-sets/platform-runtime/source-context-wake-registry";
 import {
   createPostgresWorkSignalStore,
   type ProjectionWakeIntentWorkSignalPayload,
@@ -473,6 +476,10 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // row projections would apply; the host of each group that reads it is given
   // it and attests it.
   indexing: isGoogleShoppingMarketplaceIndexingEnabled(),
+  // Whether this worker's own event store for a context notifies the wake relay;
+  // the host of a reaction appends to that context by the same rule.
+  commitWakes: (sourceContextName) =>
+    createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName }).enabled === true,
 });
 const discoveryCategoryDispatch = discoveryCategory.state === "native" ? discoveryCategory.dispatch : undefined;
 const discoverySearchDispatch = discoveryCategory.state === "native" ? discoveryCategory.searchDispatch : undefined;
