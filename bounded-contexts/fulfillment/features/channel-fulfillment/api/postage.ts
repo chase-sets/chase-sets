@@ -613,7 +613,7 @@ function refusedBeforeBuying(error: unknown): NotBoughtReason | null {
 /** The provider's answer, only when it is about the shipment asked for. Anything else proves nothing. */
 function labelOf(providerShipmentId: string, label: BoughtPostageLabel) {
   if (label.providerShipmentId === providerShipmentId) return label;
-  throw new PostageLabelProviderError({ kind: "provider", message: "The provider answered for another shipment." });
+  throw new PostageLabelProviderError({ kind: "provider", message: "shipment-mismatch" });
 }
 
 export function createChannelPostage(deps: Deps) {

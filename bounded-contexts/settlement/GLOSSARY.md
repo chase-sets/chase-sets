@@ -173,17 +173,6 @@ Notes:
 - Facts without an amount are typed skips. Facts whose currency differs from the Wallet currency are typed refusals recorded for operator review; Settlement never converts label postage.
 - The Settlement-owned, policy-versioned activation is one immutable database-authored worker-start record. Facts recorded before it remain historical; equality and later are eligible, so replay never chooses a boundary from a worker or deployment clock.
 
-## Channel Label Funding Hold
-
-A **Channel Label Funding Hold** is a Spend Hold for the full price of one label a seller buys for an order from another channel. It is placed before the label is bought and holds the whole price or nothing, so a label is never bought part-paid.
-
-Notes:
-
-- When the label is bought, one commit ends the hold (`channel-label-purchased`) and posts one `platform-purchase` debit for what the provider charged. The money is never spendable in between, and repeating the charge posts nothing more.
-- When the label was not bought, the hold is released (`label-purchase-failed`) and no money moves.
-- An abandoned hold expires after 24 hours. A label found to have been bought after that is still charged once, even if it creates a Negative Balance.
-- Test-mode labels cost nothing and never draw on the Wallet.
-
 ## Negative Balance
 
 A **Negative Balance** is a Wallet state where chargeback, refund, or payout recovery obligations exceed the account's available balance.
@@ -203,6 +192,17 @@ Notes:
 - Collections pauses new listings through Marketplace Seller Listing Availability with the platform `operations` reason.
 - Collections keeps payout requests paused until the Wallet recovers to `in-good-standing`.
 - Manual repayment through a payment against the balance is a follow-up path; the current recovery path is sale-credit offset or audited operator adjustment.
+
+## Channel Label Funding Hold
+
+A **Channel Label Funding Hold** is a Spend Hold for the full price of one label a seller buys for an order from another channel. It is placed before the label is bought and holds the whole price or nothing, so a label is never bought part-paid.
+
+Notes:
+
+- When the label is bought, one commit ends the hold (`channel-label-purchased`) and posts one `platform-purchase` debit for what the provider charged. The money is never spendable in between, and repeating the charge posts nothing more.
+- When the label was not bought, the hold is released (`label-purchase-failed`) and no money moves.
+- An abandoned hold expires after 24 hours. A label found to have been bought after that is still charged once, even if it creates a Negative Balance.
+- Test-mode labels cost nothing and never draw on the Wallet.
 
 ## Payout Batch
 

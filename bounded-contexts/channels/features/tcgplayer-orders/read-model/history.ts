@@ -1,8 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { ConnectorPairingError } from "../../connector-feed/domain/contracts";
-import { changeDispatchWindow } from "../../connector-feed/read-model/dispatch-window";
-import { historyPageSize, type HistoricalOrder, type HistoryResult, type HistoryWork } from "../domain/history";
+import { completeReadWindow } from "../../connector-feed/read-model/dispatch-window";
+import {
+  historyPageSize,
+  historyReadAnswered,
+  type HistoricalOrder,
+  type HistoryResult,
+  type HistoryWork,
+} from "../domain/history";
 import { absorbHistoricalOrder, lockSaleAbsorption } from "./absorption";
 import { bindTcgplayerSeller, lockTcgplayerSellerAccount, readTcgplayerSellerBinding } from "./seller-binding";
 
@@ -151,15 +157,14 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
   ).rows;
   if (
     !scan ||
-    !(await changeDispatchWindow(
+    !(await completeReadWindow(
       db,
       connectionId,
       pairingId,
       {
-        phase: "complete",
         reservationId: "history:" + lease,
         nonce: lease,
-        cooldownMs: reported.kind === "unavailable" ? 60_000 : 10_000,
+        cooldownMs: historyReadAnswered(reported) ? 0 : reported.kind === "unavailable" ? 60_000 : 10_000,
       },
       now,
     ))
@@ -181,7 +186,7 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
   let advanced = false;
   // TCGplayer answered the paired browser: the seller's last order read. Another signed-in seller
   // was refused above and is never a read of this seller's orders.
-  const read = result.kind === "page" || result.kind === "detail" || result.kind === "missing";
+  const read = historyReadAnswered(result);
   if (result.kind === "page") {
     advanced = true;
     pageFailures = 0;

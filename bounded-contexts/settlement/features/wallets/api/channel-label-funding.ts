@@ -119,7 +119,7 @@ export function createChannelLabelFunding(
           amount: centsToMoneyAmount(label.postageAmountCents ?? purchase.amountCents),
           currencyCode: normalizeCurrencyCode(label.postageCurrency ?? purchase.currency),
           reason: "channel-label-purchased",
-          description: `Shipping label for order ${purchase.orderReferences.join(", ")}`,
+          description: ledgerDescription(purchase.orderReferences),
           chargedAt: now().toISOString(),
         },
         purchase.context,
@@ -171,6 +171,11 @@ export function createChannelLabelFunding(
       }
     },
   };
+}
+
+/** What the seller reads beside this charge in their wallet. */
+function ledgerDescription(orderReferences: readonly string[]): string {
+  return `Shipping label for order ${orderReferences.join(", ")}`;
 }
 
 /** The seller-wallet funding Fulfillment buys channel labels with, over Settlement's own wallet streams. */

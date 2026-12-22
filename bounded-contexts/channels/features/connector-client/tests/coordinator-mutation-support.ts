@@ -80,6 +80,7 @@ export function evaluate(source: string, dependencies: Record<string, unknown>):
         if (specifier === "./sku-read") return skuRead;
         if (specifier === "./tcgplayer-scheduler") return scheduler;
         if (specifier === "../../connector-feed/domain/sku-reads") return skuReads;
+        if (specifier === "../../tcgplayer-orders/domain/history") return historyDomain;
         if (specifier === "./market-evidence-read") return marketEvidenceRead;
         if (specifier === "./server-authority-fence") return serverAuthorityFence;
         if (specifier === "../../connector-feed/domain/seller-market-evidence-work") return marketEvidenceWork;

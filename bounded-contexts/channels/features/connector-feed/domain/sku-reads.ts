@@ -10,8 +10,9 @@ import { assertClosedRecord } from "../../connections/domain/validation";
  * Catalog Product. Chase Sets never reads TCGplayer itself: the server only hands out bounded work
  * and admits closed results. A claim carries the SKUs of exactly one product, at most
  * `skuReadsPerClaim` of them, so it costs the connector one provider request. Claims share the
- * connection's provider dispatch window with order history, so the connection's combined reads
- * wait `skuReadCooldownMs` between them, or longer when TCGplayer asks the connector to back off.
+ * connection's provider dispatch window with order history, so one read is out at a time. The
+ * connector's request budget spaces them for each TCGplayer host; a read that was not answered
+ * also holds the window for `skuReadCooldownMs`, or longer when TCGplayer asks for it.
  */
 export const skuReadsPerClaim = 20;
 export const skuReadLeaseSeconds = 120;
@@ -29,6 +30,13 @@ export type SkuReadClaim = Readonly<{ expiresAt: number; items: readonly SkuRead
 /** `incomplete` covers throttles, refusals, timeouts and anything else that is not an answer. */
 export type SkuReadOutcome = TcgplayerSkuObservation | Readonly<{ kind: "incomplete" }>;
 export type SkuReadResult = Readonly<{ skuId: string; evidenceDigest: string; claim: number; outcome: SkuReadOutcome }>;
+/**
+ * Whether TCGplayer answered this read about any of its SKUs. The connector then asks for its next
+ * read right away; anything else waits, so a failing read is never repeated in a tight loop.
+ */
+export function skuReadsAnswered(results: readonly SkuReadResult[]): boolean {
+  return results.some(({ outcome: { kind } }) => kind === "observed" || kind === "sku-absent");
+}
 export type SkuListing = Readonly<{
   productLine: string;
   setName: string;
