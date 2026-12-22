@@ -775,12 +775,6 @@ it.skipIf(!config)(
         await ts();
         await parity();
         expect((await claimed()).slice(unclaimed)).toEqual(pair(28, 16));
-        // The incumbent appends the closed account's number, then rolls it back.
-        const unused = async (db: PgQueryable) => {
-          const appended = await events(db);
-          return Number(appended.at(-1)!.global_position) - appended.length;
-        };
-        note("d-unused", JSON.stringify([await unused(native), await unused(inc)]));
         note(
           "d-blocked",
           JSON.stringify(
@@ -856,7 +850,42 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        "a=applied 14 13",
+        "a-outputs=[2,0,0,2,0,0,2,1,2,2,2,0,0]",
+        "b-incumbent=1",
+        "b-native=applied 17 2",
+        "w=applied 20 3",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 20 0",
+        "g-steps=reset,completed",
+        "g-after=applied 20 0",
+        "t-badge=page refused",
+        "t-badge-corrected=applied 21 1",
+        "t-list=page refused",
+        "t-list-corrected=applied 22 1",
+        "t-head=page refused",
+        "t-head-corrected=applied 23 1",
+        "d=applied 30 7",
+        "d-blocked=[[21,1],[22,0],[23,0],[24,0],[25,0]]",
+        "d-retry=still blocked",
+        "d-retry-incumbent=still-blocked",
+        "d-retry-none=already resolved",
+        "d-late-21=resolved",
+        "d-late-incumbent-21=resolved",
+        "d-late-24=resolved",
+        "d-late-incumbent-24=resolved",
+        "d-late-22=resolved",
+        "d-late-incumbent-22=resolved",
+        "c=applied 33 3",
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'identity.identity-founder-claim-reaction' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       listener.release();
       await closeMultiContextTestPools(pools);

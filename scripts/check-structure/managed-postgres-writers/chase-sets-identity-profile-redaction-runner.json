@@ -1,11 +1,11 @@
 {
   "dir": "bounded-contexts/identity/features/account-profile-reports/integrations/moderation/profile-redaction-runner",
   "holds": "Binds Identity's profile redaction reaction to the shared runner, which appends its command's events.",
-  "manifest": "bf2135941dcb744da4eaeda74cd89ceab40133d8d734a1009b0281bd67f8394a",
+  "manifest": "8d7be36c9015ee371781f68676f896c2593657c3ab342544eeba3225ac8b7501",
   "consumers": {
     "examples/identity_profile_redaction_runner_parity.rs": "4df27dd76d6077e0587635d3982d6a1290c2d2835e92a0664d1922a560fb7efe",
-    "src/lib.rs": "23fe0596a6058a25847ed6191f149a40b8b08110a8332fc2479cbc39e4f14f89",
+    "src/lib.rs": "9584687188eb964bc67a936a2ef6dde8fd9cdc02408006d81697765527247645",
     "src/postgres.rs": "99668d926692950600ebe71929807e8691e645b9677ad5f659e3378ea95da762",
-    "src/tests.rs": "a2be0152318dadad6bb5e34ca05368b9d21bd3b0a88b80aba9f22ffde5b05cbe"
+    "src/tests.rs": "5d0c060ead74acd7e45edb07b8efd7eebe4f38e706820d8cc311156ef10b4030"
   }
 }
