@@ -547,9 +547,12 @@ it.skipIf(!config)(
         await ts();
         await parity();
         expect(await factRow("settlement:payout.completed:po_1")).toMatchObject({ subject_account_id: "acc_1" });
-        expect((await facts(native)).map((row) => row.idempotency_key).filter((id) => String(id).includes("legacy"))).toEqual(
-          [" legacy:spaced ", "legacy:offset", "legacy:sound"].sort(),
-        );
+        expect(
+          (await facts(native))
+            .map((row) => String(row.idempotency_key))
+            .filter((id) => id.includes("legacy"))
+            .sort(),
+        ).toEqual([" legacy:spaced ", "legacy:offset", "legacy:sound"]);
         console.info("l: legacy listings and repeated keys");
 
         // Hand the group's leased checkpoints to the incumbent on the native target and back.
@@ -583,9 +586,7 @@ it.skipIf(!config)(
         note("f-current", await probe({ step: "recover" }));
         // An operator's rebuild truncates even a current group and replays it.
         note("g-steps", await recoverUntilSettled(probe, await probe({ step: "rebuild" })));
-        await leased(otherControl, "outcome-incumbent", (ctx) =>
-          rebuildProjectionGroup(incumbent(inc, sources), ctx),
-        );
+        await leased(otherControl, "outcome-incumbent", (ctx) => rebuildProjectionGroup(incumbent(inc, sources), ctx));
         await parity();
         expect(await facts(native)).toEqual(settled);
         expect(await generation(native)).toEqual(await generation(inc));
