@@ -36,6 +36,11 @@ pub trait Projection {
     /// no positions, as the incumbent's do for every projection. It keeps its
     /// own checkpoint stride and has no cascades. Never set with `REACTION`.
     const SIGNALS: bool = false;
+    /// Where the request terminals of the owner predicates its writes close are:
+    /// the source's database, as for Pricing, whose `consumerPool` is
+    /// Marketplace's, or by default the target's own, as for Marketplace. The
+    /// source session then settles those terminals, so its role updates them.
+    const SOURCE_TERMINALS: bool = false;
     fn apply(
         &self,
         handler: &mut Handler<'_>,
@@ -122,7 +127,7 @@ pub enum Error {
     State,
     Handler,
     TransactionBudget,
-    /// An append's owner predicate still waits on an open reservation.
+    /// A write's owner predicate still waits on an open reservation.
     Unsettled,
     Database,
     Cursor,

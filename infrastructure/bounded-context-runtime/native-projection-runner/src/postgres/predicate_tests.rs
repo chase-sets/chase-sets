@@ -77,6 +77,16 @@ fn refuses_the_predicates_it_does_not_port() {
     assert_eq!(key("catalog.item-item_1", &revised), Ok(None));
 }
 
+/// A key a handler names for a write of its own is the incumbent's text:
+/// `ownerPredicateKey` over the kind and its parts.
+#[test]
+fn names_a_handlers_own_predicate() {
+    assert_eq!(
+        named("repricing-product-freeze", &["cat_1", "prod \"1\""]),
+        r#"predicate:["repricing-product-freeze","cat_1","prod \"1\""]"#
+    );
+}
+
 /// A stored reservation's input and a terminal binding that owns it.
 fn pair() -> (Value, Value) {
     let member = json!({

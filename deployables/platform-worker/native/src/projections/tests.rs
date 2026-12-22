@@ -1602,7 +1602,8 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
             "case-delivery",
             "reserve-outcome",
             "payment-capture",
-            "offer-work"
+            "offer-work",
+            "collision-case"
         ]
     );
     let group = shared::GROUPS.iter().find(|g| g.reaction).unwrap();
@@ -1676,6 +1677,7 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
     use chase_sets_marketplace_review_moderation_runner as moderation;
     use chase_sets_marketplace_review_support_runner as runner;
     use chase_sets_ordering_order_outcome_runner as orders;
+    use chase_sets_support_hold_collision_runner as collisions;
     const OPERATIONS: &str = "PLATFORM_OPERATIONS";
     for (name, source, target, replay) in [
         (
@@ -1746,6 +1748,12 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
             &orders::PAYMENT_REPLAY,
         ),
         ("offer-work", "PRICING", "marketplace", &offers::REPLAY),
+        (
+            "collision-case",
+            "INVENTORY",
+            "platform-operations",
+            &collisions::REPLAY,
+        ),
     ] {
         let owner = target.to_ascii_uppercase().replace('-', "_");
         let contexts = &[source, owner.as_str()][..];
@@ -1920,8 +1928,75 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
     }
 }
 
+/// A reaction that reads several sources: every member is one, its host takes the
+/// wake decision of its target's appends, and its line attests that it is one
+/// after its members.
+#[test]
+fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
+    use chase_sets_pricing_repricing_signal_runner as runner;
+    use chase_sets_projection_runner::postgres::Projection;
+    let reactions: Vec<_> = shared::MULTI_GROUPS
+        .iter()
+        .filter(|g| g.reaction)
+        .map(|g| g.name)
+        .collect();
+    assert_eq!(reactions, ["repricing-signal"]);
+    let group = shared::MULTI_GROUPS.iter().find(|g| g.reaction).unwrap();
+    assert!(<runner::postgres::CompetingAsks as Projection>::REACTION);
+    assert!(<runner::postgres::MarketPrices as Projection>::REACTION);
+    assert!(group.appends() && !group.signals && !group.indexing);
+    assert_eq!(
+        group
+            .members
+            .iter()
+            .map(|m| (m.replay.checkpoint, m.order, m.streams.len()))
+            .collect::<Vec<_>>(),
+        [
+            (runner::MARKETPLACE_KEY, runner::ASK_ORDER, 0),
+            (runner::PRICING_KEY, runner::PRICE_ORDER, 0)
+        ]
+    );
+    let contexts = &["MARKETPLACE", "PRICING"][..];
+    let on = signalling_config("repricing-signal", contexts, Some("on")).unwrap();
+    assert_eq!(on.commit_wakes(), ["pricing"]);
+    let off = signalling_config("repricing-signal", contexts, Some("off")).unwrap();
+    assert!(off.commit_wakes().is_empty());
+    for refused in [None, Some(""), Some("true")] {
+        assert!(signalling_config("repricing-signal", contexts, refused).is_none());
+    }
+    // The worker's test pins the same line.
+    let binding = on.multi_binding(group).unwrap();
+    assert_eq!(off.multi_binding(group).as_deref(), Some(&*binding));
+    let line =
+        |reaction| group_fingerprint("build-1", group.members, reaction, None, &binding).unwrap();
+    assert_eq!(
+        line(group.reaction),
+        "fingerprint v1 build=build-1 target=pricing \
+         projection=pricing-repricing-evaluation-reaction@1 \
+         lease=projection-group:pricing.pricing-repricing-evaluation-reaction \
+         source=marketplace subscription=pricing.repricing-evaluation-reaction@1 \
+         checkpoint=pricing-repricing-evaluation-reaction:marketplace:v1 order=31 \
+         events=marketplace.listing.created,marketplace.listing.paused,\
+         marketplace.listing.price-updated,marketplace.listing.published,\
+         marketplace.listing.quantity-cap-updated,marketplace.listing.withdrawn \
+         source=pricing subscription=pricing.repricing-evaluation-reaction@1 \
+         checkpoint=pricing-repricing-evaluation-reaction:pricing:v1 order=32 \
+         events=pricing.market-price.estimated handler=reaction \
+         marketplace=marketplace_db.marketplace.marketplace_role@localhost:5433 \
+         pricing=pricing_db.pricing.pricing_role@localhost:5433 \
+         control=control_db.control.control_role@localhost:5433\n"
+    );
+    assert_eq!(line(false), line(true).replace(" handler=reaction ", " "));
+    // It comes before the indexing decision of a group that reads it.
+    assert!(
+        group_fingerprint("build-1", group.members, true, Some(true), &binding)
+            .unwrap()
+            .contains(" handler=reaction indexing=on marketplace=")
+    );
+}
+
 /// A multi-source group that signals takes the same decision, whichever member
-/// signals, and no other multi-source group takes one.
+/// signals, and no projection that does not append takes one.
 #[test]
 fn a_multi_source_group_that_signals_comes_with_its_wake_decision() {
     let signalling: Vec<_> = shared::MULTI_GROUPS
@@ -2137,7 +2212,7 @@ fn the_market_group_comes_with_its_indexing_decision_and_attests_it() {
         .map(|name| format!("{name}={name}_db.{name}.{name}_role@localhost:5433"))
         .join(" ")
     );
-    let line = group_fingerprint("build-1", group.members, Some(true), &binding).unwrap();
+    let line = group_fingerprint("build-1", group.members, false, Some(true), &binding).unwrap();
     assert!(line.starts_with(
         "fingerprint v1 build=build-1 target=discovery \
          projection=discovery-market-projection@2 \
@@ -2146,11 +2221,11 @@ fn the_market_group_comes_with_its_indexing_decision_and_attests_it() {
     ));
     assert!(line.ends_with(&format!(" indexing=on {binding}\n")));
     assert_eq!(
-        group_fingerprint("build-1", group.members, Some(false), &binding).unwrap(),
+        group_fingerprint("build-1", group.members, false, Some(false), &binding).unwrap(),
         line.replace(" indexing=on ", " indexing=off ")
     );
     assert_eq!(
-        group_fingerprint("build-1", group.members, None, &binding).unwrap(),
+        group_fingerprint("build-1", group.members, false, None, &binding).unwrap(),
         line.replace(" indexing=on ", " ")
     );
 }
@@ -2251,7 +2326,7 @@ fn the_affected_line_socket_and_its_three_bindings_come_together() {
          control=control_db.control.control_role@localhost:5433"
     );
     // Its fingerprint names the group, each member in order and every binding.
-    let line = group_fingerprint("build-1", group.members, None, &binding).unwrap();
+    let line = group_fingerprint("build-1", group.members, false, None, &binding).unwrap();
     assert_eq!(
         line,
         format!(
@@ -2266,8 +2341,8 @@ fn the_affected_line_socket_and_its_three_bindings_come_together() {
              events=payments.payment-created {binding}\n"
         )
     );
-    assert!(group_fingerprint("bad build", group.members, None, &binding).is_none());
-    assert!(group_fingerprint("build-1", &[], None, &binding).is_none());
+    assert!(group_fingerprint("bad build", group.members, false, None, &binding).is_none());
+    assert!(group_fingerprint("build-1", &[], false, None, &binding).is_none());
     // Without its socket the group is off and none of its bindings is held.
     let keys: Vec<String> = ["ORDERING", "PAYMENTS", "PLATFORM_OPERATIONS"]
         .iter()
