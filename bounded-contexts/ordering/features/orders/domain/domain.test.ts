@@ -605,6 +605,36 @@ describe("ordering order domain", () => {
       reason: "inventory-unavailable",
     });
 
+  it("records nothing for a reservation outcome Inventory tells again", () => {
+    const confirmAgain = (state: OrderingOrderState, holdId = "hld_1") =>
+      decideOrderingOrder(state, {
+        type: "RecordReservationConfirmed",
+        reservationRequestId: "rsv_1",
+        holdId,
+        confirmedAt: "2026-04-02T00:00:00.000Z",
+      });
+    const releaseAgain = (state: OrderingOrderState) =>
+      decideOrderingOrder(state, {
+        type: "RecordReservationReleased",
+        reservationRequestId: "rsv_1",
+        holdId: "hld_1",
+        releasedAt: "2026-04-02T00:00:00.000Z",
+      });
+
+    // A paid order stays ready for fulfillment, and one whose hold was released
+    // since keeps its release.
+    for (const state of [pendingPaymentState(), readyForFulfillmentState(), releasedAtReadyForFulfillmentState()]) {
+      expect(confirmAgain(state)).toEqual([]);
+    }
+    expect(releaseAgain(releasedAtReadyForFulfillmentState())).toEqual([]);
+    expect(releaseAgain(readyForFulfillmentState())).toHaveLength(1);
+
+    // Another hold for a settled request is still refused.
+    expect(() => confirmAgain(readyForFulfillmentState(), "hld_2")).toThrow(
+      "Only pending reservation requests can be confirmed.",
+    );
+  });
+
   it("pre-cancellation status excludes cancelled and the pre-creation null", () => {
     const pendingReservation: OrderStatusBeforeCancellation = "pending-reservation";
     const pendingPayment: OrderStatusBeforeCancellation = "pending-payment";
