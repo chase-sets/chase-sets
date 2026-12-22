@@ -101,6 +101,9 @@ infrastructure/**/target
 !bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner/**/*.rs
 !bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner/**/Cargo.toml
 !bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner/**/Cargo.lock
+!bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/*.rs
+!bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/Cargo.toml
+!bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/Cargo.lock
 !bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner/**/*.rs
 !bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner/**/Cargo.toml
 !bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner/**/Cargo.lock
@@ -484,6 +487,9 @@ infrastructure/**/target
 !bounded-contexts/platform-operations/features/support-requests/integrations/transactional-email/support-email-runner/**/*.rs
 !bounded-contexts/platform-operations/features/support-requests/integrations/transactional-email/support-email-runner/**/Cargo.toml
 !bounded-contexts/platform-operations/features/support-requests/integrations/transactional-email/support-email-runner/**/Cargo.lock
+!bounded-contexts/platform-operations/features/support-requests/read-model/support-request-page-runner/**/*.rs
+!bounded-contexts/platform-operations/features/support-requests/read-model/support-request-page-runner/**/Cargo.toml
+!bounded-contexts/platform-operations/features/support-requests/read-model/support-request-page-runner/**/Cargo.lock
 !bounded-contexts/pricing/features/economics/read-model/economics-override-runner/**/*.rs
 !bounded-contexts/pricing/features/economics/read-model/economics-override-runner/**/Cargo.toml
 !bounded-contexts/pricing/features/economics/read-model/economics-override-runner/**/Cargo.lock
@@ -612,6 +618,7 @@ bounded-contexts/catalog/features/reference-data/read-model/reference-data-runne
 bounded-contexts/catalog/features/scope-registry/read-model/scope-registry-runner/**/target
 bounded-contexts/channels/features/connections/read-model/connection-runner/**/target
 bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner/**/target
+bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/target
 bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner/**/target
 bounded-contexts/channels/features/order-fulfillment-observations/read-model/item-facts-runner/**/target
 bounded-contexts/channels/features/outbound-sync/read-model/tracking-writeback-runner/**/target
@@ -739,6 +746,7 @@ bounded-contexts/platform-operations/features/support-requests/integrations/sour
 bounded-contexts/platform-operations/features/support-requests/integrations/source/order-source-runner/**/target
 bounded-contexts/platform-operations/features/support-requests/integrations/source/return-label-runner/**/target
 bounded-contexts/platform-operations/features/support-requests/integrations/transactional-email/support-email-runner/**/target
+bounded-contexts/platform-operations/features/support-requests/read-model/support-request-page-runner/**/target
 bounded-contexts/pricing/features/economics/read-model/economics-override-runner/**/target
 bounded-contexts/pricing/features/forecast-ledger/read-model/forecast-ledger-runner/**/target
 bounded-contexts/pricing/features/market-estimates/read-model/market-estimate-runner/**/target

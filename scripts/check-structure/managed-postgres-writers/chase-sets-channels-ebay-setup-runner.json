@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner",
+  "holds": "The eBay seller setup runner locks the connection's own stream row, reads its opening and latest facts on the target, and writes Channels' setup lifecycle and cycle tables from the shared Fact.",
+  "manifest": "d5dc9b51f011c9eb85d07821607476c09aa899caad07ffa3aabdd2ea5fa39cd3",
+  "consumers": {
+    "examples/channels_ebay_setup_runner_parity.rs": "9b55d8916ec9aa782d01fd7951416c3077ec3a10de00e32b6d7fab6139fac319",
+    "src/lib.rs": "ead65264f12be0feb7a996a0eeff3c423c45aada53f0adfd3f3b6902ba94adee",
+    "src/postgres.rs": "c16aba68bd4d741c7279fc2d10e7cdaff001ae8357fccc88fef9dd5c7634afe5",
+    "src/tests.rs": "efd2c9d8921248316cb31e2fb3b6571802711b3a1b62166dcaa99d25fd3f79dc"
+  }
+}
