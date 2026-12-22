@@ -248,7 +248,7 @@
     {
       "workflowFile": ".github/workflows/platform-staging-wake-drills.yml",
       "outPath": "artifacts/wake-drills/staging-wake-drill-load-evaluation.json",
-      "uploadPath": "artifacts/wake-drills/staging-wake-drill-load-evaluation.json"
+      "uploadPath": "artifacts/wake-drills"
     },
     {
       "workflowFile": ".github/workflows/platform-terraform-state-snapshot.yml",
