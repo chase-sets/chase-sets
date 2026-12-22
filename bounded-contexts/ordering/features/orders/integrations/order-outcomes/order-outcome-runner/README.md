@@ -82,6 +82,8 @@ positions, the checkpoints and the quarantine through:
 - a stream that moves under the second order of a payment, and a ledger write
   that fails after the appends: both take the first order's events back too
 - a value this port does not evaluate, and a fact that is no object
+- a card payment started over a page time with microseconds, a confirmation told
+  after its release, and a payment that names one order twice
 - each of the refusals, retries that are still blocked, and retries that append
   once the order is placed or awaits payment
 
@@ -93,8 +95,9 @@ back. The incumbent does the same.
 A census into an empty target replays every fact into empty streams. It shows
 whether each stored fact is one this port evaluates, not what the target's own
 orders would decide: every reservation outcome and every capture that names an
-order is refused there. Before cutover, run it for both groups and confirm that
-neither has a blocked stream.
+order is refused there, and so blocks its stream. Before cutover, run it for both
+groups and confirm that neither stalls. Then confirm on the deployment itself
+that the incumbent's two groups have no blocked stream.
 
 The target role needs SELECT and INSERT on `event_store_events`, SELECT, INSERT
 and UPDATE on `event_store_streams` and USAGE on the events' position sequence,
