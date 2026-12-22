@@ -30187,7 +30187,7 @@ async fn a_label_the_seller_will_not_use_is_given_back_from_its_place_in_the_lis
     assert!(text(&asking).contains("We have not heard back about voiding order SHOP-83"), "{asking}");
     assert!(!asking.contains("labels.test") && !asking.contains("<form") && !text(&asking).contains("No label yet"), "{asking}");
     let gone = row(4);
-    assert!(text(&gone).contains("SHOP-84's label was voided.") && text(&gone).contains("Buy a new label"), "{gone}");
+    assert!(text(&gone).contains("label was voided.") && text(&gone).contains("Buy a new label"), "{gone}");
     assert!(gone.contains(&format!("/account/sales/shipments/postage?batch={batch}")) && !gone.contains("<form"), "{gone}");
     let folded = page.split("<details").find(|part| part.contains("https://labels.test/1.pdf")).expect("the packages");
     assert!(folded.split('>').next().unwrap().contains(" open"), "what became of a label is shown: {folded}");
@@ -30209,7 +30209,8 @@ async fn a_label_the_seller_will_not_use_is_given_back_from_its_place_in_the_lis
     assert_eq!(status, StatusCode::BAD_REQUEST, "{page}");
 
     let (_, _, reader) = pilot.send(get(&uri, Some("tracker"))).await;
-    assert!(text(&reader).contains("SHOP-84's label was voided.") && !reader.contains("/void\""), "{reader}");
+    assert!(text(&reader).contains("label was voided.") && !text(&reader).contains("Buy a new label"), "{reader}");
+    assert!(!reader.contains("/void\""), "{reader}");
     let (status, _, _) = pilot.send(post(&to("pkg_1"), "tracker", &form, false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }

@@ -185,7 +185,7 @@ pub fn BatchDocumentsPage<'a>(
                                         <a href={href} target="_blank" rel="noopener">{t.postage_open_label()}</a>
                                     } else if slip.void.is_none() {
                                         <span class={Muted}>{t.postage_docs_no_label()}</span>
-                                    } else if slip.label_url.is_none() {
+                                    } else if slip.label_url.is_none() && can_ship {
                                         <a href={url::Postage{batch:Some(&documents.attempt)}}>{t.postage_docs_buy_again()}</a>
                                     }
                                     if let Some(package_id) = &slip.package_id {
