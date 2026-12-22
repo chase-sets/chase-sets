@@ -207,7 +207,7 @@ export function categoryHostFingerprint(
       `lease=${createProjectionGroupRunnerLeaseName(binding)}`,
       `events=${events}`,
       ...(prefixes.length ? [`streams=${prefixes.join(",")}`] : []),
-      ...(binding.handlerKind === undefined ? [] : [`handler=${binding.handlerKind}`]),
+      ...(binding.handlerKind === "reaction" ? ["handler=reaction"] : []),
       ...(setting === undefined ? [] : [setting]),
       named(source),
       ...(target === source ? [] : [target === "discovery" ? discovery : named(target)]),

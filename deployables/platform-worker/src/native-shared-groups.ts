@@ -215,6 +215,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "ordering-order-transactional-email-projection",
     sourceContextName: "ordering",
   }),
+  // A reaction: a support resolution that cancels an order appends Ordering's own event.
+  "support-cancel": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-support-cancellation",
+    sourceContextName: "platform-operations",
+    reaction: true,
+  }),
   economics: Object.freeze({
     targetContextName: "pricing",
     projectionName: "pricing-economics-overrides-projection",
@@ -692,13 +699,6 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "support-evidence-cleanup-locator-projection",
     sourceContextName: "platform-operations",
-  }),
-  // A reaction: a support resolution that cancels an order appends Ordering's own event.
-  "support-cancel": Object.freeze({
-    targetContextName: "ordering",
-    projectionName: "ordering-support-cancellation",
-    sourceContextName: "platform-operations",
-    reaction: true,
   }),
   "affected-line": Object.freeze({
     targetContextName: "platform-operations",

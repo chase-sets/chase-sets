@@ -503,36 +503,54 @@ it.skipIf(!config)(
         // re-held request, no buyer email and members the command drops.
         // ord_d is already cancelled, so its resolution appends nothing.
         // Another resolution cancels nothing, and another type passes by.
-        await placed("ord_a", [
-          ["reservation-confirmed", { orderId: "ord_a", reservationRequestId: "r1", holdId: "hld_1" }],
-          ["reservation-confirmed", { orderId: "ord_a", reservationRequestId: "r_unknown", holdId: "hld_x" }],
-        ], {
-          reservationRequests: [
-            { reservationRequestId: "r1", inventoryItemId: "itm_1", sellerAccountId: "acc_seller", quantity: 1e21 },
-            { reservationRequestId: "r2", inventoryItemId: "itm_\u2028é", quantity: 0.1 + 0.2, holdId: "hld_2" },
+        await placed(
+          "ord_a",
+          [
+            ["reservation-confirmed", { orderId: "ord_a", reservationRequestId: "r1", holdId: "hld_1" }],
+            ["reservation-confirmed", { orderId: "ord_a", reservationRequestId: "r_unknown", holdId: "hld_x" }],
           ],
-        });
+          {
+            reservationRequests: [
+              { reservationRequestId: "r1", inventoryItemId: "itm_1", sellerAccountId: "acc_seller", quantity: 1e21 },
+              { reservationRequestId: "r2", inventoryItemId: "itm_\u2028é", quantity: 0.1 + 0.2, holdId: "hld_2" },
+            ],
+          },
+        );
         await placed("ord_b", [
           ["line-item-amounts-published", { orderId: "ord_b", lineItems: [] }],
           ["reservation-confirmed", { orderId: "ord_b", reservationRequestId: "r1", holdId: "hld_3" }],
           ["reservation-confirmed", { orderId: "ord_b", reservationRequestId: "r2", holdId: "hld_4" }],
           ["pending-payment-recorded", { orderId: "ord_b", pendingPaymentAt: "2026-12-01T00:00:00.000Z" }],
         ]);
-        await placed("ord_c", [
-          ["reservation-rejected", { orderId: "ord_c", reservationRequestId: "r1", reason: "none left" }],
-          ["reservation-released", { orderId: "ord_c", reservationRequestId: "r2", releasedAt: "2026-12-01T01:00:00Z" }],
-          ["ready-for-fulfillment-recorded", { orderId: "ord_c", readyForFulfillmentAt: "2026-12-01T02:00:00Z" }],
-        ], { shippingDestinationSnapshot: { email: "  " }, buyerAccountId: null });
-        await placed("ord_d", [["cancelled", { orderId: "ord_d", cancelledAt: "2026-12-01T03:00:00Z", reason: "other" }]]);
+        await placed(
+          "ord_c",
+          [
+            ["reservation-rejected", { orderId: "ord_c", reservationRequestId: "r1", reason: "none left" }],
+            [
+              "reservation-released",
+              { orderId: "ord_c", reservationRequestId: "r2", releasedAt: "2026-12-01T01:00:00Z" },
+            ],
+            ["ready-for-fulfillment-recorded", { orderId: "ord_c", readyForFulfillmentAt: "2026-12-01T02:00:00Z" }],
+          ],
+          { shippingDestinationSnapshot: { email: "  " }, buyerAccountId: null },
+        );
+        await placed("ord_d", [
+          ["cancelled", { orderId: "ord_d", cancelledAt: "2026-12-01T03:00:00Z", reason: "other" }],
+        ]);
         await resolved("sup_a", "ord_a");
-        await resolved("sup_b", "ord_b", { flowType: "seller-cannot-fulfill" }, {
-          trace: {
-            traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
-            spanId: "00f067aa0ba902b7",
-            parentSpanId: "b7ad6b7169203331",
-            traceState: "vendor=1",
+        await resolved(
+          "sup_b",
+          "ord_b",
+          { flowType: "seller-cannot-fulfill" },
+          {
+            trace: {
+              traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
+              spanId: "00f067aa0ba902b7",
+              parentSpanId: "b7ad6b7169203331",
+              traceState: "vendor=1",
+            },
           },
-        });
+        );
         await resolved("sup_c", "ord_c", {
           resolution: { resolutionType: "cancel-order", resolvedAt: " 2026-12-02T11:00:00+02:00 " },
         });
@@ -680,7 +698,9 @@ it.skipIf(!config)(
         expect(await events(native)).toEqual(unapplied.events);
         expect(await heads(native)).toEqual(unapplied.heads);
         expect((await checkpoint(native))?.pos).toEqual(unapplied.at?.pos);
-        await native.query("DROP TRIGGER refuse_completion ON event_subscription_applications; DROP FUNCTION refuse_completion()");
+        await native.query(
+          "DROP TRIGGER refuse_completion ON event_subscription_applications; DROP FUNCTION refuse_completion()",
+        );
         // The refused append spent a position, which the incumbent did not.
         await native.query(
           "SELECT setval('event_store_events_global_position_seq',(SELECT max(global_position) FROM event_store_events))",

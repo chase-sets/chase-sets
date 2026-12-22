@@ -34,10 +34,10 @@ export type ProjectionBinding = Readonly<{
    */
   streamPrefixes?: readonly string[];
   /**
-   * Set for a reaction, whose handlers append events to its target; absent for a
-   * projection. The host attests it.
+   * `reaction` when the handlers append events to the target, which the host
+   * attests; absent means a projection.
    */
-  handlerKind?: "reaction";
+  handlerKind?: "projection" | "reaction";
 }>;
 
 /**
