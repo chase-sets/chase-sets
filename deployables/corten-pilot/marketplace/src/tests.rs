@@ -25337,7 +25337,7 @@ fn listing_differences_api(method: &str, id: &str, body: &str) -> Response {
     };
     Json(json!({ "providerKey": "tcgplayer", "comparedAt": compared, "total": total, "otherCount": other,
                  "incomplete": id == "conn_hours", "rows": rows }))
-        .into_response()
+    .into_response()
 }
 
 /// A connection's automatic sales, as Channels answers them: `conn_active` and `conn_paused` are
