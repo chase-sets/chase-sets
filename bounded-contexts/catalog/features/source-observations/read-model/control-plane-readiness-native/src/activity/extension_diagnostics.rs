@@ -57,7 +57,7 @@ const SUMMARY_KEYS: [&str; 16] = [
     "productName",
     "productLineId",
     "productLineName",
-    "productTypeName",
+    "productTypeId",
     "setId",
     "setName",
     "setUrlName",
@@ -77,6 +77,15 @@ const SEARCH_HEAD: [&str; 6] = [
     "results",
     "results[]",
     "results[].results",
+];
+const SEARCH_AGGREGATION_PATHS: [&str; 7] = [
+    "results[].aggregations",
+    "results[].aggregations.productTypeName",
+    "results[].aggregations.productTypeName[]",
+    "results[].aggregations.productTypeName[].value",
+    "results[].aggregations.productTypeName[].count",
+    "results[].aggregations.productTypeName[].urlValue",
+    "results[].aggregations.productTypeName[].isActive",
 ];
 const SEARCH_TAIL: [&str; 2] = ["results[].totalResults", "results[].resultId"];
 const DETAIL_PATHS: [&str; 33] = [
@@ -135,6 +144,7 @@ fn listed(stage: &str, path: &str) -> bool {
             "search" => {
                 SEARCH_HEAD.contains(&path)
                     || path == SUMMARY
+                    || SEARCH_AGGREGATION_PATHS.contains(&path)
                     || keyed(SUMMARY, &SUMMARY_KEYS)
                     || SEARCH_TAIL.contains(&path)
             }
@@ -274,9 +284,15 @@ mod tests {
         let search = literals(&shape, "const searchPaths = [");
         assert_eq!(
             search,
-            [&SEARCH_HEAD[..], &SUMMARY_KEYS[..], &SEARCH_TAIL[..]].concat()
+            [
+                &SEARCH_HEAD[..],
+                &SEARCH_AGGREGATION_PATHS[..],
+                &SUMMARY_KEYS[..],
+                &SEARCH_TAIL[..],
+            ]
+            .concat()
         );
-        assert!(shape.contains("  \"results[].results\",\n  summary,\n  ...[\n"));
+        assert!(shape.contains("  summary,\n  \"results[].aggregations\",\n"));
         assert!(
             shape.contains("].map((key) => `${summary}.${key}`),\n  \"results[].totalResults\",")
         );
