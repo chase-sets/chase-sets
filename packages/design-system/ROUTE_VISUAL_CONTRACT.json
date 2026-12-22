@@ -65,7 +65,11 @@
       "path": "/account/inventory",
       "surfaceRole": "inventory-list",
       "assertions": ["landmark", "focus", "overflow", "actions", "states"],
-      "stateEvidence": { "ready": ["locations", "restock", "intake"], "empty": ["listings-empty"], "error": ["locations-error", "imports-error"] }
+      "stateEvidence": {
+        "ready": ["locations", "restock", "intake"],
+        "empty": ["listings-empty"],
+        "error": ["locations-error", "imports-error"]
+      }
     },
     {
       "name": "seller-listings",
