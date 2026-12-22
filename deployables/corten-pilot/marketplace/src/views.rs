@@ -44,6 +44,7 @@ mod imports_page;
 mod inventory_item_page;
 mod inventory_page;
 mod item_detail;
+mod listing_differences_page;
 mod listing_evidence;
 mod listing_new_page;
 mod listing_page;
@@ -102,6 +103,7 @@ pub use cart_item::{
     AttemptBanner, CartHeading, CartIssue, CartItem, CartList, CartNotice, CartStack, ChangedSummary, CheckoutLink, EmptyCart,
     OrderSummary,
 };
+pub(crate) use channels_page::provider_word;
 pub use channels_page::{
     AutomaticSalesId, AutomaticSalesPanel, ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage,
     ChannelsPending, EbayCheckPanel, EbayMatchesPage, EbayPage, EbaySalesId, EbaySalesPanel, ExtensionPairingId,
@@ -121,6 +123,7 @@ pub use inventory_page::{CreateItemForm, InventoryPage, SaleForm, refused_item};
 pub use item_detail::{
     ItemDetail, breadcrumb_json_ld, item_live_parts, item_page, item_picture, product_json_ld, purchase_limit,
 };
+pub use listing_differences_page::ListingDifferencesPage;
 pub use listing_new_page::{ListingAccessRequired, NewListingPage, NewListingParts};
 pub use listing_page::{
     ListingGone, ListingNotice, ListingPage, fulfillment, grouped, listing_json_ld, listing_live_parts, listing_price, unbuyable,
@@ -401,7 +404,7 @@ pub const REPRICING: &[Component] = &[RepricingPage, repricing_page::handlers::C
 pub const RECOMMENDATIONS: &[Component] = &[RecommendationsPage, platform::ui::stats::Stats, EmptyState];
 /// Pricing health (`/account/desk/pricing-health`).
 pub const PRICING_HEALTH: &[Component] = &[PricingHealthPage];
-pub const CHANNELS: &[Component] = &[ChannelsPage, EmptyState];
+pub const CHANNELS: &[Component] = &[ChannelsPage, ListingDifferencesPage, platform::ui::button::Button, EmptyState];
 /// Bulk reprice (`/account/bulk-reprice`) and the kit's Stats for its job's counts.
 pub const BULK_REPRICE: &[Component] = &[BulkRepricePage, platform::ui::stats::Stats];
 
