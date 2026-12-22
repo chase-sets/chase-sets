@@ -1,5 +1,7 @@
 use super::*;
-use crate::history::{Blueprint, Event, FieldValue, Item, ItemReference, ProductReference, References};
+use crate::history::{
+    Blueprint, Event, FieldValue, Item, ItemReference, ProductReference, References,
+};
 use crate::identity::{Alias, Identity, PUBLISHABLE, ReferenceEvent, Resolver, Template};
 use crate::pages::Names;
 use crate::sql::*;
@@ -87,7 +89,7 @@ fn the_replay_matches_the_worker_graph_contract() {
     }
     assert_eq!(s["inlineApply"], json!(false));
     assert_eq!(s["streamPrefixes"], json!(STREAM_PREFIXES));
-    assert_eq!(s["eventTypes"], json!(EVENT_TYPES));
+    assert_eq!(s["eventTypes"], json!(EVENT_TYPES.as_slice()));
     let mut handlers: Vec<&str> = s["handlers"]
         .as_object()
         .unwrap()
@@ -116,7 +118,10 @@ fn the_context_declares_the_reset_and_tables() {
     assert_eq!(groups[0]["requiredDuringBootstrap"], json!(false));
     assert!(groups[0].get("projectionRevision").is_none());
     assert_eq!(REPLAY.revision, 1);
-    assert_eq!(TRUNCATE, format!("TRUNCATE TABLE {}", OWNED_TABLES.join(", ")));
+    assert_eq!(
+        TRUNCATE,
+        format!("TRUNCATE TABLE {}", OWNED_TABLES.join(", "))
+    );
     let runtime = include_str!("../../../api/runtime.ts");
     assert!(runtime.contains(
         r#"    createProjectionHandlerSet({
@@ -258,7 +263,10 @@ fn the_rules_are_the_incumbents() {
         (PROJECTION_TS, "const MAX_REFERENCE_EXPANSION_DEPTH = 4;"),
         (IDENTITY_TS, "const MAX_REFERENCE_EXPANSION_DEPTH = 4;"),
         (IDENTITY_TS, "const DISPLAY_IDENTITY_RESOLVER_VERSION = 3;"),
-        (IDENTITY_TS, r#"const NO_TEMPLATE_MATCHED_TOKEN = "template";"#),
+        (
+            IDENTITY_TS,
+            r#"const NO_TEMPLATE_MATCHED_TOKEN = "template";"#,
+        ),
         (
             IDENTITY_TS,
             ".sort((left, right) => right.score - left.score || left.template.key.localeCompare(right.template.key));",
@@ -472,7 +480,10 @@ fn dependency_facts_name_their_dependents() {
         Dependents::Reference(s("r"))
     );
     for absent in [json!({}), json!({ "referenceRecordId": null })] {
-        assert_eq!(dependents(created, "x", absent).0, Dependents::Reference(None));
+        assert_eq!(
+            dependents(created, "x", absent).0,
+            Dependents::Reference(None)
+        );
     }
     assert_eq!(
         planned(created, "x", json!({ "referenceRecordId": 1 })),
@@ -489,7 +500,11 @@ fn dependency_facts_name_their_dependents() {
     // A template names no stream it needs.
     for change in ["created", "revised", "published", "deprecated", "archived"] {
         assert_eq!(
-            planned(&format!("catalog.display-template.{change}"), "x", json!({})),
+            planned(
+                &format!("catalog.display-template.{change}"),
+                "x",
+                json!({})
+            ),
             Ok(Some(Action::Templates))
         );
     }
@@ -611,7 +626,8 @@ fn creation() -> (&'static str, Value) {
 
 #[test]
 fn a_history_folds_to_the_item_its_pages_show() {
-    let field = |id: &str, value: Value| ("field-value-set", json!({ "fieldId": id, "value": value }));
+    let field =
+        |id: &str, value: Value| ("field-value-set", json!({ "fieldId": id, "value": value }));
     let category = |change, id: &str| (change, json!({ "categoryId": id }));
     let product = |provider: &str, external: &str, options: Value| {
         (
@@ -781,13 +797,16 @@ fn aliases(fixture: &Value, name: &str, target: &str) -> HashMap<String, Alias> 
     let mut candidates: HashMap<String, Vec<Alias>> = HashMap::new();
     for row in array(&fixture[name]) {
         assert!(PUBLISHABLE.contains(&text(row, "review_status").as_str()));
-        candidates.entry(text(row, target)).or_default().push(Alias {
-            text: text(row, "alias_text"),
-            normalized: text(row, "normalized_alias_text"),
-            language: text(row, "alias_language_code"),
-            kind: text(row, "alias_type"),
-            confidence: text(row, "confidence"),
-        });
+        candidates
+            .entry(text(row, target))
+            .or_default()
+            .push(Alias {
+                text: text(row, "alias_text"),
+                normalized: text(row, "normalized_alias_text"),
+                language: text(row, "alias_language_code"),
+                kind: text(row, "alias_type"),
+                confidence: text(row, "confidence"),
+            });
     }
     candidates
         .into_iter()
@@ -990,7 +1009,10 @@ fn the_pages_bind_the_incumbents_columns() {
     let list = pages::list(&item, &identity, &names);
     assert_eq!(list.len(), width(LIST_UPSERT_SQL));
     assert_eq!(list[3], s("Shown"));
-    assert_eq!(list[9..11], [s("bp"), s(r#"{"blueprintId":"bp","name":"Card"}"#)]);
+    assert_eq!(
+        list[9..11],
+        [s("bp"), s(r#"{"blueprintId":"bp","name":"Card"}"#)]
+    );
     assert_eq!(list[12], s(r#"["a","b"]"#));
     // The list shows no blueprint without a name; the detail shows its id.
     let bare = pages::list(&item, &identity, &Names::default());
@@ -1107,7 +1129,10 @@ fn the_pages_and_the_resolver_read_a_reference_id_differently() {
 fn the_collation_is_the_workers() {
     let mut keys = ["b", "B", "a-b", "ab", "\u{c9}", "e", "a b", "_a", "10", "9"];
     keys.sort_by(|left, right| collation().compare(left, right));
-    assert_eq!(keys, ["_a","10","9","a b","a-b","ab","b","B","e","\u{c9}"]);
+    assert_eq!(
+        keys,
+        ["_a", "10", "9", "a b", "a-b", "ab", "b", "B", "e", "\u{c9}"]
+    );
 }
 
 /// A comparator that is no total order neither panics nor reorders equals.
