@@ -231,7 +231,9 @@ describe("committed existing offer links", () => {
             connectionId,
             setupGeneration: 1,
             policies: [],
-            locationPairs: [{ merchantLocationKey: "warehouse-1", storageLocationId: "storage-1" }],
+            locationPairs: [
+              { merchantLocationKey: "warehouse-1", storageLocationId: "storage-1", materialFingerprint: "" },
+            ],
           },
           [{ product: "567", variation: "" }],
         ),
