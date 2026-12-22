@@ -27,16 +27,12 @@ function stubPool(): PgTransactionalPool {
 }
 
 describe("Operations Attention realtime composition", () => {
-  it("publishes from each queue source's own projection, and no other", () => {
+  it("publishes from the platform feedback and support request projections, and no other", () => {
     wrapped.length = 0;
     const services = createPlatformOperationsServices(stubPool());
 
     expect(wrapped).toEqual([
       { projectionName: "experience-platform-feedback-projection", source: "platform-feedback-unreviewed" },
-      {
-        projectionName: "platform-operations-reported-content-action-projection",
-        source: "reported-content-response",
-      },
       { projectionName: "support-request-projection", source: "support-request-deadline" },
     ]);
     expect(services.projectors.map((set) => set.projectionName)).toEqual(

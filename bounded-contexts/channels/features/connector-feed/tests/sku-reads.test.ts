@@ -6,7 +6,7 @@ import { parseTcgplayerFullExport } from "../../tcgplayer-csv/domain/csv";
 import { tcgplayerLiveExportHeader } from "../../tcgplayer-csv/domain/profile";
 import { createConnectorFeedRuntime, type ConnectorFeedServices } from "../api/runtime";
 import { createConnectorTransport } from "../api/transport";
-import { createConnectorTransportRoutes } from "../api/transport-routes";
+import { createConnectorTransportRoutes, type ConnectorTransportRouteServices } from "../api/transport-routes";
 import type { ConnectorTransportServices } from "../api/transport";
 import { ConnectorPairingError, type ConnectorAuthority } from "../domain/contracts";
 import { connectorPolicyDefaults, connectorTransportPolicy } from "../domain/policy";
@@ -381,13 +381,14 @@ describe("connector SKU reads", () => {
 
   it("puts the work or the access request on the claim response headers", async () => {
     const services = {
+      verifyCredential: vi.fn(),
       resolveTransportPolicy: vi.fn().mockResolvedValue(connectorPolicyDefaults),
       claim: vi.fn<ConnectorTransportServices["claim"]>(),
       report: vi.fn(),
       ingest: vi.fn(),
       readAdmittedConnectorInboundEvents: vi.fn(),
     };
-    const app = createConnectorTransportRoutes(services as unknown as ConnectorTransportServices, {
+    const app = createConnectorTransportRoutes(services as unknown as ConnectorTransportRouteServices, {
       query: vi.fn().mockResolvedValue({ rows: [] }),
     });
     const post = () =>
@@ -510,6 +511,13 @@ describe("connector SKU reads", () => {
           },
         ],
       });
+    });
+
+    it("does not hold the export's answer for its links", async () => {
+      const h = harness({ granted: true });
+      h.port.noteListed.mockReturnValueOnce(new Promise(() => {}));
+      await expect(h.services.ingest(h.input, value, h.identify)).resolves.toBeUndefined();
+      expect(h.port.noteListed).toHaveBeenCalledTimes(1);
     });
 
     it("open nothing for a duplicate delivery, a paused or inactive connection, or a former member", async () => {

@@ -69,6 +69,12 @@ imagePullSecrets:
 {{- printf "%s-%s-stable" (include "chase-sets-platform.fullname" .root) .name | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
+{{- define "chase-sets-platform.uploadsIngressName" -}}
+{{- /* Shorten the release's part, never the suffix: these names must differ from each other and from the base Ingress. */ -}}
+{{- $suffix := printf "-uploads-%s" .name -}}
+{{- printf "%s%s" (include "chase-sets-platform.fullname" .root | trunc (int (sub 63 (len $suffix))) | trimSuffix "-") $suffix -}}
+{{- end -}}
+
 {{- define "chase-sets-platform.analysisTemplateName" -}}
 {{- printf "%s-%s-readiness" (include "chase-sets-platform.fullname" .root) .name | trunc 63 | trimSuffix "-" -}}
 {{- end -}}

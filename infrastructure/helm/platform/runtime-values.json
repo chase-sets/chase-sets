@@ -400,6 +400,43 @@
         "dnsNames": []
       }
     },
+    "uploads": {
+      "connector": {
+        "service": "platform-api",
+        "maxBodySize": "32m",
+        "paths": ["/channel-connector/oauth/connections"]
+      },
+      "catalog-observations": {
+        "service": "platform-api",
+        "maxBodySize": "3m",
+        "paths": ["/api/public/catalog/operator-session"]
+      },
+      "seller-files": {
+        "service": "marketplace-corten",
+        "maxBodySize": "34m",
+        "paths": [
+          "/account/channels",
+          "/account/bulk-reprice",
+          "/account/inventory/imports",
+          "/account/inventory/switching"
+        ]
+      },
+      "seller-photos": {
+        "service": "marketplace-corten",
+        "maxBodySize": "61m",
+        "paths": ["/account/listings", "/account/sell-list/evidence", "/account/support"]
+      },
+      "held-sets": {
+        "service": "admin-corten",
+        "maxBodySize": "17m",
+        "paths": ["/catalog/scopes/sync-batches"]
+      },
+      "return-photos": {
+        "service": "admin-corten",
+        "maxBodySize": "101m",
+        "paths": ["/commerce/return-intake"]
+      }
+    },
     "hosts": []
   },
   "previewPostgres": {

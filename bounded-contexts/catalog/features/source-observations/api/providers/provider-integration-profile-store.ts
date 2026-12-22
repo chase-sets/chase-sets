@@ -307,6 +307,10 @@ async function assertSeededActiveProfileVersions(
   }
 }
 
+// Several profiles of one provider can share a version (for example a card and a set
+// reference profile), so the order ends on profile_key to complete the primary key.
+// Without it, ties come back in physical row order, which profile seeding rewrites,
+// and scope sync previews that list units in this order change their fingerprint.
 async function listProfileVersions(
   db: PgQueryable,
   providerKey?: string | null,
@@ -318,13 +322,13 @@ async function listProfileVersions(
           `SELECT *
            FROM catalog_provider_integration_profile_versions
            WHERE provider_key = $1
-           ORDER BY provider_key ASC, profile_version DESC`,
+           ORDER BY provider_key ASC, profile_version DESC, profile_key ASC`,
           [normalizedProviderKey],
         )
       : await db.query<CatalogProviderIntegrationProfileVersionRow>(
           `SELECT *
            FROM catalog_provider_integration_profile_versions
-           ORDER BY provider_key ASC, profile_version DESC`,
+           ORDER BY provider_key ASC, profile_version DESC, profile_key ASC`,
         );
 
   return result.rows.map(rowToProfileVersion);

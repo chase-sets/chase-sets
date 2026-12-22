@@ -192,6 +192,7 @@ export function isChannelsServices(value: unknown): value is ChannelsServices {
     typeof Reflect.get(connectorFeed, "withAuthority") === "function" &&
     typeof Reflect.get(connectorFeed, "withGrantAuthority") === "function" &&
     typeof Reflect.get(connectorFeed, "readStagedImportDispatchPolicy") === "function" &&
+    typeof Reflect.get(connectorFeed, "verifyCredential") === "function" &&
     typeof Reflect.get(connectorFeed, "claim") === "function" &&
     typeof Reflect.get(connectorFeed, "report") === "function" &&
     typeof Reflect.get(connectorFeed, "ingest") === "function" &&
