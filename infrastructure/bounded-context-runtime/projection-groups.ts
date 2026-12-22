@@ -300,20 +300,21 @@ export async function loadProjectionGroupGeneration(
 
 /**
  * A SQL predicate that is true while a projection group's rows can be missing:
- * its rebuild has started and not finished, or a crash emptied its unlogged
- * tables and recovery has not begun. A reader whose decision must not relax on
- * a missing row evaluates it in the same statement as the row, because a reset
- * commits the generation mark together with the emptied tables.
+ * its first replay or a rebuild has not finished, or a crash emptied its
+ * unlogged tables and recovery has not begun. A reader whose decision must not
+ * relax on a missing row evaluates it in the same statement as the row, because
+ * a reset commits the generation mark together with the emptied tables. A group
+ * has an active generation only once it has caught up with no stream blocked.
  */
 export function projectionGroupRowsIncompleteSql(
   parameters: Readonly<{ targetContextName: number; projectionName: number; checkpointKeys: number }>,
 ): string {
-  return `(EXISTS (
+  return `(NOT EXISTS (
     SELECT 1
     FROM ${PROJECTION_GROUP_GENERATIONS_TABLE} AS generation
     WHERE generation.target_context_name = $${parameters.targetContextName}
       AND generation.projection_name = $${parameters.projectionName}
-      AND generation.state <> 'active'
+      AND generation.state = 'active'
   ) OR ${subscriptionCheckpointsRequireRecoverySql(parameters.checkpointKeys)})`;
 }
 

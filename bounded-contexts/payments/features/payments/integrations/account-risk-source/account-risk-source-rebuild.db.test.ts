@@ -6,6 +6,7 @@ import {
   rebuildProjectionGroup,
   resetProjectionGroup,
   resolveModuleProjectionGroups,
+  syncProjectionGroup,
 } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -88,12 +89,14 @@ describeDb("a rebuild of the Payments account risk source", () => {
     });
   });
 
-  it("reports its rows as incomplete from the reset, or a crash, until the replay finishes", async () => {
+  it("reports its rows as incomplete before the first replay, and from a reset or a crash, until the replay finishes", async () => {
     await append("payments", "payments.payment-pay_1", "payments.payment-fraud-warning-received", {
       buyerAccountId: "acc_flagged",
       receivedAt: "2026-12-01T10:00:00.000Z",
     });
-    await rebuildProjectionGroup(group());
+    // A new database holds the stored fact and no row, generation or checkpoint.
+    await expect(risk("acc_flagged")).resolves.toMatchObject({ source_incomplete: true, stripe_fraud_flag: false });
+    await syncProjectionGroup(group());
     await expect(risk("acc_flagged")).resolves.toMatchObject({ source_incomplete: false, stripe_fraud_flag: true });
     await expect(risk("acc_unknown")).resolves.toMatchObject({ source_incomplete: false, stripe_fraud_flag: false });
 

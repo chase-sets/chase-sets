@@ -21,7 +21,7 @@ Payments is the source of truth for processor fraud signals.
 - When an early fraud warning arrives for a captured or partially refunded payment that is not already disputed, Payments attempts to refund the remaining refundable amount when the refund service is configured.
 - Processor fraud reviews are recorded when opened and closed. Consumer contexts may use those facts to pause dependent workflows, but they must not reinterpret the processor signal.
 - 3DS requests are risk-based. Payments records the requested 3DS mode, reason codes, and processor liability-shift outcome. Liability-shift facts inform payment risk and dispute posture; they do not bypass Settlement payout-release holds.
-- The reason `account-risk-incomplete` means Payments' account risk source was being rebuilt when the payment was created, so a fraud flag, open review or hold could be missing. Every card payment requests 3DS until the rebuild finishes. If the reason keeps appearing, find what stops `payments-account-risk-source-projection` from completing (usually a blocked stream, see the [projection operations runbook](projection-operations.md)).
+- The reason `account-risk-incomplete` means Payments' account risk source had not finished its first replay, or was being rebuilt, when the payment was created, so a fraud flag, open review or hold could be missing. Every card payment requests 3DS until that replay finishes. If the reason keeps appearing, find what stops `payments-account-risk-source-projection` from completing (usually a blocked stream, see the [projection operations runbook](projection-operations.md)).
 
 Operator response:
 
