@@ -981,7 +981,9 @@ fn EbayOrdersToCheck<'a>(t: ChannelsMsg, p: Pilot, panel: &'a EbaySalesScreen) -
                 <li class={Card}>
                     <p class={Strong}>
                         if let Some(item) = order.inventory_item_id.as_deref() {
-                            <a href={url::StockItem { id: item, place: Default::default(), check: Default::default() }}>{title}</a>
+                            <a href={url::StockItem { id: item, place: Default::default(), check: Default::default() }}>
+                                {title}
+                            </a>
                         } else {
                             {title}
                         }
