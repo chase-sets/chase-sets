@@ -221,7 +221,7 @@ describe("ordering payment-capture subscription", () => {
     expect(commandHandler).not.toHaveBeenCalled();
   });
 
-  it("stores captured order IDs as JSONB and starts per-order command dispatch concurrently", async () => {
+  it("stores captured order IDs as JSONB and dispatches one order at a time", async () => {
     const firstDispatchStarted = createDeferred();
     const releaseFirstDispatch = createDeferred();
     const queryCalls: QueryCall[] = [];
@@ -240,10 +240,11 @@ describe("ordering payment-capture subscription", () => {
     const handling = handler(createPaymentCapturedEvent(["ord_1", "ord_2"]));
 
     await firstDispatchStarted.promise;
-    expect(startedStreams).toEqual(["ordering.order-ord_1", "ordering.order-ord_2"]);
+    expect(startedStreams).toEqual(["ordering.order-ord_1"]);
 
     releaseFirstDispatch.resolve();
     await handling;
+    expect(startedStreams).toEqual(["ordering.order-ord_1", "ordering.order-ord_2"]);
 
     expect(queryCalls).toHaveLength(2);
     expect(queryCalls[0]?.text).toContain("to_jsonb($3::text[])");
@@ -274,36 +275,23 @@ describe("ordering payment-capture subscription", () => {
     expect(startedStreams).toEqual(["ordering.order-ord_ready"]);
   });
 
-  it("waits for all order dispatches before rejecting partial payment-capture failures", async () => {
-    const successfulDispatchStarted = createDeferred();
-    const releaseSuccessfulDispatch = createDeferred();
+  it("dispatches every order before rejecting partial payment-capture failures", async () => {
     const settledStreams: string[] = [];
     const commandHandler: OrderingServices["orders"]["commandHandler"] = async (input) => {
-      if (input.streamId === "ordering.order-ord_success") {
-        successfulDispatchStarted.resolve();
-        await releaseSuccessfulDispatch.promise;
-        settledStreams.push(input.streamId);
-        return undefined as never;
-      }
-
       settledStreams.push(input.streamId);
-      throw new Error("order dispatch failed");
+      if (input.streamId === "ordering.order-ord_failure") throw new Error("order dispatch failed");
+      return undefined as never;
     };
     const handler = getPaymentCapturedHandler(createServices(commandHandler));
-    const handling = handler(createPaymentCapturedEvent(["ord_success", "ord_failure"]));
-
-    await successfulDispatchStarted.promise;
-    releaseSuccessfulDispatch.resolve();
 
     let thrown: unknown;
     try {
-      await handling;
+      await handler(createPaymentCapturedEvent(["ord_failure", "ord_success"]));
     } catch (error) {
       thrown = error;
     }
 
-    expect(settledStreams).toEqual(["ordering.order-ord_failure", "ordering.order-ord_success"]);
-    expect(thrown).toBeInstanceOf(AggregateError);
+    expect(settledStreams).toEqual(["ordering.order-ord_failure", "ordering.order-ord_success"]);    expect(thrown).toBeInstanceOf(AggregateError);
     expect((thrown as AggregateError).message).toBe("Failed to mark 1 of 2 captured order(s) ready for fulfillment.");
     expect((thrown as AggregateError).errors).toHaveLength(1);
   });
