@@ -31,8 +31,10 @@ import {
   decideWallet,
   evolveWallet,
   initialWalletState,
+  type ChargeSpendHoldCommand,
   type CreditSellerCaptureCommand,
   type WalletLedgerEntryPostedEvent,
+  type PlaceSpendHoldCommand,
   type WalletCommand,
   type WalletEvent,
   type RetireSpendHoldCommand,
@@ -164,6 +166,20 @@ export type WalletServices = Readonly<{
     }>,
     context: EventStoreContext,
   ) => Promise<{ accountId: AccountId; holdId: string; heldAmount: string }>;
+  /**
+   * Holds the whole amount or nothing, for a purchase the wallet alone pays for. Repeating it for the
+   * same hold answers the same way; `closed` means that hold has since expired or been released, and
+   * it is never placed again.
+   */
+  reserveSpendHold: (
+    params: Omit<PlaceSpendHoldCommand, "type" | "fullAmountOnly" | "paymentId"> & Readonly<{ accountId: AccountId }>,
+    context: EventStoreContext,
+  ) => Promise<"held" | "insufficient" | "closed">;
+  /** Turns a hold into the debit for what it paid for, in one commit. Posts at most once per ledger entry. */
+  chargeSpendHold: (
+    params: Omit<ChargeSpendHoldCommand, "type"> & Readonly<{ accountId: AccountId }>,
+    context: EventStoreContext,
+  ) => Promise<void>;
   /** Releases a buyer-spend hold, returning the reserved amount to spendable availability. Idempotent; no-op for an unknown or already-released hold. */
   releaseSpendHold: (
     params: Readonly<{
@@ -317,7 +333,7 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
 
   async function commitSpendHoldChange(
     accountId: AccountId,
-    command: RetireSpendHoldCommand | SetSpendHoldExpiryCommand,
+    command: PlaceSpendHoldCommand | ChargeSpendHoldCommand | RetireSpendHoldCommand | SetSpendHoldExpiryCommand,
     context: EventStoreContext,
   ) {
     for (let attempt = 0; attempt < WALLET_MAX_COMMIT_ATTEMPTS; attempt += 1) {
@@ -484,6 +500,21 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
         }
       }
       throw new SettlementDomainError("Spend hold placement did not converge.");
+    },
+    async reserveSpendHold({ accountId, ...hold }, context) {
+      await ensureWallet({ accountId, currencyCode: hold.currencyCode, openedAt: hold.placedAt }, context);
+      const { state } = await commitSpendHoldChange(
+        accountId,
+        { ...hold, type: "PlaceSpendHold", fullAmountOnly: true },
+        context,
+      );
+      const placed = state.spendHolds.find((candidate) => candidate.holdId === hold.holdId);
+      if (!placed) return "insufficient";
+      return placed.status === "active" ? "held" : "closed";
+    },
+    async chargeSpendHold({ accountId, ...charge }, context) {
+      await ensureWallet({ accountId, currencyCode: charge.currencyCode, openedAt: charge.chargedAt }, context);
+      await commitSpendHoldChange(accountId, { ...charge, type: "ChargeSpendHold" }, context);
     },
     releaseSpendHold: (params, context) => releaseSpendHoldImpl(params, context),
     async retireSpendHold(params, context) {

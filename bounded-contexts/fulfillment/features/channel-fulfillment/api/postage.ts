@@ -87,6 +87,9 @@ export type PostageOperations = Readonly<{
   ) => Promise<readonly PostageOperationAuthority[]>;
 }>;
 
+/** The seller buying labels, and the request they are bought in, which the charge is recorded under. */
+type Buyer = PickAccess & Readonly<{ context: EventStoreContext }>;
+
 /** The seller's ready orders, as the pick queue pages them, less the ones `exclude` names. */
 export type PostageQueue = (
   access: PickAccess,
@@ -582,6 +585,12 @@ function refusedBeforeBuying(error: unknown): NotBoughtReason | null {
   return null;
 }
 
+/** The provider's answer, only when it is about the shipment asked for. Anything else proves nothing. */
+function labelOf(providerShipmentId: string, label: BoughtPostageLabel) {
+  if (label.providerShipmentId === providerShipmentId) return label;
+  throw new PostageLabelProviderError({ kind: "provider", message: "shipment-mismatch" });
+}
+
 export function createChannelPostage(deps: Deps) {
   const { store, operations, funding } = deps;
   const now = deps.now ?? (() => new Date());
@@ -1022,11 +1031,13 @@ export function createChannelPostage(deps: Deps) {
     return found;
   }
 
-  function hold(sellerAccountId: string, operationId: string, pkg: FrozenBatchPackage): LabelFundingHold {
+  function hold(buyer: Buyer, operationId: string, pkg: FrozenBatchPackage): LabelFundingHold {
     return {
-      sellerAccountId,
+      context: buyer.context,
+      sellerAccountId: buyer.accountId,
       operationId,
       recordId: pkg.recordId,
+      orderReferences: pkg.orders.map((order) => order.externalOrderReference),
       amountCents: pkg.amountCents,
       currency: pkg.currency,
     };
@@ -1041,9 +1052,9 @@ export function createChannelPostage(deps: Deps) {
     claim: ClaimedPostageOperation | PostageOperationAuthority,
     label: BoughtPostageLabel,
     pkg: FrozenBatchPackage,
-    access: PickAccess,
+    access: Buyer,
   ) {
-    await funding.settle(hold(access.accountId, claim.operation_id, pkg), label);
+    await funding.settle(hold(access, claim.operation_id, pkg), label);
     await operations.transition({
       claim: claim as ClaimedPostageOperation,
       from: "provider-succeeded",
@@ -1052,7 +1063,7 @@ export function createChannelPostage(deps: Deps) {
     });
   }
 
-  async function finishBought(operation: PostageOperationAuthority, pkg: FrozenBatchPackage, access: PickAccess) {
+  async function finishBought(operation: PostageOperationAuthority, pkg: FrozenBatchPackage, access: Buyer) {
     const claim = await operations.claimFinalization(operation);
     if (!claim || !claim.provider_result_json) return;
     await finalize(claim, claim.provider_result_json as BoughtPostageLabel, pkg, access);
@@ -1063,7 +1074,7 @@ export function createChannelPostage(deps: Deps) {
     from: "invoking" | "ambiguous",
     label: BoughtPostageLabel,
     pkg: FrozenBatchPackage,
-    access: PickAccess,
+    access: Buyer,
   ) {
     const succeeded = await operations.transition({
       claim,
@@ -1104,12 +1115,47 @@ export function createChannelPostage(deps: Deps) {
     return plan;
   }
 
+  /**
+   * Closes a purchase that bought nothing, returning its money first, and only while this request
+   * still holds the purchase. The reason is recorded before that: from then on any request only
+   * finishes closing it, so a label is never bought on money being returned, however long the wallet
+   * takes to answer.
+   */
+  async function closeUnbought(
+    claim: ClaimedPostageOperation,
+    pkg: FrozenBatchPackage,
+    access: Buyer,
+    closedReason: string,
+    from: "reserved" | "invoking" | "ambiguous" = "reserved",
+  ) {
+    if (!(await operations.transition({ claim, from, to: "reserved", providerInvoked: false, closedReason }))) return;
+    try {
+      await funding.release(hold(access, claim.operation_id, pkg));
+    } catch {
+      await operations.release(claim).catch(() => {});
+      return;
+    }
+    await operations.transition({
+      claim,
+      from: "reserved",
+      to: "failed-safe",
+      closedReason,
+      completedAt: now().toISOString(),
+    });
+  }
+
+  /** Finishes closing a purchase that began to close. It needs nothing about the orders now. */
+  async function finishClosing(operation: PostageOperationAuthority, pkg: FrozenBatchPackage, access: Buyer) {
+    const claim = await operations.claimReserved(operation);
+    if (claim?.closed_reason) await closeUnbought(claim, pkg, access, claim.closed_reason);
+  }
+
   async function buyOne(
     batch: FrozenBatch,
     pkg: FrozenBatchPackage,
     ready: readonly ChannelRecordEntry[],
     existing: PostageOperationAuthority | undefined,
-    access: PickAccess,
+    access: Buyer,
     halted: () => boolean,
   ) {
     if (existing?.status === "provider-succeeded") return finishBought(existing, pkg, access);
@@ -1152,18 +1198,9 @@ export function createChannelPostage(deps: Deps) {
     // funding hold stays with the purchase: holds are keyed by it, so the next request reuses it.
     const yieldClaim = () => operations.release(claim).catch(() => {});
     if (halted()) return yieldClaim();
-    const funds = hold(access.accountId, claim.operation_id, pkg);
-    // Closing returns the hold only when this request still held the purchase.
-    const close = async (closedReason: string, from: "reserved" | "invoking" = "reserved") => {
-      const closed = await operations.transition({
-        claim,
-        from,
-        to: "failed-safe",
-        closedReason,
-        completedAt: now().toISOString(),
-      });
-      if (closed) await funding.release(funds);
-    };
+    const funds = hold(access, claim.operation_id, pkg);
+    const close = (closedReason: string) => closeUnbought(claim, pkg, access, closedReason);
+    if (claim.closed_reason) return close(claim.closed_reason);
     if (!usable) return close(plan as "order-unavailable" | "order-changed");
     // Every other order in the package is fenced before anything is bought: while the package's
     // purchase holds, no other label can be bought for any of its orders, here or in another batch.
@@ -1188,10 +1225,7 @@ export function createChannelPostage(deps: Deps) {
       if (fence.targetConflict) return close("active-target-conflict");
       if (fence.operation.status !== "reserved") return close("order-unavailable");
     }
-    const funded = await funding.reserve(funds).catch(async () => {
-      await funding.release(funds).catch(() => {});
-      return "unavailable" as const;
-    });
+    const funded = await funding.reserve(funds).catch(() => "unavailable" as const);
     if (funded !== "held") return close(funded === "insufficient" ? "funding-insufficient" : "funding-unavailable");
     if (halted()) return yieldClaim();
     let shipmentId = claim.provider_shipment_id;
@@ -1228,16 +1262,25 @@ export function createChannelPostage(deps: Deps) {
     }
     let label: BoughtPostageLabel;
     try {
-      label = await provider.buyUspsShipment!({
-        providerShipmentId: shipmentId,
-        serviceLevel: usable.request.serviceLevel,
-        insuranceAmount: usable.request.insuranceAmount ?? null,
-        maxPostage: { amountCents: pkg.amountCents, currency: pkg.currency },
-      });
+      label = labelOf(
+        shipmentId,
+        await provider.buyUspsShipment!({
+          providerShipmentId: shipmentId,
+          serviceLevel: usable.request.serviceLevel,
+          insuranceAmount: usable.request.insuranceAmount ?? null,
+          maxPostage: { amountCents: pkg.amountCents, currency: pkg.currency },
+        }),
+      );
     } catch (error) {
       // This is the shipment's first buy, so a refusal made before buying is final.
       const refused = refusedBeforeBuying(error);
-      if (refused) return close(refused, "invoking");
+      if (refused) {
+        // The claim may have lapsed while the provider answered. The refusal still closes the
+        // purchase then, unless another request has claimed it since: that moves its generation on.
+        await operations.expireInvoking(claim.operation_id, claim.tenant_id);
+        const lapsed = await operations.claimAmbiguous(claim);
+        return closeUnbought(lapsed ?? claim, pkg, access, refused, lapsed ? "ambiguous" : "invoking");
+      }
       // The provider may have bought it, or may still: keep the hold and the purchase open until checked.
       const unknown = await operations.transition({
         claim,
@@ -1258,7 +1301,7 @@ export function createChannelPostage(deps: Deps) {
     return batch.packages.slice(0, batch.covered ?? batch.packages.length);
   }
 
-  async function work(batch: FrozenBatch, access: PickAccess) {
+  async function work(batch: FrozenBatch, access: Buyer) {
     const deadline = now().getTime() + budgetMs;
     const found = await ledger(batch, access.accountId);
     const pending = paidFor(batch).filter((pkg) => {
@@ -1276,6 +1319,7 @@ export function createChannelPostage(deps: Deps) {
         try {
           const existing = found.get(pkg.recordId);
           if (existing?.status === "provider-succeeded") return await finishBought(existing, pkg, access);
+          if (existing?.closed_reason) return await finishClosing(existing, pkg, access);
           // Readiness is read again right before each purchase, so an order cancelled mid-batch is skipped.
           const ready = await deps.records(
             access,
@@ -1322,7 +1366,7 @@ export function createChannelPostage(deps: Deps) {
    * with or without tracking, was bought. Otherwise that same shipment is bought again, which the
    * provider refuses to do twice; any other answer leaves it checking. Time never decides it.
    */
-  async function settleUnknown(operation: PostageOperationAuthority, pkg: FrozenBatchPackage, access: PickAccess) {
+  async function settleUnknown(operation: PostageOperationAuthority, pkg: FrozenBatchPackage, access: Buyer) {
     const provider = deps.provider;
     const request = operation.request_json as Partial<StoredRequest> | null;
     if (!provider?.retrieveUspsShipment || !provider.buyUspsShipment || !operation.provider_shipment_id) return;
@@ -1331,8 +1375,8 @@ export function createChannelPostage(deps: Deps) {
     if (!claim) return;
     const providerShipmentId = claim.provider_shipment_id!;
     const find = async () => {
-      const found = await provider.retrieveUspsShipment!({ providerShipmentId }).catch(() => undefined);
-      if (found !== null) return found;
+      const found = await provider.retrieveUspsShipment!({ providerShipmentId });
+      if (found) return labelOf(providerShipmentId, found);
       // Recovering a label already bought needs nothing more. Buying now needs the package exactly
       // as reviewed: every order still ready at its reviewed version, the same addresses, parcel and
       // service. Otherwise it keeps checking; a slow first purchase may still finish.
@@ -1341,14 +1385,19 @@ export function createChannelPostage(deps: Deps) {
         pkg.orders.map((order) => order.recordId),
       );
       if (!ready || typeof (await current(pkg, ready, access)) !== "object") return undefined;
-      return provider.buyUspsShipment!({
+      // Its money must still be held. A hold that expired is placed again if the wallet covers it.
+      if ((await funding.reserve(hold(access, claim.operation_id, pkg))) !== "held") return undefined;
+      return labelOf(
         providerShipmentId,
-        serviceLevel: request.serviceLevel!,
-        insuranceAmount: request.insuranceAmount ?? null,
-        maxPostage: { amountCents: pkg.amountCents, currency: pkg.currency },
-      }).catch(() => undefined);
+        await provider.buyUspsShipment!({
+          providerShipmentId,
+          serviceLevel: request.serviceLevel!,
+          insuranceAmount: request.insuranceAmount ?? null,
+          maxPostage: { amountCents: pkg.amountCents, currency: pkg.currency },
+        }),
+      );
     };
-    const label = await find();
+    const label = await find().catch(() => undefined);
     // Still unknown: let the next Check try again straight away.
     if (!label) return operations.release(claim);
     await recordBought(claim, "ambiguous", label, pkg, access);
@@ -1602,7 +1651,7 @@ export function createChannelPostage(deps: Deps) {
         frozen.recordIds.some((id, index) => id !== input.recordIds[index])
       )
         return { error: "selection_unavailable" } as const;
-      await work(frozen, access);
+      await work(frozen, { ...access, context });
       return progress(frozen, access);
     },
 
@@ -1625,8 +1674,8 @@ export function createChannelPostage(deps: Deps) {
       if (pkg && operation) {
         if (operation.status === "invoking" && packageState(operation, now()).state === "checking")
           operation = (await operations.expireInvoking(operation.operation_id, operation.tenant_id)) ?? operation;
-        if (operation.status === "provider-succeeded") await finishBought(operation, pkg, access);
-        else if (operation.status === "ambiguous") await settleUnknown(operation, pkg, access);
+        if (operation.status === "provider-succeeded") await finishBought(operation, pkg, { ...access, context });
+        else if (operation.status === "ambiguous") await settleUnknown(operation, pkg, { ...access, context });
         await followPackages(frozen, access);
       }
       return progress(frozen, access);
