@@ -46,6 +46,10 @@ the shared runner's `postgres::append`.
   connection, a lock or statement timeout, or a stream that moved quarantines
   the action until an operator retries it. Here those are transient: the page
   rolls back, nothing is quarantined and the action is applied again.
+- The incumbent appends in a transaction of its own and commits it before its
+  ledger row, which records that the action appended nothing. A caller that
+  waits for what an action causes therefore stops waiting too early. Here the
+  row records both positions, as every other reaction's does.
 - An action recorded before the year 1000, and a stored badge that is not text,
   stall the group. No producer writes either.
 - Identity's owner epochs are not enrolled. Identity classifies both events as
@@ -62,10 +66,9 @@ the shared runner's `postgres::append`.
 against the incumbent's own subscription runner and Identity services on
 separate schemas of one disposable database. It compares every column of the
 target's events except the ids and times each appender makes for itself, the
-stream heads, the row count of every Identity table, the ledger with its output
-positions, the checkpoint and the quarantine through:
+stream heads, the row count of every Identity table, the ledger, the checkpoint and the quarantine through:
 
-- a redaction, its repeat, a later action after the owner took a new name, and a
+- a redaction and the positions the native ledger records for it, its repeat, a later action after the owner took a new name, and a
   traced fact
 - names set after the action, in its millisecond and a fraction of one before it
 - accounts suspended, reactivated, badged, closed, missing, of another tenant,

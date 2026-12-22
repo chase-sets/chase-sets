@@ -474,9 +474,8 @@ fn enforcement_history_folds_as_the_incumbents() {
             enforced("closed", json!({ "enforcementActionId": ENF2 })),
         ],
     ];
-    for events in refused {
-        let shown = format!("{events:?}");
-        assert_eq!(after(events), Err(Stop::Poison), "{shown}");
+    for (case, events) in refused.into_iter().enumerate() {
+        assert_eq!(after(events), Err(Stop::Poison), "case {case}");
     }
 }
 

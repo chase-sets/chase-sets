@@ -112,17 +112,6 @@ name = "chase-sets-event-core-postgres-read-model"
 version = "0.1.0"
 
 [[package]]
-name = "chase-sets-managed-postgres"
-version = "0.1.0"
-dependencies = [
- "percent-encoding",
- "rustls",
- "tokio-postgres",
- "tokio-postgres-rustls",
- "url",
-]
-
-[[package]]
 name = "chase-sets-identity-profile-redaction-runner"
 version = "0.1.0"
 dependencies = [
@@ -130,6 +119,17 @@ dependencies = [
  "chase-sets-reported-content-facts",
  "serde_json",
  "tokio",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-managed-postgres"
+version = "0.1.0"
+dependencies = [
+ "percent-encoding",
+ "rustls",
+ "tokio-postgres",
+ "tokio-postgres-rustls",
  "url",
 ]
 

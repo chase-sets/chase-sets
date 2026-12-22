@@ -313,7 +313,9 @@ fn fold(history: &[Fact]) -> Result<Account<'_>, Stop> {
                     return Err(Stop::Unported);
                 }
             }
-            REDACTED | "identity.account.founders-window-opened" | "identity.account.badge-removed" => {}
+            REDACTED
+            | "identity.account.founders-window-opened"
+            | "identity.account.badge-removed" => {}
             _ => return Err(Stop::Poison),
         }
     }

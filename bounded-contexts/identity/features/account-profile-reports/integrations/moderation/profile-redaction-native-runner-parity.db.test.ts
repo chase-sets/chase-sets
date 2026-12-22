@@ -230,6 +230,7 @@ async function checkpoint(db: PgQueryable) {
 async function events(db: PgQueryable) {
   return (
     await db.query<{
+      global_position: string;
       stream_id: string;
       stream_version: string;
       event_type: string;
@@ -266,9 +267,19 @@ async function counts(db: PgQueryable) {
 async function ledger(db: PgQueryable) {
   return (
     await db.query(
-      "SELECT projection_key,event_id,stream_id,stream_version,global_position,event_type,status,output_global_positions FROM event_subscription_applications ORDER BY global_position",
+      "SELECT projection_key,event_id,stream_id,stream_version,global_position,event_type,status FROM event_subscription_applications ORDER BY global_position",
     )
   ).rows;
+}
+// The positions of the events each applied fact appended. The incumbent
+// appends in a transaction of its own, which its runner does not see, so its
+// ledger records none for any fact.
+async function outputs(db: PgQueryable) {
+  return (
+    await db.query<{ output_global_positions: string[] | null }>(
+      "SELECT output_global_positions FROM event_subscription_applications WHERE status='applied' ORDER BY global_position",
+    )
+  ).rows.map((row) => row.output_global_positions);
 }
 // Every deterministic column. Only error_message differs by design: the native
 // runner records a fixed rejection, the incumbent PostgreSQL's message.
@@ -502,10 +513,10 @@ it.skipIf(!config)(
       // One stored event corrected on both targets.
       const corrected = async (n: number, version: number, expression: string) => {
         for (const { pool } of targets)
-          await pool.query(`UPDATE event_store_events SET payload=${expression} WHERE stream_id=$1 AND stream_version=$2`, [
-            account(n),
-            version,
-          ]);
+          await pool.query(
+            `UPDATE event_store_events SET payload=${expression} WHERE stream_id=$1 AND stream_version=$2`,
+            [account(n), version],
+          );
       };
       const ts = (db = inc, c = otherControl, owner = "identity-profile-redaction-incumbent") =>
         leased(c, owner, (ctx) => incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }));
@@ -644,10 +655,12 @@ it.skipIf(!config)(
           { stream_id: account(6), trace_id: "4bf92f3577b34da6a3ce929d0e0e4736" },
           { stream_id: account(6), trace_id: "4bf92f3577b34da6a3ce929d0e0e4736" },
         ]);
-        note(
-          "a-outputs",
-          JSON.stringify((await ledger(native)).map((row) => (row.output_global_positions as string[] | null)?.length)),
+        const recorded = await outputs(native);
+        note("a-outputs", JSON.stringify(recorded.map((positions) => positions?.length)));
+        expect(recorded.flat()).toEqual(
+          (await events(native)).filter((event) => event.recorded === "now").map((event) => event.global_position),
         );
+        expect((await outputs(inc)).flat()).toEqual([]);
         console.info("a: redactions, names set since, stored shapes and filters");
 
         // Hand the leased checkpoint to the incumbent on the native target and
@@ -861,8 +874,7 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
-      expect(receipts).toEqual([
-      ]);
+      expect(receipts).toEqual([]);
     } finally {
       listener.release();
       await closeMultiContextTestPools(pools);

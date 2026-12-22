@@ -1107,6 +1107,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-identity-profile-redaction-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chase-sets-reported-content-facts",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-identity-shipping-address-runner"
 version = "0.1.0"
 dependencies = [
@@ -1836,6 +1847,7 @@ dependencies = [
  "chase-sets-identity-founders-cohort-worker",
  "chase-sets-identity-invitation-runner",
  "chase-sets-identity-membership-runner",
+ "chase-sets-identity-profile-redaction-runner",
  "chase-sets-identity-shipping-address-runner",
  "chase-sets-identity-user-preferences-runner",
  "chase-sets-identity-user-runner",
