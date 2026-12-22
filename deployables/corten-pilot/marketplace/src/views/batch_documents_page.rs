@@ -189,7 +189,10 @@ pub fn BatchDocumentsPage<'a>(
                                         } else if can_ship && slip.can_ship {
                                             <form method="post" action={&here}>
                                                 <input type="hidden" name={ShipInput::FIELDS.package} value={package_id}>
-                                                <button class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}} type="submit">
+                                                <button
+                                                    class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                                                    type="submit"
+                                                >
                                                     {t.postage_mark_shipped()}
                                                 </button>
                                             </form>

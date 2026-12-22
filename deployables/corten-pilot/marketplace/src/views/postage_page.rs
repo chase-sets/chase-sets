@@ -227,7 +227,9 @@ fn Choose<'a>(t: Pilot, input: &'a PostageInput, choice: &'a Choice, can_buy: bo
                         }
                         <div class={Tools}>
                             if can_buy && batch.to_ship_count > 0 {
-                                <a href={url::PostageDocuments{batch:Some(&batch.attempt),format:None}.at(super::batch_documents_page::ShipPackagesId)}>
+                                <a
+                                    href={url::PostageDocuments{batch:Some(&batch.attempt),format:None}.at(super::batch_documents_page::ShipPackagesId)}
+                                >
                                     {t.postage_to_ship(batch.to_ship_count)}
                                 </a>
                             }
