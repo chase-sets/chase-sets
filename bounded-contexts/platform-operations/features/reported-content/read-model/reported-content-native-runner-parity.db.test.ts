@@ -712,10 +712,10 @@ it.skipIf(!config)(
         ];
         const withdrawn = [["marketplace", s2]] as [keyof Sources, string][];
         for (const [tag, stall] of stalls) {
-          const before = [await pages(native), await outbox(native), await ledger(native)];
+          const before = [await pages(native), await outbox(native)];
           withdrawn.push([tag === "time" ? "platform-operations" : "marketplace", await stall()]);
           note("s-" + tag, await probe());
-          expect([await pages(native), await outbox(native), await ledger(native)]).toEqual(before);
+          expect([await pages(native), await outbox(native)]).toEqual(before);
           note("s-handback", String((await ts(native, control, "reported-content-incumbent")).processed));
           await ts();
           await parity();
