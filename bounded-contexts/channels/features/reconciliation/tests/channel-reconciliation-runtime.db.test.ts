@@ -908,6 +908,10 @@ describeDb("Channel Reconciliation guarded production path", () => {
     await persistExtensionRun("SYN-extension-older", 2, older, new Date());
     await fixture.capture(older);
     await expect(fixture.run()).resolves.toMatchObject({ counts: { inSync: 0, foreignEdit: 3 } });
+
+    // Two runs that both claim to be a listing's newest change leave the record unusable.
+    await pools.channels.query("UPDATE channel_sync_runs SET sequence=9 WHERE run_id='SYN-extension-older'");
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { foreignEdit: 0, sourceUnavailable: 3 } });
   });
 
   it("N2 installed reader ignores unreferenced closed finding history", async () => {

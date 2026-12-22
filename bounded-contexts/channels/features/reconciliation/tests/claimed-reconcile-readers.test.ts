@@ -208,6 +208,7 @@ describe("claimed-reconcile-production-day-after", () => {
     const keyReads: unknown[] = [];
     const db = {
       query: vi.fn(async (sql: string, values: unknown[]) => {
+        if (sql.includes("WITH newest")) return { rows: options.sentRows ?? [] };
         if (sql.includes("count(*)")) return { rows: [{ count: String(options.storedRows) }] };
         if (sql.includes("external_key=ANY")) {
           keyReads.push(values[2]);
@@ -242,7 +243,6 @@ describe("claimed-reconcile-production-day-after", () => {
             ],
           };
         if (sql.includes("WITH ranked")) return { rows: options.appliedRows ?? [] };
-        if (sql.includes("WITH newest")) return { rows: options.sentRows ?? [] };
         throw new Error(`unexpected-sql: ${sql.slice(0, 60)}`);
       }),
     } as unknown as PgQueryable;
@@ -291,10 +291,14 @@ describe("claimed-reconcile-production-day-after", () => {
       target_quantity: 2,
       target_price_amount_minor: "1000",
       proven_at: to,
+      members: "1",
     }));
-    expect(
-      (await readManaged({ storedRows: 250_000, sentRows: sent, maxAppliedRows: 1 })).source.sourceAuthority,
-    ).toEqual({ kind: "declared-incomplete", reason: "applied-membership-unavailable" });
+    const twice = [{ ...sent[0]!, members: "2" }];
+    for (const read of [{ sentRows: sent, maxAppliedRows: 1 }, { sentRows: twice }])
+      expect((await readManaged({ storedRows: 250_000, ...read })).source.sourceAuthority).toEqual({
+        kind: "declared-incomplete",
+        reason: "applied-membership-unavailable",
+      });
   });
 
   it("counts a listing the extension put on the channel as applied and reads its row", async () => {
@@ -308,6 +312,7 @@ describe("claimed-reconcile-production-day-after", () => {
           target_quantity: 4,
           target_price_amount_minor: "1250",
           proven_at: new Date(to),
+          members: "1",
         },
       ],
     });
