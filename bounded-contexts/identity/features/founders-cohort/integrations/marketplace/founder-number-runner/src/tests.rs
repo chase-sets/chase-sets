@@ -34,13 +34,19 @@ fn opened() -> Fact {
 }
 
 fn claim(account: &str, number: Value) -> Fact {
-    fact(CLAIMED, json!({ "accountId": account, "founderNumber": number }))
+    fact(
+        CLAIMED,
+        json!({ "accountId": account, "founderNumber": number }),
+    )
 }
 
 /// What a fact decides for a founder whose window opened, with these later
 /// account events and this cohort.
 fn over(row: &Fact, later: Vec<Fact>, cohort: &[Fact]) -> Result<Option<Decision>, Stop> {
-    let history: Vec<Fact> = [created(json!(ACC)), opened()].into_iter().chain(later).collect();
+    let history: Vec<Fact> = [created(json!(ACC)), opened()]
+        .into_iter()
+        .chain(later)
+        .collect();
     let command = command(row)?.unwrap();
     let account = command.founder(&history)?.unwrap();
     command.decide(&account, cohort)
@@ -138,17 +144,72 @@ fn the_rules_are_the_incumbent_text() {
     let fences = include_str!("../../../../../account-management/api/fences.ts");
     let epochs = include_str!("../../../../../accounts/api/owner-epochs.ts");
     let pins = [
-        (reaction, "function eventContext(", "", 0xd348_af00_ea78_be9e),
-        (runtime, "const FOUNDERS_COHORT_STREAM_ID", "const MAX_CONCURRENCY_RETRIES", 0x392e_a3de_e8fd_94c3),
-        (runtime, "  async function claimFounderNumber(", "", 0x1c4c_63ee_c7af_4ea6),
-        (cohort, "export const FOUNDERS_COHORT_CAP", "export type QualifyingActType", 0x8198_ac93_9a6b_9c94),
-        (cohort, "export const decideFoundersCohort", "", 0x3059_6370_7598_2860),
-        (accounts, "    getAccountState: async", "    projectors: [", 0xa7fa_ffe4_d1ed_8e5a),
-        (account, "    case \"AssignAccountBadge\":", "    case \"RemoveAccountBadge\":", 0x6aaa_ebc3_4209_9d83),
-        (account, "function requireCreatedAccount(", "\n}\n", 0x101d_664a_88ff_7c23),
-        (fences, "export function eligibilityScopeKeys(", "  if (streamId.startsWith(\"identity.membership-\"))", 0x5b84_b91d_64f1_6426),
-        (fences, "export async function lockEligibilityScopes(", "async function connectBounded(", 0x3723_c6c5_8043_7611),
-        (fences, "function isFencedStream(", "async function enforceLegacyEligibility(", 0xd804_b67d_e0b1_8d54),
+        (
+            reaction,
+            "function eventContext(",
+            "",
+            0xd348_af00_ea78_be9e,
+        ),
+        (
+            runtime,
+            "const FOUNDERS_COHORT_STREAM_ID",
+            "const MAX_CONCURRENCY_RETRIES",
+            0x392e_a3de_e8fd_94c3,
+        ),
+        (
+            runtime,
+            "  async function claimFounderNumber(",
+            "",
+            0x1c4c_63ee_c7af_4ea6,
+        ),
+        (
+            cohort,
+            "export const FOUNDERS_COHORT_CAP",
+            "export type QualifyingActType",
+            0x8198_ac93_9a6b_9c94,
+        ),
+        (
+            cohort,
+            "export const decideFoundersCohort",
+            "",
+            0x3059_6370_7598_2860,
+        ),
+        (
+            accounts,
+            "    getAccountState: async",
+            "    projectors: [",
+            0xa7fa_ffe4_d1ed_8e5a,
+        ),
+        (
+            account,
+            "    case \"AssignAccountBadge\":",
+            "    case \"RemoveAccountBadge\":",
+            0x6aaa_ebc3_4209_9d83,
+        ),
+        (
+            account,
+            "function requireCreatedAccount(",
+            "\n}\n",
+            0x101d_664a_88ff_7c23,
+        ),
+        (
+            fences,
+            "export function eligibilityScopeKeys(",
+            "  if (streamId.startsWith(\"identity.membership-\"))",
+            0x5b84_b91d_64f1_6426,
+        ),
+        (
+            fences,
+            "export async function lockEligibilityScopes(",
+            "async function connectBounded(",
+            0x3723_c6c5_8043_7611,
+        ),
+        (
+            fences,
+            "function isFencedStream(",
+            "async function enforceLegacyEligibility(",
+            0xd804_b67d_e0b1_8d54,
+        ),
     ];
     let changed: Vec<_> = pins
         .iter()
@@ -209,12 +270,19 @@ fn a_listing_claims_for_its_seller_and_an_offer_for_its_buyer() {
 #[test]
 fn an_account_id_that_names_no_stream_claims_nothing() {
     let read = |payload| command(&fact(LISTED, payload)).map(|command| command.is_some());
-    for data in [json!({}), json!({ "accountId": null }), json!({ "accountId": 4 })] {
+    for data in [
+        json!({}),
+        json!({ "accountId": null }),
+        json!({ "accountId": 4 }),
+    ] {
         assert_eq!(read(data), Ok(false));
     }
     assert_eq!(read(json!({ "accountId": [ACC] })), Err(Stop::Unported));
     assert_eq!(read(json!([])), Err(Stop::Data));
-    assert_eq!(command(&fact("marketplace.listing.revised", json!([]))), Ok(None));
+    assert_eq!(
+        command(&fact("marketplace.listing.revised", json!([]))),
+        Ok(None)
+    );
     // The incumbent fences only a generated account id.
     let row = fact(LISTED, json!({ "accountId": "other" }));
     assert_eq!(command(&row).unwrap().unwrap().scope("tnt_1"), None);
@@ -245,16 +313,26 @@ fn only_a_known_account_whose_window_opened_is_a_founder() {
 #[test]
 fn a_founder_keeps_one_number_and_one_badge() {
     let assigned = || event("badge-assigned", json!({ "badgeKey": FOUNDING }));
-    let held = [claim("acc_2", json!(1)), claim(ACC, json!(2.0)), claim(ACC, json!(3))];
+    let held = [
+        claim("acc_2", json!(1)),
+        claim(ACC, json!(2.0)),
+        claim(ACC, json!(3)),
+    ];
     // The first claim's number is the badge's, even for an act with no id.
     let row = fact(LISTED, json!({ "accountId": ACC }));
     assert_eq!(
         over(&row, vec![], &held),
-        Ok(Some(Decision { claimed: None, assigned: badge(json!(2.0)) }))
+        Ok(Some(Decision {
+            claimed: None,
+            assigned: badge(json!(2.0))
+        }))
     );
     assert_eq!(
         over(&row, vec![assigned()], &held),
-        Ok(Some(Decision { claimed: None, assigned: None }))
+        Ok(Some(Decision {
+            claimed: None,
+            assigned: None
+        }))
     );
     // A badge an operator gave leaves the number to be claimed.
     let decided = over(&listed(), vec![assigned()], &[]).unwrap().unwrap();
@@ -264,7 +342,9 @@ fn a_founder_keeps_one_number_and_one_badge() {
 
 #[test]
 fn the_five_hundredth_number_is_the_last() {
-    let mut cohort: Vec<Fact> = (1..CAP).map(|n| claim(&format!("acc_{n}"), json!(n))).collect();
+    let mut cohort: Vec<Fact> = (1..CAP)
+        .map(|n| claim(&format!("acc_{n}"), json!(n)))
+        .collect();
     let last = over(&listed(), vec![], &cohort).unwrap().unwrap();
     assert_eq!(last.claimed.unwrap()["founderNumber"], json!(500));
     cohort.push(fact("identity.founders-cohort.other", json!({})));
@@ -273,7 +353,10 @@ fn the_five_hundredth_number_is_the_last() {
     cohort[7] = claim(ACC, json!(8));
     assert_eq!(
         over(&listed(), vec![], &cohort),
-        Ok(Some(Decision { claimed: None, assigned: badge(json!(8)) }))
+        Ok(Some(Decision {
+            claimed: None,
+            assigned: badge(json!(8))
+        }))
     );
 }
 
@@ -290,7 +373,10 @@ fn what_the_incumbent_throws_quarantines() {
     let suspended = vec![event("suspended", json!({}))];
     assert!(over(&listed(), suspended, &[]).unwrap().is_some());
     for number in [json!(null), json!("1"), json!(0), json!(-1), json!(1.5)] {
-        assert_eq!(over(&listed(), vec![], &[claim(ACC, number)]), Err(Stop::Poison));
+        assert_eq!(
+            over(&listed(), vec![], &[claim(ACC, number)]),
+            Err(Stop::Poison)
+        );
     }
     let unnumbered = [fact(CLAIMED, json!({ "accountId": ACC }))];
     assert_eq!(over(&listed(), vec![], &unnumbered), Err(Stop::Poison));

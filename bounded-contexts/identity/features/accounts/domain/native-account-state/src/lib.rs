@@ -37,7 +37,11 @@ pub enum Refused {
 }
 
 fn refuse(refused: bool) -> Result<(), Refused> {
-    if refused { Err(Refused::Throws) } else { Ok(()) }
+    if refused {
+        Err(Refused::Throws)
+    } else {
+        Ok(())
+    }
 }
 
 /// `state.status`.
@@ -112,7 +116,9 @@ fn enforcement(data: &Value, status: Status) -> Result<Option<Enforcement<'_>>, 
     };
     Ok(Some(Enforcement {
         status,
-        id: record["enforcementActionId"].as_str().ok_or(Refused::Throws)?,
+        id: record["enforcementActionId"]
+            .as_str()
+            .ok_or(Refused::Throws)?,
         reason,
         request,
     }))

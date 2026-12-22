@@ -151,11 +151,7 @@ impl Command<'_> {
 
     /// `decideFoundersCohort` over the cohort's whole stream, then the account's
     /// `AssignAccountBadge`. `None` once every number is taken.
-    pub fn decide(
-        &self,
-        account: &Account<'_>,
-        cohort: &[Fact],
-    ) -> Result<Option<Decision>, Stop> {
+    pub fn decide(&self, account: &Account<'_>, cohort: &[Fact]) -> Result<Option<Decision>, Stop> {
         // The incumbent's fold takes every event of the stream for a claim.
         let held = cohort
             .iter()

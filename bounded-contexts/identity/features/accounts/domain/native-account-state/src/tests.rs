@@ -20,9 +20,8 @@ fn event(kind: &str, payload: Value) -> Fact {
 #[test]
 fn the_rules_are_the_incumbent_text() {
     let domain = include_str!("../../domain.ts");
-    let facts = include_str!(
-        "../../../../../../../contracts/event-core/public-event-payloads/identity.ts"
-    );
+    let facts =
+        include_str!("../../../../../../../contracts/event-core/public-event-payloads/identity.ts");
     let pins = [
         (
             domain,
@@ -88,7 +87,13 @@ fn the_window_and_the_founding_badge_fold_as_the_incumbents() {
     let opened = || event("founders-window-opened", json!({}));
     let badge = |kind: &str, key: Value| event(kind, json!({ "badgeKey": key }));
     let read = |history: Vec<Fact>| {
-        fold(&history).map(|account| (account.id.cloned(), account.founders_window, account.founding))
+        fold(&history).map(|account| {
+            (
+                account.id.cloned(),
+                account.founders_window,
+                account.founding,
+            )
+        })
     };
     let id = Some(json!("acc_1"));
     assert_eq!(read(vec![]), Ok((Some(Value::Null), false, false)));
@@ -118,7 +123,10 @@ fn the_window_and_the_founding_badge_fold_as_the_incumbents() {
         read(vec![created(), opened(), assigned(), created()]),
         Ok((id, false, false))
     );
-    assert_eq!(read(vec![event("archived", json!({}))]), Err(Refused::Throws));
+    assert_eq!(
+        read(vec![event("archived", json!({}))]),
+        Err(Refused::Throws)
+    );
     assert_eq!(
         read(vec![badge("badge-assigned", json!(4))]),
         Err(Refused::Unported)
