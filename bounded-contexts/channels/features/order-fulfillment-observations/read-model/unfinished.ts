@@ -1,4 +1,5 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { connectorInboundRetentionWindowSeconds } from "../../connector-feed/domain/retention";
 import type { AdmittedConnectorInboundEvent } from "../../connector-feed/read-model/inbound";
 import { fulfillmentObservationKind } from "../domain/contracts";
 
@@ -25,14 +26,20 @@ export async function readUnfinishedFulfillment(
      FROM (
        SELECT provider_event_id,provider_object_reference,received_at,admitted_sequence
        FROM channel_connector_inbound_events WHERE connection_id=$1 AND event_kind=$2
-         AND received_at > CURRENT_TIMESTAMP - INTERVAL '90 days'
+         AND received_at > CURRENT_TIMESTAMP - make_interval(secs => $5)
        ORDER BY admitted_sequence DESC LIMIT $3
      ) event
      LEFT JOIN channel_fulfillment_observations observation USING (provider_event_id)
      LEFT JOIN channel_connector_inbound_payloads payload USING (provider_event_id)
      WHERE observation.state IS NULL OR observation.state IN ('awaiting-sale','sale-absent')
      ORDER BY event.admitted_sequence DESC LIMIT $4`,
-    [connectionId, fulfillmentObservationKind, newestReads, unfinishedReads],
+    [
+      connectionId,
+      fulfillmentObservationKind,
+      newestReads,
+      unfinishedReads,
+      connectorInboundRetentionWindowSeconds["order-observation"],
+    ],
   );
   return rows.map((row) => ({
     providerEventId: row.provider_event_id,
