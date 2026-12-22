@@ -914,6 +914,114 @@ describeDb("Channel Reconciliation guarded production path", () => {
     await expect(fixture.run()).resolves.toMatchObject({ counts: { foreignEdit: 0, sourceUnavailable: 3 } });
   });
 
+  it("shows a seller what differs on TCGplayer and settles only the differences they saw", async () => {
+    const fixture = await installedPairRuntime();
+    const { reconciliation } = fixture.services;
+    const connectionId = fixture.connection.connectionId;
+    await pools.channels.query(
+      "UPDATE channels_listing_publication_facts SET item_title=listing_id,item_subtitle='Base Set',product_summary='Near Mint'",
+    );
+    const read = () => reconciliation.readListingDifferences(fixture.connection);
+    const deskCounts = async () =>
+      (
+        await createChannelActionAttentionSourceFromReadModel(pools.channels).load({
+          accountId: "account-1",
+          now: new Date().toISOString(),
+        })
+      ).map((item) => item.summary.params?.affectedListingCount);
+    const queued = async () =>
+      (
+        await pools.channels.query<{ channel_listing_id: string; status: string }>(
+          "SELECT channel_listing_id,status FROM channel_outbound_operations",
+        )
+      ).rows;
+
+    expect(await read()).toEqual({ providerKey: "tcgplayer", comparedAt: null, total: 0, otherCount: 0, rows: [] });
+
+    // On TCGplayer one listing has another price, and another has fewer for sale.
+    const edited = fixture.rows.map((row, index) =>
+      index === 1
+        ? { ...row, priceAmountMinor: 1200, priceAmountText: "12.00" }
+        : index === 2
+          ? { ...row, totalQuantity: 1 }
+          : row,
+    );
+    await fixture.capture(edited);
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { inSync: 1, foreignEdit: 2 } });
+    const first = (await read())!;
+    expect(first).toEqual({
+      providerKey: "tcgplayer",
+      comparedAt: expect.stringMatching(/Z$/),
+      total: 2,
+      otherCount: 0,
+      rows: [
+        {
+          key: expect.any(String),
+          title: "listing-foreign",
+          detail: "Base Set · Near Mint",
+          currency: "USD",
+          onChannel: { price: "12.00", quantity: 2 },
+          inChaseSets: { price: "10.00", quantity: 2 },
+          maybeSold: false,
+        },
+        {
+          key: expect.any(String),
+          title: "listing-structural",
+          detail: "Base Set · Near Mint",
+          currency: "USD",
+          onChannel: { price: "10.00", quantity: 1 },
+          inChaseSets: { price: "10.00", quantity: 2 },
+          maybeSold: true,
+        },
+      ],
+    });
+    expect(await deskCounts()).toEqual([2]);
+
+    const keep = { connectionId, decision: "keep", keys: [first.rows[0]!.key] } as const;
+    expect(await reconciliation.readListingDifferences({ accountId: "another", connectionId })).toBeNull();
+    await expect(
+      reconciliation.settleListingDifferences(keep, {
+        ...context,
+        audit: { ...context.audit, forAccountId: "another" as never },
+      }),
+    ).rejects.toMatchObject({ code: "not-found" });
+    expect(await decisionEvents()).toEqual([]);
+
+    // Answering takes the listing off both lists at once, and answering again changes nothing.
+    for (const _attempt of ["first", "repeated"])
+      expect(await reconciliation.settleListingDifferences(keep, context)).toEqual({ settled: 1, changed: 0 });
+    expect(await decisionEvents()).toHaveLength(1);
+    expect((await read())!.rows.map((row) => row.title)).toEqual(["listing-structural"]);
+    expect(await deskCounts()).toEqual([1]);
+    expect(await queued()).toEqual([]);
+
+    // The listing changes again after the seller loaded the page: the answer to the older difference is not applied.
+    await fixture.capture(
+      edited.map((row, index) => (index === 2 ? { ...row, priceAmountMinor: 1500, priceAmountText: "15.00" } : row)),
+    );
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { inSync: 2, foreignEdit: 1 } });
+    const newer = (await read())!.rows;
+    expect(newer).toMatchObject([{ title: "listing-structural", onChannel: { price: "15.00", quantity: 1 } }]);
+    const seenBefore = first.rows[1]!.key;
+    expect(
+      await reconciliation.settleListingDifferences({ connectionId, decision: "restore", keys: [seenBefore] }, context),
+    ).toEqual({ settled: 0, changed: 1 });
+    expect(await queued()).toEqual([]);
+
+    // One answer that no longer applies does not stop the others.
+    const restore = { connectionId, decision: "restore", keys: [seenBefore, newer[0]!.key] } as const;
+    for (const _attempt of ["first", "repeated"])
+      expect(await reconciliation.settleListingDifferences(restore, context)).toEqual({ settled: 1, changed: 1 });
+    expect(await queued()).toEqual([{ channel_listing_id: "channel-structural", status: "pending" }]);
+    expect(await read()).toMatchObject({ total: 0, rows: [] });
+    expect(await deskCounts()).toEqual([]);
+
+    // Until the change is sent, the next comparison still finds the listing but does not ask about it again.
+    await fixture.run();
+    expect(await read()).toMatchObject({ total: 0, rows: [] });
+    expect(await deskCounts()).toEqual([]);
+  });
+
   it("N2 installed reader ignores unreferenced closed finding history", async () => {
     const fixture = await installedPairRuntime();
     await fixture.capture(fixture.rows);

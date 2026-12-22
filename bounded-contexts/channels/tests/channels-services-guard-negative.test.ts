@@ -12,6 +12,8 @@ describe("channels-services-guard-negative", () => {
     "readChannelDriftDecision",
     "acceptChannelDrift",
     "repushChannelListing",
+    "readListingDifferences",
+    "settleListingDifferences",
   ] as const)("rejects missing detail consumer method %s", (method) => {
     const candidate = validCandidate();
     const reconciliation = Object.fromEntries(
@@ -175,6 +177,8 @@ function validCandidate() {
       readChannelDriftDecision: vi.fn(),
       acceptChannelDrift: vi.fn(),
       repushChannelListing: vi.fn(),
+      readListingDifferences: vi.fn(),
+      settleListingDifferences: vi.fn(),
     },
     tcgplayerCsv: {},
     tcgplayerOrders: { interpretConnection: vi.fn(), interpretDueConnections: vi.fn() },

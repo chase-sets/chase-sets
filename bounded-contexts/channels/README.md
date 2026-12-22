@@ -505,6 +505,13 @@ queue, production key provisioning, or deletion policy is supplied here.
     export older than that proof never overrides it. A sale the channel shows
     before its order is imported is a difference until the import. A quantity
     the seller raises back to exactly what Chase Sets last sent is not seen.
+    `readListingDifferences` lists what the last run found with the price and
+    quantity on each side, and `settleListingDifferences` answers each listing
+    on its own: keep leaves the channel's values until Chase Sets next changes
+    the listing, restore queues Chase Sets' own. Each answer names the exact
+    difference the seller saw, so it never applies to a newer one. A listing
+    leaves the list and the attention count once it is answered or a change to
+    it is waiting to be sent.
 11. Seller, health, and operator holds block outbound provider work only;
     eligible active/paused inline reconciliation still acquires bounded sales
     through the existing recorder. Its held completion is non-clean, retains
