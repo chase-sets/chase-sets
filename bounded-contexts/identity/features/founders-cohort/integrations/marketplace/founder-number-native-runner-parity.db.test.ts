@@ -700,9 +700,11 @@ it.skipIf(!config)(
         note("g-after", await probe());
         console.info("g: operator rebuild");
 
-        // A badge that is not text, which the incumbent sorts, and a list for
-        // an account id, which it renders, stop the native group and quarantine
-        // nothing. Once each is corrected the group goes on.
+        // A badge that is not text, which the incumbent sorts, a list for an
+        // account id, which it renders, and a stream head its history disagrees
+        // with, on which it retries the claim and then gives up, stop the
+        // native group and quarantine nothing. Once each is corrected the group
+        // goes on.
         const correct = (n: number, expression: string) =>
           source.query(`UPDATE event_store_events SET payload=${expression} WHERE stream_id=$1 AND stream_version=1`, [
             listing(n),
@@ -719,37 +721,49 @@ it.skipIf(!config)(
         note("t-badge-corrected", await probe());
         await listed(19, { accountId: [acc(19)] });
         note("t-list", await probe());
-        expect((await quarantineDetail(native)).poison).toEqual([]);
         await correct(19, `jsonb_set(payload,'{accountId}','"${acc(19)}"')`);
         note("t-list-corrected", await probe());
+        const moveHead = async (version: number) => {
+          for (const { pool } of targets)
+            await pool.query("UPDATE event_store_streams SET current_version=$2 WHERE stream_id=$1", [
+              account(20),
+              version,
+            ]);
+        };
+        await opened(20);
+        await moveHead(3);
+        const unmoved = await events(native);
+        await listed(20);
+        note("t-head", await probe());
+        expect(await events(native)).toEqual(unmoved);
+        expect((await quarantineDetail(native)).poison).toEqual([]);
+        await moveHead(2);
+        note("t-head-corrected", await probe());
         await ts();
         await parity();
-        expect((await claimed()).slice(-4)).toEqual([...pair(18, 12), ...pair(19, 13)]);
+        expect((await claimed()).slice(-6)).toEqual([...pair(18, 12), ...pair(19, 13), ...pair(20, 14)]);
         console.info("t: what this port does not evaluate stalls without a quarantine");
 
         // What the claim throws on, each on its own listing: an account event
         // the aggregate does not know (deferring a later act), no listing id, a
-        // blank one, a closed account, whose number is not kept, a held number
-        // that is none and a head its history disagrees with. 28 keeps moving.
+        // blank one, a closed account, whose number is not kept, and a held
+        // number that is none. 28 keeps moving.
         await opened(21, [["account.archived", {}]]);
         for (const n of [22, 23, 25, 28]) await opened(n);
         await opened(24, [enforced("closed", 2)]);
-        await opened(26);
         await stored("identity.founders-cohort-global", [
           ["founders-cohort.founder-number-claimed", { accountId: acc(25), founderNumber: 0 }],
         ]);
-        for (const { pool } of targets)
-          await pool.query("UPDATE event_store_streams SET current_version=3 WHERE stream_id=$1", [account(26)]);
         await listed(21);
         await listed(21);
         await listed(22, { listingId: undefined });
         await listed(23, { listingId: " " });
-        for (const n of [24, 25, 26, 28]) await listed(n);
+        for (const n of [24, 25, 28]) await listed(n);
         const unclaimed = (await claimed()).length;
         note("d", await probe());
         await ts();
         await parity();
-        expect((await claimed()).slice(unclaimed)).toEqual(pair(28, 15));
+        expect((await claimed()).slice(unclaimed)).toEqual(pair(28, 16));
         note(
           "d-blocked",
           JSON.stringify(
@@ -788,7 +802,7 @@ it.skipIf(!config)(
           note("d-late-incumbent-" + n, await retryIncumbent(n));
         }
         await parity();
-        expect((await claimed()).slice(-6)).toEqual([...pair(21, 16), ...pair(24, 17), ...pair(22, 18)]);
+        expect((await claimed()).slice(-6)).toEqual([...pair(21, 17), ...pair(24, 18), ...pair(22, 19)]);
         console.info("d: the throws quarantine the same streams and keep no number; a retry claims");
 
         // The cohort is filled to its last number. It is claimed once, the
@@ -797,9 +811,9 @@ it.skipIf(!config)(
         for (const n of [30, 31, 32]) await opened(n);
         await stored(
           "identity.founders-cohort-global",
-          Array.from({ length: 499 - 18 }, (_, i): Stored => [
+          Array.from({ length: 499 - 19 }, (_, i): Stored => [
             "founders-cohort.founder-number-claimed",
-            { accountId: i === 0 ? acc(32) : "acc_filled_" + i, founderNumber: 19 + i },
+            { accountId: i === 0 ? acc(32) : "acc_filled_" + i, founderNumber: 20 + i },
           ]),
         );
         for (const n of [30, 31, 32]) await listed(n);
@@ -807,7 +821,7 @@ it.skipIf(!config)(
         note("c", await probe());
         await ts();
         await parity();
-        expect((await claimed()).slice(filled)).toEqual([...pair(30, 500), ...pair(32, 19).slice(1)]);
+        expect((await claimed()).slice(filled)).toEqual([...pair(30, 500), ...pair(32, 20).slice(1)]);
         console.info("c: the cohort's cap");
 
         // A lost recovery marker with blocked streams: both replay and

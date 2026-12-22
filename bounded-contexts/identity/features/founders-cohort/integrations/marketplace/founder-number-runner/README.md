@@ -29,8 +29,8 @@ wrong.
   checkpoint commit together or not at all.
 - What the fold or the decision throws quarantines the listing's or the offer's
   stream on both sides and keeps no number: an account event the aggregate
-  refuses, a closed account, an act without an id, a held number that is not a
-  positive whole one, or a history its stream head disagrees with.
+  refuses, a closed account, an act without an id, or a held number that is not
+  a positive whole one.
 
 The plan is `command`, `founder` and `decide` in `src/lib.rs`; the reads and the
 appends are the shared runner's `postgres::append`.
@@ -39,7 +39,9 @@ appends are the shared runner's `postgres::append`.
 
 - The incumbent retries a claim up to 501 times when another writer moves the
   cohort's or the account's stream. Here the page rolls back and the act is
-  applied again, which decides over the stream as it now is.
+  applied again, which decides over the stream as it now is. A stream head its
+  history never agrees with, which no writer leaves, therefore stalls the group
+  until it is repaired; the incumbent gives up and quarantines the act.
 - A list for an account id, and a stored badge that is not text, stall the
   group. No producer writes either.
 - Identity's owner epochs are not enrolled. Identity classifies the badge as
