@@ -903,8 +903,10 @@ type LoadedCandidateStates = ReadonlyMap<string, Readonly<{ state: CatalogMergeC
 /**
  * A sealed product recorded before its name was part of its identity keeps that identity while its
  * candidate still holds one product. Later imports then refresh it or replay its decision as before,
- * whatever its review status, and are not a re-key that could refuse the whole scope. A candidate
- * whose members now belong to several products is left to the re-key rules.
+ * whatever its review status, and are not a re-key that could refuse the whole scope. An import that
+ * brings none of its members still finds it by name, so a second provider's record of a promoted
+ * product does not start another candidate. A candidate whose members now belong to several products
+ * is left to the re-key rules.
  */
 function continueUnnamedCandidates(
   batch: CatalogMergeCandidateMatchBatch,
@@ -915,12 +917,14 @@ function continueUnnamedCandidates(
       candidate.snapshot.membership.map((member) => [member.observationId, candidate.candidateId] as const),
     ),
   );
-  const heldByFingerprint = new Map<string, string[]>();
+  const heldByFingerprint = new Map<string, CatalogMergeCandidateReviewSnapshot[]>();
   for (const { state } of loaded.values()) {
-    if (state.snapshot) {
-      const { identityFingerprint, membership } = state.snapshot;
-      const held = heldByFingerprint.get(identityFingerprint) ?? [];
-      heldByFingerprint.set(identityFingerprint, [...held, ...membership.map((member) => member.observationId)]);
+    if (state.snapshot && state.snapshot.membership.length > 0) {
+      const { identityFingerprint } = state.snapshot;
+      heldByFingerprint.set(identityFingerprint, [
+        ...(heldByFingerprint.get(identityFingerprint) ?? []),
+        state.snapshot,
+      ]);
     }
   }
   const candidates = batch.candidates.map((candidate) => {
@@ -929,8 +933,15 @@ function continueUnnamedCandidates(
       return candidate;
     }
     const held = heldByFingerprint.get(identityFingerprint) ?? [];
-    const owners = new Set(held.flatMap((observationId) => ownerByMember.get(observationId) ?? []));
-    return owners.size === 1 && owners.has(candidate.candidateId)
+    const owners = new Set(
+      held.flatMap(({ membership }) => membership.flatMap((member) => ownerByMember.get(member.observationId) ?? [])),
+    );
+    const name = productName(candidate.snapshot);
+    const sameProduct =
+      owners.size === 0
+        ? name !== null && held.some((snapshot) => productName(snapshot) === name)
+        : owners.size === 1 && owners.has(candidate.candidateId);
+    return sameProduct
       ? {
           candidateId: catalogMergeCandidateIdForFingerprint(identityFingerprint),
           snapshot: { ...candidate.snapshot, identityFingerprint },
@@ -938,6 +949,11 @@ function continueUnnamedCandidates(
       : candidate;
   });
   return { ...batch, candidates: candidates.sort((left, right) => left.candidateId.localeCompare(right.candidateId)) };
+}
+
+function productName(snapshot: CatalogMergeCandidateReviewSnapshot): string | null {
+  const { name } = snapshot.proposedCatalogItemFacts;
+  return typeof name === "string" ? name.trim().toLowerCase() || null : null;
 }
 
 /**

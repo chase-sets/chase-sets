@@ -2032,6 +2032,36 @@ describe("sealed products recorded before their name was part of the merge ident
     ).rejects.toMatchObject({ code: "reviewed-candidate-rekeyed", candidateId: deferredId });
     expect(streamSnapshot(harness)).toEqual(before);
   });
+
+  it("does not start a second candidate when another record of a promoted product arrives alone", async () => {
+    const [first, second] = sealed;
+    const harness = createPersistenceHarness([first!]);
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    await recordSourceObservation(harness, first!);
+    const promotedId = await seedUnnamedCandidate(harness, [first!]);
+    await promote(harness, promotedId);
+
+    // A different product in the same set gets its own candidate.
+    harness.rows.splice(0, harness.rows.length, second!);
+    const other = await runtime.persistCatalogMergeCandidatesFromObservations([second!], context, {
+      preserveTerminalProviderReplays: true,
+    });
+    expect(other.candidates.map((candidate) => candidate.candidateId)).not.toContain(promotedId);
+
+    harness.project();
+    const before = streamSnapshot(harness);
+    const again = { ...second!, observation_id: "obs_sealed_other", normalized: first!.normalized };
+    harness.rows.push(again);
+    await expect(
+      runtime.persistCatalogMergeCandidatesFromObservations([again], context, {
+        preserveTerminalProviderReplays: true,
+      }),
+    ).rejects.toThrow(/terminal/i);
+    expect(streamSnapshot(harness)).toEqual(before);
+  });
 });
 
 describe("YGOPRODeck per-print re-key against reviewed whole-set candidates (#12660)", () => {
