@@ -309,6 +309,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "platform-operations",
     signals: true,
   }),
+  // Signals: a seller whose negative balance opens collections has their listings paused.
+  "collections-pause": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-settlement-negative-balance-projection",
+    sourceContextName: "settlement",
+    signals: true,
+  }),
   economics: Object.freeze({
     targetContextName: "pricing",
     projectionName: "pricing-economics-overrides-projection",

@@ -17,7 +17,7 @@ use super::{
     predicate,
     source::{Audit, STREAM, fact},
 };
-use crate::{Fact, js, time};
+use crate::{Fact, Stamped, js, time};
 use serde_json::{Value, json};
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -37,8 +37,9 @@ const LOCK_HEAD: &str =
 const SHARE_APPEND: &str = "SELECT pg_advisory_xact_lock_shared($1::bigint)";
 /// 122 random bits per id from the server's strong source; an id uses 80.
 const RANDOM: &str = "SELECT gen_random_uuid()::text FROM generate_series(1, $1::int4)";
-const INSERT: &str = "INSERT INTO event_store_events (event_id, stream_id, stream_version, tenant_id, stream_context_name, stream_category, event_type, payload, metadata, occurred_at, recorded_at, performed_by_user_id, for_account_id, trace_id, span_id, parent_span_id, trace_state) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text::jsonb, '{}'::jsonb, COALESCE($16::text, $9::text)::timestamptz, $9::text::timestamptz, $10, $11, $12, $13, $14, $15) RETURNING global_position";
+const INSERT: &str = "INSERT INTO event_store_events (event_id, stream_id, stream_version, tenant_id, stream_context_name, stream_category, event_type, payload, metadata, occurred_at, recorded_at, performed_by_user_id, for_account_id, trace_id, span_id, parent_span_id, trace_state) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text::jsonb, $17::text::jsonb, COALESCE($16::text, $9::text)::timestamptz, $9::text::timestamptz, $10, $11, $12, $13, $14, $15) RETURNING global_position";
 const MOVE_HEAD: &str = "UPDATE event_store_streams SET current_version = $2, updated_at = $3::text::timestamptz WHERE stream_id = $1";
+const STAMPED: &str = "SELECT event_type, for_account_id, metadata FROM event_store_events WHERE stream_id = $1 AND starts_with(event_id, $2) ORDER BY stream_version";
 const NOTIFY: &str = "SELECT pg_notify('platform_event_store_commits', $1)";
 
 static COMMIT_WAKES: OnceLock<Vec<String>> = OnceLock::new();
@@ -58,6 +59,21 @@ pub fn commit_wakes(contexts: Vec<String>) -> bool {
 pub struct Decided {
     pub kind: &'static str,
     pub payload: Value,
+}
+
+/// What a command stamps on the events of one attempt, so a repeated attempt
+/// finds them: each is stored as `<prefix>:<index>` with this metadata.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Attempt {
+    pub prefix: String,
+    pub metadata: Value,
+}
+
+/// How `store` records the events of one append.
+#[derive(Default)]
+struct Stamp<'a> {
+    occurred: Option<&'a str>,
+    attempt: Option<&'a Attempt>,
 }
 
 /// The `EventStoreContext` a handler gives its command: the applied fact's
@@ -95,6 +111,32 @@ impl Handler<'_> {
         }
     }
 
+    /// The events of a target stream that an attempt stamped: those whose ids
+    /// are its prefix and an index. `history` is the whole stream as
+    /// `target_stream` read it, so a stream with none is not read again.
+    pub async fn stamped(
+        &self,
+        stream: &str,
+        history: &[Fact],
+        prefix: &str,
+    ) -> Result<Vec<Stamped>, Error> {
+        let prefix = format!("{prefix}:");
+        if !history.iter().any(|event| event.id.starts_with(&prefix)) {
+            return Ok(Vec::new());
+        }
+        self.rows(STAMPED, &[&stream, &prefix])
+            .await?
+            .iter()
+            .map(|row| {
+                Ok(Stamped {
+                    kind: row.try_get(0).map_err(|_| Error::State)?,
+                    account: row.try_get(1).map_err(|_| Error::State)?,
+                    metadata: row.try_get(2).map_err(|_| Error::State)?,
+                })
+            })
+            .collect()
+    }
+
     /// `createId(prefix)`, for an id a command makes for what it decides.
     pub async fn mint(&self, prefix: &str) -> Result<String, Error> {
         let rows = self.rows(RANDOM, &[&1_i32]).await?;
@@ -124,7 +166,8 @@ impl Handler<'_> {
         loaded: i64,
         events: &[Decided],
     ) -> Result<(), Error> {
-        self.append_at(context, stream, loaded, None, events).await
+        self.store(context, stream, loaded, Stamp::default(), events)
+            .await
     }
 
     /// `append` for events whose record names when they happened: the
@@ -137,6 +180,38 @@ impl Handler<'_> {
         stream: &str,
         loaded: i64,
         occurred: Option<&str>,
+        events: &[Decided],
+    ) -> Result<(), Error> {
+        let stamp = Stamp {
+            occurred,
+            attempt: None,
+        };
+        self.store(context, stream, loaded, stamp, events).await
+    }
+
+    /// `append` for the events of an attempt, which carry its ids and metadata.
+    /// The caller has read that the stream holds none of them.
+    pub async fn append_attempt(
+        &mut self,
+        context: &Context,
+        stream: &str,
+        loaded: i64,
+        attempt: &Attempt,
+        events: &[Decided],
+    ) -> Result<(), Error> {
+        let stamp = Stamp {
+            occurred: None,
+            attempt: Some(attempt),
+        };
+        self.store(context, stream, loaded, stamp, events).await
+    }
+
+    async fn store(
+        &mut self,
+        context: &Context,
+        stream: &str,
+        loaded: i64,
+        Stamp { occurred, attempt }: Stamp<'_>,
         events: &[Decided],
     ) -> Result<(), Error> {
         if !self.may_append() || loaded < 0 {
@@ -170,9 +245,14 @@ impl Handler<'_> {
         }
         let ids = randoms
             .iter()
-            .map(|row| id("evt", ms, row.try_get(0).ok()?))
+            .enumerate()
+            .map(|(index, row)| match attempt {
+                Some(attempt) => Some(format!("{}:{index}", attempt.prefix)),
+                None => id("evt", ms, row.try_get(0).ok()?),
+            })
             .collect::<Option<Vec<_>>>()
             .ok_or(Error::State)?;
+        let metadata = attempt.map_or_else(|| "{}".into(), |a| js::stringify(&a.metadata));
 
         self.rows(SHARE_APPEND, &[&APPEND_LOCK]).await?;
         let insert = self.prepare(INSERT).await?;
@@ -201,6 +281,7 @@ impl Handler<'_> {
                         &context.parent_span_id,
                         &context.trace_state,
                         &occurred,
+                        &metadata,
                     ],
                 )
                 .await
@@ -247,6 +328,11 @@ impl Handler<'_> {
         let statement = self.prepare(sql).await?;
         self.query(&statement, params).await
     }
+}
+
+/// `new Date().toISOString()`, for a time a command stamps on what it decides.
+pub fn now() -> Result<String, Error> {
+    time::iso(clock()?).ok_or(Error::State)
 }
 
 fn clock() -> Result<i64, Error> {

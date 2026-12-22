@@ -17,6 +17,15 @@ pub struct Fact {
     /// The stored trace id. The incumbent reads a null or empty one as absent.
     pub trace_id: Option<String>,
 }
+/// One stored event of an attempt a command stamped, with what identifies it
+/// (see `postgres::append::Attempt`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stamped {
+    pub kind: String,
+    /// `event.forAccountId`
+    pub account: String,
+    pub metadata: Value,
+}
 impl SubscriptionEvent for Fact {
     fn application_identity(&self) -> ApplicationEvent<'_> {
         ApplicationEvent {

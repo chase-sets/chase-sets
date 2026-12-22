@@ -323,6 +323,9 @@ infrastructure/**/target
 !bounded-contexts/marketplace/features/listings/integrations/moderation/listing-moderation-runner/**/*.rs
 !bounded-contexts/marketplace/features/listings/integrations/moderation/listing-moderation-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/listings/integrations/moderation/listing-moderation-runner/**/Cargo.lock
+!bounded-contexts/marketplace/features/listings/integrations/settlement/collections-pause-runner/**/*.rs
+!bounded-contexts/marketplace/features/listings/integrations/settlement/collections-pause-runner/**/Cargo.toml
+!bounded-contexts/marketplace/features/listings/integrations/settlement/collections-pause-runner/**/Cargo.lock
 !bounded-contexts/marketplace/features/listings/integrations/supply/account-page-runner/**/*.rs
 !bounded-contexts/marketplace/features/listings/integrations/supply/account-page-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/listings/integrations/supply/account-page-runner/**/Cargo.lock
@@ -659,6 +662,7 @@ bounded-contexts/inventory/features/storage-locations/read-model/storage-locatio
 bounded-contexts/inventory/features/turnaround/read-model/turnaround-publication-runner/**/target
 bounded-contexts/inventory/features/turnaround/read-model/turnaround-runner/**/target
 bounded-contexts/marketplace/features/listings/integrations/moderation/listing-moderation-runner/**/target
+bounded-contexts/marketplace/features/listings/integrations/settlement/collections-pause-runner/**/target
 bounded-contexts/marketplace/features/listings/integrations/supply/account-page-runner/**/target
 bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner/**/target
 bounded-contexts/marketplace/features/listings/read-model/listing-runner/**/target

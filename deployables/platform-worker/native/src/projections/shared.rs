@@ -274,6 +274,9 @@ groups! {
     "hold-facts" => chase_sets_settlement_support_hold_facts_runner,
         signals: SupportHoldFacts,
         streams: &[];
+    "collections-pause" => chase_sets_marketplace_collections_pause_runner,
+        signals: CollectionsPause,
+        streams: &[];
     "economics" => chase_sets_pricing_economics_override_runner,
         streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;
     "forecast-ledger" => chase_sets_pricing_forecast_ledger_runner,

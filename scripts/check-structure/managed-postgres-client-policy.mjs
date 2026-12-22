@@ -216,7 +216,7 @@ const projectionRunner = {
   manifest: "2d6fe26210c32731faf9e21c71e41153eeb8ba097ee5675b7c1d4b80fd448f8b",
   statements: {
     "src/recovery.rs": "fb670ff5d30a85ec06214a5a127c42873c5969af40b2f21313e1a1048f8fd784",
-    "src/lib.rs": "9af5a2914cde1e0e0d7f111b9d4b5689b50f8357646ab160555ea60732f7f062",
+    "src/lib.rs": "84a51f464c59c8b8e3e95f1797075356f070eb0d70367a047379583b6bfe8e29",
     // Product Measure Publication checks, assembly and digest.
     "src/measures.rs": "590593e69b16eb3efbbf0e78d0334cf12dfc7ecc17d2c5d34222a6c69f1e13c0",
     // Decides stored realtime payload text and topic normalization.
@@ -279,7 +279,7 @@ const projectionRunner = {
     // Recovers and retries a group's member subscriptions under its one lease.
     "src/postgres/group_recovery.rs": "38e245506faaf28deb7625a1e344334e89305a039ad86da8141f509941acb9e8",
     // A reaction's read of one target stream and its append to it.
-    "src/postgres/append.rs": "6585e02f1332e01d0be665cd006a0d20d0b1f4113e000ddf29493b2f96cb15e4",
+    "src/postgres/append.rs": "fe3c6f50b5413bd4b086457e59c2b72096eef9d19ee9628ae836b0b72a9ac585",
     // Reads and settles the reservation an append to a listing must respect.
     "src/postgres/predicate.rs": "5e792e02d643422e68b851f034c27ed22c0aada7704a83e7c14dcda6372e52b8",
     "src/postgres/handler.rs": "3a233ad88a662863b938a8f7f11d1faeac491bf049b3c65fc2cc87cc146be187",
@@ -311,15 +311,15 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "5abf7015c1c827363e347dd7f24a300d7643e2786e3dd362e1df3c85060a5807",
+  manifest: "a1149dbb580c79cac032fa9d13764ae7a87f637dfb8564cd0914819aefc06a29",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "ef4e8ff9f5e96217a61051ef8f09bc10504a1f355612648671076e806f098c81",
     "src/bin/discovery-projections.rs": "15819cfaecded0860f689e8e9adf003b39b1f0a6863880391a02aa13fe534a1d",
     "src/projections/config.rs": "8c10b43bd0bd612bb970419f7f32568b734777357e24d101407aeca84858784b",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "072abc1871c18ff5fd497616c8b1df0f6b8586cf3d53b6fee94975ee662097ee",
-    "src/projections/tests.rs": "099672e0ed1405ba33f1eb8aeb642a0d516c8f36e5c21d42bf94eb0cea1e8419",
+    "src/projections/shared.rs": "8157554ca717586553b865f0bab8c3851cd9f5fc1817ec91be31deef65d9cb99",
+    "src/projections/tests.rs": "d1aaccbf34ed9b4a03b11edee4f1776fe119af889c1105d4e6240c4015959d63",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "b6b4d95aa4d349c32ee784b7e68ce4527d59f72b434a5b0f0a89f33da49eaf16",
   },
