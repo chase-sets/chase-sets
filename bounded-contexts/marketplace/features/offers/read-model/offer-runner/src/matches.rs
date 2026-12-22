@@ -12,6 +12,18 @@ pub const OFFER_SQL: &str = r#"SELECT offer.offer_id, offer.buyer_account_id, of
      LEFT JOIN marketplace_seller_listing_availability_pages AS availability
        ON availability.account_id = offer.buyer_account_id
      WHERE offer.offer_id = $1"#;
+/// One page of a buyer's submitted offers after the last one read.
+/// `emitBuyerAccountOfferMatchPatches` walks these for the account and listing
+/// projections.
+pub const BUYER_OFFERS_SQL: &str = r#"SELECT offer_id
+       FROM marketplace_offer_pages
+       WHERE buyer_account_id = $1
+         AND status = 'submitted'
+         AND offer_id > $2
+       ORDER BY offer_id ASC
+       LIMIT 100"#;
+/// The incumbent's page size, which [`BUYER_OFFERS_SQL`] also names.
+pub const BUYER_OFFERS_PAGE: usize = 100;
 /// Sellers with an active Listing or available inventory for the product.
 pub const SELLERS_SQL: &str = r#"SELECT account_id
      FROM marketplace_listing_pages

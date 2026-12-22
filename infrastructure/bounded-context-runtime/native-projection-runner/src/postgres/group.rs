@@ -375,10 +375,11 @@ macro_rules! members {
                 let GroupPass { sources, session, active, owner, token } = pass;
                 let timeout = Self::REPLAYS[0].pass_timeout;
                 let started = Instant::now();
-                let mut longest = Duration::ZERO;
+                let mut turns: Vec<Duration> = Vec::new();
                 let mut session = Some(session);
                 let mut passes: Vec<MemberPass> = Vec::new();
                 $(
+                    let longest = turns.iter().max().copied().unwrap_or_default();
                     if $index > 0 && deferred(started.elapsed(), longest, timeout) {
                         drop(session);
                         return (Ok(passes), true);
@@ -390,7 +391,7 @@ macro_rules! members {
                         let began = Instant::now();
                         match step(&sources[$index], open, active, self.$index, owner, token).await {
                             (Ok((done, next)), _) => {
-                                longest = longest.max(began.elapsed());
+                                turns.push(began.elapsed());
                                 passes.push(done);
                                 session = Some(next);
                             }

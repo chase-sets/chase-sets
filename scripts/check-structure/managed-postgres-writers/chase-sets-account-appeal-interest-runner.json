@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-interest-runner",
+  "holds": "The account appeal interest runner holds the appealable action registry's writes, reads the stored claim to compare its attribution, and marks a contradicted claim in the transaction that quarantines the contradicting fact.",
+  "manifest": "7918a8cc262f88c832e11bcd8061663ac0ce80fa3e19b40f7d56ec8d16a27ebf",
+  "consumers": {
+    "examples/account_appeal_interest_runner_parity.rs": "b311a15a25d311666cfbd7ec1d070823fbfef771c629ad7c93ada3d39d4a238b",
+    "src/lib.rs": "d8a48d4690d16476201d949b5d825accd5226aa1a35e1f56e735b15bccfb9d37",
+    "src/postgres.rs": "911f1f31806ff548898ba3bdd978889415e476d65a29eaa9423ba106e58ddc8e",
+    "src/tests.rs": "03e980cc980359f7b8e5e2403aa9264d3d2e7a3c660d52a2ec7580e94d77b4db"
+  }
+}
