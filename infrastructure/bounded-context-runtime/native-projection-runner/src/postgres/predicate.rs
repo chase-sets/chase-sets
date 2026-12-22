@@ -108,7 +108,7 @@ impl Handler<'_> {
 /// or matched stays open and blocking, as in the incumbent.
 ///
 /// Each step is a transaction of its own and never holds the predicate's lock
-/// while it takes a request's. Any error but `Drain` leaves none open.
+/// while it takes a request's. Any error but `Drain` leaves no transaction open.
 pub(super) async fn settle(
     client: &Client,
     active: &dyn Fn() -> bool,
@@ -311,7 +311,7 @@ fn belongs(member: &Value, binding: &Value) -> bool {
 fn text(value: &Value) -> bool {
     value
         .as_str()
-        .is_some_and(|text| (1..=TEXT_MAX).contains(&js::length(text)))
+        .is_some_and(|text| (1..=TEXT_MAX).contains(&js::length(text)) && !text.contains('\0'))
 }
 
 /// The binding's preparation times. A deadline in a form `time::parse` does not
