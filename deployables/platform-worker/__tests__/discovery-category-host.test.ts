@@ -407,9 +407,9 @@ describe("Discovery category host configuration", () => {
       "commercial-terms",
       "customer-feedback",
       "notifications",
+      "pricing",
       "fulfillment",
       "settlement",
-      "pricing",
       "public-presence",
       "auth",
     ]);

@@ -430,13 +430,21 @@ it.skipIf(!config)(
       const price = (n: number | string) => "pricing.market-price-" + n;
       const product = (n: number | string) => ({ catalogItemId: "cat_" + n, productId: "cat_" + n + "::finish:foil" });
       // One estimate on a stream of its own, and the id it was stored under.
-      const estimated = async (n: number | string, data: object = {}, extra?: object, type = "market-price.estimated") => {
+      const estimated = async (
+        n: number | string,
+        data: object = {},
+        extra?: object,
+        type = "market-price.estimated",
+      ) => {
         const [event] = await pricing.appendToStream({
           streamId: price(n),
           expectedVersion: "any",
           context: context(extra),
           events: [
-            { eventType: "pricing." + type, payload: { ...product(n), amount: "12.50", ...data } as unknown as JsonObject },
+            {
+              eventType: "pricing." + type,
+              payload: { ...product(n), amount: "12.50", ...data } as unknown as JsonObject,
+            },
           ],
         });
         return event!.eventId;
@@ -538,9 +546,10 @@ it.skipIf(!config)(
         await stored(work(5, finished), ["work-requested", "work-claimed", "work-progressed"]);
         const guarded = await estimated(6);
         for (const { pool } of targets)
-          await pool.query("INSERT INTO event_store_streams (stream_id,current_version,updated_at) VALUES ($1,0,now())", [
-            work(6, guarded),
-          ]);
+          await pool.query(
+            "INSERT INTO event_store_streams (stream_id,current_version,updated_at) VALUES ($1,0,now())",
+            [work(6, guarded)],
+          );
         await drainWakes();
         note("a", await probe());
         // A host given no wake contexts notifies nobody.

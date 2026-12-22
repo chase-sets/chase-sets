@@ -27,10 +27,9 @@ const PINS: [(&str, usize, u64); 18] = [
     ("delivery", 509, 0x8894_adbf_2da1_07b0),
 ];
 
-macro_rules! source {
-    ($path:literal) => {
-        include_str!($path).replace("\r\n", "\n")
-    };
+/// An incumbent source, whatever its checkout's line endings.
+fn source(text: &str) -> String {
+    text.replace("\r\n", "\n")
 }
 
 /// FNV-1a over the text, a stable fingerprint of the incumbent source.
@@ -140,12 +139,20 @@ fn the_context_declares_the_group() {
 /// change to any of them fails until the port is revisited.
 #[test]
 fn the_statements_and_mappers_are_the_incumbent_text() {
-    let links = source!("../../../../../../../../infrastructure/platform-runtime/link-intents.ts");
-    let outbox = source!("../../../../../../../../infrastructure/notification-outbox/index.ts");
-    let module = source!("../../../../../../index.ts");
-    let services = source!("../../../../api/services.ts");
-    let translator = source!("../../../../../../../../contracts/localization/core.ts");
-    let contracts = source!("../../../../../../../../contracts/outbound-messaging/index.ts");
+    let links = source(include_str!(
+        "../../../../../../../../infrastructure/platform-runtime/link-intents.ts"
+    ));
+    let outbox = source(include_str!(
+        "../../../../../../../../infrastructure/notification-outbox/index.ts"
+    ));
+    let module = source(include_str!("../../../../../../index.ts"));
+    let services = source(include_str!("../../../../api/services.ts"));
+    let translator = source(include_str!(
+        "../../../../../../../../contracts/localization/core.ts"
+    ));
+    let contracts = source(include_str!(
+        "../../../../../../../../contracts/outbound-messaging/index.ts"
+    ));
     let function = |start: &str| slice(&links, start, "\n}\n").to_owned();
     let enqueue = slice(&outbox, "    async enqueueNotification(", "\n    },");
     let cases = slice(
@@ -154,11 +161,11 @@ fn the_statements_and_mappers_are_the_incumbent_text() {
         "\n}\n",
     );
     let sources = [
-        source!("../../notification-projector.ts"),
-        source!("../../notification-intents.ts"),
-        source!("../../customer-feedback-notifications.ts"),
-        source!("../../support-dispute-notifications.ts"),
-        source!("../../pricing-repricing-notifications.ts"),
+        source(include_str!("../../notification-projector.ts")),
+        source(include_str!("../../notification-intents.ts")),
+        source(include_str!("../../customer-feedback-notifications.ts")),
+        source(include_str!("../../support-dispute-notifications.ts")),
+        source(include_str!("../../pricing-repricing-notifications.ts")),
         slice(
             &module,
             "  buildSubscriptions: (services) =>",
@@ -173,7 +180,9 @@ fn the_statements_and_mappers_are_the_incumbent_text() {
         function("function routeWinner("),
         function("export function parseCanonicalLink("),
         function("export function createContextLinkBuilder<"),
-        source!("../../../../../../../../contracts/primitives/display-reference.ts"),
+        source(include_str!(
+            "../../../../../../../../contracts/primitives/display-reference.ts"
+        )),
         slice(&translator, "  function t(key: string", "\n  }\n").to_owned(),
         enqueue.to_owned(),
         slice(
@@ -208,7 +217,7 @@ fn the_statements_and_mappers_are_the_incumbent_text() {
 /// The copy is the whole of the locale's intents, in its order.
 #[test]
 fn the_copy_is_the_english_locale() {
-    let locale = source!("../../../../ui/localization/locales/en.ts");
+    let locale = source(include_str!("../../../../ui/localization/locales/en.ts"));
     let entries: Vec<String> = locale
         .replace("\":\n    \"", "\": \"")
         .lines()

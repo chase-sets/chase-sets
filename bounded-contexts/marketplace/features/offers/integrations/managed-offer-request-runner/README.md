@@ -35,9 +35,9 @@ The plan is `request` in `src/lib.rs`; the append is the shared runner's
   which its store reports the same way. Here only a stream that holds an event
   means that: the others roll the page back and the estimate is applied again.
 - The incumbent appends to its store directly, past the metadata its ledger
-  reads, so its ledger row records that the estimate appended nothing. A caller
-  that waits for what an estimate causes therefore stops waiting too early. Here
-  the row records the position, as other reactions' do.
+  reads, so its ledger row records that the estimate appended nothing. Here the
+  row records the position, as other reactions' do. Only a route that waits for
+  this group would read it, and none does.
 - The commit notification for the wake relay is sent only when the worker says
   its own Marketplace event store would send one. The host takes that decision
   beside the group's socket as `NATIVE_HOST_OFFER_WORK_WAKES`. It is not

@@ -11,7 +11,7 @@
     "src/operations.rs": "166761de680f4f3731bf9293cc3310d34715387d85dce286e50960c9c4029764",
     "src/postgres.rs": "de8c7f7c795282639002e0392bec78933c4db4cb9990c8c65b84eb8daf002fdb",
     "src/support.rs": "16bddaf65434f24c0388e001ff817f2fefb4a9a19893bfda8f194a098903027a",
-    "src/tests.rs": "0181f39532d49a5d6674fca1b995c18191a5b4727e8330e28435bc1cdf257cce",
+    "src/tests.rs": "e6f67e567d21fcf19d37082eafad8c51f7a288a9f03dc81930f88e33c77540a3",
     "src/tests/behaviour.rs": "5a34b8380bd3137fbca4bc12ca39ea600a7b6a2e1a22723e2c34265d0b9f3e6a",
     "src/value.rs": "b8eaa21b37add6da32316b574841d4e374f29c674213e2649118124bcc14a025"
   }
