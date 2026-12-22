@@ -78,7 +78,10 @@ export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
       {
         path: "bounded-contexts/channels/features/order-fulfillment-observations/tests/accepted-rts-membership.db.test.ts",
       },
-      { path: "bounded-contexts/channels/features/order-fulfillment-observations/api/runtime.ts", function: "publish" },
+      {
+        path: "bounded-contexts/channels/features/order-fulfillment-observations/api/publish.ts",
+        function: "publishOrderFulfillment",
+      },
     ],
     reason:
       "Test harness: the crash spy on the in-transaction append reads membership through the Channels pool before " +
