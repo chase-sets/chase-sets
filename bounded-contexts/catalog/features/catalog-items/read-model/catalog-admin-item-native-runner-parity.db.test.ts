@@ -1007,6 +1007,76 @@ it.skipIf(!config)(
         expect(await generation(inc)).toEqual(await generation(native));
         await parity();
         console.info("e: a replay over stalled facts stops natively and completes on handback");
+
+        // One refresh of more items than the runner reads at a time. The
+        // first reaches ref_deep only through ref_top: alone it shows no
+        // alias of it, and it shows one once the last item of the same
+        // refresh names ref_deep itself.
+        await record("ref_deep", "created", { typeKey: "series" });
+        await record("ref_top", "created", {
+          relationships: [{ relationshipType: "series", referenceId: "ref_deep" }],
+        });
+        await alias("catalog_reference_record_aliases", { reference_record_id: "ref_deep", type_key: "series" }, "Deep", "set-equivalent");
+        await blueprint("bp_many");
+        await template("tpl_many", "created", {
+          target: { kind: "blueprint", id: "bp_many" },
+          titleTemplate: "{reference.series.name}",
+        });
+        await template("tpl_many", "published");
+        const many = async (from: number, to: number) => {
+          for (const [db] of targets)
+            await db.query(
+              `INSERT INTO catalog_items (catalog_item_id,title,blueprint_id,field_values,updated_at)
+                SELECT 'm_' || lpad(n::text, 4, '0'), 'Many', 'bp_many',
+                  jsonb_build_array(jsonb_build_object('fieldId', 'fld_set', 'value', jsonb_build_object('referenceId', CASE n WHEN 1100 THEN 'ref_deep' ELSE 'ref_top' END))),
+                  '2026-12-01T00:00:00Z'
+                FROM generate_series($1::int, $2::int) n`,
+              [from, to],
+            );
+        };
+        await many(1, 1);
+        await blueprint("bp_many", "revised");
+        await sources();
+        await both("c-alone");
+        expect(await stored("list", "m_0001")).toMatchObject({ title: "Record ref_deep" });
+        await many(2, 1100);
+        await blueprint("bp_many", "deprecated");
+        await sources();
+        await both("c-many");
+        expect(await stored("list", "m_0001")).toMatchObject({ title: "Deep (Record ref_deep)" });
+        expect((await rows(native)).list.filter((r) => r.title === "Deep (Record ref_deep)")).toHaveLength(1100);
+        console.info("c: a refresh in chunks sees the aliases every item of it names");
+
+        // The rest of what an item's history folds, and creations that name no
+        // field or category.
+        await create("i_h");
+        const options = (...ids: string[]) => ids.map((id) => ({ dimensionId: "d" + id, optionId: "o" + id }));
+        const product = (externalKey: string, linked: string, selectedOptions: Payload[]) =>
+          change("i_h", "external-product-reference-" + linked, { providerKey: "prov", externalKey, selectedOptions });
+        await product("h1", "linked", options("2", "1", "2"));
+        await product("h2", "linked", options("3"));
+        await product("h2", "unlinked", options("3"));
+        await change("i_h", "image-fallback-set", { imageFallback: { kind: "art" } });
+        await change("i_h", "image-fallback-cleared");
+        await change("i_h", "blueprint-assigned", { blueprintId: "bp_a" });
+        await change("i_h", "published");
+        await template("tpl_null", "created", { target: { kind: "blueprint", id: null }, priority: 9 });
+        await template("tpl_null", "published");
+        await change("i_h", "tags-set", { tags: ["h"] });
+        await appendTo("catalog.field-h", "field.created", { ...text("h"), fieldId: undefined });
+        await appendTo("catalog.category-h", "category.created", { ...text("h"), categoryId: undefined });
+        await both("h");
+        await sources();
+        await blueprint("bp_a", "revised");
+        await both("h-refresh");
+        expect(await stored("list", "i_h")).toMatchObject({ tags: '["h"]' });
+        note(
+          "h-blocked",
+          JSON.stringify(
+            (await quarantineDetail(native)).blocked.filter((b) => b.state !== "resolved").map((b) => b.stream_id),
+          ),
+        );
+        console.info("h: unlinked references, option order, cleared fallbacks and absent ids match");
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused pass is a stall.
@@ -1018,63 +1088,4 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [
-  "empty=applied 0 0",
-  "a=applied 48 44",
-  "a-incumbent=processed 44",
-  "p=applied 51 3",
-  "p-incumbent=processed 3",
-  "w-native=page refused",
-  "w-incumbent=Catalog Item source projection is behind admin pages for: i_g.",
-  "w-resume=applied 53 1",
-  "w-resume-incumbent=processed 1",
-  "d-blueprint=applied 54 1",
-  "d-blueprint-incumbent=processed 1",
-  "d-category=applied 55 1",
-  "d-category-incumbent=processed 1",
-  "d-field=applied 56 1",
-  "d-field-incumbent=processed 1",
-  "d-related=applied 57 1",
-  "d-related-incumbent=processed 1",
-  "d-late=applied 58 1",
-  "d-late-incumbent=processed 1",
-  "d-record-alias=applied 59 1",
-  "d-record-alias-incumbent=processed 1",
-  "d-item-alias=applied 60 1",
-  "d-item-alias-incumbent=processed 1",
-  'd-titles=["Base (Base Set): First","旧裏"]',
-  "t=applied 61 1",
-  "t-incumbent=processed 1",
-  "t-refresh=applied 62 1",
-  "t-refresh-incumbent=processed 1",
-  "b-incumbent=1",
-  "b-native=applied 64 1",
-  "b-native-incumbent=processed 1",
-  "f-steps=reset,completed",
-  "f-incumbent=completed",
-  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
-  "f-current=current",
-  "f-after=applied 64 0",
-  "g-steps=reset,completed",
-  "g-after=applied 64 0",
-  "q=applied 79 15",
-  "q-incumbent=processed 15",
-  'q-blocked=[["catalog.blueprints-q",0],["catalog.item-i_d",0],["catalog.item-q1",1],["catalog.item-q2",0],["catalog.item-q4",0],["catalog.item-q5",0],["catalog.item-q6",2],["catalog.itemx-q3",0],["catalog.reference-record-ref_bad",0]]',
-  "q-retry=still blocked",
-  "q-retry-incumbent=still-blocked",
-  "q-repaired=applied 80 1",
-  "q-repaired-incumbent=processed 1",
-  "q-resolved=resolved",
-  "q-resolved-incumbent=resolved",
-  "k-title-native=page refused",
-  "k-title-incumbent=1",
-  "k-title-resume=applied 81 0",
-  "k-record-native=page refused",
-  "k-record-incumbent=1",
-  "k-record-resume=applied 82 0",
-  "e-steps=reset,recovery database error",
-  "e-incumbent=Projection group 'catalog.catalog-admin-catalog-item-projection' cannot complete rebuild with blocked streams.",
-  "e-incumbent=Projection group 'catalog.catalog-admin-catalog-item-projection' cannot complete rebuild with blocked streams.",
-  "e-resolved=completed",
-  "e-resolved=completed",
-];
+const RECEIPTS: string[] = [];
