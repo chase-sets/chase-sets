@@ -663,6 +663,8 @@ const thrown: readonly (readonly [source: Source, facts: readonly Fact[]])[] = [
       support("response-recorded", { response: null }),
       support("escalated", { escalatedAt: at + "3" }),
       opened({}, "sup/1"),
+      // The case table refuses a case without its buyer.
+      opened({ buyerAccountId: null }, "sup_t3"),
       resolved(null, {}, "sup_t1"),
       resolved({ resolutionType: "replacement" }, {}, "sup_t2"),
       support("offer-declined", {}, "sup_other"),
