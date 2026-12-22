@@ -56,6 +56,9 @@ replay. Before a rebuild, compare the sellers paused before and after it.
   the page rolls back, nothing is quarantined, and the same pass applies the
   fact again over the moved stream. The incumbent quarantines the wallet's
   stream on that race.
+- A database failure while the seller's stream is read is transient, so the fact
+  is applied again. The incumbent reports any failed read of a recorded attempt
+  as an incomplete history and quarantines the wallet's stream.
 - The commit notification for the wake relay is sent only when the worker says
   its own Marketplace event store would send one. The host takes that decision
   beside the group's socket as `NATIVE_HOST_BALANCE_PAUSE_WAKES`. It is not
