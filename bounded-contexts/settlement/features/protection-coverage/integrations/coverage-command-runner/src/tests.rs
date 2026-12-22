@@ -96,9 +96,10 @@ fn recovery(history: &[Fact], members: Value) -> Result<Option<Value>, Stop> {
 
 #[test]
 fn the_replays_match_the_worker_graph_contract_and_the_context() {
-    let contract: Value =
-        serde_json::from_str(include_str!("../../../../../tests/worker-graph.contract.json"))
-            .unwrap();
+    let contract: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/worker-graph.contract.json"
+    ))
+    .unwrap();
     let context: Value = serde_json::from_str(include_str!("../../../../../context.json")).unwrap();
     for replay in [RESERVE_REPLAY, RECOVER_REPLAY] {
         let named = |within: &Value, list: &str| -> Value {
@@ -161,7 +162,8 @@ fn the_replays_match_the_worker_graph_contract_and_the_context() {
 fn the_rules_are_the_incumbent_text() {
     let runtime = include_str!("../../../api/protection-coverage-runtime.ts");
     let queries = include_str!("../../../read-model/protection-coverage-queries.ts");
-    let facts = include_str!("../../../../../../../contracts/event-core/platform-coverage-facts.ts");
+    let facts =
+        include_str!("../../../../../../../contracts/event-core/platform-coverage-facts.ts");
     let common = include_str!("../../../../../support/runtime-support/common.ts");
     let pins = [
         (
@@ -170,73 +172,73 @@ fn the_rules_are_the_incumbent_text() {
             ),
             "",
             "",
-            0,
+            0x93d9_198d_0b1a_f98d,
         ),
         (
             include_str!("../../../../../index.ts"),
             "\"inventory.settlement-inventory-recovery-workflow\"",
             "\"identity.settlement-account-risk-source-projection\"",
-            0,
+            0x50df_26e2_30fc_9c19,
         ),
         (
             include_str!("../../../domain/protection-coverage.ts"),
             "",
             "",
-            0,
+            0x5dd8_dd97_1592_0316,
         ),
         (
             runtime,
             "export function createProtectionCoverageRuntime(",
             "  async function settle(",
-            0,
+            0x915a_1914_8ad1_5c04,
         ),
         (
             runtime,
             "  async function recordRecovery(",
             "  const queries = buildQueries(",
-            0,
+            0x22b9_752e_8e69_78f8,
         ),
         (
             queries,
             "export async function getProtectionReservePoolBalance(",
             "/**",
-            0,
+            0xdb46_21fa_f905_79e4,
         ),
         (
             queries,
             "export async function getProtectionCoverageByRemedy(",
             "/**",
-            0,
+            0xa250_1712_dd19_7c42,
         ),
         (
             facts,
             "function assertNonEmpty(",
             "function normalizeAllocationFact(",
-            0,
+            0x804a_33c5_5301_5d87,
         ),
         (
             facts,
             "export function normalizeSupportRequestPlatformCoverageRequestedV1(",
             "export function normalizeSupportRequestRefundReleasedV1(",
-            0,
+            0xdb21_2fc4_278d_1e10,
         ),
         (
             include_str!("../../../../../../../contracts/primitives/platform-coverage.ts"),
             "export function normalizePlatformCoverageCurrencyCode(",
             "// ---",
-            0,
+            0x0ead_f3b4_2ee7_f1c3,
         ),
         (
             include_str!("../../../../../../../contracts/primitives/money.ts"),
             "",
             "export function applyBasisPointsToMoneyAmount(",
-            0,
+            0xd121_2920_317e_326f,
         ),
         (
             common,
             "export function normalizeRequiredText(",
             "export function normalizeCurrencyCode(",
-            0,
+            0x33aa_4f7a_187a_9931,
         ),
     ];
     let changed: Vec<_> = pins
@@ -269,10 +271,18 @@ fn a_request_is_normalized_as_the_contract_does() {
     }));
     let asked = asked(&row).unwrap().unwrap();
     assert_eq!(
-        (asked.coverage.as_str(), asked.remedy.as_str(), asked.currency.as_str(), asked.amount),
+        (
+            asked.coverage.as_str(),
+            asked.remedy.as_str(),
+            asked.currency.as_str(),
+            asked.amount
+        ),
         ("cov_1", "rmd_1", "usd", 4050)
     );
-    let decided = Reserve::default().reserve(&asked, "100.00").unwrap().unwrap();
+    let decided = Reserve::default()
+        .reserve(&asked, "100.00")
+        .unwrap()
+        .unwrap();
     assert_eq!(decided.kind, RESERVED);
     assert_eq!(
         decided.payload,
@@ -288,11 +298,22 @@ fn a_request_is_normalized_as_the_contract_does() {
 #[test]
 fn a_request_the_contract_refuses_is_poison() {
     for name in [
-        "supportRequestId", "remedyId", "idempotencyKey", "policyVersion", "coverageId",
-        "requestedAmount", "currencyCode", "reasonCode", "occurredAt",
+        "supportRequestId",
+        "remedyId",
+        "idempotencyKey",
+        "policyVersion",
+        "coverageId",
+        "requestedAmount",
+        "currencyCode",
+        "reasonCode",
+        "occurredAt",
     ] {
         for bad in [Value::Null, json!(""), json!(" "), json!(5), json!(["a"])] {
-            assert_eq!(asked(&request(json!({ name: bad }))), Err(Stop::Poison), "{name}");
+            assert_eq!(
+                asked(&request(json!({ name: bad }))),
+                Err(Stop::Poison),
+                "{name}"
+            );
         }
     }
     for bad in [
@@ -325,7 +346,10 @@ fn another_type_passes_by_and_a_list_stalls() {
         assert_eq!(recovered(&fact(VALUE_REPORTED, payload)), Err(Stop::Data));
     }
     assert_eq!(recovered(&value(json!({}))), Ok(Some("rmd_1")));
-    assert_eq!(recovered(&value(json!({ "remedyId": 5 }))), Err(Stop::Poison));
+    assert_eq!(
+        recovered(&value(json!({ "remedyId": 5 }))),
+        Err(Stop::Poison)
+    );
 }
 
 #[test]
@@ -348,7 +372,10 @@ fn a_reserve_is_what_was_funded_less_what_is_held_and_spent_plus_what_came_back(
         posted("rec_2", "-2.50"),
     ];
     // 70 - 20 - 15 + 7.50 - 2.50 = 40.
-    assert_eq!(outcome(&history, "70.00", json!({})), Ok(Some(RESERVED.into())));
+    assert_eq!(
+        outcome(&history, "70.00", json!({})),
+        Ok(Some(RESERVED.into()))
+    );
     let short = Ok(Some("insufficient-reserve".into()));
     assert_eq!(outcome(&history, "69.99", json!({})), short);
     assert_eq!(outcome(&[], "0", json!({})), short);
@@ -360,11 +387,18 @@ fn a_reserve_is_what_was_funded_less_what_is_held_and_spent_plus_what_came_back(
 #[test]
 fn a_coverage_asked_for_again_is_kept_or_refused_whatever_became_of_it() {
     let refused = Ok(Some("conflicting-terms".into()));
-    for end in [None, Some(settled("cov_1", "40.00")), Some(ended(RELEASED, "cov_1"))] {
+    for end in [
+        None,
+        Some(settled("cov_1", "40.00")),
+        Some(ended(RELEASED, "cov_1")),
+    ] {
         let mut history = vec![reserved("cov_1", "40.00")];
         history.extend(end);
         assert_eq!(outcome(&history, "0", json!({})), Ok(None));
-        for other in [json!({ "requestedAmount": "40.01" }), json!({ "remedyId": "rmd_2" })] {
+        for other in [
+            json!({ "requestedAmount": "40.01" }),
+            json!({ "remedyId": "rmd_2" }),
+        ] {
             assert_eq!(outcome(&history, "900.00", other), refused);
         }
         let euros = json!({ "currencyCode": "eur" });
@@ -385,7 +419,10 @@ fn a_coverage_asked_for_again_is_kept_or_refused_whatever_became_of_it() {
 #[test]
 fn an_id_every_object_inherits_is_one_the_incumbent_throws_on() {
     for id in INHERITED {
-        assert_eq!(outcome(&[], "900.00", json!({ "coverageId": id })), Err(Stop::Poison));
+        assert_eq!(
+            outcome(&[], "900.00", json!({ "coverageId": id })),
+            Err(Stop::Poison)
+        );
         let history = [reserved("cov_1", "40.00"), settled("cov_1", "40.00")];
         let members = json!({ "recoveryId": id });
         assert_eq!(recovery(&history, members), Err(Stop::Poison));
@@ -405,7 +442,10 @@ fn a_reserve_event_that_cannot_be_folded_stops_the_command() {
         assert_eq!(odd(&[fact(RESERVED, broken.payload.clone())]), Some(stop));
     }
     let unspent = fact(SETTLED, json!({ "coverageId": "cov_1" }));
-    assert_eq!(odd(&[reserved("cov_1", "40.00"), unspent]), Some(Stop::Poison));
+    assert_eq!(
+        odd(&[reserved("cov_1", "40.00"), unspent]),
+        Some(Stop::Poison)
+    );
     let other = fact("settlement.protection-coverage.noted.v1", json!({}));
     assert_eq!(odd(&[other]), Some(Stop::Poison));
     let most = "9999999999.99";
@@ -456,7 +496,10 @@ fn a_value_already_posted_is_kept_or_refused_before_anything_else_is_read() {
     let reserve = Reserve::fold(&history).unwrap();
     assert_eq!(reserve.recover(&row, "cov_2"), Err(Stop::Poison));
     // The incumbent looks an id up as it was given and records it trimmed.
-    assert_eq!(recovery(&history, json!({ "recoveryId": "rec_1 " })), Err(Stop::Poison));
+    assert_eq!(
+        recovery(&history, json!({ "recoveryId": "rec_1 " })),
+        Err(Stop::Poison)
+    );
 }
 
 #[test]
@@ -505,7 +548,16 @@ fn money_is_read_and_written_as_the_primitive_does() {
         assert_eq!(signed(&json!(format!(" -{}", js::trim(text)))), Ok(-cents));
     }
     for text in [
-        "", " ", ".5", "5.", "1.234", "1,000", "+1", "1e3", "1 .5", "10000000000.00",
+        "",
+        " ",
+        ".5",
+        "5.",
+        "1.234",
+        "1,000",
+        "+1",
+        "1e3",
+        "1 .5",
+        "10000000000.00",
         "99999999999999999999",
     ] {
         assert_eq!(unsigned(text), None, "{text}");

@@ -425,7 +425,9 @@ fn amount(value: &Value) -> Result<i64, Stop> {
 fn signed(value: &Value) -> Result<i64, Stop> {
     let text = js::trim(value.as_str().ok_or(Stop::Poison)?);
     match text.strip_prefix('-') {
-        Some(digits) if !digits.starts_with(js::is_whitespace) => unsigned(digits).map(|cents| -cents),
+        Some(digits) if !digits.starts_with(js::is_whitespace) => {
+            unsigned(digits).map(|cents| -cents)
+        }
         Some(_) => None,
         None => unsigned(text),
     }
@@ -441,7 +443,11 @@ fn unsigned(text: &str) -> Option<i64> {
         return None;
     }
     let part: i64 = format!("{part:0<2}").parse().ok()?;
-    let cents = whole.parse::<i64>().ok()?.checked_mul(100)?.checked_add(part)?;
+    let cents = whole
+        .parse::<i64>()
+        .ok()?
+        .checked_mul(100)?
+        .checked_add(part)?;
     (cents <= LIMIT).then_some(cents)
 }
 

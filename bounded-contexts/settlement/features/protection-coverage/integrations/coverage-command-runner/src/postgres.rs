@@ -1,4 +1,6 @@
-use crate::{Decision, Group, RECOVER_REPLAY, RESERVE_REPLAY, Reserve, Stop, asked, recovered, stream};
+use crate::{
+    Decision, Group, RECOVER_REPLAY, RESERVE_REPLAY, Reserve, Stop, asked, recovered, stream,
+};
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
     Recovered, Recovery, Request, Retried, STREAM_ID_LIMIT, StillBlocked,
