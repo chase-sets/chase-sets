@@ -91,6 +91,9 @@ async function settleAll(page: Page, shot: string) {
     expect(writes).toEqual([{ decision: "restore", keys: ["charizard", "pikachu"] }]);
     await expect(page.getByRole("heading", { name: "Charizard" })).toHaveCount(0);
 
+    // Without a script the notice stays over the page's foot, and the last choice scrolls clear of it.
+    await page.mouse.move(100, 300);
+    await page.mouse.wheel(0, 2000);
     await page.getByRole("group", { name: "Blastoise" }).getByRole("button", { name: "Leave as is" }).click();
     await expect(page.getByText("1 listing left as is.")).toBeVisible();
     expect(writes[1]).toEqual({ decision: "keep", keys: ["blastoise"] });
