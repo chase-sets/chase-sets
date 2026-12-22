@@ -1076,11 +1076,16 @@ describeDb("TCGplayer connector sale interpretation", () => {
       expect(await answerOrder("SETTLED", "handled")).toBe("answered");
       await readHistory(at, end + 3601, [{ ...shipped, status: "shipped" }, settled], null, shipping);
       await pass();
-      const ended = await reads();
-      expect(ended.map(({ state }) => state)).toEqual(ended.map(() => "refused"));
-      expect(new Set(ended.map(({ reason }) => reason))).toEqual(
-        new Set(["shipped-before-acceptance", "settled-by-seller"]),
+      const ended = await pools.channels.query(
+        `SELECT order_reference,state,reason FROM channel_fulfillment_observations ORDER BY order_reference,sequence`,
       );
+      expect(ended.rows).toEqual([
+        { order_reference: "SETTLED", state: "refused", reason: "settled-by-seller" },
+        // Reading the settled order again says only that it still waits to ship, which packs nothing.
+        { order_reference: "SETTLED", state: "refused", reason: "accepted-reference-required" },
+        { order_reference: "SHIPPED", state: "refused", reason: "shipped-before-acceptance" },
+        { order_reference: "SHIPPED", state: "refused", reason: "shipped-before-acceptance" },
+      ]);
       expect(await fulfillmentEvents()).toEqual([]);
       const before = await fulfillmentEffects();
       await pass();
