@@ -839,7 +839,8 @@ it.skipIf(!config)(
         expect(await generation(inc)).toEqual(await generation(native));
         expect((await quarantineDetail(native)).blocked.map((b) => b.stream_id)).toEqual(["catalog.blueprint-bp_b"]);
         await parity();
-        // Once an operator has resolved it, the next sync completes both.
+        // With no blocked stream left, the next sync completes both. The row is edited directly here,
+        // standing in for a retry after a fix.
         for (const [db, c] of [
           [inc, otherControl],
           [native, control],
