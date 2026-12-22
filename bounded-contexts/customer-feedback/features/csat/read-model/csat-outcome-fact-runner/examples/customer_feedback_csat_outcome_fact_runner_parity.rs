@@ -39,14 +39,46 @@ async fn probe(data: Value) -> Option<String> {
     let source = |key, schema, role| endpoint(&data, key, schema, role, &comment);
     let sources = Sources {
         auth: source("auth", "outcome_auth_events", "outcome_auth_reader")?,
-        identity: source("identity", "outcome_identity_events", "outcome_identity_reader")?,
-        discovery: source("discovery", "outcome_discovery_events", "outcome_discovery_reader")?,
-        fulfillment: source("fulfillment", "outcome_fulfillment_events", "outcome_fulfillment_reader")?,
-        payments: source("payments", "outcome_payments_events", "outcome_payments_reader")?,
-        settlement: source("settlement", "outcome_settlement_events", "outcome_settlement_reader")?,
-        platform_operations: source("platform_operations", "outcome_platform_operations_events", "outcome_platform_operations_reader")?,
-        marketplace: source("marketplace", "outcome_marketplace_events", "outcome_marketplace_reader")?,
-        inventory: source("inventory", "outcome_inventory_events", "outcome_inventory_reader")?,
+        identity: source(
+            "identity",
+            "outcome_identity_events",
+            "outcome_identity_reader",
+        )?,
+        discovery: source(
+            "discovery",
+            "outcome_discovery_events",
+            "outcome_discovery_reader",
+        )?,
+        fulfillment: source(
+            "fulfillment",
+            "outcome_fulfillment_events",
+            "outcome_fulfillment_reader",
+        )?,
+        payments: source(
+            "payments",
+            "outcome_payments_events",
+            "outcome_payments_reader",
+        )?,
+        settlement: source(
+            "settlement",
+            "outcome_settlement_events",
+            "outcome_settlement_reader",
+        )?,
+        platform_operations: source(
+            "platform_operations",
+            "outcome_platform_operations_events",
+            "outcome_platform_operations_reader",
+        )?,
+        marketplace: source(
+            "marketplace",
+            "outcome_marketplace_events",
+            "outcome_marketplace_reader",
+        )?,
+        inventory: source(
+            "inventory",
+            "outcome_inventory_events",
+            "outcome_inventory_reader",
+        )?,
     };
     let target = source("target", "outcome_native", "outcome_target_writer")?;
     let control = source("control", "outcome_control", "outcome_lease_writer")?;

@@ -50,97 +50,241 @@ fn each_outcome_binds_its_incumbent_row() {
         (
             SESSION_STARTED,
             json!({ "sessionId": "ses_1", "accountId": "acc_1", "authenticationMethod": "passkey" }),
-            ["auth:authentication:ses_1", "authentication.completed", "auth", "acc_1", "account", "session", "ses_1", RECORDED],
+            [
+                "auth:authentication:ses_1",
+                "authentication.completed",
+                "auth",
+                "acc_1",
+                "account",
+                "session",
+                "ses_1",
+                RECORDED,
+            ],
             [Some("passkey"), None],
         ),
         (
             REGISTRATION_COMPLETED,
             json!({ "accountId": "acc_1" }),
-            ["identity:registration:acc_1", "registration.completed", "identity", "acc_1", "account", "account", "acc_1", RECORDED],
+            [
+                "identity:registration:acc_1",
+                "registration.completed",
+                "identity",
+                "acc_1",
+                "account",
+                "account",
+                "acc_1",
+                RECORDED,
+            ],
             [None, None],
         ),
         (
             ONBOARDING_COMPLETED,
             json!({ "accountId": "acc_1", "userId": "usr_1", "onboardingPath": "guest-account" }),
-            ["identity:onboarding:guest-account:acc_1:usr_1", "onboarding.completed", "identity", "acc_1", "account", "account", "acc_1", RECORDED],
+            [
+                "identity:onboarding:guest-account:acc_1:usr_1",
+                "onboarding.completed",
+                "identity",
+                "acc_1",
+                "account",
+                "account",
+                "acc_1",
+                RECORDED,
+            ],
             [None, None],
         ),
         (
             ONBOARDING_COMPLETED,
             json!({ "accountId": "acc_1", "userId": "usr_1", "onboardingPath": "invitation", "invitationId": "ivt_1" }),
-            ["identity:onboarding:invitation:ivt_1:usr_1", "onboarding.completed", "identity", "acc_1", "account", "invitation", "ivt_1", RECORDED],
+            [
+                "identity:onboarding:invitation:ivt_1:usr_1",
+                "onboarding.completed",
+                "identity",
+                "acc_1",
+                "account",
+                "invitation",
+                "ivt_1",
+                RECORDED,
+            ],
             [None, None],
         ),
         (
             SEARCH_STARTED,
             json!({ "accountId": "acc_1", "sessionId": "ses_1" }),
-            ["discovery:search-session:ses_1", "discovery.search-completed", "discovery", "acc_1", "account", "session", "ses_1", RECORDED],
+            [
+                "discovery:search-session:ses_1",
+                "discovery.search-completed",
+                "discovery",
+                "acc_1",
+                "account",
+                "session",
+                "ses_1",
+                RECORDED,
+            ],
             [None, None],
         ),
         (
             SHIPMENT_DELIVERED,
             json!({ "orderId": "ord_1", "buyerAccountId": "acc_1", "deliveredAt": AT }),
-            ["order:ord_1:delivered", "order.delivered", "fulfillment", "acc_1", "buyer", "order", "ord_1", AT],
+            [
+                "order:ord_1:delivered",
+                "order.delivered",
+                "fulfillment",
+                "acc_1",
+                "buyer",
+                "order",
+                "ord_1",
+                AT,
+            ],
             [None, None],
         ),
         (
             PAYMENT_CAPTURED,
             json!({ "paymentId": "pay_1", "buyerAccountId": "acc_1", "capturedAt": AT, "sourceContext": null }),
-            ["payment:pay_1:checkout.completed", "checkout.completed", "checkout", "acc_1", "buyer", "payment", "pay_1", AT],
+            [
+                "payment:pay_1:checkout.completed",
+                "checkout.completed",
+                "checkout",
+                "acc_1",
+                "buyer",
+                "payment",
+                "pay_1",
+                AT,
+            ],
             [None, None],
         ),
         (
             PAYMENT_CAPTURED,
             json!({ "paymentId": "pay_1", "buyerAccountId": "acc_1", "capturedAt": AT, "sourceContext": "checkout-recovery" }),
-            ["payment:pay_1:checkout.recovered", "checkout.recovered", "checkout", "acc_1", "buyer", "payment", "pay_1", AT],
+            [
+                "payment:pay_1:checkout.recovered",
+                "checkout.recovered",
+                "checkout",
+                "acc_1",
+                "buyer",
+                "payment",
+                "pay_1",
+                AT,
+            ],
             [None, None],
         ),
         (
             PAYOUT_COMPLETED,
             json!({ "payoutId": "po_1", "accountId": "acc_1", "completedAt": AT }),
-            ["settlement:payout.completed:po_1", "payout.completed", "settlement", "acc_1", "seller", "payout", "po_1", AT],
+            [
+                "settlement:payout.completed:po_1",
+                "payout.completed",
+                "settlement",
+                "acc_1",
+                "seller",
+                "payout",
+                "po_1",
+                AT,
+            ],
             [None, None],
         ),
         (
             SUPPORT_RESOLVED,
             json!({ "supportRequestId": "sr_1", "buyerAccountId": "acc_1", "flowType": "order-issue", "resolution": { "resolvedAt": AT } }),
-            ["support-request:sr_1:resolved", "support.request-resolved", "platform-operations", "acc_1", "buyer", "support-request", "sr_1", AT],
+            [
+                "support-request:sr_1:resolved",
+                "support.request-resolved",
+                "platform-operations",
+                "acc_1",
+                "buyer",
+                "support-request",
+                "sr_1",
+                AT,
+            ],
             [None, None],
         ),
         (
             SUPPORT_RESOLVED,
             json!({ "supportRequestId": "sr_1", "buyerAccountId": "acc_1", "flowType": "return-request", "resolution": { "resolvedAt": AT } }),
-            ["support-request:sr_1:resolved", "return.resolved", "platform-operations", "acc_1", "buyer", "return", "sr_1", AT],
+            [
+                "support-request:sr_1:resolved",
+                "return.resolved",
+                "platform-operations",
+                "acc_1",
+                "buyer",
+                "return",
+                "sr_1",
+                AT,
+            ],
             [None, None],
         ),
         (
             LISTING_PUBLISHED,
             json!({ "listingId": "lst_1", "sellerAccountId": "acc_1", "publishedAt": AT }),
-            ["marketplace:listing.published:lst_1", "listing.published", "marketplace", "acc_1", "seller", "listing", "lst_1", AT],
+            [
+                "marketplace:listing.published:lst_1",
+                "listing.published",
+                "marketplace",
+                "acc_1",
+                "seller",
+                "listing",
+                "lst_1",
+                AT,
+            ],
             [None, None],
         ),
         (
             OFFER_ACCEPTED,
             json!({ "offerId": "off_1", "sellerAccountId": "acc_1", "acceptedAt": AT }),
-            ["marketplace:offer.accepted:off_1", "offer.accepted", "marketplace", "acc_1", "seller", "offer", "off_1", AT],
+            [
+                "marketplace:offer.accepted:off_1",
+                "offer.accepted",
+                "marketplace",
+                "acc_1",
+                "seller",
+                "offer",
+                "off_1",
+                AT,
+            ],
             [None, None],
         ),
         (
             REVIEW_SUBMITTED,
             json!({ "reviewId": "rev_1", "authorAccountId": "acc_1", "authorRole": "buyer", "submittedAt": AT }),
-            ["review:rev_1:received", "reputation.review-received", "marketplace", "acc_1", "buyer", "review", "rev_1", AT],
+            [
+                "review:rev_1:received",
+                "reputation.review-received",
+                "marketplace",
+                "acc_1",
+                "buyer",
+                "review",
+                "rev_1",
+                AT,
+            ],
             [None, None],
         ),
         (
             ITEM_CREATED,
             json!({ "itemId": "inv_1", "accountId": "acc_1", "reasonCode": "ignored" }),
-            ["inventory:item.adjusted:evt_1", "inventory.item-adjusted", "inventory", "acc_1", "seller", "inventory-item", "inv_1", OCCURRED],
+            [
+                "inventory:item.adjusted:evt_1",
+                "inventory.item-adjusted",
+                "inventory",
+                "acc_1",
+                "seller",
+                "inventory-item",
+                "inv_1",
+                OCCURRED,
+            ],
             [None, None],
         ),
         (
             ITEM_ADJUSTED,
             json!({ "itemId": "inv_1", "accountId": "ignored", "reasonCode": "intake" }),
-            ["inventory:item.adjusted:evt_1", "inventory.item-adjusted", "inventory", "acc_audit", "seller", "inventory-item", "inv_1", OCCURRED],
+            [
+                "inventory:item.adjusted:evt_1",
+                "inventory.item-adjusted",
+                "inventory",
+                "acc_audit",
+                "seller",
+                "inventory-item",
+                "inv_1",
+                OCCURRED,
+            ],
             [None, Some("intake")],
         ),
     ] {
@@ -189,7 +333,11 @@ fn onboardings_key_and_entity_choose_separately() {
     // The entity is the invitation whenever there is one, even an empty one.
     assert_eq!(
         onboarding(json!("guest-account"), json!("ivt_1")),
-        ["identity:onboarding:guest-account:acc_1:usr_1", "account", "ivt_1"]
+        [
+            "identity:onboarding:guest-account:acc_1:usr_1",
+            "account",
+            "ivt_1"
+        ]
     );
     assert_eq!(
         onboarding(json!("invitation"), json!("")),
@@ -197,11 +345,19 @@ fn onboardings_key_and_entity_choose_separately() {
     );
     assert_eq!(
         onboarding(json!("invitation"), json!(null)),
-        ["identity:onboarding:invitation:null:usr_1", "invitation", "acc_1"]
+        [
+            "identity:onboarding:invitation:null:usr_1",
+            "invitation",
+            "acc_1"
+        ]
     );
     assert_eq!(
         onboarding(json!(["invitation"]), json!(null)),
-        ["identity:onboarding:guest-account:acc_1:usr_1", "account", "acc_1"]
+        [
+            "identity:onboarding:guest-account:acc_1:usr_1",
+            "account",
+            "acc_1"
+        ]
     );
 }
 
@@ -211,7 +367,10 @@ fn a_capture_without_its_own_source_context_records_nothing() {
     assert_eq!(planned(PAYMENT_CAPTURED, captured), Ok(None));
     for source in [json!("checkout"), json!(["checkout-recovery"]), json!(0)] {
         assert_eq!(
-            key(PAYMENT_CAPTURED, json!({ "paymentId": "pay_1", "sourceContext": source })),
+            key(
+                PAYMENT_CAPTURED,
+                json!({ "paymentId": "pay_1", "sourceContext": source })
+            ),
             "payment:pay_1:checkout.completed"
         );
     }
@@ -230,7 +389,10 @@ fn a_resolution_that_cannot_be_read_throws_first() {
         assert_eq!(row(SUPPORT_RESOLVED, data).unwrap()[7], None);
     }
     assert_eq!(
-        planned(SUPPORT_RESOLVED, json!({ "resolution": { "resolvedAt": {} } })),
+        planned(
+            SUPPORT_RESOLVED,
+            json!({ "resolution": { "resolvedAt": {} } })
+        ),
         Err(Stop::Coercion("resolvedAt"))
     );
 }
@@ -269,7 +431,10 @@ fn a_legacy_listing_is_written_only_when_every_member_holds() {
     own["listingId"] = json!("lst_1");
     own["sellerAccountId"] = json!("acc_1");
     own["publishedAt"] = json!(AT);
-    assert_eq!(key(LISTING_PUBLISHED, own.clone()), "marketplace:listing.published:lst_1");
+    assert_eq!(
+        key(LISTING_PUBLISHED, own.clone()),
+        "marketplace:listing.published:lst_1"
+    );
     for falsy in [json!(null), json!(""), json!(0), json!(false)] {
         own["sellerAccountId"] = falsy;
         assert_eq!(row(LISTING_PUBLISHED, own.clone()), written);
@@ -287,7 +452,10 @@ fn a_legacy_listing_is_written_only_when_every_member_holds() {
         ("subjectAccountId", json!(" \u{feff}")),
         ("subjectAccountId", json!(7)),
         ("subject", json!({ "entityType": "offer", "entityId": "x" })),
-        ("subject", json!({ "entityType": "listing", "entityId": "\n" })),
+        (
+            "subject",
+            json!({ "entityType": "listing", "entityId": "\n" }),
+        ),
         ("subject", json!([{ "entityType": "listing" }])),
         ("idempotencyKey", json!("")),
         ("outcomeOccurredAt", json!("")),
@@ -295,7 +463,11 @@ fn a_legacy_listing_is_written_only_when_every_member_holds() {
     ] {
         let mut fact = legacy();
         fact[name] = value;
-        assert_eq!(planned(LISTING_PUBLISHED, embedded(fact)), Ok(None), "{name}");
+        assert_eq!(
+            planned(LISTING_PUBLISHED, embedded(fact)),
+            Ok(None),
+            "{name}"
+        );
     }
     for fact in [json!(null), json!("x"), json!([legacy()])] {
         assert_eq!(planned(LISTING_PUBLISHED, embedded(fact)), Ok(None));
@@ -303,7 +475,10 @@ fn a_legacy_listing_is_written_only_when_every_member_holds() {
     // A time this port cannot judge stalls, but only once it decides the row.
     let mut fact = legacy();
     fact["outcomeOccurredAt"] = json!("Dec 1, 2026");
-    assert_eq!(planned(LISTING_PUBLISHED, embedded(fact.clone())), Err(Stop::Time));
+    assert_eq!(
+        planned(LISTING_PUBLISHED, embedded(fact.clone())),
+        Err(Stop::Time)
+    );
     fact["subjectKind"] = json!("buyer");
     assert_eq!(planned(LISTING_PUBLISHED, embedded(fact)), Ok(None));
 }
@@ -344,7 +519,10 @@ fn the_insert_and_handlers_are_the_incumbent_text() {
         "integrations/inventory" 1915 0x1b37_2392_9cfc_3651;
     };
     let lf = |text: &str| text.replace("\r\n", "\n");
-    assert_eq!(lf(files[0].1).matches(&format!("`{INSERT_SQL}`")).count(), 1);
+    assert_eq!(
+        lf(files[0].1).matches(&format!("`{INSERT_SQL}`")).count(),
+        1
+    );
     for (path, text, length, hash) in files {
         let text = lf(text);
         assert_eq!(
@@ -412,7 +590,8 @@ fn the_replays_match_the_worker_graph_contract() {
 /// truncated on reset, at the default revision and not awaited at bootstrap.
 #[test]
 fn the_context_declares_the_truncated_group() {
-    let manifest: Value = serde_json::from_str(include_str!("../../../../../context.json")).unwrap();
+    let manifest: Value =
+        serde_json::from_str(include_str!("../../../../../context.json")).unwrap();
     let named = |list: &str| -> Vec<Value> {
         manifest[list]
             .as_array()
@@ -426,13 +605,19 @@ fn the_context_declares_the_truncated_group() {
     let [group] = groups.as_slice() else {
         panic!("one csat outcome fact group");
     };
-    assert_eq!(group["sourceContextNames"], json!(REPLAYS.map(|r| r.source)));
+    assert_eq!(
+        group["sourceContextNames"],
+        json!(REPLAYS.map(|r| r.source))
+    );
     assert!(group.get("optionalSourceContextNames").is_none());
     assert!(group.get("projectionRevision").is_none());
     assert_eq!(group["resetStrategy"], json!("truncate-owned-tables"));
     assert_eq!(group["requiredDuringBootstrap"], json!(false));
     assert_eq!(group["ownedTables"], json!(OWNED_TABLES));
-    assert_eq!(TRUNCATE, format!("TRUNCATE TABLE {}", OWNED_TABLES.join(", ")));
+    assert_eq!(
+        TRUNCATE,
+        format!("TRUNCATE TABLE {}", OWNED_TABLES.join(", "))
+    );
     let subscriptions = named("eventSubscriptions");
     assert_eq!(subscriptions.len(), REPLAYS.len());
     for ((s, replay), order) in subscriptions.iter().zip(REPLAYS).zip(1..) {

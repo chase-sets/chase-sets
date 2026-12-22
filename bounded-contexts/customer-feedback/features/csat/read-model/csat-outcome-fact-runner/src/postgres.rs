@@ -200,7 +200,9 @@ mod tests {
 
     #[test]
     fn the_members_are_the_replays_in_their_orders() {
-        let keys = <Members as postgres::Members>::REPLAYS.iter().map(|r| r.checkpoint);
+        let keys = <Members as postgres::Members>::REPLAYS
+            .iter()
+            .map(|r| r.checkpoint);
         assert!(keys.eq(REPLAYS.iter().map(|r| r.checkpoint)));
         assert_eq!(
             <Members as postgres::Members>::ORDERS,

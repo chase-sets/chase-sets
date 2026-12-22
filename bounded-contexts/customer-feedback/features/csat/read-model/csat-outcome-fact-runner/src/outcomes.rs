@@ -68,7 +68,11 @@ pub struct Outcome {
 
 impl Outcome {
     /// The insert's binds, for the stored event's actor and account.
-    pub fn binds(self, performed_by: String, for_account: String) -> [Option<String>; PLACEHOLDERS] {
+    pub fn binds(
+        self,
+        performed_by: String,
+        for_account: String,
+    ) -> [Option<String>; PLACEHOLDERS] {
         let account = match self.account {
             Account::Payload(account) => account,
             Account::Audited => Some(for_account),
@@ -335,7 +339,10 @@ pub fn plan(row: &Fact) -> Result<Option<Outcome>, Stop> {
                 "platform-operations",
                 "buyer",
                 entity_type,
-                format!("support-request:{}:resolved", text(data, "supportRequestId")?),
+                format!(
+                    "support-request:{}:resolved",
+                    text(data, "supportRequestId")?
+                ),
                 "buyerAccountId",
                 "supportRequestId",
                 at?,
