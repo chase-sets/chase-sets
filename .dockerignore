@@ -242,6 +242,9 @@ infrastructure/**/target
 !bounded-contexts/identity/features/account-profile-reports/integrations/moderation/profile-redaction-runner/**/*.rs
 !bounded-contexts/identity/features/account-profile-reports/integrations/moderation/profile-redaction-runner/**/Cargo.toml
 !bounded-contexts/identity/features/account-profile-reports/integrations/moderation/profile-redaction-runner/**/Cargo.lock
+!bounded-contexts/identity/features/accounts/domain/native-account-state/**/*.rs
+!bounded-contexts/identity/features/accounts/domain/native-account-state/**/Cargo.toml
+!bounded-contexts/identity/features/accounts/domain/native-account-state/**/Cargo.lock
 !bounded-contexts/identity/features/accounts/read-model/account-runner/**/*.rs
 !bounded-contexts/identity/features/accounts/read-model/account-runner/**/Cargo.toml
 !bounded-contexts/identity/features/accounts/read-model/account-runner/**/Cargo.lock
@@ -251,6 +254,9 @@ infrastructure/**/target
 !bounded-contexts/identity/features/consents/read-model/consent-runner/**/*.rs
 !bounded-contexts/identity/features/consents/read-model/consent-runner/**/Cargo.toml
 !bounded-contexts/identity/features/consents/read-model/consent-runner/**/Cargo.lock
+!bounded-contexts/identity/features/founders-cohort/integrations/marketplace/founder-number-runner/**/*.rs
+!bounded-contexts/identity/features/founders-cohort/integrations/marketplace/founder-number-runner/**/Cargo.toml
+!bounded-contexts/identity/features/founders-cohort/integrations/marketplace/founder-number-runner/**/Cargo.lock
 !bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker/**/*.rs
 !bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker/**/Cargo.toml
 !bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker/**/Cargo.lock
@@ -617,9 +623,11 @@ bounded-contexts/fulfillment/features/shipments/read-model/shipment-page-runner/
 bounded-contexts/fulfillment/features/shipments/integrations/source/account-runner/**/target
 bounded-contexts/fulfillment/features/shipments/integrations/transactional-email/shipment-email-runner/**/target
 bounded-contexts/identity/features/account-profile-reports/integrations/moderation/profile-redaction-runner/**/target
+bounded-contexts/identity/features/accounts/domain/native-account-state/**/target
 bounded-contexts/identity/features/accounts/read-model/account-runner/**/target
 bounded-contexts/identity/features/api-keys/read-model/api-key-runner/**/target
 bounded-contexts/identity/features/consents/read-model/consent-runner/**/target
+bounded-contexts/identity/features/founders-cohort/integrations/marketplace/founder-number-runner/**/target
 bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker/**/target
 bounded-contexts/identity/features/founders-cohort/read-model/founder-claim-runner/**/target
 bounded-contexts/identity/features/invitations/read-model/invitation-runner/**/target

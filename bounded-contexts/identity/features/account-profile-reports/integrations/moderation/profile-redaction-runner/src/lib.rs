@@ -5,11 +5,12 @@
 //! `evolveAccount` and `decideProfileDisplayNameRedaction` do, and the two
 //! events it decides are appended together. See the README for what it does not
 //! cover.
+use chase_sets_identity_account_state::{Refused, Status, fold};
 use chase_sets_projection_runner::{
     Cascades, Fact, Replay,
     time::{self, Parsed},
 };
-use chase_sets_reported_content_facts::{Unread, action_recorded, strict_ulid};
+use chase_sets_reported_content_facts::{Unread, action_recorded};
 use serde_json::{Map, Value, json};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
@@ -35,23 +36,6 @@ pub const PROFILE_UPDATED: &str = "identity.account.profile-updated";
 const REDACTED_NAME: &str = "Name removed";
 /// The incumbent's `readCompleteStream` bound on an account's history.
 pub const HISTORY_MAX: i64 = 10_000;
-
-/// `accountEnforcementReasonCodes`.
-const REASONS: [&str; 6] = [
-    "policy-violation",
-    "fulfillment-failure",
-    "payment-risk",
-    "identity-verification",
-    "seller-requested",
-    "operator-other",
-];
-/// `accountEnforcementReversalReasonCodes`.
-const REVERSAL_REASONS: [&str; 4] = [
-    "appeal-upheld",
-    "issue-resolved",
-    "operator-error",
-    "operator-other",
-];
 
 pub const REPLAY: Replay = Replay {
     subscription: SUBSCRIPTION,
@@ -92,6 +76,15 @@ impl From<Unread> for Stop {
         match unread {
             Unread::Refused => Self::Poison,
             Unread::Time => Self::Unported,
+        }
+    }
+}
+
+impl From<Refused> for Stop {
+    fn from(refused: Refused) -> Self {
+        match refused {
+            Refused::Throws => Self::Poison,
+            Refused::Unported => Self::Unported,
         }
     }
 }
@@ -184,142 +177,6 @@ fn name_changed_at(history: &[Fact]) -> Result<Option<i64>, Stop> {
         }
     }
     Ok(changed_at)
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Status {
-    Active,
-    Suspended,
-    Closed,
-}
-
-/// One enforcement action. A closed reference holds only its support request.
-#[derive(PartialEq, Eq)]
-struct Enforcement<'a> {
-    /// The status it sets, which also tells its kind.
-    status: Status,
-    id: &'a str,
-    reason: &'a str,
-    request: Option<&'a str>,
-}
-
-/// The parts of `AccountState` a redaction reads.
-struct Account<'a> {
-    /// `state.id` and `state.name` as stored, `None` where that is undefined.
-    id: Option<&'a Value>,
-    name: Option<&'a Value>,
-    status: Status,
-    last: Option<Enforcement<'a>>,
-    used: Vec<&'a str>,
-}
-
-/// A plain object with exactly these members.
-fn closed<'a>(value: &'a Value, keys: &[&str]) -> Result<&'a Map<String, Value>, Stop> {
-    value
-        .as_object()
-        .filter(|data| data.len() == keys.len() && keys.iter().all(|key| data.contains_key(*key)))
-        .ok_or(Stop::Poison)
-}
-
-/// `parseAccountEnforcementEventData`: `None` for an event with no members,
-/// which predates enforcement records.
-fn enforcement(data: &Value, status: Status) -> Result<Option<Enforcement<'_>>, Stop> {
-    if data.as_object().is_some_and(Map::is_empty) {
-        return Ok(None);
-    }
-    let id = |value: &'_ Value, prefix| value.as_str().is_some_and(|id| strict_ulid(id, prefix));
-    let record = &closed(data, &["enforcement"])?["enforcement"];
-    let record = closed(
-        record,
-        &["version", "enforcementActionId", "reason", "reference"],
-    )?;
-    refuse(record["version"].as_f64() != Some(1.0))?;
-    refuse(!id(&record["enforcementActionId"], "enf"))?;
-    let allowed: &[&str] = match status {
-        Status::Active => &REVERSAL_REASONS,
-        Status::Suspended | Status::Closed => &REASONS,
-    };
-    let reason = record["reason"].as_str().unwrap_or("");
-    refuse(!allowed.contains(&reason))?;
-    let request = match &record["reference"] {
-        Value::Null => None,
-        reference => {
-            let reference = closed(reference, &["kind", "supportRequestId"])?;
-            refuse(reference["kind"] != "support-request")?;
-            refuse(!id(&reference["supportRequestId"], "sup"))?;
-            reference["supportRequestId"].as_str()
-        }
-    };
-    Ok(Some(Enforcement {
-        status,
-        id: record["enforcementActionId"].as_str().ok_or(Stop::Poison)?,
-        reason,
-        request,
-    }))
-}
-
-impl<'a> Account<'a> {
-    /// `evolveAccountEnforcement`. The same action again changes nothing.
-    fn enforced(&mut self, data: &'a Value, status: Status) -> Result<(), Stop> {
-        let Some(action) = enforcement(data, status)? else {
-            self.status = status;
-            return Ok(());
-        };
-        if self.last.as_ref() == Some(&action) {
-            return Ok(());
-        }
-        refuse(self.used.contains(&action.id))?;
-        refuse(match status {
-            Status::Suspended => self.status != Status::Active,
-            Status::Active => self.status != Status::Suspended,
-            Status::Closed => self.status == Status::Closed,
-        })?;
-        self.status = status;
-        self.used.push(action.id);
-        self.last = Some(action);
-        Ok(())
-    }
-}
-
-/// `evolveAccount` over the account's stream, with every check it throws on.
-fn fold(history: &[Fact]) -> Result<Account<'_>, Stop> {
-    let mut account = Account {
-        id: Some(&Value::Null),
-        name: Some(&Value::Null),
-        status: Status::Active,
-        last: None,
-        used: Vec::new(),
-    };
-    for event in history {
-        let data = &event.payload;
-        match event.kind.as_str() {
-            CREATED => {
-                account = Account {
-                    id: data.get("accountId"),
-                    name: data.get("name"),
-                    status: Status::Active,
-                    last: None,
-                    used: Vec::new(),
-                };
-            }
-            PROFILE_UPDATED => account.name = data.get("name"),
-            "identity.account.suspended" => account.enforced(data, Status::Suspended)?,
-            "identity.account.reactivated" => account.enforced(data, Status::Active)?,
-            "identity.account.closed" => account.enforced(data, Status::Closed)?,
-            // The incumbent sorts badges by `localeCompare`, which throws on
-            // some values that are not text and never sees others.
-            "identity.account.badge-assigned" => {
-                if data.get("badgeKey").is_some_and(|badge| !badge.is_string()) {
-                    return Err(Stop::Unported);
-                }
-            }
-            REDACTED
-            | "identity.account.founders-window-opened"
-            | "identity.account.badge-removed" => {}
-            _ => return Err(Stop::Poison),
-        }
-    }
-    Ok(account)
 }
 
 /// The events a command decides over its account's complete history, none for

@@ -1,0 +1,189 @@
+//! Identity's `evolveAccount`, for the native reactions that decide over an
+//! account's stream. See the README for what it keeps.
+use chase_sets_projection_runner::Fact;
+use chase_sets_reported_content_facts::strict_ulid;
+use serde_json::{Map, Value};
+
+#[cfg(test)]
+mod tests;
+
+/// The badge a founder claim assigns.
+pub const FOUNDING: &str = "founding-account";
+
+/// `accountEnforcementReasonCodes`.
+const REASONS: [&str; 6] = [
+    "policy-violation",
+    "fulfillment-failure",
+    "payment-risk",
+    "identity-verification",
+    "seller-requested",
+    "operator-other",
+];
+/// `accountEnforcementReversalReasonCodes`.
+const REVERSAL_REASONS: [&str; 4] = [
+    "appeal-upheld",
+    "issue-resolved",
+    "operator-error",
+    "operator-other",
+];
+
+/// A stored history this port does not fold.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// The incumbent's fold throws.
+    Throws,
+    /// A badge that is not text.
+    Unported,
+}
+
+fn refuse(refused: bool) -> Result<(), Refused> {
+    if refused { Err(Refused::Throws) } else { Ok(()) }
+}
+
+/// `state.status`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Active,
+    Suspended,
+    Closed,
+}
+
+/// One enforcement action. A closed reference holds only its support request.
+#[derive(Debug, PartialEq, Eq)]
+struct Enforcement<'a> {
+    /// The status it sets, which also tells its kind.
+    status: Status,
+    id: &'a str,
+    reason: &'a str,
+    request: Option<&'a str>,
+}
+
+/// The parts of `AccountState` a native command reads.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Account<'a> {
+    /// `state.id` and `state.name` as stored, `None` where that is undefined.
+    pub id: Option<&'a Value>,
+    pub name: Option<&'a Value>,
+    pub status: Status,
+    /// Whether `state.foundersWindow` is set.
+    pub founders_window: bool,
+    /// Whether `state.badges` holds `founding-account`.
+    pub founding: bool,
+    last: Option<Enforcement<'a>>,
+    used: Vec<&'a str>,
+}
+
+/// A plain object with exactly these members.
+fn closed<'a>(value: &'a Value, keys: &[&str]) -> Result<&'a Map<String, Value>, Refused> {
+    value
+        .as_object()
+        .filter(|data| data.len() == keys.len() && keys.iter().all(|key| data.contains_key(*key)))
+        .ok_or(Refused::Throws)
+}
+
+/// `parseAccountEnforcementEventData`: `None` for an event with no members,
+/// which predates enforcement records.
+fn enforcement(data: &Value, status: Status) -> Result<Option<Enforcement<'_>>, Refused> {
+    if data.as_object().is_some_and(Map::is_empty) {
+        return Ok(None);
+    }
+    let id = |value: &'_ Value, prefix| value.as_str().is_some_and(|id| strict_ulid(id, prefix));
+    let record = &closed(data, &["enforcement"])?["enforcement"];
+    let record = closed(
+        record,
+        &["version", "enforcementActionId", "reason", "reference"],
+    )?;
+    refuse(record["version"].as_f64() != Some(1.0))?;
+    refuse(!id(&record["enforcementActionId"], "enf"))?;
+    let allowed: &[&str] = match status {
+        Status::Active => &REVERSAL_REASONS,
+        Status::Suspended | Status::Closed => &REASONS,
+    };
+    let reason = record["reason"].as_str().unwrap_or("");
+    refuse(!allowed.contains(&reason))?;
+    let request = match &record["reference"] {
+        Value::Null => None,
+        reference => {
+            let reference = closed(reference, &["kind", "supportRequestId"])?;
+            refuse(reference["kind"] != "support-request")?;
+            refuse(!id(&reference["supportRequestId"], "sup"))?;
+            reference["supportRequestId"].as_str()
+        }
+    };
+    Ok(Some(Enforcement {
+        status,
+        id: record["enforcementActionId"].as_str().ok_or(Refused::Throws)?,
+        reason,
+        request,
+    }))
+}
+
+impl<'a> Account<'a> {
+    fn new(id: Option<&'a Value>, name: Option<&'a Value>) -> Self {
+        Self {
+            id,
+            name,
+            status: Status::Active,
+            founders_window: false,
+            founding: false,
+            last: None,
+            used: Vec::new(),
+        }
+    }
+
+    /// `evolveAccountEnforcement`. The same action again changes nothing.
+    fn enforced(&mut self, data: &'a Value, status: Status) -> Result<(), Refused> {
+        let Some(action) = enforcement(data, status)? else {
+            self.status = status;
+            return Ok(());
+        };
+        if self.last.as_ref() == Some(&action) {
+            return Ok(());
+        }
+        refuse(self.used.contains(&action.id))?;
+        refuse(match status {
+            Status::Suspended => self.status != Status::Active,
+            Status::Active => self.status != Status::Suspended,
+            Status::Closed => self.status == Status::Closed,
+        })?;
+        self.status = status;
+        self.used.push(action.id);
+        self.last = Some(action);
+        Ok(())
+    }
+}
+
+fn founding(badge: Option<&Value>) -> bool {
+    badge.and_then(Value::as_str) == Some(FOUNDING)
+}
+
+/// `evolveAccount` over the account's stream, with every check it throws on.
+pub fn fold(history: &[Fact]) -> Result<Account<'_>, Refused> {
+    let mut account = Account::new(Some(&Value::Null), Some(&Value::Null));
+    for event in history {
+        let data = &event.payload;
+        match event.kind.as_str() {
+            "identity.account.created" => {
+                account = Account::new(data.get("accountId"), data.get("name"));
+            }
+            "identity.account.profile-updated" => account.name = data.get("name"),
+            "identity.account.suspended" => account.enforced(data, Status::Suspended)?,
+            "identity.account.reactivated" => account.enforced(data, Status::Active)?,
+            "identity.account.closed" => account.enforced(data, Status::Closed)?,
+            // The incumbent sorts badges by `localeCompare`, which throws on
+            // some values that are not text and never sees others.
+            "identity.account.badge-assigned" => {
+                let badge = data.get("badgeKey");
+                if badge.is_some_and(|badge| !badge.is_string()) {
+                    return Err(Refused::Unported);
+                }
+                account.founding |= founding(badge);
+            }
+            "identity.account.badge-removed" => account.founding &= !founding(data.get("badgeKey")),
+            "identity.account.founders-window-opened" => account.founders_window = true,
+            "identity.account.display-name-redacted" => {}
+            _ => return Err(Refused::Throws),
+        }
+    }
+    Ok(account)
+}

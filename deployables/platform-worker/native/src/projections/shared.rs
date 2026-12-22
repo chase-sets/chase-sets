@@ -252,6 +252,9 @@ groups! {
     "founders-window" => chase_sets_commercial_terms_founders_window_runner,
         reaction: FoundersWindow,
         streams: &[];
+    "founder-number" => chase_sets_identity_founder_number_runner,
+        reaction: FounderNumber,
+        streams: &[];
     "order-page" => chase_sets_ordering_order_page_runner,
         group: Orders, replay: ORDER_REPLAY,
         signals: Orders,

@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/identity/features/founders-cohort/integrations/marketplace/founder-number-runner",
+  "holds": "Binds Identity's founder claim reaction to the shared runner's handler, which takes the account's lock and appends the claim's events.",
+  "manifest": "0000000000000000000000000000000000000000000000000000000000000000",
+  "consumers": {
+    "examples/identity_founder_number_runner_parity.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/lib.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/postgres.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/tests.rs": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

@@ -181,9 +181,6 @@ fn the_rules_are_the_incumbent_text() {
     let domain = include_str!("../../../../../accounts/domain/domain.ts");
     let fences = include_str!("../../../../../account-management/api/fences.ts");
     let epochs = include_str!("../../../../../accounts/api/owner-epochs.ts");
-    let facts = include_str!(
-        "../../../../../../../../contracts/event-core/public-event-payloads/identity.ts"
-    );
     let pins = [
         (
             reaction,
@@ -193,39 +190,9 @@ fn the_rules_are_the_incumbent_text() {
         ),
         (
             domain,
-            "export const initialAccountState",
-            "export const accountBadgeKeys",
-            0xee7c_6f71_4a7b_6dcf,
-        ),
-        (
-            domain,
             "export const redactedAccountDisplayName",
             "export type AccountSuspendedEvent",
             0xc075_39eb_1a02_4515,
-        ),
-        (
-            domain,
-            "export const evolveAccount",
-            "// An account's legal",
-            0xe329_9b1b_9c50_4661,
-        ),
-        (
-            domain,
-            "export function parseAccountEnforcementData",
-            "function parseNewAccountEnforcementData",
-            0x987a_9e63_cde5_2e04,
-        ),
-        (
-            domain,
-            "function parseAccountEnforcementReference(",
-            "function normalizeIsoTimestamp(",
-            0xd6b2_6665_b986_429f,
-        ),
-        (
-            domain,
-            "function sortAccountBadges(",
-            "",
-            0x385d_7c39_4a2e_ef69,
         ),
         (
             fences,
@@ -244,12 +211,6 @@ fn the_rules_are_the_incumbent_text() {
             "export const identityAuthorityEventClassification",
             "export function identityOwnerKey(",
             0x4840_cad2_a3fe_fe1d,
-        ),
-        (
-            facts,
-            "export const accountEnforcementReasonCodes",
-            "export type AccountEnforcementReference ",
-            0xa5cd_d7e8_5bec_8b1f,
         ),
     ];
     let changed: Vec<_> = pins

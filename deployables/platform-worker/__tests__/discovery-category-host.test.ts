@@ -1006,6 +1006,7 @@ describe("Discovery category host configuration", () => {
       "moderate-profile",
       "evidence-erasure",
       "founders-window",
+      "founder-number",
       "order-page",
       "ship-cancel",
       "listing-supply",

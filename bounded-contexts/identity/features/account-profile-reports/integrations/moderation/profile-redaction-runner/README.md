@@ -37,8 +37,9 @@ be wrong.
   a legal name, a history over 10,000 events, or one its stream head disagrees
   with.
 
-The plan is `command` and `decide` in `src/lib.rs`; the read and the append are
-the shared runner's `postgres::append`.
+The plan is `command` and `decide` in `src/lib.rs` over the shared
+`chase-sets-identity-account-state` fold; the read and the append are the shared
+runner's `postgres::append`.
 
 ## Differences from the incumbent
 
