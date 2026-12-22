@@ -476,7 +476,13 @@ fn a_stored_removal_the_aggregate_refuses_quarantines() {
         ),
     ] {
         let history = listed(vec![refused]);
-        assert_eq!(over(&history), Err(Stop::Poison), "{} {}", history[2].kind, history[2].payload);
+        assert_eq!(
+            over(&history),
+            Err(Stop::Poison),
+            "{} {}",
+            history[2].kind,
+            history[2].payload
+        );
     }
     // Off sale, repeated, or before the listing exists.
     let again = || event("published", json!({}));
@@ -534,7 +540,13 @@ fn a_history_the_aggregate_refuses_quarantines() {
         channel_only(json!({ "note": "x" })),
     ] {
         let history = listed(vec![refused]);
-        assert_eq!(over(&history), Err(Stop::Poison), "{} {}", history[2].kind, history[2].payload);
+        assert_eq!(
+            over(&history),
+            Err(Stop::Poison),
+            "{} {}",
+            history[2].kind,
+            history[2].payload
+        );
     }
     let hashed = json!({ "assetSet": { "sourceHash": "abc" } });
     for kept in [

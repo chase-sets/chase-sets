@@ -704,10 +704,10 @@ it.skipIf(!config)(
         const first = await directed("A");
         await directed("A", { actionId: first });
         await directed("A", { operatorUserId: null });
-        await directed("B", { operatorUserId: null });
+        const second = await directed("B", { operatorUserId: null });
         await directed("C");
         await directed("D");
-        await directed(
+        const traced = await directed(
           "E",
           { directedAt: "2026-12-02T12:00:00.5+02:00" },
           {
@@ -719,7 +719,7 @@ it.skipIf(!config)(
             },
           },
         );
-        await directed("F");
+        const unnamed = await directed("F");
         // Another type, which the reaction does not take.
         await operations.appendToStream({
           streamId: content("A"),
@@ -737,9 +737,9 @@ it.skipIf(!config)(
         await parity();
         expect(await removed()).toEqual([
           ["A", first, "2026-12-02T10:00:00.000Z"],
-          ["B", typed("rca", "3"), "2026-12-02T10:00:00.000Z"],
-          ["E", typed("rca", "6"), "2026-12-02T12:00:00.5+02:00"],
-          ["F", typed("rca", "7"), "2026-12-02T10:00:00.000Z"],
+          ["B", second, "2026-12-02T10:00:00.000Z"],
+          ["E", traced, "2026-12-02T12:00:00.5+02:00"],
+          ["F", unnamed, "2026-12-02T10:00:00.000Z"],
         ]);
         expect((await events(native)).filter((event) => event.trace_id !== null)).toMatchObject([
           { stream_id: listing("E"), trace_id: "4bf92f3577b34da6a3ce929d0e0e4736" },

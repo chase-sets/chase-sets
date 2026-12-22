@@ -41,9 +41,9 @@ pub(crate) async fn pass<P: Projection>(
 
 /// How a handler's failure is recorded: a rejection quarantines the stream, an
 /// exhausted transaction budget may escalate, and anything else retries. An
-/// append whose owner predicate did not settle escalates as the budget does:
-/// it is retried, then quarantined once its application is a minute old. The
-/// incumbent quarantines it on its second attempt.
+/// append whose owner predicate is still open after its second try escalates as
+/// the budget does: later passes retry it, and it is quarantined once its
+/// application is a minute old. The incumbent quarantines it at once.
 pub(crate) fn classify(config: &Replay, err: &Error) -> SubscriptionHandlerFailure<'static> {
     SubscriptionHandlerFailure {
         kind: match err {

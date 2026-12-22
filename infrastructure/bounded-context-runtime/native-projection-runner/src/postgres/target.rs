@@ -31,6 +31,8 @@ pub(crate) struct Target<'a, P> {
     /// The owner predicate the last fact's append could not close, settled once
     /// that fact has rolled back.
     unsettled: Option<String>,
+    /// Whether the last rollback settled one, so its fact is applied once more.
+    settled: bool,
 }
 impl<'a, P: Projection> Target<'a, P> {
     pub(super) async fn new(
@@ -100,6 +102,7 @@ impl<'a, P: Projection> Target<'a, P> {
             source: None,
             on_rejection: None,
             unsettled: None,
+            settled: false,
         })
     }
     /// Lets this target's handlers ask whether a source projection has applied
@@ -249,12 +252,14 @@ impl<'a, P: Projection> Target<'a, P> {
                     .batch_execute("ROLLBACK")
                     .await
                     .map_err(|_| Error::Drain)?;
-                let settled = match self.unsettled.take() {
+                let unsettled = self.unsettled.take();
+                let settled = match &unsettled {
                     Some(key) => {
-                        predicate::settle(self.session.db.client(), self.active, &key).await
+                        predicate::settle(self.session.db.client(), self.active, key).await
                     }
                     None => Ok(()),
                 };
+                self.settled = unsettled.is_some() && settled.is_ok();
                 // A settlement confirms the end of each of its transactions,
                 // unless it reports a drain.
                 if settled != Err(Error::Drain) {
@@ -414,6 +419,9 @@ impl<P: Projection> SubscriptionApplicationTransaction<Fact> for Target<'_, P> {
     }
     async fn rollback(&mut self) -> Result<(), Error> {
         self.undo().await
+    }
+    fn cleared(&mut self) -> bool {
+        std::mem::take(&mut self.settled)
     }
     async fn apply(&mut self, e: &Fact) -> Result<SubscriptionHandlerProgress, Error> {
         self.project(e, true, false)
