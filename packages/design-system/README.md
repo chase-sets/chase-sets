@@ -279,6 +279,12 @@ scripts are responsible for proving those assertions across every contract
 viewport, theme, motion mode, forced-colors mode, and loading/ready/empty/error
 state. A route is not visually adopted by listing its path alone.
 
+Each route must also declare `stateCoverage` for all four states. Use
+`"required"` when the capture script renders and records the state. Use an
+object with `status: "not-applicable"` and a specific `reason` only when that
+state cannot occur for the route's contract. This keeps intentional gaps
+visible and prevents a route from silently claiming coverage it does not have.
+
 Use `packages/design-system/src/` as the canonical component inventory. Avoid maintaining hand-written component lists that can drift from exports.
 
 ## Motion

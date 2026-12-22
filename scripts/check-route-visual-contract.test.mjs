@@ -60,4 +60,18 @@ describe("route visual contract", () => {
       }
     }
   });
+
+  it("requires every contract state to be evidenced or explicitly explained as not applicable", () => {
+    const contract = JSON.parse(
+      readFileSync(path.resolve("packages/design-system/ROUTE_VISUAL_CONTRACT.json"), "utf8"),
+    );
+    for (const route of contract.routes) {
+      expect(Object.keys(route.stateCoverage).sort()).toEqual(["empty", "error", "loading", "ready"]);
+      for (const state of Object.keys(route.stateCoverage)) {
+        const policy = route.stateCoverage[state];
+        if (policy === "required") expect(route.stateEvidence[state].length).toBeGreaterThan(0);
+        else expect(policy).toMatchObject({ status: "not-applicable" });
+      }
+    }
+  });
 });
