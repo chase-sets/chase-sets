@@ -25340,9 +25340,7 @@ fn automatic_sales_api(method: &str, id: &str, body: &str) -> Response {
 /// one known only by its TCGplayer number and two more, T-CHECK sold during a stock read and is
 /// matched to stock, and T-REST has every other reason and no item.
 fn orders_to_check(answered: Option<&str>) -> Value {
-    let item = |title: Option<&str>, description: Option<&str>, stock: Option<&str>| {
-        json!({ "title": title, "description": description, "productId": "8801", "quantity": 2, "inventoryItemId": stock })
-    };
+    let item = |title: Option<&str>, description: Option<&str>, stock: Option<&str>| json!({ "title": title, "description": description, "productId": "8801", "quantity": 2, "inventoryItemId": stock });
     let orders = [
         json!({ "orderNumber": "T-UNMAPPED", "soldAt": "2026-12-21T15:30:00.000Z", "reasons": ["unmapped"], "moreItems": 2,
                 "items": [item(Some("Umbreon"), Some("Neo Discovery · 13/75 · Near Mint"), None), item(None, None, None)] }),

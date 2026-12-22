@@ -21,8 +21,8 @@ use crate::{
     app::url,
     channels::{
         AutomaticSalesForm, CONNECTOR_EXTENSION_IDS, ChannelsScreen, ConnectForm, ConnectionForm, ConnectionScreen, IngestForm,
-        ListPlace, ManualSaid, ManualSyncForm, OrderAnswerForm, PairingPanel, PublicationForm, PublicationPlace,
-        PublicationSaid, PublicationScreen, STATUSES, SalesPanel, SalesRefusal, actions,
+        ListPlace, ManualSaid, ManualSyncForm, OrderAnswerForm, PairingPanel, PublicationForm, PublicationPlace, PublicationSaid,
+        PublicationScreen, STATUSES, SalesPanel, SalesRefusal, actions,
     },
     ebay::{
         EbayForm, EbayOrderForm, EbayPlace, EbaySalesScreen, EbayScreen, EbayState, MAX_PAIRS, POLICY_TYPES, SetupRefusal,
