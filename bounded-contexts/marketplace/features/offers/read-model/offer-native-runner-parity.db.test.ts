@@ -899,8 +899,8 @@ it.skipIf(!config)(
         console.info("g, h: operator rebuild, and a foreign-key dependent refuses the truncate");
 
         // The incumbent throws over an acceptance without its evidence and over
-        // a null option; PostgreSQL rejects the rest, the last an account id
-        // that names no realtime topic. Each quarantines its stream on both
+        // a null option; PostgreSQL rejects the rest, except the last, whose
+        // account id the realtime topic policy refuses. Each quarantines its stream on both
         // sides with nothing written or patched, and later facts on it are
         // deferred while another stream moves.
         await accepted("ofr_q01", { listingEvidenceSnapshot: undefined });
@@ -1021,37 +1021,39 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS = ["empty=applied 0 0",
-        "a=applied 37 35",
-        "a-wakes=11",
-        "a-patches=185",
-        "b-incumbent=1",
-        "b-native=applied 39 1",
-        "f-steps=reset,completed",
-        "f-incumbent=completed",
-        "f-replayed-patches=0",
-        "f-generation={\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":4}",
-        "f-current=current",
-        "f-after=applied 39 0",
-        "g-steps=reset,completed",
-        "g-after=applied 39 0",
-        "h-rebuild=recovery stalled",
-        "d=applied 51 12",
-        "d-blocked=[[\"marketplace.offer-ofr_q01\",0],[\"marketplace.offer-ofr_q02\",0],[\"marketplace.offer-ofr_q03\",1],[\"marketplace.offer-ofr_q04\",0],[\"marketplace.offer-ofr_q05\",0],[\"marketplace.offer-ofr_q06\",0],[\"marketplace.offer-ofr_q07\",0],[\"marketplace.offer-ofr_q08\",0],[\"marketplace.offer-ofr_q09\",0],[\"marketplace.offer-ofr_q10\",0]]",
-        "d-retry=still blocked",
-        "d-retry-none=already resolved",
-        "d-retry-incumbent=still-blocked",
-        "c-native=page refused",
-        "c-incumbent=1",
-        "c-resume=applied 52 0",
-        "o-native=page refused",
-        "o-incumbent=1",
-        "o-resume=applied 53 0",
-        "r-native=page refused",
-        "r-incumbent=1",
-        "r-resume=applied 54 0",
-        "e-steps=reset,recovery database error",
-        "e-native-c=transient",
-        "e-native-checkpoint=-1",
-        "e-incumbent=Projection group 'marketplace.marketplace-offer-projection' cannot complete rebuild with blocked streams.",
-        "e-generation=[{\"state\":\"rebuilding\",\"rebuilding\":true,\"projection_revision\":4},{\"state\":\"rebuilding\",\"rebuilding\":true,\"projection_revision\":4}]"];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  "a=applied 37 35",
+  "a-wakes=11",
+  "a-patches=185",
+  "b-incumbent=1",
+  "b-native=applied 39 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  "f-replayed-patches=0",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":4}',
+  "f-current=current",
+  "f-after=applied 39 0",
+  "g-steps=reset,completed",
+  "g-after=applied 39 0",
+  "h-rebuild=recovery stalled",
+  "d=applied 51 12",
+  'd-blocked=[["marketplace.offer-ofr_q01",0],["marketplace.offer-ofr_q02",0],["marketplace.offer-ofr_q03",1],["marketplace.offer-ofr_q04",0],["marketplace.offer-ofr_q05",0],["marketplace.offer-ofr_q06",0],["marketplace.offer-ofr_q07",0],["marketplace.offer-ofr_q08",0],["marketplace.offer-ofr_q09",0],["marketplace.offer-ofr_q10",0]]',
+  "d-retry=still blocked",
+  "d-retry-none=already resolved",
+  "d-retry-incumbent=still-blocked",
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 52 0",
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 53 0",
+  "r-native=page refused",
+  "r-incumbent=1",
+  "r-resume=applied 54 0",
+  "e-steps=reset,recovery database error",
+  "e-native-c=transient",
+  "e-native-checkpoint=-1",
+  "e-incumbent=Projection group 'marketplace.marketplace-offer-projection' cannot complete rebuild with blocked streams.",
+  'e-generation=[{"state":"rebuilding","rebuilding":true,"projection_revision":4},{"state":"rebuilding","rebuilding":true,"projection_revision":4}]',
+];
