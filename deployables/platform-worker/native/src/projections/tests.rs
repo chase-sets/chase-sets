@@ -875,6 +875,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_pricing_forecast_ledger_runner::REPLAY.subscription,
             chase_sets_pricing_forecast_ledger_runner::STREAM_PREFIXES,
         ),
+        // The Pricing repricing evaluation group reads its own context.
+        (
+            "repricing-eval",
+            chase_sets_pricing_repricing_evaluation_runner::REPLAY.subscription,
+            chase_sets_pricing_repricing_evaluation_runner::STREAM_PREFIXES,
+        ),
         // The Payments fraud alert group reads its own context.
         (
             "fraud-alert",
