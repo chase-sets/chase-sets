@@ -71,7 +71,13 @@ async fn show(
     };
     let (t, p): (ChannelsMsg, Pilot) = (req.t(), req.t());
     let title = p.listing_differences_title(provider_word(t, &differences.provider_key)).to_string();
-    let screen = DifferencesScreen { id: id.to_owned(), differences, manage: viewer.actor.can(CHANNELS_MANAGE), said, noticed: req.notice().is_some(), };
+    let screen = DifferencesScreen {
+        id: id.to_owned(),
+        differences,
+        manage: viewer.actor.can(CHANNELS_MANAGE),
+        said,
+        noticed: req.notice().is_some(),
+    };
     if let Some(script) = req.action() {
         return script.patch_with_status(status, html! { <ListingDifferencesPage t={t} p={p} screen={&screen} /> });
     }
