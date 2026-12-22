@@ -835,12 +835,6 @@ it.skipIf(!config)(
         await leased(c, "support-shipment-source-setup", (ctx) =>
           rebuildProjectionGroup(incumbent(db, source).group, ctx),
         );
-      // A page that rolls back an append spends positions, which the incumbent
-      // did not.
-      const unspend = () =>
-        native.query(
-          "SELECT setval('event_store_events_global_position_seq',(SELECT max(global_position) FROM event_store_events))",
-        );
       async function parity() {
         const appended = await events(native);
         expect(appended).toEqual(await events(inc));
@@ -1126,7 +1120,10 @@ it.skipIf(!config)(
         await native.query(
           "DROP TRIGGER refuse_completion ON event_subscription_applications; DROP FUNCTION refuse_completion()",
         );
-        await unspend();
+        // The refused append spent positions, which the incumbent did not.
+        await native.query(
+          "SELECT setval('event_store_events_global_position_seq',(SELECT max(global_position) FROM event_store_events))",
+        );
         note("k-again", await probe());
         await ts();
         await parity();
@@ -1146,11 +1143,11 @@ it.skipIf(!config)(
         await delivered("t2", { deliveredAt: "8 July 2026" });
         note("t-time", await probe());
         await correct(parcel("t2"), { deliveredAt: day(8) });
+        note("t-timed", await probe());
         await opened("t3");
         await intake("t3", { remedyId: 7 });
         note("t-remedy", await probe());
         await correct(parcel("t3"), { remedyId: "rmd_1" });
-        await unspend();
         note("t-corrected", await probe());
         expect(await quarantined()).toEqual([]);
         await ts();
