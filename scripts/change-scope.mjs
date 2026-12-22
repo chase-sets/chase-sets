@@ -488,6 +488,21 @@ const clusterPreviewScriptPatterns = [
   /^scripts\/apply-digitalocean-database-grant\.mjs$/,
 ];
 const clusterPreviewWorkflowPatterns = [/^\.github\/workflows\/platform-pr\.yml$/];
+// The native-crate test job is CI-only. Keep its selector and tests out of the
+// disposable cluster-preview lane, while leaving every other platform-pr edit
+// on the conservative preview path. Requiring the selector or its test makes a
+// classifier-only edit unable to opt itself out accidentally.
+const nativeCrateCiOnlyFiles = new Set([
+  ".github/workflows/platform-pr.yml",
+  "scripts/lib/native-crate-test-scope.mjs",
+  "scripts/native-crate-test-scope.test.mjs",
+  "scripts/change-scope.mjs",
+  "scripts/change-scope.test.mjs",
+]);
+const nativeCrateCiSelectorFiles = new Set([
+  "scripts/lib/native-crate-test-scope.mjs",
+  "scripts/native-crate-test-scope.test.mjs",
+]);
 const exposurePosturePatterns = {
   "public-marketplace-launch": [
     /^scripts\/marketplace-(?:launch|production|promotion|public-presence)/,
@@ -681,6 +696,11 @@ export function classifyChanges({
     (workspace) => workspace.root === "bounded-contexts" && workspace.dirName === "public-presence",
   )?.name;
 
+  const nativeCrateCiOnly =
+    normalizedFiles.includes(".github/workflows/platform-pr.yml") &&
+    normalizedFiles.some((filePath) => nativeCrateCiSelectorFiles.has(filePath)) &&
+    normalizedFiles.every((filePath) => nativeCrateCiOnlyFiles.has(filePath));
+
   for (const filePath of normalizedFiles) {
     catalogUatSyntheticChanged ||= matchesAny(filePath, catalogUatSyntheticPatterns);
     cortenMarketplaceBrowserChanged ||=
@@ -761,7 +781,7 @@ export function classifyChanges({
     schedulerOwnedArtifactChanged ||= schedulerOwnedArtifacts.has(filePath);
     deploymentScriptChanged ||= matchesAny(filePath, deploymentScriptPatterns);
     clusterPreviewScriptChanged ||= matchesAny(filePath, clusterPreviewScriptPatterns);
-    clusterPreviewWorkflowChanged ||= matchesAny(filePath, clusterPreviewWorkflowPatterns);
+    clusterPreviewWorkflowChanged ||= matchesAny(filePath, clusterPreviewWorkflowPatterns) && !nativeCrateCiOnly;
     workflowChanged ||= matchesAny(filePath, workflowLintScriptPatterns);
     scriptOrConfigChanged ||=
       filePath.startsWith("scripts/") || rootRuntimeChanged || rootTestTypecheckChanged || rootTestConfigChanged;
