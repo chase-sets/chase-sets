@@ -241,11 +241,12 @@ export const doksWorkerInventoryHostEnv = [
 
 // Staging also hands the host Identity's single-source groups on a direct Identity binding, Catalog's
 // single-source groups on the Catalog binding the host always has, and Discovery's Google Shopping feed rows
-// (from Catalog into Discovery, both bindings the host always has). Their read-only censuses came back clean in staging and
-// production on 2026-12-20, and Catalog's reference data, dimension, blueprint, component, display template,
-// alias, admin page, catalog item and product measures groups on 2026-12-21. For a census, parents come before
-// the groups whose rows reference them: Catalog's categories, blueprints and components before the admin page groups, and catalog items before product measures. No Identity read model
-// references another group's table.
+// (from Catalog into Discovery, both bindings the host always has). Their read-only censuses came back clean in
+// staging and production on 2026-12-20, and Catalog's reference data, dimension, blueprint, component, display
+// template, alias, admin page, catalog item and product measures groups on 2026-12-21. For a census, parents
+// come before the groups whose rows reference them: Catalog's categories, blueprints and components before the
+// admin page groups, and catalog items before product measures. No Identity read model references another
+// group's table.
 export const doksStagingNativeProjectionGroups = [
   ...doksInventoryNativeProjectionGroups,
   "identity-user",
