@@ -106,12 +106,13 @@ type Deps = Readonly<{
   /** Reads the addresses a channel keeps. Without it, those orders get no label here. */
   shipTo?: ChannelAddressPort["channelShipToResolver"];
   /**
-   * The ids of the seller's confirmed batches in this tenant that still have a package whose
-   * purchase is not closed, newest first. Closed batches are left out before the limit applies.
+   * The seller's confirmed batches in this tenant that still have a package whose purchase is not
+   * closed, or bought packages not yet marked shipped, newest first. The rest are left out before
+   * the limit applies.
    */
   unfinishedBatches?: (
     input: Readonly<{ tenantId: string; accountId: string; limit: number }>,
-  ) => Promise<readonly string[]>;
+  ) => Promise<readonly Readonly<{ id: string; toShipCount: number }>[]>;
   queue?: PostageQueue;
   /**
    * Plans one package for orders that share it, as each order's own package is planned, or null
@@ -348,7 +349,7 @@ const unfinishedBatchLimit = 5;
 const unfinishedCandidateLimit = 20;
 
 /** Runs `run` over the items, at most `limit` at once. Once `stopped` says so, no new item starts. */
-async function mapLimit<T, R>(
+export async function mapLimit<T, R>(
   items: readonly T[],
   limit: number,
   run: (item: T) => Promise<R>,
@@ -1464,16 +1465,16 @@ export function createChannelPostage(deps: Deps) {
     };
   }
 
-  /** The seller's batches that still need them: some labels not bought yet, or being checked. */
+  /** The seller's batches that still need them: labels to buy or check, or packages to mark shipped. */
   async function unfinished(access: PickAccess, context: EventStoreContext): Promise<UnfinishedPostageBatch[]> {
     if (!deps.unfinishedBatches) return [];
-    const ids = await deps.unfinishedBatches({
+    const batches = await deps.unfinishedBatches({
       tenantId: context.tenantId,
       accountId: access.accountId,
       limit: unfinishedCandidateLimit,
     });
     const found: UnfinishedPostageBatch[] = [];
-    for (const id of ids) {
+    for (const { id, toShipCount } of batches) {
       if (found.length >= unfinishedBatchLimit) break;
       // A batch that cannot be read whole is stopped: it is not offered to continue, and it does not
       // keep the seller's other batches from being listed.
@@ -1483,12 +1484,13 @@ export function createChannelPostage(deps: Deps) {
       });
       if (!frozen || frozen === "foreign") continue;
       const state = await progress(frozen, access);
-      if (state.done && !state.checkingCount) continue;
+      if (state.done && !state.checkingCount && !toShipCount) continue;
       found.push({
         attempt: frozen.attempt,
         packageCount: state.packageCount,
         boughtCount: state.boughtCount,
         checkingCount: state.checkingCount,
+        toShipCount,
         orders: frozen.packages.flatMap((pkg) => pkg.orders.map((order) => order.externalOrderReference)),
       });
     }
@@ -1680,6 +1682,9 @@ export function createChannelPostage(deps: Deps) {
           packageVersion: page?.version ?? 0,
           packingState: page?.packing ?? "awaiting-packing",
           shipped: Boolean(page?.dispatchedAt),
+          ...(bought.state === "bought" && bought.providerMode === "production" && !page?.dispatchedAt
+            ? { canShip: true }
+            : {}),
           ...(page?.trackingIdentifier ? { trackingNumber: page.trackingIdentifier } : {}),
         };
         return slip;
