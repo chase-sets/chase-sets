@@ -650,6 +650,13 @@ multi_groups! {
             (MARKETPLACE, MARKETPLACE_ORDER, &[]),
             (OPERATORS, OPERATORS_ORDER, &[])
         ];
+    "seller-compliance-sales" => chase_sets_seller_compliance_sales_runner,
+        sources: [ordering, payments],
+        named: Sources,
+        members: [
+            (ORDERS, ORDERS_ORDER, &[]),
+            (PAYMENTS, PAYMENTS_ORDER, &[])
+        ];
 }
 
 /// The environment variable that carries a group's indexing decision, `on` or
