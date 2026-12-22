@@ -69,7 +69,8 @@ pub struct SlipOrder {
 #[serde(rename_all = "camelCase")]
 pub struct Slip {
     pub number: u64,
-    pub ship_to: Address,
+    /// Absent when the channel keeps the buyer's address and did not give it now.
+    pub ship_to: Option<Address>,
     pub ship_from: Option<Address>,
     pub orders: Vec<SlipOrder>,
     pub label_url: Option<String>,

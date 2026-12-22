@@ -15,6 +15,7 @@ import { tcgplayerSaleKey } from "../../tcgplayer-orders/domain/contracts";
 import { acceptedReadyToShipSql } from "../read-model/pick-sales";
 import { hashChannelDesiredState } from "../../listing-composition/domain/canonical";
 import { reconcileOrderAttention } from "../../connection-attention/read-model/order-contributions";
+import { publishOrderFulfillment } from "./publish";
 import {
   assertFulfillmentObservation,
   assertAcceptedReadyToShipQuery,
@@ -209,7 +210,10 @@ async function interpret(
     );
     if (updated.rows.length !== 1) throw new Error("Fulfillment acceptance concurrency conflict");
     if (order.status !== status) {
-      await publish("channels.order-fulfillment-observation.status-changed", { ...identity, status });
+      await publishOrderFulfillment(db, store, {
+        eventType: "channels.order-fulfillment-observation.status-changed",
+        payload: { ...identity, status },
+      });
     }
     return save("accepted", null);
   }
@@ -270,29 +274,16 @@ async function interpret(
     ],
   );
   if (accepted.rows.length !== 1) throw new Error("Fulfillment acceptance concurrency conflict");
-  await publish("channels.order-fulfillment-observation.accepted", payload);
+  await publishOrderFulfillment(db, store, {
+    eventType: "channels.order-fulfillment-observation.accepted",
+    payload,
+  });
   await db.query(
     `UPDATE channel_fulfillment_observations SET state='refused',reason='superseded',changed_at=$3,revision=revision+1
     WHERE connection_id=$1 AND order_reference=$2 AND state IN ('awaiting-sale','sale-absent') AND sequence<$4`,
     [event.connectionId, observation.externalOrderReference, now, event.sequence],
   );
   return save("accepted", null);
-
-  async function publish(
-    eventType: string,
-    payload: ChannelOrderFulfillmentAcceptedPayload | (typeof identity & { status: typeof status }),
-  ) {
-    await store.appendToStreamInTransaction(db, {
-      streamId: `channels.order-fulfillment-${hashChannelDesiredState(identity)}`,
-      expectedVersion: "any",
-      wakeSourceContextName: "channels",
-      events: [{ eventType, payload }],
-      context: {
-        tenantId: "tnt_channels_worker",
-        audit: { performedByUserId: "usr_channels_worker", forAccountId: accountId as never },
-      },
-    });
-  }
 }
 
 async function fullContentDigest(observation: Extract<ChannelOrderFulfillmentObservation, { variant: "full" }>) {

@@ -1,3 +1,4 @@
+import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { tcgplayerAutomationClientProviderProfile } from "../../source-observations/api/providers/tcgplayer/profiles";
 
@@ -12,20 +13,63 @@ const conditionCodes = Object.fromEntries(
 );
 
 type PickProduct = Readonly<{ providerKey: string; sku: string; catalogItemId: string; productId: string }>;
+type PickVariantRow = PickProduct & {
+  condition: string;
+  printing: string | null;
+  language: string | null;
+  imageUrl: string | null;
+  evidenceVersion: string | null;
+};
+
+export async function readChannelPickProducts(db: PgQueryable, products: readonly PickProduct[]) {
+  // Only TCGplayer sells by its own SKU. Other channels sell exactly the Product the seller listed here.
+  const bySku = products.filter((product) => product.providerKey === "tcgplayer");
+  const byProduct = products.filter((product) => product.providerKey !== "tcgplayer");
+  const rows = [
+    ...(bySku.length ? await readBySku(db, bySku) : []),
+    ...(byProduct.length ? await readByProduct(db, byProduct) : []),
+  ];
+  return rows.map((row) => ({
+    ...row,
+    imageUrl:
+      row.imageUrl &&
+      /^(?:https:\/\/assets\.(?:(?:staging|preview)\.)?chasesets\.com\/|\/fake-cdn\/)/.test(row.imageUrl)
+        ? row.imageUrl
+        : null,
+  }));
+}
+
+const languageNames = new Intl.DisplayNames(["en"], { type: "language", fallback: "code" });
+
+/** Labels from the Product itself. Blank text means the item has no such detail, as with sealed products. */
+async function readByProduct(db: PgQueryable, products: readonly PickProduct[]) {
+  const { rows } = await db.query<PickVariantRow & { language: string }>(
+    `SELECT requested.*,item.image_urls->>0 AS "imageUrl",coalesce(choice.label,'') AS condition,
+       coalesce(btrim(variant.value),'') AS printing,item.language_code AS language,NULL::text AS "evidenceVersion"
+     FROM jsonb_to_recordset($1::jsonb) AS requested("providerKey" text, sku text, "catalogItemId" text, "productId" text)
+     JOIN catalog_resolved_product_measures product ON product.product_id=requested."productId"
+       AND product.catalog_item_id=requested."catalogItemId"
+     JOIN catalog_items item ON item.catalog_item_id=product.catalog_item_id
+     LEFT JOIN LATERAL (
+       SELECT string_agg(opt.label,' ' ORDER BY selection.position) AS label
+       FROM jsonb_array_elements(product.selected_options) WITH ORDINALITY AS selection(value,position)
+       JOIN catalog_dimensions dim ON dim.dimension_id=selection.value->>'dimensionId' AND dim.key<>'form'
+       JOIN catalog_dimension_options opt ON opt.dimension_id=dim.dimension_id
+         AND opt.option_id=selection.value->>'optionId'
+     ) choice ON true
+     LEFT JOIN LATERAL (
+       SELECT field->>'value' AS value FROM jsonb_array_elements(item.field_values) AS field
+       WHERE field->>'fieldId'=$2 LIMIT 1
+     ) variant ON true`,
+    [JSON.stringify(products), catalogSeedIds.fields.cardVariant],
+  );
+  return rows.map((row) => ({ ...row, language: languageNames.of(row.language) ?? row.language }));
+}
 
 // Resolve labels only if the provider SKU still denotes the exact Product committed to the order.
 // A Catalog Item's language alone is not evidence of the language of a particular printing.
-export async function readChannelPickProducts(db: PgQueryable, products: readonly PickProduct[]) {
-  if (!products.length) return [];
-  const result = await db.query<
-    PickProduct & {
-      condition: string;
-      printing: string | null;
-      language: string | null;
-      imageUrl: string | null;
-      evidenceVersion: string | null;
-    }
-  >(
+async function readBySku(db: PgQueryable, products: readonly PickProduct[]) {
+  const result = await db.query<PickVariantRow>(
     `SELECT requested.*, item.image_urls->>0 AS "imageUrl", opt.label AS condition,
        CASE WHEN evidence.matches=1 THEN evidence.version END AS "evidenceVersion",
        CASE WHEN evidence.matches=1 THEN evidence.printing END AS printing,
@@ -60,12 +104,5 @@ export async function readChannelPickProducts(db: PgQueryable, products: readonl
      WHERE dim.key='condition' AND btrim(opt.label)<>''`,
     [JSON.stringify(products), JSON.stringify(conditionCodes)],
   );
-  return result.rows.map((row) => ({
-    ...row,
-    imageUrl:
-      row.imageUrl &&
-      /^(?:https:\/\/assets\.(?:(?:staging|preview)\.)?chasesets\.com\/|\/fake-cdn\/)/.test(row.imageUrl)
-        ? row.imageUrl
-        : null,
-  }));
+  return result.rows;
 }

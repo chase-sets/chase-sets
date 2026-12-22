@@ -21,6 +21,7 @@ import { createSellerShippingSetupServices } from "../../features/seller-checkou
 import { createChannelFulfillmentRuntime } from "../../features/channel-fulfillment/api/runtime";
 import type { ChannelPackagePlanPorts } from "../../features/channel-fulfillment/api/package-plan-ports";
 import type { ChannelPickPorts } from "../../features/channel-fulfillment/api/pick-contract";
+import type { ChannelAddressPort } from "../../features/channel-fulfillment/api/postage-contract";
 
 export type FulfillmentServices = Readonly<{
   channelFulfillment: ReturnType<typeof createChannelFulfillmentRuntime>;
@@ -50,7 +51,7 @@ export function createFulfillmentShipmentGroupAdmissionAuthority(
   };
 }
 
-export type FulfillmentHostPorts = Partial<ChannelPackagePlanPorts & ChannelPickPorts> &
+export type FulfillmentHostPorts = Partial<ChannelPackagePlanPorts & ChannelPickPorts & ChannelAddressPort> &
   Readonly<{
     operatorAuthority?: OperatorAuthority;
     postageLabelProvider?: PostageLabelProvider;

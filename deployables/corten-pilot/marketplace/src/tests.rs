@@ -932,8 +932,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if uri.path() == "/api/marketplace/account/sales/channel-picks/session" && method == Method::POST {
         let sent: Value = serde_json::from_str(&body).unwrap();
         assert!(sent.get("detail").is_none(), "the API draws every allocation: {sent}");
-        // The second order names the case: `stale`, `down`, `legacy`, `shared` (in another saved
-        // list) or `max` (the largest list, 50,000 rows).
+        // The second order names the case: `stale`, `down`, `legacy`, `plain` (an item with no SKU,
+        // condition or printing), `shared` (in another saved list) or `max` (the largest list, 50,000 rows).
         let case = sent["recordIds"][1].as_str().unwrap_or_default().to_owned();
         if sent.get("counts").is_some() {
             assert_eq!(session, "shipper");
@@ -974,7 +974,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             }))
             .into_response();
         }
-        if !matches!(case.as_str(), "legacy" | "shared") {
+        if !matches!(case.as_str(), "legacy" | "plain" | "shared") {
             assert_eq!(sent["recordIds"], json!(["first", "second"]));
         }
         let picked = sent["counts"][0]["pickedQuantity"].as_u64().unwrap_or_default();
@@ -996,6 +996,11 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         });
         if case == "legacy" {
             row.as_object_mut().unwrap().remove("orderReferences");
+        }
+        if case == "plain" {
+            for blank in ["sku", "condition", "printing"] {
+                row[blank] = json!("");
+            }
         }
         row["allocations"] = json!([
             {"externalOrderReference":"SHOP-31","packageNumber":1,"quantity":2},
@@ -10704,6 +10709,11 @@ async fn pick_list_keeps_counts_through_search_pictures_and_shows_where_each_cop
     let (status, _, legacy) = pilot.send(post(uri, "shipper", "order=first&order=legacy", false)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(legacy.contains("Monkey D. Luffy"), "{legacy}");
+    // An item with no SKU, condition or printing shows only what it has.
+    let (status, _, plain) = pilot.send(post(uri, "shipper", "order=first&order=plain", false)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(plain.contains("<span>English</span>") && plain.contains(r#"aria-label="Picked for Monkey D. Luffy""#), "{plain}");
+    assert!(!text(&plain).contains("SKU"), "{plain}");
     assert!(by_order.contains("Monkey D. Luffy") && !by_order.contains("No items match"));
     // A save keeps the rows of the search and view last asked for: what is still being typed or
     // chosen changes them only when the picker asks for it (Update list).
@@ -29549,7 +29559,7 @@ fn postage_api(action: &str, body: &str) -> Response {
                         {"externalOrderReference":"SHOP-51","lines":lines("Charizard ex")},
                         {"externalOrderReference":"SHOP-55","lines":lines("Pikachu")}
                     ]},
-                    {"number":2,"packageId":"pkg_2","packageVersion":0,"packingState":"awaiting-packing","shipTo":to,"shipFrom":null,"state":"bought","labelUrl":"https://labels.test/2.pdf","orders":[
+                    {"number":2,"packageId":"pkg_2","packageVersion":0,"packingState":"awaiting-packing","shipTo":null,"shipFrom":null,"state":"bought","labelUrl":"https://labels.test/2.pdf","orders":[
                         {"externalOrderReference":"SHOP-52","lines":lines("Mew")}
                     ]}
                 ]
@@ -29788,6 +29798,8 @@ async fn printing_a_label_batch_lists_labels_in_package_order_and_one_slip_per_p
     assert_eq!(page.matches("<article").count(), 2, "{page}");
     assert!(shown.contains("Order SHOP-51") && shown.contains("Charizard ex") && shown.contains("Order SHOP-55"), "{shown}");
     assert!(shown.contains("Pikachu") && shown.contains("Pat Buyer") && shown.contains("Apt 2") && shown.contains("Card Shop"));
+    // The second package's channel did not give its address, so only its label shows it.
+    assert_eq!(shown.matches("Ship to").count(), 1, "{shown}");
     assert!(page.contains(r#"data-format="thermal-4x6""#) && shown.contains("Print packing slips"), "{page}");
     assert!(shown.contains("Pack package"), "the bought package has a one-tap pack action: {shown}");
     assert!(!shown.contains("Mark shipped"), "an unpacked package cannot dispatch: {shown}");

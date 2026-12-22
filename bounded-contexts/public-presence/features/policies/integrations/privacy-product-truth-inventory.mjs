@@ -2097,15 +2097,15 @@ export function collectPrivacyProductTruthInventory({
 
 const citedRefPattern = /^(.+?):(\d+)(?:-(\d+))?$/;
 
-// Only the reviewed pilot bindings (and the eBay seller connection, which no
-// inventory family derives) can introduce named references. Shared
+// Only the reviewed pilot bindings (and the eBay seller connection and its
+// shipping, which no inventory family derives) can introduce named references. Shared
 // evidence objects may be cited by several facts, never redefined by another.
 const pilotAnchors = new Map();
 for (const evidence of new Set([...privacyPilotEvidencedFacts.flatMap((fact) => fact.evidence), ...colorModeWriters])) {
   const { ref, token, before = 0, after = 0 } = evidence;
   const [file, name, ...extra] = ref.split("#");
   if (
-    !/^(?:deployables\/corten-pilot\/(?:(?:marketplace|admin)\/src\/[\w/-]+\.(?:rs|js)|platform\/src\/(?:session|ui\/appearance)\.rs|public\/src\/home\.rs)|bounded-contexts\/channels\/features\/ebay-(?:connection|orders)\/(?:api|domain|read-model)\/[\w-]+\.ts)$/.test(
+    !/^(?:deployables\/corten-pilot\/(?:(?:marketplace|admin)\/src\/[\w/-]+\.(?:rs|js)|platform\/src\/(?:session|ui\/appearance)\.rs|public\/src\/home\.rs)|bounded-contexts\/(?:channels\/features\/ebay-(?:connection|orders)|fulfillment\/features\/channel-fulfillment)\/(?:api|domain|read-model)\/[\w-]+\.ts)$/.test(
       file,
     ) ||
     !name ||

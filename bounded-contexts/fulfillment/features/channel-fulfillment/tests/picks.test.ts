@@ -143,8 +143,10 @@ function setup(unrepairable?: string) {
       language: "English",
     })),
   );
+  const held = vi.fn<NonNullable<ChannelPickPorts["channelPickHeldResolver"]>>(async () => []);
   const reader = createChannelPickReader({ query: query as PgQueryable["query"] }, store, {
     ...resolvers,
+    channelPickHeldResolver: held,
     channelPickSaleResolver: sales,
     channelPickReadyResolver: async () => candidates,
     channelPickProductResolver: products,
@@ -194,10 +196,48 @@ function setup(unrepairable?: string) {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-  return { app, accept, preview, reader, sales, products, query, store, resolvers, ids, session };
+  return { app, accept, preview, reader, sales, products, held, query, store, resolvers, ids, session };
 }
 
 describe("seller channel picks", () => {
+  it("names orders held until the seller acts, only to someone who sees every location", async () => {
+    const { accept, app, held } = setup();
+    await accept();
+    held.mockResolvedValue([
+      { externalOrderReference: "eb-1", reason: "cancel-requested" },
+      { externalOrderReference: "eb-2", reason: "check-sale" },
+      { externalOrderReference: "eb-3", reason: "on-ebay" },
+    ]);
+    expect(await (await app().request(base + "/ready")).json()).toMatchObject({
+      orderCount: 1,
+      blockedCount: 3,
+      blocked: [
+        { externalOrderReference: "eb-1", nextAction: "Answer the request on eBay." },
+        { externalOrderReference: "eb-2", nextAction: "Open your eBay connection to review it." },
+        { externalOrderReference: "eb-3", nextAction: "Finish it on eBay." },
+      ],
+    });
+    expect(held).toHaveBeenCalledExactlyOnceWith(accepted.accountId);
+    const scoped = await app({ ...actor, locationScope: ["loc_1"] }).request(base + "/ready");
+    expect(await scoped.json()).toMatchObject({ orderCount: 1, blockedCount: 0, blocked: [] });
+    expect(held).toHaveBeenCalledOnce();
+  });
+
+  it("picks an item that has no printing or language, and waits only for one not confirmed yet", async () => {
+    const { accept, app, products } = setup();
+    await accept();
+    const variant = (printing: string | null, language: string | null) =>
+      products.mockImplementation(async (inputs) =>
+        inputs.map((product) => ({ ...product, condition: "", printing, language })),
+      );
+    variant("", "");
+    expect(await (await app().request(base + "/ready")).json()).toMatchObject({ orderCount: 1, blockedCount: 0 });
+    variant(null, "");
+    expect(await (await app().request(base + "/ready")).json()).toMatchObject({ blockedCount: 1 });
+    variant("", null);
+    expect(await (await app().request(base + "/ready")).json()).toMatchObject({ blockedCount: 1 });
+  });
+
   it("restores a shortage and package split across devices, without overwriting another count or writing packing facts", async () => {
     const { accept, app, session, store } = setup();
     const recordIds = [await accept(), await accept({ ...accepted, externalOrderReference: "second" })];

@@ -1,5 +1,8 @@
 import type { BcSchemaMigration, BcRetentionSweep, BcRetentionExemption } from "@chase-sets/bounded-context-module";
 
+/** eBay orders Chase Sets follows until they are shipped, cancelled or refunded. */
+export const openEbayOrderSql =
+  "provider_order_status->>'surface'='ebay' AND provider_order_status->>'value'<>'closed'";
 const tables = [
   `CREATE TABLE IF NOT EXISTS channel_fulfillment_item_facts (
     item_id text PRIMARY KEY, account_id text NOT NULL, product_id text NOT NULL
@@ -28,6 +31,8 @@ const indexes = [
     (received_at,provider_event_id)`,
   `CREATE INDEX IF NOT EXISTS channel_order_committed_identity_idx ON channel_order_lines
     (connection_id, (committed_sale->'saleKey'->>'providerKey'), (committed_sale->'saleKey'->>'orderLineIdentity'))`,
+  `CREATE INDEX IF NOT EXISTS channel_fulfillment_orders_ebay_idx ON channel_fulfillment_orders
+    (connection_id) WHERE ${openEbayOrderSql}`,
 ] as const;
 const acceptedStatusColumns = [
   `ALTER TABLE channel_fulfillment_orders ADD COLUMN IF NOT EXISTS provider_order_status jsonb`,
@@ -51,6 +56,14 @@ export const fulfillmentObservationSchemaMigrations: readonly BcSchemaMigration[
     migrationId: "20261009_channels_accepted_fulfillment_provider_status",
     description: "Retain the qualified provider status on accepted fulfillment orders; old facts remain unknown.",
     statements: acceptedStatusColumns,
+  },
+  {
+    migrationId: "20261224_channels_open_ebay_fulfillment",
+    description: "Find the eBay orders a connection still has to ship.",
+    statements: [
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS channel_fulfillment_orders_ebay_idx ON channel_fulfillment_orders
+        (connection_id) WHERE ${openEbayOrderSql}`,
+    ],
   },
 ];
 export const fulfillmentObservationRetentionSweeps: readonly BcRetentionSweep[] = [

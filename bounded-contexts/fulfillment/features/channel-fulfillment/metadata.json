@@ -42,6 +42,16 @@
       "purpose": "Match each accepted channel SKU to its exact Catalog product and option labels."
     },
     {
+      "portName": "channelPickHeldResolver",
+      "providedBy": "platform-api",
+      "purpose": "List the seller's channel orders that need them before they can be prepared here."
+    },
+    {
+      "portName": "channelShipToResolver",
+      "providedBy": "platform-api",
+      "purpose": "Read a buyer's address from the channel that keeps it, for one label or slip, without storing it."
+    },
+    {
       "portName": "postagePolicyResolver",
       "providedBy": "platform-api",
       "purpose": "Read Ordering's active postage policy when a channel record is first committed."

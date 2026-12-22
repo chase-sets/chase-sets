@@ -29,6 +29,12 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.picks.refresh": "Refresh the ready orders and select again.",
   "fulfillment.features.channelFulfillment.picks.counts": "The counts do not match the current pick list.",
   "fulfillment.features.channelFulfillment.picks.checkCounts": "Review the picked and missing quantities.",
+  "fulfillment.features.channelFulfillment.picks.cancelRequested": "The buyer asked to cancel this order.",
+  "fulfillment.features.channelFulfillment.picks.cancelRequestedAction": "Answer the request on eBay.",
+  "fulfillment.features.channelFulfillment.picks.checkSale": "This order's sale needs your review.",
+  "fulfillment.features.channelFulfillment.picks.checkSaleAction": "Open your eBay connection to review it.",
+  "fulfillment.features.channelFulfillment.picks.onEbay": "This order can't be prepared here.",
+  "fulfillment.features.channelFulfillment.picks.onEbayAction": "Finish it on eBay.",
   "fulfillment.features.channelFulfillment.postage.labeled": "Order {order} already has a label.",
   "fulfillment.features.channelFulfillment.postage.labeledAction": "Find its label in Shipments.",
   "fulfillment.features.channelFulfillment.postage.busy": "A label for order {order} is already being bought.",
@@ -44,6 +50,12 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.rate": "We couldn't get a USPS rate for order {order}.",
   "fulfillment.features.channelFulfillment.postage.rateAction":
     "Check the address and package size, then review again.",
+  "fulfillment.features.channelFulfillment.postage.address": "We couldn't get the address for order {order} from eBay.",
+  "fulfillment.features.channelFulfillment.postage.addressAction": "Review again in a moment.",
+  "fulfillment.features.channelFulfillment.postage.onHold": "Order {order} is no longer ready to ship on eBay.",
+  "fulfillment.features.channelFulfillment.postage.onHoldAction": "Check the order on eBay.",
+  "fulfillment.features.channelFulfillment.postage.channelLabel": "Order {order} needs a label from eBay.",
+  "fulfillment.features.channelFulfillment.postage.channelLabelAction": "Buy its label on eBay.",
   "fulfillment.features.channelFulfillment.postage.fundingUnavailable":
     "Buying labels from your wallet is not turned on yet.",
   "fulfillment.features.channelFulfillment.postage.fundingUnavailableAction":
@@ -60,6 +72,7 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.noteSize":
     "Order {order} ships as a parcel because it is too large or heavy for a letter.",
   "fulfillment.features.channelFulfillment.postage.noteParcel": "Order {order} ships as a parcel.",
+  "fulfillment.features.channelFulfillment.postage.noteTracked": "Order {order} is from eBay, so it ships tracked.",
   "fulfillment.features.channelFulfillment.postage.noteWeighed":
     "Order {order} weighs more than 3.5 oz, so it ships as a parcel.",
   "fulfillment.features.channelFulfillment.postage.noteSignature": "Order {order} needs a signature on delivery.",

@@ -23,6 +23,7 @@ import type {
   transitionPostageOperation,
 } from "../../shipments/read-model/postage-operation-authority";
 import {
+  addressKey,
   channelLabelPlan,
   combineKey,
   combinedOrder,
@@ -51,6 +52,7 @@ import {
   type LabelSheetSize,
 } from "./label-sheets";
 import type {
+  ChannelAddressPort,
   ChannelLabelFunding,
   DocumentAddress,
   LabelFundingHold,
@@ -100,6 +102,8 @@ type Deps = Readonly<{
   operations: PostageOperations;
   provider?: PostageLabelProvider;
   funding: ChannelLabelFunding;
+  /** Reads the addresses a channel keeps. Without it, those orders get no label here. */
+  shipTo?: ChannelAddressPort["channelShipToResolver"];
   /**
    * The ids of the seller's confirmed batches in this tenant that still have a package whose
    * purchase is not closed, newest first. Closed batches are left out before the limit applies.
@@ -363,7 +367,7 @@ async function mapLimit<T, R>(
   return results;
 }
 
-type ExclusionCode = "labeled" | "busy" | "package" | "ship-from" | "insurance" | "rate";
+type ExclusionCode = PostageExclusion["code"];
 
 const exclusionText: Record<ExclusionCode, readonly [string, string]> = {
   labeled: [
@@ -389,6 +393,18 @@ const exclusionText: Record<ExclusionCode, readonly [string, string]> = {
   rate: [
     "fulfillment.features.channelFulfillment.postage.rate",
     "fulfillment.features.channelFulfillment.postage.rateAction",
+  ],
+  address: [
+    "fulfillment.features.channelFulfillment.postage.address",
+    "fulfillment.features.channelFulfillment.postage.addressAction",
+  ],
+  "on-hold": [
+    "fulfillment.features.channelFulfillment.postage.onHold",
+    "fulfillment.features.channelFulfillment.postage.onHoldAction",
+  ],
+  "channel-label": [
+    "fulfillment.features.channelFulfillment.postage.channelLabel",
+    "fulfillment.features.channelFulfillment.postage.channelLabelAction",
   ],
 };
 
@@ -455,6 +471,8 @@ function notes(pkg: Pick<FrozenBatchPackage, "externalOrderReference" | "orders"
       lines.add(t("fulfillment.features.channelFulfillment.postage.noteProduct", { order }));
     else if (reason === "weighed-over-letter-limit")
       lines.add(t("fulfillment.features.channelFulfillment.postage.noteWeighed", { order }));
+    else if (reason === "channel-requires-tracking")
+      lines.add(t("fulfillment.features.channelFulfillment.postage.noteTracked", { order }));
     else if (reason.startsWith("too-"))
       lines.add(t("fulfillment.features.channelFulfillment.postage.noteSize", { order }));
     else lines.add(t("fulfillment.features.channelFulfillment.postage.noteParcel", { order }));
@@ -606,6 +624,31 @@ export function createChannelPostage(deps: Deps) {
   }
 
   /**
+   * These orders with the addresses their channel keeps, read there now for this request alone:
+   * nothing here stores them. `onHold` names the orders the channel says are no longer ready to
+   * ship. An order whose address could not be read is left without one.
+   */
+  async function addressed(access: PickAccess, entries: readonly ChannelRecordEntry[]) {
+    const unread = entries.filter(({ record }) => !record.shipTo && record.label !== "channel");
+    const orders = unread.map(({ record }) => ({
+      connectionId: record.connectionId,
+      externalOrderReference: record.externalOrderReference,
+    }));
+    const found = orders.length ? await deps.shipTo?.(access.accountId, orders).catch(() => undefined) : undefined;
+    const onHold = new Set<string>();
+    if (found?.length !== orders.length) return { entries, onHold };
+    const addresses = new Map(unread.map((entry, index) => [entry, found[index]!]));
+    for (const [{ record }, shipTo] of addresses) if (!shipTo) onHold.add(record.channelFulfillmentRecordId);
+    return {
+      entries: entries.map((entry) => {
+        const shipTo = addresses.get(entry);
+        return shipTo ? { ...entry, record: { ...entry.record, shipTo } } : entry;
+      }),
+      onHold,
+    };
+  }
+
+  /**
    * The one label several orders can share, planned from all their lines, or why not: "excluded"
    * when they cannot ship as one package, "unavailable" when it cannot be planned right now.
    */
@@ -708,9 +751,9 @@ export function createChannelPostage(deps: Deps) {
     weights: Readonly<Record<string, number>>,
     attempt: string,
   ) {
-    const entries = await deps.records(access, recordIds);
-    if (!entries) return { error: "sources_unavailable" } as const;
-    if (entries.length !== recordIds.length) return { error: "selection_unavailable" } as const;
+    const recorded = await deps.records(access, recordIds);
+    if (!recorded) return { error: "sources_unavailable" } as const;
+    if (recorded.length !== recordIds.length) return { error: "selection_unavailable" } as const;
     const provider = deps.provider;
     if (
       !provider?.quoteUspsLabel ||
@@ -720,6 +763,7 @@ export function createChannelPostage(deps: Deps) {
     )
       return { error: "rates_unavailable" } as const;
     const quote = provider.quoteUspsLabel.bind(provider);
+    const { entries, onHold } = await addressed(access, recorded);
     const byId = new Map(entries.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
     const ordered = recordIds.map((id) => byId.get(id)!);
     const held = await holding(access.accountId, recordIds);
@@ -731,7 +775,8 @@ export function createChannelPostage(deps: Deps) {
       else if (operation) excluded.push(exclusion(entry, "busy"));
       else {
         const plan = channelLabelPlan(entry.record);
-        if ("excluded" in plan) excluded.push(exclusion(entry, plan.excluded));
+        if (onHold.has(entry.record.channelFulfillmentRecordId)) excluded.push(exclusion(entry, "on-hold"));
+        else if ("excluded" in plan) excluded.push(exclusion(entry, plan.excluded));
         else candidates.push({ entry, plan });
       }
     }
@@ -1020,13 +1065,17 @@ export function createChannelPostage(deps: Deps) {
    * The package's label as its orders stand now, or why it cannot be bought as reviewed. Any change
    * to an order since the seller confirmed voids that confirmation for its package.
    */
-  async function current(pkg: FrozenBatchPackage, ready: readonly ChannelRecordEntry[]) {
+  async function current(pkg: FrozenBatchPackage, ready: readonly ChannelRecordEntry[], access: PickAccess) {
     const byId = new Map(ready.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
-    const entries = pkg.orders.map((order) => byId.get(order.recordId));
-    if (entries.some((entry) => !entry || entry.labeled)) return "order-unavailable" as const;
-    if (entries.some((entry, index) => entry!.version !== pkg.orders[index]!.version)) return "order-changed" as const;
-    const planned =
-      entries.length === 1 ? channelLabelPlan(entries[0]!.record) : await combinedPlan(entries as ChannelRecordEntry[]);
+    const recorded = pkg.orders.map((order) => byId.get(order.recordId));
+    if (recorded.some((entry) => !entry || entry.labeled)) return "order-unavailable" as const;
+    if (recorded.some((entry, index) => entry!.version !== pkg.orders[index]!.version)) return "order-changed" as const;
+    const { entries, onHold } = await addressed(access, recorded as ChannelRecordEntry[]);
+    if (onHold.size) return "order-unavailable" as const;
+    if (entries.some(({ record }) => !record.shipTo)) return "unavailable" as const;
+    // The package has one address, so it is only right while every order in it still ships there.
+    if (new Set(entries.map(({ record }) => addressKey(record))).size > 1) return "order-changed" as const;
+    const planned = entries.length === 1 ? channelLabelPlan(entries[0]!.record) : await combinedPlan(entries);
     if (planned === "unavailable") return planned;
     if (planned === "excluded" || "excluded" in planned) return "order-changed" as const;
     const plan = asWeighed(pkg, planned);
@@ -1051,8 +1100,8 @@ export function createChannelPostage(deps: Deps) {
     // checked again after every wait below, because another worker may have halted it meanwhile.
     if (halted()) return;
     const provider = deps.provider!;
-    const plan = await current(pkg, ready);
-    // A combined package that cannot be planned right now keeps waiting; nothing is reserved.
+    const plan = await current(pkg, ready, access);
+    // A package that cannot be planned or addressed right now keeps waiting; nothing is reserved.
     if (plan === "unavailable" || halted()) return;
     const usable = typeof plan === "object" ? plan : null;
     let operation = existing;
@@ -1273,7 +1322,7 @@ export function createChannelPostage(deps: Deps) {
         access,
         pkg.orders.map((order) => order.recordId),
       );
-      if (!ready || typeof (await current(pkg, ready)) !== "object") return undefined;
+      if (!ready || typeof (await current(pkg, ready, access)) !== "object") return undefined;
       return provider.buyUspsShipment!({
         providerShipmentId,
         serviceLevel: request.serviceLevel!,
@@ -1579,11 +1628,12 @@ export function createChannelPostage(deps: Deps) {
       const state = await progress(frozen, access);
       // The purchase ledger keeps the mode each label was bought in; a test label never ships.
       const purchases = await ledger(frozen, access.accountId);
-      const entries = await deps.entries(
+      const recorded = await deps.entries(
         access,
         frozen.packages.flatMap((pkg) => pkg.orders.map((order) => order.recordId)),
         true,
       );
+      const { entries } = await addressed(access, recorded);
       const byId = new Map(entries.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
       const packageStates = deps.packageState
         ? await deps.packageState(frozen.packages.map((pkg) => pkg.recordId))
@@ -1597,7 +1647,7 @@ export function createChannelPostage(deps: Deps) {
         const test = bought.labelUrl !== undefined && purchases.get(pkg.recordId)?.provider_mode !== "production";
         const slip: PackageSlip = {
           number: index + 1,
-          shipTo: printed(lead.shipTo),
+          shipTo: lead.shipTo && printed(lead.shipTo),
           shipFrom: await labelSender(pkg, members as ChannelRecordEntry[]),
           orders: records.map((record) => ({
             externalOrderReference: record.externalOrderReference,

@@ -5,6 +5,10 @@ import { buildChannelObservationHandlers } from "../integrations/observations";
 import { channelFulfillmentRecordId, statusDecision } from "../domain/record";
 import { accepted, largeObservation, ports } from "./fixtures";
 import { EVENT_STORE_MAX_PAYLOAD_BYTES } from "@chase-sets/event-core-postgres";
+import type {
+  ChannelFulfillmentRecordSnapshot,
+  ChannelOrderFulfillmentAcceptedPayload,
+} from "@chase-sets/event-core/public-event-payloads";
 import { readChannelRecordSnapshot } from "../integrations/snapshot";
 
 const eventType = "channels.order-fulfillment-observation.accepted";
@@ -15,7 +19,7 @@ function setup() {
   const { eventStore: store, streams } = createInMemoryEventStore();
   const resolvers = ports();
   const handlers = buildChannelObservationHandlers(store, store.appendToStream, resolvers);
-  const accept = (data = accepted, tenantId = "tnt_1") =>
+  const accept = (data: ChannelOrderFulfillmentAcceptedPayload = accepted, tenantId = "tnt_1") =>
     handlers[eventType]!(buildTransportEvent(eventType, data, { tenantId, audit }));
   const status = (value: "cancelled" | "refunded" | "active") =>
     handlers[statusType]!(
@@ -94,6 +98,43 @@ describe("accepted channel orders", () => {
       ]),
     ).toBeUndefined();
     expect(resolvers.postagePolicyResolver).toHaveBeenCalledOnce();
+  });
+
+  it("plans an order that must be tracked as a parcel and records that its channel keeps the address", async () => {
+    const { accept, resolvers, store } = setup();
+    resolvers.productMeasureResolver.mockResolvedValue([
+      {
+        product_id: "prod_1",
+        measure_snapshot: {
+          productId: "prod_1",
+          catalogItemId: "cat_1",
+          selectedOptions: [],
+          measureVersion: "1",
+          unitLengthInches: 3.5,
+          unitWidthInches: 2.5,
+          unitHeightInches: 0.01,
+          unitWeightOunces: 0.1,
+          physicalFlags: ["bendable"],
+          stackBehavior: "stackable-height",
+          source: "profile",
+          confidence: "measured",
+        },
+      },
+    ]);
+    const small = {
+      ...accepted,
+      productAmount: "3.00",
+      lines: accepted.lines.map((line) => ({ ...line, unitPriceAmount: "1.50" })),
+    };
+    await accept({ ...small, externalOrderReference: "letter" });
+    await accept({ ...small, externalOrderReference: "tracked", shipTo: null, label: "tracked" });
+    const [letter, tracked] = (await store.readAll()).map(
+      (event) => readChannelRecordSnapshot([event]) as ChannelFulfillmentRecordSnapshot,
+    );
+    expect(letter).not.toHaveProperty("label");
+    expect(letter!.packagePlan.packages[0]?.mailpieceClass).toBe("letter");
+    expect(tracked).toMatchObject({ shipTo: null, label: "tracked", exceptions: [] });
+    expect(tracked!.packagePlan.packages[0]?.mailpieceClass).toBe("parcel");
   });
 
   it("keeps the measured line's physical signature requirement when another product lacks measures", async () => {

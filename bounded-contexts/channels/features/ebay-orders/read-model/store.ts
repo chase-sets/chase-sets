@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import type { CommittedExternalChannelSalePayload } from "@chase-sets/event-core/public-event-payloads";
 import type { ChannelEnvironment } from "../../connections/domain/contracts";
 import { reconcileOrderAttention } from "../../connection-attention/read-model/order-contributions";
+import { openEbayOrderSql } from "../../order-fulfillment-observations/read-model/schema";
 import {
   ebayOrderReading,
   ebayOrderRetryMs,
@@ -108,6 +110,12 @@ export async function forgetEbayOrders(db: PgQueryable, connectionId: string) {
     "channel_order_attention",
   ])
     await db.query(`DELETE FROM ${table} WHERE connection_id=$1`, [connectionId]);
+  // Orders already handed to shipping keep their identity but are no longer work to do here.
+  await db.query(
+    `UPDATE channel_fulfillment_orders SET provider_order_status=NULL,revision=revision+1
+     WHERE connection_id=$1 AND ${openEbayOrderSql}`,
+    [connectionId],
+  );
 }
 
 export async function claimEbayOrderRead(
@@ -184,12 +192,18 @@ export async function finishEbayOrderRead(db: PgQueryable, job: EbayOrderReadJob
   );
 }
 
-export async function failEbayOrderRead(db: PgQueryable, job: EbayOrderReadJob, problem: EbayOrderReadProblem) {
+/** Keeps what was read before the failure, so later sales are never held up by it. */
+export async function failEbayOrderRead(
+  db: PgQueryable,
+  job: EbayOrderReadJob,
+  problem: EbayOrderReadProblem,
+  progress = job.progress,
+) {
   const failures = job.failures + 1;
   await db.query(
     `UPDATE channels_ebay_order_reads SET lease_id=NULL,lease_until=NULL,failures=$3,problem=$4,
-     due_at=now()+make_interval(secs=>$5) WHERE connection_id=$1 AND lease_id=$2`,
-    [job.connectionId, job.lease, failures, problem, ebayOrderRetryMs(failures) / 1000],
+     due_at=now()+make_interval(secs=>$5),read_through=$6 WHERE connection_id=$1 AND lease_id=$2`,
+    [job.connectionId, job.lease, failures, problem, ebayOrderRetryMs(failures) / 1000, progress.readThrough],
   );
 }
 
@@ -320,14 +334,16 @@ export async function moveEbayOrderLine(
   line: Readonly<{ orderId: string; lineItemId: string }>,
   state: EbayOrderLineState,
   detail: EbayOrderLineDetail | null,
+  sale: CommittedExternalChannelSalePayload | null = null,
 ): Promise<boolean> {
   await holdEbayOrderRead(db, job);
   // A change noticed while the sale was being recorded still needs the seller afterwards.
   const { rows } = await db.query(
     `UPDATE channels_ebay_order_lines
-     SET state=$4,detail=coalesce($5::text,CASE WHEN detail='quantity-changed' THEN detail END)
+     SET state=$4,detail=coalesce($5::text,CASE WHEN detail='quantity-changed' THEN detail END),
+       committed_sale=coalesce($6::jsonb,committed_sale)
      WHERE connection_id=$1 AND order_id=$2 AND line_item_id=$3 AND checked_at IS NULL RETURNING order_id`,
-    [job.connectionId, line.orderId, line.lineItemId, state, detail],
+    [job.connectionId, line.orderId, line.lineItemId, state, detail, sale && JSON.stringify(sale)],
   );
   if (!rows.length) return false;
   if (state === "recorded") await checkStockSoon(db, job.connectionId, line);

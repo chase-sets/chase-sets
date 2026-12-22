@@ -26,13 +26,14 @@ export function createChannelRecord(
   lines: readonly PackagePlanLine[],
   origins: ChannelFulfillmentRecordSnapshot["origins"],
 ): ChannelFulfillmentRecordSnapshot {
-  const { name, line1, line2, city, state, postalCode, country, phone } = data.shipTo;
   const input = {
     shippingOption: data.shippingOption,
     itemSubtotalAmount: data.productAmount,
     postagePolicy: {
       ...policy,
       signatureRequiredShippingOptions: [...policy.signatureRequiredShippingOptions, "priority"] as const,
+      // No letter holds nothing, so an order that must be tracked is measured and weighed as a parcel.
+      ...(data.label === "tracked" ? { maxLetterUnits: 0 } : {}),
     },
   };
   const packagePlan = buildPackagePlan({ ...input, lines });
@@ -56,7 +57,8 @@ export function createChannelRecord(
     status: data.status,
     shippingOption: data.shippingOption,
     lines: data.lines,
-    shipTo: { name, line1, ...(line2 ? { line2 } : {}), city, state, postalCode, country, ...(phone ? { phone } : {}) },
+    shipTo: data.shipTo && recordedAddress(data.shipTo),
+    ...(data.label ? { label: data.label } : {}),
     productAmount: data.productAmount,
     shippingAmount: data.shippingAmount,
     currencyCode: data.currencyCode,
@@ -77,4 +79,9 @@ export function createChannelRecord(
         : packagePlan,
     exceptions,
   };
+}
+
+function recordedAddress(address: NonNullable<ChannelOrderFulfillmentAcceptedPayload["shipTo"]>) {
+  const { name, line1, line2, city, state, postalCode, country, phone } = address;
+  return { name, line1, ...(line2 ? { line2 } : {}), city, state, postalCode, country, ...(phone ? { phone } : {}) };
 }

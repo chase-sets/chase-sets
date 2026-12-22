@@ -32,7 +32,7 @@ describe("channel-order-observation-callers", () => {
   it("keeps executable migrations/boot indexes equivalent and registers the candidate DELETE", () => {
     const statements = fulfillmentObservationSchemaMigrations.flatMap((migration) => migration.statements);
     const indexes = statements.filter((statement) => statement.startsWith("CREATE INDEX"));
-    expect(indexes).toHaveLength(3);
+    expect(indexes).toHaveLength(4);
     for (const statement of indexes) {
       expect(statement).toContain("CREATE INDEX CONCURRENTLY");
       expect(fulfillmentObservationSchemaSql.replace(/\s+/g, " ")).toContain(

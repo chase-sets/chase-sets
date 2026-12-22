@@ -14,6 +14,7 @@ export type ChannelOrderFulfillmentAcceptedPayload = ChannelOrderFulfillmentIden
     orderedAt: string;
     acceptedAt: string;
     shippingOption: ShippingOption;
+    /** Null when the channel keeps the address: it is read there each time a label or slip needs it. */
     shipTo: Readonly<{
       name: string;
       line1: string;
@@ -23,7 +24,9 @@ export type ChannelOrderFulfillmentAcceptedPayload = ChannelOrderFulfillmentIden
       postalCode: string;
       country: string;
       phone?: string;
-    }>;
+    }> | null;
+    /** `tracked`: never an untracked letter. `channel`: only the channel sells this order's label. */
+    label?: "tracked" | "channel";
     lines: readonly Readonly<{
       saleKey: ExternalChannelSaleKeyV1Payload;
       inventoryItemId: string;

@@ -15,6 +15,8 @@ export const ebayOrderReading = {
   recheckMs: day,
   recheckBackMs: 30 * day,
   pageSize: 200,
+  // The most orders eBay returns when they are asked for by number.
+  namedOrders: 50,
   maximumPages: 50,
   maximumPageBytes: 8 * 1024 * 1024,
 } as const;
@@ -40,9 +42,9 @@ export type EbayOrderLine = Readonly<{
   soldAt: string;
   cancelled: boolean;
 }>;
-export type EbayOrderPage = Readonly<{ total: number; orderIds: readonly string[]; lines: readonly EbayOrderLine[] }>;
+export type EbayOrders<T> = Readonly<{ total: number; orderIds: readonly string[]; orders: readonly T[] }>;
 
-function record(value: unknown): Record<string, unknown> {
+export function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new EbayOrderReadError("unreadable");
   return value as Record<string, unknown>;
 }
@@ -69,22 +71,26 @@ function unitPrice(line: Record<string, unknown>, quantity: number | null): stri
 
 // Identities and times must be readable or the whole read fails and is retried: a skipped order
 // would leave stock too high without anyone knowing. An unreadable count or price stays on its line.
-export function parseEbayOrderPage(value: unknown): EbayOrderPage {
+export function parseEbayOrders<T>(
+  value: unknown,
+  read: (order: Record<string, unknown>, lines: readonly EbayOrderLine[], orderId: string, soldAt: string) => T,
+): EbayOrders<T> {
   const page = record(value);
   if (typeof page.total !== "number" || !Number.isSafeInteger(page.total) || page.total < 0)
     throw new EbayOrderReadError("unreadable");
   // eBay leaves an empty list out of its answer instead of sending [].
-  const orders = page.orders === undefined && page.total === 0 ? [] : list(page.orders);
+  const found = page.orders === undefined && page.total === 0 ? [] : list(page.orders);
   const orderIds: string[] = [];
-  const lines = orders.flatMap((item) => {
+  const orders = found.map((item) => {
     const order = record(item);
     const orderId = identifier(order.orderId);
     orderIds.push(orderId);
     const created = typeof order.creationDate === "string" ? Date.parse(order.creationDate) : Number.NaN;
     if (!Number.isFinite(created)) throw new EbayOrderReadError("unreadable");
+    const soldAt = new Date(created).toISOString();
     // Any other state counts the sale: too little stock is safer than selling something twice.
     const cancelled = order.cancelStatus ? record(order.cancelStatus).cancelState === "CANCELED" : false;
-    return list(order.lineItems).map((entry): EbayOrderLine => {
+    const lines = list(order.lineItems).map((entry): EbayOrderLine => {
       const line = record(entry);
       const quantity =
         typeof line.quantity === "number" &&
@@ -101,12 +107,18 @@ export function parseEbayOrderPage(value: unknown): EbayOrderPage {
           typeof line.sku === "string" && line.sku.length ? createHash("sha256").update(line.sku).digest("hex") : null,
         quantity,
         unitPriceAmount: unitPrice(line, quantity),
-        soldAt: new Date(created).toISOString(),
+        soldAt,
         cancelled,
       };
     });
+    return read(order, lines, orderId, soldAt);
   });
-  return { total: page.total, orderIds, lines };
+  return { total: page.total, orderIds, orders };
+}
+
+export function parseEbayOrderPage(value: unknown) {
+  const { total, orderIds, orders } = parseEbayOrders(value, (_order, lines) => lines);
+  return { total, orderIds, lines: orders.flat() };
 }
 
 /**

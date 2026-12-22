@@ -1,7 +1,7 @@
 import { createHash, createHmac } from "node:crypto";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { ChannelOrderFulfillmentAcceptedPayload } from "@chase-sets/event-core/public-event-payloads";
-import type { ChannelPickPorts, PickBlock, PickProduct, ReadyPickOrder } from "../api/pick-contract";
+import type { ChannelPickPorts, HeldPickReason, PickBlock, PickProduct, ReadyPickOrder } from "../api/pick-contract";
 import { channelFulfillmentRecordId } from "../domain/record";
 import { t } from "../ui/localization/translator";
 import { productKey, variantBlock } from "./pick-list";
@@ -19,6 +19,20 @@ type Summary = Omit<ReadyPickOrder, "quantity" | "packageNumber" | "packageId"> 
   lines: readonly Omit<ChannelOrderFulfillmentAcceptedPayload["lines"][number], "itemTitle">[];
 };
 const pageSize = 50;
+const heldText: Record<HeldPickReason, readonly [string, string]> = {
+  "cancel-requested": [
+    "fulfillment.features.channelFulfillment.picks.cancelRequested",
+    "fulfillment.features.channelFulfillment.picks.cancelRequestedAction",
+  ],
+  "check-sale": [
+    "fulfillment.features.channelFulfillment.picks.checkSale",
+    "fulfillment.features.channelFulfillment.picks.checkSaleAction",
+  ],
+  "on-ebay": [
+    "fulfillment.features.channelFulfillment.picks.onEbay",
+    "fulfillment.features.channelFulfillment.picks.onEbayAction",
+  ],
+};
 
 function cursors(access: PickAccess) {
   const scope = access.locationScope === undefined ? null : [...new Set(access.locationScope)].sort();
@@ -170,6 +184,12 @@ export async function readyQueue(
     blockedCount++;
     if (blocked.length < pageSize) blocked.push(entry);
   }
+  // A held order names no location, so only someone who sees them all is told about it.
+  const held = access.locationScope === undefined ? await ports.channelPickHeldResolver?.(access.accountId) : undefined;
+  for (const { externalOrderReference, reason } of held ?? []) {
+    const [why, nextAction] = heldText[reason];
+    block({ externalOrderReference, reason: t(why), nextAction: t(nextAction) });
+  }
   if (pending.length) {
     const references = new Map(ready.map((order, index) => [ids[index], order.externalOrderReference]));
     for (const { id } of pending) {
@@ -211,7 +231,7 @@ export async function readyQueue(
       });
       continue;
     }
-    const incomplete = resolved.find((variant) => !variant?.printing || !variant.language);
+    const incomplete = resolved.find((variant) => variant && variantBlock(variant));
     if (incomplete) block({ externalOrderReference, ...variantBlock(incomplete)! });
     const units = lines.reduce((sum, line) => sum + line.quantity, 0);
     const { batch, size, position } = rows[i]!;

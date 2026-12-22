@@ -75,10 +75,14 @@ export type ChannelLabelPlan = Readonly<{
  * ships from exactly one location, keeps the plan's signature and insurance requirements, and is
  * never bought as a letter when the plan says parcel. An untracked letter also needs a verified
  * product value strictly below USD 50.00; anything else ships tracked.
+ *
+ * Some orders can only get their label from the channel. A channel that keeps the buyer's address
+ * must have been asked for it first.
  */
 export function channelLabelPlan(
   record: ChannelFulfillmentRecordSnapshot,
-): ChannelLabelPlan | Readonly<{ excluded: "package" | "ship-from" | "insurance" }> {
+): ChannelLabelPlan | Readonly<{ excluded: "package" | "ship-from" | "insurance" | "address" | "channel-label" }> {
+  if (record.label === "channel") return { excluded: "channel-label" };
   const plan = record.packagePlan;
   const pkg = plan.packages[0];
   if (record.exceptions.length || plan.packageCount !== 1 || plan.packages.length !== 1 || !pkg)
@@ -94,6 +98,7 @@ export function channelLabelPlan(
     return { excluded: "ship-from" };
   const policy = plan.postagePolicySnapshot;
   if (policy?.insuranceRequired && !policy.insuredValueAmount) return { excluded: "insurance" };
+  if (!record.shipTo) return { excluded: "address" };
   const value = verifiedUsdCents(record);
   const valueReason =
     value === null ? "value-unverified" : value >= letterValueLimitCents ? "declared-value-requires-parcel" : null;
@@ -120,7 +125,9 @@ export function channelLabelPlan(
     mailpiece: letter ? "letter" : "parcel",
     parcelReasons: letter
       ? []
-      : [...new Set([...(policy?.parcelReasons ?? []), ...(valueReason ? [valueReason] : [])])],
+      : record.label === "tracked"
+        ? ["channel-requires-tracking"]
+        : [...new Set([...(policy?.parcelReasons ?? []), ...(valueReason ? [valueReason] : [])])],
     signature,
     request: {
       subjectKind: "channel-fulfillment-record",
@@ -183,6 +190,13 @@ function normalized(value: string | null | undefined) {
   return (value ?? "").normalize("NFKC").trim().replace(/\s+/g, " ").toUpperCase();
 }
 
+/** One value for where an order ships, the same for every spelling a label prints the same way. */
+export function addressKey({ shipTo: to }: Pick<ChannelFulfillmentRecordSnapshot, "shipTo">) {
+  return JSON.stringify(
+    to && [to.name, to.line1, to.line2, to.city, to.state, to.postalCode, to.country].map(normalized),
+  );
+}
+
 /**
  * Orders with the same key may share one package: one seller's channel orders on the same
  * connection, in the same tenant, with the same shipping choice, shipping from the same address to
@@ -193,14 +207,13 @@ export function combineKey(
   plan: ChannelLabelPlan,
 ) {
   const { record } = entry;
-  const to = record.shipTo;
   return JSON.stringify([
     entry.tenantId,
     record.sellerAccountId,
     record.connectionId,
     record.providerKey,
     record.shippingOption,
-    [to.name, to.line1, to.line2, to.city, to.state, to.postalCode, to.country].map(normalized),
+    addressKey(record),
     plan.request.sender,
   ]);
 }
@@ -233,6 +246,7 @@ export function combinedOrder(
     acceptedAt: lead.acceptedAt,
     shippingOption: lead.shippingOption,
     shipTo: lead.shipTo,
+    ...(lead.label ? { label: lead.label } : {}),
     lines: records.flatMap((record) => record.lines),
     productAmount: `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`,
     shippingAmount: lead.shippingAmount,
@@ -241,8 +255,8 @@ export function combinedOrder(
 }
 
 /**
- * One value for everything a package's label is bought with: from and to addresses, the parcel,
- * the service and its options. The batch keeps this value, never the addresses themselves, so a
+ * One hash of everything a package's label is bought with: from and to addresses, the parcel,
+ * the service and its options. The batch keeps this hash, never the addresses themselves, so a
  * purchase can prove it still buys exactly what the seller reviewed.
  */
 export function shipmentInputs(request: QuoteUspsLabelRequest) {

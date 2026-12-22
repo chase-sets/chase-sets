@@ -39,14 +39,15 @@ function compare(left: ChannelPickRow, right: ChannelPickRow) {
 }
 
 export function variantBlock(product: PickVariant) {
-  return product.printing && product.language
+  return product.printing !== null && product.language !== null
     ? null
     : {
-        reason: product.printing
-          ? t("fulfillment.features.channelFulfillment.picks.unknownLanguage")
-          : product.language
-            ? t("fulfillment.features.channelFulfillment.picks.unknownPrinting")
-            : t("fulfillment.features.channelFulfillment.picks.unknownBoth"),
+        reason:
+          product.printing !== null
+            ? t("fulfillment.features.channelFulfillment.picks.unknownLanguage")
+            : product.language !== null
+              ? t("fulfillment.features.channelFulfillment.picks.unknownPrinting")
+              : t("fulfillment.features.channelFulfillment.picks.unknownBoth"),
         nextAction: t("fulfillment.features.channelFulfillment.picks.verify"),
       };
 }

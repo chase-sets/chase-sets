@@ -25,6 +25,7 @@ import type {
 import { createChannelPostage, type PostageOperations, type PostageQueue } from "../api/postage";
 import {
   createTestModeLabelFunding,
+  type ChannelAddressPort,
   type ChannelLabelFunding,
   type LabelFundingHold,
   type PostageBatch,
@@ -424,6 +425,8 @@ function setup(
     labelSheetBytes?: number;
     /** Plan shared packages, so orders to one address on one connection combine. */
     combine?: boolean;
+    /** Reads the addresses a channel keeps. */
+    shipTo?: ChannelAddressPort["channelShipToResolver"];
     packageState?: (
       packageIds: readonly string[],
     ) => Promise<
@@ -592,6 +595,7 @@ function setup(
     provider: provider.provider,
     funding: options.funding ?? createTestModeLabelFunding(provider.provider),
     entries,
+    shipTo: options.shipTo,
     ...(options.combine
       ? { plan: (order: ChannelOrderFulfillmentAcceptedPayload) => planChannelRecord(order, resolvers) }
       : {}),
@@ -608,11 +612,18 @@ function setup(
     kind: "letter" | "parcel" = "letter",
     {
       storageLocationId,
+      providerKey = fixture.providerKey,
       ...value
     }: Partial<
       Pick<
         ChannelOrderFulfillmentAcceptedPayload,
-        "productAmount" | "currencyCode" | "shipTo" | "connectionId" | "externalOrderReference"
+        | "productAmount"
+        | "currencyCode"
+        | "shipTo"
+        | "connectionId"
+        | "externalOrderReference"
+        | "providerKey"
+        | "label"
       > & { storageLocationId: string }
     > = {},
   ) => {
@@ -620,11 +631,12 @@ function setup(
     const reference = `order-${++orders}`;
     const data: ChannelOrderFulfillmentAcceptedPayload = {
       ...fixture,
+      providerKey,
       externalOrderReference: reference,
       lines: [
         {
           ...line,
-          saleKey: { ...line.saleKey, orderLineIdentity: reference },
+          saleKey: { ...line.saleKey, providerKey, orderLineIdentity: reference },
           unitPriceAmount: kind === "letter" ? "1.50" : line.unitPriceAmount,
           ...(storageLocationId ? { storageLocationId } : {}),
         },
@@ -2088,6 +2100,121 @@ describe("combined packages and batch documents", () => {
     expect(await documents.json()).toMatchObject({ packageCount: 2, labelCount: 0, testLabelCount: 2 });
     expect((await post("/documents", { attempt: randomUUID() })).status).toBe(404);
     expect((await post("/documents", { attempt: "nope" })).status).toBe(400);
+  });
+});
+
+describe("orders whose channel keeps the buyer's address", () => {
+  const home = { ...fixture.shipTo, name: "Kept Recipient", line1: "77 Channel Way" };
+  const order = { providerKey: "ebay", connectionId: "con_ebay", shipTo: null, label: "tracked" } as const;
+  type ShipTo = ChannelAddressPort["channelShipToResolver"];
+  const channel = () => {
+    const at = new Map<string, Awaited<ReturnType<ShipTo>>[number]>();
+    const shipTo = vi.fn<ShipTo>(async (_seller, orders) =>
+      orders.map(({ externalOrderReference }) => {
+        const address = at.get(externalOrderReference);
+        return address === undefined ? home : address;
+      }),
+    );
+    return { at, shipTo };
+  };
+
+  it("ships one tracked to the address its channel gives, prints it, and records it nowhere", async () => {
+    const { shipTo } = channel();
+    const { accept, postage, provider, store, ledger, buyAll } = setup({ combine: true, shipTo });
+    const id = await accept("letter", order);
+    const { preview, batch } = await buyAll([id]);
+    expect(preview.packages[0]).toMatchObject({
+      mailpiece: "parcel",
+      service: "GroundAdvantage",
+      notes: ["Order order-1 is from eBay, so it ships tracked."],
+    });
+    expect(shipTo).toHaveBeenCalledWith(seller, [{ connectionId: "con_ebay", externalOrderReference: "order-1" }]);
+    expect(batch).toMatchObject({ boughtCount: 1, done: true });
+    expect(provider.provider.createUspsShipment).toHaveBeenCalledWith(
+      expect.objectContaining({ recipient: expect.objectContaining({ street1: "77 Channel Way" }) }),
+    );
+    const documents = (await postage.documents(actor, context, preview.attempt)) as PostageDocuments;
+    expect(documents.packages[0]!.shipTo).toMatchObject({ name: "Kept Recipient", line1: "77 Channel Way" });
+    // Neither the events nor the purchase ledger ever hold it.
+    expect(JSON.stringify([await store.readAll(), [...ledger.rows.values()]])).not.toMatch(/Kept|Channel Way/i);
+
+    // A slip still prints when the channel cannot be read, without the address its label shows.
+    shipTo.mockRejectedValue(new Error("eBay is down"));
+    const later = (await postage.documents(actor, context, preview.attempt)) as PostageDocuments;
+    expect(later.packages[0]).toMatchObject({ shipTo: null, state: "bought" });
+  });
+
+  it("combines orders its channel sends to one address, and asks for every address at once", async () => {
+    const { at, shipTo } = channel();
+    const { accept, postage } = setup({ combine: true, shipTo });
+    const a = await accept("letter", order);
+    const b = await accept("letter", order);
+    const c = await accept("letter", order);
+    at.set("order-3", { ...home, line1: "78 Channel Way" });
+    const preview = (await postage.preview(actor, context, [a, b, c])) as PostagePreview;
+    expect(preview.packages.map((pkg) => [pkg.mailpiece, pkg.orders.map((item) => item.recordId)])).toEqual([
+      ["parcel", [a, b]],
+      ["parcel", [c]],
+    ]);
+    expect(shipTo).toHaveBeenCalledOnce();
+  });
+
+  it("leaves out only the orders it cannot label here and says what to do about each", async () => {
+    const { at, shipTo } = channel();
+    const { accept, postage } = setup({ combine: true, shipTo });
+    const own = await accept();
+    const ready = await accept("letter", order);
+    const held = await accept("letter", order);
+    const theirs = await accept("letter", { ...order, label: "channel" });
+    at.set("order-3", null);
+    const ids = [own, ready, held, theirs];
+    const preview = (await postage.preview(actor, context, ids)) as PostagePreview;
+    expect(preview.packages.map((pkg) => pkg.recordId)).toEqual([own, ready]);
+    expect(preview.excluded.map((item) => [item.recordId, item.code, item.nextAction])).toEqual([
+      [held, "on-hold", "Check the order on eBay."],
+      [theirs, "channel-label", "Buy its label on eBay."],
+    ]);
+    // An address nobody could use is never asked for.
+    expect(shipTo.mock.calls[0]![1].map((item) => item.externalOrderReference)).toEqual(["order-2", "order-3"]);
+
+    shipTo.mockRejectedValue(new Error("eBay is down"));
+    const down = (await postage.preview(actor, context, ids)) as PostagePreview;
+    expect(down.packages.map((pkg) => pkg.recordId)).toEqual([own]);
+    expect(down.excluded.map((item) => item.code)).toEqual(["address", "address", "channel-label"]);
+  });
+
+  it("waits to buy until the address can be read again, then buys once", async () => {
+    const { shipTo } = channel();
+    const { accept, postage, provider, ledger, confirm } = setup({ shipTo });
+    const id = await accept("letter", order);
+    const { input } = await confirm([id]);
+    // The confirmation reads the address; the purchase then cannot.
+    const read = shipTo.getMockImplementation()!;
+    shipTo.mockImplementationOnce(read).mockRejectedValueOnce(new Error("eBay is down"));
+    expect(await postage.buy(actor, context, input)).toMatchObject({ waitingCount: 1, boughtCount: 0 });
+    expect(ledger.rows.size).toBe(0);
+    expect(await postage.buy(actor, context, input)).toMatchObject({ boughtCount: 1, done: true });
+    expect(provider.charges).toEqual([id]);
+  });
+
+  it.each([
+    ["is no longer ready to ship", null, "unavailable"],
+    ["goes to another address", { ...fixture.shipTo, line1: "78 Channel Way" }, "changed"],
+  ] as const)("does not buy when the order %s after review", async (_name, next, reason) => {
+    const { at, shipTo } = channel();
+    const { accept, postage, provider, confirm } = setup({ combine: true, shipTo });
+    const a = await accept("letter", order);
+    const b = await accept("letter", order);
+    const { input } = await confirm([a, b]);
+    const read = shipTo.getMockImplementation()!;
+    shipTo.mockImplementationOnce(read);
+    shipTo.mockImplementationOnce(async (...args) => {
+      at.set("order-2", next);
+      return read(...args);
+    });
+    const batch = (await postage.buy(actor, context, input)) as PostageBatch;
+    expect(batch.packages).toMatchObject([{ state: "not-bought", reason }]);
+    expect(provider.shipments.size).toBe(0);
   });
 });
 
