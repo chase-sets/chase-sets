@@ -246,6 +246,19 @@ describe("eBay sales", () => {
     expect(await shop.attention()).toEqual([]);
   });
 
+  it("records a sale once eBay names its SKU", async () => {
+    const orders = [sold("unnamed", 30, { line: { sku: undefined } })];
+    const shop = await seller(orders);
+    await shop.service.readDueOrders();
+    expect(await shop.lines()).toMatchObject([{ order_id: "unnamed", state: "unmapped", detail: "sku-missing" }]);
+    orders[0] = { ...sold("unnamed", 30), creationDate: orders[0]!.creationDate };
+    await shop.later();
+    await shop.service.readDueOrders();
+    expect(shop.recorder).toHaveBeenCalledOnce();
+    expect(await shop.lines()).toMatchObject([{ order_id: "unnamed", state: "recorded", detail: null }]);
+    expect(await shop.attention()).toEqual([]);
+  });
+
   it("says when eBay refuses, waits longer each time, and starts over once it answers", async () => {
     let refuse = true;
     const answers = ebay([sold("late", 30)]);
@@ -266,6 +279,12 @@ describe("eBay sales", () => {
       await shop.db.query("UPDATE channels_ebay_order_reads SET due_at=now()");
     }
     expect(await shop.service.salesStatus(shop.target)).toMatchObject({ problem: "access-denied", readThrough: null });
+    // The failure still matters while an ended listing's last sale may be missing, and not after that.
+    await endEbayListingSales(shop.db, shop.link);
+    expect(await shop.service.salesStatus(shop.target)).toMatchObject({ listings: 0, problem: "access-denied" });
+    await shop.db.query("UPDATE channels_ebay_sale_links SET ended_at=now()-interval '31 days'");
+    expect(await shop.service.salesStatus(shop.target)).toMatchObject({ listings: 0, problem: null });
+    await shop.db.query("UPDATE channels_ebay_sale_links SET ended_at=NULL");
     refuse = false;
     await shop.service.readDueOrders();
     expect(await read()).toMatchObject({ failures: 0, problem: null });

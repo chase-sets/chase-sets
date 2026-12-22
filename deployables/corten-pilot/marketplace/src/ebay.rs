@@ -349,9 +349,14 @@ impl EbaySalesScreen {
         !self.sales.access || self.sales.problem.as_deref() == Some("access-denied")
     }
 
+    /// How far orders were read matters: listings sell stock, or reads the seller relies on fail.
+    pub fn reads(&self) -> bool {
+        self.sales.listings > 0 || self.sales.problem.is_some()
+    }
+
     /// Something to say; else the panel is empty.
     pub fn shown(&self) -> bool {
-        self.failed || self.needs_access() || self.sales.listings > 0 || self.sales.to_check.count > 0
+        self.failed || self.needs_access() || self.reads()  || self.sales.to_check.count > 0
     }
 }
 

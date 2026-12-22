@@ -25361,7 +25361,7 @@ fn connector_pairing_api(method: &str, id: &str, rest: &str, body: &str, asked: 
 /// generation the connection holds activates it; any other is a `generation-conflict`.
 ///
 /// eBay sales (`ebay_sales`): `ebay_sold` (active) has orders to check, `ebay_sold_behind` failing
-/// reads, `ebay_sold_locked` no access to orders, `ebay_sold_denied` (paused) access eBay refuses,
+/// reads after its last listing ended, `ebay_sold_locked` no access to orders, `ebay_sold_denied` (paused) access eBay refuses,
 /// `ebay_sold_quiet` no managed listings and `ebay_sold_over` is disconnected; every other
 /// connection answers without sales, as Channels does without `orders.view`.
 ///
@@ -25572,7 +25572,7 @@ fn ebay_sales(id: &str) -> Value {
     };
     let (access, listings, problem) = match id {
         "ebay_sold" => (true, 2, Value::Null),
-        "ebay_sold_behind" => (true, 1, json!("unavailable")),
+        "ebay_sold_behind" => (true, 0, json!("unavailable")),
         "ebay_sold_locked" => (false, 3, Value::Null),
         "ebay_sold_denied" => (true, 3, json!("access-denied")),
         "ebay_sold_quiet" => (true, 0, Value::Null),

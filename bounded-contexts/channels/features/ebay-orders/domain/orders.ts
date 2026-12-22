@@ -40,7 +40,7 @@ export type EbayOrderLine = Readonly<{
   soldAt: string;
   cancelled: boolean;
 }>;
-export type EbayOrderPage = Readonly<{ total: number; orders: number; lines: readonly EbayOrderLine[] }>;
+export type EbayOrderPage = Readonly<{ total: number; orderIds: readonly string[]; lines: readonly EbayOrderLine[] }>;
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new EbayOrderReadError("unreadable");
@@ -54,6 +54,8 @@ function list(value: unknown): unknown[] {
   if (!Array.isArray(value)) throw new EbayOrderReadError("unreadable");
   return value;
 }
+// The largest count a stored line can hold; anything above is not a real order.
+const maximumLineQuantity = 2_147_483_647;
 function unitPrice(line: Record<string, unknown>, quantity: number | null): string | null {
   // eBay states a line's price for all its units, and the discounted price only when there is one.
   const cost = line.discountedLineItemCost ?? line.lineItemCost;
@@ -73,16 +75,22 @@ export function parseEbayOrderPage(value: unknown): EbayOrderPage {
     throw new EbayOrderReadError("unreadable");
   // eBay leaves an empty list out of its answer instead of sending [].
   const orders = page.orders === undefined && page.total === 0 ? [] : list(page.orders);
+  const orderIds: string[] = [];
   const lines = orders.flatMap((item) => {
     const order = record(item);
     const orderId = identifier(order.orderId);
+    orderIds.push(orderId);
     const created = typeof order.creationDate === "string" ? Date.parse(order.creationDate) : Number.NaN;
     if (!Number.isFinite(created)) throw new EbayOrderReadError("unreadable");
+    // Any other state counts the sale: too little stock is safer than selling something twice.
     const cancelled = order.cancelStatus ? record(order.cancelStatus).cancelState === "CANCELED" : false;
     return list(order.lineItems).map((entry): EbayOrderLine => {
       const line = record(entry);
       const quantity =
-        typeof line.quantity === "number" && Number.isSafeInteger(line.quantity) && line.quantity > 0
+        typeof line.quantity === "number" &&
+        Number.isInteger(line.quantity) &&
+        line.quantity > 0 &&
+        line.quantity <= maximumLineQuantity
           ? line.quantity
           : null;
       return {
@@ -98,7 +106,7 @@ export function parseEbayOrderPage(value: unknown): EbayOrderPage {
       };
     });
   });
-  return { total: page.total, orders: orders.length, lines };
+  return { total: page.total, orderIds, lines };
 }
 
 /**
@@ -123,6 +131,7 @@ export type EbayOrderLineDetail =
 export type StoredEbayOrderLine = Readonly<{
   state: EbayOrderLineState;
   detail: EbayOrderLineDetail | null;
+  variation: string | null;
   quantity: number | null;
   unitPriceAmount: string | null;
   cancelled: boolean;
@@ -148,7 +157,7 @@ function classify(
 
 /**
  * What a read of one order line changes. `null` leaves everything as it is; `"drop"` forgets a line
- * that was cancelled before its sale reached Inventory. Once recording starts, the stored facts are
+ * that was cancelled before its sale reached Inventory, or that turns out to have sold other stock. Once recording starts, the stored facts are
  * the ones Inventory was given, so a later difference asks the seller instead of rewriting them.
  */
 export function planEbayOrderLine(
@@ -163,15 +172,21 @@ export function planEbayOrderLine(
     return { ...stored, cancelled, detail, checked: false };
   }
   if (line.cancelled) return stored ? "drop" : null;
+  // eBay may name the SKU only later. Once it did, the line keeps it.
+  const variation = stored?.variation ?? line.variation;
   if (
     stored &&
-    (stored.checked || (stored.quantity === line.quantity && stored.unitPriceAmount === line.unitPriceAmount))
+    (stored.checked ||
+      (stored.variation === variation &&
+        stored.quantity === line.quantity &&
+        stored.unitPriceAmount === line.unitPriceAmount))
   )
     return null;
-  const plan = classify(line, links);
-  return plan
-    ? { ...plan, quantity: line.quantity, unitPriceAmount: line.unitPriceAmount, cancelled: false, checked: false }
-    : null;
+  const plan = classify({ ...line, variation }, links);
+  // The SKU may show that the line sold stock the seller does not manage here.
+  if (!plan) return stored ? "drop" : null;
+  const { quantity, unitPriceAmount } = line;
+  return { ...plan, variation, quantity, unitPriceAmount, cancelled: false, checked: false };
 }
 
 export type EbayOrderProgress = Readonly<{

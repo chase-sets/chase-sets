@@ -29,6 +29,8 @@ export type EbayOrderReadJob = Connection &
   }>;
 
 const leaseSql = "clock_timestamp()+interval '3 minutes'";
+/** An ended listing's orders are read for as long as they are read again. */
+const readLinkSql = `(ended_at IS NULL OR ended_at>now()-interval '${ebayOrderReading.recheckBackMs / 1000} seconds')`;
 
 /** Records from now on what a listing sells. Runs with the change that makes the listing managed. */
 export async function startEbayListingSales(
@@ -118,8 +120,7 @@ export async function claimEbayOrderRead(
        JOIN channels_ebay_seller_bindings binding ON binding.current_connection_id=reads.connection_id
          AND binding.account_id=reads.account_id AND binding.environment=$2 AND binding.capabilities ? 'orders'
        CROSS JOIN LATERAL (SELECT min(counted_from) AS counted_from FROM channels_ebay_sale_links
-         WHERE connection_id=reads.connection_id
-           AND (ended_at IS NULL OR ended_at>now()-make_interval(secs=>$3))) link
+         WHERE connection_id=reads.connection_id AND ${readLinkSql}) link
        WHERE reads.due_at<=now() AND (reads.lease_until IS NULL OR reads.lease_until<=now())
          AND link.counted_from IS NOT NULL
        ORDER BY reads.due_at,reads.connection_id LIMIT 1 FOR UPDATE OF reads SKIP LOCKED)
@@ -127,7 +128,7 @@ export async function claimEbayOrderRead(
      FROM due WHERE reads.connection_id=due.connection_id
      RETURNING reads.connection_id,reads.account_id,due.binding_id::text,now() AS now,reads.failures,due.counted_from,reads.read_through,
        reads.recheck_through,reads.recheck_started_at`,
-    [lease, environment, ebayOrderReading.recheckBackMs / 1000],
+    [lease, environment],
   );
   const row = rows[0];
   return row
@@ -186,6 +187,7 @@ type LineRow = {
   line_item_id: string;
   state: EbayOrderLineState;
   detail: EbayOrderLineDetail | null;
+  variation: string | null;
   quantity: number | null;
   unit_price_amount: string | null;
   cancelled: boolean;
@@ -213,13 +215,12 @@ export async function saveEbayOrderLines(db: PgQueryable, job: EbayOrderReadJob,
   );
   const managed = new Map<string, EbaySaleLink[]>();
   for (const link of links) managed.set(link.listingId, [...(managed.get(link.listingId) ?? []), link]);
-  // A page can shift while it is read, so the same line may arrive twice.
   const lines = new Map(observed.filter((line) => managed.has(line.listingId)).map((line) => [lineKey(line), line]));
   if (!lines.size) return;
   const stored = new Map(
     (
       await db.query<LineRow>(
-        `SELECT order_id,line_item_id,state,detail,quantity,unit_price_amount,cancelled,checked_at IS NOT NULL AS checked
+        `SELECT order_id,line_item_id,state,detail,variation,quantity,unit_price_amount,cancelled,checked_at IS NOT NULL AS checked
          FROM channels_ebay_order_lines WHERE connection_id=$1 AND order_id=ANY($2::text[])`,
         [job.connectionId, [...new Set([...lines.values()].map((line) => line.orderId))]],
       )
@@ -228,6 +229,7 @@ export async function saveEbayOrderLines(db: PgQueryable, job: EbayOrderReadJob,
       {
         state: row.state,
         detail: row.detail,
+        variation: row.variation,
         quantity: row.quantity,
         unitPriceAmount: row.unit_price_amount,
         cancelled: row.cancelled,
@@ -251,14 +253,14 @@ export async function saveEbayOrderLines(db: PgQueryable, job: EbayOrderReadJob,
         `INSERT INTO channels_ebay_order_lines
          (connection_id,order_id,line_item_id,account_id,external_listing_id,variation,quantity,unit_price_amount,sold_at,
           state,detail,cancelled) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-         ON CONFLICT(connection_id,order_id,line_item_id) DO UPDATE SET quantity=EXCLUDED.quantity,
-         unit_price_amount=EXCLUDED.unit_price_amount,state=EXCLUDED.state,detail=EXCLUDED.detail,
+         ON CONFLICT(connection_id,order_id,line_item_id) DO UPDATE SET variation=EXCLUDED.variation,
+         quantity=EXCLUDED.quantity,unit_price_amount=EXCLUDED.unit_price_amount,state=EXCLUDED.state,detail=EXCLUDED.detail,
          cancelled=EXCLUDED.cancelled,checked_at=NULL`,
         [
           ...identity,
           job.accountId,
           line.listingId,
-          line.variation,
+          plan.variation,
           plan.quantity,
           plan.unitPriceAmount,
           line.soldAt,
@@ -368,7 +370,8 @@ export async function readEbaySalesStatus(db: PgQueryable, target: Connection): 
      SELECT binding.capabilities ? 'orders' AS access,
        (SELECT count(*)::int FROM channels_ebay_sale_links link
          WHERE link.connection_id=$1 AND link.ended_at IS NULL) AS listings,
-       reads.read_through,reads.problem,(SELECT count(*)::int FROM open WHERE reason IS NOT NULL) AS to_check,
+       reads.read_through,CASE WHEN EXISTS (SELECT 1 FROM channels_ebay_sale_links link WHERE link.connection_id=$1
+         AND ${readLinkSql}) THEN reads.problem END AS problem,(SELECT count(*)::int FROM open WHERE reason IS NOT NULL) AS to_check,
        (SELECT jsonb_agg(jsonb_build_object('orderId',order_id,'lineItemId',line_item_id,'title',item_title,
          'inventoryItemId',inventory_item_id,'quantity',quantity,'soldAt',sold_at,'reason',reason,'detail',detail)
          ORDER BY sold_at DESC,order_id,line_item_id) FROM shown) AS orders

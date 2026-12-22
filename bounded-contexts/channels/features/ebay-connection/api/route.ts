@@ -100,7 +100,8 @@ export function createEbayConnectionRoutes(
     }
   });
   app.post("/connections/:id/orders/checked", async (c) => {
-    if (!c.get("actor").permissions.includes("orders.manage"))
+    const { permissions } = c.get("actor");
+    if (!permissions.includes("orders.view") || !permissions.includes("orders.manage"))
       return c.json({ error: { code: "authorization_forbidden" } }, 403);
     try {
       if (!orders) throw new EbayConnectionError("unavailable");

@@ -66,10 +66,11 @@ describe("eBay sales routes", () => {
     expect(await (await other.app.request(path)).json()).toMatchObject({ status: "active", sales: null });
     expect(other.salesStatus).not.toHaveBeenCalled();
   });
-  it("takes an answer only from someone who may change orders and channels, for their own account", async () => {
+  it("takes an answer only from someone who may see and change orders and change channels, for their own account", async () => {
     for (const permissions of [
       ["channels.view", "orders.view", "orders.manage"],
       ["channels.view", "channels.manage", "orders.view"],
+      ["channels.view", "channels.manage", "orders.manage"],
     ]) {
       const test = salesHarness(permissions);
       expect((await test.app.request(`${path}/orders/checked`, post)).status).toBe(403);

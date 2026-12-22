@@ -901,7 +901,7 @@ pub fn EbaySalesPanel<'a>(t: ChannelsMsg, p: Pilot, panel: Option<&'a EbaySalesS
                     }
                     if panel.needs_access() {
                         <EbaySalesAccess t={t} panel={panel} />
-                    } else if panel.sales.listings > 0 {
+                    } else if panel.reads() {
                         <EbaySalesRead t={t} p={p} panel={panel} />
                     }
                     if panel.sales.to_check.count > 0 {

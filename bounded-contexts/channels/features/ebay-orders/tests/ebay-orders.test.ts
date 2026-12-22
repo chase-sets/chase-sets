@@ -28,7 +28,7 @@ describe("reading an eBay order page", () => {
     const page = parseEbayOrderPage({ total: 1, orders: [ebayOrder("11-1")] });
     expect(page).toEqual({
       total: 1,
-      orders: 1,
+      orderIds: ["11-1"],
       lines: [
         {
           orderId: "11-1",
@@ -51,6 +51,7 @@ describe("reading an eBay order page", () => {
     [{ lineItemCost: { value: "15.00", currency: "GBP" } }, 1, null],
     [{ lineItemCost: undefined }, 1, null],
     [{ quantity: 0 }, null, null],
+    [{ quantity: 2_147_483_648 }, null, null],
   ])("reads one unit's price from %j", (line, quantity, unitPriceAmount) => {
     expect(parseEbayOrderPage({ total: 1, orders: [ebayOrder("11-1", { line })] }).lines[0]).toMatchObject({
       quantity,
@@ -64,7 +65,7 @@ describe("reading an eBay order page", () => {
     expect(["NONE_REQUESTED", "IN_PROGRESS", "CANCELED"].map(cancelled)).toEqual([false, false, true]);
   });
   it("accepts an empty answer without a list and a line without a SKU", () => {
-    expect(parseEbayOrderPage({ total: 0 })).toEqual({ total: 0, orders: 0, lines: [] });
+    expect(parseEbayOrderPage({ total: 0 })).toEqual({ total: 0, orderIds: [], lines: [] });
     expect(
       parseEbayOrderPage({ total: 1, orders: [ebayOrder("11-1", { line: { sku: undefined } })] }).lines[0]!.variation,
     ).toBeNull();
@@ -106,6 +107,7 @@ describe("what a read of an order line changes", () => {
   const stored: StoredEbayOrderLine = {
     state: "pending",
     detail: null,
+    variation: hash("test"),
     quantity: 1,
     unitPriceAmount: "15.00",
     cancelled: false,
@@ -131,6 +133,18 @@ describe("what a read of an order line changes", () => {
     expect(planEbayOrderLine({ ...line, unitPriceAmount: null }, [link], null)).toMatchObject({
       state: "refused",
       detail: "amount-unreadable",
+    });
+  });
+  it("records a sale once eBay names its SKU, and forgets one that sold other stock", () => {
+    const unnamed: StoredEbayOrderLine = { ...stored, state: "unmapped", detail: "sku-missing", variation: null };
+    expect(planEbayOrderLine({ ...line, variation: null }, [link], unnamed)).toBeNull();
+    expect(planEbayOrderLine(line, [link], unnamed)).toEqual(stored);
+    expect(planEbayOrderLine({ ...line, variation: hash("other") }, [link], unnamed)).toBe("drop");
+    // eBay leaving the SKU out again does not undo that.
+    expect(planEbayOrderLine({ ...line, variation: null }, [link], stored)).toBeNull();
+    expect(planEbayOrderLine({ ...line, variation: null, quantity: 2 }, [link], stored)).toEqual({
+      ...stored,
+      quantity: 2,
     });
   });
   it("changes nothing when eBay repeats itself or the seller already answered", () => {
@@ -254,7 +268,10 @@ describe("reading a window from eBay", () => {
       expect(init.method ?? "GET").toBe("GET");
     }
   });
-  it("does not trust a list that shrinks, comes back short or is too long", async () => {
+  it("does not trust a list that shrinks, comes back short, repeats an order or is too long", async () => {
+    // One order moved to the first page while it was read, and pushed another out of both.
+    const moved = pages({ total: 201, orders: orders(200) }, { total: 201, orders: orders(1, 199) });
+    await expect(read(moved)).rejects.toMatchObject({ problem: "unavailable" });
     await expect(read(pages({ total: 201, orders: orders(200) }, { total: 200, orders: [] }))).rejects.toMatchObject({
       problem: "unavailable",
     });
