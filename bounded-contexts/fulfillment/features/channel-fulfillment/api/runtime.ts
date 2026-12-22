@@ -119,7 +119,9 @@ export function createChannelFulfillmentRuntime(
     packageState: (packageIds) => readChannelPackagePages(pool, packageIds),
     operations: postgresPostageOperations(pool),
     provider,
-    funding: ports?.channelLabelFunding ?? createTestModeLabelFunding(provider),
+    funding:
+      (provider?.providerMode === "production" ? ports?.channelLabelFunding : undefined) ??
+      createTestModeLabelFunding(provider),
   });
 
   async function loadPackage(actor: PickAccess, context: EventStoreContext, packageId: string, attempt: string) {

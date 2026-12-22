@@ -25,6 +25,7 @@ describe("fulfillment host ports", () => {
       postagePolicyResolver: "platform-api",
       productMeasureResolver: "platform-api",
       storageLocationShipFromResolver: "platform-api",
+      channelLabelFunding: "platform-api",
       operatorAuthority: "platform-api",
       postageLabelProvider: "platform-api",
       postageWebhookGateway: "platform-api",

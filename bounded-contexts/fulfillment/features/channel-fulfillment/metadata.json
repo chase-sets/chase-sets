@@ -55,6 +55,11 @@
       "portName": "storageLocationShipFromResolver",
       "providedBy": "platform-api",
       "purpose": "Read Inventory's seller-scoped sale location, including archived locations."
+    },
+    {
+      "portName": "channelLabelFunding",
+      "providedBy": "platform-api",
+      "purpose": "Hold, charge and return the price of a seller's channel labels in their Settlement wallet."
     }
   ],
   "eventSubscriptions": [

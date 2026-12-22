@@ -7,6 +7,8 @@ export type LabelFundingHold = Readonly<{
   sellerAccountId: string;
   operationId: string;
   recordId: string;
+  /** Every order the package holds, as the channel names it, so the charge says what it was for. */
+  orderReferences: readonly string[];
   amountCents: number;
   currency: string;
 }>;
@@ -30,8 +32,8 @@ export type ChannelLabelFunding = Readonly<{
 }>;
 
 /**
- * Until seller-wallet funding is bound, only a test-mode provider may buy: its labels cost
- * nothing. A live provider is refused before any hold or purchase, so no money is spent.
+ * A test-mode provider's labels cost nothing, so they never draw on a seller's wallet. A live
+ * provider is refused before any hold or purchase, so no money is spent.
  */
 export function createTestModeLabelFunding(
   provider: Pick<PostageLabelProvider, "providerMode"> | undefined,

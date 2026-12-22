@@ -1,0 +1,113 @@
+import {
+  createPostgresEventStore,
+  createPostgresProjectionStore,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { createEventStoreWakeNotificationConfigForSourceContext } from "@chase-sets/platform-runtime/source-context-wake-registry";
+import { centsToMoneyAmount, moneyToCents } from "@chase-sets/primitives/money";
+import type { AccountId, LedgerEntryId } from "@chase-sets/primitives/typed-ids";
+import { normalizeCurrencyCode } from "../../../support/runtime-support/common";
+import { walletSpendableBalanceAmount } from "../domain/domain";
+import { createWalletRuntime, type WalletServices } from "./runtime";
+
+/** One label purchase, as Fulfillment names it. Every hold and charge is keyed by its operation. */
+type LabelPurchase = Readonly<{
+  sellerAccountId: string;
+  operationId: string;
+  orderReferences: readonly string[];
+  amountCents: number;
+  currency: string;
+}>;
+
+/**
+ * How long a purchase keeps its hold. A purchase finishes within its request; this only returns the
+ * money when one was abandoned. A label bought after its hold expired is still charged.
+ */
+const LABEL_HOLD_TTL_MS = 24 * 60 * 60 * 1000;
+
+const holdId = (purchase: LabelPurchase) => `hold_channel_label_${purchase.operationId}`;
+const entryId = (purchase: LabelPurchase) => `led_channel_label_${purchase.operationId}` as LedgerEntryId;
+
+function contextFor(sellerAccountId: string): EventStoreContext {
+  return {
+    tenantId: "tnt_identity" as never,
+    audit: { performedByUserId: "usr_settlement_system" as never, forAccountId: sellerAccountId as never },
+  };
+}
+
+/**
+ * Pays for a seller's channel labels from their wallet's available balance. The full price is held
+ * before a label is bought, never part of it, and becomes the charge in the same commit that ends
+ * the hold.
+ */
+export function createChannelLabelFunding(
+  wallets: Pick<WalletServices, "loadWalletState" | "reserveSpendHold" | "chargeSpendHold" | "releaseSpendHold">,
+  now: () => Date = () => new Date(),
+) {
+  return {
+    async source(sellerAccountId: string) {
+      const state = await wallets.loadWalletState(sellerAccountId as AccountId);
+      return {
+        kind: "wallet" as const,
+        availableCents: Number(moneyToCents(walletSpendableBalanceAmount(state))),
+        currency: (state.currencyCode ?? "usd").toUpperCase(),
+      };
+    },
+    async reserve(purchase: LabelPurchase): Promise<"held" | "insufficient" | "unavailable"> {
+      const placedAt = now();
+      const held = await wallets.reserveSpendHold(
+        {
+          accountId: purchase.sellerAccountId as AccountId,
+          holdId: holdId(purchase),
+          amount: centsToMoneyAmount(purchase.amountCents),
+          currencyCode: normalizeCurrencyCode(purchase.currency),
+          placedAt: placedAt.toISOString(),
+          expiresAt: new Date(placedAt.getTime() + LABEL_HOLD_TTL_MS).toISOString(),
+        },
+        contextFor(purchase.sellerAccountId),
+      );
+      return held === "closed" ? "unavailable" : held;
+    },
+    async settle(
+      purchase: LabelPurchase,
+      label: Readonly<{ postageAmountCents?: number | null; postageCurrency?: string | null }>,
+    ) {
+      await wallets.chargeSpendHold(
+        {
+          accountId: purchase.sellerAccountId as AccountId,
+          holdId: holdId(purchase),
+          ledgerEntryId: entryId(purchase),
+          amount: centsToMoneyAmount(label.postageAmountCents ?? purchase.amountCents),
+          currencyCode: normalizeCurrencyCode(label.postageCurrency ?? purchase.currency),
+          reason: "channel-label-purchased",
+          description: `Shipping label for order ${purchase.orderReferences.join(", ")}`,
+          chargedAt: now().toISOString(),
+        },
+        contextFor(purchase.sellerAccountId),
+      );
+    },
+    async release(purchase: LabelPurchase) {
+      await wallets.releaseSpendHold(
+        {
+          accountId: purchase.sellerAccountId as AccountId,
+          holdId: holdId(purchase),
+          reason: "label-purchase-failed",
+          releasedAt: now().toISOString(),
+        },
+        contextFor(purchase.sellerAccountId),
+      );
+    },
+  };
+}
+
+/** The seller-wallet funding Fulfillment buys channel labels with, over Settlement's own wallet streams. */
+export function createSettlementChannelLabelFunding(pool: PgTransactionalPool) {
+  const eventStore = createPostgresEventStore({
+    pool,
+    wakeNotifications: createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName: "settlement" }),
+  });
+  return createChannelLabelFunding(
+    createWalletRuntime({ eventStore, checkpointStore: createPostgresProjectionStore({ db: pool }), db: pool }),
+  );
+}
