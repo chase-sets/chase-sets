@@ -6,10 +6,7 @@ import {
   settlementWalletAdjustmentSchemaMigrations,
   settlementWalletAdjustmentSchemaSql,
 } from "../../features/wallets/read-model/wallet-adjustment-schema";
-import {
-  settlementPaymentSourceSchemaMigrations,
-  settlementPaymentSourceSchemaSql,
-} from "../../features/wallets/integrations/payment-source/payment-source-schema";
+import { settlementPaymentSourceSchemaSql } from "../../features/wallets/integrations/payment-source/payment-source-schema";
 import {
   settlementSupportSourceSchemaMigrations,
   settlementSupportSourceSchemaSql,
@@ -82,7 +79,6 @@ export const settlementSchemaMigrations = [
   ...settlementWalletSchemaMigrations,
   ...settlementWalletAdjustmentSchemaMigrations,
   ...settlementAccountRiskSourceSchemaMigrations,
-  ...settlementPaymentSourceSchemaMigrations,
   ...settlementPayoutReadinessSchemaMigrations,
   ...settlementPayoutSchemaMigrations,
   ...settlementProtectionCoverageSchemaMigrations,

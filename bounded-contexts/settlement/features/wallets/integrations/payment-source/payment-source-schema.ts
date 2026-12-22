@@ -1,5 +1,3 @@
-import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
-
 export const settlementPaymentSourceSchemaSql = `
 CREATE TABLE IF NOT EXISTS settlement_payment_sources (
   payment_id text PRIMARY KEY,
@@ -91,40 +89,3 @@ CREATE UNIQUE INDEX IF NOT EXISTS settlement_protection_reserve_contribution_ord
 CREATE INDEX IF NOT EXISTS settlement_protection_reserve_facts_recorded_idx
   ON settlement_protection_reserve_facts (recorded_at, order_id);
 `;
-
-export const settlementPaymentSourceSchemaMigrations: readonly BcSchemaMigration[] = [
-  {
-    migrationId: "20261222_settlement_account_review_counts",
-    description:
-      "Recount seller reviews that a new payment had counted while hidden, held, excluded or written about a buyer.",
-    statements: [
-      `SET lock_timeout = '5s'`,
-      `UPDATE settlement_account_risk_sources risk
-   SET review_count = counted.review_count,
-       average_rating = counted.average_rating,
-       revision = risk.revision + 1
-  FROM (
-    SELECT account.account_id,
-           COUNT(review.review_id)::integer AS review_count,
-           ROUND(AVG(review.rating)::numeric, 2) AS average_rating
-      FROM settlement_account_risk_sources account
-      LEFT JOIN (
-        settlement_account_review_sources review
-        INNER JOIN settlement_order_trust_signal_sources trust_source
-           ON trust_source.order_id = review.order_id
-          AND trust_source.seller_account_id = review.subject_account_id
-          AND trust_source.trust_signal_eligible = TRUE
-      ) ON review.subject_account_id = account.account_id
-       AND review.status = 'active'
-       AND review.author_role = 'buyer'
-       AND review.revealed_at IS NOT NULL
-       AND review.held = false
-       AND review.scoring_disposition = 'included'
-     GROUP BY account.account_id
-  ) counted
- WHERE risk.account_id = counted.account_id
-   AND (risk.review_count, risk.average_rating)
-       IS DISTINCT FROM (counted.review_count, counted.average_rating)`,
-    ],
-  },
-] as const;

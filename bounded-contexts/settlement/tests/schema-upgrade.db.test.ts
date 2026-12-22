@@ -128,64 +128,6 @@ describeDb("settlement schema upgrades", () => {
     ]);
   });
 
-  it("recounts stored seller reviews once and leaves correct rows alone", async () => {
-    const pool = pools.settlement;
-    const migrationId = "20261222_settlement_account_review_counts";
-    await bootstrapContextDatabase(
-      {
-        ...settlementModule,
-        schemaMigrations: settlementModule.schemaMigrations!.filter(
-          (migration) => migration.migrationId !== migrationId,
-        ),
-      },
-      pool,
-    );
-    const at = "2026-12-01T00:00:00.000Z";
-    await pool.query(
-      `INSERT INTO settlement_account_risk_sources (account_id, review_count, average_rating, revision, updated_at)
-       VALUES ('acc_correct', 1, 5.00, 3, $1), ('acc_hidden', 1, 1.00, 4, $1),
-              ('acc_mixed', 5, 1.60, 5, $1), ('acc_none', 0, NULL, 6, $1)`,
-      [at],
-    );
-    await pool.query(
-      `INSERT INTO settlement_order_trust_signal_sources
-         (order_id, seller_account_id, trust_signal_eligible, updated_at)
-       SELECT 'ord_' || n, CASE n WHEN 1 THEN 'acc_correct' WHEN 2 THEN 'acc_hidden' ELSE 'acc_mixed' END, n <> 7, $1
-       FROM generate_series(1, 7) n`,
-      [at],
-    );
-    await pool.query(
-      `INSERT INTO settlement_account_review_sources
-         (review_id, order_id, subject_account_id, author_role, rating, status, updated_at, revealed_at, held,
-          scoring_disposition)
-       VALUES ('rev_1', 'ord_1', 'acc_correct', 'buyer', 5, 'active', $1, $1, false, 'included'),
-              ('rev_2', 'ord_2', 'acc_hidden', 'buyer', 1, 'active', $1, NULL, false, 'included'),
-              ('rev_3', 'ord_3', 'acc_mixed', 'buyer', 4, 'active', $1, $1, false, 'included'),
-              ('rev_4', 'ord_4', 'acc_mixed', 'seller', 1, 'active', $1, $1, false, 'included'),
-              ('rev_5', 'ord_5', 'acc_mixed', 'buyer', 1, 'active', $1, $1, true, 'included'),
-              ('rev_6', 'ord_6', 'acc_mixed', 'buyer', 1, 'active', $1, $1, false, 'excluded'),
-              ('rev_7', 'ord_7', 'acc_mixed', 'buyer', 1, 'active', $1, $1, false, 'included')`,
-      [at],
-    );
-    const rows = async () =>
-      (
-        await pool.query(
-          `SELECT account_id, review_count, average_rating::text, revision::text
-           FROM settlement_account_risk_sources ORDER BY account_id`,
-        )
-      ).rows;
-    const corrected = [
-      { account_id: "acc_correct", review_count: 1, average_rating: "5.00", revision: "3" },
-      { account_id: "acc_hidden", review_count: 0, average_rating: null, revision: "5" },
-      { account_id: "acc_mixed", review_count: 1, average_rating: "4.00", revision: "6" },
-      { account_id: "acc_none", review_count: 0, average_rating: null, revision: "6" },
-    ];
-    await bootstrapContextDatabase(settlementModule, pool);
-    expect(await rows()).toEqual(corrected);
-    await bootstrapContextDatabase(settlementModule, pool);
-    expect(await rows()).toEqual(corrected);
-  });
-
   it("fallback guard refuses unmigrated rows and keeps the column", async () => {
     const pool = pools.settlement;
     const ledger = async () =>
