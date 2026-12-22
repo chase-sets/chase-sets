@@ -799,8 +799,13 @@ describe("render platform Helm values", () => {
     const required = ["catalog", "discovery", ...hostContexts(picker, groups)].map(
       (context) => `BOOTSTRAP_DATABASE_URL_${contextEnvironmentToken(context)}`,
     );
-    const bound = env.filter((entry) => entry.name.startsWith("BOOTSTRAP_DATABASE_URL_"));
-    expect(bound.map((entry) => entry.name).sort()).toEqual(required.sort());
+    const isBinding = ({ name }) => name.startsWith("BOOTSTRAP_DATABASE_URL_");
+    // Every worker already has the bindings its own TypeScript steps use.
+    const everywhere = buildPlatformHelmValues({ repoRoot }).components["platform-worker"].env.filter(isBinding);
+    const bound = env.filter(isBinding);
+    expect(bound.map(({ name }) => name).sort()).toEqual(
+      [...new Set([...everywhere.map(({ name }) => name), ...required])].sort(),
+    );
     for (const entry of bound) expect(entry).toEqual({ name: entry.name, secret: true, secretKey: entry.name });
   });
 
