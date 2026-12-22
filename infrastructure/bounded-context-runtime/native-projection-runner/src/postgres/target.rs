@@ -621,7 +621,7 @@ impl<P: Projection> SubscriptionPoisonTarget<Fact> for Target<'_, P> {
             &p.message,
             &p.stack,
         ];
-        let kept = self.on_rejection.take().filter(|kept| kept.event == e.id);
+        let kept = self.on_rejection.take_if(|kept| kept.event == e.id);
         let Some(kept) = kept else {
             return self.write(s, poison).await;
         };

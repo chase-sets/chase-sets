@@ -272,7 +272,7 @@ const projectionRunner = {
     "src/postgres/measures.rs": "cfbb4870c477e639bc22452a2042080c614ff66208d30d24a5331c2eebe28d13",
     "src/postgres/realtime.rs": "9d4f56cc830f38fa2f2822738b3870a42afa1b307395896f88ba49e7d9443e97",
     "src/postgres/source.rs": "7b5059ec0b7026e82a521233c6a00a0606c944455851de8a12c58ad8b7926b7f",
-    "src/postgres/target.rs": "ca261765d9c51c8db2b0933ab4304a26112ff836a279a9ab7ceeeb780e0b209d",
+    "src/postgres/target.rs": "d52aa04efad950d0fb0436d3d839859b2180cdb92a7500e66937c6bcf0a8e950",
     "src/postgres/lease.rs": "0e10b6e4c33066d44a4c76f2e49da8e2804eab46bcc07c99900fd8429a20557e",
     // Runs a group's member subscriptions under its one lease.
     "src/postgres/group.rs": "8e73e7e541dd2adb346b1653b6f01c08b29ea659bd4fbc4d6beba6af1b81a198",
