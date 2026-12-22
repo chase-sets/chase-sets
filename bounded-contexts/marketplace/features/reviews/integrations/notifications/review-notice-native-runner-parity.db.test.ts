@@ -444,7 +444,11 @@ it.skipIf(!config)(
         // review, an unknown one and an absent, null, numeric or boolean id that
         // names none write nothing, a repeated reveal upserts the same rows, and
         // another type and a fact outside the prefix are passed over.
-        await reviewed("rev_1", "seller", { order: "ord_" + ulid, name: 'Shop "S" \\é', email: "  buyer@example.test\n" });
+        await reviewed("rev_1", "seller", {
+          order: "ord_" + ulid,
+          name: 'Shop "S" \\é',
+          email: "  buyer@example.test\n",
+        });
         await reviewed("rev_2", "buyer", { email: "unread@x.test" });
         await reviewed("rev_3", "seller", { name: "", email: null });
         await reviewed("rev_é1", " seller ", { email: " \t " });
@@ -469,12 +473,18 @@ it.skipIf(!config)(
         await parity();
         note(
           "a-rows",
-          JSON.stringify((await rows(native)).map((r) => [r.delivery_id, r.source_global_position, r.correlation_id === "trc é"])),
+          JSON.stringify(
+            (await rows(native)).map((r) => [r.delivery_id, r.source_global_position, r.correlation_id === "trc é"]),
+          ),
         );
         expect(
           (await rows(native)).map((r) => {
             const message = JSON.parse(String(r.message_json)) as { title: string; body: string; actionHref: string };
-            return [message.title, message.body.replace(" left you a review. You can now view it and respond.", ""), message.actionHref];
+            return [
+              message.title,
+              message.body.replace(" left you a review. You can now view it and respond.", ""),
+              message.actionHref,
+            ];
           }),
         ).toEqual([
           ...Array(2).fill(["A review on order ORD-7R8S9T0W is now visible", 'Shop "S" \\é', "/account/reviews/rev_1"]),
@@ -628,10 +638,7 @@ it.skipIf(!config)(
           await parity();
           expect(await rows(native)).toEqual(rowsBefore);
         }
-        note(
-          "c-blocked",
-          JSON.stringify((await quarantineDetail(native)).blocked.map((b) => [b.stream_id, b.state])),
-        );
+        note("c-blocked", JSON.stringify((await quarantineDetail(native)).blocked.map((b) => [b.stream_id, b.state])));
         console.info("o, c: rendered ids stall the native group; the incumbent passes or quarantines them on handback");
 
         // A lost recovery marker with blocked streams and the stalled facts in
@@ -654,7 +661,9 @@ it.skipIf(!config)(
         expect(await sync(otherControl, inc)).toBe(handback);
         expect(await generation(native)).toEqual(await generation(inc));
         await parity();
-        console.info("e: a refused rebuild stays rebuilding on the next incumbent sync, which also passes the native stall");
+        console.info(
+          "e: a refused rebuild stays rebuilding on the next incumbent sync, which also passes the native stall",
+        );
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused page is a stall.
@@ -666,4 +675,42 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  // Fourteen facts, twelve of them reveals on review streams.
+  "a=applied 14 12",
+  // Delivery id, latest source position (rev_1 was revealed twice) and whether the traced correlation was kept.
+  'a-rows=[["notification-delivery:v1:notifications%3Amarketplace%3Areview_revealed%3Arev_1:email:1","12",false],["notification-delivery:v1:notifications%3Amarketplace%3Areview_revealed%3Arev_1:web:2","12",false],["notification-delivery:v1:notifications%3Amarketplace%3Areview_revealed%3Arev_2:web:1","2",false],["notification-delivery:v1:notifications%3Amarketplace%3Areview_revealed%3Arev_3:web:1","3",true],["notification-delivery:v1:notifications%3Amarketplace%3Areview_revealed%3Arev_%C3%A91:web:1","4",false],["notification-delivery:v1:notifications%3Amarketplace%3Areview_revealed%3Arev_4:web:1","5",false]]',
+  // One reveal each way.
+  "b-incumbent=1",
+  "b-native=applied 16 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-current=current",
+  "f-after=applied 16 0",
+  "g-steps=reset,completed",
+  "g-after=applied 16 0",
+  // Seven more reveals; four streams quarantine, one with a deferred reveal.
+  "d=applied 23 7",
+  'd-blocked=[["marketplace.review-rev_q1",1],["marketplace.review-rev_q2",0],["marketplace.review-rev_q3",0],["marketplace.review-rev_q4",0]]',
+  "d-retry=still blocked",
+  "d-retry-incumbent=still-blocked",
+  "d-repaired=resolved",
+  "d-repaired-incumbent=resolved",
+  "d-retry-none=already resolved",
+  // Position 24 stalls natively; 25 is the array the incumbent quarantines.
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 24 0",
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 25 0",
+  'c-blocked=[["marketplace.review-rev_c","blocked"],["marketplace.review-rev_q1","resolved"],["marketplace.review-rev_q2","blocked"],["marketplace.review-rev_q3","blocked"],["marketplace.review-rev_q4","blocked"]]',
+  "e-steps=reset,recovery database error",
+  "e-incumbent=Projection group 'marketplace.marketplace-review-notification-projection' cannot complete rebuild with blocked streams.",
+  'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+  // The native replay stops at the first stall, one ledger row before the incumbent's.
+  'e-ledger=[22,23,"marketplace.review-rev_o","transient"]',
+  "e-handback=Projection group 'marketplace.marketplace-review-notification-projection' cannot complete rebuild with blocked streams.",
+];

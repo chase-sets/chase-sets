@@ -285,7 +285,10 @@ pub fn message(
     let message_json = object(&[
         ("messageType", text(REVEALED)),
         ("criticality", text(CRITICALITY)),
-        ("title", text(&TITLE.replace("{orderReference}", &reference))),
+        (
+            "title",
+            text(&TITLE.replace("{orderReference}", &reference)),
+        ),
         ("body", text(&BODY.replace("{authorLabel}", author))),
         ("actionHref", text(&href)),
         ("templateId", text("review_revealed")),
@@ -342,7 +345,9 @@ pub fn linkable(id: &str) -> bool {
             .any(|c| c <= '\u{20}' || c == '\u{7f}' || "\\/%?#".contains(c))
         && id != "."
         && id != ".."
-        && !OTHER_ROUTES.iter().any(|route| id.eq_ignore_ascii_case(route))
+        && !OTHER_ROUTES
+            .iter()
+            .any(|route| id.eq_ignore_ascii_case(route))
 }
 
 /// `encodeURIComponent` of well-formed text.

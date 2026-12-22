@@ -262,10 +262,7 @@ fn the_statements_and_message_are_the_incumbent_text() {
             slice(&common, "export function normalizeReviewRole(", "\n}\n"),
         ),
         ("email", email),
-        (
-            "safe value",
-            slice(&links, "function safeValue(", "\n}\n"),
-        ),
+        ("safe value", slice(&links, "function safeValue(", "\n}\n")),
         (
             "parameters",
             slice(&links, "function validateParameters(", "\n}\n"),
@@ -310,7 +307,8 @@ fn the_statements_and_message_are_the_incumbent_text() {
     let catalog = read(include_str!(
         "../../../../../../../../contracts/localization/locales/en.ts"
     ));
-    let key = "reputation.features.reviews.integrations.notifications.notificationIntents.reviewRevealed";
+    let key =
+        "reputation.features.reviews.integrations.notifications.notificationIntents.reviewRevealed";
     for (name, text) in [("title", TITLE), ("body", BODY)] {
         assert_eq!(
             locale
@@ -361,7 +359,11 @@ fn the_subject_is_the_authors_counterpart() {
 /// A buyer with a stored email gets an email row and a web row.
 #[test]
 fn a_buyer_is_told_by_email_and_web() {
-    let row = fact(REVEALED, json!({ "reviewId": "rev_\u{e9}" }), Some("trace_1"));
+    let row = fact(
+        REVEALED,
+        json!({ "reviewId": "rev_\u{e9}" }),
+        Some("trace_1"),
+    );
     let rows = plan(
         &row,
         &review("seller", Some("Shop \"S\"")),
@@ -372,9 +374,8 @@ fn a_buyer_is_told_by_email_and_web() {
     .unwrap();
     let href = "/account/reviews/rev_%C3%A9";
     let email = r#"{"channel":"email","to":[{"email":"b@x.test"}]}"#;
-    let web = format!(
-        r#"{{"channel":"web","recipient":{{"accountId":"acc_1"}},"actionHref":"{href}"}}"#
-    );
+    let web =
+        format!(r#"{{"channel":"web","recipient":{{"accountId":"acc_1"}},"actionHref":"{href}"}}"#);
     let key = "notifications:marketplace:review_revealed:rev_\u{e9}";
     let encoded = "notifications%3Amarketplace%3Areview_revealed%3Arev_%C3%A9";
     let message = format!(
@@ -438,14 +439,7 @@ fn a_seller_or_a_buyer_without_an_email_is_told_on_the_web_only() {
     }
     // An empty stored name is a name, and a name is not a template.
     for name in ["", "{orderReference} $& {authorLabel}"] {
-        let rows = plan(
-            &row,
-            &review("buyer", Some(name)),
-            Role::Seller,
-            None,
-            NOW,
-        )
-        .unwrap();
+        let rows = plan(&row, &review("buyer", Some(name)), Role::Seller, None, NOW).unwrap();
         assert!(rows[0][6].contains(&format!(r#""body":"{name} left you a review."#)));
     }
 }
@@ -465,7 +459,12 @@ fn a_review_id_the_link_builder_refuses_is_poison() {
         .chain([json!(long), json!(7), json!(true)])
     {
         assert_eq!(
-            message(&revealed(id.clone()), &review("buyer", None), Role::Seller, None),
+            message(
+                &revealed(id.clone()),
+                &review("buyer", None),
+                Role::Seller,
+                None
+            ),
             Err(Stop::Poison("reviewId")),
             "{id}"
         );

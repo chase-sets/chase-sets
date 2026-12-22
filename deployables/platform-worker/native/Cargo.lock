@@ -1512,6 +1512,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-marketplace-review-notice-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "chrono",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-marketplace-review-runner"
 version = "0.1.0"
 dependencies = [
@@ -1921,6 +1934,7 @@ dependencies = [
  "chase-sets-marketplace-review-account-runner",
  "chase-sets-marketplace-review-hold-runner",
  "chase-sets-marketplace-review-moderation-runner",
+ "chase-sets-marketplace-review-notice-runner",
  "chase-sets-marketplace-review-runner",
  "chase-sets-marketplace-review-source-runner",
  "chase-sets-marketplace-review-support-runner",
