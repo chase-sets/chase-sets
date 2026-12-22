@@ -36,6 +36,9 @@ Its settings are checked against Channels' worker-graph contract and
 
 - A payload that is not an object stalls the group without writing, as the
   incumbent's page read refuses it itself.
+- Each statement is given five seconds. A closure that waits longer than that
+  for the account lock is rolled back and retried, where the incumbent waits up
+  to its transaction budget. Nothing is erased in part, and the retry erases it.
 
 ## Evidence and cutover
 

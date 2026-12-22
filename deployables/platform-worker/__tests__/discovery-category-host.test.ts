@@ -403,12 +403,12 @@ describe("Discovery category host configuration", () => {
       "payments",
       "platform-operations",
       "marketplace",
+      "channels",
       "fulfillment",
       "pricing",
       "public-presence",
       "settlement",
       "auth",
-      "channels",
       "commercial-terms",
       "customer-feedback",
     ]);
