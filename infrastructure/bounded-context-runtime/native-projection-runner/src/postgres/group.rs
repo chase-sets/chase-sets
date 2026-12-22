@@ -371,6 +371,8 @@ macro_rules! members {
                 drop(session);
                 chase_sets_platform_runtime::WorkerLeaseWork::Drained(Err(Error::Identity))
             }
+            // Nothing reads the last member's time.
+            #[allow(unused_assignments)]
             async fn run(self, pass: GroupPass<'_>) -> (Result<Vec<MemberPass>, Error>, bool) {
                 let GroupPass { sources, session, active, owner, token } = pass;
                 let timeout = Self::REPLAYS[0].pass_timeout;
