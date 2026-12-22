@@ -47,11 +47,7 @@ impl<'a> Member<'a> {
         }
     }
 
-    pub(super) async fn apply(
-        &self,
-        handler: &mut Handler<'_>,
-        event: &Fact,
-    ) -> Result<(), Error> {
+    pub(super) async fn apply(&self, handler: &mut Handler<'_>, event: &Fact) -> Result<(), Error> {
         self.handlers.apply(handler, event).await
     }
 

@@ -101,8 +101,7 @@ fn recover<'a>(
                 return WorkerLeaseWork::Drained(Err(Error::Generation));
             };
             let mut target =
-                match Target::rebuilding(session, active, member, generation, started_at).await
-                {
+                match Target::rebuilding(session, active, member, generation, started_at).await {
                     Ok(t) => t.with_source(source),
                     Err(e) => return WorkerLeaseWork::Drained(Err(e)),
                 };

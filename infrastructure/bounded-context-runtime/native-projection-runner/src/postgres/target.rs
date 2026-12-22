@@ -51,14 +51,7 @@ impl<'a> Target<'a> {
             .replay
             .rebuilding_generation_sql()
             .ok_or(Error::Identity)?;
-        let target = Self::open(
-            session,
-            active,
-            member,
-            generation_sql,
-            Some(started_at),
-        )
-        .await?;
+        let target = Self::open(session, active, member, generation_sql, Some(started_at)).await?;
         if target.generation != generation {
             return Err(Error::Generation);
         }
@@ -179,7 +172,9 @@ impl<'a> Target<'a> {
             return Err(Error::State);
         }
         self.state = State::Uncertain;
-        self.deadline = self.member.replay
+        self.deadline = self
+            .member
+            .replay
             .transaction_seconds
             .map(|seconds| Instant::now() + Duration::from_secs(seconds.get().into()));
         self.session
