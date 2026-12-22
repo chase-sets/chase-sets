@@ -130,18 +130,12 @@ fn object<'a>(value: &'a Value, keys: &[&str]) -> Result<&'a Map<String, Value>,
 
 /// A member of an object `object` has checked.
 fn text<'a>(record: &'a Map<String, Value>, key: &str) -> Result<&'a str, Stop> {
-    record
-        .get(key)
-        .and_then(Value::as_str)
-        .ok_or(Stop::Invalid)
+    record.get(key).and_then(Value::as_str).ok_or(Stop::Invalid)
 }
 
 /// The member as a JavaScript number, where `1.0` is `1`.
 fn number(record: &Map<String, Value>, key: &str) -> Result<f64, Stop> {
-    record
-        .get(key)
-        .and_then(Value::as_f64)
-        .ok_or(Stop::Invalid)
+    record.get(key).and_then(Value::as_f64).ok_or(Stop::Invalid)
 }
 
 /// An integer from `least` to `most`.

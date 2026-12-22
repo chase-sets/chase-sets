@@ -195,7 +195,10 @@ fn a_stream_id_gives_its_request_and_operation() {
         "support.attachment-operation-".to_owned(),
         format!("support.attachment-operation-{OPERATION}"),
         format!("support.request-sup_1-{OPERATION}"),
-        format!("support.attachment-operation-sup_1\u{e9}{}", &OPERATION[1..]),
+        format!(
+            "support.attachment-operation-sup_1\u{e9}{}",
+            &OPERATION[1..]
+        ),
     ] {
         assert_eq!(stream_ids(&stream), None, "{stream}");
     }
@@ -260,10 +263,7 @@ fn every_state_derives_from_the_complete_history() {
     );
     let released = with(held, &[(REFERENCE_CLAIM_RELEASED, evidence)]);
     assert_eq!(located(&released).0, "open");
-    assert_eq!(
-        located(&with(released, &[reference()])).0,
-        "reference-held"
-    );
+    assert_eq!(located(&with(released, &[reference()])).0, "reference-held");
     // Cleanup of an operation that never staged anything.
     assert_eq!(located(&[required()]), ("unstaged", None));
     // An admitted put may settle after cleanup is required.
@@ -310,9 +310,7 @@ fn a_manifest_is_only_the_one_the_incumbent_builds() {
         }),
         ("no items", &|m| m["items"] = json!([])),
         ("items", &|m| m["items"] = json!({})),
-        ("order", &|m| {
-            m["items"].as_array_mut().unwrap().swap(0, 1)
-        }),
+        ("order", &|m| m["items"].as_array_mut().unwrap().swap(0, 1)),
         ("attachment", &|m| {
             m["items"][0]["attachmentId"] = json!("sea_1")
         }),
@@ -415,10 +413,7 @@ fn a_fact_the_incumbent_refuses_makes_the_history_invalid() {
         ("stored in cleanup", {
             with(staged_only(), &[required(), stored(0)])
         }),
-        (
-            "claim before cleanup",
-            with(complete(), &[claimed(1)]),
-        ),
+        ("claim before cleanup", with(complete(), &[claimed(1)])),
         ("claim attempt", with(cleanup(), &[claimed(2)])),
         (
             "claim fingerprint",
@@ -440,10 +435,7 @@ fn a_fact_the_incumbent_refuses_makes_the_history_invalid() {
         ),
         (
             "claim with an unsettled put",
-            with(
-                staged_only(),
-                &[admitted(0, 1), required(), claimed(1)],
-            ),
+            with(staged_only(), &[admitted(0, 1), required(), claimed(1)]),
         ),
         (
             "deletion of another attempt",
