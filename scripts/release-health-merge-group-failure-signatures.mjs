@@ -201,6 +201,57 @@ export function thresholdForObservations(observations, checkedAt) {
   return { crossed: false, reason: null };
 }
 
+/**
+ * Find PRs that are safe candidates for advisory repeated-failure handling.
+ * A merge-group commit is eligible only when GitHub attributes it to exactly
+ * one PR. Batched commits and missing attribution are deliberately ignored so
+ * an innocent PR cannot be blamed for another PR's failure.
+ */
+export function repeatedFailureEjectionCandidates(observations, { threshold = 2 } = {}) {
+  const minimum = Number.isSafeInteger(threshold) && threshold >= 2 ? threshold : 2;
+  const byPullRequest = new Map();
+  for (const observation of observations ?? []) {
+    const pullRequestNumbers = observation?.pullRequestNumbers;
+    if (!Array.isArray(pullRequestNumbers) || pullRequestNumbers.length !== 1) continue;
+    const [pullRequestNumber] = pullRequestNumbers;
+    if (!Number.isSafeInteger(pullRequestNumber) || pullRequestNumber <= 0) continue;
+    const signature = observation.signature ?? observation.signatureId;
+    if (typeof signature !== "string" || signature.length === 0) continue;
+    const entry = {
+      ...observation,
+      pullRequestNumber,
+      signature,
+      runKey: `${observation.runId ?? "unknown"}:${observation.runAttempt ?? 1}`,
+    };
+    const entries = byPullRequest.get(pullRequestNumber) ?? [];
+    entries.push(entry);
+    byPullRequest.set(pullRequestNumber, entries);
+  }
+
+  const candidates = [];
+  for (const [pullRequestNumber, entries] of byPullRequest) {
+    entries.sort((left, right) => Date.parse(left.observedAt ?? 0) - Date.parse(right.observedAt ?? 0));
+    let streak = [];
+    for (const entry of entries) {
+      if (streak.length === 0 || entry.signature === streak[0].signature) {
+        if (!streak.some((previous) => previous.runKey === entry.runKey)) streak.push(entry);
+      } else {
+        streak = [entry];
+      }
+      if (streak.length >= minimum) {
+        candidates.push({
+          pullRequestNumber,
+          signature: entry.signature,
+          occurrences: streak.slice(-minimum),
+          threshold: minimum,
+        });
+        break;
+      }
+    }
+  }
+  return candidates.sort((left, right) => left.pullRequestNumber - right.pullRequestNumber);
+}
+
 export function mergeCircuitRecord(existing, signature, observations, checkedAt) {
   const previous = existing ?? {};
   const startsFreshWindow = previous.state === "recovered";
