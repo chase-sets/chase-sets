@@ -1016,7 +1016,12 @@ it.skipIf(!config)(
         await record("ref_top", "created", {
           relationships: [{ relationshipType: "series", referenceId: "ref_deep" }],
         });
-        await alias("catalog_reference_record_aliases", { reference_record_id: "ref_deep", type_key: "series" }, "Deep", "set-equivalent");
+        await alias(
+          "catalog_reference_record_aliases",
+          { reference_record_id: "ref_deep", type_key: "series" },
+          "Deep",
+          "set-equivalent",
+        );
         await blueprint("bp_many");
         await template("tpl_many", "created", {
           target: { kind: "blueprint", id: "bp_many" },
@@ -1053,7 +1058,7 @@ it.skipIf(!config)(
         const options = (...ids: string[]) => ids.map((id) => ({ dimensionId: "d" + id, optionId: "o" + id }));
         const product = (externalKey: string, linked: string, selectedOptions: Payload[]) =>
           change("i_h", "external-product-reference-" + linked, { providerKey: "prov", externalKey, selectedOptions });
-        await product("h1", "linked", options("2", "1", "2"));
+        await product("h1", "linked", options("2", "1"));
         await product("h2", "linked", options("3"));
         await product("h2", "unlinked", options("3"));
         await change("i_h", "image-fallback-set", { imageFallback: { kind: "art" } });
@@ -1063,6 +1068,12 @@ it.skipIf(!config)(
         await template("tpl_null", "created", { target: { kind: "blueprint", id: null }, priority: 9 });
         await template("tpl_null", "published");
         await change("i_h", "tags-set", { tags: ["h"] });
+        await create("i_twice");
+        await change("i_twice", "external-product-reference-linked", {
+          providerKey: "prov",
+          externalKey: "h3",
+          selectedOptions: options("2", "1", "2"),
+        });
         await appendTo("catalog.field-h", "field.created", { ...text("h"), fieldId: undefined });
         await appendTo("catalog.category-h", "category.created", { ...text("h"), categoryId: undefined });
         await both("h");
@@ -1070,13 +1081,16 @@ it.skipIf(!config)(
         await blueprint("bp_a", "revised");
         await both("h-refresh");
         expect(await stored("list", "i_h")).toMatchObject({ tags: '["h"]' });
+        const shown = String((await stored("detail", "i_h"))!.external_product_references);
+        expect(shown).toMatch(/d1.*d2/u);
+        expect(shown).not.toContain("h2");
         note(
           "h-blocked",
           JSON.stringify(
             (await quarantineDetail(native)).blocked.filter((b) => b.state !== "resolved").map((b) => b.stream_id),
           ),
         );
-        console.info("h: unlinked references, option order, cleared fallbacks and absent ids match");
+        console.info("h: unlinked references, option order, a repeated dimension, cleared fallbacks and absent ids match");
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused pass is a stall.
