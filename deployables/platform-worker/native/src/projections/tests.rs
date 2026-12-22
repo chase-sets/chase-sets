@@ -1538,7 +1538,7 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
             .filter(|group| group.reaction)
             .map(|group| group.name)
             .collect::<Vec<_>>(),
-        ["support-cancel"]
+        ["support-cancel", "hold-reaction", "scoring-reaction"]
     );
     let group = shared::GROUPS.iter().find(|g| g.reaction).unwrap();
     assert_eq!(group.replay.subscription, runner::REPLAY.subscription);
@@ -1597,7 +1597,31 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
     );
 }
 
-/// A host with one of Ordering's signalling projections on, given its contexts.
+/// Marketplace's two reactions share one runner: each registers its own
+/// subscription, and either's wake decision is Marketplace's.
+#[test]
+fn the_review_reactions_select_their_own_subscriptions() {
+    use chase_sets_marketplace_review_support_runner as runner;
+    let contexts = &["PLATFORM_OPERATIONS", "MARKETPLACE"][..];
+    for (name, replay) in [
+        ("hold-reaction", &runner::HOLD_REPLAY),
+        ("scoring-reaction", &runner::SCORING_REPLAY),
+    ] {
+        let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
+        assert_eq!(group.replay.subscription, replay.subscription);
+        assert_eq!(group.replay.checkpoint, replay.checkpoint);
+        assert_eq!(group.replay.lease, replay.lease);
+        assert!(group.streams.is_empty() && !group.indexing && !group.signals);
+        assert_eq!(shared_setting(group, true).unwrap(), "handler=reaction ");
+        let on = signalling_config(name, contexts, Some("on")).unwrap();
+        assert_eq!(on.commit_wakes(), ["marketplace"]);
+        let off = signalling_config(name, contexts, Some("off")).unwrap();
+        assert!(off.commit_wakes().is_empty());
+        assert!(signalling_config(name, contexts, None).is_none());
+    }
+}
+
+/// A host with one group that appends on, given its contexts.
 fn signalling_config(name: &str, contexts: &[&str], wakes: Option<&str>) -> Option<config::Config> {
     let (socket, decision) = (shared::socket_variable(name), shared::wakes_variable(name));
     config::Config::load(|s| {

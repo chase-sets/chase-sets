@@ -229,6 +229,14 @@ groups! {
     "support-cancel" => chase_sets_ordering_support_cancellation_runner,
         reaction: SupportCancellation,
         streams: &[];
+    "hold-reaction" => chase_sets_marketplace_review_support_runner,
+        group: Hold, replay: HOLD_REPLAY,
+        reaction: ReviewHolds,
+        streams: &[];
+    "scoring-reaction" => chase_sets_marketplace_review_support_runner,
+        group: Scoring, replay: SCORING_REPLAY,
+        reaction: ReviewScoring,
+        streams: &[];
     "order-page" => chase_sets_ordering_order_page_runner,
         group: Orders, replay: ORDER_REPLAY,
         signals: Orders,

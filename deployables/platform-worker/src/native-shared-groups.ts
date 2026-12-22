@@ -224,6 +224,19 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "platform-operations",
     reaction: true,
   }),
+  // Reactions: a support request's lifecycle appends the order's review hold and scoring events.
+  "hold-reaction": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-review-hold-reaction",
+    sourceContextName: "platform-operations",
+    reaction: true,
+  }),
+  "scoring-reaction": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-review-scoring-reaction",
+    sourceContextName: "platform-operations",
+    reaction: true,
+  }),
   // Both signal: the end of an Open Order appends its seller's capacity crossing.
   "order-page": Object.freeze({
     targetContextName: "ordering",

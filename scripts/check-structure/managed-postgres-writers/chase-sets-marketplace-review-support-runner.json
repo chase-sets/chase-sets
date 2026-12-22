@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/marketplace/features/reviews/integrations/support/review-support-runner",
+  "holds": "Binds Marketplace's review hold and scoring reactions to the shared runner, which appends their commands' events.",
+  "manifest": "08a8564f0354a2ff8894fa3ab5a4857a3d2eda00b3dc91a26a756fb82327ea98",
+  "consumers": {
+    "examples/marketplace_review_support_runner_parity.rs": "34e11e342e472334be61661cedf0e5ab76042f205aca131c6f1cb793a95fde2b",
+    "src/lib.rs": "399ea32b280139f7f5290df0815888d8684f83a69c8e516257870ae7133ffa6f",
+    "src/postgres.rs": "d0d96f44a1678bee24389e5be14954a3ca1393924031a1ccb1bbb97d926ea119",
+    "src/tests.rs": "b8051865a4d08422fc10ab44199add8b312d4b48f6906824dedbbb7c54b28112"
+  }
+}
