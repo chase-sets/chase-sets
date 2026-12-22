@@ -51,7 +51,11 @@ The plan is `plan` in `src/lib.rs`; the join and the statements are in
 
 - A pass waits at most five seconds for a connection another writer holds, then
   gives up and leaves the fact for the next pass. The incumbent waits as long
-  as its writer does.
+  as its writer does. The usual holder is the scheduled runner, which keeps the
+  connection's row locked while it reads the seller's setup from eBay, up to its
+  60-second claim. A fact for that seller then refuses the whole page, up to 100
+  facts across connections, until the check ends. Nothing is blocked, and the
+  next pass applies the page.
 - A first activation before 1970 stalls the group. No fact is that old.
 - A number beyond the double range (`1e400`) in a fact payload does not parse
   here, which stalls the group until a handback. The incumbent reads it as
@@ -82,3 +86,6 @@ tables, beside the grants every group needs. It appends no event.
 A census reads the connection's history from its target, so one that rebuilds
 into an empty target finds no connection and writes nothing. It still decodes
 every selection, activation and disconnection.
+
+The group is `requiredDuringBootstrap` in `context.json`, so the TypeScript
+deploy bootstrap still drains it under the same lease after a cutover.
