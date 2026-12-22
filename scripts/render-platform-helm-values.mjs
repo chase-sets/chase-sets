@@ -429,6 +429,7 @@ export function buildPlatformHelmValues(options = {}) {
   const {
     schemaVersion: _schemaVersion,
     productionEnvOverrides: _productionEnvOverrides,
+    stagingEbayEnv,
     stagingApiEnv,
     stagingComponents: _stagingComponents,
     productionComponents: _productionComponents,
@@ -465,13 +466,16 @@ export function buildPlatformHelmValues(options = {}) {
     };
   }
   if (options.deploymentEnvironment === "staging") {
+    // The API connects eBay test accounts and the worker keeps their access current, so both
+    // carry the same Sandbox application.
+    const apiEnv = [...stagingEbayEnv, ...stagingApiEnv];
     components["platform-api"] = {
       ...components["platform-api"],
       env: [
         ...(components["platform-api"].env ?? []).filter(
-          (entry) => !stagingApiEnv.some((override) => override.name === entry.name),
+          (entry) => !apiEnv.some((override) => override.name === entry.name),
         ),
-        ...stagingApiEnv,
+        ...apiEnv,
       ],
     };
     components["platform-worker"] = {
@@ -480,6 +484,7 @@ export function buildPlatformHelmValues(options = {}) {
         ...(components["platform-worker"].env ?? []).filter(
           (entry) =>
             ![
+              ...stagingEbayEnv,
               ...doksStagingWorkerScalerEnv,
               ...doksWorkerCategoryHostEnv,
               ...doksWorkerSearchHostEnv,
@@ -487,6 +492,7 @@ export function buildPlatformHelmValues(options = {}) {
               ...doksStagingWorkerNativeGroupsEnv,
             ].some((stagingEntry) => stagingEntry.name === entry.name),
         ),
+        ...stagingEbayEnv,
         ...doksStagingWorkerScalerEnv,
         ...doksWorkerCategoryHostEnv,
         ...doksWorkerSearchHostEnv,

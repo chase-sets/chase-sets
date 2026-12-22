@@ -252,7 +252,7 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
         portName: "ebayOAuthConfiguration",
         providedBy: "platform-api",
         purpose:
-          "Supply Sandbox-only eBay OAuth application credentials and RuName; absent configuration disables connection.",
+          "Supply the deployment's eBay OAuth credentials and RuName, Sandbox or Production; absent configuration disables connection.",
       },
       {
         portName: "ebayAccountDeletionConfiguration",
@@ -482,7 +482,7 @@ describe("channels-context-foundation", () => {
           portName: "ebayOAuthConfiguration",
           providedBy: "platform-api",
           purpose:
-            "Supply Sandbox-only eBay OAuth application credentials and RuName; absent configuration disables connection.",
+            "Supply the deployment's eBay OAuth credentials and RuName, Sandbox or Production; absent configuration disables connection.",
         },
         {
           portName: "ebayAccountDeletionConfiguration",

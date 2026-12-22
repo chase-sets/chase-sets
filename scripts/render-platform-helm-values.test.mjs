@@ -671,8 +671,15 @@ describe("render platform Helm values", () => {
 
     // The overlay replaces the worker env list, so it keeps every base entry and adds the scaler value
     // and the native category host's selector and direct bindings, then hands search, the Saved List picker and the Inventory allocation to the same host.
+    // Its eBay application is the Sandbox one, so it can refresh the test accounts the staging API connects.
+    const stagingEbayEnv = [
+      { name: "EBAY_APPLICATION_CLIENT_ID", secret: true, secretKey: "EBAY_SANDBOX_APP_ID" },
+      { name: "EBAY_APPLICATION_CLIENT_SECRET", secret: true, secretKey: "EBAY_SANDBOX_CERT_ID" },
+      { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_SANDBOX_RUNAME" },
+    ];
     expect(stagingWorker.env).toEqual([
-      ...baselineWorker.env,
+      ...baselineWorker.env.filter((entry) => !stagingEbayEnv.some(({ name }) => name === entry.name)),
+      ...stagingEbayEnv,
       scalerEntry,
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,

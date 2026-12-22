@@ -41,7 +41,8 @@ describe("ebay-account-deletion-key-config", () => {
             EBAY_APPLICATION_CLIENT_ID: "EBAY_SANDBOX_APP_ID",
             EBAY_APPLICATION_CLIENT_SECRET: "EBAY_SANDBOX_CERT_ID",
           };
-          const secretKey = values === staging && id === "platform-api" ? (sandboxKeys[name] ?? name) : name;
+          const sandbox = values === staging && ["platform-api", "platform-worker"].includes(id);
+          const secretKey = sandbox ? (sandboxKeys[name] ?? name) : name;
           expect(env.filter((entry) => entry.name === name)).toEqual([{ name, secret: true, secretKey }]);
         }
       }

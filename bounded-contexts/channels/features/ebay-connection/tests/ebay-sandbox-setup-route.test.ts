@@ -5,7 +5,7 @@ import { createChannelsServicesForTest } from "../../../tests/channels-services-
 import { testContext } from "../../connections/tests/test-support";
 import { EbaySetupError } from "../domain/setup-material";
 import { readSetupLists } from "../api/setup-listing";
-import { choice, setupRead } from "./setup-fixtures";
+import { choice, grant, setupRead } from "./setup-fixtures";
 
 function harness(permissions = ["channels.view", "channels.manage"]) {
   const services = createChannelsServicesForTest();
@@ -82,7 +82,7 @@ describe("eBay existing offer routes", () => {
 describe("ebay-sandbox-setup-route", () => {
   it("loads seller setup for the authenticated account and requested connection", async () => {
     const test = harness();
-    const setup = { selection: null, lists: await readSetupLists("synthetic-token", setupRead) };
+    const setup = { selection: null, lists: await readSetupLists(grant(), setupRead) };
     test.load.mockResolvedValue(setup);
 
     const response = await test.app.request(test.path);

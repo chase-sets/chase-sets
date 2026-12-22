@@ -49,8 +49,6 @@ export const listingCompositionEnglishTranslations = {
   "channels.publication.settings.excluded.listings": "Never sync these listing IDs, one per line",
   "channels.publication.settings.save": "Save settings",
   "channels.publication.settings.shipped.message.save": "Save message",
-  "channels.publication.channel.tcgplayer": "TCGplayer",
-  "channels.publication.channel.ebay": "eBay",
   "channels.publication.state.on": "Syncing",
   "channels.publication.state.off": "Not started",
   "channels.publication.state.unavailable": "Not available yet",

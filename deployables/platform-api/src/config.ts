@@ -911,6 +911,7 @@ export function loadConfig(): PlatformApiConfig {
       process.env.EBAY_APPLICATION_CLIENT_ID,
       process.env.EBAY_APPLICATION_CLIENT_SECRET,
       process.env.EBAY_OAUTH_RUNAME,
+      getBooleanEnv("EBAY_PRODUCTION_CONNECTION_ENABLED", false),
     ),
     receiptLookupActor: {
       deploymentEnvironment: baseConfig.deploymentEnvironment,

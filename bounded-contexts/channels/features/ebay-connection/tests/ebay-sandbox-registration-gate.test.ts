@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { parseEbayOAuthConfiguration, ebaySetupDeclaration } from "../domain/configuration";
 import { Hono } from "hono";
+import type { DeploymentEnvironment } from "@chase-sets/platform-runtime/config-schema";
 import { module as channelsModule } from "../../../index";
 import { buildChannelsApi, type ChannelsApiEnv } from "../../../api";
 import { channelProviderRegistry } from "../../publication-port/api/registry";
@@ -37,6 +38,7 @@ describe("ebay-sandbox-registration-gate", () => {
       });
       const detail = vi.spyOn(services.ebayConnection!, "detail").mockResolvedValue({
         status: "pending-setup",
+        environment: "sandbox",
         capabilities: ["connection", "sellerSetup"],
         remoteRevocation: null,
       });
@@ -76,8 +78,67 @@ describe("ebay-sandbox-registration-gate", () => {
     }
     expect(channelProviderRegistry.list().some((provider) => provider.providerKey === "ebay")).toBe(false);
   });
-  it("requires sandbox and all three host-owned values", () => {
-    expect(parseEbayOAuthConfiguration("production", "app", "secret", "runame")).toBeNull();
+  it("connects real accounts only where the production deployment turned them on", async () => {
+    const production = parseEbayOAuthConfiguration("production", "app", "PRD-secret", "runame", true);
+    const db = {
+      query: async () => ({ rows: [] }),
+      connect: async () => {
+        throw new Error("not-used");
+      },
+    };
+    const providers = async (
+      ebayOAuthConfiguration: typeof production,
+      deploymentEnvironment: DeploymentEnvironment,
+    ) => {
+      const services = channelsModule.createServices(db, {
+        channelSaleRecorder: async () => {
+          throw new Error("not-used");
+        },
+        ebayOAuthConfiguration,
+      });
+      const app = new Hono<ChannelsApiEnv>();
+      app.use("*", async (c, next) => {
+        c.set("actor", { accountId: "acc_owner", permissions: ["channels.view", "channels.manage"] });
+        c.set("context", testContext);
+        await next();
+      });
+      app.route("/", buildChannelsApi(services, { deploymentEnvironment }));
+      const { items } = (await (await app.request("/connections/providers")).json()) as {
+        items: { providerKey: string; environment: string }[];
+      };
+      return items.filter((item) => item.providerKey === "ebay");
+    };
+    expect(await providers(production, "production")).toEqual([{ providerKey: "ebay", environment: "production" }]);
+    // Neither environment's connection is ever offered in the other's deployment.
+    expect(await providers(production, "staging")).toEqual([]);
+    expect(await providers(parseEbayOAuthConfiguration("sandbox", "app", "secret", "runame"), "production")).toEqual(
+      [],
+    );
+  });
+  it("requires all three host-owned values, and an explicit switch for real accounts", () => {
+    expect(parseEbayOAuthConfiguration("production", "app", "PRD-secret", "runame")).toBeNull();
+    expect(parseEbayOAuthConfiguration("production", "app", "PRD-secret", "runame", false)).toBeNull();
+    expect(parseEbayOAuthConfiguration("other", "app", "PRD-secret", "runame", true)).toBeNull();
+    expect(parseEbayOAuthConfiguration("production", "app", "PRD-secret", "runame", true)).toEqual({
+      environment: "production",
+      clientId: "app",
+      clientSecret: "PRD-secret",
+      ruName: "runame",
+    });
+    // Turned on without usable values, or with the test application's secret, is a broken deployment.
+    for (const values of [
+      ["", "PRD-secret", "runame"],
+      ["app", "", "runame"],
+      ["app", "PRD-secret", undefined],
+      ["app", "PRD-secret\n", "runame"],
+      ["app", "SBX-secret", "runame"],
+    ])
+      expect(() => parseEbayOAuthConfiguration("production", values[0], values[1], values[2], true)).toThrow(
+        /^ebay_production_connection_configuration_invalid$/,
+      );
+    // The switch does not turn a test deployment into a real one, nor may it hold the real secret.
+    expect(parseEbayOAuthConfiguration("sandbox", "app", "secret", "runame", true)?.environment).toBe("sandbox");
+    expect(parseEbayOAuthConfiguration("sandbox", "app", "PRD-secret", "runame")).toBeNull();
     for (const missing of [0, 1, 2]) {
       const values = ["app", "secret", "runame"];
       values[missing] = "";
@@ -89,7 +150,8 @@ describe("ebay-sandbox-registration-gate", () => {
       clientSecret: "secret",
       ruName: "runame",
     });
-    expect(ebaySetupDeclaration.requirements).toEqual({
+    expect(ebaySetupDeclaration("production")).toMatchObject({ providerKey: "ebay", environment: "production" });
+    expect(ebaySetupDeclaration("sandbox").requirements).toEqual({
       credential: "required",
       requiredPolicyKeys: ["ebay.fulfillment", "ebay.payment", "ebay.return"],
       binding: "one-or-more-current",

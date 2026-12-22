@@ -562,8 +562,8 @@ is unchanged; incomplete scans keep publication paused.
 ## `ebay-listing-scan`
 
 An **eBay Listing Scan** records which stock an existing Inventory API offer
-reserves or leaves unresolved for one seller binding, Sandbox connection and
-setup generation. A complete scan releases unrelated stock for normal publication
+reserves or leaves unresolved for one seller binding, connection and setup
+generation. A complete scan releases unrelated stock for normal publication
 only when its eBay Listing Census is also complete. Only the seller's management
 confirmation installs a publication identity. A complete rescan ends links to
 absent offers without implying a sale.
@@ -604,7 +604,7 @@ uncertain is never repeated automatically; the next check shows what moved.
 
 An **eBay Seller Setup Selection** is the current choice of one fulfillment,
 payment and return policy and one or more Chase storage location / eBay inventory
-location pairs for a Sandbox connection. `SelectEbaySellerSetup` replaces the
+location pairs for one connection. `SelectEbaySellerSetup` replaces the
 whole selection with a generation-fenced command and activates through the
 connection setup guard. Reselection on an active connection replaces its bindings.
 Paused connections must be resumed before reselection; disconnect is terminal.
@@ -619,10 +619,10 @@ Recurring observation consumes that baseline; it never creates one retroactively
 
 ## eBay Seller Setup Eligibility
 
-`ChannelSellerSetupEligibility/v1` records whether a bounded Sandbox observation
+`ChannelSellerSetupEligibility/v1` records whether a bounded eBay observation
 proved that the current selection's policies and locations still match their
 selection-time material. `current` is eligible; `attention-required` and
 `unknown` are not. This fact is an input to Channel Publication Eligibility,
 not a transport gate or a seller lifecycle change. The scheduled worker needs
-separate host admission for the exact Sandbox account and Connection; OAuth
+separate host admission for the exact eBay account and Connection; OAuth
 configuration alone does not admit it.
