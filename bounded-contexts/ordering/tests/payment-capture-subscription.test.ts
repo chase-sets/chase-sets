@@ -291,7 +291,8 @@ describe("ordering payment-capture subscription", () => {
       thrown = error;
     }
 
-    expect(settledStreams).toEqual(["ordering.order-ord_failure", "ordering.order-ord_success"]);    expect(thrown).toBeInstanceOf(AggregateError);
+    expect(settledStreams).toEqual(["ordering.order-ord_failure", "ordering.order-ord_success"]);
+    expect(thrown).toBeInstanceOf(AggregateError);
     expect((thrown as AggregateError).message).toBe("Failed to mark 1 of 2 captured order(s) ready for fulfillment.");
     expect((thrown as AggregateError).errors).toHaveLength(1);
   });
