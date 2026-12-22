@@ -299,10 +299,7 @@ pub fn plan(row: &Fact) -> Result<Option<Planned>, Stop> {
                 ],
             )
         }
-        AFFECTED => write(
-            AFFECTED_SQL,
-            vec![id()?, or_empty(of("affectedLineItems"))],
-        ),
+        AFFECTED => write(AFFECTED_SQL, vec![id()?, or_empty(of("affectedLineItems"))]),
         RESPONSE => {
             let response = of("response");
             let at = member(response, "submittedAt")?;

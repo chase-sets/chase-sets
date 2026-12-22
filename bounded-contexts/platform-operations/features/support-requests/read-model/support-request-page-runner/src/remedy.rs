@@ -72,7 +72,10 @@ fn compare(left: &Value, right: &Value) -> Result<Ordering, Stop> {
     let (left, right) = (Some(left), Some(right));
     let (from, to) = (member(left, "occurredAt")?, member(right, "occurredAt")?);
     if same(from, to) {
-        return locale_compare(member(left, "sourceFactId")?, member(right, "sourceFactId")?);
+        return locale_compare(
+            member(left, "sourceFactId")?,
+            member(right, "sourceFactId")?,
+        );
     }
     locale_compare(from, to)
 }
@@ -245,11 +248,7 @@ struct Audit<'a> {
 }
 
 /// `{ ...workflow, ...changes, auditTrail: [...workflow.auditTrail, entry] }`.
-fn audited(
-    workflow: Js<'_>,
-    changes: &[(&str, Js<'_>)],
-    entry: Audit<'_>,
-) -> Result<Value, Stop> {
+fn audited(workflow: Js<'_>, changes: &[(&str, Js<'_>)], entry: Audit<'_>) -> Result<Value, Stop> {
     let or = |value: Js<'_>, other: Value| {
         if nullish(value) {
             other

@@ -105,8 +105,14 @@ fn opened() -> Value {
 fn an_opened_case_binds_its_members_and_display_reference() {
     let statement = planned(OPENED, opened());
     assert_eq!(statement.sql, OPENED_SQL);
-    assert_eq!(parsed(&statement.values[13]), opened()["orderReturnContext"]);
-    assert_eq!(parsed(&statement.values[14]), opened()["returnInvestigation"]);
+    assert_eq!(
+        parsed(&statement.values[13]),
+        opened()["orderReturnContext"]
+    );
+    assert_eq!(
+        parsed(&statement.values[14]),
+        opened()["returnInvestigation"]
+    );
     assert_eq!(parsed(&statement.values[15]), opened()["checklist"]);
     assert_eq!(
         statement.values[..13],
@@ -136,10 +142,7 @@ fn an_opened_case_binds_its_members_and_display_reference() {
         ),
         "checklist",
     );
-    assert_eq!(
-        planned(OPENED, data).values[13..16],
-        [s("[]"), None, None]
-    );
+    assert_eq!(planned(OPENED, data).values[13..16], [s("[]"), None, None]);
 }
 
 #[test]
@@ -149,9 +152,18 @@ fn a_display_reference_needs_a_typed_ulid() {
         ("ord_01arz3ndektsv4rrffq69g5fav", "ORD-Q69G5FAV"),
         ("sup_seed_case", "sup_seed_case"),
         ("sup_1", "sup_1"),
-        ("SUP_01ARZ3NDEKTSV4RRFFQ69G5FAV", "SUP_01ARZ3NDEKTSV4RRFFQ69G5FAV"),
-        ("acc_01ARZ3NDEKTSV4RRFFQ69G5FAV", "acc_01ARZ3NDEKTSV4RRFFQ69G5FAV"),
-        ("sup_01ARZ3NDEKTSV4RRFFQ69G5FAI", "sup_01ARZ3NDEKTSV4RRFFQ69G5FAI"),
+        (
+            "SUP_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "SUP_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        ),
+        (
+            "acc_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "acc_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        ),
+        (
+            "sup_01ARZ3NDEKTSV4RRFFQ69G5FAI",
+            "sup_01ARZ3NDEKTSV4RRFFQ69G5FAI",
+        ),
         ("", ""),
     ] {
         assert_eq!(display_reference(id), reference);
@@ -212,7 +224,11 @@ fn evidence_and_responses_append_and_read_their_own_time() {
     // Reading into a missing member throws; into a scalar it finds nothing.
     let missing = json!({ "supportRequestId": ID });
     for kind in [EVIDENCE, RESPONSE, OFFER_ACCEPTED, OFFER_DECLINED, RESOLVED] {
-        assert_eq!(plan(&fact(kind, missing.clone())), Err(Stop::Poison), "{kind}");
+        assert_eq!(
+            plan(&fact(kind, missing.clone())),
+            Err(Stop::Poison),
+            "{kind}"
+        );
     }
     let scalar = json!({ "supportRequestId": ID, "evidence": 5 });
     let values = planned(EVIDENCE, scalar).values;
@@ -258,11 +274,7 @@ fn plain_facts_bind_their_members_in_order() {
         "affectedLineItems": null,
     });
     for (kind, sql, values) in [
-        (
-            ESCALATED,
-            ESCALATED_SQL,
-            &["t1", "acc_b", "buyer", "r"][..],
-        ),
+        (ESCALATED, ESCALATED_SQL, &["t1", "acc_b", "buyer", "r"][..]),
         (CLOSED, CLOSED_SQL, &["t2"]),
         (CANCELLED, CANCELLED_SQL, &["t3", "r"]),
         (RESPONSE_REMINDER, RESPONSE_REMINDER_SQL, &["t4"]),
@@ -391,7 +403,10 @@ fn a_finding_its_own_rules_refuse_throws() {
     );
     assert!(resolved(silent, "product-damaged").is_ok());
     // A spread this port does not build.
-    assert_eq!(resolved(json!("text"), "product-damaged"), Err(Stop::Coercion));
+    assert_eq!(
+        resolved(json!("text"), "product-damaged"),
+        Err(Stop::Coercion)
+    );
 }
 
 /// What the page of a resolved case holds before any remedy.
@@ -502,7 +517,10 @@ fn step(page: &mut Map<String, Value>, kind: &str, data: Value) -> Written {
     let written = write(kind, &data, page).unwrap().unwrap();
     page.insert("remedy".into(), written.remedy.clone());
     page.insert("remedy_approval".into(), written.approval.clone());
-    page.insert("deferred_remedy_effect_facts".into(), written.deferred.clone());
+    page.insert(
+        "deferred_remedy_effect_facts".into(),
+        written.deferred.clone(),
+    );
     written
 }
 
@@ -559,15 +577,30 @@ fn a_remedy_runs_from_proposal_to_completion() {
     assert_eq!(w.auto_close, ("false".into(), None));
     // The same fact again is neither deferred nor audited twice.
     let again = step(&mut page, EFFECT_RECORDED, reserved);
-    assert_eq!((&again.deferred, &again.approval), (&w.deferred, &w.approval));
+    assert_eq!(
+        (&again.deferred, &again.approval),
+        (&w.deferred, &w.approval)
+    );
 
     // Two approvals, one of them elevated.
-    let w = step(&mut page, REMEDY_APPROVED, approved("acc_1", "support.remedies.approve", AT));
+    let w = step(
+        &mut page,
+        REMEDY_APPROVED,
+        approved("acc_1", "support.remedies.approve", AT),
+    );
     assert_eq!(w.approval["status"], json!("approval-pending"));
-    let w = step(&mut page, REMEDY_APPROVED, approved("acc_2", "support.remedies.approve", AT));
+    let w = step(
+        &mut page,
+        REMEDY_APPROVED,
+        approved("acc_2", "support.remedies.approve", AT),
+    );
     assert_eq!(w.approval["status"], json!("approval-pending"));
     let elevated = "support.remedies.approve-elevated";
-    let w = step(&mut page, REMEDY_APPROVED, approved("acc_3", elevated, LATER));
+    let w = step(
+        &mut page,
+        REMEDY_APPROVED,
+        approved("acc_3", elevated, LATER),
+    );
     assert_eq!(w.approval["status"], json!("approved"));
     assert_eq!(w.approval["approvals"].as_array().unwrap().len(), 3);
     assert_eq!(
@@ -591,7 +624,10 @@ fn a_remedy_runs_from_proposal_to_completion() {
     assert_eq!(w.presentation, "remedy-in-progress");
     assert_eq!(
         w.blocking,
-        json!(["refund-completion:pending", "settlement-reconciliation:pending"])
+        json!([
+            "refund-completion:pending",
+            "settlement-reconciliation:pending"
+        ])
     );
     assert_eq!(w.next, s("await:refund-completion"));
     assert_eq!(w.remedy["authorizationReasonCode"], json!("goodwill"));
@@ -606,7 +642,10 @@ fn a_remedy_runs_from_proposal_to_completion() {
     );
     assert_eq!(w.presentation, "action-required");
     assert_eq!(w.next, s("retry:refund-completion"));
-    assert_eq!(w.guidance, json!(["retry:refund-completion:failed-retryable-reason"]));
+    assert_eq!(
+        w.guidance,
+        json!(["retry:refund-completion:failed-retryable-reason"])
+    );
     let retry = json!({
         "supportRequestId": ID,
         "remedyId": "rem_1",
@@ -631,7 +670,10 @@ fn a_remedy_runs_from_proposal_to_completion() {
         effect("refund-completion", "failed-terminal", "k_r2", LATER),
     );
     assert_eq!(w.next, s("repair-or-authorized-override:refund-completion"));
-    assert_eq!(w.guidance, json!(["repair:refund-completion:failed-terminal-reason"]));
+    assert_eq!(
+        w.guidance,
+        json!(["repair:refund-completion:failed-terminal-reason"])
+    );
     // An earlier fact sorts before the latest one and changes no status.
     let w = step(
         &mut page,
@@ -683,7 +725,11 @@ fn a_remedy_runs_from_proposal_to_completion() {
     assert_eq!(w.auto_close, ("true".into(), s("2026-12-09T00:00:00.000Z")));
 
     // A correction moves an authorized workflow back, once.
-    let w = step(&mut page, CORRECTION_REQUESTED, with(&retry, json!({ "idempotencyKey": "fix_1" })));
+    let w = step(
+        &mut page,
+        CORRECTION_REQUESTED,
+        with(&retry, json!({ "idempotencyKey": "fix_1" })),
+    );
     assert_eq!(w.approval["status"], json!("correction-requested"));
     assert_eq!(w.approval["correctionReasonCode"], json!("again"));
     let entry = w.approval["auditTrail"].as_array().unwrap().last().unwrap();
@@ -829,13 +875,21 @@ fn the_page_status_and_decision_set_the_presentation() {
     page.insert("status".into(), json!("ready-for-support"));
     let deferred = effect("refund-completion", "satisfied", "k_1", AT);
     let w = write(EFFECT_RECORDED, &deferred, &page).unwrap().unwrap();
-    assert_eq!((w.presentation.as_str(), w.closure.as_str()), ("decision-pending", "false"));
+    assert_eq!(
+        (w.presentation.as_str(), w.closure.as_str()),
+        ("decision-pending", "false")
+    );
     page.insert("status".into(), json!("closed"));
     let w = write(EFFECT_RECORDED, &deferred, &page).unwrap().unwrap();
     assert_eq!(w.presentation, "closed");
     // A resolved case with neither remedy nor approval stays closable.
-    let w = write(EFFECT_RECORDED, &deferred, &self::page()).unwrap().unwrap();
-    assert_eq!((w.presentation.as_str(), w.closure.as_str()), ("decision-made", "true"));
+    let w = write(EFFECT_RECORDED, &deferred, &self::page())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (w.presentation.as_str(), w.closure.as_str()),
+        ("decision-made", "true")
+    );
 }
 
 fn completed(at: Value) -> Result<Option<Written>, Stop> {
@@ -851,7 +905,10 @@ fn completed(at: Value) -> Result<Option<Written>, Stop> {
 #[test]
 fn the_auto_close_window_is_seven_days_in_utc() {
     for (at, due) in [
-        (json!("2026-12-28T10:20:30.400Z"), "2027-01-04T10:20:30.400Z"),
+        (
+            json!("2026-12-28T10:20:30.400Z"),
+            "2027-01-04T10:20:30.400Z",
+        ),
         (json!("2028-02-25T23:30:00Z"), "2028-03-03T23:30:00.000Z"),
         (Value::Null, "1970-01-08T00:00:00.000Z"),
     ] {
@@ -999,7 +1056,11 @@ fn every_fact_invalidates_the_operations_attention_queue() {
         })
     );
     assert!(attention_topic(ATTENTION_TOPIC));
-    for other in ["platform-operations:admin:other", "catalog:admin:blueprints", ""] {
+    for other in [
+        "platform-operations:admin:other",
+        "catalog:admin:blueprints",
+        "",
+    ] {
         assert!(!attention_topic(other), "{other}");
     }
     let wrapper =
@@ -1018,8 +1079,8 @@ fn every_fact_invalidates_the_operations_attention_queue() {
     assert!(wrapper.contains(&format!(
         "export const SUPPORT_REQUEST_QUEUE_PROJECTION = \"{PROJECTION}\";"
     )));
-    let services = include_str!("../../../../../support/runtime-support/services.ts")
-        .replace("\r\n", "\n");
+    let services =
+        include_str!("../../../../../support/runtime-support/services.ts").replace("\r\n", "\n");
     assert!(services.contains(
         r#"      ...publishOperationsAttentionChanges(
         supportRequests.projectors,
