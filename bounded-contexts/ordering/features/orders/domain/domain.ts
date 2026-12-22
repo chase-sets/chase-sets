@@ -976,7 +976,10 @@ export const decideOrderingOrder: AggregateDecider<OrderingOrderState, OrderingO
       const holdId = normalizeRequiredText(command.holdId, "Reservation release must include a hold id.");
       if (
         state.reservationRequests.some(
-          (request) => request.reservationRequestId === command.reservationRequestId && request.status === "released",
+          (request) =>
+            request.reservationRequestId === command.reservationRequestId &&
+            request.holdId === holdId &&
+            request.status === "released",
         )
       ) {
         return [];
