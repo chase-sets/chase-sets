@@ -43,9 +43,13 @@ referencing table's group with it. No such table exists today.
 ## Differences from the incumbent
 
 - A time that ends in `Z` or an offset but is outside the forms the shared
-  `Date.parse` evaluates stalls the group when nothing else refuses the fact.
-  V8 reads some of these, such as `2026-12-01T24:00:00Z` or a date without a
-  time, and refuses others, such as `soonZ`, which quarantines the stream there.
+  `Date.parse` evaluates stalls the native group when nothing else refuses the
+  fact. That includes malformed times. The incumbent applies the ones V8 reads,
+  such as `2026-12-01T24:00:00Z` or a date without a time, and quarantines the
+  stream for the ones V8 does not, such as `soonZ` or an offset of `+99:99`.
+  This side does not guess which is which: V8's legacy parser also reads texts
+  such as `(x) 1Z`, and a wrong guess would quarantine a run the incumbent
+  shows. A handback lets the incumbent settle the fact either way.
 - A number beyond the double range (`1e400`) in a fact payload does not parse
   here, which stalls the group until a handback. The incumbent reads it as
   infinity.

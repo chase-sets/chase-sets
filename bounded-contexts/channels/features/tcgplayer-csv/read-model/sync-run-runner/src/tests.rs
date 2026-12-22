@@ -1494,6 +1494,49 @@ fn an_unread_time_stalls() {
     assert_eq!(plan(&fact(COMPOSED, payload)), Err(Stop::Time));
 }
 
+/// The incumbent quarantines the malformed zoned times V8 does not read. This
+/// side stalls on them too, because V8's legacy parser reads others that look
+/// no better (`(x) 1Z`).
+#[test]
+fn a_malformed_zoned_time_stalls_rather_than_guessing() {
+    for text in ["soonZ", "2026-12-01T10:00:00+99:99", "(x) 1Z"] {
+        let payload = with(composed(), "/run/createdAt", Some(json!(text)));
+        assert_eq!(plan(&fact(COMPOSED, payload)), Err(Stop::Time), "{text}");
+    }
+}
+
+/// A time that is not text, or names no zone, quarantines the stream as the
+/// incumbent's codec does. It never reaches a bind as NULL.
+#[test]
+fn a_time_without_a_zone_is_refused() {
+    for (kind, payload, path) in [
+        (COMPOSED, composed(), "/run/leaseExpiresAt"),
+        (COMPOSED, composed(), "/run/createdAt"),
+        (COMPOSED, composed(), "/run/updatedAt"),
+        (CONNECTOR_BOUND, bound(), "/run/uploadAttemptedAt"),
+        (MOVE_ADMITTED, move_admitted(), "/moveAttemptedAt"),
+        (TRANSITIONED, uploaded(), "/uploadAttemptedAt"),
+        (
+            TRANSITIONED,
+            verified("applied"),
+            "/importSummary/recordedAt",
+        ),
+    ] {
+        for value in [
+            json!("soon"),
+            json!("2026-12-01T10:00:00"),
+            json!(""),
+            json!(123),
+            json!(true),
+            json!([AT]),
+            json!({}),
+            Value::Null,
+        ] {
+            refused(kind, with(payload.clone(), path, Some(value)));
+        }
+    }
+}
+
 #[test]
 fn other_types_are_passed_over() {
     for kind in ["channels.tcgplayer-sync-run.renamed", "channels.unhandled"] {
