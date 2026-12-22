@@ -810,4 +810,35 @@ it.skipIf(!config)(
 
 // Each member's receipt is checkpoint:processed:blocked in member order; their positions start at 1, 1001, 2001 and
 // 3001, so each checkpoint shows the source its member read.
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0:0:0 0:0:0 0:0:0 0:0:0",
+  "a=applied 21:21:0 1033:33:0 2019:19:0 3004:4:0",
+  "b-incumbent=4",
+  "b-native=applied 23:1:0 1035:1:0 2021:1:0 3006:1:0",
+  "s-array=page refused",
+  "s-handback=1",
+  "s-after=applied 23:0:0 1035:0:0 2022:0:0 3006:0:0",
+  "f-steps=reset,completed 23:23:0 1035:35:0 2022:21:0 3006:6:0",
+  "f-incumbent=completed",
+  "f-current=current",
+  "f-after=applied 23:0:0 1035:0:0 2022:0:0 3006:0:0",
+  "g-steps=reset,completed 23:23:0 1035:35:0 2022:21:0 3006:6:0",
+  "g-after=applied 23:0:0 1035:0:0 2022:0:0 3006:0:0",
+  "c=applied 23:0:0 1035:0:0 2022:0:0 3008:2:1",
+  "d=applied 23:0:0 1035:0:0 2029:7:5",
+  "e=applied 23:0:0 1043:8:5",
+  "i=applied 29:6:4",
+  'i-blocked=[["identity.account-acc_n3",1],["identity.shipping-address-acc_n1_adr_1",0],["identity.shipping-address-acc_n2_adr_1",0],["identity.user-usr_1",0],["marketplace.review-order-ord_r2",0],["marketplace.review-order-ord_r3",0],["marketplace.review-order-ord_r4",0],["marketplace.review-order-ord_r8",0],["marketplace.review-r9",1],["payments.checkout-affordances-acc_w1",0],["payments.checkout-affordances-acc_w2",0],["payments.checkout-affordances-acc_w3",0],["payments.checkout-affordances-acc_w4",0],["payments.payment-pay_w",1],["settlement.payout-review-hold-acc_q",1]]',
+  "r-retry=still blocked",
+  "r-retry=still blocked",
+  "r-retry=still blocked",
+  "r-retry=still blocked",
+  "r-retry-none=already resolved",
+  "r-retry-foreign=retry refused",
+  "r-retry-incumbent=still-blocked",
+  "r-retry-incumbent=still-blocked",
+  "r-retry-incumbent=still-blocked",
+  "r-retry-incumbent=still-blocked",
+  "h-steps=reset,recovery stalled",
+  "h-incumbent=Projection group 'settlement.settlement-account-risk-source-projection' cannot complete rebuild with blocked streams.",
+];
