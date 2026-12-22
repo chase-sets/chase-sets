@@ -1,6 +1,7 @@
 import type { Reporter, TestCase, TestResult } from "@playwright/test/reporter";
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const retryAnnotationType = "passed-on-retry";
 const MAX_TESTS = 10_000;
@@ -52,7 +53,7 @@ export default class RetryTelemetryReporter implements Reporter {
   }
 
   async onEnd() {
-    const output = "artifacts/playwright-flake/report.json";
+    const output = resolve(dirname(fileURLToPath(import.meta.url)), "../../artifacts/playwright-flake/report.json");
     await mkdir(dirname(output), { recursive: true });
     await writeFile(
       output,
