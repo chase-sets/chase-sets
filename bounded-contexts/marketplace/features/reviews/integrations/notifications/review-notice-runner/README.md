@@ -11,7 +11,8 @@ TypeScript incumbent keeps running.
 
 The pass, its recovery and the operator's blocked-stream retry go through the
 shared projection runner with the incumbent's subscription, checkpoint key,
-lease, batch size and timeouts. The tests pin the projector, the mapper and its
+lease and batch size. A statement may take 5 seconds and an idle transaction 8,
+shorter than the incumbent allows. The tests pin the projector, the mapper and its
 channel builder, the role parser, the buyer email read, the link builder's
 checks and Marketplace's routes under `account/reviews`, the display reference,
 the translator and both English texts, the outbox's `enqueueNotification` and
