@@ -1177,7 +1177,7 @@ jobs:
           set -o pipefail
           pnpm run test:e2e:suite "${{ matrix.suite_batch }}" 2>&1 | tee "${RUNNER_TEMP}/responsive-evidence-producer.log"
 
-      - name: Upload Playwright flake report
+      - name: Ensure Playwright flake report
         if: ${{ always() && !cancelled() && steps.e2e-producer.outcome != 'skipped' }}
         run: node scripts/ensure-playwright-flake-report.mjs
 
