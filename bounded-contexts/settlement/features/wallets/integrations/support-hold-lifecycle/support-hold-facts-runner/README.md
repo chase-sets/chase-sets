@@ -24,9 +24,11 @@ Each step of a support case becomes the incumbent's command on the case's hold
   tenant, audit and trace, on the group's own target transaction. The fact, the
   stream head, the ledger row and the checkpoint commit together or not at all.
 - What the handler or command throws quarantines the case's stream on both
-  sides: an id, order, account or flow that is blank or not text, a resolved
-  case with no resolution, a time `Date.parse` refuses, or a stored fact the
-  aggregate does not know.
+  sides: an id, order, account or flow that is blank or not text; a resolved
+  case with no resolution, or whose resolution type is not text while the hold
+  is active; a time that is blank, absent or not text, a number or a list; or a
+  stored hold fact the aggregate does not know or whose payload is not an
+  object.
 
 The incumbent registers this as a projection whose handler appends, not as a
 reaction. The group therefore signals (`Projection::SIGNALS`) and applies up to
@@ -39,11 +41,12 @@ the shared runner's `postgres::append`.
 
 - A hold's stream that moves between the read and the append is transient: the
   page rolls back, nothing is quarantined, and the same pass applies the case
-  event again over the moved stream. The incumbent decides again up to four
+  event again over the moved stream. The incumbent decides again up to three
   times on the spot and then quarantines the case.
-- A time that is a number or a list, or text in a form the shared runner's
-  reading of `Date.parse` does not cover, stalls the group rather than decide it
-  differently. No source writes one.
+- A time that is a number or a list, or text the shared runner's reading of
+  `Date.parse` does not recognise, stalls the group rather than decide it
+  differently. That includes text `Date.parse` itself refuses, which the
+  incumbent quarantines. No source writes one.
 - The commit notification for the wake relay is sent only when the worker says
   its own Settlement event store would send one. The host takes that decision
   beside the group's socket as `NATIVE_HOST_HOLD_FACTS_WAKES`. It is not
