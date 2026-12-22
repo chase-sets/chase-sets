@@ -417,6 +417,8 @@ groups! {
         streams: chase_sets_marketplace_review_hold_runner::STREAM_PREFIXES;
     "review" => chase_sets_marketplace_review_runner,
         streams: chase_sets_marketplace_review_runner::STREAM_PREFIXES;
+    "review-notice" => chase_sets_marketplace_review_notice_runner,
+        streams: chase_sets_marketplace_review_notice_runner::STREAM_PREFIXES;
     "ordering-supply" => chase_sets_ordering_inventory_supply_runner,
         streams: &[];
     "ordering-account" => chase_sets_ordering_account_runner,

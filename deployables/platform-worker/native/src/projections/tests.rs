@@ -827,6 +827,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_marketplace_review_runner::REPLAY.subscription,
             chase_sets_marketplace_review_runner::STREAM_PREFIXES,
         ),
+        // The Marketplace review notices read their own context.
+        (
+            "review-notice",
+            chase_sets_marketplace_review_notice_runner::REPLAY.subscription,
+            chase_sets_marketplace_review_notice_runner::STREAM_PREFIXES,
+        ),
         // The Channels connection group reads its own context.
         (
             "channel-connect",
