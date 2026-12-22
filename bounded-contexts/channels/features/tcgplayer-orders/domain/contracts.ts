@@ -59,8 +59,8 @@ export type TcgplayerSaleAbsorptionState = Readonly<{
  * What the seller sees beside the automatic-sales switch. `lastReadAt` is the last time the paired
  * browser read the seller's TCGplayer orders; it never claims that every order was read.
  * `signIn` is set while that browser must sign in again (`wrong-seller`: as the connected
- * seller), with the one place to do it. `openGaps` counts orders whose sale is waiting to record and
- * `openAttention` the order issues the seller must check.
+ * seller), with the one place to do it. `openGaps` counts orders whose sale is waiting to record
+ * with nothing for the seller to do, and `toCheck` holds the ones the seller must look at.
  */
 export type TcgplayerAutomaticSalesStatus = TcgplayerSaleAbsorptionState &
   Readonly<{
@@ -68,8 +68,41 @@ export type TcgplayerAutomaticSalesStatus = TcgplayerSaleAbsorptionState &
     signIn: "sign-in" | "wrong-seller" | null;
     recoveryUrl: string | null;
     openGaps: number;
-    openAttention: number;
+    toCheck: Readonly<{ count: number; orders: readonly TcgplayerOrderToCheck[] }>;
   }>;
+
+/**
+ * Why the seller should look at an order. `unmapped`: no stock is matched to the item. `location`:
+ * its storage location is not in the connection. `unidentified`: TCGplayer did not say which item
+ * sold. `refused`: the sale could not be recorded, or the order changed after it was. `in-check`:
+ * sold while stock was being read. `cancelled` and `late`: the sale was recorded, then cancelled or
+ * long after it was made. `sale-absent`: shipped without a recorded sale.
+ */
+export type TcgplayerOrderCheckReason =
+  | "unmapped"
+  | "location"
+  | "unidentified"
+  | "refused"
+  | "in-check"
+  | "cancelled"
+  | "late"
+  | "sale-absent";
+export type TcgplayerOrderToCheck = Readonly<{
+  orderNumber: string;
+  soldAt: string | null;
+  reasons: readonly TcgplayerOrderCheckReason[];
+  items: readonly Readonly<{
+    title: string | null;
+    /** The set, number and condition, as the seller's TCGplayer export names them. */
+    description: string | null;
+    productId: string | null;
+    quantity: number;
+    /** The stock the item is matched to, when it is. */
+    inventoryItemId: string | null;
+  }>[];
+  /** Items of the order beyond the ones listed. */
+  moreItems: number;
+}>;
 
 export function assertTcgplayerOrderRecord(value: unknown): asserts value is TcgplayerOrderRecord {
   assertClosedRecord(

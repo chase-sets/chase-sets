@@ -1227,6 +1227,25 @@
       }
     },
     {
+      "id": "channels.order-to-check-answer",
+      "owner": "channels",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/channels/features/tcgplayer-orders/api/absorption-route.ts:POST /:connectionId/orders-to-check"
+      ],
+      "visibleDestination": {
+        "description": "The seller receives the connection's automatic-sales status with the orders still to check, read after the answer committed. An order leaves the list once none of its issues is open. A sale the seller asks to record is recorded later, not by the command itself."
+      },
+      "proof": {
+        "authoritativeResponse": "The response is read from the same rows the answer updated, after its transaction committed. An order being interpreted is refused as busy without a write, and a connection of another account is not found.",
+        "tests": [
+          "bounded-contexts/channels/features/tcgplayer-orders/tests/tcgplayer-orders.db.test.ts",
+          "bounded-contexts/channels/features/tcgplayer-orders/tests/absorption.test.ts"
+        ]
+      }
+    },
+    {
       "id": "channels.ready-to-ship-canary-arming",
       "owner": "channels",
       "risk": "critical",
