@@ -6,9 +6,7 @@
 //! the item's or the decision's whole stream and decides as
 //! `decideRestockDecision` or `decideRecoveredItem` does. See the README for
 //! what it does not cover.
-use chase_sets_projection_runner::{
-    Cascades, Fact, Replay, js,
-};
+use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::num::{NonZeroU32, NonZeroUsize};
