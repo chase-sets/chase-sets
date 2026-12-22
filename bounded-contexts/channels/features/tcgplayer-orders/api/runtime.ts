@@ -33,6 +33,7 @@ import {
   type SaleAbsorptionClass,
 } from "../domain/absorption";
 import { readSaleAbsorption } from "../read-model/absorption";
+import { readSellerOrderAnswer } from "../read-model/orders-to-check";
 
 type Dependencies = Readonly<{
   db: PgTransactionalPool;
@@ -344,9 +345,15 @@ async function interpretOrder(
   const superseded = history?.superseded ?? false;
   const kept = superseded ? observation.line_outcomes.filter((line) => line.state === "sale") : [];
   const started = new Set(observation.sale_started);
+  // Read after the order was marked as processing: an answer given since then was refused as busy.
+  const seller = await readSellerOrderAnswer(deps.db, connectionId, order.orderNumber);
   if (!superseded && !order.lines.length && !order.cancelled)
-    return [{ identity: "order", state: "gap", reason: "tcgplayer-order-identity-ambiguous", detail: null }];
-  const absorbed = history?.absorbed ?? null;
+    return seller.leave
+      ? []
+      : [{ identity: "order", state: "gap", reason: "tcgplayer-order-identity-ambiguous", detail: null }];
+  const absorbed = history ? (seller.record ? "sale" : history.absorbed) : null;
+  // A sale the seller just asked to record needs no second look for being late.
+  const backdated = !seller.record && Date.parse(now) - Date.parse(order.soldAt) >= threshold;
   let recordedLines = history?.recorded.size ?? 0;
   let leftLines = 0;
   const identities = new Set<string>();
@@ -375,6 +382,9 @@ async function interpretOrder(
       rereadChanged: history?.changed ?? false,
       started: started.has(identity),
     });
+    // The seller settled this line's stock by hand. No attempt to record it is unfinished, because
+    // an order being interpreted takes no answer.
+    if (seller.leave && step !== "recorded" && step !== "changed") continue;
     if (step === "identity-gap") {
       outcomes.push({ identity, state: "gap", reason: "tcgplayer-order-identity-ambiguous", detail: null });
       continue;
@@ -432,13 +442,7 @@ async function interpretOrder(
       await db.query(
         `INSERT INTO channel_order_lines (connection_id,sale_key_fingerprint,facts_fingerprint,committed_sale,backdated)
         VALUES ($1,$2,$3,$4::jsonb,$5) ON CONFLICT DO NOTHING`,
-        [
-          connectionId,
-          fingerprint,
-          factsFingerprint,
-          JSON.stringify(result.sale),
-          Date.parse(now) - Date.parse(order.soldAt) >= threshold,
-        ],
+        [connectionId, fingerprint, factsFingerprint, JSON.stringify(result.sale), backdated],
       );
       await rememberRecordedSale(db, connectionId, fingerprint, now);
     });
@@ -446,23 +450,25 @@ async function interpretOrder(
     outcomes.push({
       identity,
       state: "sale",
-      reason: Date.parse(now) - Date.parse(order.soldAt) >= threshold ? "backdated-sale" : null,
+      reason: backdated ? "backdated-sale" : null,
       detail: null,
     });
   }
   if (superseded) return [...kept, ...outcomes];
+  // An issue the seller answered is settled, so it neither opens again nor keeps the order waiting.
   return [
     ...orderLevelOutcomes({
       cancelled: order.cancelled,
       lineCount: order.lines.length,
       recordedLines,
       leftLines,
+      settledBySeller: seller.leave,
       recordedLineMissing: [...(history?.recorded ?? [])].some((identity) => !identities.has(identity)),
       rereadChanged: history?.changed ?? false,
       absorbed,
     }).map((outcome) => ({ identity: "order", detail: null, ...outcome })),
     ...outcomes,
-  ];
+  ].filter(({ state, reason }) => state !== "gap" || reason === null || !seller.answered.has(reason));
 }
 
 async function reconcilePull(db: PgQueryable, connectionId: string, pullId: string) {

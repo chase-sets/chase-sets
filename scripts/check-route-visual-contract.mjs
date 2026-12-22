@@ -21,7 +21,7 @@ const expectedRoutes = new Map([
   ["support", "/account/support/:id"],
 ]);
 const requiredAssertions = ["landmark", "focus", "overflow", "actions", "states"];
-const requiredScriptRequirements = ["screenshot", "forced-colors", "reduced-motion"];
+const requiredScriptRequirements = ["screenshot", "forcedColors", "reducedMotion"];
 const allowedStates = new Set(["loading", "ready", "empty", "error"]);
 
 function fail(message) {
@@ -47,13 +47,33 @@ if (JSON.stringify(contract.evidence?.captureScripts) !== JSON.stringify(expecte
   fail("evidence must name the maintained buyer, seller and support capture scripts");
 if (contract.evidence?.referenceDirectory !== "artifacts/corten-pilot")
   fail("evidence must name the maintained reference directory");
-if (JSON.stringify(contract.evidence?.scriptRequirements) !== JSON.stringify(requiredScriptRequirements))
-  fail("evidence must require screenshot, forced-colors and reduced-motion hooks");
 if (
   JSON.stringify(contract.evidence?.requiredDimensions) !==
   JSON.stringify(["viewport", "theme", "motion", "forcedColors", "state"])
 )
   fail("evidence must require every visual dimension");
+const scriptRequirements = contract.evidence?.scriptRequirements;
+if (!scriptRequirements || typeof scriptRequirements !== "object" || Array.isArray(scriptRequirements)) {
+  fail("evidence must declare source requirements for every capture script");
+}
+if (JSON.stringify(Object.keys(scriptRequirements).sort()) !== JSON.stringify([...expectedCaptureScripts].sort())) {
+  fail("evidence script requirements must cover exactly the maintained capture scripts");
+}
+for (const script of expectedCaptureScripts) {
+  const requirements = scriptRequirements[script];
+  if (
+    !Array.isArray(requirements) ||
+    requirements.length === 0 ||
+    requirements.some((value) => typeof value !== "string" || !value)
+  ) {
+    fail(`capture script ${script} needs non-empty source requirements`);
+  }
+  const source = readFileSync(path.join(repoRoot, script), "utf8");
+  for (const requirement of requirements) {
+    if (!source.includes(requirement))
+      fail(`capture script ${script} is missing required evidence marker ${requirement}`);
+  }
+}
 if (
   !contract.evidence?.routeCoverage ||
   JSON.stringify(Object.keys(contract.evidence.routeCoverage).sort()) !==
@@ -72,7 +92,7 @@ for (const [route, scripts] of Object.entries(contract.evidence.routeCoverage ??
     const source = readFileSync(path.join(repoRoot, script), "utf8");
     for (const requirement of requiredScriptRequirements) {
       const marker = requirement === "screenshot" ? "screenshot" : requirement;
-      if (!source.toLowerCase().includes(marker)) fail(`${script} lacks ${requirement} evidence`);
+      if (!source.toLowerCase().includes(marker.toLowerCase())) fail(`${script} lacks ${requirement} evidence`);
     }
   }
 }
@@ -90,6 +110,29 @@ for (const route of contract.routes) {
     fail(`route ${route.name} needs the canonical rendered assertion set`);
   }
   const stateEvidence = route.stateEvidence;
+  const stateCoverage = route.stateCoverage;
+  if (!stateCoverage || typeof stateCoverage !== "object") {
+    fail(`route ${route.name} needs an explicit stateCoverage policy`);
+  }
+  for (const state of allowedStates) {
+    const policy = stateCoverage[state];
+    if (policy === "required") {
+      if (!Array.isArray(stateEvidence?.[state]) || stateEvidence[state].length === 0) {
+        fail(`route ${route.name} requires ${state}-state evidence`);
+      }
+    } else if (
+      !policy ||
+      typeof policy !== "object" ||
+      policy.status !== "not-applicable" ||
+      typeof policy.reason !== "string" ||
+      policy.reason.trim().length < 20
+    ) {
+      fail(`route ${route.name} needs required or an explained not-applicable ${state} policy`);
+    }
+    if (policy === "required" && !stateEvidence?.[state]) {
+      fail(`route ${route.name} needs ${state}-state capture markers`);
+    }
+  }
   if (!stateEvidence || !Array.isArray(stateEvidence.ready) || stateEvidence.ready.length === 0) {
     fail(`route ${route.name} needs at least one ready-state capture marker`);
   }

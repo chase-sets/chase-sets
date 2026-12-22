@@ -249,6 +249,26 @@
       "portName": "channelCredentialKeyring",
       "providedBy": "platform-api, platform-worker",
       "purpose": "Supply the shared parsed Channels credential keyring; absent configuration leaves custody unavailable."
+    },
+    {
+      "portName": "channelSkuReads",
+      "providedBy": "inventory",
+      "purpose": "Open Inventory's channel SKU links from each Live export, hand due SKUs to the paired connector and record what it read; absent, connectors are never asked to read SKUs."
+    },
+    {
+      "portName": "liveExportShadowImports",
+      "providedBy": "inventory",
+      "purpose": "Check each automatic TCGplayer Live export as an Inventory import that is never applied; absent, exports persist as snapshots only."
+    },
+    {
+      "portName": "readInventoryCutoverHold",
+      "providedBy": "inventory",
+      "purpose": "Hold outbound channel work while an account's switch to Chase Sets waits for the Live export that verifies it."
+    },
+    {
+      "portName": "readyToShipCanaryOwnerUserId",
+      "providedBy": "platform-api",
+      "purpose": "Name the one owner who may arm the ready-to-ship canary; unset keeps it closed."
     }
   ],
   "eventSubscriptions": [
@@ -1200,6 +1220,25 @@
       },
       "proof": {
         "authoritativeResponse": "The response is the committed cutoff row. Repeating the command returns the same cutoff, and turning sales off returns the cleared one; a connection that is missing or cannot run is refused without a write.",
+        "tests": [
+          "bounded-contexts/channels/features/tcgplayer-orders/tests/tcgplayer-orders.db.test.ts",
+          "bounded-contexts/channels/features/tcgplayer-orders/tests/absorption.test.ts"
+        ]
+      }
+    },
+    {
+      "id": "channels.order-to-check-answer",
+      "owner": "channels",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/channels/features/tcgplayer-orders/api/absorption-route.ts:POST /:connectionId/orders-to-check"
+      ],
+      "visibleDestination": {
+        "description": "The seller receives the connection's automatic-sales status with the orders still to check, read after the answer committed. An order leaves the list once none of its issues is open. A sale the seller asks to record is recorded later, not by the command itself."
+      },
+      "proof": {
+        "authoritativeResponse": "The response is read from the same rows the answer updated, after its transaction committed. An order being interpreted is refused as busy without a write, and a connection of another account is not found.",
         "tests": [
           "bounded-contexts/channels/features/tcgplayer-orders/tests/tcgplayer-orders.db.test.ts",
           "bounded-contexts/channels/features/tcgplayer-orders/tests/absorption.test.ts"

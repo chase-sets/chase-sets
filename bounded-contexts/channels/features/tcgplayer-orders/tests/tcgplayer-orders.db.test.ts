@@ -26,6 +26,7 @@ import { historyHeader } from "../domain/history-file";
 import { createTcgplayerOrderRuntime } from "../api/runtime";
 import { claimHistory, recordHistory, settleHistory } from "../read-model/history";
 import { readAutomaticSalesStatus, setSaleAbsorption } from "../read-model/absorption";
+import { answerOrderToCheck } from "../read-model/orders-to-check";
 import { tcgplayerSellerPortalUrl } from "../../outbound-sync/domain/staged-hold";
 import type { HistoricalOrder } from "../domain/history";
 import { historySummary } from "../read-model/history-summary";
@@ -231,6 +232,104 @@ describeDb("TCGplayer connector sale interpretation", () => {
     expect((await claim(3823))?.orderNumber).toBe("D");
     expect((await historySummary(db, scope.accountId, 0)).count).toBe(4);
   });
+  describe("orders waiting to ship", () => {
+    const scope = { accountId: "account-1", connectionId: "connection-1", pairingId: "pair-1" };
+    const seller = "a".repeat(64);
+    const at = (seconds: number) => new Date(Date.UTC(2026, 11, 1) + seconds * 1000);
+    const claim = (seconds: number, newOrders = true) =>
+      withPgTransaction(pools.channels, (tx) => claimHistory(tx, scope, "granted", at(seconds), newOrders));
+    const page = (references: string[], total = references.length, signature = "a") =>
+      ({ kind: "page", seller, references, total, signatures: references.map(() => signature.repeat(64)) }) as const;
+    const answer = async (seconds: number, result?: Parameters<typeof settleHistory>[3]) => {
+      const work = (await claim(seconds))!;
+      expect(work, `a read at ${seconds}`).not.toBeNull();
+      const read = work.orderNumber ?? (work.newOrders ? `new@${work.offset}` : `all@${work.offset}`);
+      await withPgTransaction(pools.channels, (tx) =>
+        settleHistory(
+          tx,
+          scope,
+          work.lease,
+          result ?? { kind: "detail", seller, order: soldOrder(work.orderNumber!, at(0)) },
+          at(seconds + 2),
+        ),
+      );
+      return read;
+    };
+    const scan = async () =>
+      (await pools.channels.query("SELECT status,checked,total FROM channel_order_history_scans")).rows[0];
+
+    it("reads them before the rest of a long first import, including while it is still listing", async () => {
+      expect(await answer(0, page(["A", "B", "C"], 4))).toBe("all@0");
+      expect(await answer(3, page(["NEW", "B"]))).toBe("new@0");
+      expect(await answer(6)).toBe("B");
+      expect(await answer(9)).toBe("NEW");
+      expect(await scan()).toMatchObject({ status: "importing", total: null });
+      expect(await answer(12, page(["C", "D"], 4))).toBe("all@2");
+      // Five orders in one roster: the two new ones stay read.
+      expect(await scan()).toEqual({ status: "importing", checked: 2, total: 5 });
+      expect(await answer(15)).toBe("A");
+      // A sale during the import is next, five minutes after the last list, not after the import.
+      expect(await answer(303, page(["NEW", "LATER"]))).toBe("new@0");
+      expect(await answer(306)).toBe("LATER");
+      expect(await answer(309)).toBe("C");
+      expect(await answer(312)).toBe("D");
+      expect(await scan()).toEqual({ status: "sampled", checked: 6, total: null });
+    });
+    it("finds a new order between passes without moving the next pass or reading an unchanged order again", async () => {
+      await answer(0, page(["A"]));
+      await answer(3, page(["A"]));
+      expect(await answer(6)).toBe("A");
+      expect(await scan()).toMatchObject({ status: "sampled" });
+      expect(await claim(9)).toBeNull();
+      // An older connector never asks for new orders and waits for the next pass, as before.
+      expect(await claim(304, false)).toBeNull();
+      expect(await answer(304, page(["A"]))).toBe("new@0");
+      expect(await claim(310)).toBeNull();
+      expect(await answer(605, page(["A", "NEW"]))).toBe("new@0");
+      expect(await scan()).toMatchObject({ status: "sampled", total: null });
+      expect(await answer(608)).toBe("NEW");
+      expect(await scan()).toEqual({ status: "sampled", checked: 2, total: null });
+      // A changed summary, such as an address release or a cancellation, is read again.
+      expect(await answer(906, page(["A"], 1, "b"))).toBe("new@0");
+      expect(await answer(909)).toBe("A");
+      expect(await claim(3600, false)).toBeNull();
+      expect(await claim(3609, false)).toMatchObject({ offset: 0, orderNumber: null });
+    });
+    it("continues over several pages and starts again from the first at the next list", async () => {
+      await answer(0, page(["A"]));
+      expect(await answer(3, page(["N1", "N2", "N3"], 4))).toBe("new@0");
+      expect(await answer(6, page(["N3", "N4"], 4))).toBe("new@2");
+      for (const [index, next] of ["N1", "N2", "N3", "N4", "A"].entries())
+        expect(await answer(9 + index * 3)).toBe(next);
+      expect(await answer(320, page([]))).toBe("new@0");
+      expect(await scan()).toMatchObject({ status: "sampled" });
+    });
+    it("keeps the pass going when the list fails, and waits out a sign-in and a lost answer", async () => {
+      await answer(0, page(["A", "B"]));
+      expect(await answer(3, { kind: "unreadable" })).toBe("new@0");
+      expect(await answer(20)).toBe("A");
+      expect(await answer(23)).toBe("B");
+      expect(await scan()).toMatchObject({ status: "sampled" });
+      expect(await answer(310, { kind: "sign-in" })).toBe("new@0");
+      expect(await scan()).toMatchObject({ status: "sign-in" });
+      expect(await claim(609)).toBeNull();
+      expect(await answer(613, page(["A"]))).toBe("new@0");
+      expect(await scan()).toMatchObject({ status: "sampled" });
+      // The browser closed during this read. The next pass still waits for its own time.
+      expect(await claim(920)).toMatchObject({ newOrders: true });
+      expect(await claim(1100)).toBeNull();
+      expect(await answer(1221, page(["A", "NEW"]))).toBe("new@0");
+      expect(await answer(1224)).toBe("NEW");
+    });
+    it("starts reading again as soon as a withdrawn permission is granted", async () => {
+      await answer(0, page([]));
+      expect(await scan()).toMatchObject({ status: "sampled" });
+      await withPgTransaction(pools.channels, (tx) => claimHistory(tx, scope, "required", at(60)));
+      expect(await scan()).toMatchObject({ status: "permission" });
+      expect(await claim(63, false)).toMatchObject({ offset: 0, orderNumber: null });
+      expect(await scan()).toMatchObject({ status: "importing" });
+    });
+  });
   it("does not let an unreadable detail strand later orders or count toward observed coverage", async () => {
     const scope = { accountId: "account-1", connectionId: "connection-1", pairingId: "pair-1" };
     const db = pools.channels;
@@ -280,9 +379,10 @@ describeDb("TCGplayer connector sale interpretation", () => {
         at(12),
       ),
     );
-    expect(await claim(21)).toBeNull();
-    const work = await claim(23);
+    // An answered read reopens the window at once; the connector's own budget paces TCGplayer.
+    const work = await claim(12);
     expect(work?.orderNumber).toBe(order.orderNumber);
+    expect(await claim(13)).toBeNull();
     const history = {
       orderNumber: order.orderNumber,
       soldAt: order.soldAt,
@@ -743,7 +843,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
       signIn: null,
       recoveryUrl: null,
       openGaps: 0,
-      openAttention: 0,
+      toCheck: { count: 0, orders: [] },
     };
     expect(await (await app.request(url("connection-1"))).json()).toEqual(off);
     expect((await post(true)).status).toBe(403);
@@ -793,7 +893,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
       signIn: null,
       recoveryUrl: null,
       openGaps: 0,
-      openAttention: 0,
+      toCheck: { count: 0, orders: [] },
     });
     // A failed read is not a read of the seller's orders.
     await settle(0, { kind: "unreadable" });
@@ -813,11 +913,12 @@ describeDb("TCGplayer connector sale interpretation", () => {
     await db.query("UPDATE channel_connections SET status='active' WHERE connection_id='connection-1'");
     await db.query("UPDATE channel_tcgplayer_seller_bindings SET mismatch_at=now() WHERE connection_id='connection-1'");
     expect(await status()).toMatchObject({ signIn: "wrong-seller", recoveryUrl: tcgplayerSellerPortalUrl });
-    // Gaps count orders, and only this account's open order issues on this connection are counted.
+    // Gaps count orders that ask nothing of the seller; only this connection's open issues are to check.
     for (const [id, reference, connection] of [
       ["gap-a1", "GAP-A", "connection-1"],
       ["gap-a2", "GAP-A", "connection-1"],
       ["gap-b", "GAP-B", "connection-1"],
+      ["gap-waiting", "WAITING", "connection-1"],
       ["gap-other", "GAP-C", "connection-2"],
     ])
       await db.query(
@@ -838,8 +939,148 @@ describeDb("TCGplayer connector sale interpretation", () => {
          VALUES ('account-1',$1,$2,$3,1,'[]',now(),CASE WHEN $4 THEN now() END)`,
         [connection, reference, reason, resolved],
       );
-    expect(await status()).toMatchObject({ openGaps: 2, openAttention: 2 });
+    expect(await status()).toMatchObject({
+      openGaps: 1,
+      toCheck: {
+        count: 2,
+        orders: [
+          { orderNumber: "GAP-A", soldAt: null, reasons: ["refused"], items: [], moreItems: 0 },
+          { orderNumber: "GAP-B", soldAt: null, reasons: ["in-check"], items: [], moreItems: 0 },
+        ],
+      },
+    });
     expect(await readAutomaticSalesStatus(db, { accountId: "account-2", connectionId: "connection-1" })).toBeNull();
+  });
+  it("orders to check: names each item from the seller's own export and settles an order the seller handled by hand", async () => {
+    const at = historyClock(2 * 3_600_000);
+    // The sold-out SKU already left the newest export, so the one before it still names the item.
+    await seedLiveSnapshot(1, at(-7200), "connector-captured");
+    await seedLiveSnapshot(2, at(-3600), "connector-captured");
+    await pools.channels.query(
+      `INSERT INTO channel_inventory_snapshot_rows
+        (snapshot_id,snapshot_generation,connection_id,provider_key,surface,external_key,condition_text,total_quantity,
+         pending_quantity_delta,price_amount_text,price_amount_minor,currency,reference_columns,row_number,ingested_at,
+         captured_at,captured_at_source)
+       VALUES ('cisn_absorption_1',1,'connection-1','tcgplayer','live','product:103','Near Mint',2,0,'10.00',1000,'USD',
+         $1::jsonb,2,$2,$2,'connector-captured')`,
+      [
+        JSON.stringify({
+          "Product Name": "Umbreon",
+          "Set Name": "Neo Discovery",
+          Number: "13/75",
+          Condition: "Near Mint",
+        }),
+        at(-7200),
+      ],
+    );
+    await enableAutomaticSales(at(0));
+    const unmapped = soldOrder("UNMAPPED", at(5), {
+      lines: [{ ...order.lines[0]!, productId: "204", skuId: "103" }],
+    });
+    let { end } = await readHistory(at, 10, [unmapped]);
+    await runtime().interpretConnection("connection-1");
+    expect(await sales()).toHaveLength(0);
+    expect(await ordersToCheck()).toEqual({
+      count: 1,
+      orders: [
+        {
+          orderNumber: "UNMAPPED",
+          soldAt: at(5).toISOString(),
+          reasons: ["unmapped"],
+          items: [
+            {
+              title: "Umbreon",
+              description: "Neo Discovery · 13/75 · Near Mint",
+              productId: "204",
+              quantity: 2,
+              inventoryItemId: null,
+            },
+          ],
+          moreItems: 0,
+        },
+      ],
+    });
+    const foreign = { accountId: "account-2", connectionId: "connection-1" };
+    expect(await answerOrder("UNMAPPED", "handled", foreign)).toBe("connection-not-found");
+    expect((await ordersToCheck())?.count).toBe(1);
+    // "Record" answers only an order sold while stock was being read.
+    expect(await answerOrder("UNMAPPED", "record")).toBe("answered");
+    expect((await ordersToCheck())?.count).toBe(1);
+    expect(await answerOrder("UNMAPPED", "handled")).toBe("answered");
+    expect(await ordersToCheck()).toEqual({ count: 0, orders: [] });
+
+    // Linking the item later must not take the stock a second time, and nothing opens again.
+    await link("103", "Near Mint");
+    const inventory = await inventoryEvents();
+    for (let pass = 0; pass < 2; pass++) {
+      await runtime().interpretConnection("connection-1");
+      expect(await inventoryEvents()).toEqual(inventory);
+      expect(await ordersToCheck()).toEqual({ count: 0, orders: [] });
+      expect((await historyObservations()).map((row) => row.state)).toEqual(["completed"]);
+    }
+    ({ end } = await readHistory(at, end + 3601, [unmapped]));
+    await runtime().interpretConnection("connection-1");
+    expect(await inventoryEvents()).toEqual(inventory);
+
+    // Only the seller can put back stock they took out by hand, so a cancellation asks once.
+    await readHistory(at, end + 3601, [{ ...unmapped, status: "cancelled", refund: 2000 }]);
+    await runtime().interpretConnection("connection-1");
+    expect(await inventoryEvents()).toEqual(inventory);
+    expect((await ordersToCheck())?.orders).toMatchObject([{ orderNumber: "UNMAPPED", reasons: ["cancelled"] }]);
+    expect(await answerOrder("UNMAPPED", "handled")).toBe("answered");
+    await runtime().interpretConnection("connection-1");
+    expect(await ordersToCheck()).toEqual({ count: 0, orders: [] });
+  });
+  it("orders to check: a sale made while stock was being read is recorded once when the seller asks, and never when they counted it", async () => {
+    const at = historyClock(12 * 3_600_000);
+    await seedLiveSnapshot(1, at(-1800), "connector-captured");
+    await enableAutomaticSales(at(0));
+    const inside = [soldOrder("COUNTED", at(-700)), soldOrder("MISSED", at(-600))];
+    const { end } = await readHistory(at, 10, inside);
+    await runtime().interpretConnection("connection-1");
+    expect(await sales()).toHaveLength(0);
+    // Newest first, with what the matched stock is.
+    expect((await ordersToCheck())?.orders).toMatchObject([
+      { orderNumber: "MISSED", reasons: ["in-check"], items: [{ inventoryItemId: "item-1", quantity: 2 }] },
+      { orderNumber: "COUNTED", reasons: ["in-check"], items: [{ inventoryItemId: "item-1", quantity: 2 }] },
+    ]);
+    expect(await answerOrder("COUNTED", "handled")).toBe("answered");
+    expect(await answerOrder("MISSED", "record")).toBe("answered");
+    // A repeated tap asks for nothing more.
+    expect(await answerOrder("MISSED", "record")).toBe("answered");
+    for (let pass = 0; pass < 2; pass++) {
+      await runtime().interpretConnection("connection-1");
+      expect((await sales()).map((sale) => sale.payload.soldAt)).toEqual([at(-600).toISOString()]);
+      // Recorded long after it was sold, because the seller asked: that is not a second question.
+      expect(await ordersToCheck()).toEqual({ count: 0, orders: [] });
+    }
+    await readHistory(at, end + 3601, inside);
+    await runtime().interpretConnection("connection-1");
+    expect(await sales()).toHaveLength(1);
+    expect(await openOrderAttention()).toEqual([]);
+  });
+  it("orders to check: an order whose sale is being recorded takes no answer until that finishes", async () => {
+    const at = historyClock(2 * 3_600_000);
+    await enableAutomaticSales(at(0));
+    await readHistory(at, 10, [
+      soldOrder("BUSY", at(5), { lines: [order.lines[0]!, { ...order.lines[0]!, skuId: "103" }] }),
+    ]);
+    await runtime().interpretConnection("connection-1");
+    // The item with matched stock was recorded; only the other one is the seller's to settle.
+    expect(await sales()).toHaveLength(1);
+    expect(await ordersToCheck()).toMatchObject({ count: 1, orders: [{ items: [{ inventoryItemId: null }] }] });
+    await link("103", "Near Mint");
+    const record = recorder();
+    const answers: string[] = [];
+    await runtime(async (command) => {
+      answers.push(await answerOrder("BUSY", "handled"));
+      return record(command);
+    }).interpretConnection("connection-1");
+    expect(answers).toEqual(["busy"]);
+    // The refused answer left nothing behind: the sale was recorded and settled the issue.
+    expect(await sales()).toHaveLength(2);
+    expect(await ordersToCheck()).toEqual({ count: 0, orders: [] });
+    expect((await pools.channels.query("SELECT answer FROM channel_order_attention")).rows).toEqual([{ answer: null }]);
   });
   it("claims one exact founder page, survives lost post/report, and commits stock and sale economics exactly once", async () => {
     const startedAt = Date.now();
@@ -2178,6 +2419,13 @@ async function openOrderAttention() {
        ORDER BY order_reference,reason`,
     )
   ).rows;
+}
+const orderScope = { accountId: "account-1", connectionId: "connection-1" };
+async function ordersToCheck() {
+  return (await readAutomaticSalesStatus(pools.channels, orderScope))?.toCheck;
+}
+function answerOrder(orderNumber: string, outcome: "handled" | "record", scope = orderScope) {
+  return withPgTransaction(pools.channels, (tx) => answerOrderToCheck(tx, scope, { orderNumber, outcome }, new Date()));
 }
 async function inventoryEvents() {
   return (

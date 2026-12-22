@@ -5,6 +5,7 @@ use tokio::task::JoinHandle;
 
 use crate::{Fact, Replay};
 use std::future::Future;
+pub mod append;
 mod handler;
 pub use handler::{Cursor, Handler};
 pub use source::Audit;
@@ -25,6 +26,16 @@ pub trait Projection {
     /// subscriptions (see `run_group_fenced`). A single-subscription group
     /// leaves it unset.
     const ORDER: u32 = 0;
+    /// The incumbent's `handlerKind: "reaction"`: its handler appends events
+    /// to the target context (`Handler::append`), and each ledger row records
+    /// their positions, an empty list when it appended none. Its `REPLAY` must
+    /// have a checkpoint stride of 1 and no cascades.
+    const REACTION: bool = false;
+    /// A projection whose handler also signals: it appends events to the target
+    /// context through a command, as a reaction does, but its ledger rows record
+    /// no positions, as the incumbent's do for every projection. It keeps its
+    /// own checkpoint stride and has no cascades. Never set with `REACTION`.
+    const SIGNALS: bool = false;
     fn apply(
         &self,
         handler: &mut Handler<'_>,
@@ -36,26 +47,6 @@ pub trait Projection {
     fn reset(&self, handler: &mut Handler<'_>) -> impl Future<Output = Result<(), Error>> {
         let _ = handler;
         async { Ok(()) }
-    }
-}
-
-/// A borrowed projection is the same projection, so a group's recovery can run
-/// one member pass after another.
-impl<P: Projection> Projection for &P {
-    const REPLAY: Replay = P::REPLAY;
-    const RESET: Option<crate::recovery::Reset> = P::RESET;
-    const STREAM_PREFIXES: &'static [&'static str] = P::STREAM_PREFIXES;
-    const UNHANDLED: &'static [&'static str] = P::UNHANDLED;
-    const ORDER: u32 = P::ORDER;
-    fn apply(
-        &self,
-        handler: &mut Handler<'_>,
-        event: &Fact,
-    ) -> impl Future<Output = Result<(), Error>> {
-        (**self).apply(handler, event)
-    }
-    fn reset(&self, handler: &mut Handler<'_>) -> impl Future<Output = Result<(), Error>> {
-        (**self).reset(handler)
     }
 }
 
@@ -100,6 +91,8 @@ mod group_recovery;
 mod lease;
 #[cfg(feature = "measures")]
 pub mod measures;
+mod member;
+mod predicate;
 pub mod realtime;
 mod recovery;
 mod reference;
@@ -107,12 +100,10 @@ mod retry;
 pub mod row;
 pub(crate) mod source;
 pub(crate) mod target;
-pub use group::{
-    GroupApplied, GroupPass, GroupRebuild, GroupRetry, GroupRound, MemberPass, Members,
-    run_group_fenced,
-};
+pub use group::{GroupApplied, MemberPass, Members, run_group_fenced};
 pub use group_recovery::{GroupRecovered, GroupRecovery, recover_group_fenced, retry_group_fenced};
 pub use lease::{run_fenced, run_once};
+pub use member::Member;
 pub use recovery::{Recovered, Recovery, Request, recover_fenced};
 pub use reference::{REFERENCE_ROW_LIMIT, copy_reference_rows};
 pub use retry::{
@@ -131,6 +122,8 @@ pub enum Error {
     State,
     Handler,
     TransactionBudget,
+    /// An append's owner predicate still waits on an open reservation.
+    Unsettled,
     Database,
     Cursor,
     Drain,

@@ -77,7 +77,8 @@ Use `text-2xs` for compact labels, pills, and dense secondary metadata that prev
 ## Composition Rules
 
 - `ChaseRoot` must wrap every application root.
-- Route transitions use `PageTransition` and scroll ownership uses `useNavigationScroll` from `@chase-sets/design-system/motion/navigation`. Mount the scroll hook once at the document shell with the router's stable location key and navigation type. `pop` restores the visited position, `push` starts at the top, and `replace`/`reload` leave the viewport alone. Do not infer a key from a pathname, restore scroll inside a list or panel, or add route-local animation CSS.
+- Route transitions use `PageTransition` and scroll ownership uses `useNavigationScroll` from `@chase-sets/design-system/motion/navigation`. Mount the scroll hook once at the document shell with the router's stable location key and navigation type. `pop` restores the visited position, `push` starts at the top, and `replace`/`reload` leave the viewport alone. A pending restore yields immediately to an intentional user or component scroll. Do not infer a key from a pathname, restore scroll inside a list or panel, or add route-local animation CSS.
+- React Router applications should mount `RouterMotionBoundary` once in the shell's content slot. It derives the stable location key and navigation type, composes `PageTransition`, and delegates viewport ownership to `useNavigationScroll`; use `scrollMode="top"` only for an intentional flow that must not restore history.
 - Page transitions and component transitions share the motion presets from `ChaseRoot`. Component transitions must preserve layout stability, keep focus ownership with the initiating control, and become inert under reduced motion. Scroll restoration is independent of visual motion so a reduced-motion user gets the same location semantics without animation.
 - Application entrypoints must import `@chase-sets/design-system/styles.css` exactly once.
 - `ChaseRoot` owns reduced-motion policy through `reducedMotion="user" | "always" | "never"` and all component motion should flow through that root contract.
@@ -279,7 +280,18 @@ scripts are responsible for proving those assertions across every contract
 viewport, theme, motion mode, forced-colors mode, and loading/ready/empty/error
 state. A route is not visually adopted by listing its path alone.
 
+Each route must also declare `stateCoverage` for all four states. Use
+`"required"` when the capture script renders and records the state. Use an
+object with `status: "not-applicable"` and a specific `reason` only when that
+state cannot occur for the route's contract. This keeps intentional gaps
+visible and prevents a route from silently claiming coverage it does not have.
+
 Use `packages/design-system/src/` as the canonical component inventory. Avoid maintaining hand-written component lists that can drift from exports.
+
+Marketplace Corten views that have completed semantic paint migration are
+ratcheted by `check:corten-paint-drift`; the six core inventory, imports,
+packing, pricing, channels, and search views may not reintroduce raw color
+literals.
 
 ## Motion
 

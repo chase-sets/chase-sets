@@ -21,11 +21,21 @@ export type HistoryWork = Readonly<{
   orderNumber: string | null;
   seller: string | null;
   expiresAt: number;
+  /** Lists only the orders waiting to ship. Sent only to a connector that says it can read them. */
+  newOrders?: true;
 }>;
 export type HistoryResult =
   | { kind: "page"; seller: string; references: string[]; signatures?: (string | null)[]; total: number }
   | { kind: "detail"; seller: string; order: HistoricalOrder }
   | { kind: "sign-in" | "unavailable" | "wrong-seller" | "missing" | "unreadable" };
+
+/**
+ * Whether TCGplayer answered this read of the seller's orders. The connector then asks for its next
+ * read right away; anything else waits, so a failing read is never repeated in a tight loop.
+ */
+export function historyReadAnswered({ kind }: HistoryResult): boolean {
+  return kind === "page" || kind === "detail" || kind === "missing";
+}
 
 export function historyReference(value: unknown): asserts value is string {
   if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value)) invalid();

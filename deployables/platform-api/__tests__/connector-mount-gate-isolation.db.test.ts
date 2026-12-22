@@ -1,9 +1,10 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { module as authModule } from "@chase-sets/auth";
 import { module as channelsModule, TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels";
 import { module as identityModule } from "@chase-sets/identity";
+import { module as inventoryModule } from "@chase-sets/inventory";
 import { createConnectorOAuthService, resolveActorFromRequest } from "@chase-sets/auth/server";
 import {
   createChannelsConnectorLivenessSweepRunners,
@@ -127,12 +128,13 @@ describe("connector-mount-gate-isolation / connector-redirect-pin", () => {
     (state) => {
       pools = state.pools;
     },
-    { activeContextNames: ["auth", "identity", "channels"] },
+    { activeContextNames: ["auth", "identity", "channels", "inventory"] },
   );
   beforeEach(async () => {
     await bootstrapContextDatabase(authModule, pools.auth);
     await bootstrapContextDatabase(identityModule, pools.identity);
     await bootstrapContextDatabase(channelsModule, pools.channels);
+    await bootstrapContextDatabase(inventoryModule, pools.inventory);
     auth = authModule.createServices(pools.auth, {});
     const oauth = createConnectorOAuthService(() => auth, {
       connectorRedirectUris: [TCGPLAYER_CONNECTOR_REDIRECT_URI],
@@ -469,6 +471,19 @@ describe("connector-mount-gate-isolation / connector-redirect-pin", () => {
       const before = await effects();
       // Synthetic outbound work is claimable through the mounted route while the connection is healthy.
       const claimable = await enqueueSyntheticWork("fixture-claimable-while-healthy");
+      // An unfinished inventory switch holds that work through the real host composition. The clock is frozen, so both
+      // claims are one heartbeat.
+      await pools.inventory.query(
+        `INSERT INTO inventory_switch_cutover_baselines
+           (account_id, baseline_id, run_id, source, digest, status, old_writer_stopped_at)
+         VALUES ($1, $2, $3, 'fixture', $4, 'awaiting-shadow', now())`,
+        [accountId, randomUUID(), randomUUID(), "a".repeat(64)],
+      );
+      await poll();
+      expect(await workStatus(claimable)).toEqual(["pending"]);
+      await pools.inventory.query("UPDATE inventory_switch_cutover_baselines SET status='active' WHERE account_id=$1", [
+        accountId,
+      ]);
       const firstDue = await poll([claimable]);
       expect(await workStatus(claimable)).toEqual(["in-flight"]);
       expect(await authority()).toMatchObject({ heartbeatRevision: 1 });

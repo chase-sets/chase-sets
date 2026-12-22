@@ -1,13 +1,18 @@
 import type { ChannelFulfillmentRecordSnapshot } from "@chase-sets/event-core/public-event-payloads";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { BoughtPostageLabel, PostageLabelProvider, PostageProviderMode } from "@chase-sets/postage-labels";
 import type { ChannelPostageService, NotBoughtReason, PackageState } from "../domain/postage";
 import type { LabelSheetSize } from "./label-sheets";
 
 /** One package's funding, keyed by the purchase operation that spends it. */
 export type LabelFundingHold = Readonly<{
+  /** The request buying the label: the money it moves is recorded in its tenant, under its actor. */
+  context: EventStoreContext;
   sellerAccountId: string;
   operationId: string;
   recordId: string;
+  /** Every order the package holds, as the channel names it, so the charge says what it was for. */
+  orderReferences: readonly string[];
   amountCents: number;
   currency: string;
 }>;
@@ -31,8 +36,8 @@ export type ChannelLabelFunding = Readonly<{
 }>;
 
 /**
- * Until seller-wallet funding is bound, only a test-mode provider may buy: its labels cost
- * nothing. A live provider is refused before any hold or purchase, so no money is spent.
+ * A test-mode provider's labels cost nothing, so they never draw on a seller's wallet. A live
+ * provider is refused before any hold or purchase, so no money is spent.
  */
 export function createTestModeLabelFunding(
   provider: Pick<PostageLabelProvider, "providerMode"> | undefined,
@@ -194,6 +199,8 @@ export type UnfinishedPostageBatch = Readonly<{
   packageCount: number;
   boughtCount: number;
   checkingCount: number;
+  /** Bought packages, from the last two weeks, that are not marked shipped. */
+  toShipCount: number;
   /** Its orders' references, in batch order. */
   orders: readonly string[];
 }>;
@@ -242,6 +249,8 @@ export type PackageSlip = Readonly<{
   packageVersion?: number;
   packingState?: "awaiting-packing" | "packing" | "packed";
   shipped?: boolean;
+  /** It has a real label and is not marked shipped yet. */
+  canShip?: true;
   trackingNumber?: string;
 }>;
 

@@ -41,7 +41,11 @@ function invalid(): never {
 }
 
 export function parseHistoryWork(value: unknown): HistoryWork {
-  assertClosedRecord(value, ["scanId", "lease", "offset", "seller", "orderNumber", "expiresAt"], "history work");
+  assertClosedRecord(
+    value,
+    ["scanId", "lease", "offset", "seller", "orderNumber", "expiresAt", "newOrders"],
+    "history work",
+  );
   const { scanId, lease, offset, seller, orderNumber, expiresAt } = value;
   if (
     typeof scanId !== "string" ||
@@ -57,7 +61,10 @@ export function parseHistoryWork(value: unknown): HistoryWork {
   )
     invalid();
   if (orderNumber !== null) historyReference(orderNumber);
-  return { scanId, lease, offset, seller, orderNumber, expiresAt };
+  const work = { scanId, lease, offset, seller, orderNumber, expiresAt };
+  if (!Object.hasOwn(value, "newOrders")) return work;
+  if (value.newOrders !== true || orderNumber !== null) invalid();
+  return { ...work, newOrders: true };
 }
 
 // Use the signed-in browser only. Neither the session lookup nor a raw provider
@@ -140,7 +147,7 @@ export async function readHistory(
     }
     const page = await read(origin + "search?api-version=2.0", {
       searchRange: "LastThreeMonths",
-      filters: { sellerKey },
+      filters: { sellerKey, ...(work.newOrders ? { orderStatuses: ["ReadyToShip"] } : {}) },
       sortBy: [{ sortingType: "orderDate", direction: "ascending" }],
       from: work.offset,
       size: historyPageSize,

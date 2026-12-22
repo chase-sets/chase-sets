@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/inventory/features/restock-decisions/integrations/fulfillment-workflow-runner",
+  "holds": "The fulfillment workflow runner holds Inventory's shipment source upsert and truncating reset, reads the confirmed reservations of a returned order, and binds the restock decision and recovered item commands to the shared runner, which appends to their streams.",
+  "manifest": "3c48c74d63332e4921209954b530ded2f21b238cccc47354834a323100481459",
+  "consumers": {
+    "examples/inventory_fulfillment_workflow_runner_parity.rs": "b7bf74c3d3af4fd4f42762eb4ed786f73f1fb1e3681847c9b76b9993910621c6",
+    "src/lib.rs": "820a1faa92417f635120b679c9cfae02063866e5241e7fe8e0259c101e7a1fa8",
+    "src/postgres.rs": "ae420be05cb526f1d05015bbf5e619b120ac42c968753a2457ced71889c0b734",
+    "src/tests.rs": "8eb799867349f1ccffcede0d6ddfe42c29f4ea9fd4e94d075ddaba8f7be369f5"
+  }
+}

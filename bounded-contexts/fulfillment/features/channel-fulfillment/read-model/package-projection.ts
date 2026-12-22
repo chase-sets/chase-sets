@@ -4,7 +4,7 @@ import type {
   ChannelPackageWriteBackRetryQueuedPayload,
   ChannelPackageWriteBackPayload,
 } from "@chase-sets/event-core/public-event-payloads";
-import type { ChannelPackageEvent } from "../integrations/package-events";
+import { channelPackageStream, type ChannelPackageEvent } from "../integrations/package-events";
 import { defineProjectorHandlers } from "@chase-sets/event-core/projector";
 import type { FulfillmentEventPayloads } from "@chase-sets/event-core/public-event-payloads";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
@@ -42,36 +42,31 @@ export type ChannelPackagePage = Pick<
   "version" | "packing" | "dispatchedAt" | "trackingIdentifier" | "members"
 >;
 
-export async function readChannelPackagePages(
+/**
+ * How these packages stand, from their committed events, so a seller who just shipped a batch sees
+ * it shipped without waiting for the projection.
+ */
+export async function readChannelPackageStates(
   db: PgQueryable,
   packageIds: readonly string[],
 ): Promise<ReadonlyMap<string, ChannelPackagePage>> {
-  if (!packageIds.length) return new Map();
-  const result = await db.query<{
-    package_id: string;
-    package_version: number;
-    packing: ChannelPackageReadModel["packing"];
-    dispatched_at: string | null;
-    tracking_identifier: string | null;
-    members: readonly PackageMemberReadModel[];
+  const states = new Map<string, ChannelPackageReadModel>();
+  if (!packageIds.length) return states;
+  const { rows } = await db.query<{
+    stream_id: string;
+    event_type: ChannelPackageEvent["eventType"];
+    payload: ChannelPackageEvent["payload"];
   }>(
-    `SELECT package_id, package_version, packing, dispatched_at, tracking_identifier, members
-       FROM fulfillment_channel_package_pages
-      WHERE package_id = ANY($1::text[])`,
-    [packageIds],
+    `SELECT stream_id, event_type, payload FROM event_store_events
+      WHERE stream_id = ANY($1::text[])
+      ORDER BY stream_id, stream_version`,
+    [packageIds.map(channelPackageStream)],
   );
-  return new Map(
-    result.rows.map((row) => [
-      row.package_id,
-      {
-        version: row.package_version,
-        packing: row.packing,
-        dispatchedAt: row.dispatched_at,
-        trackingIdentifier: row.tracking_identifier,
-        members: row.members,
-      },
-    ]),
-  );
+  for (const { event_type: eventType, payload } of rows) {
+    const previous = states.get(payload.packageId) ?? null;
+    states.set(payload.packageId, applyChannelPackageEvent(previous, { eventType, payload }));
+  }
+  return states;
 }
 
 function membersFromPacked(data: ChannelPackagePackedPayload): PackageMemberReadModel[] {
@@ -85,7 +80,7 @@ function membersFromPacked(data: ChannelPackagePackedPayload): PackageMemberRead
 
 export function applyChannelPackageEvent(
   previous: ChannelPackageReadModel | null,
-  event: ChannelPackageEvent,
+  event: Pick<ChannelPackageEvent, "eventType" | "payload">,
 ): ChannelPackageReadModel {
   if (event.eventType === "fulfillment.channel-package.packed") {
     const data = event.payload as ChannelPackagePackedPayload;

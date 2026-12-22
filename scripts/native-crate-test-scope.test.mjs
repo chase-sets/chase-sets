@@ -1,0 +1,235 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
+import {
+  nativeCrateInputs,
+  nativeCrateTestsResultProblem,
+  rustSourceInputs,
+  selectNativeCrates,
+  testOnlyCrateFile,
+} from "./lib/native-crate-test-scope.mjs";
+import { repoRoot } from "./lib/repo.mjs";
+
+const scratch = [];
+afterEach(() => {
+  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function write(root, file, contents) {
+  const target = path.join(root, ...file.split("/"));
+  mkdirSync(path.dirname(target), { recursive: true });
+  writeFileSync(target, contents);
+}
+
+function crate(root, dir, name, { manifest = "", sources = {} } = {}) {
+  write(
+    root,
+    dir + "/Cargo.toml",
+    '[package]\nname = "' + name + '"\nversion = "0.1.0"\nedition = "2021"\n\n' + manifest,
+  );
+  write(root, dir + "/src/lib.rs", sources["src/lib.rs"] ?? "// " + name + "\n");
+  for (const [file, text] of Object.entries(sources)) if (file !== "src/lib.rs") write(root, dir + "/" + file, text);
+}
+
+// A runner that pins its incumbent, a shared crate whose library and tests include different files,
+// a crate nested inside another and an unrelated crate.
+function fixture() {
+  const root = mkdtempSync(path.join(tmpdir(), "native-crate-test-scope-"));
+  scratch.push(root);
+  crate(root, "infrastructure/shared", "shared", {
+    sources: {
+      "src/lib.rs":
+        'pub const WAKE: &str = include_str!("../../wake.json");\n#[cfg(test)]\n#[path = "lib_tests.rs"]\nmod tests;\n',
+      "src/lib_tests.rs": 'const SOURCE: &str = include_str!("../../shared.ts");\n',
+      "README.md": "shared\n",
+    },
+  });
+  crate(root, "bounded-contexts/a/read-model/a-runner", "a-runner", {
+    manifest:
+      '[features]\nnative-postgres = []\n\n[dependencies]\nshared = { path = "../../../../infrastructure/shared" }\n',
+    sources: {
+      "src/tests.rs":
+        'const PROJECTION: &str = include_str!("../../projection.ts");\nconst RAW: &[u8] = include_bytes!(r#"../../binds.json"#);\n',
+    },
+  });
+  crate(root, "bounded-contexts/a/read-model/a-runner/corten", "a-corten", {
+    sources: { "src/lib.rs": 'const VIEW: &str = include_str!("../../../view.ts");\n' },
+  });
+  crate(root, "bounded-contexts/policy", "policy", {
+    sources: {
+      "src/tests.rs":
+        'macro_rules! contract {\n    ($name:literal) => {\n        include_str!(concat!(\n            "../../",\n            $name,\n            "/tests/contract.json"\n        ))\n    };\n}\n',
+    },
+  });
+  crate(root, "infrastructure/unrelated", "unrelated");
+  return root;
+}
+
+describe("native crate test scope", () => {
+  it("reads literal, raw, concat and #[path] inputs, with a wildcard for a non-literal part", () => {
+    expect(
+      rustSourceInputs(
+        [
+          'include_str!("a.ts")',
+          'include_bytes!(r#"b "x".json"#)',
+          'include!(concat!("../", $name, "/c.json"))',
+          'include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/d.ts"))',
+          "include_str!(PATH)",
+          '#[path = "e_tests.rs"]',
+        ].join("\n"),
+      ),
+    ).toEqual(["a.ts", 'b "x".json', "../*/c.json", "*/d.ts", "*", "e_tests.rs"]);
+  });
+
+  it("classifies the files a dependent never compiles", () => {
+    expect(
+      [
+        "tests/db.rs",
+        "examples/parity.rs",
+        "benches/b.rs",
+        "src/tests.rs",
+        "src/pass_tests.rs",
+        "src/x_test.rs",
+        "README.md",
+      ].every(testOnlyCrateFile),
+    ).toBe(true);
+    expect(
+      ["src/lib.rs", "src/tests/mod.rs", "Cargo.toml", "Cargo.lock", "fixtures/binds.json"].some(testOnlyCrateFile),
+    ).toBe(false);
+  });
+
+  it("collects each crate's inputs and its dependencies' library inputs", async () => {
+    const inputs = await nativeCrateInputs(fixture());
+    expect(inputs).toEqual([
+      {
+        crate: "bounded-contexts/a/read-model/a-runner",
+        inputs: ["bounded-contexts/a/read-model/binds.json", "bounded-contexts/a/read-model/projection.ts"],
+        dependencies: ["infrastructure/shared"],
+        dependencyInputs: ["infrastructure/wake.json"],
+      },
+      {
+        crate: "bounded-contexts/a/read-model/a-runner/corten",
+        inputs: ["bounded-contexts/a/read-model/view.ts"],
+        dependencies: [],
+        dependencyInputs: [],
+      },
+      {
+        crate: "bounded-contexts/policy",
+        inputs: ["bounded-contexts/*/tests/contract.json"],
+        dependencies: [],
+        dependencyInputs: [],
+      },
+      {
+        crate: "infrastructure/shared",
+        inputs: ["infrastructure/shared.ts", "infrastructure/shared/src/lib_tests.rs", "infrastructure/wake.json"],
+        dependencies: [],
+        dependencyInputs: [],
+      },
+      { crate: "infrastructure/unrelated", inputs: [], dependencies: [], dependencyInputs: [] },
+    ]);
+  });
+
+  it("selects the crates a change can affect", async () => {
+    const inputs = await nativeCrateInputs(fixture());
+    const select = (files) => selectNativeCrates(inputs, files);
+    const runner = "bounded-contexts/a/read-model/a-runner";
+    expect(select(["bounded-contexts/a/read-model/projection.ts"])).toEqual([runner]);
+    expect(select([runner + "/src/tests.rs"])).toEqual([runner]);
+    expect(select([runner + "/corten/src/lib.rs"])).toEqual([runner + "/corten"]);
+    expect(select([runner + "/README.md"])).toEqual([]);
+    expect(select(["bounded-contexts/payments/tests/contract.json"])).toEqual(["bounded-contexts/policy"]);
+    // The shared crate's library reaches its dependent; its tests, their includes and its docs do not.
+    expect(select(["infrastructure/shared/src/lib.rs"])).toEqual([runner, "infrastructure/shared"]);
+    expect(select(["infrastructure/wake.json"])).toEqual([runner, "infrastructure/shared"]);
+    expect(select(["infrastructure/shared/Cargo.toml"])).toEqual([runner, "infrastructure/shared"]);
+    expect(select(["infrastructure/shared/src/lib_tests.rs"])).toEqual(["infrastructure/shared"]);
+    expect(select(["infrastructure/shared.ts"])).toEqual(["infrastructure/shared"]);
+    expect(select(["infrastructure/shared/README.md"])).toEqual([]);
+    expect(select(["README.md", "bounded-contexts/a/read-model/other.ts"])).toEqual([]);
+  });
+
+  it("runs one crate for a workflow change and every crate when the selection itself is in doubt", async () => {
+    const inputs = await nativeCrateInputs(fixture());
+    const all = inputs.map((entry) => entry.crate);
+    expect(selectNativeCrates(inputs, [".github/workflows/platform-pr.yml"])).toEqual([all[0]]);
+    expect(selectNativeCrates(inputs, [".github/workflows/platform-pr.yml", "infrastructure/shared.ts"])).toEqual([
+      "infrastructure/shared",
+    ]);
+    expect(selectNativeCrates(inputs, ["scripts/lib/native-crate-test-scope.mjs"])).toEqual(all);
+    for (const unknown of [undefined, [], [""], [7], "infrastructure/shared.ts"]) {
+      expect(selectNativeCrates(inputs, unknown)).toEqual(all);
+    }
+  });
+
+  it("refuses a crate whose include or path dependency leaves the repository", async () => {
+    const root = fixture();
+    write(root, "infrastructure/unrelated/src/lib.rs", 'const X: &str = include_str!("../../../../outside.ts");\n');
+    await expect(nativeCrateInputs(root)).rejects.toThrow("resolves outside the repository");
+  });
+
+  it("selects the real incumbents' runners", async () => {
+    const inputs = await nativeCrateInputs(repoRoot);
+    const select = (files) => selectNativeCrates(inputs, files);
+    const runner = "bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner";
+    expect(inputs.map((entry) => entry.crate)).toContain(runner);
+    expect(select(["bounded-contexts/catalog/features/provider-scope-mapping/read-model/projection.ts"])).toEqual([
+      runner,
+    ]);
+    const shared = "infrastructure/bounded-context-runtime/native-projection-runner";
+    const dependents = inputs.filter((entry) => entry.dependencies.includes(shared)).map((entry) => entry.crate);
+    expect(dependents).toContain(runner);
+    expect(select([shared + "/src/lib.rs"])).toEqual([...dependents, shared].sort());
+    expect(select([shared + "/src/pass_tests.rs"])).toEqual([shared]);
+    expect(select(["bounded-contexts/discovery/tests/worker-graph.contract.json"])).toContain(
+      "infrastructure/platform-policy/native-projection-runner",
+    );
+  }, 60_000);
+
+  it("lets PR Required skip Native Crate Tests only for an empty selection", () => {
+    expect(nativeCrateTestsResultProblem('["a"]', "success")).toBeUndefined();
+    expect(nativeCrateTestsResultProblem("[]", "skipped")).toBeUndefined();
+    expect(nativeCrateTestsResultProblem("[]", "success")).toBeUndefined();
+    expect(nativeCrateTestsResultProblem('["a"]', "skipped")).toMatch("required for 1 crate(s)");
+    expect(nativeCrateTestsResultProblem('["a"]', "failure")).toMatch("required for 1 crate(s)");
+    expect(nativeCrateTestsResultProblem("[]", "failure")).toMatch("not required");
+    for (const unknown of ["", "nope", "{}", '[""]', "[1]", undefined]) {
+      expect(nativeCrateTestsResultProblem(unknown, "skipped")).toMatch("unknown or missing");
+    }
+  });
+
+  it("wires the selection, the job and PR Required's check together", () => {
+    const workflow = parseYaml(readFileSync(path.join(repoRoot, ".github/workflows/platform-pr.yml"), "utf8"));
+    const scope = workflow.jobs["change-scope"];
+    expect(scope.outputs.native_crates_json).toBe("${{ steps.native-crates.outputs.crates_json }}");
+    const select = scope.steps.find((step) => step.id === "native-crates");
+    expect(select.env).toEqual({ CHANGED_FILES_JSON: "${{ steps.scope.outputs.changed_files_json }}" });
+    expect(select.run).toContain("node ./scripts/lib/native-crate-test-scope.mjs select");
+    const job = workflow.jobs["native-crate-tests"];
+    expect(job.name).toBe("Native Crate Tests");
+    expect(job.needs).toBe("change-scope");
+    expect(job.if).toBe(
+      "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.native_crates_json != '[]'",
+    );
+    expect(job.steps[0].with.ref).toBe("${{ github.sha }}");
+    const test = job.steps.find((step) => step.name === "Test the selected native crates");
+    expect(test.env.NATIVE_CRATES_JSON).toBe("${{ needs['change-scope'].outputs.native_crates_json }}");
+    expect(test.run).toContain(
+      'cargo test "${locked[@]}" --manifest-path "$crate/Cargo.toml" --target-dir "$target" --all-targets --all-features',
+    );
+    expect(test.run).toContain("locked=(--locked)");
+    const required = workflow.jobs["pr-required"];
+    expect(required.needs).toContain("native-crate-tests");
+    expect(required.steps.filter((step) => step.name === "Verify native crate tests")).toEqual([
+      {
+        name: "Verify native crate tests",
+        env: {
+          NATIVE_CRATES_JSON: "${{ needs['change-scope'].outputs.native_crates_json }}",
+          NATIVE_CRATE_TESTS_RESULT: "${{ needs['native-crate-tests'].result }}",
+        },
+        run: "node ./scripts/lib/native-crate-test-scope.mjs require-result",
+      },
+    ]);
+  });
+});

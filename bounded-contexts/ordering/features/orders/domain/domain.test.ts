@@ -605,6 +605,77 @@ describe("ordering order domain", () => {
       reason: "inventory-unavailable",
     });
 
+  it("records nothing for a reservation outcome Inventory tells again", () => {
+    const confirmAgain = (state: OrderingOrderState, holdId = "hld_1") =>
+      decideOrderingOrder(state, {
+        type: "RecordReservationConfirmed",
+        reservationRequestId: "rsv_1",
+        holdId,
+        confirmedAt: "2026-04-02T00:00:00.000Z",
+      });
+    const releaseAgain = (state: OrderingOrderState, holdId = "hld_1") =>
+      decideOrderingOrder(state, {
+        type: "RecordReservationReleased",
+        reservationRequestId: "rsv_1",
+        holdId,
+        releasedAt: "2026-04-02T00:00:00.000Z",
+      });
+
+    // A paid order stays ready for fulfillment, and one whose hold was released
+    // since keeps its release.
+    for (const state of [pendingPaymentState(), readyForFulfillmentState(), releasedAtReadyForFulfillmentState()]) {
+      expect(confirmAgain(state)).toEqual([]);
+    }
+    expect(releaseAgain(releasedAtReadyForFulfillmentState())).toEqual([]);
+    expect(releaseAgain(readyForFulfillmentState())).toHaveLength(1);
+
+    // Another hold for a settled request is still refused.
+    expect(() => confirmAgain(readyForFulfillmentState(), "hld_2")).toThrow(
+      "Only pending reservation requests can be confirmed.",
+    );
+    expect(() => releaseAgain(releasedAtReadyForFulfillmentState(), "hld_2")).toThrow(
+      "Only confirmed reservation requests can be released.",
+    );
+
+    // The usual release follows a cancellation, and is told again after it.
+    const ready = readyForFulfillmentState();
+    const cancelled = decideOrderingOrder(ready, {
+      type: "CancelOrder",
+      cancelledAt: "2026-04-01T00:00:00.000Z",
+      reason: "seller-cancelled",
+    }).reduce(evolveOrderingOrder, ready);
+    const released = releaseAgain(cancelled);
+    expect(released.map((event) => event.type)).toEqual(["ordering.order.reservation-released"]);
+    expect(releaseAgain(released.reduce(evolveOrderingOrder, cancelled))).toEqual([]);
+  });
+
+  it("still waits for the other reservations when the first is confirmed again", () => {
+    const command = createOrderCommand("cart-checkout");
+    const created = decideOrderingOrder(initialOrderingOrderState, {
+      ...command,
+      reservationRequests: [
+        command.reservationRequests[0]!,
+        { ...command.reservationRequests[0]!, reservationRequestId: "rsv_2" },
+      ],
+    }).reduce(evolveOrderingOrder, initialOrderingOrderState);
+    const confirm = (state: OrderingOrderState, reservation: "1" | "2") =>
+      decideOrderingOrder(state, {
+        type: "RecordReservationConfirmed",
+        reservationRequestId: `rsv_${reservation}`,
+        holdId: `hld_${reservation}`,
+        confirmedAt: "2026-03-31T00:00:00.000Z",
+      });
+
+    const first = confirm(created, "1");
+    expect(first.map((event) => event.type)).toEqual(["ordering.order.reservation-confirmed"]);
+    const waiting = first.reduce(evolveOrderingOrder, created);
+    expect(confirm(waiting, "1")).toEqual([]);
+    expect(confirm(waiting, "2").map((event) => event.type)).toEqual([
+      "ordering.order.reservation-confirmed",
+      "ordering.order.pending-payment-recorded",
+    ]);
+  });
+
   it("pre-cancellation status excludes cancelled and the pre-creation null", () => {
     const pendingReservation: OrderStatusBeforeCancellation = "pending-reservation";
     const pendingPayment: OrderStatusBeforeCancellation = "pending-payment";

@@ -44,12 +44,19 @@ export type WalletLedgerEntry = Readonly<{
 export type WalletNegativeBalanceStatus = "in-good-standing" | "negative" | "collections";
 
 /**
- * Why a buyer-spend hold was released. `payment-captured` converts the hold to
+ * Why a spend hold was released. `payment-captured` converts a checkout hold to
  * the final balance-credit debit (the debit ledger entry is what actually moves
- * the money); the other reasons simply return the reserved amount to spendable
- * availability without moving money.
+ * the money), and `channel-label-purchased` is recorded together with the debit
+ * for the bought label. The other reasons simply return the reserved amount to
+ * spendable availability without moving money.
  */
-export type WalletSpendHoldReleaseReason = "payment-captured" | "payment-failed" | "payment-cancelled" | "expired";
+export type WalletSpendHoldReleaseReason =
+  | "payment-captured"
+  | "payment-failed"
+  | "payment-cancelled"
+  | "channel-label-purchased"
+  | "label-purchase-failed"
+  | "expired";
 
 export type WalletSpendHoldStatus = "active" | "released";
 
@@ -188,6 +195,27 @@ export type PlaceSpendHoldCommand = Readonly<{
   currencyCode: CurrencyCode;
   placedAt: string;
   expiresAt?: string | null;
+  /**
+   * Hold the whole amount or nothing. Checkout takes whatever part of the balance is left and
+   * charges the rest elsewhere; a purchase with no other funding must never start part-paid.
+   */
+  fullAmountOnly?: boolean;
+}>;
+
+/**
+ * Charges a purchase against the hold placed for it. The hold's release and the debit are one
+ * decision, so the money is never spendable in between. The purchase has already happened, so a
+ * hold that expired first does not stop the charge: it posts even below zero.
+ */
+export type ChargeSpendHoldCommand = Readonly<{
+  type: "ChargeSpendHold";
+  holdId: string;
+  ledgerEntryId: LedgerEntryId;
+  amount: string;
+  currencyCode: CurrencyCode;
+  reason: "channel-label-purchased";
+  description: string;
+  chargedAt: string;
 }>;
 
 export type ReleaseSpendHoldCommand = Readonly<{
@@ -220,6 +248,7 @@ export type WalletCommand =
   | MarkLedgerEntryAvailableCommand
   | EvaluateNegativeBalanceCollectionsCommand
   | PlaceSpendHoldCommand
+  | ChargeSpendHoldCommand
   | ReleaseSpendHoldCommand
   | RetireSpendHoldCommand
   | SetSpendHoldExpiryCommand;
@@ -612,13 +641,18 @@ export const decideWallet: AggregateDecider<WalletState, WalletCommand, WalletEv
       );
       // Idempotent: a hold with this id has already been decided (whether it is
       // still active or has since been released/captured). Never re-reserve.
-      if (state.spendHolds.some((hold) => hold.holdId === command.holdId)) {
-        return [];
-      }
       const requestedAmount = normalizeMoneyAmount(command.amount, {
         fieldName: "Spend hold amount",
         allowZero: true,
       });
+      const decided = state.spendHolds.find((hold) => hold.holdId === command.holdId);
+      if (decided) {
+        assert(
+          !command.fullAmountOnly || compareMoney(decided.amount, requestedAmount) === 0,
+          "A full-amount spend hold cannot be repeated for a different amount.",
+        );
+        return [];
+      }
       // Authoritative reservation against in-aggregate state. `heldBalanceAmount`
       // already reflects every prior committed hold on this wallet stream, so
       // under optimistic concurrency a second concurrent checkout that loses the
@@ -627,6 +661,9 @@ export const decideWallet: AggregateDecider<WalletState, WalletCommand, WalletEv
       // double-spend race.
       const heldAmount = minMoney(requestedAmount, walletSpendableBalanceAmount(state));
       if (compareMoney(heldAmount, "0.00") <= 0) {
+        return [];
+      }
+      if (command.fullAmountOnly && compareMoney(heldAmount, requestedAmount) < 0) {
         return [];
       }
       return [
@@ -645,6 +682,43 @@ export const decideWallet: AggregateDecider<WalletState, WalletCommand, WalletEv
                 : ensureIsoTimestamp(command.expiresAt, "Spend hold expiry must be a timestamp."),
           },
         },
+      ];
+    }
+    case "ChargeSpendHold": {
+      assert(state.accountId !== null, "Wallet must be opened first.");
+      const currencyCode = normalizeCurrencyCode(command.currencyCode);
+      const amount = normalizeMoneyAmount(command.amount, { fieldName: "Spend hold charge amount" });
+      const posted = state.entries.find((entry) => entry.ledgerEntryId === command.ledgerEntryId);
+      if (posted) {
+        assert(
+          posted.kind === "platform-purchase" &&
+            posted.direction === "debit" &&
+            posted.currencyCode === currencyCode &&
+            compareMoney(posted.amount, amount) === 0,
+          "Ledger entry has already been posted for a different charge.",
+        );
+        return [];
+      }
+      const release = decideWallet(state, {
+        type: "ReleaseSpendHold",
+        holdId: command.holdId,
+        reason: command.reason,
+        releasedAt: command.chargedAt,
+      });
+      return [
+        ...release,
+        ...decideWallet(release.reduce(evolveWallet, state), {
+          type: "PostLedgerEntry",
+          ledgerEntryId: command.ledgerEntryId,
+          kind: "platform-purchase",
+          direction: "debit",
+          amount,
+          currencyCode,
+          fundsStatus: "available",
+          description: command.description,
+          postedAt: command.chargedAt,
+          allowNegativeBalance: true,
+        }),
       ];
     }
     case "ReleaseSpendHold": {

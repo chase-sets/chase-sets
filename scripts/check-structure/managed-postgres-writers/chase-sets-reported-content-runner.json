@@ -1,10 +1,10 @@
 {
   "dir": "bounded-contexts/platform-operations/features/reported-content/read-model/reported-content-runner",
   "holds": "The reported content runner holds Platform Operations' reported content queue page writes, reads those pages to derive each target's response state, and records the attention queue's invalidation.",
-  "manifest": "b03013011ff42b28b93e5f8e9e51bc54833ebaea6699c22960208c5fd1ecd063",
+  "manifest": "606b13c7fcf9e92412020c0fd15cf40c210e40cf34096c4da7f1afdb6cb3c09c",
   "consumers": {
     "examples/reported_content_runner_parity.rs": "7c8abe072b253268eeac12f44fbeb326d2d0202ded4f6ee079717866b792da18",
-    "src/facts.rs": "4cdb8085ec282bc8b2a02e3322956826bea917a84bd43fac555f4ba61b50c4d7",
+    "src/facts.rs": "7dca2066f8e7e4760db023c6554a3842aab6503db84cbe8edc80d18e723ae9c3",
     "src/lib.rs": "7b2ff0b5db82a1c42d6452d9127a2f9c2d635cf2a7fb32bacfa466782756cb30",
     "src/policy.rs": "4a14c3103a0240bdb4bb0fd0eb6f2fd5716f9ef8b302b4a10ffaecde02045076",
     "src/postgres.rs": "7c774a8bcc44a83128cf43f3a1cfa832e41be1ab227db019458309f85282727a",

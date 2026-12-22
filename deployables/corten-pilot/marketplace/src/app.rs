@@ -223,7 +223,7 @@ pub mod url {
     pub use categories::Category;
     pub use channels::{
         ChannelAutomaticSales, ChannelConnection, ChannelExtensionPairing, ChannelManualSync, ChannelManualSyncDownload,
-        ChannelPublication, ChannelPublications, Channels,
+        ChannelOrdersToCheck, ChannelPublication, ChannelPublications, Channels,
     };
     pub use checkout::{BuyCheckout, BuyConfirmation};
     pub use checkout_start::CheckoutStart;
@@ -1444,6 +1444,12 @@ pub mod url {
             pub id: &'a str,
         }
 
+        /// The seller's answer for one of a TCGplayer connection's orders to check.
+        #[route("/account/channels/{id}/orders-to-check", post = crate::channels::answer_order)]
+        pub struct ChannelOrdersToCheck<'a> {
+            pub id: &'a str,
+        }
+
         /// Pair this browser's extension: opens the request its extension finishes; `get` is Check pairing, the panel now.
         #[route("/account/channels/{id}/extension-pairing", get = crate::channels::extension_pairing_state, post = crate::channels::extension_pairing)]
         pub struct ChannelExtensionPairing<'a> {
@@ -1772,15 +1778,19 @@ pub mod url {
         }
 
         /// A label batch's labels and packing slips in package order, to print (`batch` names it,
-        /// `format` is the slips' paper).
-        #[route("/account/sales/shipments/postage/documents", get = crate::batch_documents::page)]
+        /// `format` is the slips' paper), and to mark its packages shipped.
+        #[route(
+            "/account/sales/shipments/postage/documents",
+            get = crate::batch_documents::page,
+            post = crate::batch_documents::ship
+        )]
         pub struct PostageDocuments<'a> {
             pub batch: Option<&'a str>,
             pub format: Option<&'a str>,
         }
 
-        /// Pack or dispatch one bought package from the documents page. The host forwards the
-        /// authenticated seller command to Fulfillment, then returns to the batch documents.
+        /// Tell a shipped order's channel about it again (`retry`) from the documents page. The host
+        /// forwards the authenticated seller command to Fulfillment, then returns to the documents.
         #[route(
             "/account/sales/shipments/postage/documents/package/{package}/{action}",
             post = crate::batch_documents::package_action

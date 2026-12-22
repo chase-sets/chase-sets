@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/customer-feedback/features/cases/integrations/case-reaction-runner",
+  "holds": "Binds Customer Feedback's case opening and delivery recording reactions to the shared runner, which appends their commands' events.",
+  "manifest": "d3d31b49fe64858413cbe8faf1ec022470377f4916a810d76d2c95e0ecfbcb3f",
+  "consumers": {
+    "examples/customer_feedback_case_reaction_runner_parity.rs": "e01836a59ba03086fe3bc4db46a0a6964c302afd89ad3188260e0d0a1d448eca",
+    "src/lib.rs": "cb79bc72334a41bdb1fea35e85f233f954c8dd942c89d341ef68c3cc6dedd450",
+    "src/postgres.rs": "550d7606b16c4e3de16dc954b2bda0ff22df0d2b348c32520c89c0a56b49c1cb",
+    "src/tests.rs": "72dd45dab73f1da33fc8853b919a0a067df65429a5364ea5c05e6763b36da8ce"
+  }
+}

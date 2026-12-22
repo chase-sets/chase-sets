@@ -189,6 +189,7 @@
     "bounded-contexts/channels/features/tcgplayer-orders/read-model/absorption.ts",
     "bounded-contexts/channels/features/tcgplayer-orders/read-model/history-summary.ts",
     "bounded-contexts/channels/features/tcgplayer-orders/read-model/history.ts",
+    "bounded-contexts/channels/features/tcgplayer-orders/read-model/orders-to-check.ts",
     "bounded-contexts/channels/features/tcgplayer-orders/read-model/recorded-facts.ts",
     "bounded-contexts/channels/features/tcgplayer-orders/read-model/seller-binding.ts",
     "bounded-contexts/channels/support/seed-support/channel-publication-browser.ts",
