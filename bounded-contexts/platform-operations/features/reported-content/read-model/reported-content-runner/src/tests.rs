@@ -126,6 +126,8 @@ fn acknowledgement() -> Value {
     })
 }
 
+/// The `jsonb` binds render their members sorted, where the incumbent keeps
+/// its own order: `jsonb` stores neither.
 #[test]
 fn a_report_upserts_its_target_and_refreshes_it() {
     assert_eq!(
@@ -137,10 +139,19 @@ fn a_report_upserts_its_target_and_refreshes_it() {
                     Some("account-profile"),
                     Some(ACC),
                     Some(ACC),
-                    Some(r#"[{"reason":"other","count":1}]"#),
-                    Some(&format!(
-                        r#"[{{"reportId":"{RPT}","reporterKind":"account","reporterKey":"account:{REPORTER}","reporterAccountId":"{REPORTER}","reason":"other","details":"It \"copies\" us","submittedAt":"{SENT}"}}]"#
-                    )),
+                    Some(&json!([{ "reason": "other", "count": 1 }]).to_string()),
+                    Some(
+                        &json!([{
+                            "reportId": RPT,
+                            "reporterKind": "account",
+                            "reporterKey": format!("account:{REPORTER}"),
+                            "reporterAccountId": REPORTER,
+                            "reason": "other",
+                            "details": "It \"copies\" us",
+                            "submittedAt": SENT,
+                        }])
+                        .to_string(),
+                    ),
                     Some(SENT),
                     Some(AT),
                 ],
@@ -156,10 +167,19 @@ fn a_report_upserts_its_target_and_refreshes_it() {
                     Some(target),
                     Some("lst_1"),
                     owner,
-                    Some(r#"[{"reason":"stolen-photos","count":1}]"#),
-                    Some(&format!(
-                        r#"[{{"reportId":"legacy 1","reporterKind":"visitor","reporterKey":"visitor:1","reporterAccountId":null,"reason":"stolen-photos","details":null,"submittedAt":"{SENT}"}}]"#
-                    )),
+                    Some(&json!([{ "reason": "stolen-photos", "count": 1 }]).to_string()),
+                    Some(
+                        &json!([{
+                            "reportId": "legacy 1",
+                            "reporterKind": "visitor",
+                            "reporterKey": "visitor:1",
+                            "reporterAccountId": null,
+                            "reason": "stolen-photos",
+                            "details": null,
+                            "submittedAt": SENT,
+                        }])
+                        .to_string(),
+                    ),
                     Some(SENT),
                     Some(AT),
                 ],
@@ -236,9 +256,14 @@ fn an_acknowledgement_is_appended_and_refreshes_its_target() {
                     Some("listing"),
                     Some("lst_1"),
                     Some("2026-11-16T16:00:00.000Z"),
-                    Some(&format!(
-                        r#"[{{"startedAt":"{SENT}","acknowledgedAt":"2026-11-16T16:00:00.000Z","operatorUserId":{operator}}}]"#
-                    )),
+                    Some(
+                        &json!([{
+                            "startedAt": SENT,
+                            "acknowledgedAt": "2026-11-16T16:00:00.000Z",
+                            "operatorUserId": operator,
+                        }])
+                        .to_string(),
+                    ),
                 ],
             ),
             refresh("listing", "lst_1"),
@@ -261,7 +286,14 @@ fn an_acknowledgement_is_appended_and_refreshes_its_target() {
         expected(json!(""))
     );
 }
-const MATRIX: [(&str, &str, &[(&str, &str)]); 3] = [
+
+/// A target's type, an identifier of it, and its actions with their statuses.
+type Actions = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+const MATRIX: [Actions; 3] = [
     (
         "listing",
         "lst_1",
@@ -326,9 +358,14 @@ fn an_action_sets_its_status_records_its_history_and_refreshes() {
                         &[
                             Some(target),
                             Some(id),
-                            Some(&format!(
-                                r#"[{{"actionId":"{RCA}","action":"{action}","recordedAt":"{SENT}"}}]"#
-                            )),
+                            Some(
+                                &json!([{
+                                    "actionId": RCA,
+                                    "action": action,
+                                    "recordedAt": SENT,
+                                }])
+                                .to_string(),
+                            ),
                         ],
                     ),
                     refresh(target, id),
@@ -860,7 +897,7 @@ fn the_severity_is_the_most_severe_reason_or_the_repeat_owners() {
         .and_then(|rest| rest.split("\n};").next())
         .unwrap();
     let mut named = 0;
-    for line in table.lines().filter(|line| line.contains("category:")) {
+    for line in table.lines().filter(|line| line.contains(": { category:")) {
         let (reason, entry) = line.trim().split_once(": {").unwrap();
         let reason = reason.trim_matches('"');
         let severity = reason_severity(reason).unwrap().text();

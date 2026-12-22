@@ -428,17 +428,18 @@ fn action_recorded(data: &Map<String, Value>) -> Result<Vec<Step>, Stop> {
     ])
 }
 
+type Handler = fn(&Fact, &Map<String, Value>) -> Result<Vec<Step>, Stop>;
+
 /// The incumbent handler's steps for a stored fact, `None` for another type.
 pub fn plan(fact: &Fact) -> Result<Option<Vec<Step>>, Stop> {
-    let handler: fn(&Fact, &Map<String, Value>) -> Result<Vec<Step>, Stop> =
-        match fact.kind.as_str() {
-            PROFILE_REPORTED => |fact, data| Ok(report(fact, facts::profile_report(data)?)),
-            REPORT_SUBMITTED => |fact, data| Ok(report(fact, facts::marketplace_report(data)?)),
-            AUTO_UNLISTED => auto_unlisted,
-            OPERATOR_UNLISTED => operator_unlisted,
-            ACTION_RECORDED => |_, data| action_recorded(data),
-            ACKNOWLEDGED => |_, data| acknowledged(data),
-            _ => return Ok(None),
-        };
+    let handler: Handler = match fact.kind.as_str() {
+        PROFILE_REPORTED => |fact, data| Ok(report(fact, facts::profile_report(data)?)),
+        REPORT_SUBMITTED => |fact, data| Ok(report(fact, facts::marketplace_report(data)?)),
+        AUTO_UNLISTED => auto_unlisted,
+        OPERATOR_UNLISTED => operator_unlisted,
+        ACTION_RECORDED => |_, data| action_recorded(data),
+        ACKNOWLEDGED => |_, data| acknowledged(data),
+        _ => return Ok(None),
+    };
     handler(fact, fact.payload.as_object().ok_or(Stop::Data)?).map(Some)
 }
