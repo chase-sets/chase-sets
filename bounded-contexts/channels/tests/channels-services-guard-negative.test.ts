@@ -186,7 +186,11 @@ function validCandidate() {
       consumeConnection: vi.fn<ChannelsServices["liveExportSnapshots"]["consumeConnection"]>(),
       consumeDueConnections: vi.fn<ChannelsServices["liveExportSnapshots"]["consumeDueConnections"]>(),
     } satisfies ChannelsServices["liveExportSnapshots"],
-    fulfillmentObservations: { interpretConnection: vi.fn(), interpretDueConnections: vi.fn() },
+    fulfillmentObservations: {
+      interpretConnection: vi.fn(),
+      interpretDueConnections: vi.fn(),
+      shippingAddresses: vi.fn(),
+    },
     manualSync: {},
     connectorFeed: {
       readAuthority: vi.fn(),

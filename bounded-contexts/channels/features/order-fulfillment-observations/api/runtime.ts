@@ -12,7 +12,10 @@ import type { ConnectorTransportServices } from "../../connector-feed/api/transp
 import type { AdmittedConnectorInboundEvent } from "../../connector-feed/read-model/inbound";
 import { resolveTcgplayerOrderSaleTarget } from "../../reconciliation/read-model/sale-target";
 import { tcgplayerSaleKey } from "../../tcgplayer-orders/domain/contracts";
+import { readSellerOrderAnswer } from "../../tcgplayer-orders/read-model/orders-to-check";
 import { acceptedReadyToShipSql } from "../read-model/pick-sales";
+import { readKeptShipTo } from "../read-model/ship-to";
+import { readUnfinishedFulfillment } from "../read-model/unfinished";
 import { hashChannelDesiredState } from "../../listing-composition/domain/canonical";
 import { reconcileOrderAttention } from "../../connection-attention/read-model/order-contributions";
 import { publishOrderFulfillment } from "./publish";
@@ -22,17 +25,26 @@ import {
   composeChannelOrderFulfillmentInbound,
   fulfillmentObservationDigest,
   fulfillmentObservationKind,
+  needsChannelLabel,
+  orderFinished,
   translateOrderStatus,
   translateOrderShippingType,
   type ChannelOrderFulfillmentObservation,
   type AcceptedReadyToShipQuery,
+  type ChannelOrderShipTo,
 } from "../domain/contracts";
 
 type Dependencies = Readonly<{
   db: PgTransactionalPool;
   eventStore: PostgresEventStore;
   readAdmittedConnectorInboundEvents: ConnectorTransportServices["readAdmittedConnectorInboundEvents"];
+  /** Asks a channel that keeps its buyers' addresses itself, such as eBay. */
+  askShipTo: ReadShipTo;
 }>;
+type ReadShipTo = (
+  accountId: string,
+  orders: readonly Readonly<{ connectionId: string; externalOrderReference: string }>[],
+) => Promise<readonly (ChannelOrderShipTo | null)[]>;
 type Order = {
   status: string;
   content_digest: string | null;
@@ -85,8 +97,16 @@ export function createFulfillmentObservationRuntime(deps: Dependencies) {
       const row = connection.rows[0];
       if (!row) return 0;
       const now = new Date(row.now).toISOString();
+      // In the order they were admitted, so a later read of an order always has the last word.
+      const events = new Map(
+        [...(await readUnfinishedFulfillment(db, connectionId)), ...page.events].map((event) => [
+          BigInt(event.sequence),
+          event,
+        ]),
+      );
       let changed = 0;
-      for (const event of page.events) changed += await interpret(db, deps.eventStore, row.account_id, event, now);
+      for (const [, event] of [...events].sort(([a], [b]) => (a < b ? -1 : 1)))
+        changed += await interpret(db, deps.eventStore, row.account_id, event, now);
       if (page.nextCursor !== cursor)
         await db.query(
           `INSERT INTO channel_fulfillment_consumer (connection_id,cursor)
@@ -101,6 +121,17 @@ export function createFulfillmentObservationRuntime(deps: Dependencies) {
     readAcceptedReadyToShipMembership: (input: AcceptedReadyToShipQuery) =>
       readAcceptedReadyToShipMembership(deps.db, input),
     interpretConnection,
+    /**
+     * Where these orders ship, in the order asked. TCGplayer's comes from the seller's own read of the
+     * order; every other channel is asked now. Null for an order that no longer waits to ship.
+     */
+    async shippingAddresses(...[accountId, orders]: Parameters<ReadShipTo>): ReturnType<ReadShipTo> {
+      const kept = await readKeptShipTo(deps.db, accountId, orders);
+      const others = orders.filter((_, index) => kept[index] === undefined);
+      const asked = others.length ? await deps.askShipTo(accountId, others) : [];
+      const answers = new Map(others.map((order, index) => [order, asked[index] ?? null]));
+      return orders.map((order, index) => (kept[index] === undefined ? (answers.get(order) ?? null) : kept[index]!));
+    },
     async interpretDueConnections() {
       const due = await deps.db.query<{ connection_id: string }>(
         `SELECT connection_id FROM channel_connections
@@ -188,8 +219,28 @@ async function interpret(
     return saved.rows.length;
   };
   if (order && BigInt(event.sequence) <= BigInt(order.last_sequence)) return save("refused", "superseded");
+  // An order that ended before it was accepted leaves nothing to pack, so its earlier reads stop waiting.
+  const end = async () => {
+    const reason = status === "cancelled" ? "cancelled-before-acceptance" : "shipped-before-acceptance";
+    const waiting = await db.query(
+      `UPDATE channel_fulfillment_observations SET state='refused',reason=$4,changed_at=$3,revision=revision+1
+      WHERE connection_id=$1 AND order_reference=$2 AND state IN ('awaiting-sale','sale-absent')
+      RETURNING provider_event_id`,
+      [event.connectionId, observation.externalOrderReference, now, reason],
+    );
+    if (observation.variant === "status-only" && waiting.rows.length === 0)
+      return save("refused", "accepted-reference-required");
+    await db.query(
+      `INSERT INTO channel_fulfillment_orders (connection_id,order_reference,account_id,status,last_sequence)
+      VALUES ($1,$2,$3,$5,$4) ON CONFLICT (connection_id,order_reference) DO UPDATE
+      SET status=$5,last_sequence=$4,revision=channel_fulfillment_orders.revision+1
+      WHERE channel_fulfillment_orders.last_sequence<$4`,
+      [event.connectionId, observation.externalOrderReference, accountId, event.sequence, status],
+    );
+    return save("refused", reason);
+  };
   if (observation.variant === "status-only" && !order?.accepted_at)
-    return save("refused", "accepted-reference-required");
+    return orderFinished(observation.providerOrderStatus) ? end() : save("refused", "accepted-reference-required");
   if (order?.accepted_at) {
     if (observation.variant === "full") {
       const contentDigest = await fullContentDigest(observation);
@@ -218,35 +269,27 @@ async function interpret(
     return save("accepted", null);
   }
   if (observation.variant !== "full") return 0;
-  if (status === "cancelled") {
-    await db.query(
-      `INSERT INTO channel_fulfillment_orders (connection_id,order_reference,account_id,status,last_sequence)
-      VALUES ($1,$2,$3,'cancelled',$4) ON CONFLICT (connection_id,order_reference) DO UPDATE
-      SET status='cancelled',last_sequence=$4,revision=channel_fulfillment_orders.revision+1
-      WHERE channel_fulfillment_orders.last_sequence<$4`,
-      [event.connectionId, observation.externalOrderReference, accountId, event.sequence],
-    );
-    await db.query(
-      `UPDATE channel_fulfillment_observations SET state='refused',reason='cancelled-before-acceptance',changed_at=$3,revision=revision+1
-      WHERE connection_id=$1 AND order_reference=$2 AND state IN ('awaiting-sale','sale-absent')`,
-      [event.connectionId, observation.externalOrderReference, now],
-    );
-    return save("refused", "cancelled-before-acceptance");
-  }
+  if (status === "cancelled") return end();
   const resolved = await resolveLines(db, accountId, event.connectionId, observation);
   if (resolved.kind === "refused") return save("refused", resolved.reason);
-  if (resolved.kind === "waiting")
+  if (resolved.kind === "waiting") {
+    // The seller settled this order's stock by hand, so the sale it waits for is never recorded.
+    if ((await readSellerOrderAnswer(db, event.connectionId, observation.externalOrderReference)).leave)
+      return save("refused", "settled-by-seller");
     return save(
       Date.parse(now) - Date.parse(event.receivedAt) >= 86400000 ? "sale-absent" : "awaiting-sale",
       resolved.reason,
     );
+  }
   const payload: ChannelOrderFulfillmentAcceptedPayload = {
     ...identity,
     status,
     orderedAt: observation.orderedAt,
     acceptedAt: now,
     shippingOption: translateOrderShippingType(observation.providerShippingType),
-    shipTo: observation.shipTo,
+    // The buyer's address stays with the connector's read, which expires; an event would keep it for good.
+    shipTo: null,
+    ...(needsChannelLabel(observation) ? { label: "channel" } : {}),
     lines: resolved.lines,
     productAmount: observation.productAmount,
     shippingAmount: observation.shippingAmount,
@@ -286,8 +329,9 @@ async function interpret(
   return save("accepted", null);
 }
 
+/** What an accepted order must keep saying. Its status moves on, and its address may be corrected. */
 async function fullContentDigest(observation: Extract<ChannelOrderFulfillmentObservation, { variant: "full" }>) {
-  return hashChannelDesiredState({ ...observation, providerOrderStatus: null });
+  return hashChannelDesiredState({ ...observation, providerOrderStatus: null, shipTo: null });
 }
 async function resolveLines(
   db: PgQueryable,

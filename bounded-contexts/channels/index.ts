@@ -578,6 +578,12 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       marketplaceClamp: ports?.marketplaceChannelInboundClamp ?? { kind: "not-mounted" },
     });
     const ebayAccountDeletionReceipts = createEbayAccountDeletionRuntime(pool, ports.channelCredentialKeyring);
+    const ebayOrders = createEbayOrderRuntime({
+      db: pool,
+      eventStore,
+      ebayConnection,
+      channelSaleRecorder: ports.channelSaleRecorder,
+    });
     return {
       connections,
       connectionAuthority: createVersionedConnectionAuthority(pool, eventStore, connectionEpochs),
@@ -593,12 +599,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
             async () => (await resolveChannelPolicy(channelStockAllocationBufferPolicy, db)).value,
           ),
       }),
-      ebayOrders: createEbayOrderRuntime({
-        db: pool,
-        eventStore,
-        ebayConnection,
-        channelSaleRecorder: ports.channelSaleRecorder,
-      }),
+      ebayOrders,
       ebayPublication,
       providerRegistry: channelProviderRegistryWith(ebayPublication.descriptors),
       ebaySellerSetupReconciliation: createEbaySellerSetupReconciliation({
@@ -637,6 +638,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         db: pool,
         eventStore,
         readAdmittedConnectorInboundEvents: createConnectorInboundReader(pool),
+        askShipTo: ebayOrders.shippingAddresses,
       }),
       tcgplayerOrders: createTcgplayerOrderRuntime({
         db: pool,

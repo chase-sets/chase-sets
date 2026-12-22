@@ -161,7 +161,7 @@ describeDb("accepted RTS owner", () => {
     await accept();
     await admit({
       ...fulfillmentFixture(),
-      shipTo: { ...fulfillmentFixture().shipTo, city: "Other" },
+      shippingAmount: "4.00",
       providerOrderStatus: { surface: "list", value: "Shipped - In Transit" },
     });
     await runtime().interpretConnection("connection-1");
@@ -207,6 +207,7 @@ describeDb("accepted RTS owner", () => {
         db: pools.channels,
         eventStore: store,
         readAdmittedConnectorInboundEvents: createConnectorInboundReader(pools.channels),
+        askShipTo: async () => [],
       });
       await expect(crashed.interpretConnection("connection-1")).rejects.toThrow("synthetic-crash");
       expect(await orders()).toEqual(before);
@@ -437,6 +438,7 @@ function runtime(db = pools.channels, read = createConnectorInboundReader(pools.
     db,
     eventStore: createPostgresEventStore({ pool: pools.channels }),
     readAdmittedConnectorInboundEvents: read,
+    askShipTo: async () => [],
   });
 }
 function membership(orderReferences = [reference], connectionId = "connection-1") {
