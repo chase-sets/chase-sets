@@ -44,7 +44,10 @@ export default class RetryTelemetryReporter implements Reporter {
       return;
     }
 
-    const testName = test.titlePath().join(" ");
+    const testName = test
+      .titlePath()
+      .map((title) => safeText(title))
+      .join(" ");
     result.annotations.push({
       type: retryAnnotationType,
       description: `Passed on retry ${result.retry}; investigate the first-attempt failure.`,
