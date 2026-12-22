@@ -1543,7 +1543,8 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
             "hold-reaction",
             "scoring-reaction",
             "moderate-review",
-            "moderate-listing"
+            "moderate-listing",
+            "moderate-profile"
         ]
     );
     let group = shared::GROUPS.iter().find(|g| g.reaction).unwrap();
@@ -1603,20 +1604,22 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
     );
 }
 
-/// Each of Marketplace's reactions registers its own subscription, and its wake
-/// decision is Marketplace's.
+/// Each reaction registers its own subscription, and its wake decision is its
+/// target's.
 #[test]
-fn marketplaces_reactions_select_their_own_subscriptions() {
+fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
+    use chase_sets_identity_profile_redaction_runner as profiles;
     use chase_sets_marketplace_listing_moderation_runner as listings;
     use chase_sets_marketplace_review_moderation_runner as moderation;
     use chase_sets_marketplace_review_support_runner as runner;
-    let contexts = &["PLATFORM_OPERATIONS", "MARKETPLACE"][..];
-    for (name, replay) in [
-        ("hold-reaction", &runner::HOLD_REPLAY),
-        ("scoring-reaction", &runner::SCORING_REPLAY),
-        ("moderate-review", &moderation::REPLAY),
-        ("moderate-listing", &listings::REPLAY),
+    for (name, target, replay) in [
+        ("hold-reaction", "marketplace", &runner::HOLD_REPLAY),
+        ("scoring-reaction", "marketplace", &runner::SCORING_REPLAY),
+        ("moderate-review", "marketplace", &moderation::REPLAY),
+        ("moderate-listing", "marketplace", &listings::REPLAY),
+        ("moderate-profile", "identity", &profiles::REPLAY),
     ] {
+        let contexts = &["PLATFORM_OPERATIONS", &target.to_ascii_uppercase()][..];
         let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
         assert_eq!(group.replay.subscription, replay.subscription);
         assert_eq!(group.replay.checkpoint, replay.checkpoint);
@@ -1624,7 +1627,7 @@ fn marketplaces_reactions_select_their_own_subscriptions() {
         assert!(group.streams.is_empty() && !group.indexing && !group.signals);
         assert_eq!(shared_setting(group, true).unwrap(), "handler=reaction ");
         let on = signalling_config(name, contexts, Some("on")).unwrap();
-        assert_eq!(on.commit_wakes(), ["marketplace"]);
+        assert_eq!(on.commit_wakes(), [target]);
         let off = signalling_config(name, contexts, Some("off")).unwrap();
         assert!(off.commit_wakes().is_empty());
         assert!(signalling_config(name, contexts, None).is_none());

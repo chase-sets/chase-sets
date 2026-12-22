@@ -233,6 +233,9 @@ infrastructure/**/target
 !bounded-contexts/fulfillment/features/shipments/integrations/transactional-email/shipment-email-runner/**/*.rs
 !bounded-contexts/fulfillment/features/shipments/integrations/transactional-email/shipment-email-runner/**/Cargo.toml
 !bounded-contexts/fulfillment/features/shipments/integrations/transactional-email/shipment-email-runner/**/Cargo.lock
+!bounded-contexts/identity/features/account-profile-reports/integrations/moderation/profile-redaction-runner/**/*.rs
+!bounded-contexts/identity/features/account-profile-reports/integrations/moderation/profile-redaction-runner/**/Cargo.toml
+!bounded-contexts/identity/features/account-profile-reports/integrations/moderation/profile-redaction-runner/**/Cargo.lock
 !bounded-contexts/identity/features/accounts/read-model/account-runner/**/*.rs
 !bounded-contexts/identity/features/accounts/read-model/account-runner/**/Cargo.toml
 !bounded-contexts/identity/features/accounts/read-model/account-runner/**/Cargo.lock
@@ -602,6 +605,7 @@ bounded-contexts/fulfillment/features/return-shipments/read-model/return-shipmen
 bounded-contexts/fulfillment/features/shipments/read-model/shipment-page-runner/**/target
 bounded-contexts/fulfillment/features/shipments/integrations/source/account-runner/**/target
 bounded-contexts/fulfillment/features/shipments/integrations/transactional-email/shipment-email-runner/**/target
+bounded-contexts/identity/features/account-profile-reports/integrations/moderation/profile-redaction-runner/**/target
 bounded-contexts/identity/features/accounts/read-model/account-runner/**/target
 bounded-contexts/identity/features/api-keys/read-model/api-key-runner/**/target
 bounded-contexts/identity/features/consents/read-model/consent-runner/**/target

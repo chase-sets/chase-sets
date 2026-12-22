@@ -251,6 +251,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "platform-operations",
     reaction: true,
   }),
+  // A reaction: an operator's redaction of a reported account's display name appends the account's own events.
+  "moderate-profile": Object.freeze({
+    targetContextName: "identity",
+    projectionName: "identity-profile-redaction-reaction",
+    sourceContextName: "platform-operations",
+    reaction: true,
+  }),
   // Both signal: the end of an Open Order appends its seller's capacity crossing.
   "order-page": Object.freeze({
     targetContextName: "ordering",

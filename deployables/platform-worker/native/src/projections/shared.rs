@@ -243,6 +243,9 @@ groups! {
     "moderate-listing" => chase_sets_marketplace_listing_moderation_runner,
         reaction: ListingModeration,
         streams: &[];
+    "moderate-profile" => chase_sets_identity_profile_redaction_runner,
+        reaction: ProfileRedaction,
+        streams: &[];
     "order-page" => chase_sets_ordering_order_page_runner,
         group: Orders, replay: ORDER_REPLAY,
         signals: Orders,

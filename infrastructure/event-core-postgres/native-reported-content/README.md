@@ -6,8 +6,8 @@ typed id and instant checks they share with the other closed payload readers:
 
 - `action_recorded`, for an operator's recorded moderation action
   (`parsePlatformOperationsReportedContentActionRecordedPayload`). Platform
-  Operations' reported content queue and Marketplace's review moderation
-  reaction read it.
+  Operations' reported content queue, Marketplace's review moderation reaction
+  and Identity's profile redaction reaction read it.
 - `listing_removal_directed`, for a Listing Removal Directive
   (`parsePlatformOperationsListingRemovalDirectedPayload`). Marketplace's
   listing moderation reaction reads it.
