@@ -36,8 +36,9 @@ earlier statements back. PostgreSQL's own refusals quarantine on both sides.
 - A payload that is not an object stalls the member without writing, as the
   incumbent's page read refuses it itself.
 - An array or object where the incumbent binds one value stalls the member. The
-  incumbent binds its array literal or JSON text. None of the sources writes
-  one.
+  incumbent binds its array literal or JSON text, or, for an order's
+  `sourceType`, finds no sale channel and quarantines on the missing column.
+  None of the sources writes one.
 - Each statement is given five seconds. One that waits longer for an account's
   lock is rolled back and retried, where the incumbent waits up to its
   transaction budget.
