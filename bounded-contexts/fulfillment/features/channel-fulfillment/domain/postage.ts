@@ -340,7 +340,24 @@ export type NotBoughtReason =
   | "not-purchased"
   | "unavailable"
   | "changed"
-  | "test-only";
+  | "test-only"
+  | "voided";
+
+/**
+ * How voiding a bought label stands. While it is `asking` the label is neither used nor given up,
+ * and after `refused` it still ships. In every other state the label is gone: `refunding` waits for
+ * the carrier's decision, `refunded` and `not-refunded` are that decision, and a `test` label cost
+ * nothing.
+ */
+export type LabelVoid = "asking" | "refused" | "refunding" | "refunded" | "not-refunded" | "test";
+
+export function labelVoid(purchase: PostageOperationAuthority, operation: PostageOperationAuthority): LabelVoid {
+  const voided = purchase.status !== "effect-applied";
+  if (operation.status === "failed-safe") return voided ? "not-refunded" : "refused";
+  if (!voided) return "asking";
+  if (operation.provider_mode !== "production") return "test";
+  return operation.status === "effect-applied" ? "refunded" : "refunding";
+}
 
 /** What a seller can rely on for one package, read from its purchase's durable state. */
 export function packageState(
@@ -371,6 +388,7 @@ export function packageState(
         "order-unavailable": "unavailable",
         "order-changed": "changed",
         "test-only": "test-only",
+        "label-voided": "voided",
       };
       return { state: "not-bought", reason: reasons[operation.closed_reason ?? ""] ?? "not-purchased" };
     }

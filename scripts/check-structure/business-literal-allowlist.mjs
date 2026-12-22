@@ -93,4 +93,12 @@ export const businessLiteralAllowlist = [
     owner: "fulfillment",
     ref: "#7799",
   },
+  {
+    file: "bounded-contexts/fulfillment/features/shipments/read-model/postage-operation-authority.ts",
+    pattern: "interval '6 hours'",
+    reason:
+      "How often the worker asks the carrier again about a channel label refund it has not decided. It only paces reads: carriers take days to decide, and no deadline, amount or state changes when it passes.",
+    owner: "fulfillment",
+    ref: "#7799",
+  },
 ];
