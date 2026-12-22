@@ -822,10 +822,13 @@ it.skipIf(!config)(
         for (const n of [30, 31, 32]) await opened(n);
         await stored(
           "identity.founders-cohort-global",
-          Array.from({ length: 499 - 19 }, (_, i): Stored => [
-            "founders-cohort.founder-number-claimed",
-            { accountId: i === 0 ? acc(32) : "acc_filled_" + i, founderNumber: 20 + i },
-          ]),
+          Array.from(
+            { length: 499 - 19 },
+            (_, i): Stored => [
+              "founders-cohort.founder-number-claimed",
+              { accountId: i === 0 ? acc(32) : "acc_filled_" + i, founderNumber: 20 + i },
+            ],
+          ),
         );
         for (const n of [30, 31, 32]) await listed(n);
         const filled = (await claimed()).length;

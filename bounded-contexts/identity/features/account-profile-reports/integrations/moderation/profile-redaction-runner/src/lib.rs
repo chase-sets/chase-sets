@@ -197,7 +197,11 @@ pub fn decide(history: &[Fact], foreign: bool, command: &Command) -> Result<Vec<
     {
         return Ok(Vec::new());
     }
-    let account = fold(history.iter().map(|event| (event.kind.as_str(), &event.payload)))?;
+    let account = fold(
+        history
+            .iter()
+            .map(|event| (event.kind.as_str(), &event.payload)),
+    )?;
     if account.id != Some(&json!(command.account)) || account.status == Status::Closed {
         return Ok(Vec::new());
     }
