@@ -33,6 +33,8 @@ pub struct Member<'a> {
     pub(crate) reset: Option<Reset>,
     pub(crate) stream_prefixes: &'static [&'static str],
     pub(crate) unhandled: &'static [&'static str],
+    pub(super) reaction: bool,
+    pub(super) signals: bool,
     handlers: &'a dyn Handles,
 }
 
@@ -43,6 +45,8 @@ impl<'a> Member<'a> {
             reset: P::RESET,
             stream_prefixes: P::STREAM_PREFIXES,
             unhandled: P::UNHANDLED,
+            reaction: P::REACTION,
+            signals: P::SIGNALS,
             handlers: projection,
         }
     }

@@ -1305,6 +1305,17 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&account_page::MARKETPLACE, account_page::MARKETPLACE_ORDER),
         ])
     );
+    use chase_sets_ordering_marketplace_supply_runner as listing_supply;
+    assert_eq!(
+        members("listing-supply"),
+        expect(&[
+            (
+                &listing_supply::MARKETPLACE,
+                listing_supply::MARKETPLACE_ORDER
+            ),
+            (&listing_supply::CATALOG, listing_supply::CATALOG_ORDER),
+        ])
+    );
     use chase_sets_settlement_account_risk_runner as settle_risk;
     assert_eq!(
         members("settle-risk"),
@@ -1474,6 +1485,238 @@ fn the_feed_row_group_comes_with_its_indexing_decision_and_attests_it() {
     ));
     assert!(line.ends_with(&format!(" indexing=on {binding}\n")));
     assert!(line.len() <= FINGERPRINT_LIMIT);
+}
+
+#[cfg(unix)]
+const SUPPORT_CANCEL_SOCKET: &str = "/private/support-cancel.sock";
+#[cfg(windows)]
+const SUPPORT_CANCEL_SOCKET: &str = r"\\.\pipe\chase-sets-test-support-cancel";
+
+/// A host with the Ordering support cancellation reaction on and its appends
+/// notifying the wake relay. It reads Platform Operations and appends to Ordering.
+fn support_cancel_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
+    config::Config::load(|s| {
+        if let Some((_, value)) = edits.iter().find(|(key, _)| *key == s) {
+            return value.map(String::from);
+        }
+        match s {
+            "DISCOVERY_CATEGORY_SOCKET" => return Some(CATEGORY_SOCKET.into()),
+            "NATIVE_HOST_SUPPORT_CANCEL_SOCKET" => return Some(SUPPORT_CANCEL_SOCKET.into()),
+            "NATIVE_HOST_SUPPORT_CANCEL_WAKES" => return Some("on".into()),
+            _ => {}
+        }
+        let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
+        let (group, key) = rest.rsplit_once('_')?;
+        if ![
+            "CATALOG",
+            "DISCOVERY",
+            "CONTROL",
+            "PLATFORM_OPERATIONS",
+            "ORDERING",
+        ]
+        .contains(&group)
+        {
+            return None;
+        }
+        let name = group.to_ascii_lowercase();
+        Some(match key {
+            "URL" => format!("postgresql://{name}_role:fixture@localhost:5433/{name}_db"),
+            "ROLE" => format!("{name}_role"),
+            "DATABASE" => format!("{name}_db"),
+            "SCHEMA" => name,
+            _ => return None,
+        })
+    })
+}
+
+#[test]
+fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
+    use chase_sets_ordering_support_cancellation_runner as runner;
+    assert_eq!(
+        shared::GROUPS
+            .iter()
+            .filter(|group| group.reaction)
+            .map(|group| group.name)
+            .collect::<Vec<_>>(),
+        ["support-cancel"]
+    );
+    let group = shared::GROUPS.iter().find(|g| g.reaction).unwrap();
+    assert_eq!(group.replay.subscription, runner::REPLAY.subscription);
+    assert_eq!(group.replay.checkpoint, runner::CHECKPOINT);
+    assert!(group.streams.is_empty() && !group.indexing);
+    assert_eq!(
+        shared::wakes_variable(group.name),
+        "NATIVE_HOST_SUPPORT_CANCEL_WAKES"
+    );
+    let on = support_cancel_config(&[]).unwrap();
+    assert_eq!(
+        on.shared_socket("support-cancel"),
+        Some(SUPPORT_CANCEL_SOCKET)
+    );
+    assert_eq!(on.commit_wakes(), ["ordering"]);
+    let off = support_cancel_config(&[("NATIVE_HOST_SUPPORT_CANCEL_WAKES", Some("off"))]).unwrap();
+    assert_eq!(
+        off.shared_socket("support-cancel"),
+        Some(SUPPORT_CANCEL_SOCKET)
+    );
+    assert!(off.commit_wakes().is_empty());
+    // The decision is `on` or `off` and comes with the socket only; a group
+    // that is not a reaction refuses one.
+    for value in ["On", "", "true", " on"] {
+        assert!(
+            support_cancel_config(&[("NATIVE_HOST_SUPPORT_CANCEL_WAKES", Some(value))]).is_none(),
+            "{value:?}"
+        );
+    }
+    assert!(support_cancel_config(&[("NATIVE_HOST_SUPPORT_CANCEL_WAKES", None)]).is_none());
+    assert!(support_cancel_config(&[("NATIVE_HOST_SUPPORT_CANCEL_SOCKET", None)]).is_none());
+    assert!(allocation_config(&[("NATIVE_HOST_ALLOCATION_WAKES", Some("on"))], false).is_none());
+    assert!(
+        allocation_config(&[], false)
+            .unwrap()
+            .commit_wakes()
+            .is_empty()
+    );
+    // The worker's test pins the same line. The wake decision is not in it: it
+    // changes when a consumer hears of an event, never what is stored.
+    let setting = shared_setting(group, true).unwrap();
+    assert_eq!(setting, "handler=reaction ");
+    let binding = on.shared_binding(group).unwrap();
+    assert_eq!(off.shared_binding(group).as_deref(), Some(&*binding));
+    assert_eq!(
+        fingerprint("build-1", group.replay, &setting, &binding).unwrap(),
+        "fingerprint v1 build=build-1 source=platform-operations target=ordering \
+         subscription=ordering.support-cancellation@1 \
+         projection=ordering-support-cancellation@1 \
+         checkpoint=ordering-support-cancellation:platform-operations:v1 \
+         lease=projection-group:ordering.ordering-support-cancellation \
+         events=support.support-request.resolved handler=reaction \
+         platform-operations=platform_operations_db.platform_operations.platform_operations_role@localhost:5433 \
+         ordering=ordering_db.ordering.ordering_role@localhost:5433 \
+         control=control_db.control.control_role@localhost:5433\n"
+    );
+}
+
+/// A host with one of Ordering's signalling projections on, given its contexts.
+fn signalling_config(name: &str, contexts: &[&str], wakes: Option<&str>) -> Option<config::Config> {
+    let (socket, decision) = (shared::socket_variable(name), shared::wakes_variable(name));
+    config::Config::load(|s| {
+        match s {
+            "DISCOVERY_CATEGORY_SOCKET" => return Some(CATEGORY_SOCKET.into()),
+            _ if s == socket => return Some(SUPPORT_CANCEL_SOCKET.into()),
+            _ if s == decision => return wakes.map(String::from),
+            _ => {}
+        }
+        let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
+        let (group, key) = rest.rsplit_once('_')?;
+        if !contexts.contains(&group) && !["CATALOG", "DISCOVERY", "CONTROL"].contains(&group) {
+            return None;
+        }
+        let name = group.to_ascii_lowercase();
+        Some(match key {
+            "URL" => format!("postgresql://{name}_role:fixture@localhost:5433/{name}_db"),
+            "ROLE" => format!("{name}_role"),
+            "DATABASE" => format!("{name}_db"),
+            "SCHEMA" => name,
+            _ => return None,
+        })
+    })
+}
+
+#[test]
+fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_more() {
+    use chase_sets_ordering_order_page_runner as runner;
+    let signalling: Vec<_> = shared::GROUPS.iter().filter(|g| g.signals).collect();
+    let expected = [
+        (
+            "order-page",
+            &runner::ORDER_REPLAY,
+            runner::ORDER_STREAM_PREFIXES,
+            &["ORDERING"][..],
+            "streams=ordering. ",
+        ),
+        (
+            "ship-cancel",
+            &runner::SHIPMENT_REPLAY,
+            &[][..],
+            &["FULFILLMENT", "ORDERING"][..],
+            "",
+        ),
+    ];
+    assert_eq!(signalling.len(), expected.len());
+    for (group, (name, replay, streams, contexts, attested)) in signalling.into_iter().zip(expected)
+    {
+        assert_eq!(group.name, name);
+        assert_eq!(group.replay.subscription, replay.subscription);
+        assert_eq!(group.replay.checkpoint, replay.checkpoint);
+        assert_eq!(group.streams, streams);
+        assert!(group.appends() && !group.reaction && !group.indexing);
+        let on = signalling_config(name, contexts, Some("on")).unwrap();
+        assert_eq!(on.shared_socket(name), Some(SUPPORT_CANCEL_SOCKET));
+        assert_eq!(on.commit_wakes(), ["ordering"]);
+        let off = signalling_config(name, contexts, Some("off")).unwrap();
+        assert!(off.commit_wakes().is_empty());
+        for refused in [None, Some(""), Some("true")] {
+            assert!(signalling_config(name, contexts, refused).is_none());
+        }
+        // The line is any projection's: the worker's test pins the same one.
+        let setting = shared_setting(group, true).unwrap();
+        assert_eq!(setting, attested);
+        let source = replay.source;
+        let binding = on.shared_binding(group).unwrap();
+        let read = if source == "ordering" {
+            String::new()
+        } else {
+            "fulfillment=fulfillment_db.fulfillment.fulfillment_role@localhost:5433 ".into()
+        };
+        let mut events = replay.event_types.to_vec();
+        events.sort_unstable();
+        assert_eq!(
+            fingerprint("build-1", group.replay, &setting, &binding).unwrap(),
+            format!(
+                "fingerprint v1 build=build-1 source={source} target=ordering \
+                 subscription={}@1 projection={}@1 checkpoint={} lease={} events={} {attested}{read}\
+                 ordering=ordering_db.ordering.ordering_role@localhost:5433 \
+                 control=control_db.control.control_role@localhost:5433\n",
+                replay.subscription,
+                replay.projection,
+                replay.checkpoint,
+                replay.lease,
+                events.join(","),
+            )
+        );
+    }
+}
+
+/// A multi-source group that signals takes the same decision, whichever member
+/// signals, and no other multi-source group takes one.
+#[test]
+fn a_multi_source_group_that_signals_comes_with_its_wake_decision() {
+    let signalling: Vec<_> = shared::MULTI_GROUPS
+        .iter()
+        .filter(|g| g.signals)
+        .map(|g| (g.name, g.members[0].replay.target, g.indexing))
+        .collect();
+    assert_eq!(signalling, [("listing-supply", "ordering", false)]);
+    let contexts = &["MARKETPLACE", "ORDERING"][..];
+    let on = signalling_config("listing-supply", contexts, Some("on")).unwrap();
+    assert_eq!(
+        on.multi
+            .iter()
+            .map(|m| (m.group.name, m.wakes))
+            .collect::<Vec<_>>(),
+        [("listing-supply", true)]
+    );
+    assert_eq!(on.commit_wakes(), ["ordering"]);
+    let off = signalling_config("listing-supply", contexts, Some("off")).unwrap();
+    assert!(off.commit_wakes().is_empty());
+    for refused in [None, Some(""), Some("true")] {
+        assert!(signalling_config("listing-supply", contexts, refused).is_none());
+    }
+    let accounts = &["IDENTITY", "MARKETPLACE"][..];
+    let plain = signalling_config("account-page", accounts, None).unwrap();
+    assert!(plain.commit_wakes().is_empty());
+    assert!(signalling_config("account-page", accounts, Some("on")).is_none());
 }
 
 /// The registered support affected-line-amount group, which reads Ordering and

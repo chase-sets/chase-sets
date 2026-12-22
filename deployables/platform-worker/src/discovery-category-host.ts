@@ -14,9 +14,12 @@ import {
   isNativeSharedGroupName,
   NATIVE_SHARED_GROUPS,
   sharedGroupIndexingVariable,
+  sharedGroupAppends,
+  sharedGroupReacts,
   sharedGroupReadsIndexing,
   sharedGroupSocketVariable,
   sharedGroupSources,
+  sharedGroupWakesVariable,
   type NativeSharedGroupName,
 } from "./native-shared-groups";
 import type { ContextProjectionGroup } from "@chase-sets/bounded-context-runtime";
@@ -172,8 +175,9 @@ export const DISCOVERY_PICKER_PROJECTION_BINDING: ProjectionBinding = Object.fre
  * host attests its runner's replay contract (revision, subscription, checkpoint,
  * events and streams) in its fingerprint, so a subscription that drifted from
  * the native runner refuses rather than misapplies. A shared group reads its one
- * registered source through one subscription, and cascades only by the budget
- * its registry entry declares, which the subscription's chunk size must equal.
+ * registered source through one subscription, cascades only by the budget its
+ * registry entry declares, which the subscription's chunk size must equal, and is
+ * a reaction exactly when its entry says so.
  */
 export function sharedGroupBinding(
   projectionGroups: readonly ContextProjectionGroup[],
@@ -183,6 +187,7 @@ export function sharedGroupBinding(
   const sources = sharedGroupSources(name);
   const source = sources.length === 1 ? sources[0] : undefined;
   const cascadeBudget = sharedGroupCascadeBudget(name);
+  const reacts = sharedGroupReacts(name);
   const found = projectionGroups.filter(
     (group) =>
       group.targetContextName === registered.targetContextName && group.projectionName === registered.projectionName,
@@ -199,6 +204,7 @@ export function sharedGroupBinding(
     subscription.targetContextName !== registered.targetContextName ||
     subscription.projectionName !== registered.projectionName ||
     subscription.projectionCascadeChunkSize !== cascadeBudget ||
+    subscription.handlerKind !== (reacts ? "reaction" : "projection") ||
     !subscription.eventTypes?.length
   )
     throw new Error("Native shared group binding refused.");
@@ -214,6 +220,7 @@ export function sharedGroupBinding(
     ...(cascadeBudget === undefined ? {} : { cascadeBudget }),
     eventTypes: Object.freeze([...subscription.eventTypes]),
     ...(subscription.streamPrefixes ? { streamPrefixes: Object.freeze([...subscription.streamPrefixes]) } : {}),
+    ...(reacts ? { handlerKind: "reaction" as const } : {}),
   });
 }
 
@@ -424,11 +431,17 @@ export function categoryHostTargets(
 }
 
 /**
+ * Whether an append to this context's event store notifies the wake relay, as the
+ * worker's own event stores decide it. A reaction's host appends by the same rule.
+ */
+export type CommitWakes = (contextName: string) => boolean;
+
+/**
  * The host's whole environment: its socket (and the search socket with its alias
  * setting, the picker socket with its Collections binding and each selected
  * shared group's socket with the bindings of the contexts it reads and writes,
- * and the worker's marketplace indexing decision for a group that reads it),
- * its bindings and the CA selectors, nothing else.
+ * the worker's marketplace indexing decision for a group that reads it, and
+ * whether an appending group's appends notify the wake relay), its bindings and the CA selectors, nothing else.
  */
 export function categoryHostEnvironment(
   socket: string,
@@ -439,6 +452,7 @@ export function categoryHostEnvironment(
   picker?: Readonly<{ socket: string }>,
   shared: Readonly<Partial<Record<NativeSharedGroupName, string>>> = {},
   indexing?: boolean,
+  commitWakes?: CommitWakes,
 ) {
   const env: Record<string, string> = { DISCOVERY_CATEGORY_SOCKET: socket };
   if (search) {
@@ -454,6 +468,11 @@ export function categoryHostEnvironment(
     if (sharedGroupReadsIndexing(name)) {
       if (indexing === undefined) refused();
       env[sharedGroupIndexingVariable(name)] = indexing ? "on" : "off";
+    }
+    // Likewise a group that appends, with whether its target's appends notify the relay.
+    if (sharedGroupAppends(name)) {
+      if (!commitWakes) refused();
+      env[sharedGroupWakesVariable(name)] = commitWakes(NATIVE_SHARED_GROUPS[name].targetContextName) ? "on" : "off";
     }
   }
   // The host serves each service only with both its socket and its bindings, and
@@ -518,6 +537,8 @@ export type DiscoveryCategoryHostOptions = Readonly<{
    * required when a selected group reads it.
    */
   indexing?: boolean;
+  /** Which contexts' appends notify the wake relay; required when a selected group appends. */
+  commitWakes?: CommitWakes;
   /** A development stack's own host build and Postgres CA (see loadDiscoveryLocalHost). */
   local?: DiscoveryLocalHost;
   /** The platform a development stack's host runs on; the worker's own unless a test substitutes it. */
@@ -588,6 +609,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   const targets = categoryHostTargets(options.urls, picking, shared, options.environment ?? process.env);
   const indexing = options.indexing;
   if (indexing === undefined && shared.some(sharedGroupReadsIndexing)) refused();
+  if (!options.commitWakes && shared.some(sharedGroupAppends)) refused();
   // What each indexing group's host attests, so its dispatcher never trusts a pass
   // computed under another decision.
   const setting = (name: NativeSharedGroupName): GroupHostSetting | undefined =>
@@ -612,6 +634,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       picking ? { socket: names.pickerSocket } : undefined,
       names.shared,
       indexing,
+      options.commitWakes,
     );
   // Every socket this host binds, in its bind order.
   const sockets = () => [
@@ -1605,6 +1628,8 @@ export async function startDiscoveryCategoryNative(
      * that reads it (the market group).
      */
     indexing?: boolean;
+    /** Which contexts' appends notify the wake relay, for the host of a group that appends. */
+    commitWakes?: CommitWakes;
     /** A development stack's own host and CA; absent for every deployed worker. */
     local?: DiscoveryLocalHost;
     /** Test seams only; deployed wiring uses the image paths. */
@@ -1641,6 +1666,15 @@ export async function startDiscoveryCategoryNative(
         stage: "host",
       });
     shared = shared.filter((name) => !sharedGroupReadsIndexing(name));
+  }
+  // So is a group that appends only with the wake decision its appends follow.
+  if (!input.commitWakes && shared.some(sharedGroupAppends)) {
+    for (const name of shared.filter(sharedGroupAppends))
+      input.logger.error("Native group wake decision missing at boot; the TypeScript runner keeps the group.", {
+        type: `discovery-${name}-host.boot_refused`,
+        stage: "host",
+      });
+    shared = shared.filter((name) => !sharedGroupAppends(name));
   }
   if ((picker || shared.length > 0) && !input.local) {
     const accepted = (withPicker: boolean, groups: readonly NativeSharedGroupName[]) => {
@@ -1682,6 +1716,7 @@ export async function startDiscoveryCategoryNative(
       ...(picker ? { picker: true } : {}),
       ...(shared.length > 0 ? { shared } : {}),
       ...(input.indexing === undefined ? {} : { indexing: input.indexing }),
+      ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}),
       ...(input.local ? { local: input.local } : {}),
     };
     host = await startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission });

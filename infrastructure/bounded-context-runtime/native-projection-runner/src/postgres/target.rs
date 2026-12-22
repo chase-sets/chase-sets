@@ -64,6 +64,20 @@ impl<'a> Target<'a> {
         generation_sql: String,
         started_at: Option<String>,
     ) -> Result<Self, Error> {
+        // The incumbent applies a reaction's events one to a transaction, with
+        // no cascades: each ledger row holds one event's own positions.
+        if member.reaction
+            && (member.replay.checkpoint_stride.get() != 1
+                || !matches!(member.replay.cascades, Cascades::Disabled))
+        {
+            return Err(Error::Identity);
+        }
+        // An incomplete cascade would run its event's command again.
+        if member.signals
+            && (member.reaction || !matches!(member.replay.cascades, Cascades::Disabled))
+        {
+            return Err(Error::Identity);
+        }
         let generation = Self::generation(&session, &generation_sql, started_at.as_deref()).await?;
         Ok(Self {
             session,
@@ -360,7 +374,9 @@ impl<'a> Target<'a> {
             bounded,
         )
         .with_allowance(allowance)
-        .with_source(self.source.map(|s| (s, row)));
+        .with_source(self.source.map(|s| (s, row)))
+        .reacting(self.member.reaction)
+        .signalling(self.member.signals);
         let applied = self.member.apply(&mut handler, row).await;
         let refreshed = handler.refreshed();
         // A fact that applies clears nothing: the facts before a page's first
