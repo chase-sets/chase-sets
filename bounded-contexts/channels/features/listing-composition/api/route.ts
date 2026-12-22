@@ -139,7 +139,7 @@ function parseSettingsRequest(value: unknown) {
       titlePrefix: string(settings.titlePrefix),
       titleSuffix: string(settings.titleSuffix),
       descriptionFooter: string(settings.descriptionFooter),
-      categoryAllowlist: strings(settings.categoryAllowlist),
+      categoryAllowlist: settings.categoryAllowlist === null ? null : strings(settings.categoryAllowlist),
       excludedListingIds: strings(settings.excludedListingIds),
       publishQuantityCap: settings.publishQuantityCap == null ? null : integer(settings.publishQuantityCap),
       lowStockWithholdUnits: settings.lowStockWithholdUnits == null ? null : integer(settings.lowStockWithholdUnits),
