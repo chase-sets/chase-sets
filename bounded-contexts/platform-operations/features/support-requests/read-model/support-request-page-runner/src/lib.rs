@@ -13,12 +13,12 @@ use value::{Js, is, member, nullish, truthy};
 
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
-mod remedy;
-mod resolution;
+pub mod remedy;
+pub mod resolution;
 pub mod sql;
 #[cfg(test)]
 mod tests;
-mod value;
+pub mod value;
 
 use sql::*;
 

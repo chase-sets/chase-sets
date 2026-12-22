@@ -68,7 +68,13 @@
       "support": ["deployables/corten-pilot/scripts/smoke-market-support.mjs"]
     },
     "referenceDirectory": "artifacts/corten-pilot",
-    "requiredDimensions": ["viewport", "theme", "motion", "forcedColors", "state"]
+    "requiredDimensions": ["viewport", "theme", "motion", "forcedColors", "state"],
+    "captureMatrix": {
+      "viewports": ["320", "390", "768", "1280"],
+      "themes": ["light", "dark"],
+      "motion": ["reduce", "no-preference"],
+      "forcedColors": ["none", "active"]
+    }
   },
   "routes": [
     {
