@@ -136,18 +136,41 @@ export async function visibleChannelRecords(
  * limit, so any number of finished batches never hides an unfinished one. A confirmation is one
  * `confirmed` event or, when larger, a `confirmed-in-parts` event and the parts recorded with it, so
  * every part's packages are looked at.
+ *
+ * A batch with real labels bought in the last two weeks for packages not yet marked shipped is
+ * listed too, with how many. A package whose order was cancelled or changed since is not counted,
+ * and an older one is taken to have been shipped some other way.
  */
 export async function unfinishedPostageBatches(
   db: PgQueryable,
   input: Readonly<{ tenantId: string; accountId: string; limit: number }>,
-): Promise<string[]> {
+): Promise<{ id: string; toShipCount: number }[]> {
   const prefix = "fulfillment.channel-postage-batch-";
-  const { rows } = await db.query<{ stream_id: string }>(
-    `SELECT c.stream_id FROM event_store_events c
+  const { rows } = await db.query<{ stream_id: string; to_ship: number }>(
+    `WITH unshipped AS (
+       SELECT o.request_json->>'batch' AS batch, count(*)::int AS packages
+         FROM fulfillment_postage_label_operations o
+        WHERE o.seller_account_id=$2 AND o.subject_kind='channel-fulfillment-record'
+          AND o.operation_kind='purchase-usps-label' AND o.provider_mode='production'
+          AND o.status='effect-applied' AND o.updated_at > now() - interval '14 days'
+          AND o.request_json->>'combinedInto' IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM event_store_events e
+             WHERE e.stream_id='fulfillment.channel-package-' || o.subject_id
+               AND e.event_type='fulfillment.channel-package.dispatched')
+          AND NOT EXISTS (
+            SELECT 1 FROM event_store_events e
+             WHERE e.stream_id='fulfillment.channel-fulfillment-record-' || o.subject_id
+               AND e.event_type NOT IN ('fulfillment.channel-fulfillment-record.created',
+                                        'fulfillment.channel-fulfillment-record.snapshot-part',
+                                        'fulfillment.channel-fulfillment-record.label-attached'))
+        GROUP BY 1)
+     SELECT c.stream_id, COALESCE(u.packages, 0) AS to_ship FROM event_store_events c
+     LEFT JOIN unshipped u ON u.batch=c.payload->>'batch'
      WHERE c.tenant_id=$1 AND c.for_account_id=$2
        AND c.event_type IN ('fulfillment.channel-postage-batch.confirmed',
                             'fulfillment.channel-postage-batch.confirmed-in-parts')
-       AND EXISTS (
+       AND (u.packages > 0 OR EXISTS (
          SELECT 1 FROM event_store_events e
           CROSS JOIN LATERAL jsonb_array_elements(e.payload->'packages') pkg
           WHERE e.stream_id=c.stream_id AND e.tenant_id=c.tenant_id
@@ -159,11 +182,13 @@ export async function unfinishedPostageBatches(
                WHERE o.seller_account_id=$2 AND o.subject_kind='channel-fulfillment-record'
                  AND o.subject_id=pkg->>'recordId' AND o.operation_kind='purchase-usps-label'
                  AND o.request_json->>'batch'=c.payload->>'batch'
-                 AND o.status IN ('effect-applied','failed-safe')))
+                 AND o.status IN ('effect-applied','failed-safe'))))
      ORDER BY c.global_position DESC LIMIT $3`,
     [input.tenantId, input.accountId, input.limit],
   );
-  return rows.filter((row) => row.stream_id.startsWith(prefix)).map((row) => row.stream_id.slice(prefix.length));
+  return rows
+    .filter((row) => row.stream_id.startsWith(prefix))
+    .map((row) => ({ id: row.stream_id.slice(prefix.length), toShipCount: row.to_ship }));
 }
 
 /** The seller's selected records that are still theirs, active and in the caller's location scope. */

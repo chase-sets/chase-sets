@@ -14,7 +14,7 @@ import { ConnectorPairingError, type ConnectorAuthority, type ConnectorIdentity 
 import type { ConnectorPolicy } from "../domain/policy";
 import { decodeServedConnectorPolicy, deriveServedPolicyIdentity } from "../domain/served-policy-identity";
 import { recordConnectorHeartbeat } from "../read-model/liveness";
-import { changeDispatchWindow } from "../read-model/dispatch-window";
+import { changeDispatchWindow, historyReadLast } from "../read-model/dispatch-window";
 import {
   assertConnectorClaim,
   assertConnectorInbound,
@@ -345,6 +345,24 @@ export function createConnectorTransport(
             )
           : null;
       const permission = value.history;
+      const readSkus = async () =>
+        deps.skuReads &&
+        !reservation &&
+        dispatchWindows &&
+        !admission.paused &&
+        value.skuReads &&
+        value.maxOperations !== 0 &&
+        value.capabilities?.length
+          ? await claimSkuReads(input, value.skuReads, admission.pairingId, identify, deps.skuReads)
+          : null;
+      // Orders and card details take turns, so a long order import never holds up the listings review.
+      // Whichever is claimed first closes the connection's window to the other.
+      const skusFirst =
+        !reservation &&
+        permission === "granted" &&
+        value.skuReads === "granted" &&
+        (await historyReadLast(deps.db, input.connectionId));
+      const skusClaimed = skusFirst ? await readSkus() : null;
       const history =
         !reservation &&
         dispatchWindows &&
@@ -379,16 +397,7 @@ export function createConnectorTransport(
               identify,
             )
           : null;
-      const skuReads =
-        deps.skuReads &&
-        !reservation &&
-        dispatchWindows &&
-        !admission.paused &&
-        value.skuReads &&
-        value.maxOperations !== 0 &&
-        value.capabilities?.length
-          ? await claimSkuReads(input, value.skuReads, admission.pairingId, identify, deps.skuReads)
-          : null;
+      const skuReads = skusFirst ? skusClaimed : await readSkus();
       // One TCGplayer read per claim: market evidence waits while order history or SKU reads have work.
       const marketAccess = value.marketEvidence;
       const marketEvidence =

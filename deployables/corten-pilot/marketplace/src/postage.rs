@@ -53,7 +53,7 @@ pub struct PostageInput {
     pub weight: Vec<String>,
 }
 
-/// The ready orders still without a label, one page at a time, and the seller's unfinished batches.
+/// The ready orders still without a label, one page at a time, and the batches that still need the seller.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Choice {
@@ -63,7 +63,7 @@ pub struct Choice {
     pub unfinished: Vec<Unfinished>,
 }
 
-/// A recent batch with labels still to buy or being checked, found again without its link.
+/// A recent batch with labels still to buy, being checked or not marked shipped, found again without its link.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Unfinished {
@@ -71,6 +71,9 @@ pub struct Unfinished {
     pub package_count: u64,
     pub bought_count: u64,
     pub checking_count: u64,
+    /// Bought packages that are not marked shipped.
+    #[serde(default)]
+    pub to_ship_count: u64,
     pub orders: Vec<String>,
 }
 

@@ -52,3 +52,35 @@ export async function changeDispatchWindow(
   );
   return admitted.rows.length === 1;
 }
+
+/**
+ * Completes one read's hold on the connection's window (order history or card details) and reopens
+ * it after exactly `cooldownMs`. Unlike a write, a read needs no minimum here: the connector's own
+ * request budget already spaces every request to each TCGplayer host.
+ */
+export async function completeReadWindow(
+  db: PgQueryable,
+  connectionId: string,
+  pairingId: string,
+  read: Readonly<{ reservationId: string; nonce: string; cooldownMs: number }>,
+  at: Date,
+): Promise<boolean> {
+  const changed = await db.query(
+    `UPDATE channel_connector_dispatch_windows
+     SET completed = true, not_before = $5::timestamptz + $6::integer * interval '1 millisecond'
+     WHERE connection_id = $1 AND pairing_id = $2 AND reservation_id = $3 AND nonce = $4
+       AND NOT completed AND not_before > $5
+     RETURNING nonce`,
+    [connectionId, pairingId, read.reservationId, read.nonce, at, read.cooldownMs],
+  );
+  return changed.rows.length === 1;
+}
+
+/** Whether order history held the connection's window last, so card details should go first now. */
+export async function historyReadLast(db: PgQueryable, connectionId: string): Promise<boolean> {
+  const held = await db.query(
+    "SELECT 1 FROM channel_connector_dispatch_windows WHERE connection_id=$1 AND starts_with(reservation_id,'history:')",
+    [connectionId],
+  );
+  return held.rows.length > 0;
+}

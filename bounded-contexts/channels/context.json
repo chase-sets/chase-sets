@@ -584,7 +584,7 @@
     {
       "projectionName": "channel-tracking-writeback",
       "sourceContextNames": ["fulfillment"],
-      "ownedTables": ["channel_tracking_writeback_operations"],
+      "ownedTables": ["channel_tracking_writeback_operations", "channels_ebay_shipments"],
       "requiredDuringBootstrap": true,
       "resetStrategy": "replay-only"
     }
@@ -1026,6 +1026,21 @@
         "tests": [
           "bounded-contexts/channels/features/ebay-connection/tests/setup-location.test.ts",
           "bounded-contexts/channels/features/ebay-connection/tests/ebay-sandbox-setup-selection.db.test.ts"
+        ]
+      }
+    },
+    {
+      "id": "channels.ebay-order-shipped",
+      "owner": "channels",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": ["api-client:bounded-contexts/channels/features/ebay-orders/api/provider.ts:POST H6d738585d514#1"],
+      "visibleDestination": { "description": "The shipped package says it is updating eBay until eBay answers, and then that eBay has the shipment or what is left for the seller to do." },
+      "proof": {
+        "authoritativeResponse": "The worker sends it, not the seller's request. eBay's list of the order's shipments is read first, so a try whose answer was lost is not sent again, and the outcome is recorded once per try.",
+        "tests": [
+          "bounded-contexts/channels/features/ebay-orders/tests/ebay-shipments.test.ts",
+          "bounded-contexts/channels/features/ebay-orders/tests/ebay-orders.db.test.ts"
         ]
       }
     },

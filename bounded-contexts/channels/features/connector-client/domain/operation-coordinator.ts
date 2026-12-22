@@ -7,7 +7,8 @@ import { RetentionError } from "./raw-export-record";
 import { parseHistoryWork, readHistory, type HistoryCache } from "./history-read";
 import { admittedSkuRead, readSkus } from "./sku-read";
 import type { ConnectorRequestOptions } from "./connector-background-contract";
-import { parseSkuReadClaim, skuReadLeaseSeconds } from "../../connector-feed/domain/sku-reads";
+import { parseSkuReadClaim, skuReadLeaseSeconds, skuReadsAnswered } from "../../connector-feed/domain/sku-reads";
+import { historyReadAnswered } from "../../tcgplayer-orders/domain/history";
 import { TcgplayerCoolingDown, type createTcgplayerScheduler } from "./tcgplayer-scheduler";
 import { readSellerMarketEvidence } from "./market-evidence-read";
 import { createServerAuthorityFence, ServerAuthorityRefused } from "./server-authority-fence";
@@ -95,6 +96,8 @@ export type CoordinatorResult = Readonly<{
    * it was accepted. Without it, the platform refused the pairing's own claim or report.
    */
   inboundOnly?: true;
+  /** TCGplayer answered this run's order or card read and the platform took the answer: more may be due now. */
+  readAgain?: true;
 }>;
 type Ports = Readonly<{
   historyAccess?(): Promise<"granted" | "required" | undefined>;
@@ -111,9 +114,9 @@ type Ports = Readonly<{
   wait?(ms: number, signal: AbortSignal): Promise<void>;
   /**
    * Holds the browser worker alive and returns the release. Chrome ends an idle extension service worker
-   * 30 seconds after its last event or extension API call, and an in-flight fetch does not count, so a
-   * staged-import reservation holds it from preparation through its report, including floor waits, slow
-   * Staged reads and the reconciliation read. Issue: https://github.com/chase-sets/chase-sets/issues/12625
+   * 30 seconds after its last event or extension API call, and an in-flight fetch does not count, so each
+   * coordination holds it to the end: floor waits, slow Staged reads, export downloads and uploads, reports
+   * and seller reads. Issue: https://github.com/chase-sets/chase-sets/issues/12625
    */
   keepAlive?(): () => void;
   /** The extension-wide host scheduler. Every connector profile uses this shared scheduler. */
@@ -760,21 +763,6 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     );
   }
   async function process(
-    input: CoordinatorInput,
-    state: OperationJournal,
-    reservation: OperationReservation,
-  ): Promise<CoordinatorResult> {
-    const release =
-      executors.get(reservation.executorKey)?.providerRequests === "tcgplayer-staged-import"
-        ? ports.keepAlive?.()
-        : undefined;
-    try {
-      return await processReservation(input, state, reservation);
-    } finally {
-      release?.();
-    }
-  }
-  async function processReservation(
     input: CoordinatorInput,
     state: OperationJournal,
     reservation: OperationReservation,
@@ -1529,6 +1517,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       let inventoryClear: true | undefined;
       let needsHistoryAccess: boolean | undefined;
       let restoredHold: StagedHold | undefined;
+      let readAgain: true | undefined;
       const seen = new Set<string>();
       for (let count = 0; count < 8; count++) {
         if (input.reason === "unpair" || (await authority(input)) !== "paired-idle") break;
@@ -1548,11 +1537,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         }
         const available = await journal.capacity(input.connectionId);
         if ((await authority(input)) !== "paired-idle") break;
-        const idle =
-          input.reason === "work" &&
-          available > 0 &&
-          count === 0 &&
-          !state.reservations.some((row) => row.phase !== "acked");
+        const idle = available > 0 && count === 0 && !state.reservations.some((row) => row.phase !== "acked");
         const access = idle ? await ports.historyAccess?.() : undefined;
         // A history lease also holds the provider window. Don't take it when
         // we can't read: a local cooldown is not a missing or failed order.
@@ -1701,6 +1686,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                 if (admitted.status === 401) return { outcome: "invalid-credential" };
                 // Refused authorization ends this claim's remaining reads and answers, as an invalid credential does.
                 if (admitted.status === 403) return { outcome: "authorization-refused", inboundOnly: true };
+                if (admitted.ok && historyReadAnswered(result)) readAgain = true;
               }
             } catch {
               /* A bad history header or lost reply must not suppress an inventory hold. The lease expires on the server. */
@@ -1770,6 +1756,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                 );
                 if (admitted.status === 401) return { outcome: "invalid-credential" };
                 if (admitted.status === 403) return { outcome: "authorization-refused", inboundOnly: true };
+                if (admitted.ok && skuReadsAnswered(results)) readAgain = true;
               }
             } catch {
               /* Like history: never suppress an inventory hold. Unanswered SKUs are claimed again after their lease. */
@@ -1862,6 +1849,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         ...(inventoryClear ? { inventoryClear } : {}),
         ...(needsHistoryAccess === undefined ? {} : { needsHistoryAccess }),
         ...(restoredHold ? { stagedHold: restoredHold } : {}),
+        ...(readAgain ? { readAgain } : {}),
         ...(pollWindowSeconds === undefined ? {} : { pollWindowSeconds }),
       };
     } catch (error) {
@@ -1885,9 +1873,14 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       // Network readers may deliberately absorb transport failures. A wiring
       // bug must instead fail this coordinator and never report a false result.
       if (wiringError) throw wiringError;
-      const result = await coordinate(input);
-      if (wiringError) throw wiringError;
-      return result;
+      const release = ports.keepAlive?.();
+      try {
+        const result = await coordinate(input);
+        if (wiringError) throw wiringError;
+        return result;
+      } finally {
+        release?.();
+      }
     },
   };
 }

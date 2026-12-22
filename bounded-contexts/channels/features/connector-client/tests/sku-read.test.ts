@@ -120,7 +120,6 @@ async function fixture(
       return provider(request);
     },
   });
-  await coordinator.coordinate({ ...f.input, reason: "boot" });
   const lease = (ms: number) => {
     leaseMs = ms;
   };
@@ -162,7 +161,10 @@ describe("paired SKU reads", () => {
 
   it("reads the claimed product once without the seller's session, without waiting, and posts only each SKU's facts", async () => {
     const { f, coordinator, requests, wait } = await fixture("granted", () => Response.json(detail));
-    expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({ outcome: "ok" });
+    expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({
+      outcome: "ok",
+      readAgain: true,
+    });
     const reads = requests.filter((request) => request.url.startsWith("https://mp-search-api.tcgplayer.com/"));
     expect(reads.map((request) => [request.method, request.url, request.credentials, request.redirect])).toEqual([
       ["GET", "https://mp-search-api.tcgplayer.com/v2/product/610001/details", "omit", "error"],
@@ -227,7 +229,8 @@ describe("paired SKU reads", () => {
       { answeringMs: 20_000 },
     );
     until = new Date(f.now() + 20_000 + 60_000).toUTCString();
-    await coordinator.coordinate({ ...f.input, reason: "work" });
+    // Not answered: the next read waits for the next wake.
+    expect(await coordinator.coordinate({ ...f.input, reason: "work" })).not.toHaveProperty("readAgain");
     expect(await requests.at(-1)!.json()).toMatchObject({ inboundKind: "sku-facts/v1", retryAfterSeconds: 60 });
   });
 

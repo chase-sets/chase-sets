@@ -932,8 +932,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if uri.path() == "/api/marketplace/account/sales/channel-picks/session" && method == Method::POST {
         let sent: Value = serde_json::from_str(&body).unwrap();
         assert!(sent.get("detail").is_none(), "the API draws every allocation: {sent}");
-        // The second order names the case: `stale`, `down`, `legacy`, `shared` (in another saved
-        // list) or `max` (the largest list, 50,000 rows).
+        // The second order names the case: `stale`, `down`, `legacy`, `plain` (an item with no SKU,
+        // condition or printing), `shared` (in another saved list) or `max` (the largest list, 50,000 rows).
         let case = sent["recordIds"][1].as_str().unwrap_or_default().to_owned();
         if sent.get("counts").is_some() {
             assert_eq!(session, "shipper");
@@ -974,7 +974,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             }))
             .into_response();
         }
-        if !matches!(case.as_str(), "legacy" | "shared") {
+        if !matches!(case.as_str(), "legacy" | "plain" | "shared") {
             assert_eq!(sent["recordIds"], json!(["first", "second"]));
         }
         let picked = sent["counts"][0]["pickedQuantity"].as_u64().unwrap_or_default();
@@ -996,6 +996,11 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         });
         if case == "legacy" {
             row.as_object_mut().unwrap().remove("orderReferences");
+        }
+        if case == "plain" {
+            for blank in ["sku", "condition", "printing"] {
+                row[blank] = json!("");
+            }
         }
         row["allocations"] = json!([
             {"externalOrderReference":"SHOP-31","packageNumber":1,"quantity":2},
@@ -10703,7 +10708,12 @@ async fn pick_list_keeps_counts_through_search_pictures_and_shows_where_each_cop
     let (_, _, by_order) = pilot.send(post(uri, "shipper", &format!("{counted}&query=SHOP-32"), false)).await;
     let (status, _, legacy) = pilot.send(post(uri, "shipper", "order=first&order=legacy", false)).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(legacy.contains("Monkey D. Luffy"), "{legacy}");
+    assert!(legacy.contains("Monkey D. Luffy") && legacy.contains(">SKU 900987650<"), "{legacy}");
+    // An item with no SKU, condition or printing shows only what it has.
+    let (status, _, plain) = pilot.send(post(uri, "shipper", "order=first&order=plain", false)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(plain.contains("<span>English</span>") && plain.contains(r#"aria-label="Picked for Monkey D. Luffy""#), "{plain}");
+    assert!(!plain.contains(">SKU "), "{plain}");
     assert!(by_order.contains("Monkey D. Luffy") && !by_order.contains("No items match"));
     // A save keeps the rows of the search and view last asked for: what is still being typed or
     // chosen changes them only when the picker asks for it (Update list).
@@ -25564,7 +25574,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             if uri.query() == Some("publication=true") {
                 scopes.push("https://api.ebay.com/oauth/api_scope/sell.inventory");
                 scopes.push("https://api.ebay.com/oauth/api_scope/sell.listing.read");
-                scopes.push("https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly");
+                scopes.push("https://api.ebay.com/oauth/api_scope/sell.fulfillment");
             }
             Json(json!({ "environment": "sandbox", "scopes": scopes, "capabilities": [] })).into_response()
         }
@@ -26842,7 +26852,7 @@ async fn ebay_consent_says_what_it_allows_and_a_connection_its_state_for_who_may
         "Read your shipping, payment and return policies",
         "Read and update your eBay inventory and listings",
         "See all your active listings, so nothing is listed twice",
-        "See your eBay orders, so an item sold there leaves your stock here",
+        "See your eBay orders, so an item sold there leaves your stock here, and mark them shipped",
         "Exact eBay permissions",
         "sell.account.readonly",
         "Continue to eBay",
@@ -29447,16 +29457,28 @@ fn postage_api(action: &str, body: &str) -> Response {
     let records: Vec<String> =
         sent["recordIds"].as_array().map(|ids| ids.iter().map(|v| v.as_str().unwrap().to_owned()).collect()).unwrap_or_default();
     match action {
-        action if action.starts_with("packages/") => {
-            assert!(action.ends_with("/pack") || action.ends_with("/dispatch"), "unknown package action: {action}");
-            assert_eq!(sent["attempt"], "123e4567-e89b-42d3-a456-426614174000");
-            assert!(sent["expectedVersion"].is_number());
-            if action.ends_with("/dispatch") {
-                assert!(sent["idempotencyKey"].is_string());
-            } else {
-                assert_eq!(sent["mode"], "all");
+        // Packages 7 to 9 and one that has left the batch cannot ship, each for a reason of its own;
+        // the answer about package 6 is lost.
+        "packages/ship" => {
+            assert_eq!(sent["attempt"], "123e4567-e89b-42d3-a456-426614174555");
+            let named: Vec<&str> = sent["packageIds"].as_array().expect("the packages").iter().map(|id| id.as_str().unwrap()).collect();
+            if named.contains(&"pkg_6") {
+                return StatusCode::BAD_GATEWAY.into_response();
             }
-            Json(json!({"packageId":"pkg_1","version":1,"status":if action.ends_with("/pack") { "packed" } else { "dispatched" }})).into_response()
+            let left: Vec<Value> =
+                [("pkg_7", "changed"), ("pkg_8", "short"), ("pkg_9", "no-tracking"), ("pkg_gone", "test-label")]
+                    .into_iter()
+                    .filter(|(id, _)| named.contains(id))
+                    .map(|(id, reason)| json!({"packageId":id,"reason":reason}))
+                    .collect();
+            Json(json!({"shipped":named.len() - left.len(),"left":left})).into_response()
+        }
+        action if action.starts_with("packages/") => {
+            assert!(sent["expectedVersion"].is_number());
+            assert_eq!(action, "packages/pkg_3/write-back/cfr_57/retry");
+            assert_eq!(sent["attempt"], "123e4567-e89b-42d3-a456-426614174333");
+            assert!(sent["attemptKey"].is_string() && sent.get("idempotencyKey").is_none(), "{sent}");
+            Json(json!({"packageId":"pkg_3","version":5})).into_response()
         }
         "ready" => {
             let later = sent["cursor"].is_string();
@@ -29466,7 +29488,7 @@ fn postage_api(action: &str, body: &str) -> Response {
                 "items":if later { json!([order('c', "SHOP-62")]) } else { json!([order('a', "SHOP-51"), order('b', "SHOP-52")]) },
                 "nextCursor":if later { Value::Null } else { json!("0".repeat(128)) },
                 "unfinished":if later { json!([]) } else { json!([{
-                    "attempt":"123e4567-e89b-42d3-a456-426614174000","packageCount":5,"boughtCount":3,"checkingCount":1,
+                    "attempt":"123e4567-e89b-42d3-a456-426614174000","packageCount":5,"boughtCount":3,"checkingCount":1,"toShipCount":2,
                     "orders":["SHOP-41","SHOP-42","SHOP-43","SHOP-44","SHOP-45"]
                 }]) }
             }))
@@ -29533,6 +29555,53 @@ fn postage_api(action: &str, body: &str) -> Response {
             ]
         }))
         .into_response(),
+        // A shipped batch whose channels answered in every way they can.
+        "documents" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174333" => {
+            let order = |digits: &str, provider: &str, state: &str| {
+                json!({"externalOrderReference":format!("SHOP-{digits}"),"lines":[],
+                    "channel":{"recordId":format!("cfr_{digits}"),"providerKey":provider,"state":state}})
+            };
+            let shipped = |number: u64, orders: Value| {
+                json!({"number":number,"packageId":format!("pkg_{number}"),"packageVersion":4,"shipped":true,
+                    "trackingNumber":format!("940011{number}"),"shipTo":null,"shipFrom":null,"state":"bought",
+                    "labelUrl":format!("https://labels.test/{number}.pdf"),"orders":orders})
+            };
+            Json(json!({
+                "attempt":"123e4567-e89b-42d3-a456-426614174333","packageCount":6,"labelCount":6,"testLabelCount":0,"labelsReady":true,
+                "omittedCount":0,"toMarkShippedCount":4,"sheets":[{"size":"4x6","mode":"production","count":6,"testCount":0}],
+                "packages":[
+                    shipped(1, json!([order("51", "ebay", "sent")])),
+                    shipped(2, json!([order("52", "tcgplayer", "sending")])),
+                    shipped(3, json!([order("56", "ebay", "sent"), order("57", "ebay", "refused")])),
+                    shipped(4, json!([order("58", "ebay", "reconnect")])),
+                    shipped(5, json!([order("59", "tcgplayer", "check")])),
+                    shipped(6, json!([order("60", "ebay", "manual")]))
+                ]
+            }))
+            .into_response()
+        }
+        // A printed batch on its way out: package 1 has shipped, 2 has a test label and the rest are ready to go.
+        "documents" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174555" => {
+            let packages: Vec<Value> = (1..=9)
+                .map(|number: u64| {
+                    let mut package = json!({"number":number,"packageId":format!("pkg_{number}"),"packageVersion":0,"shipTo":null,
+                        "shipFrom":null,"state":"bought","labelUrl":format!("https://labels.test/{number}.pdf"),
+                        "orders":[{"externalOrderReference":format!("SHOP-7{number}"),"lines":[]}]});
+                    match number {
+                        1 => package["shipped"] = json!(true),
+                        2 => package["testLabel"] = json!(true),
+                        _ => package["canShip"] = json!(true),
+                    }
+                    package
+                })
+                .collect();
+            Json(json!({
+                "attempt":"123e4567-e89b-42d3-a456-426614174555","packageCount":9,"labelCount":8,"testLabelCount":1,"labelsReady":false,
+                "omittedCount":0,"packages":packages,
+                "sheets":[{"size":"4x6","mode":"production","count":8,"testCount":0}]
+            }))
+            .into_response()
+        }
         "labels" if sent.get("part").is_some() => {
             assert_eq!(sent["part"], 2, "only a later part is named: {sent}");
             ([("content-type", "application/pdf"), ("x-label-count", "100")], "%PDF-1.4 stand-in part").into_response()
@@ -29549,7 +29618,7 @@ fn postage_api(action: &str, body: &str) -> Response {
                         {"externalOrderReference":"SHOP-51","lines":lines("Charizard ex")},
                         {"externalOrderReference":"SHOP-55","lines":lines("Pikachu")}
                     ]},
-                    {"number":2,"packageId":"pkg_2","packageVersion":0,"packingState":"awaiting-packing","shipTo":to,"shipFrom":null,"state":"bought","labelUrl":"https://labels.test/2.pdf","orders":[
+                    {"number":2,"packageId":"pkg_2","packageVersion":0,"shipTo":null,"shipFrom":null,"state":"bought","labelUrl":"https://labels.test/2.pdf","orders":[
                         {"externalOrderReference":"SHOP-52","lines":lines("Mew")}
                     ]}
                 ]
@@ -29621,6 +29690,10 @@ async fn buying_labels_reviews_one_total_and_buys_with_one_confirm() {
     assert!(choose.contains("batch=123e4567-e89b-42d3-a456-426614174000") && shown.contains("Show more orders"));
     let (_, _, viewer) = pilot.send(get(uri, Some("tracker"))).await;
     assert!(viewer.contains("Ask the account owner to buy labels.") && !viewer.contains("Review labels"), "{viewer}");
+    // A batch with labels to hand over links straight to where they are marked shipped.
+    let to_ship = r#"href="/account/sales/shipments/postage/documents?batch=123e4567-e89b-42d3-a456-426614174000#"#;
+    assert!(choose.contains(to_ship) && shown.contains("Mark 2 packages shipped"), "{choose}");
+    assert!(!viewer.contains(to_ship), "{viewer}");
     assert!(!viewer.contains("Show more orders"), "{viewer}");
     let more = format!("step=more&order={a}&order={b}&cursor={}", "0".repeat(128));
     let (status, _, next) = pilot.send(post(uri, "shipper", &more, false)).await;
@@ -29788,18 +29861,10 @@ async fn printing_a_label_batch_lists_labels_in_package_order_and_one_slip_per_p
     assert_eq!(page.matches("<article").count(), 2, "{page}");
     assert!(shown.contains("Order SHOP-51") && shown.contains("Charizard ex") && shown.contains("Order SHOP-55"), "{shown}");
     assert!(shown.contains("Pikachu") && shown.contains("Pat Buyer") && shown.contains("Apt 2") && shown.contains("Card Shop"));
+    // The second package's channel did not give its address, so only its label shows it.
+    assert_eq!(shown.matches("Ship to").count(), 1, "{shown}");
     assert!(page.contains(r#"data-format="thermal-4x6""#) && shown.contains("Print packing slips"), "{page}");
-    assert!(shown.contains("Pack package"), "the bought package has a one-tap pack action: {shown}");
-    assert!(!shown.contains("Mark shipped"), "an unpacked package cannot dispatch: {shown}");
-    let (status, _, packed) = pilot
-        .send(post(
-            "/account/sales/shipments/postage/documents/package/pkg_2/pack",
-            "shipper",
-            "batch=123e4567-e89b-42d3-a456-426614174000&expectedVersion=0&idempotencyKey=123e4567-e89b-42d3-a456-426614174000",
-            false,
-        ))
-        .await;
-    assert_eq!(status, StatusCode::SEE_OTHER, "{packed}");
+    assert!(!shown.contains("Mark shipped") && !shown.contains("Mark as shipped"), "nothing here can ship: {shown}");
     assert!(!shown.contains('$') && shown.contains("No prices are shown on this slip."), "slips carry no prices: {shown}");
     let (_, _, letter) = pilot.send(get(uri, Some("shipper"))).await;
     assert!(letter.contains(r#"data-format="letter""#), "{letter}");
@@ -29951,6 +30016,119 @@ async fn printing_a_label_batch_opens_each_label_size_as_one_pdf() {
         .send(get(&format!("/account/sales/shipments/postage/labels?batch={batch}&size=4x6&mode=sandbox"), Some("shipper")))
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{unknown_mode}");
+}
+
+#[tokio::test]
+async fn a_whole_batch_is_marked_shipped_at_once_and_names_what_it_could_not() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/shipments/postage/documents?batch=123e4567-e89b-42d3-a456-426614174555&format=thermal-4x6";
+    let (status, _, page) = pilot.send(get(uri, Some("shipper"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let shown = text(&page);
+    assert!(shown.contains("1 of 9 packages are marked shipped."), "{shown}");
+    assert!(shown.contains("7 packages have their labels and are not marked shipped yet."), "{shown}");
+    let form = page.split("<form").find(|form| form.contains(r#"type="checkbox""#)).expect("the batch's form").to_owned();
+    // Every package that can go is chosen, folded until the seller wants to leave some out.
+    assert!(form.contains(r#"method="post""#) && form.contains("format=thermal-4x6"), "{form}");
+    assert_eq!(form.matches(r#"type="checkbox""#).count(), 7, "{form}");
+    assert_eq!(form.matches(" checked").count(), 7, "{form}");
+    assert!(
+        !form.contains("<details open") && !form.contains(r#"value="pkg_1""#) && !form.contains(r#"value="pkg_2""#),
+        "{form}"
+    );
+    // One package can go on its own, from its place in the list of labels.
+    let labels = page.split("<ol").nth(1).and_then(|list| list.split("</ol>").next()).expect("the labels");
+    assert_eq!(text(labels).matches("Mark shipped").count(), 7, "{labels}");
+    assert!(labels.contains(r#"type="hidden" name="package" value="pkg_3""#), "{labels}");
+
+    let (status, headers, sent) = pilot.send(post(uri, "shipper", "package=pkg_3&package=pkg_4", false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{sent}");
+    assert_eq!(headers["location"], uri);
+
+    let (status, _, left) =
+        pilot.send(post(uri, "shipper", "package=pkg_3&package=pkg_7&package=pkg_8&package=pkg_9&package=pkg_gone", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{left}");
+    let words = text(left.split(r#"role="alert""#).nth(1).and_then(|part| part.split("</div>").next()).expect("the notice"));
+    for said in [
+        "4 packages were not marked shipped.",
+        "Package 7 of 9: Order SHOP-77. Its orders or label changed. Check it, then try again.",
+        "Package 8 of 9: Order SHOP-78. Not all of its items are packed.",
+        "Package 9 of 9: Order SHOP-79. Its label has no tracking number.",
+        "A package no longer in this batch. Its label is a test label, not valid for shipping.",
+    ] {
+        assert!(words.contains(said), "{said}: {words}");
+    }
+    let (status, _, none) = pilot.send(post(uri, "shipper", "", false)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{none}");
+    assert!(text(&none).contains("Choose at least one package to mark shipped."), "{none}");
+    let (status, _, lost) = pilot.send(post(uri, "shipper", "package=pkg_6", false)).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{lost}");
+    assert!(text(&lost).contains("We couldn’t confirm that every package was marked shipped."), "{lost}");
+    let missing = "/account/sales/shipments/postage/documents?batch=nope";
+    let (status, _, _) = pilot.send(post(missing, "shipper", "package=pkg_3", false)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Someone who may only see shipments sees where each package stands and nothing to press.
+    let (status, _, reader) = pilot.send(get(uri, Some("tracker"))).await;
+    assert_eq!(status, StatusCode::OK, "{reader}");
+    assert!(text(&reader).contains("1 of 9 packages are marked shipped.") && !reader.contains(r#"name="package""#), "{reader}");
+    let (status, _, _) = pilot.send(post(uri, "tracker", "package=pkg_3", false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_shipped_batch_says_what_each_channel_knows_and_what_is_left_to_do() {
+    let pilot = Pilot::new().await;
+    let batch = "123e4567-e89b-42d3-a456-426614174333";
+    let uri = format!("/account/sales/shipments/postage/documents?batch={batch}");
+    let (status, _, page) = pilot.send(get(&uri, Some("shipper"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let shown = text(&page);
+    assert!(shown.contains("4 shipped orders still need to be marked shipped on their channel. See below."), "{shown}");
+    let list = page.split("<details").find(|part| part.contains("https://labels.test/1.pdf")).expect("the packages");
+    assert!(list.split('>').next().unwrap().contains(" open"), "the packages show when something is left: {list}");
+    // One quiet line when the channel has it or is being told.
+    let package = |number: u64| {
+        let from = list.split(&format!("https://labels.test/{number}.pdf")).nth(1).expect("the package");
+        from.split("</li>").next().unwrap().to_owned()
+    };
+    for (number, note) in [(1, "Marked shipped on eBay"), (2, "Shipped. Updating TCGplayer.")] {
+        let html = package(number);
+        assert!(text(&html).contains(note) && !html.contains("<form") && !html.contains("940011"), "{html}");
+    }
+    // Of a combined package only the order that is left, with its tracking number and one action.
+    let refused = package(3);
+    let words = text(&refused);
+    assert!(words.contains("Order SHOP-57") && !words.contains("Order SHOP-56") && words.contains("9400113"), "{words}");
+    assert!(words.contains("eBay did not accept this shipment. Try again, or mark it shipped there."), "{words}");
+    assert!(refused.contains(r#"action="/account/sales/shipments/postage/documents/package/pkg_3/retry""#), "{refused}");
+    assert_eq!(hidden(&refused, "record"), "cfr_57");
+    let reconnect = package(4);
+    assert!(text(&reconnect).contains("eBay needs your permission to mark orders shipped. Reconnect it, then try again."));
+    assert!(reconnect.contains(r#"href="/account/channels""#) && reconnect.contains("<form"), "{reconnect}");
+    for (number, note) in
+        [(5, "Check that TCGplayer shows this order as shipped."), (6, "Mark this order shipped on eBay yourself.")]
+    {
+        let html = package(number);
+        let words = text(&html);
+        assert!(words.contains(note) && words.contains(&format!("940011{number}")) && !html.contains("<form"), "{html}");
+    }
+
+    // Each attempt has a key of its own, so eBay is asked again and not told twice.
+    let key = hidden(&refused, "idempotencyKey");
+    assert_ne!(key, hidden(&reconnect, "idempotencyKey"));
+    let retry = "/account/sales/shipments/postage/documents/package/pkg_3/retry";
+    let form = |record: &str| format!("batch={batch}&record={record}&expectedVersion=4&idempotencyKey={key}");
+    let (status, headers, sent) = pilot.send(post(retry, "shipper", &form("cfr_57"), false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{sent}");
+    assert_eq!(headers["location"], uri.as_str());
+    let elsewhere = "/account/sales/shipments/postage/documents/package/pkg_3/pack";
+    let (status, _, page) = pilot.send(post(elsewhere, "shipper", &form("cfr_57"), false)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "only a retry goes through here: {page}");
+    for record in ["", "..%2Fdispatch", "cfr_57%3Fx"] {
+        let (status, _, page) = pilot.send(post(retry, "shipper", &form(record), false)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{record}: {page}");
+    }
 }
 
 #[tokio::test]

@@ -531,16 +531,18 @@ fn Sheet<'a>(t: Pilot, rows: &'a [&'a Row]) -> impl Render {
 
 #[component(css = PickPage)]
 fn Identity<'a>(t: Pilot, row: &'a Row) -> impl Render {
-    let variant = row
-        .printing
-        .iter()
-        .chain(row.language.iter())
-        .fold(row.condition.clone(), |first, second| t.picks_variant(pilot::PicksVariant { first, second }).to_string());
+    // An item without a condition or printing, such as a sealed box, has nothing to say about it.
+    let variant = [Some(&row.condition), row.printing.as_ref(), row.language.as_ref()]
+        .into_iter()
+        .flatten()
+        .filter(|detail| !detail.is_empty())
+        .cloned()
+        .reduce(|first, second| t.picks_variant(pilot::PicksVariant { first, second }).to_string());
     html! {
         <div class={Field}>
             <strong>{&row.item_title}</strong>
-            <span>{variant}</span>
-            <span class={Muted}>{t.picks_sku(&row.sku)}</span>
+            if let Some(variant) = variant { <span>{variant}</span> }
+            if !row.sku.is_empty() { <span class={Muted}>{t.picks_sku(&row.sku)}</span> }
             if let Some(block) = &row.blocker {
                 <div class={Warning}>
                     <strong>{&block.reason}</strong>
@@ -560,7 +562,11 @@ fn Identity<'a>(t: Pilot, row: &'a Row) -> impl Render {
 fn Counts<'a>(t: Pilot, row: &'a Row, can_update: bool) -> impl Render {
     let f = PickInput::FIELDS;
     let (picked, missing, warning) = refs();
-    let item = t.picks_variant(pilot::PicksVariant { first: &row.item_title, second: &row.sku }).to_string();
+    let item = if row.sku.is_empty() {
+        row.item_title.clone()
+    } else {
+        t.picks_variant(pilot::PicksVariant { first: &row.item_title, second: &row.sku }).to_string()
+    };
     html! {
         <div class={Field}>
             <input type="hidden" name={f.row} value={&row.row_id}>

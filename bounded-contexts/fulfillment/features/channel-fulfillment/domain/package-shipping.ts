@@ -1,4 +1,4 @@
-import type { ChannelFulfillmentRecordSnapshot } from "@chase-sets/event-core/public-event-payloads";
+import type { ChannelFulfillmentRecordSnapshot, TrackedChannel } from "@chase-sets/event-core/public-event-payloads";
 import type { PostageBatchPackage } from "../api/postage-contract";
 
 /**
@@ -120,6 +120,10 @@ export type PackageShippingErrorCode =
   | "tracking-required"
   | "write-back-retry-not-allowed"
   | "test-label-not-dispatchable";
+
+/** Chase Sets can give this channel an order's tracking number. */
+export const isTrackedChannel = (providerKey: string): providerKey is TrackedChannel =>
+  providerKey === "tcgplayer" || providerKey === "ebay";
 
 function fail(code: PackageShippingErrorCode, message: string): never {
   throw new PackageShippingError(code, message);
@@ -278,13 +282,15 @@ export function dispatchChannelPackage(
     if (!member.trackingEligible) {
       if (hasHistory(member, label.labelReference)) return member;
       const reason =
-        member.mailpieceClass !== "letter"
-          ? "mailpiece-class-unavailable"
-          : member.orderValueCents === null || member.orderValueCents === undefined
-            ? "order-value-unavailable"
-            : member.orderValueCents >= 5000
-              ? "letter-value-limit"
-              : undefined;
+        member.providerKey !== "tcgplayer"
+          ? "connector-capability-unavailable"
+          : member.mailpieceClass !== "letter"
+            ? "mailpiece-class-unavailable"
+            : member.orderValueCents === null || member.orderValueCents === undefined
+              ? "order-value-unavailable"
+              : member.orderValueCents >= 5000
+                ? "letter-value-limit"
+                : undefined;
       if (reason) {
         return {
           ...member,
@@ -329,7 +335,7 @@ export function dispatchChannelPackage(
     if (hasHistory(member, label.labelReference)) return member;
     if (!trackingIdentifier) fail("tracking-required", "Every tracked order needs the package tracking identifier.");
     const reason =
-      !member.connectionId || member.providerKey !== "tcgplayer"
+      !member.connectionId || !isTrackedChannel(member.providerKey)
         ? "connector-capability-unavailable"
         : !label.carrierName
           ? "carrier-unavailable"
@@ -445,7 +451,7 @@ export function retryRejectedTrackingWriteBack(
       !pkg.label.carrierName ||
       !["USPS", "UPS", "FedEx"].includes(pkg.label.carrierName) ||
       !member.connectionId ||
-      member.providerKey !== "tcgplayer")
+      !isTrackedChannel(member.providerKey))
   )
     fail("tracking-required", "A tracking retry needs the existing label identifier and carrier.");
   const nextHistory: PackageWriteBackHistory = {

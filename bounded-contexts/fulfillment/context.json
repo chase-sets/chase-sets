@@ -364,6 +364,16 @@
       "purpose": "Match each accepted channel SKU to its exact Catalog product and option labels."
     },
     {
+      "portName": "channelPickHeldResolver",
+      "providedBy": "platform-api",
+      "purpose": "List the seller's channel orders that need them before they can be prepared here."
+    },
+    {
+      "portName": "channelShipToResolver",
+      "providedBy": "platform-api",
+      "purpose": "Read a buyer's address from the channel that keeps it, for one label or slip, without storing it."
+    },
+    {
       "portName": "postagePolicyResolver",
       "providedBy": "platform-api",
       "purpose": "Read Ordering's active postage policy when a channel record is first committed."
@@ -712,15 +722,16 @@
       "strategy": "snapshot-return",
       "surfaces": [
         "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/package-route.ts:POST /:packageId/pack",
-        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/package-route.ts:POST /:packageId/dispatch"
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/package-route.ts:POST /ship"
       ],
       "visibleDestination": {
-        "description": "The seller receives the package's current packed and dispatched state, including each member order's write-back status."
+        "description": "The seller receives how many packages are now marked shipped and why any other was left, and the batch's documents show each package's state from its committed events."
       },
       "proof": {
-        "authoritativeResponse": "Pack and dispatch append the package facts with the named expected version and return the rebuilt package state. Dispatch refuses unpacked packages and records one durable connector write-back intent per eligible member order; retries with the same idempotency key return the existing result.",
+        "authoritativeResponse": "Pack appends the package's packed fact at the named expected version. Ship commits each named package on its own in one append: packed if it was not, dispatched, and the dispatch of every order it holds, with one durable connector write-back intent per eligible order. A package that is short, changed, or without a real label is left with its reason while the others ship, and one already shipped counts as shipped, so repeating the request ships nothing twice.",
         "tests": [
           "bounded-contexts/fulfillment/features/channel-fulfillment/tests/package-route.test.ts",
+          "bounded-contexts/fulfillment/features/channel-fulfillment/tests/postage.test.ts",
           "bounded-contexts/fulfillment/features/channel-fulfillment/tests/package-lifecycle.db.test.ts"
         ]
       }
