@@ -1011,6 +1011,8 @@ describe("Discovery category host configuration", () => {
       "founder-number",
       "case-opening",
       "case-delivery",
+      "reserve-outcome",
+      "payment-capture",
       "order-page",
       "ship-cancel",
       "hold-facts",

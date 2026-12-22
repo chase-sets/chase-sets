@@ -1567,7 +1567,9 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
             "founders-window",
             "founder-number",
             "case-opening",
-            "case-delivery"
+            "case-delivery",
+            "reserve-outcome",
+            "payment-capture"
         ]
     );
     let group = shared::GROUPS.iter().find(|g| g.reaction).unwrap();
@@ -1639,6 +1641,7 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
     use chase_sets_marketplace_listing_moderation_runner as listings;
     use chase_sets_marketplace_review_moderation_runner as moderation;
     use chase_sets_marketplace_review_support_runner as runner;
+    use chase_sets_ordering_order_outcome_runner as orders;
     const OPERATIONS: &str = "PLATFORM_OPERATIONS";
     for (name, source, target, replay) in [
         (
@@ -1695,6 +1698,18 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
             "NOTIFICATIONS",
             "customer-feedback",
             &cases::DELIVERY_REPLAY,
+        ),
+        (
+            "reserve-outcome",
+            "INVENTORY",
+            "ordering",
+            &orders::RESERVATION_REPLAY,
+        ),
+        (
+            "payment-capture",
+            "PAYMENTS",
+            "ordering",
+            &orders::PAYMENT_REPLAY,
         ),
     ] {
         let owner = target.to_ascii_uppercase().replace('-', "_");

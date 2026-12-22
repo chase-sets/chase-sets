@@ -1690,6 +1690,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-ordering-order-outcome-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-ordering-support-cancellation-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-ordering-order-page-runner"
 version = "0.1.0"
 dependencies = [
@@ -2005,6 +2016,7 @@ dependencies = [
  "chase-sets-ordering-marketplace-supply-runner",
  "chase-sets-ordering-money-timeline-runner",
  "chase-sets-ordering-order-email-runner",
+ "chase-sets-ordering-order-outcome-runner",
  "chase-sets-ordering-order-page-runner",
  "chase-sets-ordering-postage-policy-runner",
  "chase-sets-ordering-review-opportunity-runner",

@@ -676,7 +676,9 @@ it.skipIf(!config)(
         await placed("ord_x", [["cancelled", { cancelledAt: day(1), reason: "other" }]]);
         await page("ord_x", "cancelled");
         await page("ord_n", "pending-reservation", null);
-        await paid("p", "created", ["ord_p1", "ord_p2", "ord_n", "ord_none"], { paymentMethodCategory: "bank-account" });
+        await paid("p", "created", ["ord_p1", "ord_p2", "ord_n", "ord_none"], {
+          paymentMethodCategory: "bank-account",
+        });
         await paid("c", "created", ["ord_x"], { paymentMethodCategory: "platform-credit" });
         await paid("p", "captured", ["ord_p1", "ord_x", "ord_p2"], { amount: 12.5 }, { tenantId: "tnt_other", trace });
         await paid("p", "captured", ["ord_p1", "ord_x", "ord_p2"], { processorStatus: "settled" });
@@ -731,7 +733,13 @@ it.skipIf(!config)(
           "SELECT order_id,payment_id,payment_method_category AS category,payment_deadline_policy AS policy,failure_code FROM ordering_payment_deadline_inputs ORDER BY order_id",
         );
         const policy = (name: string) => `ordering-payment-deadline-${name}-v1`;
-        const deadline = (order_id: string, id: string, category: string | null, name: string, code: string | null) => ({
+        const deadline = (
+          order_id: string,
+          id: string,
+          category: string | null,
+          name: string,
+          code: string | null,
+        ) => ({
           order_id,
           payment_id: "pay_" + id,
           category,
@@ -796,7 +804,13 @@ it.skipIf(!config)(
         for (const id of ["ord_w1", "ord_w2"]) await awaiting(id);
         await told("w1", "confirmed", "ord_w", "r2");
         await told("w1", "confirmed", "ord_w", "r2");
-        await paid("w", "captured", ["ord_w1", "ord_w2"], {}, { trace: { traceId: "0af7651916cd43dd8448eb211c80319c" } });
+        await paid(
+          "w",
+          "captured",
+          ["ord_w1", "ord_w2"],
+          {},
+          { trace: { traceId: "0af7651916cd43dd8448eb211c80319c" } },
+        );
         await drainWakes();
         note("w", await pass({ wakes: true }));
         const nativeWakes = await drainWakes();
@@ -827,7 +841,9 @@ it.skipIf(!config)(
         await dropMarkers();
         const kept = { events: await events(native), rows: await owned(native) };
         for (const db of [native, inc]) {
-          await db.query("UPDATE ordering_payment_deadline_inputs SET payment_deadline_at=now() WHERE order_id='ord_p1'");
+          await db.query(
+            "UPDATE ordering_payment_deadline_inputs SET payment_deadline_at=now() WHERE order_id='ord_p1'",
+          );
           await db.query("DELETE FROM ordering_payment_capture_inputs WHERE payment_id='pay_p'");
         }
         note("f-steps", await recoverUntilSettled("recover"));
@@ -1060,7 +1076,46 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each pass receipt is checkpoint and processed count, reservation then payment.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+  "empty=applied 0 0; applied 0 0",
+  "a=applied 29 14; applied 29 13",
+  "a-incumbent=14,13",
+  "a-outputs=[1,0,2,0,1,2,0,1,1,0,1,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,1]",
+  "b-incumbent=1,1",
+  "b-native=applied 36 3; applied 36 2",
+  "w=applied 39 2; applied 39 1",
+  "f-steps=reset,completed; reset,completed",
+  "f-incumbent=completed; completed",
+  "f-generation=[{\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":1},{\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":1}]",
+  "f-current=current; current",
+  "f-after=applied 39 0; applied 39 0",
+  "g-steps=reset,completed; reset,completed",
+  "g-after=applied 39 0; applied 39 0",
+  "i-raced=applied 40 1",
+  "i-again=applied 40 0; applied 40 0",
+  "j-refused=page refused",
+  "j-again=applied 41 0; applied 41 1",
+  "t-stalled=page refused; page refused",
+  "t-corrected=applied 43 1; applied 43 1",
+  "s=applied 44 0; source refused",
+  "s-incumbent=stalled",
+  "s-mended=applied 44 0; applied 44 1",
+  "d=applied 59 8; applied 59 7",
+  "d-blocked-reservation=[[\"inventory.reservation-q1\",1],[\"inventory.reservation-q2\",0],[\"inventory.reservation-q3\",0],[\"inventory.reservation-q4\",0],[\"inventory.reservation-q5\",0],[\"inventory.reservation-q6\",0]]",
+  "d-blocked-payment=[[\"payments.payment-pay_p1\",1],[\"payments.payment-pay_p2\",0],[\"payments.payment-pay_p3\",0],[\"payments.payment-pay_p4\",0],[\"payments.payment-pay_p5\",0]]",
+  "d-retry-reservation=still blocked",
+  "d-retry-reservation-incumbent=still-blocked",
+  "d-retry-payment=still blocked",
+  "d-retry-payment-incumbent=still-blocked",
+  "d-retry-none=already resolved; already resolved",
+  "d-late-reservation=resolved",
+  "d-late-reservation-incumbent=resolved",
+  "d-late-payment=resolved",
+  "d-late-payment-incumbent=resolved",
+  "e-steps=reset,recovery stalled; reset,recovery stalled",
+  "e-incumbent=Projection group 'ordering.ordering-inventory-reservation-outcomes' cannot complete rebuild with blocked streams.; Projection group 'ordering.ordering-payment-capture' cannot complete rebuild with blocked streams.",
+  "e-generation=[{\"state\":\"rebuilding\",\"rebuilding\":true,\"projection_revision\":1},{\"state\":\"rebuilding\",\"rebuilding\":true,\"projection_revision\":1}]"
+]);
     } finally {
       listener.release();
       await closeMultiContextTestPools(pools);

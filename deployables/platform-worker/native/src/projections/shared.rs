@@ -263,6 +263,14 @@ groups! {
         group: Delivery, replay: DELIVERY_REPLAY,
         reaction: DeliveryRecording,
         streams: &[];
+    "reserve-outcome" => chase_sets_ordering_order_outcome_runner,
+        group: Reservation, replay: RESERVATION_REPLAY,
+        reaction: ReservationOutcomes,
+        streams: &[];
+    "payment-capture" => chase_sets_ordering_order_outcome_runner,
+        group: Payment, replay: PAYMENT_REPLAY,
+        reaction: PaymentCapture,
+        streams: &[];
     "order-page" => chase_sets_ordering_order_page_runner,
         group: Orders, replay: ORDER_REPLAY,
         signals: Orders,

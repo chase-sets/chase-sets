@@ -289,6 +289,18 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "notifications",
     reaction: true,
   }),
+  "reserve-outcome": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-inventory-reservation-outcomes",
+    sourceContextName: "inventory",
+    reaction: true,
+  }),
+  "payment-capture": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-payment-capture",
+    sourceContextName: "payments",
+    reaction: true,
+  }),
   // Both signal: the end of an Open Order appends its seller's capacity crossing.
   "order-page": Object.freeze({
     targetContextName: "ordering",
