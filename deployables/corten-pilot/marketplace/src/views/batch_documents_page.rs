@@ -203,7 +203,10 @@ pub fn BatchDocumentsPage<'a>(
                                         } else if can_ship && slip.can_ship {
                                             <form method="post" action={&here}>
                                                 <input type="hidden" name={ShipInput::FIELDS.package} value={package_id}>
-                                                <button class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}} type="submit">
+                                                <button
+                                                    class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                                                    type="submit"
+                                                >
                                                     {t.postage_mark_shipped()}
                                                 </button>
                                             </form>
@@ -214,9 +217,15 @@ pub fn BatchDocumentsPage<'a>(
                                                 <p class={Muted}>
                                                     {if slip.test_label { t.postage_docs_void_hint_test() } else { t.postage_docs_void_hint() }}
                                                 </p>
-                                                <form method="post" action={url::PostageDocumentAction { package: package_id, action: "void" }}>
+                                                <form
+                                                    method="post"
+                                                    action={url::PostageDocumentAction { package: package_id, action: "void" }}
+                                                >
                                                     <input type="hidden" name="batch" value={&documents.attempt}>
-                                                    <button class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}} type="submit">
+                                                    <button
+                                                        class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                                                        type="submit"
+                                                    >
                                                         {t.postage_docs_void_confirm()}
                                                     </button>
                                                 </form>
