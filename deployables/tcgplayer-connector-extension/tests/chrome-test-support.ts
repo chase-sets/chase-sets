@@ -55,8 +55,9 @@ export function chromeFixture(initial: Record<string, unknown> = {}, initialSess
         trusted = accessLevel === "TRUSTED_CONTEXTS";
         calls.push(`${name}:trusted`);
       }),
-      get: vi.fn(async (keys: string[]) => {
+      get: vi.fn(async (wanted: string | string[]) => {
         use("get");
+        const keys = [wanted].flat();
         return structuredClone(Object.fromEntries(keys.filter((key) => key in rows).map((key) => [key, rows[key]])));
       }),
       set: vi.fn(async (values: Record<string, unknown>) => {

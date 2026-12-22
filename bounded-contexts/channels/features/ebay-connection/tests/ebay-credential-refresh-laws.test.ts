@@ -124,6 +124,7 @@ describe("ebay-credential-refresh laws and mutation oracles", () => {
     const refresh = vi.fn(async () => tokens);
     const maintenance = createEbayCredentialRefresh({
       db: f.db,
+      environment: "sandbox",
       now: () => at,
       health,
       credentials,

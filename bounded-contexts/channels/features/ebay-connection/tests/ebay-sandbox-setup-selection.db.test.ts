@@ -147,7 +147,7 @@ describe("ebay-sandbox-setup-activation", () => {
     const connections = createChannelConnectionRuntime(
       { eventStore: s.r.eventStore, db: f.db() },
       {
-        setupResolver: { resolve: async () => ebaySetupDeclaration },
+        setupResolver: { resolve: async () => ebaySetupDeclaration("sandbox") },
         storageLocationAuthority: s.authority,
         policyAuthority: { resolve: (input) => resolveEbaySetupPolicy(f.db(), input) },
         credentialAuthority: {

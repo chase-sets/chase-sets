@@ -43,20 +43,23 @@ export function createEbaySellerSetupRuntime(deps: {
   return {
     ...createEbayListingMatches(deps),
     async load(target: Target) {
-      return deps.ebayConnection.withSellerSetupCredential(target, async (db, _envelope, material) => {
+      return deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope, material) => {
         const store = createPostgresEventStore({
           pool: { query: db.query.bind(db), connect: deps.db.connect.bind(deps.db) },
         });
         const { state } = await loadOwned(store, target.accountId, target.connectionId);
         if (
           state.providerKey !== "ebay" ||
-          state.environment !== "sandbox" ||
+          state.environment !== envelope.environment ||
           !["pending-setup", "active"].includes(state.status!)
         )
           throw new EbaySetupError("invalid-selection");
         return {
           selection: await readSetupSelection(db, target.accountId, target.connectionId),
-          lists: await readSetupLists(material.accessToken, deps.read),
+          lists: await readSetupLists(
+            { environment: envelope.environment, accessToken: material.accessToken },
+            deps.read,
+          ),
         };
       });
     },
@@ -76,14 +79,17 @@ export function createEbaySellerSetupRuntime(deps: {
             const { state } = await loadOwned(store, target.accountId, target.connectionId);
             if (
               state.providerKey !== "ebay" ||
-              state.environment !== "sandbox" ||
+              state.environment !== envelope.environment ||
               !["pending-setup", "active"].includes(state.status!)
             )
               throw new EbaySetupError("invalid-selection");
             const previous = await readSetupSelection(db, target.accountId, target.connectionId);
             if ((previous?.setupGeneration ?? 0) !== command.expectedSetupGeneration)
               throw new EbaySetupError("generation-conflict");
-            const lists = await readSetupLists(material.accessToken, deps.read);
+            const lists = await readSetupLists(
+              { environment: envelope.environment, accessToken: material.accessToken },
+              deps.read,
+            );
             if (Object.values(lists).some((list) => list.status !== "complete")) throw new EbaySetupError("incomplete");
             const policies = command.policies.map((choice) => {
               const item = lists[choice.policyType].items.find(
@@ -153,7 +159,7 @@ export function createEbaySellerSetupRuntime(deps: {
             const connections = createChannelConnectionRuntime(
               { db, eventStore: store },
               {
-                setupResolver: { resolve: async () => ebaySetupDeclaration },
+                setupResolver: { resolve: async () => ebaySetupDeclaration(envelope.environment) },
                 credentialAuthority: {
                   resolve: async (reference) =>
                     reference === envelope.rowId &&
@@ -162,7 +168,7 @@ export function createEbaySellerSetupRuntime(deps: {
                       ? {
                           accountId: envelope.accountId,
                           providerKey: "ebay",
-                          environment: "sandbox",
+                          environment: envelope.environment,
                           generation: envelope.tokenGeneration,
                           status: "current",
                         }

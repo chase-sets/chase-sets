@@ -196,7 +196,7 @@
     {
       "portName": "ebayOAuthConfiguration",
       "providedBy": "platform-api",
-      "purpose": "Supply Sandbox-only eBay OAuth application credentials and RuName; absent configuration disables connection."
+      "purpose": "Supply the deployment's eBay OAuth credentials and RuName, Sandbox or Production; absent configuration disables connection."
     },
     {
       "portName": "ebayAccountDeletionConfiguration",
@@ -946,7 +946,7 @@
       "owner": "channels",
       "risk": "critical",
       "strategy": "snapshot-return",
-      "surfaces": ["api-client:bounded-contexts/channels/features/ebay-connection/api/provider.ts:POST H1c570cc9e4fb#1"],
+      "surfaces": ["api-client:bounded-contexts/channels/features/ebay-connection/api/provider.ts:POST Hc385bca115a0#1"],
       "visibleDestination": { "description": "Background refresh commits custody, its successor schedule and the immutable credential health observation together. No browser mutation or redirect is introduced." },
       "proof": {
         "authoritativeResponse": "Only a current generation/cycle/attempt/lease can commit an outcome. Failed admission and terminal/exhausted work have no due schedule and expose credential reconnect attention through the existing health contract.",
@@ -963,8 +963,8 @@
       "risk": "critical",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-client:bounded-contexts/channels/features/ebay-connection/api/provider.ts:POST Hafb45c76765c#1",
-        "api-client:bounded-contexts/channels/features/ebay-connection/api/provider.ts:POST Hb4bf3d7f7bc7#1",
+        "api-client:bounded-contexts/channels/features/ebay-connection/api/provider.ts:POST H37d33f864e3f#1",
+        "api-client:bounded-contexts/channels/features/ebay-connection/api/provider.ts:POST Hf6e71f145cf7#1",
         "api-client:bounded-contexts/channels/features/ebay-connection/ui/api-client.ts:POST H547d4165826d#1",
         "api-route:bounded-contexts/channels/features/ebay-connection/api/route.ts:POST /callback",
         "api-route:bounded-contexts/channels/features/ebay-connection/api/route.ts:POST /declined",

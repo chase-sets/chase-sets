@@ -14,7 +14,7 @@ import { createChannelListingCompositionRuntime } from "../../listing-compositio
 import { buildChannelOwnedDesiredStateReactionHandlers } from "../../listing-composition/integrations/reactions";
 import { buildChannelListingStateProjectionHandlers } from "../../listing-composition/read-model/state-projection";
 import { fixture, context, owner } from "./db-support";
-import { choice, setupRead } from "./setup-fixtures";
+import { choice, grant, setupRead } from "./setup-fixtures";
 import { listingSearchUrl, migrateUrl, type EbayPost } from "../api/legacy-discovery";
 
 const f = fixture("listing_matches");
@@ -539,7 +539,7 @@ describe("committed existing offer links", () => {
     );
     let failMove = false;
     const provider = vi.fn<EbayPost>(async (url) => {
-      if (url === listingSearchUrl) return censusPage([legacyReference("legacy-1")]);
+      if (url === listingSearchUrl(grant())) return censusPage([legacyReference("legacy-1")]);
       if (failMove) throw new Error("socket closed");
       return {
         status: 200,
@@ -568,7 +568,7 @@ describe("committed existing offer links", () => {
       expect(await jobs.processListingCheck()).toBe(1);
       return jobs.listingMatches(target);
     };
-    const moves = () => provider.mock.calls.filter(([url]) => url === migrateUrl).length;
+    const moves = () => provider.mock.calls.filter(([url]) => url === migrateUrl(grant())).length;
     const first = await run({ intent: "scan" });
     expect(first).toMatchObject({ held: true, legacy: { census: "complete", adoptable: 1 } });
     // Census pages beside an empty inventory census are progress, not restarts.

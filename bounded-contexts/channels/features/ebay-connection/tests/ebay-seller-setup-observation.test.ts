@@ -10,7 +10,7 @@ import {
   sellerSetupNextSchedule,
   sellerSetupWorkId,
 } from "../domain/setup-reconciliation";
-import { choice, location, policy, setupRead } from "./setup-fixtures";
+import { choice, grant, location, policy, setupRead } from "./setup-fixtures";
 
 const baseline = {
   connectionId: "chn_synthetic",
@@ -30,12 +30,12 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("bounded eBay seller setup observation", () => {
   it("compares only selected identifiers, with same-id material changes counting as drift", async () => {
-    await expect(observeSelectedSetup(baseline, token, setupRead)).resolves.toBe("current");
+    await expect(observeSelectedSetup(baseline, grant(token), setupRead)).resolves.toBe("current");
     const changed: SetupRead = (url, token, signal) =>
       url.includes("payment_policy")
         ? Promise.resolve({ total: 1, paymentPolicies: [policy("payment", "changed material")] })
         : setupRead(url, token, signal);
-    await expect(observeSelectedSetup(baseline, token, changed)).resolves.toBe("attention-required");
+    await expect(observeSelectedSetup(baseline, grant(token), changed)).resolves.toBe("attention-required");
     const unrelated: SetupRead = (url, token, signal) =>
       url.includes("/location")
         ? Promise.resolve({
@@ -44,10 +44,15 @@ describe("bounded eBay seller setup observation", () => {
             locations: [location(), { ...location("unselected"), name: "updated" }],
           })
         : setupRead(url, token, signal);
-    await expect(observeSelectedSetup(baseline, token, unrelated)).resolves.toBe("current");
+    await expect(observeSelectedSetup(baseline, grant(token), unrelated)).resolves.toBe("current");
+    const addedField: SetupRead = (url, token, signal) =>
+      url.includes("/location")
+        ? Promise.resolve({ total: 1, limit: 100, locations: [{ ...location(), newField: true }] })
+        : setupRead(url, token, signal);
+    await expect(observeSelectedSetup(baseline, grant(token), addedField)).resolves.toBe("attention-required");
   });
 
-  it.each(["count", "closed-item", "unsafe-next", "429", "5xx", "deadline", "cap+1"])(
+  it.each(["count", "short-page", "429", "5xx", "deadline", "cap+1"])(
     "classifies %s alongside drift as unknown",
     async (mode) => {
       const controller = new AbortController();
@@ -72,16 +77,16 @@ describe("bounded eBay seller setup observation", () => {
           });
         }
         return Response.json({
-          total: mode === "count" ? 2 : mode === "unsafe-next" ? 101 : 1,
+          total: mode === "count" ? 2 : mode === "short-page" ? 101 : 1,
           limit: 100,
-          locations: [mode === "closed-item" ? { ...location(), unknown: true } : location()],
-          ...(mode === "unsafe-next"
+          locations: [location()],
+          ...(mode === "short-page"
             ? { next: "https://example.invalid/sell/inventory/v1/location?offset=100&limit=100" }
             : {}),
         });
       });
       vi.stubGlobal("fetch", fetch);
-      await expect(observeSelectedSetup(baseline, token, undefined, controller.signal)).resolves.toBe("unknown");
+      await expect(observeSelectedSetup(baseline, grant(token), undefined, controller.signal)).resolves.toBe("unknown");
       expect(fetch.mock.calls.every(([url]) => new URL(String(url)).origin === "https://api.sandbox.ebay.com")).toBe(
         true,
       );
@@ -105,7 +110,7 @@ describe("bounded eBay seller setup observation", () => {
       return Response.json(await setupRead(url, token, AbortSignal.timeout(1000)));
     });
     vi.stubGlobal("fetch", fetch);
-    await expect(observeSelectedSetup(baseline, token)).resolves.toBe(
+    await expect(observeSelectedSetup(baseline, grant(token))).resolves.toBe(
       errorId === 25805 ? "attention-required" : "unknown",
     );
     expect(fetch).toHaveBeenCalledTimes(5);
@@ -146,7 +151,7 @@ it("pins the controller tuple, work identity and the closed eligibility discrimi
     expect(() => decodeChannelSellerSetupEligibility(invalid)).toThrow();
 });
 
-it("does not open database or provider work without the exact Sandbox reconciliation admission", async () => {
+it("does not open database or provider work without the exact reconciliation admission", async () => {
   const unexpected = vi.fn(async (): Promise<never> => {
     throw new Error("synthetic admission was bypassed");
   });
@@ -156,12 +161,12 @@ it("does not open database or provider work without the exact Sandbox reconcilia
     db,
     eventStore: createPostgresEventStore({ pool: db }),
     health: { readConnectionHealth: unexpected, submitObservation: unexpected },
-    ebayConnection: { enabled: true, withSellerSetupCredential: unexpected },
+    ebayConnection: { environment: "sandbox" as const, withSellerSetupCredential: unexpected },
     read: unexpected,
   };
   await expect(createEbaySellerSetupReconciliation(deps).sweep()).resolves.toBe(0);
   const sandbox = { ...target, environment: "sandbox" as const };
-  const wrongEnvironment = { ...sandbox, environment: "production" as "sandbox" };
+  const wrongEnvironment = { ...target, environment: "production" as const };
   await expect(createEbaySellerSetupReconciliation({ ...deps, admission: wrongEnvironment }).sweep()).resolves.toBe(0);
   const admitted = createEbaySellerSetupReconciliation({ ...deps, admission: sandbox });
   await expect(admitted.claim({ ...target, accountId: "acc_synthetic_other" })).resolves.toBeNull();
@@ -170,7 +175,7 @@ it("does not open database or provider work without the exact Sandbox reconcilia
     createEbaySellerSetupReconciliation({
       ...deps,
       admission: sandbox,
-      ebayConnection: { ...deps.ebayConnection, enabled: false },
+      ebayConnection: { ...deps.ebayConnection, environment: null },
     }).sweep(),
   ).resolves.toBe(0);
   expect(unexpected).not.toHaveBeenCalled();

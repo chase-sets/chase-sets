@@ -419,8 +419,8 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         setupResolver: {
           resolve: async (input) =>
             input.providerKey === "ebay"
-              ? ebayConnection.enabled && input.environment === "sandbox"
-                ? ebaySetupDeclaration
+              ? input.environment === ebayConnection.environment
+                ? ebaySetupDeclaration(input.environment)
                 : null
               : (ports.setupResolver ?? channelProviderRegistry.setupResolver).resolve(input),
         },
