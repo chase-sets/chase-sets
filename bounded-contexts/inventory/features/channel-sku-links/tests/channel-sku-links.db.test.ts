@@ -13,7 +13,7 @@ import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import { buildInventoryCatalogItemProjectionHandlers } from "../../inventory-items/integrations/catalog/projection";
 import { createInventoryCatalogItemRuntime } from "../../inventory-items/integrations/catalog/runtime";
-import { fenceChannelSkuImportGate } from "../api/import-gate";
+import { fenceChannelSkuImportGate, readChannelSkuImportGate } from "../api/import-gate";
 import { channelSkuEvidenceDigest, createInventoryChannelSkuLinkRuntime, type ChannelSkuListing } from "../api/runtime";
 import {
   channelSkuPrintingConfirmationDimensionId,
@@ -118,6 +118,15 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     return links().claimEnrichmentWork({ accountId, limit: 50, leaseSeconds: 600 });
   }
 
+  /** The Catalog names this SKU's product, so the connector can be asked to read it. */
+  async function referenceSku(skuId: string, catalogItemId = "cat_eevee") {
+    await pools.inventory.query(
+      `INSERT INTO inventory_catalog_external_product_references (provider_key, external_key, catalog_item_id)
+       VALUES ('tcgplayer', $1, $2)`,
+      [`sku:${skuId}`, catalogItemId],
+    );
+  }
+
   it("names a SKU's TCGplayer product only when the Catalog mirror names exactly one", async () => {
     const service = links();
     await pools.inventory.query(
@@ -170,11 +179,57 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       { skuId: "7001003", productId: "610001", claim: 1 },
     ]);
     expect(await named()).toEqual([{ skuId: "7001002", productId: "620001", claim: 1 }]);
-    // A SKU the mirror does not reference is handed out alone, never guessed.
-    expect(await named()).toEqual([{ skuId: "7001004", productId: null, claim: 1 }]);
+    // Nothing can be read for a SKU the mirror does not reference, so it never takes a turn.
     expect(await claim()).toEqual([]);
     expect(await service.hasLinks({ accountId: "acc_seller" })).toBe(true);
     expect(await service.hasLinks({ accountId: "acc_other" })).toBe(false);
+  });
+
+  it("shows a listing the Catalog cannot name as not in the catalog until the Catalog names it", async () => {
+    const service = links();
+    const claim = () => service.claimProductReadWork({ accountId: "acc_seller", limit: 20, leaseSeconds: 120 });
+    const gate = async (skuId: string) => {
+      const read = await readChannelSkuImportGate(pools.inventory, "acc_seller", [
+        { providerKey: "tcgplayer", externalKey: `sku:${skuId}` },
+      ]);
+      return read.kind === "held" ? read.reason : read.kind;
+    };
+    // 7001002's item names two TCGplayer products, so neither is guessed; 7001001 has no reference.
+    await referenceSku("7001002", "cat_two");
+    await pools.inventory.query(
+      `INSERT INTO inventory_catalog_external_catalog_item_references (provider_key, external_key, catalog_item_id)
+       VALUES ('tcgplayer', 'product:620001', 'cat_two'), ('tcgplayer', 'product:620002', 'cat_two')`,
+    );
+    await service.noteListedSkus({
+      accountId: "acc_seller",
+      connectionId: "conn_1",
+      listings: ["7001001", "7001002"].map((skuId) => ({ skuId, listing: listing("Eevee ex") })),
+    });
+
+    expect(await service.hasEnrichmentWork({ accountId: "acc_seller" })).toBe(false);
+    expect(await claim()).toEqual([]);
+    expect(await service.readReview({ accountId: "acc_seller" })).toMatchObject({
+      status: "all-set",
+      counts: { matched: 0, needsYou: 0, awaitingForm: 0, excluded: 2, matching: 0 },
+    });
+    const held = await service.readReviewItems({ accountId: "acc_seller", group: "excluded" });
+    expect(held.items.map((item) => [item.skuId, item.reason, item.action.kind])).toEqual([
+      ["7001001", "not-in-catalog", "ignore"],
+      ["7001002", "not-in-catalog", "ignore"],
+    ]);
+    expect(await gate("7001001")).toBe("not-in-catalog");
+
+    // Catalog adds the reference: the SKU is due at once, with nothing listed again.
+    await referenceSku("7001001");
+    expect(await service.hasEnrichmentWork({ accountId: "acc_seller" })).toBe(true);
+    expect(await service.readReview({ accountId: "acc_seller" })).toMatchObject({
+      status: "matching",
+      counts: { excluded: 1, matching: 1 },
+    });
+    expect(await gate("7001001")).toBe("matching");
+    expect((await claim()).map(({ skuId, productId }) => ({ skuId, productId }))).toEqual([
+      { skuId: "7001001", productId: "610001" },
+    ]);
   });
 
   it("never lets an older export reopen links a newer one already opened", async () => {
@@ -284,6 +339,7 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
 
   it("retries incomplete work after a backoff and after a lapsed lease", async () => {
     const service = links();
+    await referenceSku("7001001");
     await service.noteListedSkus({
       accountId: "acc_seller",
       connectionId: "conn_1",
@@ -476,6 +532,7 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
 
   it("keeps links account scoped and drops results for changed or unknown evidence", async () => {
     const service = links();
+    await referenceSku("7001001");
     for (const accountId of ["acc_seller", "acc_other"]) {
       await service.noteListedSkus({
         accountId,
