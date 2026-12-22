@@ -46,4 +46,17 @@ describe("route visual contract", () => {
       expect(route.assertions).toEqual(["landmark", "focus", "overflow", "actions", "states"]);
     }
   });
+
+  it("requires every route to name concrete capture markers for rendered states", () => {
+    const contract = JSON.parse(
+      readFileSync(path.resolve("packages/design-system/ROUTE_VISUAL_CONTRACT.json"), "utf8"),
+    );
+    for (const route of contract.routes) {
+      expect(route.stateEvidence.ready.length).toBeGreaterThan(0);
+      for (const [state, markers] of Object.entries(route.stateEvidence)) {
+        expect(["loading", "ready", "empty", "error"]).toContain(state);
+        expect(markers.every((marker) => typeof marker === "string" && marker.length > 0)).toBe(true);
+      }
+    }
+  });
 });

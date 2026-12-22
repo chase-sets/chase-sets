@@ -22,6 +22,7 @@ const expectedRoutes = new Map([
 ]);
 const requiredAssertions = ["landmark", "focus", "overflow", "actions", "states"];
 const requiredScriptRequirements = ["screenshot", "forced-colors", "reduced-motion"];
+const allowedStates = new Set(["loading", "ready", "empty", "error"]);
 
 function fail(message) {
   throw new Error(`Route visual contract failed: ${message}`);
@@ -87,6 +88,21 @@ for (const route of contract.routes) {
   if (!/^[a-z0-9-]+$/.test(route.surfaceRole)) fail(`route ${route.name} needs a semantic surface role`);
   if (JSON.stringify(route.assertions) !== JSON.stringify(requiredAssertions)) {
     fail(`route ${route.name} needs the canonical rendered assertion set`);
+  }
+  const stateEvidence = route.stateEvidence;
+  if (!stateEvidence || !Array.isArray(stateEvidence.ready) || stateEvidence.ready.length === 0) {
+    fail(`route ${route.name} needs at least one ready-state capture marker`);
+  }
+  for (const [state, markers] of Object.entries(stateEvidence)) {
+    if (!allowedStates.has(state)) fail(`route ${route.name} declares unknown state ${state}`);
+    if (!Array.isArray(markers) || markers.length === 0 || markers.some((marker) => typeof marker !== "string")) {
+      fail(`route ${route.name} needs non-empty ${state} capture markers`);
+    }
+    const covered = (contract.evidence.routeCoverage[route.name] ?? []).some((script) => {
+      const source = readFileSync(path.join(repoRoot, script), "utf8");
+      return markers.every((marker) => source.includes(marker));
+    });
+    if (!covered) fail(`route ${route.name} state ${state} has no matching capture script markers`);
   }
 }
 console.log(

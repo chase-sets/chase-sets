@@ -40,6 +40,9 @@ guard passed the write over:
    and the seller who accepted it, their Match or its removal
    (`offer-match:<offer>:<seller>`, topic `account:<seller>:offer-matches`).
 
+The account page runner records the same patches for every submitted offer of a
+buyer whose account status changes, through `emit_buyer_offers`.
+
 An offer with no page patches nothing. The values are `response-shape.ts`'s
 public members only, so the shipping destination never reaches a patch. The
 runner writes the outbox, its topics and heads and the `NOTIFY` through the
