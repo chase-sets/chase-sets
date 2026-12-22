@@ -1290,7 +1290,10 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
                 ]
             );
         } else if group.name == "account-page" {
-            assert_eq!(streams, [&[][..], account_page::MARKETPLACE_STREAM_PREFIXES]);
+            assert_eq!(
+                streams,
+                [&[][..], account_page::MARKETPLACE_STREAM_PREFIXES]
+            );
         } else {
             assert!(streams.iter().all(|s| s.is_empty()), "{}", group.name);
         }
