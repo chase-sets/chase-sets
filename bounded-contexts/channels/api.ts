@@ -52,7 +52,10 @@ export function buildChannelsApi(
   });
 
   if (services.ebayConnection)
-    app.route("/ebay", createEbayConnectionRoutes(services.ebayConnection, services.ebaySellerSetup));
+    app.route(
+      "/ebay",
+      createEbayConnectionRoutes(services.ebayConnection, services.ebaySellerSetup, services.ebayOrders),
+    );
   app.route(
     "/connections",
     channelConnectionRoutes(services.connections, {

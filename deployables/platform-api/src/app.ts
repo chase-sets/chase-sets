@@ -59,6 +59,7 @@ import { createBuyerOfferPricing, createPricingHostPorts } from "@chase-sets/pri
 import {
   isChannelsServices,
   connectorAuditMiddleware,
+  listHeldChannelPickOrders,
   listReadyChannelPickOrders,
   readReadyChannelPickSales,
 } from "@chase-sets/channels/server";
@@ -102,6 +103,8 @@ import {
   createSellerShippingSetupServices,
   createSellerCheckoutReadinessReader,
   createFulfillmentShipmentGroupAdmissionAuthority,
+  type ChannelAddressPort,
+  type ChannelLabelFunding,
   type ChannelPackagePlanPorts,
   type ChannelPickPorts,
   lookupShipmentBySupportId,
@@ -146,6 +149,7 @@ import {
   createSettlementPolicyConsoleSource,
   createBlockedPayoutAttentionSourceFromReadModel,
   createSellerCheckoutRiskReader,
+  createSettlementChannelLabelFunding,
   createSettlementCheckoutBalanceCreditResolver,
   createMountedSettlementPayoutReviewHoldPort,
   createSettlementPublicPolicySources,
@@ -473,7 +477,13 @@ export function createPlatformApiHost(
             channelPickSaleResolver: (seller, lines) => readReadyChannelPickSales(channelsPool, seller, lines),
             channelPickReadyResolver: (seller) => listReadyChannelPickOrders(channelsPool, seller),
             channelPickProductResolver: (products) => readChannelPickProducts(catalogPool, products),
-          } satisfies ChannelPickPorts)
+            channelPickHeldResolver: (seller) => listHeldChannelPickOrders(channelsPool, seller),
+            channelShipToResolver: async (seller, orders) => {
+              const services = runtime?.services.channels;
+              if (!isChannelsServices(services)) throw new Error("Channel addresses are unavailable.");
+              return services.ebayOrders.shippingAddresses(seller, orders);
+            },
+          } satisfies ChannelPickPorts & ChannelAddressPort)
         : {}),
       ...(catalogPool && orderingPool && inventoryPool
         ? ({
@@ -532,6 +542,11 @@ export function createPlatformApiHost(
         readMarketplaceOfferAcceptanceTerms(runtime?.services.marketplace),
       ) satisfies CheckoutOfferAcceptanceTermsSource,
       ...(balanceCreditResolver ? { balanceCreditResolver } : {}),
+      ...(settlementPool
+        ? ({
+            channelLabelFunding: createSettlementChannelLabelFunding(settlementPool),
+          } satisfies Readonly<{ channelLabelFunding: ChannelLabelFunding }>)
+        : {}),
       ...(walletFundingEligibilityResolver ? { walletFundingEligibilityResolver } : {}),
       ...(checkoutProcessingFeePolicyResolver ? { checkoutProcessingFeePolicyResolver } : {}),
       ...(authenticityFeePolicyResolver ? { authenticityFeePolicyResolver } : {}),
@@ -579,7 +594,8 @@ export function createPlatformApiHost(
             inventoryCurrentItemAuthority: {
               resolve: createInventoryCurrentItemAuthority(inventoryPool).resolveInventoryCurrentItem,
             },
-            readInventoryCutoverHold: createInventoryCutoverAuthorityForPool(inventoryPool).readOutboundHold,
+            readInventoryCutoverHold: createInventoryCutoverAuthorityForPool(inventoryPool, channelsPool)
+              .readOutboundHold,
           }
         : {}),
       inventorySavedListImportBatchCreator,

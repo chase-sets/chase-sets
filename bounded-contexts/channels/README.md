@@ -55,7 +55,14 @@ are heartbeat-only. Window controls cannot reserve work; a blocked attempt
 renews the heartbeat. One durable row per connection serializes executors
 across profiles and pairing replacement. A missing grant leaves the operation
 prepared. A confirmed receipt starts at least ten seconds of cooldown, or one
-minute for uncertain outcomes. If the worker crashes before completion, the
+minute for uncertain outcomes. Order history and card reads hold the same
+window, one read at a time and in turn. An answered read reopens it at once and
+the connector asks for the next about a second later; one that was not answered
+keeps it closed for ten seconds or longer. The connector's request budget spaces
+requests to each TCGplayer host either way. Every five minutes one order read
+lists only the orders waiting to ship, and their details are read before the
+rest, so a sale waits for neither a long first import nor the hourly pass. A
+connector that does not say `newOrders` keeps listing every order. If the worker crashes before completion, the
 window holds through lease expiry plus at least a minute. Order rereads during
 recovery need a new window. The stricter staged and per-pull request pacing
 still applies within a dispatch. The provider-free canary needs no window.
@@ -150,7 +157,10 @@ complete inline channel observations with expected Link state, retains seller
 drift decisions, records missed external sales through Inventory, and applies
 outbound-only health and operator holds. For TCGplayer it compares the listings
 Chase Sets manages with the latest Live export and leaves the seller's other
-rows alone, so the size of the seller's store does not limit it.
+rows alone, so the size of the seller's store does not limit it. A listing the
+seller's extension published is compared with what Chase Sets last sent as well
+as with what it wants now, so a change still waiting to be sent is not reported
+as the seller's edit.
 
 The [Order Pull Scalability Worksheet](./docs/order-pull-scalability.md) records
 the governed allocation envelope and conditional intake/follow-up estimates.
@@ -304,7 +314,11 @@ content; Inventory keys retain connection lineage and the order/product/SKU tupl
 An indexed strict decoder joins the TCGplayer SKU component of active Links before
 target validation. Connector gaps never write reconciliation findings or health.
 Order-scoped Channel Action contributions preserve other order, manual and health
-work. Backdated sales and cancellations stay open without automatic resolution.
+work. Backdated sales and cancellations stay open until the seller answers them.
+The connection page lists each open order with its items and the reason. The seller
+answers per order: `handled` leaves its stock to them, and `record` records a sale
+made while stock was being read. An answered issue does not open again, and an
+order being interpreted takes no answer.
 
 Fulfillment observations use `channel-order-fulfillment-observation/v1` on the
 same connector owner-reader and 90-day payload sweep. The interpreter reuses
@@ -491,6 +505,17 @@ queue, production key provisioning, or deletion policy is supplied here.
     invokes a claimed provider. An incomplete source never proves absence.
     Its drift health says only whether the Live evidence is usable. A listing
     difference stays visible as attention without pausing the connection.
+    An extension change is compared only once a Live readback proves it, and an
+    export older than that proof never overrides it. A sale the channel shows
+    before its order is imported is a difference until the import. A quantity
+    the seller raises back to exactly what Chase Sets last sent is not seen.
+    `readListingDifferences` lists what the last run found with the price and
+    quantity on each side, and `settleListingDifferences` answers each listing
+    on its own: keep leaves the channel's values until Chase Sets next changes
+    the listing, restore queues Chase Sets' own. Each answer names the exact
+    difference the seller saw, so it never applies to a newer one. A listing
+    leaves the list and the attention count once it is answered or a change to
+    it is waiting to be sent.
 11. Seller, health, and operator holds block outbound provider work only;
     eligible active/paused inline reconciliation still acquires bounded sales
     through the existing recorder. Its held completion is non-clean, retains

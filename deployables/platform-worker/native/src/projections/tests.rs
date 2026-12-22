@@ -797,6 +797,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_marketplace_managed_offer_runner::REPLAY.subscription,
             chase_sets_marketplace_managed_offer_runner::STREAM_PREFIXES,
         ),
+        // The Marketplace offer group reads its own context.
+        (
+            "offer",
+            chase_sets_marketplace_offer_runner::REPLAY.subscription,
+            chase_sets_marketplace_offer_runner::STREAM_PREFIXES,
+        ),
         // The Pricing recommendation group reads its own context.
         (
             "recommendation",
@@ -821,17 +827,41 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_marketplace_review_runner::REPLAY.subscription,
             chase_sets_marketplace_review_runner::STREAM_PREFIXES,
         ),
+        // The Marketplace review notices read their own context.
+        (
+            "review-notice",
+            chase_sets_marketplace_review_notice_runner::REPLAY.subscription,
+            chase_sets_marketplace_review_notice_runner::STREAM_PREFIXES,
+        ),
         // The Channels connection group reads its own context.
         (
             "channel-connect",
             chase_sets_channels_connection_runner::REPLAY.subscription,
             chase_sets_channels_connection_runner::STREAM_PREFIXES,
         ),
+        // The Channels TCGplayer sync runs read their own context.
+        (
+            "sync-run",
+            chase_sets_channels_sync_run_runner::REPLAY.subscription,
+            chase_sets_channels_sync_run_runner::STREAM_PREFIXES,
+        ),
         // The Fulfillment channel record group reads its own context.
         (
             "channel-record",
             chase_sets_fulfillment_channel_record_runner::REPLAY.subscription,
             chase_sets_fulfillment_channel_record_runner::STREAM_PREFIXES,
+        ),
+        // The Fulfillment shipment pages read their own context.
+        (
+            "shipment-page",
+            chase_sets_fulfillment_shipment_page_runner::REPLAY.subscription,
+            chase_sets_fulfillment_shipment_page_runner::STREAM_PREFIXES,
+        ),
+        // The Fulfillment return shipment pages read their own context.
+        (
+            "return-shipment",
+            chase_sets_fulfillment_return_shipment_runner::REPLAY.subscription,
+            chase_sets_fulfillment_return_shipment_runner::STREAM_PREFIXES,
         ),
         // The Customer Feedback case group reads its own context.
         (
@@ -850,6 +880,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             "forecast-ledger",
             chase_sets_pricing_forecast_ledger_runner::REPLAY.subscription,
             chase_sets_pricing_forecast_ledger_runner::STREAM_PREFIXES,
+        ),
+        // The Pricing repricing evaluation group reads its own context.
+        (
+            "repricing-eval",
+            chase_sets_pricing_repricing_evaluation_runner::REPLAY.subscription,
+            chase_sets_pricing_repricing_evaluation_runner::STREAM_PREFIXES,
         ),
         // The Payments fraud alert group reads its own context.
         (
@@ -889,13 +925,14 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
         }
     }
     // The Channels publication facts groups select their group by value too, and
-    // read another context's facts by event type.
+    // read another context's facts, or Channels' own, by event type.
     {
         use chase_sets_channel_publication_facts_runner as facts;
         for (name, replay, source) in [
             ("channel-catalog", &facts::CATALOG_REPLAY, "catalog"),
             ("channel-stock", &facts::INVENTORY_REPLAY, "inventory"),
             ("channel-listing", &facts::MARKETPLACE_REPLAY, "marketplace"),
+            ("channel-state", &facts::STATE_REPLAY, "channels"),
         ] {
             let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
             assert_eq!(group.replay.subscription, replay.subscription, "{name}");
@@ -1224,6 +1261,14 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
         ])
     );
     assert_eq!(reported::OPERATORS.source, "platform-operations");
+    use chase_sets_account_appeal_interest_runner as appeals;
+    assert_eq!(
+        members("appeal-interest"),
+        expect(&[
+            (&appeals::ACCOUNTS, appeals::ACCOUNTS_ORDER),
+            (&appeals::LISTINGS, appeals::LISTINGS_ORDER),
+        ])
+    );
     use chase_sets_seller_compliance_sales_runner as compliance;
     assert_eq!(
         members("compliance-sales"),
@@ -1258,7 +1303,76 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&waitlist_email::ACCOUNTS, waitlist_email::ACCOUNTS_ORDER),
         ])
     );
-    // Only that group's subscriptions declare stream prefixes.
+    use chase_sets_marketplace_account_page_runner as account_page;
+    assert_eq!(
+        members("account-page"),
+        expect(&[
+            (&account_page::IDENTITY, account_page::IDENTITY_ORDER),
+            (&account_page::MARKETPLACE, account_page::MARKETPLACE_ORDER),
+        ])
+    );
+    use chase_sets_ordering_marketplace_supply_runner as listing_supply;
+    assert_eq!(
+        members("listing-supply"),
+        expect(&[
+            (
+                &listing_supply::MARKETPLACE,
+                listing_supply::MARKETPLACE_ORDER
+            ),
+            (&listing_supply::CATALOG, listing_supply::CATALOG_ORDER),
+        ])
+    );
+    use chase_sets_settlement_account_risk_runner as settle_risk;
+    assert_eq!(
+        members("settle-risk"),
+        expect(&[
+            (&settle_risk::IDENTITY, settle_risk::IDENTITY_ORDER),
+            (&settle_risk::MARKETPLACE, settle_risk::MARKETPLACE_ORDER),
+            (&settle_risk::PAYMENTS, settle_risk::PAYMENTS_ORDER),
+            (&settle_risk::SETTLEMENT, settle_risk::SETTLEMENT_ORDER),
+        ])
+    );
+    use chase_sets_marketplace_listing_runner as listing_page;
+    assert_eq!(
+        members("listing-page"),
+        expect(&[
+            (&listing_page::CATALOG, listing_page::CATALOG_ORDER),
+            (&listing_page::MARKETPLACE, listing_page::MARKETPLACE_ORDER),
+        ])
+    );
+    use chase_sets_pricing_market_trades_runner as trades;
+    assert_eq!(
+        members("market-trades"),
+        expect(&[
+            (&trades::ORDERING, trades::ORDERING_ORDER),
+            (&trades::FULFILLMENT, trades::FULFILLMENT_ORDER),
+            (&trades::IDENTITY, trades::IDENTITY_ORDER),
+            (&trades::PAYMENTS, trades::PAYMENTS_ORDER),
+            (&trades::AUTHENTICITY, trades::AUTHENTICITY_ORDER),
+            (&trades::SETTLEMENT, trades::SETTLEMENT_ORDER),
+        ])
+    );
+    use chase_sets_notification_source_facts_runner as notices;
+    assert_eq!(
+        members("notice-facts"),
+        expect(&[
+            (&notices::ORDERING, notices::ORDERING_ORDER),
+            (&notices::FULFILLMENT, notices::FULFILLMENT_ORDER),
+            (&notices::INVENTORY, notices::INVENTORY_ORDER),
+            (&notices::SETTLEMENT, notices::SETTLEMENT_ORDER),
+            (&notices::MARKETPLACE, notices::MARKETPLACE_ORDER),
+            (
+                &notices::CUSTOMER_FEEDBACK,
+                notices::CUSTOMER_FEEDBACK_ORDER
+            ),
+            (
+                &notices::PLATFORM_OPERATIONS,
+                notices::PLATFORM_OPERATIONS_ORDER
+            ),
+            (&notices::PRICING, notices::PRICING_ORDER),
+        ])
+    );
+    // Only the waitlist-email and account-page subscriptions declare stream prefixes.
     for group in shared::MULTI_GROUPS {
         let streams: Vec<_> = group.members.iter().map(|m| m.streams).collect();
         if group.name == "waitlist-email" {
@@ -1268,6 +1382,11 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
                     waitlist_email::SIGNUP_STREAM_PREFIXES,
                     waitlist_email::ACCOUNT_STREAM_PREFIXES
                 ]
+            );
+        } else if group.name == "account-page" {
+            assert_eq!(
+                streams,
+                [&[][..], account_page::MARKETPLACE_STREAM_PREFIXES]
             );
         } else {
             assert!(streams.iter().all(|s| s.is_empty()), "{}", group.name);
@@ -1404,6 +1523,420 @@ fn the_feed_row_group_comes_with_its_indexing_decision_and_attests_it() {
     ));
     assert!(line.ends_with(&format!(" indexing=on {binding}\n")));
     assert!(line.len() <= FINGERPRINT_LIMIT);
+}
+
+#[cfg(unix)]
+const SUPPORT_CANCEL_SOCKET: &str = "/private/support-cancel.sock";
+#[cfg(windows)]
+const SUPPORT_CANCEL_SOCKET: &str = r"\\.\pipe\chase-sets-test-support-cancel";
+
+/// A host with the Ordering support cancellation reaction on and its appends
+/// notifying the wake relay. It reads Platform Operations and appends to Ordering.
+fn support_cancel_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
+    config::Config::load(|s| {
+        if let Some((_, value)) = edits.iter().find(|(key, _)| *key == s) {
+            return value.map(String::from);
+        }
+        match s {
+            "DISCOVERY_CATEGORY_SOCKET" => return Some(CATEGORY_SOCKET.into()),
+            "NATIVE_HOST_SUPPORT_CANCEL_SOCKET" => return Some(SUPPORT_CANCEL_SOCKET.into()),
+            "NATIVE_HOST_SUPPORT_CANCEL_WAKES" => return Some("on".into()),
+            _ => {}
+        }
+        let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
+        let (group, key) = rest.rsplit_once('_')?;
+        if ![
+            "CATALOG",
+            "DISCOVERY",
+            "CONTROL",
+            "PLATFORM_OPERATIONS",
+            "ORDERING",
+        ]
+        .contains(&group)
+        {
+            return None;
+        }
+        let name = group.to_ascii_lowercase();
+        Some(match key {
+            "URL" => format!("postgresql://{name}_role:fixture@localhost:5433/{name}_db"),
+            "ROLE" => format!("{name}_role"),
+            "DATABASE" => format!("{name}_db"),
+            "SCHEMA" => name,
+            _ => return None,
+        })
+    })
+}
+
+#[test]
+fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
+    use chase_sets_ordering_support_cancellation_runner as runner;
+    assert_eq!(
+        shared::GROUPS
+            .iter()
+            .filter(|group| group.reaction)
+            .map(|group| group.name)
+            .collect::<Vec<_>>(),
+        [
+            "support-cancel",
+            "hold-reaction",
+            "scoring-reaction",
+            "moderate-review",
+            "moderate-listing",
+            "moderate-profile",
+            "evidence-erasure",
+            "founders-window",
+            "founder-number",
+            "case-opening",
+            "case-delivery",
+            "reserve-outcome",
+            "payment-capture",
+            "offer-work"
+        ]
+    );
+    let group = shared::GROUPS.iter().find(|g| g.reaction).unwrap();
+    assert_eq!(group.replay.subscription, runner::REPLAY.subscription);
+    assert_eq!(group.replay.checkpoint, runner::CHECKPOINT);
+    assert!(group.streams.is_empty() && !group.indexing);
+    assert_eq!(
+        shared::wakes_variable(group.name),
+        "NATIVE_HOST_SUPPORT_CANCEL_WAKES"
+    );
+    let on = support_cancel_config(&[]).unwrap();
+    assert_eq!(
+        on.shared_socket("support-cancel"),
+        Some(SUPPORT_CANCEL_SOCKET)
+    );
+    assert_eq!(on.commit_wakes(), ["ordering"]);
+    let off = support_cancel_config(&[("NATIVE_HOST_SUPPORT_CANCEL_WAKES", Some("off"))]).unwrap();
+    assert_eq!(
+        off.shared_socket("support-cancel"),
+        Some(SUPPORT_CANCEL_SOCKET)
+    );
+    assert!(off.commit_wakes().is_empty());
+    // The decision is `on` or `off` and comes with the socket only; a group
+    // that is not a reaction refuses one.
+    for value in ["On", "", "true", " on"] {
+        assert!(
+            support_cancel_config(&[("NATIVE_HOST_SUPPORT_CANCEL_WAKES", Some(value))]).is_none(),
+            "{value:?}"
+        );
+    }
+    assert!(support_cancel_config(&[("NATIVE_HOST_SUPPORT_CANCEL_WAKES", None)]).is_none());
+    assert!(support_cancel_config(&[("NATIVE_HOST_SUPPORT_CANCEL_SOCKET", None)]).is_none());
+    assert!(allocation_config(&[("NATIVE_HOST_ALLOCATION_WAKES", Some("on"))], false).is_none());
+    assert!(
+        allocation_config(&[], false)
+            .unwrap()
+            .commit_wakes()
+            .is_empty()
+    );
+    // The worker's test pins the same line. The wake decision is not in it: it
+    // changes when a consumer hears of an event, never what is stored.
+    let setting = shared_setting(group, true).unwrap();
+    assert_eq!(setting, "handler=reaction ");
+    let binding = on.shared_binding(group).unwrap();
+    assert_eq!(off.shared_binding(group).as_deref(), Some(&*binding));
+    assert_eq!(
+        fingerprint("build-1", group.replay, &setting, &binding).unwrap(),
+        "fingerprint v1 build=build-1 source=platform-operations target=ordering \
+         subscription=ordering.support-cancellation@1 \
+         projection=ordering-support-cancellation@1 \
+         checkpoint=ordering-support-cancellation:platform-operations:v1 \
+         lease=projection-group:ordering.ordering-support-cancellation \
+         events=support.support-request.resolved handler=reaction \
+         platform-operations=platform_operations_db.platform_operations.platform_operations_role@localhost:5433 \
+         ordering=ordering_db.ordering.ordering_role@localhost:5433 \
+         control=control_db.control.control_role@localhost:5433\n"
+    );
+}
+
+/// Each reaction registers its own subscription, and its wake decision is its
+/// target's.
+#[test]
+fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
+    use chase_sets_channel_market_evidence_erasure_runner as erasure;
+    use chase_sets_commercial_terms_founders_window_runner as founders;
+    use chase_sets_customer_feedback_case_reaction_runner as cases;
+    use chase_sets_identity_founder_number_runner as numbers;
+    use chase_sets_identity_profile_redaction_runner as profiles;
+    use chase_sets_marketplace_listing_moderation_runner as listings;
+    use chase_sets_marketplace_managed_offer_request_runner as offers;
+    use chase_sets_marketplace_review_moderation_runner as moderation;
+    use chase_sets_marketplace_review_support_runner as runner;
+    use chase_sets_ordering_order_outcome_runner as orders;
+    const OPERATIONS: &str = "PLATFORM_OPERATIONS";
+    for (name, source, target, replay) in [
+        (
+            "hold-reaction",
+            OPERATIONS,
+            "marketplace",
+            &runner::HOLD_REPLAY,
+        ),
+        (
+            "scoring-reaction",
+            OPERATIONS,
+            "marketplace",
+            &runner::SCORING_REPLAY,
+        ),
+        (
+            "moderate-review",
+            OPERATIONS,
+            "marketplace",
+            &moderation::REPLAY,
+        ),
+        (
+            "moderate-listing",
+            OPERATIONS,
+            "marketplace",
+            &listings::REPLAY,
+        ),
+        (
+            "moderate-profile",
+            OPERATIONS,
+            "identity",
+            &profiles::REPLAY,
+        ),
+        ("evidence-erasure", "IDENTITY", "channels", &erasure::REPLAY),
+        (
+            "founders-window",
+            "IDENTITY",
+            "commercial-terms",
+            &founders::REPLAY,
+        ),
+        (
+            "founder-number",
+            "MARKETPLACE",
+            "identity",
+            &numbers::REPLAY,
+        ),
+        (
+            "case-opening",
+            "CUSTOMER_FEEDBACK",
+            "customer-feedback",
+            &cases::OPENING_REPLAY,
+        ),
+        (
+            "case-delivery",
+            "NOTIFICATIONS",
+            "customer-feedback",
+            &cases::DELIVERY_REPLAY,
+        ),
+        (
+            "reserve-outcome",
+            "INVENTORY",
+            "ordering",
+            &orders::RESERVATION_REPLAY,
+        ),
+        (
+            "payment-capture",
+            "PAYMENTS",
+            "ordering",
+            &orders::PAYMENT_REPLAY,
+        ),
+        ("offer-work", "PRICING", "marketplace", &offers::REPLAY),
+    ] {
+        let owner = target.to_ascii_uppercase().replace('-', "_");
+        let contexts = &[source, owner.as_str()][..];
+        let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
+        assert_eq!(group.replay.subscription, replay.subscription);
+        assert_eq!(group.replay.checkpoint, replay.checkpoint);
+        assert_eq!(group.replay.lease, replay.lease);
+        assert!(group.streams.is_empty() && !group.indexing && !group.signals);
+        assert_eq!(shared_setting(group, true).unwrap(), "handler=reaction ");
+        let on = signalling_config(name, contexts, Some("on")).unwrap();
+        assert_eq!(on.commit_wakes(), [target]);
+        let off = signalling_config(name, contexts, Some("off")).unwrap();
+        assert!(off.commit_wakes().is_empty());
+        assert!(signalling_config(name, contexts, None).is_none());
+    }
+}
+
+/// A host with one group that appends on, given its contexts.
+fn signalling_config(name: &str, contexts: &[&str], wakes: Option<&str>) -> Option<config::Config> {
+    let (socket, decision) = (shared::socket_variable(name), shared::wakes_variable(name));
+    config::Config::load(|s| {
+        match s {
+            "DISCOVERY_CATEGORY_SOCKET" => return Some(CATEGORY_SOCKET.into()),
+            _ if s == socket => return Some(SUPPORT_CANCEL_SOCKET.into()),
+            _ if s == decision => return wakes.map(String::from),
+            _ => {}
+        }
+        let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
+        let (group, key) = rest.rsplit_once('_')?;
+        if !contexts.contains(&group) && !["CATALOG", "DISCOVERY", "CONTROL"].contains(&group) {
+            return None;
+        }
+        let name = group.to_ascii_lowercase();
+        Some(match key {
+            "URL" => format!("postgresql://{name}_role:fixture@localhost:5433/{name}_db"),
+            "ROLE" => format!("{name}_role"),
+            "DATABASE" => format!("{name}_db"),
+            "SCHEMA" => name,
+            _ => return None,
+        })
+    })
+}
+
+#[test]
+fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_more() {
+    use chase_sets_fulfillment_tracking_outcome_runner as outcomes;
+    use chase_sets_inventory_fulfillment_workflow_runner as returns;
+    use chase_sets_marketplace_collections_pause_runner as pauses;
+    use chase_sets_ordering_order_page_runner as runner;
+    use chase_sets_settlement_coverage_command_runner as coverage;
+    use chase_sets_settlement_payout_hold_migration_runner as reviews;
+    use chase_sets_settlement_support_hold_facts_runner as holds;
+    let signalling: Vec<_> = shared::GROUPS.iter().filter(|g| g.signals).collect();
+    let expected = [
+        (
+            "order-page",
+            &runner::ORDER_REPLAY,
+            runner::ORDER_STREAM_PREFIXES,
+            &["ORDERING"][..],
+            "streams=ordering. ",
+        ),
+        (
+            "ship-cancel",
+            &runner::SHIPMENT_REPLAY,
+            &[][..],
+            &["FULFILLMENT", "ORDERING"][..],
+            "",
+        ),
+        (
+            "hold-facts",
+            &holds::REPLAY,
+            &[][..],
+            &["PLATFORM_OPERATIONS", "SETTLEMENT"][..],
+            "",
+        ),
+        (
+            "balance-pause",
+            &pauses::REPLAY,
+            &[][..],
+            &["SETTLEMENT", "MARKETPLACE"][..],
+            "",
+        ),
+        (
+            "payout-hold",
+            &reviews::REPLAY,
+            &[][..],
+            &["IDENTITY", "SETTLEMENT"][..],
+            "",
+        ),
+        (
+            "shipped-outcome",
+            &outcomes::REPLAY,
+            &[][..],
+            &["CHANNELS", "FULFILLMENT"][..],
+            "",
+        ),
+        (
+            "coverage-reserve",
+            &coverage::RESERVE_REPLAY,
+            &[][..],
+            &["PLATFORM_OPERATIONS", "SETTLEMENT"][..],
+            "",
+        ),
+        (
+            "coverage-recover",
+            &coverage::RECOVER_REPLAY,
+            &[][..],
+            &["INVENTORY", "SETTLEMENT"][..],
+            "",
+        ),
+        (
+            "returned-stock",
+            &returns::RESTOCK_REPLAY,
+            &[][..],
+            &["FULFILLMENT", "INVENTORY"][..],
+            "",
+        ),
+        (
+            "recovered-intake",
+            &returns::INTAKE_REPLAY,
+            &[][..],
+            &["FULFILLMENT", "INVENTORY"][..],
+            "",
+        ),
+    ];
+    assert_eq!(signalling.len(), expected.len());
+    for (group, (name, replay, streams, contexts, attested)) in signalling.into_iter().zip(expected)
+    {
+        assert_eq!(group.name, name);
+        assert_eq!(group.replay.subscription, replay.subscription);
+        assert_eq!(group.replay.checkpoint, replay.checkpoint);
+        assert_eq!(group.streams, streams);
+        assert!(group.appends() && !group.reaction && !group.indexing);
+        let on = signalling_config(name, contexts, Some("on")).unwrap();
+        assert_eq!(on.shared_socket(name), Some(SUPPORT_CANCEL_SOCKET));
+        assert_eq!(on.commit_wakes(), [replay.target]);
+        let off = signalling_config(name, contexts, Some("off")).unwrap();
+        assert!(off.commit_wakes().is_empty());
+        for refused in [None, Some(""), Some("true")] {
+            assert!(signalling_config(name, contexts, refused).is_none());
+        }
+        // The line is any projection's: the worker's test pins the same one.
+        let setting = shared_setting(group, true).unwrap();
+        assert_eq!(setting, attested);
+        let (source, target) = (replay.source, replay.target);
+        let binding = on.shared_binding(group).unwrap();
+        let bound = |context: &str| {
+            let name = context.replace('-', "_");
+            format!("{context}={name}_db.{name}.{name}_role@localhost:5433 ")
+        };
+        let read = if source == target {
+            String::new()
+        } else {
+            bound(source)
+        };
+        let mut events = replay.event_types.to_vec();
+        events.sort_unstable();
+        assert_eq!(
+            fingerprint("build-1", group.replay, &setting, &binding).unwrap(),
+            format!(
+                "fingerprint v1 build=build-1 source={source} target={target} \
+                 subscription={}@1 projection={}@1 checkpoint={} lease={} events={} {attested}{read}{}\
+                 control=control_db.control.control_role@localhost:5433\n",
+                replay.subscription,
+                replay.projection,
+                replay.checkpoint,
+                replay.lease,
+                events.join(","),
+                bound(target),
+            )
+        );
+    }
+}
+
+/// A multi-source group that signals takes the same decision, whichever member
+/// signals, and no other multi-source group takes one.
+#[test]
+fn a_multi_source_group_that_signals_comes_with_its_wake_decision() {
+    let signalling: Vec<_> = shared::MULTI_GROUPS
+        .iter()
+        .filter(|g| g.signals)
+        .map(|g| (g.name, g.members[0].replay.target, g.indexing))
+        .collect();
+    assert_eq!(signalling, [("listing-supply", "ordering", false)]);
+    let contexts = &["MARKETPLACE", "ORDERING"][..];
+    let on = signalling_config("listing-supply", contexts, Some("on")).unwrap();
+    assert_eq!(
+        on.multi
+            .iter()
+            .map(|m| (m.group.name, m.wakes))
+            .collect::<Vec<_>>(),
+        [("listing-supply", true)]
+    );
+    assert_eq!(on.commit_wakes(), ["ordering"]);
+    let off = signalling_config("listing-supply", contexts, Some("off")).unwrap();
+    assert!(off.commit_wakes().is_empty());
+    for refused in [None, Some(""), Some("true")] {
+        assert!(signalling_config("listing-supply", contexts, refused).is_none());
+    }
+    let accounts = &["IDENTITY", "MARKETPLACE"][..];
+    let plain = signalling_config("account-page", accounts, None).unwrap();
+    assert!(plain.commit_wakes().is_empty());
+    assert!(signalling_config("account-page", accounts, Some("on")).is_none());
 }
 
 /// The registered support affected-line-amount group, which reads Ordering and

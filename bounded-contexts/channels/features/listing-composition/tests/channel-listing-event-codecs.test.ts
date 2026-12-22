@@ -41,6 +41,17 @@ describe("channel-listing-closed-event-history", () => {
     ).toEqual(original);
   });
 
+  it("tells every category from none, and refuses anything else", () => {
+    const decode = (categoryAllowlist: unknown) =>
+      channelPublicationConfigurationEventCodec.decode({
+        eventType: "channels.channel-publication-configuration.settings-replaced",
+        payload: { connectionId: "connection-1", settings: { ...legacySettings, categoryAllowlist } } as never,
+      });
+    expect(decode(null)).toMatchObject({ data: { settings: { categoryAllowlist: null } } });
+    expect(decode([])).toMatchObject({ data: { settings: { categoryAllowlist: [] } } });
+    for (const invalid of [undefined, "cards", [1]]) expect(() => decode(invalid), String(invalid)).toThrow();
+  });
+
   it.each([0, 1_001, 1.5, -1, "2", undefined])("rejects invalid publish quantity cap %s", (publishQuantityCap) => {
     const settings = { ...legacySettings, publishQuantityCap };
     expect(() => assertChannelPublicationSettingsPayload(settings)).toThrow();

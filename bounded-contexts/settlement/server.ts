@@ -30,6 +30,7 @@ export {
   createSettlementCheckoutBalanceCreditResolver,
   createSettlementWalletSpendHoldPort,
 } from "./features/wallets/api/balance-credit-hold-port";
+export { createSettlementChannelLabelFunding } from "./features/wallets/api/channel-label-funding";
 export { createMountedSettlementPayoutReviewHoldPort } from "./features/wallets/api/payout-review-hold-port";
 export {
   activateMarketplaceLabelPostage,

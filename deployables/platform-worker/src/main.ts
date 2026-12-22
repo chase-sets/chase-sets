@@ -7,7 +7,7 @@ import {
   createSourceObservationTelemetry,
   listResolvedProductMeasuresByProductIds,
 } from "@chase-sets/catalog/server";
-import type { ChannelPackagePlanPorts } from "@chase-sets/fulfillment/server";
+import type { ChannelLabelFunding, ChannelPackagePlanPorts } from "@chase-sets/fulfillment/server";
 import {
   bindInventoryDraftListingConsumer,
   createMarketplaceChannelInboundClampCapability,
@@ -36,6 +36,7 @@ import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import { module as settlementModule } from "@chase-sets/settlement";
 
 import {
+  createInventoryChannelSkuReadPort,
   createInventoryConnectorShadowImportPort,
   createInventoryCutoverAuthorityForPool,
   createInventoryItemGradedCardAuthority,
@@ -53,6 +54,7 @@ import {
   activateMarketplaceLabelPostage,
   createMoneyMovementGateway,
   createSettlementOperationsRecorder,
+  createSettlementChannelLabelFunding,
   createSettlementCheckoutBalanceCreditResolver,
   type MarketplaceLabelPostageActivation,
 } from "@chase-sets/settlement/server";
@@ -92,7 +94,10 @@ import {
   summarizeProjectionInterestIndex,
 } from "@chase-sets/platform-runtime/projection-interest-index";
 import { listProjectionInterestOverridesForPushMigration } from "@chase-sets/platform-runtime/projection-push-migration";
-import { listSourceContextWakeRelayConfigs } from "@chase-sets/platform-runtime/source-context-wake-registry";
+import {
+  createEventStoreWakeNotificationConfigForSourceContext,
+  listSourceContextWakeRelayConfigs,
+} from "@chase-sets/platform-runtime/source-context-wake-registry";
 import {
   createPostgresWorkSignalStore,
   type ProjectionWakeIntentWorkSignalPayload,
@@ -348,6 +353,11 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       moneyMovementGateway,
       operationsRecorder: settlementOperationsRecorder,
       postageLabelProvider,
+      ...(pools.settlement
+        ? ({
+            channelLabelFunding: createSettlementChannelLabelFunding(pools.settlement),
+          } satisfies Readonly<{ channelLabelFunding: ChannelLabelFunding }>)
+        : {}),
       ...({
         postagePolicyResolver: () => getActivePolicy(pools.ordering),
         productMeasureResolver: (ids) => listResolvedProductMeasuresByProductIds(pools.catalog, ids),
@@ -382,12 +392,26 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       ...(pools.inventory
         ? { channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pools.inventory, pools.marketplace) }
         : {}),
-      // Each automatic TCGplayer Live export is checked as an Inventory import that is never applied.
+      // Each automatic TCGplayer Live export is checked as an Inventory import that is never applied,
+      // and the SKUs it lists are linked once the seller's connector can read them.
       ...(pools.inventory
-        ? { liveExportShadowImports: createInventoryConnectorShadowImportPort(() => runtime?.services.inventory) }
+        ? {
+            liveExportShadowImports: createInventoryConnectorShadowImportPort(
+              () => runtime?.services.inventory,
+              (refused) =>
+                logger.warn("Inventory refused to check a TCGplayer Live export.", {
+                  type: "inventory.live_export_check_refused",
+                  ...refused,
+                }),
+            ),
+            channelSkuReads: createInventoryChannelSkuReadPort(() => runtime?.services.inventory),
+          }
         : {}),
       ...(pools.inventory
-        ? { readInventoryCutoverHold: createInventoryCutoverAuthorityForPool(pools.inventory).readOutboundHold }
+        ? {
+            readInventoryCutoverHold: createInventoryCutoverAuthorityForPool(pools.inventory, pools.channels)
+              .readOutboundHold,
+          }
         : {}),
       storageLocationAuthority: createStorageLocationAuthorityBinding(pools.inventory),
       // The Inventory draft consumer reads an imported item's grading here before it creates the draft Listing.
@@ -473,6 +497,10 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // row projections would apply; the host of each group that reads it is given
   // it and attests it.
   indexing: isGoogleShoppingMarketplaceIndexingEnabled(),
+  // Whether this worker's own event store for a context notifies the wake relay;
+  // the host of a reaction appends to that context by the same rule.
+  commitWakes: (sourceContextName) =>
+    createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName }).enabled === true,
 });
 const discoveryCategoryDispatch = discoveryCategory.state === "native" ? discoveryCategory.dispatch : undefined;
 const discoverySearchDispatch = discoveryCategory.state === "native" ? discoveryCategory.searchDispatch : undefined;
@@ -754,6 +782,8 @@ const runnerLoops = runnerGroups.map((group) => ({
     leaseTtlMs: config.leaseTtlMs,
     leaseRenewIntervalMs: config.leaseRenewIntervalMs,
     pollIntervalMs: group.pollIntervalMs ?? config.pollIntervalMs,
+    // These lanes finish one unit of a long job per pass.
+    skipIdleWaitAfterWork: group.name === "jobs" || group.name === "inventory-jobs",
     observer: createWorkerObserver(logger, workerKind, group.name, recordProjectionStatus),
     onError: (error, runner) => {
       logger.error("Platform worker runner failed.", {

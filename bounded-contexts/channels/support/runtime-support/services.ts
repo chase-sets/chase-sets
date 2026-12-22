@@ -1,6 +1,9 @@
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EbayConnectionServices } from "../../features/ebay-connection/api/runtime";
 import type { EbaySellerSetupServices } from "../../features/ebay-connection/api/setup-runtime";
+import type { EbayOrderServices } from "../../features/ebay-orders/api/runtime";
+import type { EbayPublicationServices } from "../../features/ebay-publication/api/runtime";
+import type { ChannelProviderRegistry } from "../../features/publication-port/domain/contracts";
 import type { createEbaySellerSetupReconciliation } from "../../features/ebay-connection/api/setup-reconciliation";
 import type { EbayAccountDeletionOptions } from "../../features/ebay-account-deletion/api/route";
 import type { EbayAccountDeletionServices } from "../../features/ebay-account-deletion/api/runtime";
@@ -31,6 +34,10 @@ import type { FulfillmentObservationServices } from "../../features/order-fulfil
 export type ChannelsServices = Readonly<{
   ebayConnection?: EbayConnectionServices;
   ebaySellerSetup?: EbaySellerSetupServices;
+  ebayOrders: EbayOrderServices;
+  ebayPublication: EbayPublicationServices;
+  /** The channels this deployment can publish to. */
+  providerRegistry: ChannelProviderRegistry;
   ebaySellerSetupReconciliation: Pick<
     ReturnType<typeof createEbaySellerSetupReconciliation>,
     "sweep" | "readEligibility"
@@ -78,6 +85,9 @@ function isConnectionAuthority(value: unknown): value is ChannelsServices["conne
 export const channelsServicesMembers = defineChannelsServicesMembers([
   "ebayConnection",
   "ebaySellerSetup",
+  "ebayOrders",
+  "ebayPublication",
+  "providerRegistry",
   "ebaySellerSetupReconciliation",
   "ebayAccountDeletion",
   "ebayAccountDeletionReceipts",
@@ -132,6 +142,14 @@ export function isChannelsServices(value: unknown): value is ChannelsServices {
     typeof Reflect.get(Reflect.get(value, "ebaySellerSetup"), "select") === "function" &&
     typeof Reflect.get(Reflect.get(value, "ebaySellerSetup"), "listingMatches") === "function" &&
     typeof Reflect.get(Reflect.get(value, "ebaySellerSetup"), "processListingCheck") === "function" &&
+    isObject(Reflect.get(value, "ebayOrders")) &&
+    typeof Reflect.get(Reflect.get(value, "ebayOrders"), "readDueOrders") === "function" &&
+    typeof Reflect.get(Reflect.get(value, "ebayOrders"), "sendDueShipments") === "function" &&
+    typeof Reflect.get(Reflect.get(value, "ebayOrders"), "shippingAddresses") === "function" &&
+    isObject(Reflect.get(value, "ebayPublication")) &&
+    typeof Reflect.get(Reflect.get(value, "ebayPublication"), "resumeListings") === "function" &&
+    isObject(Reflect.get(value, "providerRegistry")) &&
+    typeof Reflect.get(Reflect.get(value, "providerRegistry"), "get") === "function" &&
     isObject(ebaySellerSetupReconciliation) &&
     typeof Reflect.get(ebaySellerSetupReconciliation, "sweep") === "function" &&
     typeof Reflect.get(ebaySellerSetupReconciliation, "readEligibility") === "function" &&
@@ -176,6 +194,8 @@ export function isChannelsServices(value: unknown): value is ChannelsServices {
     typeof Reflect.get(reconciliation, "readChannelDriftDecision") === "function" &&
     typeof Reflect.get(reconciliation, "acceptChannelDrift") === "function" &&
     typeof Reflect.get(reconciliation, "repushChannelListing") === "function" &&
+    typeof Reflect.get(reconciliation, "readListingDifferences") === "function" &&
+    typeof Reflect.get(reconciliation, "settleListingDifferences") === "function" &&
     typeof Reflect.get(reconciliation, "deliverHealthObservations") === "function" &&
     isObject(tcgplayerCsv) &&
     isObject(Reflect.get(value, "tcgplayerOrders")) &&

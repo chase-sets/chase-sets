@@ -1,8 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { ConnectorPairingError } from "../../connector-feed/domain/contracts";
-import { changeDispatchWindow } from "../../connector-feed/read-model/dispatch-window";
-import { historyPageSize, type HistoricalOrder, type HistoryResult, type HistoryWork } from "../domain/history";
+import { completeReadWindow } from "../../connector-feed/read-model/dispatch-window";
+import {
+  historyPageSize,
+  historyReadAnswered,
+  type HistoricalOrder,
+  type HistoryResult,
+  type HistoryWork,
+} from "../domain/history";
 import { absorbHistoricalOrder, lockSaleAbsorption } from "./absorption";
 import { bindTcgplayerSeller, lockTcgplayerSellerAccount, readTcgplayerSellerBinding } from "./seller-binding";
 
@@ -19,8 +25,25 @@ type Scan = {
   total: number | null;
   status: string;
   due_at: Date;
+  lease: string | null;
+  rescan_at: Date | null;
+  new_orders_due_at: Date | null;
+  new_orders_offset: number;
+  new_orders_requested: boolean;
 };
 const leaseMs = 90_000;
+// Every order is listed again an hour after a pass ends. The few waiting to ship are listed far more
+// often, and their details are read first, so a sale never waits for a long import or the next pass.
+const rescanMs = 3_600_000;
+const newOrdersMs = 300_000;
+/** A finished pass: its roster is read and nothing is being listed until the next one. */
+function idle(scan: Scan) {
+  return !scan.listing && scan.total === null;
+}
+// Listing pages overlap a little, because orders move between pages while they are read.
+function nextOffset(offset: number, size: number) {
+  return offset + Math.max(1, size - Math.min(5, Math.floor(size / 2)));
+}
 
 // All claim and settlement calls run under the existing pairing lock. A missed
 // response leaves both the lease and the shared provider cooldown intact.
@@ -29,6 +52,7 @@ export async function claimHistory(
   scope: Scope,
   permission: "required" | "granted",
   now: Date,
+  newOrders = false,
 ): Promise<HistoryWork | null> {
   const { connectionId, accountId, pairingId } = scope;
   const [scan] = (
@@ -42,12 +66,34 @@ export async function claimHistory(
       await db.query(
         `INSERT INTO channel_order_history_scans (connection_id,account_id,scan_id,status,due_at,last_attempt)
        VALUES ($1,$2,$3,'permission',$4,$4)
-       ON CONFLICT(connection_id) DO UPDATE SET status='permission',lease=NULL,due_at=$4,last_attempt=$4`,
+       ON CONFLICT(connection_id) DO UPDATE SET status='permission',lease=NULL,due_at=$4,rescan_at=$4,last_attempt=$4`,
         [connectionId, accountId, randomUUID(), now],
       );
     return null;
   }
-  if (scan && scan.due_at > now) return null;
+  // An hour between passes does not delay new orders; an unanswered read does, until its lease ends.
+  const listNewOrders =
+    newOrders &&
+    scan !== undefined &&
+    (scan.new_orders_due_at === null || scan.new_orders_due_at <= now) &&
+    (scan.due_at <= now || (scan.lease === null && idle(scan)));
+  if (scan && scan.due_at > now && !listNewOrders) return null;
+  let restart = !scan;
+  let orderNumber: string | null = null;
+  if (scan && !listNewOrders) {
+    const [next] = (
+      await db.query<{ order_number: string }>(
+        `SELECT order_number FROM channel_order_history_members
+        WHERE connection_id=$1 AND scan_id=$2 AND NOT checked AND NOT missing AND (new_order OR NOT $3)
+        ORDER BY new_order DESC,failures,order_number LIMIT 1`,
+        [connectionId, scan.scan_id, scan.listing],
+      )
+    ).rows;
+    if (next) orderNumber = next.order_number;
+    // A lost list of new orders ends its lease early; the next pass still waits for its own time.
+    else if (idle(scan) && scan.rescan_at !== null && scan.rescan_at > now) return null;
+    else restart = !scan.listing;
+  }
   const lease = randomUUID();
   const expiresAt = now.getTime() + leaseMs;
   const window = await db.query(
@@ -59,27 +105,15 @@ export async function claimHistory(
     [connectionId, pairingId, lease, new Date(expiresAt + 60_000), now],
   );
   if (!window.rows.length) return null;
-  let restart = !scan || (!scan.listing && scan.total === null);
-  let orderNumber: string | null = null;
-  if (scan && !restart && !scan.listing) {
-    const [next] = (
-      await db.query<{ order_number: string }>(
-        `SELECT order_number FROM channel_order_history_members
-        WHERE connection_id=$1 AND scan_id=$2 AND NOT checked AND NOT missing
-        ORDER BY failures,order_number LIMIT 1`,
-        [connectionId, scan.scan_id],
-      )
-    ).rows;
-    if (!next) restart = true;
-    else orderNumber = next.order_number;
-  }
   const scanId = restart ? randomUUID() : scan!.scan_id;
   const offset = restart ? 0 : scan!.page_offset;
   await db.query(
     `INSERT INTO channel_order_history_scans(connection_id,account_id,scan_id,lease,pairing_id,status,due_at,last_attempt,requested_order)
      VALUES($1,$2,$3,$4,$5,'importing',$6,$7,$8)
      ON CONFLICT(connection_id) DO UPDATE SET lease=$4,pairing_id=$5,due_at=$6,last_attempt=$7,
-       status='importing',scan_id=$3,requested_order=$8,page_offset=$9,listing=$10,
+       status=CASE WHEN $12 THEN channel_order_history_scans.status ELSE 'importing' END,scan_id=$3,
+       requested_order=$8,page_offset=$9,listing=$10,new_orders_requested=$13,
+       new_orders_due_at=CASE WHEN $13 THEN $14 ELSE channel_order_history_scans.new_orders_due_at END,
        total=CASE WHEN $10 THEN NULL ELSE channel_order_history_scans.total END,
        checked=CASE WHEN $10 THEN 0 ELSE channel_order_history_scans.checked END,
        page_failures=CASE WHEN $11 THEN 0 ELSE channel_order_history_scans.page_failures END,
@@ -97,11 +131,19 @@ export async function claimHistory(
       offset,
       restart || scan!.listing,
       restart,
+      // A finished pass keeps its status while new orders are read into it.
+      scan !== undefined && !restart && idle(scan),
+      listNewOrders,
+      // Set before the read, so a lost answer also waits its turn behind the rest of the import.
+      new Date(now.getTime() + newOrdersMs),
     ],
   );
   // The extension stops before any order read when another seller is signed in.
   const binding = await readTcgplayerSellerBinding(db, connectionId);
-  return { lease, expiresAt, scanId, offset, orderNumber, seller: binding?.seller ?? null };
+  const seller = binding?.seller ?? null;
+  if (listNewOrders)
+    return { lease, expiresAt, scanId, offset: scan!.new_orders_offset, orderNumber: null, seller, newOrders: true };
+  return { lease, expiresAt, scanId, offset, orderNumber, seller };
 }
 
 // Files fill gaps only. A stale upload cannot overwrite a newer provider
@@ -151,15 +193,14 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
   ).rows;
   if (
     !scan ||
-    !(await changeDispatchWindow(
+    !(await completeReadWindow(
       db,
       connectionId,
       pairingId,
       {
-        phase: "complete",
         reservationId: "history:" + lease,
         nonce: lease,
-        cooldownMs: reported.kind === "unavailable" ? 60_000 : 10_000,
+        cooldownMs: historyReadAnswered(reported) ? 0 : reported.kind === "unavailable" ? 60_000 : 10_000,
       },
       now,
     ))
@@ -167,6 +208,7 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
     throw new ConnectorPairingError("conflict");
   let { total, checked, page_offset: offset, listing } = scan;
   let { page_failures: pageFailures, page_gap: pageGap, last_list_total: lastTotal } = scan;
+  let { new_orders_due_at: newOrdersDueAt, new_orders_offset: newOrdersOffset, rescan_at: rescanAt } = scan;
   let result = reported;
   // Market evidence shares this binding, which is the only stored copy of the seller.
   // Another signed-in seller is never imported.
@@ -176,13 +218,36 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
   )
     result = { kind: "wrong-seller" };
   let status: string = result.kind;
-  let delay = 300_000;
   const key = [connectionId, scan.scan_id];
   let advanced = false;
   // TCGplayer answered the paired browser: the seller's last order read. Another signed-in seller
   // was refused above and is never a read of this seller's orders.
-  const read = result.kind === "page" || result.kind === "detail" || result.kind === "missing";
-  if (result.kind === "page") {
+  const read = historyReadAnswered(result);
+  if (scan.new_orders_requested && (result.kind === "unreadable" || result.kind === "unavailable")) {
+    // The pass itself still reads these orders. This list waits its turn and never holds the pass up.
+    advanced = true;
+    newOrdersOffset = 0;
+  } else if (scan.new_orders_requested && result.kind === "page") {
+    advanced = true;
+    const rows = new Map(result.references.map((ref, index) => [ref, result.signatures?.[index] ?? null]));
+    // An order this pass already read stays read until its summary changes or the seller's switch asks
+    // for it again. One still waiting is read before the rest of the roster.
+    await db.query(
+      `INSERT INTO channel_order_history_members AS m (connection_id,scan_id,order_number,signature,new_order)
+       SELECT $1,$2,r.ref,r.sig,true FROM unnest($3::text[],$4::text[]) AS r(ref,sig)
+       ON CONFLICT(connection_id,order_number) DO UPDATE SET
+         scan_id=$2,signature=EXCLUDED.signature,new_order=true,missing=false,failures=0,
+         checked=COALESCE(m.recorded_signature=EXCLUDED.signature,false)
+       WHERE m.scan_id<>$2 OR m.signature IS DISTINCT FROM EXCLUDED.signature
+         OR (NOT m.checked AND NOT m.missing AND NOT m.new_order)
+         OR (m.checked AND m.recorded_signature IS NULL AND EXCLUDED.signature IS NOT NULL)`,
+      [...key, [...rows.keys()], [...rows.values()]],
+    );
+    const size = result.references.length;
+    const more = size > 0 && newOrdersOffset + size < result.total;
+    newOrdersOffset = more ? nextOffset(newOrdersOffset, size) : 0;
+    if (more) newOrdersDueAt = now;
+  } else if (result.kind === "page") {
     advanced = true;
     pageFailures = 0;
     lastTotal = result.total;
@@ -202,9 +267,9 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
     );
     const size = result.references.length;
     listing = size > 0 && offset + size < result.total;
-    if (listing) offset += Math.max(1, size - Math.min(5, Math.floor(size / 2)));
+    if (listing) offset = nextOffset(offset, size);
     if (!size && offset < result.total) pageGap = true;
-  } else if (listing && (result.kind === "unreadable" || result.kind === "unavailable")) {
+  } else if (listing && !scan.requested_order && (result.kind === "unreadable" || result.kind === "unavailable")) {
     pageFailures++;
     if (result.kind === "unreadable" || pageFailures >= 3) {
       pageGap = true;
@@ -218,14 +283,13 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
   } else if (result.kind === "detail" || result.kind === "missing" || result.kind === "unreadable") {
     advanced = true;
     const requested = scan.requested_order;
-    if (listing || !requested || (result.kind === "detail" && result.order.orderNumber !== requested))
+    if (!requested || (result.kind === "detail" && result.order.orderNumber !== requested))
       throw new ConnectorPairingError("conflict");
     if (result.kind === "detail") {
       await recordHistory(db, accountId, result.order, now, scan.scan_id);
       // History is always kept. The connection's cutoff alone decides whether the detail also
       // becomes a sale observation, in this same transaction as its roster mark.
       await absorbHistoricalOrder(db, scope, result.order, now);
-      checked++;
     }
     await db.query(
       `UPDATE channel_order_history_members SET checked=$4,missing=NOT $4,
@@ -245,44 +309,46 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
     ).rows;
     advanced = member?.missing === true;
   }
-  if (advanced) {
+  let dueAt = new Date(now.getTime() + 300_000);
+  if (!advanced) {
+    // Listing new orders waits out a sign-in or an outage like every other read.
+    if (newOrdersDueAt === null || newOrdersDueAt < dueAt) newOrdersDueAt = dueAt;
+  } else {
     status = "importing";
-    delay = 0;
+    dueAt = now;
     if (!listing) {
-      if (scan.listing) {
-        const [counts] = (
-          await db.query<{ total: number; checked: number }>(
-            `SELECT count(*)::integer total,(count(*) FILTER(WHERE checked))::integer checked
+      const [counts] = (
+        await db.query<{ total: number; checked: number; missing: number }>(
+          `SELECT count(*)::integer total,(count(*) FILTER(WHERE checked))::integer checked,
+             (count(*) FILTER(WHERE missing))::integer missing
            FROM channel_order_history_members WHERE connection_id=$1 AND scan_id=$2`,
-            key,
-          )
-        ).rows;
-        total = counts!.total;
-        checked = counts!.checked;
-      }
-      const remaining = await db.query(
-        `SELECT 1 FROM channel_order_history_members
-        WHERE connection_id=$1 AND scan_id=$2 AND NOT checked AND NOT missing LIMIT 1`,
-        key,
-      );
-      if (!remaining.rows.length) {
-        status = !pageGap && checked === total ? "sampled" : "gaps";
-        if (!pageGap)
-          await db.query("DELETE FROM channel_order_history_members WHERE connection_id=$1 AND scan_id<>$2", key);
+          key,
+        )
+      ).rows;
+      const waiting = counts!.checked + counts!.missing < counts!.total;
+      const finished = idle(scan);
+      checked = counts!.checked;
+      total = counts!.total;
+      if (finished || !waiting) {
         // An empty work queue says nothing about orders omitted by a moving window.
         total = null;
-        delay = 3_600_000;
+        status = pageGap || counts!.missing ? "gaps" : "sampled";
+        if (!finished || rescanAt === null) rescanAt = new Date(now.getTime() + rescanMs);
+        if (!waiting) dueAt = rescanAt;
+        if (!finished && !pageGap)
+          await db.query("DELETE FROM channel_order_history_members WHERE connection_id=$1 AND scan_id<>$2", key);
       }
     }
   }
   await db.query(
     `UPDATE channel_order_history_scans SET lease=NULL,status=$2,due_at=$3,requested_order=NULL,total=$4,
      checked=$5,page_offset=$6,last_attempt=$7,listing=$8,page_failures=$9,page_gap=$10,last_list_total=$11,
-     last_read_at=CASE WHEN $12 THEN $7 ELSE last_read_at END WHERE connection_id=$1`,
+     last_read_at=CASE WHEN $12 THEN $7 ELSE last_read_at END,
+     rescan_at=$13,new_orders_due_at=$14,new_orders_offset=$15,new_orders_requested=false WHERE connection_id=$1`,
     [
       connectionId,
       status,
-      new Date(now.getTime() + delay),
+      dueAt,
       total,
       checked,
       offset,
@@ -292,6 +358,9 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
       pageGap,
       lastTotal,
       read,
+      rescanAt,
+      newOrdersDueAt,
+      newOrdersOffset,
     ],
   );
 }

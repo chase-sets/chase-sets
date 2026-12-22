@@ -1,0 +1,9 @@
+[package]
+name = "chase-sets-identity-account-state"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chase-sets-reported-content-facts = { path = "../../../../../../infrastructure/event-core-postgres/native-reported-content" }
+serde_json = "1"

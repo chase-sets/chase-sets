@@ -112,6 +112,21 @@
       "lockScope": "job:channels-tcgplayer-orders"
     },
     {
+      "id": "channels-ebay-orders",
+      "schedule": {
+        "kind": "interval",
+        "intervalMs": 60000
+      },
+      "runnerExport": "createChannelsScheduledReconciliationRunners",
+      "group": "scheduled",
+      "order": 200,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:channels-ebay-orders"
+    },
+    {
       "id": "channels-live-export-snapshots",
       "schedule": {
         "kind": "interval",
@@ -166,6 +181,8 @@
   "apiBasePath": "/api/channels",
   "slices": [
     "ebay-connection",
+    "ebay-orders",
+    "ebay-publication",
     "ebay-account-deletion",
     "connector-feed",
     "connections",
@@ -232,6 +249,26 @@
       "portName": "channelCredentialKeyring",
       "providedBy": "platform-api, platform-worker",
       "purpose": "Supply the shared parsed Channels credential keyring; absent configuration leaves custody unavailable."
+    },
+    {
+      "portName": "channelSkuReads",
+      "providedBy": "inventory",
+      "purpose": "Open Inventory's channel SKU links from each Live export, hand due SKUs to the paired connector and record what it read; absent, connectors are never asked to read SKUs."
+    },
+    {
+      "portName": "liveExportShadowImports",
+      "providedBy": "inventory",
+      "purpose": "Check each automatic TCGplayer Live export as an Inventory import that is never applied; absent, exports persist as snapshots only."
+    },
+    {
+      "portName": "readInventoryCutoverHold",
+      "providedBy": "inventory",
+      "purpose": "Hold outbound channel work while an account's switch to Chase Sets waits for the Live export that verifies it."
+    },
+    {
+      "portName": "readyToShipCanaryOwnerUserId",
+      "providedBy": "platform-api",
+      "purpose": "Name the one owner who may arm the ready-to-ship canary; unset keeps it closed."
     }
   ],
   "eventSubscriptions": [
@@ -567,7 +604,7 @@
     {
       "projectionName": "channel-tracking-writeback",
       "sourceContextNames": ["fulfillment"],
-      "ownedTables": ["channel_tracking_writeback_operations"],
+      "ownedTables": ["channel_tracking_writeback_operations", "channels_ebay_shipments"],
       "requiredDuringBootstrap": true,
       "resetStrategy": "replay-only"
     }
@@ -921,6 +958,20 @@
       }
     },
     {
+      "id": "channels.ebay-order-checked",
+      "owner": "channels",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": ["api-route:bounded-contexts/channels/features/ebay-connection/api/route.ts:POST /connections/:id/orders/checked"],
+      "visibleDestination": {
+        "description": "The seller receives the remaining eBay orders to check. Stock changes only when the worker records a sale the seller asked for."
+      },
+      "proof": {
+        "authoritativeResponse": "The answer commits before the same connection's sales status is read back. Repeating an answer, or answering a line Chase Sets already settled, changes nothing.",
+        "tests": ["bounded-contexts/channels/features/ebay-orders/tests/ebay-orders.db.test.ts"]
+      }
+    },
+    {
       "id": "channels.ebay-legacy-listing-move",
       "owner": "channels",
       "risk": "critical",
@@ -999,6 +1050,21 @@
       }
     },
     {
+      "id": "channels.ebay-order-shipped",
+      "owner": "channels",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": ["api-client:bounded-contexts/channels/features/ebay-orders/api/provider.ts:POST H6d738585d514#1"],
+      "visibleDestination": { "description": "The shipped package says it is updating eBay until eBay answers, and then that eBay has the shipment or what is left for the seller to do." },
+      "proof": {
+        "authoritativeResponse": "The worker sends it, not the seller's request. eBay's list of the order's shipments is read first, so a try whose answer was lost is not sent again, and the outcome is recorded once per try.",
+        "tests": [
+          "bounded-contexts/channels/features/ebay-orders/tests/ebay-shipments.test.ts",
+          "bounded-contexts/channels/features/ebay-orders/tests/ebay-orders.db.test.ts"
+        ]
+      }
+    },
+    {
       "id": "channels.ebay-account-deletion-signed-receipt",
       "owner": "channels",
       "risk": "important",
@@ -1069,6 +1135,7 @@
       "surfaces": [
         "api-route:bounded-contexts/channels/features/reconciliation/api/route.ts:POST /:connectionId/drift/:channelListingId/accept",
         "api-route:bounded-contexts/channels/features/reconciliation/api/route.ts:POST /:connectionId/drift/:channelListingId/repush",
+        "api-route:bounded-contexts/channels/features/reconciliation/api/route.ts:POST /:connectionId/listing-differences",
         "post-form:bounded-contexts/channels/features/reconciliation/ui/drift-panel.tsx:Hb08a81ecfd73#1"
       ],
       "visibleDestination": {
@@ -1154,6 +1221,25 @@
       },
       "proof": {
         "authoritativeResponse": "The response is the committed cutoff row. Repeating the command returns the same cutoff, and turning sales off returns the cleared one; a connection that is missing or cannot run is refused without a write.",
+        "tests": [
+          "bounded-contexts/channels/features/tcgplayer-orders/tests/tcgplayer-orders.db.test.ts",
+          "bounded-contexts/channels/features/tcgplayer-orders/tests/absorption.test.ts"
+        ]
+      }
+    },
+    {
+      "id": "channels.order-to-check-answer",
+      "owner": "channels",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/channels/features/tcgplayer-orders/api/absorption-route.ts:POST /:connectionId/orders-to-check"
+      ],
+      "visibleDestination": {
+        "description": "The seller receives the connection's automatic-sales status with the orders still to check, read after the answer committed. An order leaves the list once none of its issues is open. A sale the seller asks to record is recorded later, not by the command itself."
+      },
+      "proof": {
+        "authoritativeResponse": "The response is read from the same rows the answer updated, after its transaction committed. An order being interpreted is refused as busy without a write, and a connection of another account is not found.",
         "tests": [
           "bounded-contexts/channels/features/tcgplayer-orders/tests/tcgplayer-orders.db.test.ts",
           "bounded-contexts/channels/features/tcgplayer-orders/tests/absorption.test.ts"
@@ -1293,6 +1379,16 @@
         "Channels module composition",
         "Account channels routes"
       ]
+    },
+    "ebay-orders": {
+      "classification": "slice",
+      "purpose": "The ebay-orders slice reads each eBay seller's orders, records managed listings' sales through Inventory once, and keeps the few lines the seller must check. It never keeps buyer data.",
+      "expectedConsumers": ["Channels module composition, eBay connection routes and platform worker"]
+    },
+    "ebay-publication": {
+      "classification": "slice",
+      "purpose": "The ebay-publication slice sends price and quantity changes to the eBay listings a seller manages in Chase Sets, and holds back stock eBay sold before its order was read.",
+      "expectedConsumers": ["Channels module composition and platform worker"]
     },
     "ebay-account-deletion": {
       "classification": "slice",

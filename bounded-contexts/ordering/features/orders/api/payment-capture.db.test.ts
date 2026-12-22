@@ -1,0 +1,163 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { defineBoundedContextModule } from "@chase-sets/bounded-context-module";
+import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
+import {
+  closeMultiContextTestPools,
+  createMountedContextTestRuntime,
+  createMultiContextTestDatabaseUrls,
+  createMultiContextTestPools,
+  ensureMultiContextTestDatabases,
+  resetMultiContextTestSchemas,
+} from "@chase-sets/bounded-context-runtime/test-support";
+import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { contextManifest, module as orderingModule } from "../../../index";
+import { context } from "./runtime-test-harness";
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+if (!databaseUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
+const describeDb = databaseUrl ? describe : describe.skip;
+const sourceModule = defineBoundedContextModule({
+  manifest: { contextName: "payments", apiBasePath: "/api/payments", streamPrefix: "payments." },
+  schemaSql: "",
+  createServices: () => ({}),
+  buildApis: () => [],
+});
+const capturedAt = "2026-06-12T10:30:00.000Z";
+const readyType = "ordering.order.ready-for-fulfillment-recorded";
+
+describeDb("Ordering payment capture on Postgres", () => {
+  let pools: Readonly<Record<"payments" | "ordering", PgTransactionalPool>>;
+
+  beforeAll(async () => {
+    const urls = createMultiContextTestDatabaseUrls(databaseUrl!, ["payments", "ordering"], "ordering_payment_capture");
+    await ensureMultiContextTestDatabases(databaseUrl!, urls);
+    pools = createMultiContextTestPools(urls);
+  });
+  beforeEach(async () => {
+    await resetMultiContextTestSchemas(pools);
+    await bootstrapContextDatabase({ contextName: "payments", schemaSql: "" }, pools.payments);
+    await bootstrapContextDatabase(orderingModule, pools.ordering);
+  });
+  afterAll(async () => {
+    if (pools) await closeMultiContextTestPools(pools);
+  });
+
+  function captureRunner() {
+    const sources = new Set(
+      [...contextManifest.eventSubscriptions, ...contextManifest.eventReactions].map(
+        (entry) => entry.sourceContextName,
+      ),
+    );
+    sources.delete("ordering");
+    const runtime = createMountedContextTestRuntime([
+      ...[...sources].map((contextName) => ({
+        contextName,
+        module: sourceModule,
+        pool: pools.payments,
+        ports: {},
+        mountRole: "source-only" as const,
+      })),
+      {
+        contextName: "ordering",
+        module: orderingModule,
+        pool: pools.ordering,
+        ports: { inventoryCleanupAuthority: { kind: "not-mounted" as const } },
+      },
+    ]);
+    return runtime.subscriptionRunners.find((entry) => entry.projectionName === "ordering-payment-capture")!;
+  }
+
+  async function pendingPaymentOrder(orderId: string) {
+    await createPostgresEventStore({ pool: pools.ordering }).appendToStream({
+      streamId: `ordering.order-${orderId}`,
+      expectedVersion: "no_stream",
+      context,
+      events: [
+        { eventType: "ordering.order.created", payload: { orderId, lines: [], reservationRequests: [] } },
+        { eventType: "ordering.order.pending-payment-recorded", payload: { orderId, pendingPaymentAt: capturedAt } },
+      ],
+    });
+  }
+
+  async function capture(orderIds: readonly string[]) {
+    const [captured] = await createPostgresEventStore({ pool: pools.payments }).appendToStream({
+      streamId: "payments.payment-pay_1",
+      expectedVersion: "no_stream",
+      context,
+      events: [
+        {
+          eventType: "payments.payment-captured",
+          payload: {
+            paymentId: "pay_1",
+            orderIds: [...orderIds],
+            buyerAccountId: "acc_buyer",
+            amount: "42.00",
+            currencyCode: "usd",
+            processorName: "stripe",
+            processorPaymentReference: "pi_1",
+            processorStatus: "succeeded",
+            capturedAt,
+          },
+        },
+      ],
+    });
+    return captured!;
+  }
+
+  const recorded = async () =>
+    (
+      await pools.ordering.query<{ stream_id: string; stream_version: number }>(
+        "SELECT stream_id, stream_version::int AS stream_version FROM event_store_events WHERE event_type = $1 ORDER BY global_position",
+        [readyType],
+      )
+    ).rows;
+
+  it.each([1, 2, 3])("marks every order of a payment for %i ready in one transaction", async (count) => {
+    const orderIds = Array.from({ length: count }, (_, index) => `ord_${index + 1}`);
+    for (const orderId of orderIds) await pendingPaymentOrder(orderId);
+    const captured = await capture(orderIds);
+    const runner = captureRunner();
+
+    await runner.runOnce();
+
+    expect(
+      (await pools.ordering.query("SELECT stream_id, error_message FROM event_projection_poison_events")).rows,
+    ).toEqual([]);
+    expect(await recorded()).toEqual(
+      orderIds.map((orderId) => ({ stream_id: `ordering.order-${orderId}`, stream_version: 3 })),
+    );
+    expect(await runner.refreshStatus()).toMatchObject({
+      lastGlobalPosition: captured.globalPosition,
+      blockedStreamCount: 0,
+    });
+    expect((await pools.ordering.query("SELECT order_ids FROM ordering_payment_capture_inputs")).rows).toEqual([
+      { order_ids: orderIds },
+    ]);
+  });
+
+  it("marks none ready when one order refuses, and all of them on a retry once it can be", async () => {
+    await pendingPaymentOrder("ord_1");
+    await pendingPaymentOrder("ord_3");
+    const captured = await capture(["ord_1", "ord_2", "ord_3"]);
+    const runner = captureRunner();
+
+    await runner.runOnce();
+    expect(await recorded()).toEqual([]);
+    expect(
+      (await pools.ordering.query("SELECT stream_id, error_message FROM event_projection_poison_events")).rows,
+    ).toEqual([
+      {
+        stream_id: captured.streamId,
+        error_message: "Failed to mark 1 of 3 captured order(s) ready for fulfillment.",
+      },
+    ]);
+
+    await pendingPaymentOrder("ord_2");
+    expect(await runner.retryBlockedStream(captured.streamId)).toMatchObject({ state: "resolved", appliedEvents: 1 });
+    expect((await recorded()).map((row) => row.stream_id)).toEqual([
+      "ordering.order-ord_1",
+      "ordering.order-ord_2",
+      "ordering.order-ord_3",
+    ]);
+  });
+});

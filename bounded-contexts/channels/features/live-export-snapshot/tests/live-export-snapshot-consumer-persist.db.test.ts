@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createConnectorInboundReader } from "../../connector-feed/read-model/inbound";
 import { liveExportSnapshotId } from "../api/runtime";
+import type { LiveExportSkuLinkPort } from "../domain/listed-skus";
 import { consumerMutant } from "./mutants";
 import {
   admitExport,
@@ -166,6 +167,54 @@ describeDb("live-export-snapshot-consumer-persist", () => {
 
     expect((await liveSnapshots(h.db)).map((snapshot) => snapshot.snapshot_generation)).toEqual(["1"]);
     expect(await consumerProgress(h.db)).toMatchObject({ owner: null, revision: "2" });
+  });
+
+  const pair = (granted: boolean) =>
+    h.db.query(
+      `INSERT INTO channel_connector_pairings
+        (pairing_id,connection_id,account_id,user_id,state,revision,code_expires_at,grant_id,created_at,sku_reads_granted)
+      VALUES ('synthetic-pairing',$1,'synthetic-account','synthetic-user','paired',1,now(),'synthetic-grant',now(),$2)`,
+      [connectionId, granted],
+    );
+
+  it("links an export admitted before its connector reported SKU access, exactly once", async () => {
+    const noted = async () =>
+      (await h.db.query("SELECT links_noted_sequence::text AS noted FROM channel_live_export_consumer")).rows;
+    await pair(false);
+    await admitExport(h.db, "export.v1:first", liveExport("2026-12-22T05:00:00.000Z"));
+    const noteListed = vi.fn<LiveExportSkuLinkPort>(async () => ({ opened: 1 }));
+    const consumer = liveExportRuntime(h.db, { noteListed });
+    expect(await consumer.consumeDueConnections()).toBe(1);
+    expect(noteListed).not.toHaveBeenCalled();
+    expect(await noted()).toEqual([{ noted: "0" }]);
+
+    await h.db.query("UPDATE channel_connector_pairings SET sku_reads_granted=true");
+    expect(await consumer.consumeDueConnections()).toBe(0);
+    expect(await consumer.consumeDueConnections()).toBe(0);
+    expect(noteListed).toHaveBeenCalledTimes(1);
+    const [input] = noteListed.mock.calls[0]!;
+    expect(input).toMatchObject({ accountId: "synthetic-account", connectionId, listings: [{ skuId: "123" }] });
+    expect(await noted()).toEqual([{ noted: input.exportSequence }]);
+
+    // Only the newest of the exports admitted since is offered.
+    await admitExport(h.db, "export.v1:second", liveExport("2026-12-22T11:00:00.000Z"));
+    await admitExport(h.db, "export.v1:third", liveExport("2026-12-22T17:00:00.000Z"));
+    await consumer.consumeDueConnections();
+    expect(noteListed).toHaveBeenCalledTimes(2);
+    expect(BigInt(noteListed.mock.calls[1]![0].exportSequence)).toBeGreaterThan(BigInt(input.exportSequence) + 1n);
+  });
+
+  it("links nothing for a paused connection or a closed pairing", async () => {
+    await pair(true);
+    await admitExport(h.db, "export.v1:first", liveExport("2026-12-22T05:00:00.000Z"));
+    const noteListed = vi.fn<LiveExportSkuLinkPort>(async () => ({ opened: 1 }));
+    const consumer = liveExportRuntime(h.db, { noteListed });
+    await h.db.query("UPDATE channel_connections SET status='paused'");
+    await consumer.consumeDueConnections();
+    await h.db.query("UPDATE channel_connections SET status='active'");
+    await h.db.query("UPDATE channel_connector_pairings SET state='closed',closed_at=now()");
+    await consumer.consumeDueConnections();
+    expect(noteListed).not.toHaveBeenCalled();
   });
 });
 

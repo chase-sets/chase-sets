@@ -846,10 +846,19 @@ export const decideOrderingOrder: AggregateDecider<OrderingOrderState, OrderingO
         command.reservationRequestId,
         "Reservation confirmation must include a request id.",
       );
+      // A confirmation told again, by a redelivery or a replay of Inventory's
+      // facts. Recording it twice would take a paid order back to pending payment.
+      if (
+        state.reservationRequests.some(
+          (request) =>
+            request.reservationRequestId === reservationRequestId &&
+            request.holdId === holdId &&
+            (request.status === "confirmed" || request.status === "released"),
+        )
+      ) {
+        return [];
+      }
       const updated = updateReservationRequest(state, reservationRequestId, (request) => {
-        if (request.status === "confirmed" && request.holdId === holdId) {
-          return request;
-        }
         assert(request.status === "pending", "Only pending reservation requests can be confirmed.");
         return {
           ...request,
@@ -965,10 +974,17 @@ export const decideOrderingOrder: AggregateDecider<OrderingOrderState, OrderingO
       assert(state.orderId !== null, "Order must be created first.");
 
       const holdId = normalizeRequiredText(command.holdId, "Reservation release must include a hold id.");
+      if (
+        state.reservationRequests.some(
+          (request) =>
+            request.reservationRequestId === command.reservationRequestId &&
+            request.holdId === holdId &&
+            request.status === "released",
+        )
+      ) {
+        return [];
+      }
       const updated = updateReservationRequest(state, command.reservationRequestId, (request) => {
-        if (request.status === "released") {
-          return request;
-        }
         assert(request.status === "confirmed", "Only confirmed reservation requests can be released.");
         assert(request.holdId === holdId, "Reservation release must reference the confirmed hold id.");
         return {

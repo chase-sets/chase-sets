@@ -258,7 +258,27 @@ describe("committed existing offer links", () => {
     expect(await finished()).toHaveLength(2);
     expect(await readCompleteStream(r.eventStore, { streamId })).toHaveLength(0);
     await db.query("UPDATE channels_inventory_item_facts SET item_stream_version=1 WHERE item_id='item-a'");
+    const saleLinks = async () =>
+      (
+        await db.query<{ counted_from: Date; sales_from: Date; ended_at: Date | null }>(
+          `SELECT external_listing_id,listing_id,inventory_item_id,counted_from,sales_from,ended_at
+           FROM channels_ebay_sale_links WHERE connection_id=$1`,
+          [connectionId],
+        )
+      ).rows;
+    expect(await saleLinks()).toEqual([]);
     await matches(target, manage);
+    // From here on eBay orders for this listing leave the stock the seller just confirmed.
+    const sales = await saleLinks();
+    expect(sales).toEqual([
+      expect.objectContaining({
+        external_listing_id: "123",
+        listing_id: "listing-a",
+        inventory_item_id: "item-a",
+        ended_at: null,
+      }),
+    ]);
+    expect(sales[0]!.counted_from.getTime()).toBeLessThanOrEqual(sales[0]!.sales_from.getTime());
     await expect(linkVersion(db, streamId)).rejects.toThrow("generation-conflict");
     expect(await scope("listing-a")).toBe("current");
     const binding = (
@@ -354,6 +374,8 @@ describe("committed existing offer links", () => {
     const events = await readCompleteStream(r.eventStore, { streamId });
     expect(events).toHaveLength(1);
     expect(events[0]!.eventType).toBe("channels.channel-listing.existing-managed");
+    // Checking again does not move the moment sales count from.
+    expect(await saleLinks()).toEqual(sales);
     const apply = buildChannelListingStateProjectionHandlers(db)[events[0]!.eventType]!;
     await apply(toTransportEvent(events[0]!));
     expect(
@@ -403,6 +425,7 @@ describe("committed existing offer links", () => {
     expect(await scope("listing-a")).toBe("current");
     const after = await readCompleteStream(r.eventStore, { streamId });
     expect(after[1]!.eventType).toBe("channels.channel-listing.existing-ended");
+    expect(await saleLinks()).toEqual([{ ...sales[0]!, ended_at: expect.any(Date) }]);
     expect(await linkVersion(db, streamId)).toBe(2);
     const duringRead = createEbayListingMatches({
       db,

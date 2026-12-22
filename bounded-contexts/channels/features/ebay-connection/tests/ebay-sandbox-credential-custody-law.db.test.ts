@@ -216,7 +216,7 @@ describe("ebay-sandbox-credential-custody-law", () => {
     const { authorizationUrl } = await r.service.start(owner, true, target.connectionId);
     await r.service.callback(owner, new URL(authorizationUrl).searchParams.get("state")!, "code", context());
     expect(await r.service.detail(target)).toMatchObject({
-      capabilities: ["connection", "sellerSetup", "inventoryPublication", "listingCensus"],
+      capabilities: ["connection", "sellerSetup", "inventoryPublication", "listingCensus", "orders"],
     });
     await r.service.callback(owner, await f.authorize(r, owner, target.connectionId), "code", context());
     expect(await r.service.detail(target)).toMatchObject({ capabilities: ["connection", "sellerSetup"] });

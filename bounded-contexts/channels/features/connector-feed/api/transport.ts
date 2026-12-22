@@ -14,7 +14,7 @@ import { ConnectorPairingError, type ConnectorAuthority, type ConnectorIdentity 
 import type { ConnectorPolicy } from "../domain/policy";
 import { decodeServedConnectorPolicy, deriveServedPolicyIdentity } from "../domain/served-policy-identity";
 import { recordConnectorHeartbeat } from "../read-model/liveness";
-import { changeDispatchWindow } from "../read-model/dispatch-window";
+import { changeDispatchWindow, historyReadLast } from "../read-model/dispatch-window";
 import {
   assertConnectorClaim,
   assertConnectorInbound,
@@ -39,13 +39,11 @@ import { assertHistoryResult } from "../../tcgplayer-orders/domain/history";
 import { claimHistory, settleHistory } from "../../tcgplayer-orders/read-model/history";
 import { readTcgplayerSellerBinding } from "../../tcgplayer-orders/read-model/seller-binding";
 import { assertClosedRecord } from "../../connections/domain/validation";
-import type { DerivedTcgplayerSnapshot } from "../../tcgplayer-csv/domain/derived-snapshot";
 import {
   parseSkuReadAdmission,
   skuReadLeaseSeconds,
   skuReadsPerClaim,
   type ChannelSkuReadPort,
-  type SkuListing,
   type SkuReadAdmission,
   type SkuReadClaim,
 } from "../domain/sku-reads";
@@ -187,46 +185,6 @@ export function createConnectorTransport(
     } catch {
       return null;
     }
-  }
-  /**
-   * Opens SKU links for the rows of an export this request newly admitted, with the export's
-   * admission order so Inventory never lets an older export reopen what a newer one opened. Rows
-   * Inventory would refuse (a field too long, a SKU listed twice with different evidence) are left
-   * out rather than refusing the rest. Best effort: the export is already admitted, and the next
-   * export lists the same SKUs again. The connector's answer does not wait for it, so a large
-   * export is not reported as uncertain because its links took a while.
-   */
-  async function noteListedSkus(
-    port: ChannelSkuReadPort,
-    accountId: string,
-    connectionId: string,
-    snapshot: DerivedTcgplayerSnapshot,
-    exportSequence: string,
-  ) {
-    const bySku = new Map<string, Readonly<{ skuId: string; listing: SkuListing }> | null>();
-    for (const row of snapshot.parsed.rows) {
-      const skuId = /^product:([1-9]\d{0,15})$/.exec(row.externalKey)?.[1];
-      const field = (name: string) => {
-        const value: unknown = row.referenceColumns[name];
-        return typeof value === "string" && value.length <= 256 ? value : null;
-      };
-      const [productLine, setName, productName, number, condition] = [
-        field("Product Line"),
-        field("Set Name"),
-        field("Product Name"),
-        field("Number"),
-        field("Condition"),
-      ];
-      if (!skuId || productLine === null || setName === null || productName === null || number === null) continue;
-      if (condition === null) continue;
-      const listed = { skuId, listing: { productLine, setName, productName, number, condition } };
-      const previous = bySku.get(skuId);
-      if (previous === undefined) bySku.set(skuId, listed);
-      else if (previous && JSON.stringify(previous.listing) !== JSON.stringify(listed.listing)) bySku.set(skuId, null);
-    }
-    const listings = [...bySku.values()].flatMap((entry) => (entry ? [entry] : []));
-    if (!listings.length) return;
-    await port.noteListed({ accountId, connectionId, listings, exportSequence });
   }
   async function snapshot(): Promise<ResolvedPolicy<ConnectorPolicy>> {
     try {
@@ -387,6 +345,24 @@ export function createConnectorTransport(
             )
           : null;
       const permission = value.history;
+      const readSkus = async () =>
+        deps.skuReads &&
+        !reservation &&
+        dispatchWindows &&
+        !admission.paused &&
+        value.skuReads &&
+        value.maxOperations !== 0 &&
+        value.capabilities?.length
+          ? await claimSkuReads(input, value.skuReads, admission.pairingId, identify, deps.skuReads)
+          : null;
+      // Orders and card details take turns, so a long order import never holds up the listings review.
+      // Whichever is claimed first closes the connection's window to the other.
+      const skusFirst =
+        !reservation &&
+        permission === "granted" &&
+        value.skuReads === "granted" &&
+        (await historyReadLast(deps.db, input.connectionId));
+      const skusClaimed = skusFirst ? await readSkus() : null;
       const history =
         !reservation &&
         dispatchWindows &&
@@ -415,22 +391,14 @@ export function createConnectorTransport(
                   { ...authority, pairingId: authority.pairingId },
                   permission,
                   now(),
+                  value.newOrders === true,
                 );
                 return permission === "required" ? ("permission" as const) : work;
               },
               identify,
             )
           : null;
-      const skuReads =
-        deps.skuReads &&
-        !reservation &&
-        dispatchWindows &&
-        !admission.paused &&
-        value.skuReads &&
-        value.maxOperations !== 0 &&
-        value.capabilities?.length
-          ? await claimSkuReads(input, value.skuReads, admission.pairingId, identify, deps.skuReads)
-          : null;
+      const skuReads = skusFirst ? skusClaimed : await readSkus();
       // One TCGplayer read per claim: market evidence waits while order history or SKU reads have work.
       const marketAccess = value.marketEvidence;
       const marketEvidence =
@@ -707,7 +675,7 @@ export function createConnectorTransport(
         return;
       }
       assertConnectorInbound(value, resolved);
-      const listedFor = await deps.authority.withAuthority(
+      await deps.authority.withAuthority(
         { ...input, operation: "ingest" },
         async (authority, db) => {
           if (value.canaryReservationId) {
@@ -745,39 +713,18 @@ export function createConnectorTransport(
             await admitConnectorInbound(db, input.connectionId, value, receivedAt);
             // The inbox lock can outlast the lease. Both writes roll back together.
             if (now().toISOString() >= expiresAt) throw new ConnectorPairingError("authorization-refused");
-            return null;
+            return;
           }
           if (
             value.inboundKind === "order" &&
             value.payload.records.some((record) => isCanarySalePullId(record.pullId))
           )
             throw new ConnectorPairingError("authorization-refused");
-          const admitted = await admitConnectorInbound(db, input.connectionId, value, now().toISOString());
-          // Only an export this request newly admitted, from a current member's pairing that can read
-          // SKUs on an active TCGplayer connection, opens links; until then imports work as before.
-          if (admitted === null || value.inboundKind !== "export" || !deps.skuReads) return null;
-          const asked = skuReadAuthority(authority, null);
-          if (!asked || !(await pairingGrantsSkuReads(db, authority.connectionId, asked.pairingId))) return null;
-          if (!(await activeTcgplayerConnection(db, authority))) return null;
-          const sequence = await db.query<{ admitted_sequence: string }>(
-            "SELECT admitted_sequence::text FROM channel_connector_inbound_events WHERE provider_event_id=$1",
-            [admitted],
-          );
-          const exportSequence = sequence.rows[0]?.admitted_sequence;
-          return exportSequence ? { accountId: authority.accountId, exportSequence } : null;
+          // The live-export consumer opens an admitted export's SKU links, so a failure there is retried.
+          await admitConnectorInbound(db, input.connectionId, value, now().toISOString());
         },
         identify,
       );
-      if (listedFor && deps.skuReads && value.inboundKind === "export")
-        void noteListedSkus(
-          deps.skuReads,
-          listedFor.accountId,
-          input.connectionId,
-          value.payload,
-          listedFor.exportSequence,
-        ).catch(() => {
-          /* The next export lists these SKUs again. */
-        });
     },
   };
 }

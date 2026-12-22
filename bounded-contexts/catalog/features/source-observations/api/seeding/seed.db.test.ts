@@ -134,6 +134,20 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
     expect(
       await readChannelPickProducts(pool, [{ ...product, productId: played.rows[0]!.product_id, sku: "900987651" }]),
     ).toMatchObject([{ condition: "Excellent", printing: "Normal", language: "English" }]);
+    // A channel that sells the seller's own listing names the exact Product, so its own labels are enough.
+    const listed = { ...product, providerKey: "ebay", sku: "", productId: played.rows[0]!.product_id };
+    expect(await readChannelPickProducts(pool, [listed, { ...listed, productId: "other" }])).toEqual([
+      {
+        ...listed,
+        condition: "Excellent",
+        printing: "Standard Art",
+        language: "English",
+        imageUrl: null,
+        evidenceVersion: null,
+      },
+    ]);
+    await pool.query("UPDATE catalog_items SET field_values='[]' WHERE catalog_item_id=$1", [catalogItemId]);
+    expect(await readChannelPickProducts(pool, [listed])).toMatchObject([{ condition: "Excellent", printing: "" }]);
   });
 
   async function historicalMigrationFixture() {

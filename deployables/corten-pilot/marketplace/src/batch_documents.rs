@@ -1,11 +1,13 @@
 //! A label batch's documents (Fulfillment's channel postage `documents`): its bought labels and a
 //! packing slip for every package, both in package order. A combined package has one slip that
 //! lists each order it holds. Printing reads what was bought and never buys again; this host only
-//! renders what the API composed.
+//! renders what the API composed. The same page marks the packages shipped, all at once unless the
+//! seller chooses some.
 //!
 //! | Route | Answers |
 //! |---|---|
 //! | `GET /account/sales/shipments/postage/documents?batch=..&format=..` | the documents, or 404 for a batch the seller cannot see |
+//! | `POST /account/sales/shipments/postage/documents?batch=..&format=..` | marks the named packages shipped, then the documents; a package left unshipped is named there with the reason |
 //! | `GET /account/sales/shipments/postage/labels?batch=..&size=..&mode=..&part=..` | the batch's bought labels of that size and provider mode among one hundred of its packages (`part`, from 1, absent for the first) as one PDF, or a page saying why not |
 use corten::{
     PageOr, Relay,
@@ -17,11 +19,11 @@ use serde_json::json;
 
 use crate::{
     api::{ApiError, Method},
-    app::{Shared, read_failed, url},
+    app::{FULFILLMENT_MANAGE, Shared, read_failed, url},
     auth::{Shipper, Viewer},
     packing_slips::Format,
     postage::{ROOT, WAIT, attempt_id, call, unreadable},
-    text::Pilot,
+    text::{ChannelsMsg, Pilot},
     views::{self, BatchDocumentsPage, Layout},
 };
 
@@ -62,6 +64,39 @@ pub struct SlipLine {
 pub struct SlipOrder {
     pub external_order_reference: String,
     pub lines: Vec<SlipLine>,
+    /// Only once the package shipped.
+    #[serde(default)]
+    pub channel: Option<SlipOrderChannel>,
+}
+
+/// How marking a shipped order on its channel stands.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChannelState {
+    Sending,
+    Sent,
+    Refused,
+    Reconnect,
+    Check,
+    Manual,
+}
+
+impl ChannelState {
+    /// Nothing is left for the seller to do.
+    pub fn settled(self) -> bool {
+        matches!(self, Self::Sending | Self::Sent)
+    }
+    pub fn can_retry(self) -> bool {
+        matches!(self, Self::Refused | Self::Reconnect)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlipOrderChannel {
+    pub record_id: String,
+    pub provider_key: String,
+    pub state: ChannelState,
 }
 
 /// One package's slip, and its label once bought.
@@ -69,7 +104,8 @@ pub struct SlipOrder {
 #[serde(rename_all = "camelCase")]
 pub struct Slip {
     pub number: u64,
-    pub ship_to: Address,
+    /// Absent when the channel keeps the buyer's address and did not give it now.
+    pub ship_to: Option<Address>,
     pub ship_from: Option<Address>,
     pub orders: Vec<SlipOrder>,
     pub label_url: Option<String>,
@@ -81,9 +117,21 @@ pub struct Slip {
     #[serde(default)]
     pub package_version: u64,
     #[serde(default)]
-    pub packing_state: Option<String>,
-    #[serde(default)]
     pub shipped: bool,
+    /// It has a real label and is not marked shipped.
+    #[serde(default)]
+    pub can_ship: bool,
+    /// Its label can still be given back to the carrier.
+    #[serde(default)]
+    pub can_void: bool,
+    /// How giving its label back stands, once the seller asked: `asking` until the carrier answers.
+    #[serde(default)]
+    pub void: Option<String>,
+    /// What the seller should know about that, in their words.
+    #[serde(default)]
+    pub void_note: Option<String>,
+    #[serde(default)]
+    pub tracking_number: Option<String>,
 }
 
 /// One size and provider mode's sheet as one PDF, for one hundred of the batch's packages.
@@ -116,17 +164,63 @@ pub struct Documents {
     pub test_label_count: u64,
     pub labels_ready: bool,
     pub omitted_count: u64,
+    /// Shipped orders the seller still has to get marked shipped.
+    #[serde(default)]
+    pub to_mark_shipped_count: u64,
     pub packages: Vec<Slip>,
     #[serde(default)]
     pub sheets: Vec<Sheet>,
+}
+
+/// The packages to mark shipped, each named by its id.
+#[derive(Clone, Debug, Default, Fields)]
+#[serde(default)]
+pub struct ShipInput {
+    pub package: Vec<String>,
+}
+
+/// Why Fulfillment left a package unshipped.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LeftReason {
+    Changed,
+    Short,
+    TestLabel,
+    NoTracking,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeftPackage {
+    pub package_id: String,
+    pub reason: LeftReason,
+}
+
+#[derive(Deserialize)]
+struct Shipped {
+    left: Vec<LeftPackage>,
+}
+
+/// What the seller must know about marking packages shipped when it did not all happen.
+pub enum Notice {
+    NoneChosen,
+    Left(Vec<LeftPackage>),
+    /// No answer came, so some packages may be marked shipped.
+    Unconfirmed,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PackageActionInput {
     pub batch: String,
+    /// For `retry`, as are the rest.
+    #[serde(default)]
     pub expected_version: String,
+    #[serde(default)]
     pub idempotency_key: String,
+    /// The order to tell its channel about again.
+    #[serde(default)]
+    pub record: Option<String>,
 }
 
 pub(crate) async fn page(
@@ -141,23 +235,84 @@ pub(crate) async fn page(
     let Some(attempt) = route.batch.filter(|attempt| attempt_id(attempt)) else {
         return refused(&req, &viewer, StatusCode::NOT_FOUND, t.postage_batch_missing());
     };
-    match call(&config, &headers, "documents", &json!({ "attempt": attempt })).await {
+    show(&req, &viewer, &config, &headers, &attempt, format, None).await
+}
+
+/// Marks the chosen packages shipped. Fulfillment ships each on its own and never twice, so sending
+/// the form again is safe. When all of them are shipped the documents say so; otherwise the page is
+/// drawn again as it now stands, with what was left.
+pub(crate) async fn ship(
+    req: Req,
+    Caller(Shipper(viewer)): Caller<Shipper>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<url::PostageDocuments<'_>>,
+    Form(input): Form<ShipInput>,
+) -> HtmlResult {
+    let t: Pilot = req.t();
+    let format = Format::read(route.format.as_deref());
+    let Some(attempt) = route.batch.filter(|attempt| attempt_id(attempt)) else {
+        return refused(&req, &viewer, StatusCode::NOT_FOUND, t.postage_batch_missing());
+    };
+    let (status, notice) = if input.package.is_empty() {
+        (StatusCode::BAD_REQUEST, Notice::NoneChosen)
+    } else {
+        let body = json!({ "attempt": attempt, "packageIds": input.package });
+        match call(&config, &headers, "packages/ship", &body).await {
+            Ok((status, value)) if status.is_success() => match serde_json::from_value::<Shipped>(value) {
+                Ok(Shipped { left }) if left.is_empty() => {
+                    return req.redirect(&url::PostageDocuments { batch: Some(&attempt), format: Some(format.as_str()) });
+                }
+                Ok(Shipped { left }) => (StatusCode::CONFLICT, Notice::Left(left)),
+                Err(_) => (StatusCode::SERVICE_UNAVAILABLE, Notice::Unconfirmed),
+            },
+            _ => (StatusCode::SERVICE_UNAVAILABLE, Notice::Unconfirmed),
+        }
+    };
+    show(&req, &viewer, &config, &headers, &attempt, format, Some((status, notice))).await
+}
+
+/// Reads the batch's documents as they stand and draws them, with `notice` above them.
+async fn show(
+    req: &Req,
+    viewer: &Viewer,
+    config: &Shared,
+    headers: &HeaderMap,
+    attempt: &str,
+    format: Format,
+    notice: Option<(StatusCode, Notice)>,
+) -> HtmlResult {
+    let t: Pilot = req.t();
+    let c: ChannelsMsg = req.t();
+    let can_ship = viewer.actor.can(FULFILLMENT_MANAGE);
+    match call(config, headers, "documents", &json!({ "attempt": attempt })).await {
         Ok((status, value)) if status.is_success() => match serde_json::from_value::<Documents>(value) {
-            Ok(documents) => req.page(html! {
-                <Layout req={&req} viewer={Some(&viewer)} title={t.postage_docs_title()} head="">
-                    <BatchDocumentsPage t={t} documents={&documents} format={format} />
-                </Layout>
-            }),
-            Err(_) => read_failed(&req, Some(&viewer), unreadable(), None),
+            Ok(documents) => {
+                let (status, notice) = notice.map_or((StatusCode::OK, None), |(status, notice)| (status, Some(notice)));
+                req.page_with_status(
+                    status,
+                    html! {
+                        <Layout req={req} viewer={Some(viewer)} title={t.postage_docs_title()} head="">
+                            <BatchDocumentsPage
+                                t={t}
+                                c={c}
+                                documents={&documents}
+                                format={format}
+                                can_ship={can_ship}
+                                notice={notice.as_ref()}
+                            />
+                        </Layout>
+                    },
+                )
+            }
+            Err(_) => read_failed(req, Some(viewer), unreadable(), None),
         },
-        Ok((StatusCode::NOT_FOUND, _)) => refused(&req, &viewer, StatusCode::NOT_FOUND, t.postage_batch_missing()),
+        Ok((StatusCode::NOT_FOUND, _)) => refused(req, viewer, StatusCode::NOT_FOUND, t.postage_batch_missing()),
         Ok((status, _)) if matches!(status.as_u16(), 400 | 409 | 503) => {
-            refused(&req, &viewer, StatusCode::SERVICE_UNAVAILABLE, t.postage_unavailable())
+            refused(req, viewer, StatusCode::SERVICE_UNAVAILABLE, t.postage_unavailable())
         }
-        Ok((status, _)) => {
-            read_failed(&req, Some(&viewer), ApiError::Status { status, code: None, message: String::new() }, None)
-        }
-        Err(()) => refused(&req, &viewer, StatusCode::SERVICE_UNAVAILABLE, t.postage_unavailable()),
+        Ok((status, _)) => read_failed(req, Some(viewer), ApiError::Status { status, code: None, message: String::new() }, None),
+        Err(()) => refused(req, viewer, StatusCode::SERVICE_UNAVAILABLE, t.postage_unavailable()),
     }
 }
 
@@ -173,29 +328,19 @@ pub(crate) async fn package_action(
     Form(input): Form<PackageActionInput>,
 ) -> HtmlResult {
     let t: Pilot = req.t();
-    let valid_package = !route.package.is_empty() && !route.package.contains('/');
-    let valid_action = matches!(route.action.as_str(), "pack" | "dispatch");
-    let expected_version = input.expected_version.parse::<u64>().ok();
-    if !valid_package
-        || !valid_action
-        || !attempt_id(&input.batch)
-        || expected_version.is_none()
-        || !attempt_id(&input.idempotency_key)
-    {
-        return refused(&req, &viewer, StatusCode::BAD_REQUEST, t.postage_unavailable());
+    let segment = |value: &str| !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if route.action == "void" && segment(&route.package) && attempt_id(&input.batch) {
+        return void(&req, &viewer, &config, &headers, &input.batch, &route.package).await;
     }
-    let expected_version = expected_version.expect("validated package version");
-    let body = if route.action == "pack" {
-        json!({ "attempt": input.batch, "expectedVersion": expected_version, "mode": "all" })
-    } else {
-        json!({
-            "attempt": input.batch,
-            "expectedVersion": expected_version,
-            "idempotencyKey": input.idempotency_key,
-        })
+    let valid =
+        route.action == "retry" && segment(&route.package) && attempt_id(&input.batch) && attempt_id(&input.idempotency_key);
+    let (true, Some(record), Ok(expected_version)) =
+        (valid, input.record.as_deref().filter(|record| segment(record)), input.expected_version.parse::<u64>())
+    else {
+        return refused(&req, &viewer, StatusCode::BAD_REQUEST, t.postage_unavailable());
     };
-    match call(&config, &headers, &format!("packages/{}/{route_action}", route.package, route_action = route.action), &body).await
-    {
+    let body = json!({ "attempt": input.batch, "expectedVersion": expected_version, "attemptKey": input.idempotency_key });
+    match call(&config, &headers, &format!("packages/{}/write-back/{record}/retry", route.package), &body).await {
         Ok((status, _value)) if status.is_success() => {
             req.redirect(&url::PostageDocuments { batch: Some(&input.batch), format: None })
         }
@@ -206,6 +351,29 @@ pub(crate) async fn package_action(
             refused(&req, &viewer, if status.as_u16() == 404 { StatusCode::NOT_FOUND } else { StatusCode::CONFLICT }, message)
         }
         Err(()) => refused(&req, &viewer, StatusCode::SERVICE_UNAVAILABLE, t.postage_unavailable()),
+    }
+}
+
+/// Gives a package's bought label back to the carrier, then shows the package as it stands. Asking
+/// again continues the same void, so sending the form twice is safe.
+async fn void(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, batch: &str, package: &str) -> HtmlResult {
+    let t: Pilot = req.t();
+    match call(config, headers, "void", &json!({ "attempt": batch, "recordId": package })).await {
+        Ok((status, _)) if status.is_success() => {
+            req.redirect(&url::PostageDocuments { batch: Some(batch), format: None }.at(views::LabelRowId(package)))
+        }
+        Ok((StatusCode::NOT_FOUND, _)) => refused(req, viewer, StatusCode::NOT_FOUND, t.postage_batch_missing()),
+        Ok((StatusCode::CONFLICT, value)) => {
+            let said = |key: &str| value["error"][key].as_str();
+            let message = match (said("message"), said("nextAction")) {
+                (Some(reason), Some(action)) => {
+                    t.postage_recovery(crate::text::pilot::PostageRecovery { reason, action }).to_string()
+                }
+                _ => t.postage_unavailable().to_owned(),
+            };
+            refused(req, viewer, StatusCode::CONFLICT, &message)
+        }
+        _ => refused(req, viewer, StatusCode::SERVICE_UNAVAILABLE, t.postage_unavailable()),
     }
 }
 

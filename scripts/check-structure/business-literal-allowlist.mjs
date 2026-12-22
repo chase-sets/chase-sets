@@ -77,4 +77,28 @@ export const businessLiteralAllowlist = [
     owner: "inventory",
     ref: "#12490",
   },
+  {
+    file: "bounded-contexts/channels/features/ebay-orders/read-model/schema.ts",
+    pattern: "interval '180 days'",
+    reason:
+      "How long Channels keeps a settled eBay order line after its sale, in one retention sweep. Inventory holds the sale itself, the line only has to outlast the 30-day cancellation re-read, and the privacy policy states this period, so an operator must not tune it apart from that text.",
+    owner: "channels",
+    ref: "#9324",
+  },
+  {
+    file: "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/pick-orders.ts",
+    pattern: "interval '14 days'",
+    reason:
+      "How far back the label page looks for batches bought but not marked shipped. It only bounds a reminder's search: no label, record or shipment changes when it passes, and the batch stays open from its own page.",
+    owner: "fulfillment",
+    ref: "#7799",
+  },
+  {
+    file: "bounded-contexts/fulfillment/features/shipments/read-model/postage-operation-authority.ts",
+    pattern: "interval '6 hours'",
+    reason:
+      "How often the worker asks the carrier again about a channel label refund it has not decided. It only paces reads: carriers take days to decide, and no deadline, amount or state changes when it passes.",
+    owner: "fulfillment",
+    ref: "#7799",
+  },
 ];

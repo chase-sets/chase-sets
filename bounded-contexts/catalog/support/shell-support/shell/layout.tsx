@@ -1,7 +1,14 @@
 import { t as tAdminWeb } from "@chase-sets/localization";
 import { t } from "../localization/translator";
 import { useState, type ReactNode } from "react";
-import { AdminShell, ChaseRoot, SellerBadge, type ColorMode, type NavigationItem } from "@chase-sets/design-system";
+import {
+  AdminShell,
+  ChaseRoot,
+  RouterMotionBoundary,
+  SellerBadge,
+  type ColorMode,
+  type NavigationItem,
+} from "@chase-sets/design-system";
 import { RouterLinkAdapter } from "@chase-sets/design-system/react-router";
 import { CatalogAdminProviders } from "./providers";
 
@@ -36,7 +43,7 @@ export function CatalogAdminLayout({
           sectionsLabel={tAdminWeb("adminWeb.app.adminShell.sections")}
           currentSectionLabel={tAdminWeb("adminWeb.app.adminShell.current.section")}
         >
-          {children}
+          <RouterMotionBoundary>{children}</RouterMotionBoundary>
         </AdminShell>
       </CatalogAdminProviders>
     </ChaseRoot>

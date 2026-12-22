@@ -10503,10 +10503,88 @@ pub struct AutomaticSales {
     pub sign_in: Option<String>,
     /// Where the seller signs in, while one is needed.
     pub recovery_url: Option<String>,
-    /// Orders whose sale is waiting to record.
+    /// Orders whose sale is waiting to record, with nothing for the seller to do.
     pub open_gaps: u64,
-    /// Order issues the seller needs to check.
-    pub open_attention: u64,
+    pub to_check: OrdersToCheck,
+}
+
+/// The TCGplayer orders Channels could not settle: how many, and the latest of them.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct OrdersToCheck {
+    pub count: u64,
+    pub orders: Vec<OrderToCheck>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OrderToCheck {
+    pub order_number: String,
+    pub sold_at: Option<String>,
+    /// `unmapped`, `location`, `unidentified`, `refused`, `in-check`, `cancelled`, `late` or `sale-absent`.
+    pub reasons: Vec<String>,
+    pub items: Vec<OrderToCheckItem>,
+    /// Items of the order beyond the ones listed.
+    pub more_items: u64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OrderToCheckItem {
+    /// What the seller's TCGplayer export or stock calls it, when Channels knows it.
+    pub title: Option<String>,
+    /// Its set, number and condition.
+    pub description: Option<String>,
+    pub product_id: Option<String>,
+    pub quantity: u64,
+    /// The stock it is matched to, when it is.
+    pub inventory_item_id: Option<String>,
+}
+
+/// A connection's listings whose price or quantity on the channel is not Chase Sets' own, as the last
+/// comparison found them (Channels' `ListingDifferences`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ListingDifferences {
+    pub provider_key: String,
+    /// When the listings were last compared; `None` before the first time.
+    pub compared_at: Option<String>,
+    /// How many differ in all; `rows` holds at most the first fifty.
+    pub total: u64,
+    /// Listings and sales on the channel that match nothing here, which no answer settles.
+    pub other_count: u64,
+    pub rows: Vec<ListingDifference>,
+}
+
+/// One listing that differs, with both sides' values.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ListingDifference {
+    /// Names the exact difference shown, so an answer never applies to a newer one.
+    pub key: String,
+    pub title: Option<String>,
+    pub detail: Option<String>,
+    pub currency: String,
+    pub on_channel: ListingSide,
+    pub in_chase_sets: ListingSide,
+    /// The channel has fewer for sale, so a sale there may not be recorded here yet.
+    pub maybe_sold: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct ListingSide {
+    pub price: String,
+    pub quantity: u64,
+}
+
+/// What an answer did: `changed` differences were no longer as the seller saw them, so nothing was
+/// done to them.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct SettledDifferences {
+    pub settled: u64,
+    pub changed: u64,
 }
 
 /// A connection's browser-extension pairing (`ConnectorPairingDetail`), read only by a seller with
@@ -10589,7 +10667,18 @@ pub struct ChannelPublicationSummary {
     pub connection_status: String,
     /// `configured` or `missing`.
     pub settings_state: String,
+    /// Whether Chase Sets can update this channel; no from a Channels that does not say.
+    pub sync_available: bool,
+    /// Whether the channel shows the listing's own title or description.
+    pub uses_listing_text: bool,
     pub review_count: u64,
+}
+
+impl ChannelPublicationSummary {
+    /// Chase Sets can keep this channel up to date and the seller has not started it.
+    pub fn sync_waits(&self) -> bool {
+        self.sync_available && self.settings_state != "configured"
+    }
 }
 
 #[derive(Deserialize)]
@@ -10637,7 +10726,8 @@ pub struct PublicationSettings {
     pub title_prefix: String,
     pub title_suffix: String,
     pub description_footer: String,
-    pub category_allowlist: Vec<String>,
+    /// `None` is every category; an empty list is none.
+    pub category_allowlist: Option<Vec<String>>,
     pub excluded_listing_ids: Vec<String>,
     pub publish_quantity_cap: Option<i64>,
     pub low_stock_withhold_units: Option<i64>,
@@ -10686,6 +10776,7 @@ pub struct BlockedListings {
 pub struct BlockedChannelListing {
     pub listing_id: String,
     pub channel_listing_id: String,
+    pub item_title: Option<String>,
     pub blocking_reason_codes: Vec<String>,
 }
 
@@ -10734,6 +10825,58 @@ pub struct EbayConnection {
     /// `pending-setup`, `active`, `paused` or `disconnected`.
     pub status: String,
     pub authorization_available: bool,
+    /// What the connection's eBay orders show; `None` without `orders.view`.
+    pub sales: Option<EbaySales>,
+}
+
+/// How far a connection's eBay orders were read and what the seller must check
+/// (`EbaySalesStatus`). Channels decides each; the page only draws them.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EbaySales {
+    /// The seller lets Chase Sets read their eBay orders.
+    pub access: bool,
+    /// The listings on eBay whose stock the seller manages here.
+    pub listings: u64,
+    /// Every order up to this moment was read.
+    pub read_through: Option<String>,
+    /// `access-denied`, `unavailable`, `unreadable` or `too-many-orders` while reads fail.
+    pub problem: Option<String>,
+    pub to_check: EbayOrdersToCheck,
+}
+
+/// The order lines Channels could not settle: how many, and the latest of them.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct EbayOrdersToCheck {
+    pub count: u64,
+    pub orders: Vec<EbayOrderToCheck>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EbayOrderToCheck {
+    pub order_id: String,
+    pub line_item_id: String,
+    pub title: Option<String>,
+    /// The stock the listing sells, when Channels knows it.
+    pub inventory_item_id: Option<String>,
+    pub quantity: Option<u64>,
+    pub sold_at: String,
+    /// `unmapped`, `refused`, `in-check`, `cancelled` or `quantity-changed`.
+    pub reason: String,
+    /// Why Channels could not match an `unmapped` line.
+    pub detail: Option<String>,
+}
+
+/// The seller's answer for one order line (`POST /connections/{id}/orders/checked`).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EbayOrderAnswer<'a> {
+    pub order_id: &'a str,
+    pub line_item_id: &'a str,
+    /// `handled`, or `record` to take a line sold during a listing check out of stock.
+    pub outcome: &'a str,
 }
 
 #[derive(Deserialize)]
@@ -10881,6 +11024,8 @@ pub trait EbayCalls {
     async fn ebay_consent(&self, publication: bool) -> Result<EbayConsent, ApiError>;
     /// The account's eBay connection `id`; `None` when it is not one of the account's.
     async fn ebay_connection(&self, id: &str) -> Result<Option<EbayConnection>, ApiError>;
+    /// Answer one of connection `id`'s orders to check (`orders.manage`): its sales as they are now.
+    async fn answer_ebay_order(&self, id: &str, answer: &EbayOrderAnswer<'_>) -> Result<EbayConnection, ApiError>;
     /// Start consent, again for `connection` or for a new one: eBay's authorization address.
     async fn start_ebay(&self, connection: Option<&str>, publication: bool) -> Result<String, ApiError>;
     /// eBay's answer to consent: the connection it committed.
@@ -10902,6 +11047,11 @@ impl EbayCalls for Caller<'_> {
 
     async fn ebay_connection(&self, id: &str) -> Result<Option<EbayConnection>, ApiError> {
         self.read(&format!("{EBAY}/connections/{}", segment(id)), CHANNELS).await
+    }
+
+    async fn answer_ebay_order(&self, id: &str, answer: &EbayOrderAnswer<'_>) -> Result<EbayConnection, ApiError> {
+        let path = format!("{EBAY}/connections/{}/orders/checked", segment(id));
+        Ok(self.write(self.request(Method::POST, &path, CHANNELS).json(answer)).await?.0)
     }
 
     async fn start_ebay(&self, connection: Option<&str>, publication: bool) -> Result<String, ApiError> {
@@ -10950,6 +11100,14 @@ pub trait ChannelCalls {
     async fn automatic_sales(&self, id: &str) -> Result<AutomaticSales, ApiError>;
     /// Turn automatic sales on or off (`orders.manage`): the committed switch, read again.
     async fn set_automatic_sales(&self, id: &str, enabled: bool) -> Result<AutomaticSales, ApiError>;
+    async fn listing_differences(&self, id: &str) -> Result<ListingDifferences, ApiError>;
+    /// Answer the differences `keys` names (`channels.manage`): `restore` sends Chase Sets' values,
+    /// `keep` leaves the channel's.
+    async fn settle_listing_differences(&self, id: &str, decision: &str, keys: &[String])
+    -> Result<SettledDifferences, ApiError>;
+    /// The seller's answer for one order to check (`orders.manage`): `handled`, or `record` to take
+    /// a sale made while stock was being read out of stock. The switch's state, read again.
+    async fn answer_order(&self, id: &str, order_number: &str, outcome: &str) -> Result<AutomaticSales, ApiError>;
     /// A connection's browser-extension pairing (`channels.manage`).
     async fn connector_pairing(&self, id: &str) -> Result<ConnectorPairing, ApiError>;
     /// Open a ten-minute request for the seller's extension to pair with a connection
@@ -11024,6 +11182,27 @@ impl ChannelCalls for Caller<'_> {
     async fn set_automatic_sales(&self, id: &str, enabled: bool) -> Result<AutomaticSales, ApiError> {
         let body = serde_json::json!({ "enabled": enabled });
         let path = format!("{CHANNEL_CONNECTIONS}/{}/automatic-sales", segment(id));
+        Ok(self.write(self.request(Method::POST, &path, CHANNELS).json(&body)).await?.0)
+    }
+
+    async fn listing_differences(&self, id: &str) -> Result<ListingDifferences, ApiError> {
+        self.read(&format!("{CHANNEL_CONNECTIONS}/{}/listing-differences", segment(id)), CHANNELS).await
+    }
+
+    async fn settle_listing_differences(
+        &self,
+        id: &str,
+        decision: &str,
+        keys: &[String],
+    ) -> Result<SettledDifferences, ApiError> {
+        let body = serde_json::json!({ "decision": decision, "keys": keys });
+        let path = format!("{CHANNEL_CONNECTIONS}/{}/listing-differences", segment(id));
+        Ok(self.write(self.request(Method::POST, &path, CHANNELS).json(&body)).await?.0)
+    }
+
+    async fn answer_order(&self, id: &str, order_number: &str, outcome: &str) -> Result<AutomaticSales, ApiError> {
+        let body = serde_json::json!({ "orderNumber": order_number, "outcome": outcome });
+        let path = format!("{CHANNEL_CONNECTIONS}/{}/orders-to-check", segment(id));
         Ok(self.write(self.request(Method::POST, &path, CHANNELS).json(&body)).await?.0)
     }
 

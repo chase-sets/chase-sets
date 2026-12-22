@@ -193,15 +193,46 @@ pub struct AutomaticSalesForm {
     pub enabled: String,
 }
 
-/// A TCGplayer connection's automatic-sales switch and its order reads, as Channels answers them.
+/// The seller's answer for one order to check, as its buttons post it.
+#[derive(Clone, Debug, Default, Fields)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OrderAnswerForm {
+    pub order_number: String,
+    /// `handled` or `record`.
+    pub outcome: String,
+}
+
+/// A change to a connection's sales that was refused, said where the seller made it.
+pub enum SalesRefusal {
+    /// The switch, with why.
+    Switch(String),
+    /// An answer for an order to check.
+    Order,
+}
+
+/// A TCGplayer connection's automatic-sales switch, its order reads and the orders to check, as
+/// Channels answers them.
 pub struct SalesPanel {
     pub id: String,
     /// `None` when the read failed.
     pub sales: Option<AutomaticSales>,
-    /// The seller may turn it on and off (`channels.manage` and `orders.manage`).
+    /// The seller may turn it on and off and answer orders (`channels.manage` and `orders.manage`).
     pub manage: bool,
-    /// What a change was refused for.
-    pub error: Option<String>,
+    /// The seller may open their stock (`inventory.view`).
+    pub stock: bool,
+    pub refused: Option<SalesRefusal>,
+}
+
+impl SalesPanel {
+    fn of(viewer: &Viewer, id: &str, sales: Result<AutomaticSales, ApiError>, refused: Option<SalesRefusal>) -> Self {
+        SalesPanel {
+            id: id.to_owned(),
+            sales: sales.map_err(|read| tracing::warn!("a connection's automatic sales read failed: {read}")).ok(),
+            manage: viewer.actor.can(CHANNELS_MANAGE) && viewer.actor.can(ORDERS_MANAGE),
+            stock: viewer.actor.can(VIEW),
+            refused,
+        }
+    }
 }
 
 /// The Chase Sets TCGplayer extensions a connection's page asks to finish a pairing request, in
@@ -273,9 +304,15 @@ pub struct ConnectionScreen {
     /// The browser extension's pairing, for a seller who may manage an active or paused TCGplayer
     /// connection.
     pub pairing: Option<PairingPanel>,
+    /// The connection is active and keeping it in sync has not been started, for a seller who may
+    /// start it.
+    pub sync_waits: bool,
+    /// How many listings and sales on an active or paused TCGplayer connection need a look
+    /// (`listing_differences`); 0 when that read failed.
+    pub differences: u64,
 }
 
-fn noindex() -> impl Render {
+pub(crate) fn noindex() -> impl Render {
     html! { <meta name="robots" content="noindex"> }
 }
 
@@ -367,7 +404,7 @@ pub(crate) async fn connect(
     }
 }
 
-fn refusal_status(status: Option<StatusCode>) -> StatusCode {
+pub(crate) fn refusal_status(status: Option<StatusCode>) -> StatusCode {
     if status.is_some_and(|s| s.is_client_error()) { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::BAD_GATEWAY }
 }
 
@@ -401,7 +438,7 @@ async fn render_connection_with(
     written: Option<ChannelConnection>,
     error: Option<String>,
     said: ManualSaid,
-    sales_error: Option<String>,
+    sales_refused: Option<SalesRefusal>,
     status: StatusCode,
 ) -> HtmlResult {
     let t: ChannelsMsg = req.t();
@@ -442,12 +479,40 @@ async fn render_connection_with(
         }
     };
     let shows_sales = viewer.actor.can(ORDERS_VIEW) && is_sales_connection(&connection);
-    // A refused change on a connection that no longer shows the switch says so above it all.
-    let (error, sales_error) = if shows_sales { (error, sales_error) } else { (error.or(sales_error), None) };
+    // A refused change on a connection that no longer shows its sales says so above it all.
+    let (error, sales_refused) = match sales_refused {
+        Some(SalesRefusal::Switch(words)) if !shows_sales => (error.or(Some(words)), None),
+        Some(SalesRefusal::Order) if !shows_sales => (error.or_else(|| Some(t.ebay_sales_failed().to_owned())), None),
+        refused => (error, refused),
+    };
     let sales = async { if shows_sales { Some(caller.automatic_sales(id).await) } else { None } };
+    let differences = async {
+        if !is_sales_connection(&connection) {
+            return 0;
+        }
+        match caller.listing_differences(id).await {
+            Ok(found) => found.total + found.other_count,
+            Err(read) => {
+                tracing::warn!("a connection's listing differences read failed: {read}");
+                0
+            }
+        }
+    };
     let shows_pairing = manage && is_sales_connection(&connection);
     let pairing = async { if shows_pairing { Some(caller.connector_pairing(id).await) } else { None } };
-    let (manual, coverage, sales, pairing, locations) = tokio::join!(caller.manual_sync(id), coverage, sales, pairing, async {
+    let sync_waits = async {
+        if !(manage && connection.status == "active") {
+            return false;
+        }
+        match caller.channel_publications().await {
+            Ok(channels) => channels.iter().any(|channel| channel.connection_id == id && channel.sync_waits()),
+            Err(read) => {
+                tracing::warn!("a connection's sync state read failed: {read}");
+                false
+            }
+        }
+    };
+    let locations = async {
         if !(manage && connection.status == "pending-setup") {
             return Some(Vec::new());
         }
@@ -464,14 +529,11 @@ async fn render_connection_with(
                 None
             }
         }
-    });
+    };
+    let (manual, coverage, sales, pairing, locations, sync_waits, differences) =
+        tokio::join!(caller.manual_sync(id), coverage, sales, pairing, locations, sync_waits, differences);
     let manual = manual.map_err(|read| tracing::warn!("a connection's manual sync read failed: {read}")).ok();
-    let sales = sales.map(|read| SalesPanel {
-        id: id.to_owned(),
-        sales: read.map_err(|read| tracing::warn!("a connection's automatic sales read failed: {read}")).ok(),
-        manage: manage && viewer.actor.can(ORDERS_MANAGE),
-        error: sales_error,
-    });
+    let sales = sales.map(|read| SalesPanel::of(viewer, id, read, sales_refused));
     let pairing = pairing.map(|read| PairingPanel {
         id: id.to_owned(),
         active: connection.status == "active",
@@ -480,7 +542,19 @@ async fn render_connection_with(
         error: None,
         hand_off: false,
     });
-    let screen = ConnectionScreen { connection, manage, locations, error, manual, coverage, said, sales, pairing };
+    let screen = ConnectionScreen {
+        connection,
+        manage,
+        locations,
+        error,
+        manual,
+        coverage,
+        said,
+        sales,
+        pairing,
+        sync_waits,
+        differences,
+    };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.connections_connection_meta_title()} head={noindex()}>
             <views::ChannelConnectionPage t={t} p={req.t()} screen={&screen} />
@@ -612,7 +686,7 @@ pub(crate) async fn automatic_sales(
                 let Some(script) = req.action() else {
                     return req.redirect(&connection_url(id, None).at(views::AutomaticSalesId));
                 };
-                let panel = SalesPanel { id: id.to_owned(), sales: Some(sales), manage: true, error: None };
+                let panel = SalesPanel::of(&viewer, id, Ok(sales), None);
                 return script.patch(html! { <views::AutomaticSalesPanel p={p} panel={&panel} /> });
             }
             Err(error) => match error.status() {
@@ -630,7 +704,6 @@ pub(crate) async fn automatic_sales(
     };
     let Some(script) = req.action() else {
         let place = ConnectionPlace::default();
-        let sales_error = Some(words.to_owned());
         return render_connection_with(
             &req,
             &viewer,
@@ -641,15 +714,59 @@ pub(crate) async fn automatic_sales(
             None,
             None,
             ManualSaid::Nothing,
-            sales_error,
+            Some(SalesRefusal::Switch(words.to_owned())),
             status,
         )
         .await;
     };
     let read = caller.automatic_sales(id).await;
-    let read = read.map_err(|read| tracing::warn!("a connection's automatic sales read failed: {read}")).ok();
-    let panel = SalesPanel { id: id.to_owned(), sales: read, manage: true, error: Some(words.to_owned()) };
+    let panel = SalesPanel::of(&viewer, id, read, Some(SalesRefusal::Switch(words.to_owned())));
     script.patch_with_status(status, html! { <views::AutomaticSalesPanel p={p} panel={&panel} /> })
+}
+
+/// The seller's answer for one order to check. With a script, the orders as Channels answered
+/// them, in place; without one, the connection at them. A refusal is the orders as they are now
+/// saying so: 422 when Channels refused it (an order being recorded right now takes no answer),
+/// 502 when it failed.
+pub(crate) async fn answer_order(
+    req: Req,
+    Caller(ChannelsMember(viewer)): Caller<ChannelsMember>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<url::channels::ChannelOrdersToCheck<'_>>,
+    Form(form): Form<OrderAnswerForm>,
+) -> HtmlResult {
+    if !(viewer.actor.can(CHANNELS_MANAGE) && viewer.actor.can(ORDERS_MANAGE)) {
+        return Err(corten::Error::status(StatusCode::FORBIDDEN));
+    }
+    let id: &str = &route.id;
+    let caller = config.platform.caller(&headers, config.proto, None);
+    let (answered, status) = match caller.answer_order(id, &form.order_number, &form.outcome).await {
+        Ok(sales) => (Some(sales), StatusCode::OK),
+        Err(error) => match error.status() {
+            Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
+            Some(StatusCode::FORBIDDEN) => return Err(crate::app::api_refused(error)),
+            Some(StatusCode::NOT_FOUND) => return Err(corten::Error::new(error).with_status(StatusCode::NOT_FOUND)),
+            status => {
+                tracing::warn!("an answer for an order to check was refused: {error}");
+                (None, refusal_status(status))
+            }
+        },
+    };
+    let refused = answered.is_none().then_some(SalesRefusal::Order);
+    let Some(script) = req.action() else {
+        if refused.is_none() {
+            return req.redirect(&connection_url(id, None).at(views::OrdersToCheckId));
+        }
+        let (place, said) = (ConnectionPlace::default(), ManualSaid::Nothing);
+        return render_connection_with(&req, &viewer, &config, &headers, id, &place, None, None, said, refused, status).await;
+    };
+    let sales = match answered {
+        Some(sales) => Ok(sales),
+        None => caller.automatic_sales(id).await,
+    };
+    let panel = SalesPanel::of(&viewer, id, sales, refused);
+    script.patch_with_status(status, html! { <views::OrdersToCheckPanel t={req.t()} p={req.t()} panel={&panel} /> })
 }
 
 /// Pair this browser's extension: Channels opens a ten-minute pairing request, which the seller's
@@ -1007,8 +1124,9 @@ impl PublicationPlace {
     }
 }
 
-/// A publication write, in marketplace's names: `replace-settings` with the settings, or
-/// `decide-mapping` with the mapping and its decision; each made at `expectedStreamVersion`.
+/// A publication write, in marketplace's names: `start-sync` with the default settings (every
+/// category, no limits), `replace-settings` with the settings, or `decide-mapping` with the
+/// mapping and its decision; each made at `expectedStreamVersion`.
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PublicationForm {
@@ -1060,11 +1178,12 @@ fn whole(text: &str) -> Result<Option<i64>, ()> {
 impl PublicationForm {
     /// The settings the form sends, or `Err` when a number is not a whole number.
     pub fn settings(&self) -> Result<PublicationSettings, ()> {
+        let categories = lines(&self.category_allowlist);
         Ok(PublicationSettings {
             title_prefix: self.title_prefix.clone(),
             title_suffix: self.title_suffix.clone(),
             description_footer: self.description_footer.clone(),
-            category_allowlist: lines(&self.category_allowlist),
+            category_allowlist: (!categories.is_empty()).then_some(categories),
             excluded_listing_ids: lines(&self.excluded_listing_ids),
             publish_quantity_cap: whole(&self.publish_quantity_cap)?,
             low_stock_withhold_units: whole(&self.low_stock_withhold_units)?,
@@ -1185,8 +1304,8 @@ pub(crate) async fn publication(
     .await
 }
 
-/// Save publication settings or decide a mapping, at the version the page was drawn with: the page
-/// waiting for the version the write made; or the page with what was refused (422), with the
+/// Start syncing, save publication settings or decide a mapping, at the version the page was drawn
+/// with: the page waiting for the version the write made; or the page with what was refused (422), with the
 /// settings as sent; a version that is no longer current is a 409 that says to reload.
 pub(crate) async fn publication_write(
     req: Req,
@@ -1212,6 +1331,7 @@ pub(crate) async fn publication_write(
     };
     let caller = config.platform.caller(&headers, config.proto, None);
     let answer = match form.intent.as_str() {
+        "start-sync" => caller.replace_publication_settings(id, &PublicationSettings::default(), expected).await,
         "replace-settings" => match form.settings() {
             Ok(settings) => caller.replace_publication_settings(id, &settings, expected).await,
             Err(()) => {

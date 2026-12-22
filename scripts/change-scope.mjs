@@ -276,8 +276,11 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/catalog/features/reference-data/read-model/reference-data-runner",
   "bounded-contexts/catalog/features/scope-registry/read-model/scope-registry-runner",
   "bounded-contexts/channels/features/connections/read-model/connection-runner",
+  "bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner",
   "bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner",
   "bounded-contexts/channels/features/order-fulfillment-observations/read-model/item-facts-runner",
+  "bounded-contexts/channels/features/outbound-sync/read-model/tracking-writeback-runner",
+  "bounded-contexts/channels/features/tcgplayer-csv/read-model/sync-run-runner",
   "bounded-contexts/checkout/features/cart/integrations/catalog/catalog-item-runner",
   "bounded-contexts/checkout/features/cart/integrations/identity/seller-accounts-runner",
   "bounded-contexts/checkout/features/cart/integrations/inventory/inventory-supply-runner",
@@ -293,8 +296,10 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/collections/features/saved-lists/read-model/picker-runner",
   "bounded-contexts/collections/features/saved-lists/read-model/saved-list-runner",
   "bounded-contexts/collections/features/saved-lists/read-model/shared-page-runner",
+  "bounded-contexts/commercial-terms/features/agreements/integrations/identity/founders-window-runner",
   "bounded-contexts/commercial-terms/features/resolutions/integrations/account-source/account-runner",
   "bounded-contexts/customer-feedback/features/csat/read-model/csat-invitation-runner",
+  "bounded-contexts/customer-feedback/features/cases/integrations/case-reaction-runner",
   "bounded-contexts/customer-feedback/features/cases/read-model/feedback-case-runner",
   "bounded-contexts/customer-feedback/features/attention/read-model/case-attention-runner",
   "bounded-contexts/customer-feedback/features/csat/read-model/csat-analytics-runner",
@@ -315,12 +320,18 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/discovery/support/market-support/offer-standing-native",
   "bounded-contexts/discovery/support/market-support/offer-standing-runner",
   "bounded-contexts/discovery/support/runtime-support/slug-backend",
+  "bounded-contexts/fulfillment/features/channel-fulfillment/integrations/tracking-outcome-runner",
   "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner",
+  "bounded-contexts/fulfillment/features/return-shipments/read-model/return-shipment-runner",
+  "bounded-contexts/fulfillment/features/shipments/read-model/shipment-page-runner",
   "bounded-contexts/fulfillment/features/shipments/integrations/source/account-runner",
   "bounded-contexts/fulfillment/features/shipments/integrations/transactional-email/shipment-email-runner",
+  "bounded-contexts/identity/features/account-profile-reports/integrations/moderation/profile-redaction-runner",
+  "bounded-contexts/identity/features/accounts/domain/native-account-state",
   "bounded-contexts/identity/features/accounts/read-model/account-runner",
   "bounded-contexts/identity/features/api-keys/read-model/api-key-runner",
   "bounded-contexts/identity/features/consents/read-model/consent-runner",
+  "bounded-contexts/identity/features/founders-cohort/integrations/marketplace/founder-number-runner",
   "bounded-contexts/identity/features/founders-cohort/read-model/founder-claim-runner",
   "bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker",
   "bounded-contexts/identity/features/invitations/read-model/invitation-runner",
@@ -337,23 +348,38 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/inventory/features/inventory-items/read-model/item-runner",
   "bounded-contexts/inventory/features/recovered-items/read-model/recovered-item-runner",
   "bounded-contexts/inventory/features/reservations/read-model/reservation-runner",
+  "bounded-contexts/inventory/features/restock-decisions/integrations/fulfillment-workflow-runner",
   "bounded-contexts/inventory/features/restock-decisions/read-model/restock-decision-runner",
   "bounded-contexts/inventory/features/storage-locations/read-model/storage-location-runner",
   "bounded-contexts/inventory/features/turnaround/read-model/turnaround-publication-runner",
   "bounded-contexts/inventory/features/turnaround/read-model/turnaround-runner",
+  "bounded-contexts/marketplace/features/listings/integrations/moderation/listing-moderation-runner",
+  "bounded-contexts/marketplace/features/listings/integrations/settlement/collections-pause-runner",
+  "bounded-contexts/marketplace/features/listings/integrations/supply/account-page-runner",
   "bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner",
+  "bounded-contexts/marketplace/features/listings/read-model/listing-runner",
   "bounded-contexts/marketplace/features/offer-payment-authorization/read-model/offer-payment-authorization-runner",
   "bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runner",
+  "bounded-contexts/marketplace/features/offers/integrations/managed-offer-request-runner",
   "bounded-contexts/marketplace/features/offers/read-model/managed-offer-runner",
+  "bounded-contexts/marketplace/features/offers/read-model/offer-runner",
+  "bounded-contexts/marketplace/features/reviews/integrations/moderation/review-moderation-runner",
+  "bounded-contexts/marketplace/features/reviews/integrations/notifications/review-notice-runner",
   "bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner",
   "bounded-contexts/marketplace/features/reviews/integrations/source/review-source-runner",
+  "bounded-contexts/marketplace/features/reviews/integrations/support/review-support-runner",
   "bounded-contexts/marketplace/features/reviews/read-model/review-hold-runner",
   "bounded-contexts/marketplace/features/reviews/read-model/review-runner",
   "bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner",
+  "bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner",
   "bounded-contexts/ordering/features/orders/integrations/reputation/review-opportunity-runner",
   "bounded-contexts/ordering/features/orders/integrations/money-timeline/money-timeline-runner",
   "bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner",
+  "bounded-contexts/ordering/features/orders/integrations/supply/marketplace-supply-runner",
   "bounded-contexts/ordering/features/orders/integrations/transactional-email/order-email-runner",
+  "bounded-contexts/ordering/features/orders/integrations/order-outcomes/order-outcome-runner",
+  "bounded-contexts/ordering/features/orders/integrations/support-cancellation/support-cancellation-runner",
+  "bounded-contexts/ordering/features/orders/read-model/order-page-runner",
   "bounded-contexts/ordering/features/postage-policies/read-model/postage-policy-runner",
   "bounded-contexts/ordering/support/account-support/account-runner",
   "bounded-contexts/payments/features/payments/integrations/account-risk-source/account-risk-runner",
@@ -365,6 +391,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/payments/features/refunds/integrations/transactional-email/refund-email-runner",
   "bounded-contexts/payments/features/refunds/read-model/refund-runner",
   "bounded-contexts/payments/features/wallet-funding/read-model/wallet-funding-runner",
+  "bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-interest-runner",
   "bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner",
   "bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner",
   "bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner",
@@ -380,6 +407,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/pricing/features/economics/read-model/economics-override-runner",
   "bounded-contexts/pricing/features/forecast-ledger/read-model/forecast-ledger-runner",
   "bounded-contexts/pricing/features/market-estimates/read-model/market-estimate-runner",
+  "bounded-contexts/pricing/features/market-trades/integrations/source/market-trades-runner",
   "bounded-contexts/pricing/features/market-trades/integrations/source/shipping-evidence-runner",
   "bounded-contexts/pricing/features/recommendations/integrations/source/catalog-input-runner",
   "bounded-contexts/pricing/features/recommendations/integrations/source/fulfillment-input-runner",
@@ -387,20 +415,26 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/pricing/features/recommendations/integrations/source/market-input-runner",
   "bounded-contexts/pricing/features/recommendations/integrations/source/order-input-runner",
   "bounded-contexts/pricing/features/recommendations/read-model/recommendation-runner",
+  "bounded-contexts/pricing/features/repricing-engine/read-model/evaluation-runner",
   "bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-runner",
   "bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner",
   "bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner",
   "bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner",
   "bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner",
+  "bounded-contexts/settlement/features/protection-coverage/integrations/coverage-command-runner",
   "bounded-contexts/settlement/features/protection-coverage/read-model/coverage-runner",
   "bounded-contexts/settlement/features/payouts/integrations/transactional-email/payout-email-runner",
   "bounded-contexts/settlement/features/payouts/read-model/payout-runner",
+  "bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-risk-runner",
+  "bounded-contexts/settlement/features/wallets/integrations/account-risk-source/payout-hold-migration-runner",
+  "bounded-contexts/settlement/features/wallets/integrations/support-hold-lifecycle/support-hold-facts-runner",
   "bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-runner",
   "infrastructure/bounded-context-runtime/native",
   "infrastructure/bounded-context-runtime/native-projection-runner",
   "infrastructure/event-core-postgres/native",
   "infrastructure/event-core-postgres/native-catalog-mirror",
   "infrastructure/event-core-postgres/native-read-model",
+  "infrastructure/event-core-postgres/native-reported-content",
   "infrastructure/event-core-postgres/native-review-scoring",
   "infrastructure/platform-policy/native-projection-runner",
   "infrastructure/platform-runtime/native",
@@ -479,6 +513,25 @@ const clusterPreviewScriptPatterns = [
   /^scripts\/apply-digitalocean-database-grant\.mjs$/,
 ];
 const clusterPreviewWorkflowPatterns = [/^\.github\/workflows\/platform-pr\.yml$/];
+// The native-crate test job is CI-only. Keep its selector and tests out of the
+// disposable cluster-preview lane, while leaving every other platform-pr edit
+// on the conservative preview path. Requiring the selector or its test makes a
+// classifier-only edit unable to opt itself out accidentally.
+const nativeCrateCiOnlyFiles = new Set([
+  ".github/workflows/platform-pr.yml",
+  "scripts/lib/native-crate-test-scope.mjs",
+  "scripts/native-crate-test-scope.test.mjs",
+  "scripts/change-scope.mjs",
+  "scripts/change-scope.test.mjs",
+]);
+const nativeCrateCiSelectorFiles = new Set([
+  "scripts/lib/native-crate-test-scope.mjs",
+  "scripts/native-crate-test-scope.test.mjs",
+]);
+const nativeCrateSourcePatterns = [
+  /^bounded-contexts\/(?:.+\/)?(?:native|[^/]+-native)(?:\/|$)/,
+  /^infrastructure\/(?:.+\/)?native(?:\/|$)/,
+];
 const exposurePosturePatterns = {
   "public-marketplace-launch": [
     /^scripts\/marketplace-(?:launch|production|promotion|public-presence)/,
@@ -672,6 +725,14 @@ export function classifyChanges({
     (workspace) => workspace.root === "bounded-contexts" && workspace.dirName === "public-presence",
   )?.name;
 
+  const nativeCrateCiOnly =
+    normalizedFiles.includes(".github/workflows/platform-pr.yml") &&
+    normalizedFiles.some((filePath) => nativeCrateCiSelectorFiles.has(filePath)) &&
+    normalizedFiles.every(
+      (filePath) =>
+        nativeCrateCiOnlyFiles.has(filePath) || nativeCrateSourcePatterns.some((pattern) => pattern.test(filePath)),
+    );
+
   for (const filePath of normalizedFiles) {
     catalogUatSyntheticChanged ||= matchesAny(filePath, catalogUatSyntheticPatterns);
     cortenMarketplaceBrowserChanged ||=
@@ -752,7 +813,7 @@ export function classifyChanges({
     schedulerOwnedArtifactChanged ||= schedulerOwnedArtifacts.has(filePath);
     deploymentScriptChanged ||= matchesAny(filePath, deploymentScriptPatterns);
     clusterPreviewScriptChanged ||= matchesAny(filePath, clusterPreviewScriptPatterns);
-    clusterPreviewWorkflowChanged ||= matchesAny(filePath, clusterPreviewWorkflowPatterns);
+    clusterPreviewWorkflowChanged ||= matchesAny(filePath, clusterPreviewWorkflowPatterns) && !nativeCrateCiOnly;
     workflowChanged ||= matchesAny(filePath, workflowLintScriptPatterns);
     scriptOrConfigChanged ||=
       filePath.startsWith("scripts/") || rootRuntimeChanged || rootTestTypecheckChanged || rootTestConfigChanged;

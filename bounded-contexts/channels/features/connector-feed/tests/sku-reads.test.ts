@@ -44,6 +44,8 @@ type HarnessOptions = Readonly<{
   windowClosed?: boolean;
   duplicate?: boolean;
   market?: boolean;
+  /** Which read held the connection's window last. With it, the window opens and closes as reads come and go. */
+  lastRead?: "history" | "sku-reads";
 }>;
 type Issued = {
   pairingId: string;
@@ -62,6 +64,8 @@ function harness(options: HarnessOptions = {}) {
   const sql: string[] = [];
   const issued: Issued[] = [];
   const completed: number[] = [];
+  let holder = options.lastRead;
+  let held = false;
   const db: PgTransactionalPool = {
     query: vi.fn<PgTransactionalPool["query"]>().mockImplementation(async (text, params = []) => {
       sql.push(text);
@@ -70,11 +74,18 @@ function harness(options: HarnessOptions = {}) {
       if (text.includes("FROM channel_connections WHERE connection_id=$1 AND account_id=$2"))
         return { rows: options.inactive ? [] : [{ "?column?": 1 }] };
       if (text.includes("event_kind='export' LIMIT 1")) return { rows: options.exported ? [{ "?column?": 1 }] : [] };
+      if (text.includes("starts_with(reservation_id,'history:')"))
+        return { rows: holder === "history" ? [{ "?column?": 1 }] : [] };
       if (text.includes("SELECT 1 FROM channel_connector_dispatch_windows"))
-        return { rows: options.windowClosed ? [{ "?column?": 1 }] : [] };
-      if (text.includes("INSERT INTO channel_connector_dispatch_windows(connection_id"))
+        return { rows: options.windowClosed || held ? [{ "?column?": 1 }] : [] };
+      if (text.includes("INSERT INTO channel_connector_dispatch_windows(connection_id")) {
+        if (held) return { rows: [] };
+        if (options.lastRead) held = true;
+        holder = text.includes("'history:'||") ? "history" : "sku-reads";
         return { rows: [{ nonce: value[2] }] };
+      }
       if (text.includes("UPDATE channel_connector_dispatch_windows")) {
+        held = false;
         completed.push(Number(value[5]));
         return { rows: [{ nonce: value[3] }] };
       }
@@ -133,7 +144,6 @@ function harness(options: HarnessOptions = {}) {
         return { rows: options.duplicate ? [{ provider_event_id: "x" }] : [] };
       if (text.includes("INSERT INTO channel_connector_inbound_events"))
         return { rows: options.duplicate ? [] : [{ provider_event_id: value[0] }] };
-      if (text.includes("SELECT admitted_sequence::text")) return { rows: [{ admitted_sequence: "42" }] };
       return { rows: [{ revision: 2, pairing_id: "pair_test" }] };
     }),
     connect: async (): Promise<never> => {
@@ -434,12 +444,42 @@ describe("connector SKU reads", () => {
     await h.services.claim(h.input, granted, h.identify, true);
     await h.services.ingest(h.input, ingestResults([result]), h.identify);
     expect(h.port.record).toHaveBeenCalledWith({ accountId: "acc_test", results: [result] });
-    expect(h.completed).toEqual([10_000]);
+    // Answered, so the next read may be claimed at once.
+    expect(h.completed).toEqual([0]);
     // A replay finds the claim consumed.
     await expect(h.services.ingest(h.input, ingestResults([result]), h.identify)).rejects.toMatchObject({
       code: "conflict",
     });
     expect(h.port.record).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the window closed for ten seconds after a read TCGplayer did not answer", async () => {
+    const h = harness({ granted: true });
+    for (const kind of ["incomplete", "unreadable"]) {
+      h.port.claim.mockResolvedValueOnce([{ ...work }]);
+      await h.services.claim(h.input, granted, h.identify, true);
+      await h.services.ingest(h.input, ingestResults([{ ...result, outcome: { kind } }]), h.identify);
+    }
+    expect(h.completed).toEqual([10_000, 10_000]);
+  });
+
+  it("takes turns with order history, and gives way when there are no cards to read", async () => {
+    const both = { ...granted, history: "granted" };
+    const h = harness({ granted: true, lastRead: "history" });
+    h.port.claim.mockResolvedValueOnce([{ ...work }]);
+    const cards = await h.services.claim(h.input, both, h.identify, true);
+    expect(cards).toMatchObject({ skuReads: { items: [work] } });
+    expect(cards).not.toHaveProperty("history");
+    await h.services.ingest(h.input, ingestResults([result]), h.identify);
+    h.port.claim.mockResolvedValueOnce([{ ...work, claim: 4 }]);
+    const orders = await h.services.claim(h.input, both, h.identify, true);
+    expect(orders).toHaveProperty("history");
+    expect(orders).not.toHaveProperty("skuReads");
+    expect(h.port.claim).toHaveBeenCalledOnce();
+
+    const noCards = harness({ granted: true, lastRead: "history" });
+    expect(await noCards.services.claim(noCards.input, both, noCards.identify, true)).toHaveProperty("history");
+    expect(noCards.port.claim).toHaveBeenCalledOnce();
   });
 
   it("drops an observation of another product than the one issued", async () => {
@@ -478,60 +518,10 @@ describe("connector SKU reads", () => {
     expect(h.completed).toEqual([120_000, 3_600_000]);
   });
 
-  describe("exports", () => {
-    const value = exportValue([
-      row("7001"),
-      row("7002", { "Product Name": "x".repeat(257) }),
-      row("7003", { Condition: "Near Mint" }),
-      row("7003", { Condition: "Lightly Played" }),
-    ]);
-
-    it("open links, in admission order, only for a connector that can read them, and never fail the export", async () => {
-      const notGranted = harness();
-      await notGranted.services.ingest(notGranted.input, value, notGranted.identify);
-      expect(notGranted.port.noteListed).not.toHaveBeenCalled();
-      const h = harness({ granted: true });
-      h.port.noteListed.mockRejectedValueOnce(new Error("inventory down"));
-      await expect(h.services.ingest(h.input, value, h.identify)).resolves.toBeUndefined();
-      // A field Inventory would refuse, or a SKU listed twice with different evidence, is left out.
-      expect(h.port.noteListed).toHaveBeenCalledWith({
-        accountId: "acc_test",
-        connectionId: "connection_test",
-        exportSequence: "42",
-        listings: [
-          {
-            skuId: "7001",
-            listing: {
-              productLine: "Pokemon",
-              setName: "Prismatic Evolutions",
-              productName: "Eevee ex",
-              number: "167/131",
-              condition: "Near Mint Holofoil",
-            },
-          },
-        ],
-      });
-    });
-
-    it("does not hold the export's answer for its links", async () => {
-      const h = harness({ granted: true });
-      h.port.noteListed.mockReturnValueOnce(new Promise(() => {}));
-      await expect(h.services.ingest(h.input, value, h.identify)).resolves.toBeUndefined();
-      expect(h.port.noteListed).toHaveBeenCalledTimes(1);
-    });
-
-    it("open nothing for a duplicate delivery, a paused or inactive connection, or a former member", async () => {
-      for (const options of [
-        { granted: true, duplicate: true },
-        { granted: true, member: false },
-        { granted: true, paused: true },
-        { granted: true, inactive: true },
-      ]) {
-        const h = harness(options);
-        // The export itself is still admitted.
-        await expect(h.services.ingest(h.input, value, h.identify)).resolves.toBeUndefined();
-        expect(h.port.noteListed).not.toHaveBeenCalled();
-      }
-    });
+  it("admits an export without waiting for its links, which the live-export consumer opens", async () => {
+    const h = harness({ granted: true });
+    await expect(h.services.ingest(h.input, exportValue([row("7001")]), h.identify)).resolves.toBeUndefined();
+    expect(h.sql.some((text) => text.includes("INSERT INTO channel_connector_inbound_events"))).toBe(true);
+    expect(h.port.noteListed).not.toHaveBeenCalled();
   });
 });

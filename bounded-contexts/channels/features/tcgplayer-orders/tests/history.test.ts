@@ -103,6 +103,17 @@ describe("address-free history", () => {
       expect(() => assertHistoryResult(result)).toThrow();
     expect(() => parseHistoryWork({ ...work, orderNumber: "a/b" })).toThrow();
     expect(() => assertConnectorClaim({ history: true })).toThrow();
+    assertConnectorClaim({ history: "granted", newOrders: true });
+    for (const claim of [
+      { newOrders: true },
+      { history: "required", newOrders: true },
+      { history: "granted", newOrders: false },
+    ])
+      expect(() => assertConnectorClaim(claim)).toThrow();
+    expect(parseHistoryWork({ ...work, newOrders: true })).toEqual({ ...work, newOrders: true });
+    expect(parseHistoryWork(work)).not.toHaveProperty("newOrders");
+    for (const newOrders of [false, null, "yes"]) expect(() => parseHistoryWork({ ...work, newOrders })).toThrow();
+    expect(() => parseHistoryWork({ ...work, newOrders: true, orderNumber: "ORDER" })).toThrow();
   });
   it("takes files as whole orders and refuses mixed status, unknown columns, unzoned dates and fractional cents", () => {
     const proceeds = parseHistoryFile(
@@ -252,7 +263,7 @@ describe("paired history reads", () => {
       expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({ inventoryClear: true });
     }
   });
-  it("runs only on a permitted idle work poll and posts a separate history result, not a sale", async () => {
+  it("runs only on a permitted idle poll and posts a separate history result, not a sale", async () => {
     const f = await coordinatorFixture();
     let access: "required" | "granted" = "required";
     const requests: Request[] = [];
@@ -281,15 +292,16 @@ describe("paired history reads", () => {
           : Response.json({ orders: [detail], totalOrders: 1 });
       },
     });
-    await coordinator.coordinate({ ...f.input, reason: "boot" });
     expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({ needsHistoryAccess: true });
-    expect(requests).toHaveLength(2);
-    expect(await requests[0]!.json()).not.toHaveProperty("history");
-    expect(await requests[1]!.json()).toMatchObject({ history: "required" });
+    expect(requests).toHaveLength(1);
+    const asked = await requests[0]!.json();
+    expect(asked).toMatchObject({ history: "required" });
+    expect(asked).not.toHaveProperty("newOrders");
     access = "granted";
     expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({ outcome: "ok" });
-    expect(requests).toHaveLength(6);
-    const last = requests[5]!;
+    expect(await requests[1]!.json()).toMatchObject({ history: "granted", newOrders: true });
+    expect(requests).toHaveLength(5);
+    const last = requests[4]!;
     expect(last.url).toMatch(/\/ingest$/);
     const body = await last.json();
     expect(body).toMatchObject({
@@ -516,6 +528,18 @@ describe("paired history reads", () => {
     );
     expect(result).toEqual({ kind: "detail", seller: page.seller, order });
     expect(JSON.stringify(result)).not.toContain("private marker");
+  });
+  it("lists only the orders waiting to ship when the server asks for new orders", async () => {
+    const filters = async (item: HistoryWork) => {
+      const ports = fixture({ orders: [detail], totalOrders: 1 });
+      expect(await readHistory(item, "connection", ports)).toMatchObject({ kind: "page", references: ["SHOP-101"] });
+      return (await ports.request.mock.calls[1]![0].json()).filters;
+    };
+    expect(await filters({ ...work, newOrders: true })).toEqual({
+      sellerKey: "private marker",
+      orderStatuses: ["ReadyToShip"],
+    });
+    expect(await filters(work)).toEqual({ sellerKey: "private marker" });
   });
   it("stops on lost permission, changed seller, mixed identity and login failures", async () => {
     const ports = fixture(detail);

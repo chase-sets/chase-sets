@@ -2968,6 +2968,58 @@ describe("change-scope", () => {
     });
   });
 
+  it("keeps the native-crate CI selector out of cluster preview while retaining workflow checks", () => {
+    const scope = classifyChanges({
+      changedFiles: [
+        ".github/workflows/platform-pr.yml",
+        "scripts/lib/native-crate-test-scope.mjs",
+        "scripts/native-crate-test-scope.test.mjs",
+        "scripts/change-scope.mjs",
+        "scripts/change-scope.test.mjs",
+      ],
+    });
+
+    expect(scope).toMatchObject({
+      workflowLintRequired: true,
+      clusterPreviewRequired: false,
+      composeSmokeRequired: false,
+    });
+  });
+
+  it.each([
+    ["an unrelated source file", "scripts/clean-logs.mjs"],
+    ["a deployment workflow", ".github/workflows/platform-production.yml"],
+    ["a Helm value", "deployables/platform-worker/helm/values.yaml"],
+  ])("does not exempt native-crate CI when the change also includes %s", (_name, extraFile) => {
+    const scope = classifyChanges({
+      changedFiles: [
+        ".github/workflows/platform-pr.yml",
+        "scripts/lib/native-crate-test-scope.mjs",
+        "scripts/native-crate-test-scope.test.mjs",
+        extraFile,
+      ],
+    });
+
+    expect(scope.clusterPreviewRequired).toBe(true);
+  });
+
+  it("keeps native crate source parity fixes in the CI/image lane", () => {
+    const scope = classifyChanges({
+      changedFiles: [
+        ".github/workflows/platform-pr.yml",
+        "scripts/lib/native-crate-test-scope.mjs",
+        "bounded-contexts/catalog/features/source-observations/read-model/control-plane-readiness-native/src/activity/extension_diagnostics.rs",
+      ],
+    });
+
+    expect(scope).toMatchObject({
+      clusterPreviewRequired: false,
+      dockerImageRequired: false,
+      composeSmokeRequired: false,
+      deployRequired: false,
+    });
+  });
+
   it("exposes the exact classifier result for the shared CI gate plan", () => {
     const scope = classifyChanges({ changedFiles: ["README.md"] });
     const output = toGithubOutputMap(scope);

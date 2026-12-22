@@ -1,5 +1,6 @@
 use super::{
     Error,
+    append::Context,
     source::{Audit, PROJECTION_APPLIED, Source},
 };
 use crate::{Cascades, Fact, Replay, rejection_kind};
@@ -132,11 +133,11 @@ impl Store<'_> {
 const SOURCE_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(4);
 
 /// `EVENT_STORE_READ_PAGE_SIZE_MAX`, the page `readCompleteStream` asks for.
-const STREAM_PAGE: i64 = 500;
+pub(super) const STREAM_PAGE: i64 = 500;
 
 /// The version after a history read from version 1, or the permanent failure
 /// `assertContiguousPage` throws when a version is missing or repeated.
-fn next_version(history: &[Fact]) -> Result<i64, Error> {
+pub(super) fn next_version(history: &[Fact]) -> Result<i64, Error> {
     let mut next = 1;
     for fact in history {
         if fact.version != next {
@@ -146,6 +147,14 @@ fn next_version(history: &[Fact]) -> Result<i64, Error> {
     }
     Ok(next)
 }
+
+/// A write kept past the rollback of the fact whose handler rejected it.
+pub(super) struct OnRejection {
+    pub event: String,
+    pub sql: &'static str,
+    pub values: Vec<String>,
+}
+
 /// A borrowed handler scope. The session and transaction lifecycle are private.
 pub struct Handler<'a> {
     db: Store<'a>,
@@ -156,6 +165,14 @@ pub struct Handler<'a> {
     key: &'static str,
     event: &'a str,
     progress: Option<Progress>,
+    /// The positions a reaction appended, for its ledger row. None: a
+    /// projection, which records null whether or not it signals.
+    appended: Option<Vec<i64>>,
+    /// Whether a projection's handler may append.
+    signals: bool,
+    on_rejection: Option<OnRejection>,
+    /// The owner predicate an append could not close.
+    unsettled: Option<String>,
 }
 
 fn rejection(error: tokio_postgres::Error) -> Error {
@@ -220,6 +237,32 @@ impl<'a> Handler<'a> {
             key: replay.checkpoint,
             event,
             progress,
+            appended: None,
+            signals: false,
+            on_rejection: None,
+            unsettled: None,
+        }
+    }
+
+    /// Lets this handler append, as a reaction's command does.
+    pub(super) fn reacting(mut self, reaction: bool) -> Self {
+        self.appended = reaction.then(Vec::new);
+        self
+    }
+
+    /// Lets a projection's handler append without recording the positions.
+    pub(super) fn signalling(mut self, signals: bool) -> Self {
+        self.signals = signals;
+        self
+    }
+
+    pub(super) fn may_append(&self) -> bool {
+        self.appended.is_some() || self.signals
+    }
+
+    pub(super) fn record_appended(&mut self, positions: Vec<i64>) {
+        if let Some(appended) = self.appended.as_mut() {
+            appended.extend(positions);
         }
     }
 
@@ -291,6 +334,32 @@ impl<'a> Handler<'a> {
             .query(stmt, params)
             .await
             .map_err(rejection)
+    }
+
+    /// A text-bound write an incumbent handler makes outside its transaction
+    /// just before it throws, so that it outlives the rollback. It runs only if
+    /// this handler returns `Error::Handler` and the rejection quarantines the
+    /// fact, in the transaction that records the quarantine: the two commit
+    /// together, under the pass's lease and generation. The last one set wins.
+    pub fn on_rejection(&mut self, sql: &'static str, values: Vec<String>) {
+        self.on_rejection = Some(OnRejection {
+            event: self.event.to_owned(),
+            sql,
+            values,
+        });
+    }
+
+    pub(super) fn take_on_rejection(&mut self) -> Option<OnRejection> {
+        self.on_rejection.take()
+    }
+
+    /// Keeps the predicate the group must settle once this fact rolls back.
+    pub(super) fn leave_unsettled(&mut self, key: &str) {
+        self.unsettled = Some(key.to_owned());
+    }
+
+    pub(super) fn take_unsettled(&mut self) -> Option<String> {
+        self.unsettled.take()
     }
 
     pub fn remaining(&self) -> Option<u32> {
@@ -366,6 +435,18 @@ impl<'a> Handler<'a> {
             .map_err(|_| Error::Source)??;
         self.guard()?;
         Ok(audit)
+    }
+
+    /// The `EventStoreContext` a reaction passes on from the fact it applies:
+    /// its stored tenant, audit and trace, read as `source_audit` reads.
+    pub async fn source_context(&self) -> Result<Context, Error> {
+        self.guard()?;
+        let (source, fact) = self.source.ok_or(Error::State)?;
+        let context = tokio::time::timeout(SOURCE_WAIT_LIMIT, source.context(fact))
+            .await
+            .map_err(|_| Error::Source)??;
+        self.guard()?;
+        Ok(context)
     }
 
     /// The incumbent's `readCompleteStream` of the stream the applied fact is
@@ -453,7 +534,14 @@ impl<'a> Handler<'a> {
         if self.progress.as_ref().is_some_and(|p| p.pending) {
             return Err(Error::State);
         }
-        Ok(self.progress.unwrap_or_default().result())
+        let (mut progress, visited) = self.progress.unwrap_or_default().result();
+        if let SubscriptionHandlerProgress::Complete {
+            output_global_positions,
+        } = &mut progress
+        {
+            *output_global_positions = self.appended;
+        }
+        Ok((progress, visited))
     }
 }
 

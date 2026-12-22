@@ -91,11 +91,24 @@ export type InventoryHostPorts = Readonly<{
 
 /** Typed cross-context read used by Channels' canonical outbound admission. */
 export type InventoryCutoverAuthority = Readonly<{
-  readOutboundHold(accountId: string): Promise<Readonly<{ held: boolean; reason: "cutover" | null }>>;
+  readOutboundHold(
+    accountId: string,
+    callerTransaction?: PgQueryable,
+  ): Promise<Readonly<{ held: boolean; reason: "cutover" | null }>>;
 }>;
 
-export function createInventoryCutoverAuthorityForPool(pool: PgTransactionalPool): InventoryCutoverAuthority {
-  return { readOutboundHold: (accountId) => readCutoverOutboundHold(pool, accountId) };
+/**
+ * Channels asks inside its open transaction. When `callerPool` is this same pool, as in seed commands and hosts with one
+ * shared database, the read uses that transaction: a second checkout would wait on the connection it holds.
+ */
+export function createInventoryCutoverAuthorityForPool(
+  pool: PgTransactionalPool,
+  callerPool?: PgTransactionalPool,
+): InventoryCutoverAuthority {
+  return {
+    readOutboundHold: (accountId, callerTransaction) =>
+      readCutoverOutboundHold(callerTransaction && callerPool === pool ? callerTransaction : pool, accountId),
+  };
 }
 
 type SavedListImportBatchCreator = InventoryServices["importBatches"]["createSavedListImportBatch"];
@@ -145,19 +158,31 @@ export function createInventoryChannelSkuReadPort(getInventoryServices: () => un
 
 /**
  * Channels hands each admitted TCGplayer Live export here, bound lazily to the mounted Inventory
- * services; Inventory checks it as an import batch that is never applied.
+ * services; Inventory checks it as an import batch that is never applied. An export Inventory could
+ * not read is passed over, so the host reports it.
  */
-export function createInventoryConnectorShadowImportPort(getInventoryServices: () => unknown) {
-  return (input: InventoryConnectorLiveSnapshot): Promise<InventoryConnectorShadowReceipt> => {
+export function createInventoryConnectorShadowImportPort(
+  getInventoryServices: () => unknown,
+  onRefused?: (refused: Readonly<{ connectionId: string; snapshotId: string; reason: string }>) => void,
+) {
+  return async (input: InventoryConnectorLiveSnapshot): Promise<InventoryConnectorShadowReceipt> => {
     const services = getInventoryServices();
     const importBatches =
       services && typeof services === "object" && "importBatches" in services ? services.importBatches : undefined;
     if (importBatches && typeof importBatches === "object" && "ingestConnectorLiveSnapshot" in importBatches) {
       const ingest = importBatches.ingestConnectorLiveSnapshot;
-      if (typeof ingest === "function")
-        return (ingest as InventoryServices["importBatches"]["ingestConnectorLiveSnapshot"])(input);
+      if (typeof ingest === "function") {
+        const receipt = await (ingest as InventoryServices["importBatches"]["ingestConnectorLiveSnapshot"])(input);
+        if (receipt.outcome === "refused")
+          onRefused?.({
+            connectionId: input.connectionId,
+            snapshotId: input.snapshotId,
+            reason: receipt.refusal ?? "",
+          });
+        return receipt;
+      }
     }
-    return Promise.reject(new Error("Inventory import batches are unavailable."));
+    throw new Error("Inventory import batches are unavailable.");
   };
 }
 

@@ -191,6 +191,9 @@ describe("Privacy Policy candidate", () => {
       "cookie-corten-zone",
       "ebay-listing-census",
       "ebay-location-creation",
+      "ebay-order-lines",
+      "ebay-order-shipped",
+      "ebay-order-shipping",
       "provider-loader-connect-js-notification-banner",
       "provider-loader-connect-js-payout-setup-page",
       "provider-loader-stripe-js-confirmation-card",
@@ -205,7 +208,7 @@ describe("Privacy Policy candidate", () => {
       for (const { ref, token } of fact.evidence) {
         expect(ref, fact.factId).toMatch(
           fact.factId.startsWith("ebay-")
-            ? /^bounded-contexts\/channels\/features\/ebay-connection\//
+            ? /^bounded-contexts\/(?:channels\/features\/ebay-(?:connection|orders)|fulfillment\/features\/channel-fulfillment)\//
             : /^deployables\/corten-pilot\//,
         );
         const slice = readCitedSourceSlice(repoRoot, ref);

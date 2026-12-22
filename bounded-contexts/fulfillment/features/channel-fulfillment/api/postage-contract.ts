@@ -1,12 +1,18 @@
+import type { ChannelFulfillmentRecordSnapshot } from "@chase-sets/event-core/public-event-payloads";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { BoughtPostageLabel, PostageLabelProvider, PostageProviderMode } from "@chase-sets/postage-labels";
-import type { ChannelPostageService, NotBoughtReason, PackageState } from "../domain/postage";
+import type { ChannelPostageService, LabelVoid, NotBoughtReason, PackageState } from "../domain/postage";
 import type { LabelSheetSize } from "./label-sheets";
 
 /** One package's funding, keyed by the purchase operation that spends it. */
 export type LabelFundingHold = Readonly<{
+  /** The request buying the label: the money it moves is recorded in its tenant, under its actor. */
+  context: EventStoreContext;
   sellerAccountId: string;
   operationId: string;
   recordId: string;
+  /** Every order the package holds, as the channel names it, so the charge says what it was for. */
+  orderReferences: readonly string[];
   amountCents: number;
   currency: string;
 }>;
@@ -19,19 +25,23 @@ export type LabelFundingSource =
 /**
  * Pays for channel labels. A purchase reserves the full price before the provider is asked, so a
  * label is never bought unpaid. `settle` turns the hold into the charge for the bought label and
- * `release` returns it after a purchase proven not to have happened. Each is keyed by the
- * operation, so repeating one never charges or refunds twice.
+ * `release` returns it after a purchase proven not to have happened. `refund` returns a charge
+ * once the carrier refunded the label. Each is keyed by the purchase's operation, so repeating one
+ * never charges or refunds twice.
  */
 export type ChannelLabelFunding = Readonly<{
   source(sellerAccountId: string): Promise<LabelFundingSource>;
   reserve(hold: LabelFundingHold): Promise<"held" | "insufficient" | "unavailable">;
   settle(hold: LabelFundingHold, label: BoughtPostageLabel): Promise<void>;
   release(hold: LabelFundingHold): Promise<void>;
+  refund(
+    label: Pick<LabelFundingHold, "context" | "sellerAccountId" | "operationId" | "orderReferences">,
+  ): Promise<void>;
 }>;
 
 /**
- * Until seller-wallet funding is bound, only a test-mode provider may buy: its labels cost
- * nothing. A live provider is refused before any hold or purchase, so no money is spent.
+ * A test-mode provider's labels cost nothing, so they never draw on a seller's wallet. A live
+ * provider is refused before any hold or purchase, so no money is spent.
  */
 export function createTestModeLabelFunding(
   provider: Pick<PostageLabelProvider, "providerMode"> | undefined,
@@ -42,6 +52,10 @@ export function createTestModeLabelFunding(
     reserve: async () => (test ? "held" : "unavailable"),
     settle: async () => {},
     release: async () => {},
+    refund: async () => {
+      // A live label's money is only ever returned by the wallet that paid for it.
+      if (!test) throw new Error("channel_label_refund_unavailable");
+    },
   };
 }
 
@@ -63,6 +77,19 @@ export type PostageSelection = Readonly<{
 export type PostageConfirmation = PostageSelection & Readonly<{ attempt: string; digest: string }>;
 
 export type PostageOrderRef = Readonly<{ recordId: string; externalOrderReference: string }>;
+
+type ShipTo = NonNullable<ChannelFulfillmentRecordSnapshot["shipTo"]>;
+export type ChannelAddressPort = Readonly<{
+  /**
+   * Where these orders ship, read from the channel that keeps their buyers' addresses, in the order
+   * asked. Null when the channel says an order is no longer ready to ship. Rejects when the channel
+   * cannot be read right now.
+   */
+  channelShipToResolver: (
+    sellerAccountId: string,
+    orders: readonly Pick<ChannelFulfillmentRecordSnapshot, "connectionId" | "externalOrderReference">[],
+  ) => Promise<readonly (ShipTo | null)[]>;
+}>;
 
 export type PostagePackageView = Readonly<{
   /** The package's first order, which names its purchase. */
@@ -90,7 +117,7 @@ export type PostagePackageView = Readonly<{
 export type PostageExclusion = Readonly<{
   recordId: string;
   externalOrderReference: string;
-  code: "labeled" | "busy" | "package" | "ship-from" | "insurance" | "rate";
+  code: "labeled" | "busy" | "package" | "ship-from" | "insurance" | "rate" | "address" | "on-hold" | "channel-label";
   reason: string;
   nextAction: string;
 }>;
@@ -141,6 +168,8 @@ export type PostageBatchPackage = PostagePackageView &
   Readonly<{
     state: PackageState;
     reason?: NotBoughtReason;
+    /** Only once the seller asked for its label to be voided. */
+    void?: LabelVoid;
     message?: string;
     nextAction?: string;
     trackingIdentifier?: string;
@@ -180,6 +209,8 @@ export type UnfinishedPostageBatch = Readonly<{
   packageCount: number;
   boughtCount: number;
   checkingCount: number;
+  /** Bought packages, from the last two weeks, that are not marked shipped. */
+  toShipCount: number;
   /** Its orders' references, in batch order. */
   orders: readonly string[];
 }>;
@@ -194,15 +225,29 @@ export type DocumentAddress = Readonly<{
   country: string;
 }>;
 
+/** How marking a shipped order on its channel stands. */
+export type SlipOrderChannel = Readonly<{
+  recordId: string;
+  providerKey: string;
+  /**
+   * `refused` can be tried again, and `reconnect` once the seller reconnects the channel. Nobody saw
+   * how `check` ended. The seller marks a `manual` order shipped on the channel.
+   */
+  state: "sending" | "sent" | "refused" | "reconnect" | "check" | "manual";
+}>;
+
 /** One package's slip: where it goes and, for each order it holds, that order's lines. No prices. */
 export type PackageSlip = Readonly<{
   /** The package's place in the batch, from 1. Labels and slips print in this order. */
   number: number;
-  shipTo: DocumentAddress;
+  /** Null when the channel keeps the address and did not give it now. The label shows it. */
+  shipTo: DocumentAddress | null;
   shipFrom: DocumentAddress | null;
   orders: readonly Readonly<{
     externalOrderReference: string;
     lines: readonly Readonly<{ itemTitle: string; quantity: number }>[];
+    /** Only once the package shipped. */
+    channel?: SlipOrderChannel;
   }>[];
   state: PackageState;
   labelUrl?: string;
@@ -214,6 +259,14 @@ export type PackageSlip = Readonly<{
   packageVersion?: number;
   packingState?: "awaiting-packing" | "packing" | "packed";
   shipped?: boolean;
+  /** It has a real label and is not marked shipped yet. */
+  canShip?: true;
+  /** Its label can be given back: it is not marked shipped, and nobody asked for that yet. */
+  canVoid?: true;
+  void?: LabelVoid;
+  /** What the seller should know about its voided label, and what to do. */
+  voidNote?: string;
+  trackingNumber?: string;
 }>;
 
 /**
@@ -248,6 +301,8 @@ export type PostageDocuments = Readonly<{
   labelsReady: boolean;
   /** Packages whose orders can no longer be read, so they have no slip here. */
   omittedCount: number;
+  /** Shipped orders here whose channel still needs the seller to mark them shipped. */
+  toMarkShippedCount: number;
   packages: readonly PackageSlip[];
   /** The bought labels as one PDF per size and provider mode, in package order; empty groups are left out. */
   sheets: readonly LabelSheetSummary[];

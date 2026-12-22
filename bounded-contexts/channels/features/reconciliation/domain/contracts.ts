@@ -9,7 +9,7 @@ import type {
   ConnectionHealthServices,
 } from "../../connection-health/domain/contracts";
 import type { DriftGenerationMember } from "./generation";
-import type { ChannelInventorySnapshotRow } from "../../tcgplayer-csv/domain/contracts";
+import type { ChannelInventorySnapshotRow, ExtensionLiveChange } from "../../tcgplayer-csv/domain/contracts";
 
 export type { ChannelHealthObservation as ChannelHealthObservationV1 } from "../../connection-health/domain/contracts";
 
@@ -73,6 +73,8 @@ export type ChannelDriftObservation = Omit<ChannelDriftObservationV1, "observed"
   Readonly<{
     expectedMaterialIdentity?: string | null;
     observed: ChannelObservedListing | ChannelObservedMaterial;
+    /** What the seller's extension last proved it put on the channel, when that is how the listing got there. */
+    lastSent?: Readonly<{ priceAmountMinor: number; quantity: number }> | null;
   }>;
 
 /** Why a readable snapshot still cannot be compared: Chase Sets' own record of applied listings is unusable. */
@@ -86,6 +88,7 @@ export type ClaimedChannelStateRead = Readonly<{
   rows: readonly ChannelInventorySnapshotRow[];
   appliedChannelListingIds: readonly string[];
   appliedMaterialIdentities?: readonly Readonly<{ channelListingId: string; materialIdentity: string }>[];
+  extensionChanges?: Readonly<{ capturedAt: string; changes: readonly ExtensionLiveChange[] }>;
   pair?: Readonly<{ previousRows: readonly ChannelInventorySnapshotRow[]; from: string; to: string }> | null;
 }>;
 
@@ -167,6 +170,38 @@ export type RepushChannelListing = Readonly<{
   operationId: string;
 }>;
 
+/** One listing someone changed on the channel, with the values on each side. */
+export type ListingDifference = Readonly<{
+  /** Names the exact difference the seller saw, so an answer never applies to a newer one. */
+  key: string;
+  title: string | null;
+  detail: string | null;
+  currency: string;
+  onChannel: Readonly<{ price: string; quantity: number }>;
+  inChaseSets: Readonly<{ price: string; quantity: number }>;
+  /** Fewer for sale on the channel: a sale there may not have been recorded here yet. */
+  maybeSold: boolean;
+}>;
+
+export type ListingDifferences = Readonly<{
+  providerKey: string;
+  comparedAt: string | null;
+  total: number;
+  /** Open differences the seller cannot settle by choosing whose values to keep. */
+  otherCount: number;
+  rows: readonly ListingDifference[];
+}>;
+
+export type SettleListingDifferences = Readonly<{
+  connectionId: string;
+  /** `keep` leaves the channel's values until Chase Sets next changes the listing; `restore` sends Chase Sets' own. */
+  decision: "keep" | "restore";
+  keys: readonly string[];
+}>;
+
+/** `changed` counts differences that were no longer as the seller saw them, so nothing was done to them. */
+export type SettledListingDifferences = Readonly<{ settled: number; changed: number }>;
+
 export type ChannelOutboundHoldSource = "seller-pause" | "health" | "operator-kill";
 export type ChannelOutboundHold = Readonly<{
   held: boolean;
@@ -237,6 +272,13 @@ export interface ChannelReconciliationServices {
   ): Promise<readonly ChannelReconciliationRunResult[]>;
   acceptChannelDrift(input: AcceptChannelDrift, context: EventStoreContext): Promise<ChannelDriftDecision>;
   repushChannelListing(input: RepushChannelListing, context: EventStoreContext): Promise<ChannelDriftDecision>;
+  readListingDifferences(
+    input: Readonly<{ accountId: string; connectionId: string }>,
+  ): Promise<ListingDifferences | null>;
+  settleListingDifferences(
+    input: SettleListingDifferences,
+    context: EventStoreContext,
+  ): Promise<SettledListingDifferences>;
   readChannelDriftDecision(
     input: Readonly<{ accountId: string; connectionId: string; channelListingId: string }>,
   ): Promise<ChannelDriftDecision>;

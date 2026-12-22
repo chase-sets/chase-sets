@@ -56,9 +56,28 @@ export function classifyChannelDrift(observation: ChannelDriftObservation): Chan
     return "in-sync";
   }
 
+  if (observation.lastSent && isOwnChange(observation.observed, observation, observation.lastSent)) return "in-sync";
+
   return !revisionUnavailable &&
     observation.lastAppliedRevision !== null &&
     observation.observed.revision === String(observation.lastAppliedRevision)
     ? "repairable"
     : "foreign-edit";
+}
+
+/**
+ * Whether the channel can show this price and quantity with nobody editing the listing there. A value Chase Sets
+ * last sent is one it has not replaced yet, and sales on the channel lower the quantity it sent. A quantity below
+ * the expected one is a difference, unless Chase Sets still has a larger quantity to send.
+ */
+function isOwnChange(
+  observed: Readonly<{ price: Readonly<{ amountMinor: number }>; quantity: number }>,
+  expected: Pick<ChannelDriftObservation, "expectedPrice" | "expectedQuantity">,
+  sent: NonNullable<ChannelDriftObservation["lastSent"]>,
+): boolean {
+  const price = observed.price.amountMinor;
+  if (price !== sent.priceAmountMinor && price !== expected.expectedPrice.amountMinor) return false;
+  if (observed.quantity >= sent.quantity)
+    return observed.quantity === sent.quantity || observed.quantity === expected.expectedQuantity;
+  return observed.quantity >= expected.expectedQuantity || expected.expectedQuantity > sent.quantity;
 }

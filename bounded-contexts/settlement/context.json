@@ -450,6 +450,11 @@
       "portName": "evidenceWindowCorrelation",
       "providedBy": "platform-runtime",
       "purpose": "Read the current admitted provider evidence window immediately before a provider call without gaining registration write authority."
+    },
+    {
+      "portName": "operationsRecorder",
+      "providedBy": "platform-api, platform-worker",
+      "purpose": "Record support-safe payout, wallet adjustment and protection coverage signals as metrics and structured logs; absent, they are dropped."
     }
   ],
   "apiDeployables": ["platform-api"],

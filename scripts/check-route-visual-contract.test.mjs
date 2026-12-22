@@ -29,13 +29,32 @@ describe("route visual contract", () => {
     expect(contract.evidence.routeCoverage.support).toEqual([
       "deployables/corten-pilot/scripts/smoke-market-support.mjs",
     ]);
+    expect(contract.evidence.scriptRequirements).toMatchObject({
+      "deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs": expect.arrayContaining([
+        "page.screenshot",
+        "forcedColors",
+        "reducedMotion",
+      ]),
+      "deployables/corten-pilot/scripts/smoke-seller-workbench.mjs": expect.arrayContaining([
+        "page.screenshot",
+        "forcedColors",
+        "reducedMotion",
+      ]),
+      "deployables/corten-pilot/scripts/smoke-market-support.mjs": expect.arrayContaining([
+        "page.screenshot",
+        "forcedColors",
+        "reducedMotion",
+      ]),
+    });
   });
 
   it("requires executable visual evidence hooks", () => {
     const contract = JSON.parse(
       readFileSync(path.resolve("packages/design-system/ROUTE_VISUAL_CONTRACT.json"), "utf8"),
     );
-    expect(contract.evidence.scriptRequirements).toEqual(["screenshot", "forced-colors", "reduced-motion"]);
+    for (const markers of Object.values(contract.evidence.scriptRequirements)) {
+      expect(markers).toEqual(expect.arrayContaining(["page.screenshot", "forcedColors", "reducedMotion"]));
+    }
   });
 
   it("requires every route to declare its rendered interaction assertions", () => {
@@ -44,6 +63,34 @@ describe("route visual contract", () => {
     );
     for (const route of contract.routes) {
       expect(route.assertions).toEqual(["landmark", "focus", "overflow", "actions", "states"]);
+    }
+  });
+
+  it("requires every route to name concrete capture markers for rendered states", () => {
+    const contract = JSON.parse(
+      readFileSync(path.resolve("packages/design-system/ROUTE_VISUAL_CONTRACT.json"), "utf8"),
+    );
+    for (const route of contract.routes) {
+      expect(route.stateEvidence.loading).toContain("recordLoadingEvidence");
+      expect(route.stateEvidence.ready.length).toBeGreaterThan(0);
+      for (const [state, markers] of Object.entries(route.stateEvidence)) {
+        expect(["loading", "ready", "empty", "error"]).toContain(state);
+        expect(markers.every((marker) => typeof marker === "string" && marker.length > 0)).toBe(true);
+      }
+    }
+  });
+
+  it("requires every contract state to be evidenced or explicitly explained as not applicable", () => {
+    const contract = JSON.parse(
+      readFileSync(path.resolve("packages/design-system/ROUTE_VISUAL_CONTRACT.json"), "utf8"),
+    );
+    for (const route of contract.routes) {
+      expect(Object.keys(route.stateCoverage).sort()).toEqual(["empty", "error", "loading", "ready"]);
+      for (const state of Object.keys(route.stateCoverage)) {
+        const policy = route.stateCoverage[state];
+        if (policy === "required") expect(route.stateEvidence[state].length).toBeGreaterThan(0);
+        else expect(policy).toMatchObject({ status: "not-applicable" });
+      }
     }
   });
 });

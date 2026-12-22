@@ -64,6 +64,7 @@ async fn probe(data: Value) -> Option<String> {
         "catalog" => Group::Catalog,
         "inventory" => Group::Inventory,
         "marketplace" => Group::Marketplace,
+        "channels" => Group::State,
         _ => return None,
     };
     let owner = "channel-facts-native";

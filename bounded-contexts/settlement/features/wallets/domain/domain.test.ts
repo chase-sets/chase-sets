@@ -558,6 +558,96 @@ describe("settlement wallet domain", () => {
       expect(replay).toHaveLength(0);
     });
 
+    describe("for a purchase the wallet alone pays for", () => {
+      const reserve = {
+        type: "PlaceSpendHold",
+        holdId: "hold_channel_label_pop_1",
+        amount: "4.63",
+        currencyCode: "usd",
+        placedAt: "2026-04-02T00:02:00.000Z",
+        expiresAt: "2026-04-03T00:02:00.000Z",
+        fullAmountOnly: true,
+      } as const;
+      const charge = {
+        type: "ChargeSpendHold",
+        holdId: reserve.holdId,
+        ledgerEntryId: "led_channel_label_pop_1" as never,
+        amount: "4.50",
+        currencyCode: "usd",
+        reason: "channel-label-purchased",
+        description: "Shipping label for order A-1",
+        chargedAt: "2026-04-02T00:02:05.000Z",
+      } as const;
+
+      it("holds the whole amount or nothing, while checkout still takes what is left", () => {
+        const short = walletWithAvailableCredit("4.62");
+        expect(decideWallet(short, reserve)).toEqual([]);
+        expect(decideWallet(short, { ...reserve, fullAmountOnly: false })).toMatchObject([
+          { data: { amount: "4.62" } },
+        ]);
+        expect(decideWallet(walletWithAvailableCredit("4.63"), reserve)).toMatchObject([
+          { type: "settlement.wallet.spend-hold-placed", data: { amount: "4.63", paymentId: null } },
+        ]);
+      });
+
+      it("repeats for the same amount and refuses another", () => {
+        const opened = walletWithAvailableCredit("50.00");
+        const held = decideWallet(opened, reserve).reduce(evolveWallet, opened);
+        expect(decideWallet(held, reserve)).toEqual([]);
+        expect(() => decideWallet(held, { ...reserve, amount: "4.64" })).toThrow(
+          "A full-amount spend hold cannot be repeated for a different amount.",
+        );
+      });
+
+      it("ends the hold and posts the debit in one decision, once", () => {
+        const opened = walletWithAvailableCredit("50.00");
+        const held = decideWallet(opened, reserve).reduce(evolveWallet, opened);
+        const events = decideWallet(held, charge);
+        expect(events).toMatchObject([
+          {
+            type: "settlement.wallet.spend-hold-released",
+            data: { holdId: reserve.holdId, amount: "4.63", reason: "channel-label-purchased" },
+          },
+          {
+            type: "settlement.wallet.ledger-entry-posted",
+            data: {
+              kind: "platform-purchase",
+              direction: "debit",
+              amount: "4.50",
+              orderId: null,
+              description: "Shipping label for order A-1",
+            },
+          },
+        ]);
+        const charged = events.reduce(evolveWallet, held);
+        expect(charged).toMatchObject({ availableBalanceAmount: "45.50", heldBalanceAmount: "0.00" });
+        expect(decideWallet(charged, charge)).toEqual([]);
+        expect(() => decideWallet(charged, { ...charge, amount: "4.51" })).toThrow(
+          "Ledger entry has already been posted for a different charge.",
+        );
+      });
+
+      it("still charges a bought label once after its hold expired, below zero if it must", () => {
+        const opened = walletWithAvailableCredit("4.63");
+        const held = decideWallet(opened, reserve).reduce(evolveWallet, opened);
+        const spent = (
+          [
+            { type: "ReleaseSpendHold", holdId: reserve.holdId, reason: "expired", releasedAt: reserve.expiresAt },
+            { ...reserve, holdId: "hold_channel_label_pop_2", amount: "4.00" },
+            { ...charge, holdId: "hold_channel_label_pop_2", ledgerEntryId: "led_2" as never, amount: "4.00" },
+          ] as const
+        ).reduce((state, command) => decideWallet(state, command).reduce(evolveWallet, state), held);
+        const events = decideWallet(spent, charge);
+        expect(events.map((event) => event.type)).toEqual([
+          "settlement.wallet.ledger-entry-posted",
+          "settlement.wallet.negative-balance-entered",
+        ]);
+        const charged = events.reduce(evolveWallet, spent);
+        expect(charged).toMatchObject({ availableBalanceAmount: "-3.87", negativeBalanceStatus: "negative" });
+        expect(decideWallet(charged, charge)).toEqual([]);
+      });
+    });
+
     it("does not reserve against a negative (receivable) available balance", () => {
       const overdrawn = applyCommands([
         {

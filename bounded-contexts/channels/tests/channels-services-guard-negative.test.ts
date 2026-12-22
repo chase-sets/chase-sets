@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { channelProviderRegistry } from "../features/publication-port/api/registry";
 import {
   channelsServicesMembers,
   isChannelsServices,
@@ -11,6 +12,8 @@ describe("channels-services-guard-negative", () => {
     "readChannelDriftDecision",
     "acceptChannelDrift",
     "repushChannelListing",
+    "readListingDifferences",
+    "settleListingDifferences",
   ] as const)("rejects missing detail consumer method %s", (method) => {
     const candidate = validCandidate();
     const reconciliation = Object.fromEntries(
@@ -124,6 +127,15 @@ function validCandidate() {
   return {
     ebayConnection: { callback: vi.fn() },
     ebaySellerSetup: { load: vi.fn(), select: vi.fn(), listingMatches: vi.fn(), processListingCheck: vi.fn() },
+    ebayOrders: {
+      sendDueShipments: vi.fn(),
+      readDueOrders: vi.fn(),
+      salesStatus: vi.fn(),
+      answerOrder: vi.fn(),
+      shippingAddresses: vi.fn(),
+    },
+    ebayPublication: { descriptors: [], resumeListings: vi.fn() },
+    providerRegistry: channelProviderRegistry,
     ebaySellerSetupReconciliation: { sweep: vi.fn(), readEligibility: vi.fn() },
     ebayAccountDeletion: { config: null },
     ebayAccountDeletionReceipts: {
@@ -165,6 +177,8 @@ function validCandidate() {
       readChannelDriftDecision: vi.fn(),
       acceptChannelDrift: vi.fn(),
       repushChannelListing: vi.fn(),
+      readListingDifferences: vi.fn(),
+      settleListingDifferences: vi.fn(),
     },
     tcgplayerCsv: {},
     tcgplayerOrders: { interpretConnection: vi.fn(), interpretDueConnections: vi.fn() },

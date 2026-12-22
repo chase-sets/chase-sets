@@ -211,4 +211,7 @@ const orderReasonKeys = {
   "tcgplayer-order-cancelled": "channels.attention.orderCancelled",
   "tcgplayer-order-in-snapshot-interval": "channels.attention.orderInSnapshotInterval",
   "backdated-sale": "channels.attention.orderBackdated",
+  "ebay-order-recording-refused": "channels.attention.orderRecordingRefused",
+  "ebay-order-cancelled": "channels.attention.ebayOrderCancelled",
+  "ebay-order-in-check-interval": "channels.attention.ebayOrderInCheckInterval",
 } as const;

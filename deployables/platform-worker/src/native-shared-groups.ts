@@ -10,7 +10,11 @@
  * whose runner refreshes a bounded cascade declares that budget in
  * `cascadeBudget`, which its worker subscription's chunk size must equal; a
  * multi-source group declares each cascading member's budget in
- * `memberCascadeBudgets`, by the source that member reads.
+ * `memberCascadeBudgets`, by the source that member reads. A single-source group
+ * that is a reaction declares `reaction`, and a group of any arity whose
+ * handlers also append events to its target declares `signals`; the host of
+ * either also takes the worker's decision whether those appends notify the wake
+ * relay.
  */
 export const NATIVE_SHARED_GROUPS = Object.freeze({
   allocation: Object.freeze({
@@ -213,6 +217,165 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "ordering-order-transactional-email-projection",
     sourceContextName: "ordering",
   }),
+  // A reaction: a support resolution that cancels an order appends Ordering's own event.
+  "support-cancel": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-support-cancellation",
+    sourceContextName: "platform-operations",
+    reaction: true,
+  }),
+  // Reactions: a support request's lifecycle appends the order's review hold and scoring events.
+  "hold-reaction": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-review-hold-reaction",
+    sourceContextName: "platform-operations",
+    reaction: true,
+  }),
+  "scoring-reaction": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-review-scoring-reaction",
+    sourceContextName: "platform-operations",
+    reaction: true,
+  }),
+  // A reaction: an operator's moderation of a reported review appends the review's own event.
+  "moderate-review": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-review-moderation-reaction",
+    sourceContextName: "platform-operations",
+    reaction: true,
+  }),
+  // A reaction: an operator's directive to remove a reported listing appends the listing's own event.
+  "moderate-listing": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-listing-moderation-reaction",
+    sourceContextName: "platform-operations",
+    reaction: true,
+  }),
+  // A reaction: an operator's redaction of a reported account's display name appends the account's own events.
+  "moderate-profile": Object.freeze({
+    targetContextName: "identity",
+    projectionName: "identity-profile-redaction-reaction",
+    sourceContextName: "platform-operations",
+    reaction: true,
+  }),
+  // A reaction that appends nothing: a closed account loses its seller market evidence.
+  "evidence-erasure": Object.freeze({
+    targetContextName: "channels",
+    projectionName: "channel-seller-market-evidence-erasure",
+    sourceContextName: "identity",
+    reaction: true,
+  }),
+  "founders-window": Object.freeze({
+    targetContextName: "commercial-terms",
+    projectionName: "commercial-terms-founders-window-reaction",
+    sourceContextName: "identity",
+    reaction: true,
+  }),
+  "founder-number": Object.freeze({
+    targetContextName: "identity",
+    projectionName: "identity-founder-claim-reaction",
+    sourceContextName: "marketplace",
+    reaction: true,
+  }),
+  "case-opening": Object.freeze({
+    targetContextName: "customer-feedback",
+    projectionName: "customer-feedback-feedback-case-opening",
+    sourceContextName: "customer-feedback",
+    reaction: true,
+  }),
+  "case-delivery": Object.freeze({
+    targetContextName: "customer-feedback",
+    projectionName: "customer-feedback-notification-delivery-recording",
+    sourceContextName: "notifications",
+    reaction: true,
+  }),
+  "reserve-outcome": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-inventory-reservation-outcomes",
+    sourceContextName: "inventory",
+    reaction: true,
+  }),
+  "payment-capture": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-payment-capture",
+    sourceContextName: "payments",
+    reaction: true,
+  }),
+  "offer-work": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-managed-offer-reaction",
+    sourceContextName: "pricing",
+    reaction: true,
+  }),
+  // Both signal: the end of an Open Order appends its seller's capacity crossing.
+  "order-page": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-order-projection",
+    sourceContextName: "ordering",
+    signals: true,
+  }),
+  "ship-cancel": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-fulfillment-cancellation-inputs",
+    sourceContextName: "fulfillment",
+    signals: true,
+  }),
+  // Signals: each step of a support case appends a fact about its hold.
+  "hold-facts": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-support-hold-lifecycle-projection",
+    sourceContextName: "platform-operations",
+    signals: true,
+  }),
+  // Signals: a seller whose negative balance opens collections has their listings paused.
+  "balance-pause": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-settlement-negative-balance-projection",
+    sourceContextName: "settlement",
+    signals: true,
+  }),
+  // Signals: a changed payout review badge appends a fact that places or releases the account's hold.
+  "payout-hold": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-payout-review-hold-migration",
+    sourceContextName: "identity",
+    signals: true,
+  }),
+  // Signals: how telling a channel that an order shipped ended is appended to the order's package.
+  "shipped-outcome": Object.freeze({
+    targetContextName: "fulfillment",
+    projectionName: "fulfillment-channel-tracking-writeback-subscription",
+    sourceContextName: "channels",
+    signals: true,
+  }),
+  // Signal: a support case's platform coverage is reserved, and a recovered item's value posted, by
+  // appending to the currency's protection reserve.
+  "coverage-reserve": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-liability-allocation-reserve-projection",
+    sourceContextName: "platform-operations",
+    signals: true,
+  }),
+  "coverage-recover": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-inventory-recovery-workflow",
+    sourceContextName: "inventory",
+    signals: true,
+  }),
+  // Signal: a returned shipment opens its seller's restock decisions, and a package a facility takes in
+  // becomes a recovered item.
+  "returned-stock": Object.freeze({
+    targetContextName: "inventory",
+    projectionName: "inventory-fulfillment-restock-workflow",
+    sourceContextName: "fulfillment",
+    signals: true,
+  }),
+  "recovered-intake": Object.freeze({
+    targetContextName: "inventory",
+    projectionName: "inventory-fulfillment-recovered-item-workflow",
+    sourceContextName: "fulfillment",
+    signals: true,
+  }),
   economics: Object.freeze({
     targetContextName: "pricing",
     projectionName: "pricing-economics-overrides-projection",
@@ -231,6 +394,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
   "repricing-halt": Object.freeze({
     targetContextName: "pricing",
     projectionName: "pricing-repricing-halt-projection",
+    sourceContextName: "pricing",
+  }),
+  "repricing-eval": Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "pricing-repricing-evaluation-projection",
     sourceContextName: "pricing",
   }),
   "repricing-policy": Object.freeze({
@@ -298,6 +466,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "channel-fulfillment-item-facts",
     sourceContextName: "inventory",
   }),
+  "channel-shipped": Object.freeze({
+    targetContextName: "channels",
+    projectionName: "channel-tracking-writeback",
+    sourceContextName: "fulfillment",
+  }),
   "channel-catalog": Object.freeze({
     targetContextName: "channels",
     projectionName: "channel-catalog-publication-facts",
@@ -313,9 +486,19 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "channel-marketplace-publication-facts",
     sourceContextName: "marketplace",
   }),
+  "channel-state": Object.freeze({
+    targetContextName: "channels",
+    projectionName: "channel-owned-publication-state",
+    sourceContextName: "channels",
+  }),
   "channel-connect": Object.freeze({
     targetContextName: "channels",
     projectionName: "channel-connection-projection",
+    sourceContextName: "channels",
+  }),
+  "sync-run": Object.freeze({
+    targetContextName: "channels",
+    projectionName: "tcgplayer-csv-projection",
     sourceContextName: "channels",
   }),
   "checkout-supply": Object.freeze({
@@ -381,6 +564,16 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
   "channel-record": Object.freeze({
     targetContextName: "fulfillment",
     projectionName: "fulfillment-channel-record-projection",
+    sourceContextName: "fulfillment",
+  }),
+  "shipment-page": Object.freeze({
+    targetContextName: "fulfillment",
+    projectionName: "fulfillment-shipment-projection",
+    sourceContextName: "fulfillment",
+  }),
+  "return-shipment": Object.freeze({
+    targetContextName: "fulfillment",
+    projectionName: "fulfillment-return-shipment-projection",
     sourceContextName: "fulfillment",
   }),
   "inv-catalog": Object.freeze({
@@ -510,6 +703,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "marketplace-managed-offer-projection",
     sourceContextName: "marketplace",
   }),
+  offer: Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-offer-projection",
+    sourceContextName: "marketplace",
+  }),
   "review-hold": Object.freeze({
     targetContextName: "marketplace",
     projectionName: "marketplace-review-hold-projection",
@@ -518,6 +716,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
   review: Object.freeze({
     targetContextName: "marketplace",
     projectionName: "marketplace-review-projection",
+    sourceContextName: "marketplace",
+  }),
+  "review-notice": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-review-notification-projection",
     sourceContextName: "marketplace",
   }),
   "ordering-supply": Object.freeze({
@@ -772,6 +975,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "reported-content-queue-projection",
     sourceContextNames: Object.freeze(["identity", "marketplace", "platform-operations"] as const),
   }),
+  "appeal-interest": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "account-appeal-interest-projection",
+    sourceContextNames: Object.freeze(["identity", "marketplace"] as const),
+  }),
   "compliance-sales": Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "seller-compliance-sales-projection",
@@ -796,6 +1004,54 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "public-presence",
     projectionName: "public-presence-waitlist-transactional-email-projection",
     sourceContextNames: Object.freeze(["public-presence", "identity"] as const),
+  }),
+  "account-page": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-identity-account-projection",
+    sourceContextNames: Object.freeze(["identity", "marketplace"] as const),
+  }),
+  // Signals: a seller's new Open Order cap appends their capacity crossing.
+  "listing-supply": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-marketplace-supply-input-projection",
+    sourceContextNames: Object.freeze(["marketplace", "catalog"] as const),
+    signals: true,
+  }),
+  "settle-risk": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-account-risk-source-projection",
+    sourceContextNames: Object.freeze(["identity", "marketplace", "payments", "settlement"] as const),
+  }),
+  "listing-page": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-listing-projection",
+    sourceContextNames: Object.freeze(["catalog", "marketplace"] as const),
+  }),
+  "market-trades": Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "pricing-market-trades-projection",
+    sourceContextNames: Object.freeze([
+      "ordering",
+      "fulfillment",
+      "identity",
+      "payments",
+      "authenticity",
+      "settlement",
+    ] as const),
+  }),
+  "notice-facts": Object.freeze({
+    targetContextName: "notifications",
+    projectionName: "notifications-source-facts-outbox-projection",
+    sourceContextNames: Object.freeze([
+      "ordering",
+      "fulfillment",
+      "inventory",
+      "settlement",
+      "marketplace",
+      "customer-feedback",
+      "platform-operations",
+      "pricing",
+    ] as const),
   }),
 } as const);
 
@@ -823,6 +1079,24 @@ export function sharedGroupReadsIndexing(name: NativeSharedGroupName) {
 /** The host's environment variable for a group's indexing decision, `on` or `off`. */
 export function sharedGroupIndexingVariable(name: NativeSharedGroupName) {
   return `NATIVE_HOST_${contextEnvironmentToken(name)}_INDEXING`;
+}
+
+/** Whether a registered group is a reaction: its ledger records the events it appends to its target. */
+export function sharedGroupReacts(name: NativeSharedGroupName) {
+  return "reaction" in NATIVE_SHARED_GROUPS[name];
+}
+
+/**
+ * Whether a registered group's handlers append events to its target: a reaction,
+ * or a projection that also signals. Its host takes the worker's wake decision.
+ */
+export function sharedGroupAppends(name: NativeSharedGroupName) {
+  return sharedGroupReacts(name) || "signals" in NATIVE_SHARED_GROUPS[name];
+}
+
+/** The host's environment variable for whether a group's appends notify the wake relay, `on` or `off`. */
+export function sharedGroupWakesVariable(name: NativeSharedGroupName) {
+  return `NATIVE_HOST_${contextEnvironmentToken(name)}_WAKES`;
 }
 
 /** The cascade budget a registered single-source group declares, if it cascades. */

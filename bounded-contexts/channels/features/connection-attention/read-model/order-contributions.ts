@@ -1,8 +1,8 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { ChannelAttentionError } from "../domain/contracts";
-import type { ChannelExternalSaleUnmappableReason } from "../../reconciliation/read-model/sale-target";
+import { ebayOrderCheckReasonSql } from "../../ebay-orders/read-model/check-reason";
 import type { ChannelOrderAttentionPage, ChannelOrderAttentionReason } from "../domain/order-contribution";
-type AffectedLines = readonly Readonly<{ identity: string; detail: ChannelExternalSaleUnmappableReason | null }>[];
+type AffectedLines = readonly Readonly<{ identity: string; detail: string | null }>[];
 
 export async function readOrderAttention(
   db: PgQueryable,
@@ -76,7 +76,8 @@ export async function readOrderAttentionBatch(
 }
 
 // The caller holds the connection interpretation fence. A changed contribution opens a new generation;
-// an identical retry performs no write, and sticky reasons never auto-resolve.
+// an identical retry performs no write, sticky reasons never auto-resolve, and one the seller answered
+// stays closed.
 export async function reconcileOrderAttention(
   db: PgQueryable,
   accountId: string,
@@ -104,6 +105,12 @@ export async function reconcileOrderAttention(
       UNION ALL
       SELECT 'tcgplayer-order-recording-refused',provider_event_id,NULL::jsonb FROM channel_fulfillment_observations
       WHERE connection_id=$1 AND order_reference=$2 AND state='refused' AND reason='accepted-content-changed'
+      UNION ALL
+      SELECT CASE ${ebayOrderCheckReasonSql("line")} WHEN 'unmapped' THEN 'channel-order-unmapped'
+          WHEN 'cancelled' THEN 'ebay-order-cancelled' WHEN 'in-check' THEN 'ebay-order-in-check-interval'
+          ELSE 'ebay-order-recording-refused' END,line.line_item_id,to_jsonb(line.detail)
+      FROM channels_ebay_order_lines line
+      WHERE line.connection_id=$1 AND line.order_id=$2 AND ${ebayOrderCheckReasonSql("line")} IS NOT NULL
     ) contributions GROUP BY reason`,
     [connectionId, orderReference],
   );
@@ -119,6 +126,7 @@ export async function reconcileOrderAttention(
       SET generation=channel_order_attention.generation+1, affected_lines=EXCLUDED.affected_lines,
           opened_at=EXCLUDED.opened_at,resolved_at=NULL
       WHERE (channel_order_attention.resolved_at IS NOT NULL OR channel_order_attention.affected_lines<>EXCLUDED.affected_lines)
+        AND channel_order_attention.answer IS NULL
         AND channel_order_attention.reason
           NOT IN ('backdated-sale','tcgplayer-order-cancelled','tcgplayer-order-in-snapshot-interval')`,
       [accountId, connectionId, orderReference, row.reason, JSON.stringify(lines), now],

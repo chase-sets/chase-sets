@@ -6,6 +6,7 @@ export type {
   ReadyPickOrder,
 } from "./features/channel-fulfillment/api/pick-contract";
 export type { ChannelPackagePlanPorts } from "./features/channel-fulfillment/api/package-plan-ports";
+export type { ChannelAddressPort, ChannelLabelFunding } from "./features/channel-fulfillment/api/postage-contract";
 export {
   attachChannelPackageLabel,
   createChannelPackage,

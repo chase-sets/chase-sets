@@ -222,15 +222,15 @@ pub mod url {
     pub use cart::{Cart, CartCheckout, CartLock, CartQuantity, CartRemove, DeliveredCart};
     pub use categories::Category;
     pub use channels::{
-        ChannelAutomaticSales, ChannelConnection, ChannelExtensionPairing, ChannelManualSync, ChannelManualSyncDownload,
-        ChannelPublication, ChannelPublications, Channels,
+        ChannelAutomaticSales, ChannelConnection, ChannelDifferences, ChannelExtensionPairing, ChannelManualSync,
+        ChannelManualSyncDownload, ChannelOrdersToCheck, ChannelPublication, ChannelPublications, Channels,
     };
     pub use checkout::{BuyCheckout, BuyConfirmation};
     pub use checkout_start::CheckoutStart;
     pub use consents::Consents;
     pub use desk::Desk;
     pub use desk_offers::DeskOffers;
-    pub use ebay::{EbayConnect, EbayMatches};
+    pub use ebay::{EbayConnect, EbayMatches, EbayOrders};
     pub use guest_claims::GuestClaim;
     pub use guest_payments::{GuestPayment, GuestPaymentStatus};
     pub use home::{FakeCdnAsset, Home, Sitemap, SitemapPage, SocialSignIn};
@@ -1444,6 +1444,19 @@ pub mod url {
             pub id: &'a str,
         }
 
+        /// A connection's listings that differ on the channel; the seller's answers post to it (see
+        /// `listing_differences`).
+        #[route("/account/channels/{id}/differences", get = crate::listing_differences::page, post = crate::listing_differences::settle)]
+        pub struct ChannelDifferences<'a> {
+            pub id: &'a str,
+        }
+
+        /// The seller's answer for one of a TCGplayer connection's orders to check.
+        #[route("/account/channels/{id}/orders-to-check", post = crate::channels::answer_order)]
+        pub struct ChannelOrdersToCheck<'a> {
+            pub id: &'a str,
+        }
+
         /// Pair this browser's extension: opens the request its extension finishes; `get` is Check pairing, the panel now.
         #[route("/account/channels/{id}/extension-pairing", get = crate::channels::extension_pairing_state, post = crate::channels::extension_pairing)]
         pub struct ChannelExtensionPairing<'a> {
@@ -1482,6 +1495,12 @@ pub mod url {
             pub id: &'a str,
             #[route(query)]
             pub place: crate::ebay_matches::Place,
+        }
+
+        /// The seller's answer for one of a connection's orders to check.
+        #[route("/account/channels/ebay/{id}/orders", post = crate::ebay::answer_order, no_store)]
+        pub struct EbayOrders<'a> {
+            pub id: &'a str,
         }
     }
 
@@ -1766,15 +1785,20 @@ pub mod url {
         }
 
         /// A label batch's labels and packing slips in package order, to print (`batch` names it,
-        /// `format` is the slips' paper).
-        #[route("/account/sales/shipments/postage/documents", get = crate::batch_documents::page)]
+        /// `format` is the slips' paper), and to mark its packages shipped.
+        #[route(
+            "/account/sales/shipments/postage/documents",
+            get = crate::batch_documents::page,
+            post = crate::batch_documents::ship
+        )]
         pub struct PostageDocuments<'a> {
             pub batch: Option<&'a str>,
             pub format: Option<&'a str>,
         }
 
-        /// Pack or dispatch one bought package from the documents page. The host forwards the
-        /// authenticated seller command to Fulfillment, then returns to the batch documents.
+        /// Tell a shipped order's channel about it again (`retry`), or give a label back to the carrier
+        /// (`void`), from the documents page. The host forwards the authenticated seller command to
+        /// Fulfillment, then returns to the documents.
         #[route(
             "/account/sales/shipments/postage/documents/package/{package}/{action}",
             post = crate::batch_documents::package_action
