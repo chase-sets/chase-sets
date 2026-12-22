@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/payments/features/payments/read-model/payment-runner",
+  "holds": "The Payments payment runner holds the payment page upsert with its order links, the page updates and the truncating reset, and reads the shared Fact.",
+  "manifest": "ea7bdd9177660b66e41e8cf554b457b2390571eb248be8e13f6894bac3957fd7",
+  "consumers": {
+    "examples/payments_payment_runner_parity.rs": "1a255fe119f4f5bfd6c91959a001abea0ba16d6e919344a6e5f41f27c6ee7a2f",
+    "src/lib.rs": "b27d309c3f8c2c258760846b52ec958d5804cf33b6a666e63748cfd91fced395",
+    "src/postgres.rs": "ed8f2ff56c5e464fbdd490adc454bec679496ac6f69b9e3c376258db45ba642f",
+    "src/tests.rs": "68835f9e45078bb7540bda369b5be84ab769a25d4076e3b2e14d7b3155efdd1d"
+  }
+}
