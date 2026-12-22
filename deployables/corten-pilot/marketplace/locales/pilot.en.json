@@ -190,7 +190,7 @@
     "sold_hint": "These may have sold. A sale is recorded when its order is read, so give a recent one time to arrive.",
     "for_sale_one": "{count} for sale",
     "for_sale_other": "{count} for sale",
-    "chase_sets": "Chase Sets",
+    "chase_sets": "From Chase Sets",
     "untitled": "Untitled listing",
     "more": "Showing {shown} of {total}. Answer these to see the rest.",
     "unmatched_one": "{count} listing or sale on {channel} matches nothing in Chase Sets. Check it on {channel}.",

@@ -33,6 +33,8 @@ export type ChannelPublicationSettings = Readonly<{
   excludedListingIds: readonly string[];
   publishQuantityCap: number | null;
   lowStockWithholdUnits: number | null;
+  /** Whole percent added to the Chase Sets price on this connection; `null` publishes the same price. */
+  priceIncreasePercent: number | null;
 }>;
 
 export type ChannelShippedMessageSettings = Readonly<{ enabled: boolean; template: string }>;
