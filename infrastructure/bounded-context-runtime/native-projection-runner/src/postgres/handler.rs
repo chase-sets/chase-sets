@@ -131,6 +131,21 @@ impl Store<'_> {
 /// The longest a handler's source projection check may read.
 const SOURCE_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(4);
 
+/// `EVENT_STORE_READ_PAGE_SIZE_MAX`, the page `readCompleteStream` asks for.
+const STREAM_PAGE: i64 = 500;
+
+/// The version after a history read from version 1, or the permanent failure
+/// `assertContiguousPage` throws when a version is missing or repeated.
+fn next_version(history: &[Fact]) -> Result<i64, Error> {
+    let mut next = 1;
+    for fact in history {
+        if fact.version != next {
+            return Err(Error::Handler);
+        }
+        next += 1;
+    }
+    Ok(next)
+}
 /// A borrowed handler scope. The session and transaction lifecycle are private.
 pub struct Handler<'a> {
     db: Store<'a>,
@@ -353,6 +368,35 @@ impl<'a> Handler<'a> {
         Ok(audit)
     }
 
+    /// The incumbent's `readCompleteStream` of the stream the applied fact is
+    /// on: every event from version 1, read in full pages on the pass's source
+    /// session outside the target transaction. As there, the reads share no
+    /// snapshot, so an event appended meanwhile may be included. A history
+    /// whose versions are not contiguous is a permanent handler failure, as
+    /// the incumbent's throw is. Any failed read, or a handler with no source
+    /// session, is transient, so the group retries the fact.
+    pub async fn source_stream(&self) -> Result<Vec<Fact>, Error> {
+        self.guard()?;
+        let (source, fact) = self.source.ok_or(Error::State)?;
+        let read = async {
+            let mut history = Vec::new();
+            loop {
+                let from = next_version(&history)?;
+                let page = source.stream(&fact.stream, from, STREAM_PAGE).await?;
+                let full = page.len() as i64 == STREAM_PAGE;
+                history.extend(page);
+                if !full {
+                    next_version(&history)?;
+                    return Ok(history);
+                }
+            }
+        };
+        let history = tokio::time::timeout(SOURCE_WAIT_LIMIT, read)
+            .await
+            .map_err(|_| Error::Source)??;
+        self.guard()?;
+        Ok(history)
+    }
     /// Caps the fan-out items this handler may refresh, never above its budget.
     pub(super) fn with_allowance(mut self, allowance: u32) -> Self {
         if let Some(progress) = self.progress.as_mut() {
@@ -419,6 +463,30 @@ mod cursor_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_complete_stream_runs_from_version_one_without_a_gap() {
+        let history = |versions: &[i64]| -> Vec<Fact> {
+            versions
+                .iter()
+                .map(|version| Fact {
+                    id: format!("evt_{version}"),
+                    stream: "context.thing-1".to_owned(),
+                    version: *version,
+                    position: *version,
+                    kind: "context.thing.changed".to_owned(),
+                    payload: serde_json::json!({}),
+                    recorded_at: "2026-01-01T00:00:00.000Z".to_owned(),
+                    occurred_at: "2026-01-01T00:00:00.000Z".to_owned(),
+                    trace_id: None,
+                })
+                .collect()
+        };
+        assert_eq!(next_version(&[]), Ok(1));
+        assert_eq!(next_version(&history(&[1, 2, 3])), Ok(4));
+        for versions in [&[2][..], &[1, 3], &[1, 1], &[0, 1], &[1, 2, 2]] {
+            assert_eq!(next_version(&history(versions)), Err(Error::Handler));
+        }
+    }
     #[test]
     fn retries_only_the_named_constraint_under_its_code() {
         let retry = ("23503", "inventory_holds_item_id_fkey");
