@@ -644,8 +644,9 @@ it.skipIf(!config)(
         console.info("g: operator rebuild");
 
         // The order's stream moves between the command's load and its append.
-        // The native pass is refused and quarantines nothing; the next one
-        // loads the stream again and cancels it at its new version.
+        // That page rolls back and quarantines nothing, and the same pass
+        // applies the resolution again by itself: it loads the moved stream
+        // and cancels it at its new version.
         await placed("ord_i");
         await resolved("sup_i", "ord_i");
         const move = (db: PgQueryable) =>
@@ -778,7 +779,35 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        "a=applied 6 5",
+        "a-outputs=[1,1,1,0,0]",
+        "b-incumbent=1",
+        "b-native=applied 9 2",
+        "w=applied 12 3",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 12 0",
+        "g-steps=reset,completed",
+        "g-after=applied 12 0",
+        "i-raced=applied 13 1",
+        "i-again=applied 13 0",
+        "j-refused=page refused",
+        "j-again=applied 14 1",
+        "d=applied 22 8",
+        'd-blocked=[["support.support-request-q1",1],["support.support-request-q2",0],["support.support-request-q3",0],["support.support-request-q4",0],["support.support-request-q5",0],["support.support-request-q6",0]]',
+        "d-retry=resolved",
+        "d-retry-incumbent=resolved",
+        "d-retry-none=already resolved",
+        "d-late=resolved",
+        "d-late-incumbent=resolved",
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'ordering.ordering-support-cancellation' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       listener.release();
       await closeMultiContextTestPools(pools);

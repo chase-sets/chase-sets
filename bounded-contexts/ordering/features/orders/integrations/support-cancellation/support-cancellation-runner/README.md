@@ -34,9 +34,10 @@ the shared runner's `postgres::append`.
 ## Differences from the incumbent
 
 - An order's stream that moves between the read and the append is transient:
-  the pass ends with a database error, nothing is quarantined, and the next
-  pass reads the stream again and decides again. The incumbent quarantines the
-  request on that race and waits for an operator.
+  the page rolls back, nothing is quarantined, and the same pass applies the
+  resolution again on its own, reading the moved stream. If it moves again the
+  pass ends with a database error and the next pass retries. The incumbent
+  quarantines the request on that race and waits for an operator.
 - An `orderId` that is an array or object stalls the group rather than name a
   stream the incumbent might not. No source writes one.
 - The commit notification for the wake relay is sent only when the worker says
