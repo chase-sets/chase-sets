@@ -316,6 +316,8 @@ groups! {
         streams: &[];
     "item-facts" => chase_sets_channel_fulfillment_item_facts_runner,
         streams: &[];
+    "channel-shipped" => chase_sets_channel_tracking_writeback_runner,
+        streams: &[];
     "channel-catalog" => chase_sets_channel_publication_facts_runner,
         group: Catalog, replay: CATALOG_REPLAY,
         streams: &[];

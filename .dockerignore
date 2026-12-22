@@ -107,6 +107,9 @@ infrastructure/**/target
 !bounded-contexts/channels/features/order-fulfillment-observations/read-model/item-facts-runner/**/*.rs
 !bounded-contexts/channels/features/order-fulfillment-observations/read-model/item-facts-runner/**/Cargo.toml
 !bounded-contexts/channels/features/order-fulfillment-observations/read-model/item-facts-runner/**/Cargo.lock
+!bounded-contexts/channels/features/outbound-sync/read-model/tracking-writeback-runner/**/*.rs
+!bounded-contexts/channels/features/outbound-sync/read-model/tracking-writeback-runner/**/Cargo.toml
+!bounded-contexts/channels/features/outbound-sync/read-model/tracking-writeback-runner/**/Cargo.lock
 !bounded-contexts/channels/features/tcgplayer-csv/read-model/sync-run-runner/**/*.rs
 !bounded-contexts/channels/features/tcgplayer-csv/read-model/sync-run-runner/**/Cargo.toml
 !bounded-contexts/channels/features/tcgplayer-csv/read-model/sync-run-runner/**/Cargo.lock
@@ -593,6 +596,7 @@ bounded-contexts/channels/features/connections/read-model/connection-runner/**/t
 bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner/**/target
 bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner/**/target
 bounded-contexts/channels/features/order-fulfillment-observations/read-model/item-facts-runner/**/target
+bounded-contexts/channels/features/outbound-sync/read-model/tracking-writeback-runner/**/target
 bounded-contexts/channels/features/tcgplayer-csv/read-model/sync-run-runner/**/target
 bounded-contexts/checkout/features/cart/integrations/catalog/catalog-item-runner/**/target
 bounded-contexts/checkout/features/cart/integrations/identity/seller-accounts-runner/**/target
