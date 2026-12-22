@@ -248,7 +248,7 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
             if screen.differences > 0 {
                 let channel = provider_word(t, &connection.provider_key);
                 <div class={Banner} data-tone="warning" role="status">
-                    <p class={Strong}>{p.listing_differences_banner(screen.differences, channel)}</p>
+                    <p class={Strong}>{p.listing_differences_banner(pilot::ListingDifferencesBanner { count: screen.differences, channel })}</p>
                     <p class={Row}>
                         <a class={(Button, Secondary)} href={url::ChannelDifferences { id: &connection.connection_id }}>
                             {p.listing_differences_banner_action()}

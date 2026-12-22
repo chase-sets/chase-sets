@@ -18,7 +18,7 @@ use crate::{
     api::{ListingDifference, ListingSide},
     app::url,
     listing_differences::{DifferencesForm, DifferencesScreen},
-    text::{ChannelsMsg, Pilot},
+    text::{ChannelsMsg, Pilot, pilot},
 };
 
 #[derive(Id)]
@@ -58,7 +58,7 @@ pub fn ListingDifferencesPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Differen
             if !changed.is_empty() {
                 <section class={Group} aria-labelledby="differences-changed">
                     <h2 id="differences-changed" class={PartTitle}>{p.listing_differences_changed(channel)}</h2>
-                    <p class={Muted}>{p.listing_differences_changed_hint(channel)}</p>
+                    <p class={Muted}>{p.listing_differences_changed_hint()}</p>
                     if screen.manage && changed.len() > 1 {
                         <Answer screen={screen} rows={&changed} decision="restore" variant={ButtonVariant::Primary}
                             size={ButtonSize::Md}
@@ -76,10 +76,10 @@ pub fn ListingDifferencesPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Differen
             }
             if found.total > shown {
                 <p class={Muted}>
-                    {p.listing_differences_more(&p.number(shown).to_string(), &p.number(found.total).to_string())}
+                    {p.listing_differences_more(pilot::ListingDifferencesMore { shown: p.number(shown), total: p.number(found.total) })}
                 </p>
             }
-            if found.other_count > 0 { <p>{p.listing_differences_unmatched(found.other_count, channel)}</p> }
+            if found.other_count > 0 { <p>{p.listing_differences_unmatched(pilot::ListingDifferencesUnmatched { count: found.other_count, channel })}</p> }
         </section>
     }
 }
