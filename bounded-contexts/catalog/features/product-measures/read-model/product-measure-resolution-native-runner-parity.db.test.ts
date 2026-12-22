@@ -484,7 +484,7 @@ it.skipIf(!config)(
         physicalFlags: ["rigid"],
         stackBehavior: "stackable-thickness",
         source: "profile",
-        confidence: "estimated",
+        confidence: "conservative-estimate",
       });
       const profile = (
         id: string,
@@ -723,12 +723,12 @@ it.skipIf(!config)(
         await happened("many");
         await both("m-small");
         expect((await published("many")).at(-1)).toMatchObject({ type: "resolved" });
-        // A member the publication contract does not name leaves the stored
-        // parts unreadable, so each fact records them again.
-        await profile("many", { ...snapshot("mv_many"), note: "\u00e9".repeat(150) });
+        // A confidence the publication contract refuses leaves the stored parts
+        // unreadable, so each fact records them again.
+        await profile("many", { ...snapshot("mv_" + "\u00e9".repeat(150)), confidence: "estimated" });
         await happened("many");
         await happened("many", "category-removed");
-        await both("m-unnamed");
+        await both("m-refused");
         const recorded = (await published("many")).filter(({ type }) => type === "publication-completed");
         expect(recorded).toHaveLength(3);
         console.info("m: a publication in parts");
