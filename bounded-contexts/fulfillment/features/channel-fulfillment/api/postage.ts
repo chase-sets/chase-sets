@@ -16,17 +16,23 @@ import {
   type PostageLabelProvider,
   type PostageProviderMode,
 } from "@chase-sets/postage-labels";
-import type {
-  ClaimedPostageOperation,
-  PostageOperationAuthority,
-  reservePostageOperation,
-  transitionPostageOperation,
+import {
+  channelLabelVoidDigest,
+  type ChannelLabelVoidRequest,
+  type ClaimedPostageOperation,
+  type PostageOperationAuthority,
+  type listOpenChannelLabelVoids,
+  type recordChannelLabelVoided,
+  type reservePostageOperation,
+  type startChannelLabelVoid,
+  type transitionPostageOperation,
 } from "../../shipments/read-model/postage-operation-authority";
 import {
   addressKey,
   channelLabelPlan,
   combineKey,
   combinedOrder,
+  labelVoid,
   packageKeyDigest,
   packageState,
   postageBatchId,
@@ -37,6 +43,7 @@ import {
   weighedPlan,
   type ChannelLabelPlan,
   type ChannelPostageService,
+  type LabelVoid,
   type NotBoughtReason,
 } from "../domain/postage";
 import type { ChannelRecordEntry } from "../read-model/pick-orders";
@@ -85,6 +92,9 @@ export type PostageOperations = Readonly<{
   active: (
     input: Readonly<{ sellerAccountId: string; subjectIds: readonly string[] }>,
   ) => Promise<readonly PostageOperationAuthority[]>;
+  startVoid: (input: Parameters<typeof startChannelLabelVoid>[1]) => ReturnType<typeof startChannelLabelVoid>;
+  recordVoided: (input: Parameters<typeof recordChannelLabelVoided>[1]) => ReturnType<typeof recordChannelLabelVoided>;
+  openVoids: (input: Parameters<typeof listOpenChannelLabelVoids>[1]) => ReturnType<typeof listOpenChannelLabelVoids>;
 }>;
 
 /** The seller buying labels, and the request they are bought in, which the charge is recorded under. */
@@ -448,7 +458,22 @@ const reasonText: Record<NotBoughtReason, readonly [string, string]> = {
     "fulfillment.features.channelFulfillment.postage.testOnly",
     "fulfillment.features.channelFulfillment.postage.testOnlyAction",
   ],
+  voided: [
+    "fulfillment.features.channelFulfillment.postage.voided",
+    "fulfillment.features.channelFulfillment.postage.voidedAction",
+  ],
 };
+
+const voidText: Record<LabelVoid, string> = {
+  asking: "fulfillment.features.channelFulfillment.postage.voidAsking",
+  refused: "fulfillment.features.channelFulfillment.postage.voidRefused",
+  refunding: "fulfillment.features.channelFulfillment.postage.voidRefunding",
+  refunded: "fulfillment.features.channelFulfillment.postage.voidRefunded",
+  "not-refunded": "fulfillment.features.channelFulfillment.postage.voidNotRefunded",
+  test: "fulfillment.features.channelFulfillment.postage.voidTest",
+};
+/** How many label voids one sweep settles. */
+const voidSweepLimit = 100;
 
 /** How the seller reads a package: its first order, with any orders it also holds. */
 function named(pkg: Pick<FrozenBatchPackage, "externalOrderReference" | "orders">) {
@@ -1031,6 +1056,100 @@ export function createChannelPostage(deps: Deps) {
     return found;
   }
 
+  /** How the void of each of these packages' labels stands, for those the seller asked to void. */
+  async function voids(sellerAccountId: string, purchases: ReadonlyMap<string, PostageOperationAuthority>) {
+    const found = new Map<string, LabelVoid>();
+    const byTenant = new Map<string, Map<string, readonly [string, PostageOperationAuthority]>>();
+    for (const [recordId, purchase] of purchases) {
+      if (purchase.status !== "effect-applied" && purchase.closed_reason !== "label-voided") continue;
+      const digests = byTenant.get(purchase.tenant_id) ?? new Map();
+      digests.set(channelLabelVoidDigest(purchase.operation_id), [recordId, purchase]);
+      byTenant.set(purchase.tenant_id, digests);
+    }
+    for (const [tenantId, digests] of byTenant)
+      for (const operation of await operations.byDigests({
+        tenantId,
+        sellerAccountId,
+        keyDigests: [...digests.keys()],
+      })) {
+        const [recordId, purchase] = digests.get(operation.key_digest) ?? [];
+        if (recordId && purchase) found.set(recordId, labelVoid(purchase, operation));
+      }
+    return found;
+  }
+
+  /** Whether this provider, in this mode, sold the label and can ask its carrier to take it back. */
+  function refunds(operation: PostageOperationAuthority) {
+    const provider = deps.provider;
+    return (
+      Boolean(provider?.refundUspsShipment) &&
+      operation.provider_name === provider!.providerName &&
+      operation.provider_mode === provider!.providerMode
+    );
+  }
+
+  /**
+   * Takes one void as far as the carrier's answer allows. Until the carrier has the request the label
+   * is still bought. Once it does, the label is given up, and a real one's postage goes back to the
+   * wallet when the carrier has refunded it. Each step is recorded before the next, so repeating
+   * this never asks for or returns the money twice.
+   */
+  async function settleVoid(operation: PostageOperationAuthority) {
+    if (!refunds(operation)) return;
+    let claim =
+      operation.status === "reserved"
+        ? await operations.claimReserved(operation)
+        : operation.status === "provider-succeeded"
+          ? await operations.claimFinalization(operation)
+          : null;
+    if (!claim) return;
+    const request = claim.request_json as ChannelLabelVoidRequest;
+    try {
+      const refund = await deps.provider!.refundUspsShipment!({ providerShipmentId: request.providerShipmentId });
+      const completedAt = now().toISOString();
+      if (refund.status === "rejected") {
+        await operations.transition({
+          claim,
+          from: claim.status,
+          to: "failed-safe",
+          providerInvoked: true,
+          providerResult: refund,
+          closedReason: "provider-refund-rejected",
+          completedAt,
+        });
+        return;
+      }
+      if (claim.status === "reserved") {
+        const recorded = await operations.recordVoided({ claim, providerResult: refund, now: completedAt });
+        // The claim lapsed while the carrier answered: the next try reads the same answer.
+        if (!recorded) return;
+        claim = recorded;
+      }
+      if (claim.provider_mode === "production") {
+        if (refund.status !== "refunded") return await operations.release(claim);
+        await funding.refund({
+          context: {
+            tenantId: request.requestedBy.tenantId,
+            audit: { performedByUserId: request.requestedBy.userId, forAccountId: claim.seller_account_id },
+          } as EventStoreContext,
+          sellerAccountId: claim.seller_account_id,
+          operationId: request.purchaseOperationId,
+          orderReferences: request.orderReferences,
+        });
+      }
+      await operations.transition({
+        claim,
+        from: "provider-succeeded",
+        to: "effect-applied",
+        providerResult: refund,
+        completedAt,
+      });
+    } catch (error) {
+      await operations.release(claim).catch(() => {});
+      throw error;
+    }
+  }
+
   function hold(buyer: Buyer, operationId: string, pkg: FrozenBatchPackage): LabelFundingHold {
     return {
       context: buyer.context,
@@ -1412,6 +1531,7 @@ export function createChannelPostage(deps: Deps) {
     const available = new Set(
       (ready ?? []).filter((entry) => !entry.labeled).map((entry) => entry.record.channelFulfillmentRecordId),
     );
+    const voided = await voids(access.accountId, found);
     const at = now();
     const paid = paidFor(batch).length;
     const packages: PostageBatchPackage[] = batch.packages.map((pkg, index) => {
@@ -1426,6 +1546,7 @@ export function createChannelPostage(deps: Deps) {
         reason = "unavailable";
       }
       const order = named(pkg);
+      const asked = voided.get(pkg.recordId);
       const label = state === "bought" ? (operation?.provider_result_json as BoughtPostageLabel | null) : null;
       const words =
         state === "checking"
@@ -1434,12 +1555,18 @@ export function createChannelPostage(deps: Deps) {
               nextAction: t("fulfillment.features.channelFulfillment.postage.checkingAction"),
             }
           : state === "not-bought" && reason
-            ? { message: t(reasonText[reason][0], { order }), nextAction: t(reasonText[reason][1], { order }) }
-            : {};
+            ? {
+                message: t(asked ? voidText[asked] : reasonText[reason][0], { order }),
+                nextAction: t(reasonText[reason][1], { order }),
+              }
+            : asked
+              ? { message: t(voidText[asked], { order }) }
+              : {};
       return {
         ...view(pkg),
         state,
         ...(reason ? { reason } : {}),
+        ...(asked ? { void: asked } : {}),
         ...words,
         ...(label
           ? {
@@ -1682,6 +1809,50 @@ export function createChannelPostage(deps: Deps) {
     },
 
     /**
+     * Gives a bought label back to the carrier. It is refused once the package is marked shipped, and
+     * from then on the package cannot be marked shipped unless the carrier refuses. Asking again
+     * continues the same void. The answer may take the carrier a while: `settleVoids` follows it.
+     */
+    async void(access: PickAccess, context: EventStoreContext, attempt: string, recordId: string) {
+      const frozen = await readBatch(postageBatchId(access.accountId, attempt), access, context);
+      if (!frozen || frozen === "foreign") return null;
+      const pkg = frozen.packages.find((candidate) => candidate.recordId === recordId);
+      const purchase = pkg && (await ledger(frozen, access.accountId)).get(recordId);
+      if (pkg && purchase && purchase.closed_reason !== "label-voided") {
+        const operation =
+          purchase.status === "effect-applied" && purchase.provider_shipment_id && refunds(purchase)
+            ? await operations.startVoid({
+                tenantId: purchase.tenant_id,
+                request: {
+                  batch: frozen.batch,
+                  purchaseOperationId: purchase.operation_id,
+                  providerShipmentId: purchase.provider_shipment_id,
+                  recordIds: pkg.orders.map((order) => order.recordId),
+                  orderReferences: pkg.orders.map((order) => order.externalOrderReference),
+                  requestedBy: { tenantId: context.tenantId, userId: context.audit.performedByUserId },
+                },
+                now: now().toISOString(),
+              })
+            : null;
+        if (!operation) return { error: "not_voidable" } as const;
+        // The request is recorded: without an answer now, the package says so and the sweep asks again.
+        await settleVoid(operation).catch(() => {});
+      } else if (!purchase) return { error: "not_voidable" } as const;
+      return progress(frozen, access);
+    },
+
+    /** Follows the voids the carrier had not answered or decided. One that fails leaves the rest. */
+    async settleVoids() {
+      const provider = deps.provider;
+      if (!provider?.refundUspsShipment) return { checked: 0, failed: 0 };
+      const { providerName, providerMode } = provider;
+      const open = await operations.openVoids({ providerName, providerMode, limit: voidSweepLimit });
+      let failed = 0;
+      await mapLimit(open, concurrency, (operation) => settleVoid(operation).catch(() => void failed++));
+      return { checked: open.length, failed };
+    },
+
+    /**
      * A confirmed batch's slips and labels in package order. Printing reads what was bought and
      * never buys again. A package whose orders can no longer be read has no slip here.
      */
@@ -1712,8 +1883,12 @@ export function createChannelPostage(deps: Deps) {
         const records = members.map((member) => member!.record);
         const lead = records[0]!;
         const bought = state.packages[index]!;
-        const page = packageStates.get(pkg.recordId);
-        const test = bought.labelUrl !== undefined && purchases.get(pkg.recordId)?.provider_mode !== "production";
+        const stored = packageStates.get(pkg.recordId);
+        // Packing done under another label of this order says nothing about this package.
+        const page = stored && (stored.batchId === frozen.batch || stored.dispatchedAt) ? stored : undefined;
+        const purchase = purchases.get(pkg.recordId);
+        const usable = bought.state === "bought" && !page?.dispatchedAt && bought.void !== "asking";
+        const test = bought.labelUrl !== undefined && purchase?.provider_mode !== "production";
         const slip: PackageSlip = {
           number: index + 1,
           shipTo: lead.shipTo && printed(lead.shipTo),
@@ -1728,11 +1903,13 @@ export function createChannelPostage(deps: Deps) {
           ...(test ? { testLabel: true } : {}),
           labelSize: labelSheetSize(pkg.mailpiece),
           packageId: pkg.recordId,
-          packageVersion: page?.version ?? 0,
+          packageVersion: stored?.version ?? 0,
           packingState: page?.packing ?? "awaiting-packing",
           shipped: Boolean(page?.dispatchedAt),
-          ...(bought.state === "bought" && bought.providerMode === "production" && !page?.dispatchedAt
-            ? { canShip: true }
+          ...(usable && bought.providerMode === "production" ? { canShip: true } : {}),
+          ...(usable && !bought.void && purchase && refunds(purchase) ? { canVoid: true } : {}),
+          ...(bought.void && !page?.dispatchedAt
+            ? { void: bought.void, voidNote: [bought.message, bought.nextAction].filter(Boolean).join(" ") }
             : {}),
           ...(page?.trackingIdentifier ? { trackingNumber: page.trackingIdentifier } : {}),
         };
@@ -1740,7 +1917,7 @@ export function createChannelPostage(deps: Deps) {
       });
       const packages = slips.filter((slip): slip is PackageSlip => slip !== null);
       // Only what is returned counts, and only a real label is ready to ship.
-      const labelCount = packages.filter((slip) => slip.labelUrl && !slip.testLabel).length;
+      const labelCount = packages.filter((slip) => slip.labelUrl && !slip.testLabel && slip.void !== "asking").length;
       const omittedCount = frozen.packages.length - packages.length;
       // The sheets print every bought label of the batch, as `labels` reads them: one per size and
       // mode for each hundred packages, so a part always names the same packages.

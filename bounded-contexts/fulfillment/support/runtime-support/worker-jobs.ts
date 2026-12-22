@@ -97,6 +97,7 @@ export function createFulfillmentPostageLabelVoidReconciliationRunners({
 >): readonly WorkerRunner[] {
   const fulfillment = services.fulfillment as FulfillmentServices | undefined;
   const runners: WorkerRunner[] = [];
+  const channelPostage = fulfillment?.channelFulfillment?.postage;
   if (fulfillment?.shipments?.reconcileStalePostageLabelVoids) {
     runners.push(
       createScheduledJobRunner(
@@ -112,7 +113,12 @@ export function createFulfillmentPostageLabelVoidReconciliationRunners({
             type: "fulfillment.postage-label-void-reconciliation",
             result,
           });
-          return result.checked;
+          const channelLabels = (await channelPostage?.settleVoids()) ?? { checked: 0, failed: 0 };
+          logger.info("Channel order label voids followed up.", {
+            type: "fulfillment.channel-label-void-reconciliation",
+            result: channelLabels,
+          });
+          return result.checked + channelLabels.checked;
         },
       ),
     );

@@ -59,6 +59,14 @@
   justify-content: space-between;
   min-height: 2.75rem;
   border-bottom: 1px solid var(--color-border);
+  scroll-margin-block-start: calc(var(--shell-header-height) + var(--space-3));
+}
+.note,
+.void {
+  flex-basis: 100%;
+}
+.void form {
+  padding-block: var(--space-3);
 }
 .each summary {
   cursor: pointer;

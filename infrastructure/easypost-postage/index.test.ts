@@ -832,6 +832,70 @@ describe("EasyPost postage adapter", () => {
         name: "postage_provider_error",
       });
     });
+
+    describe("refunds", () => {
+      /** One shipment whose refund stands as `status` says, answering each POST as given. */
+      function refunding(answers: (() => Response)[], status: { now: string | null } = { now: null }) {
+        const calls: string[] = [];
+        const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const method = init?.method ?? "GET";
+          calls.push(`${method} ${new URL(String(input)).pathname}`);
+          expect(init?.signal).toBeInstanceOf(AbortSignal);
+          if (method === "POST") return answers.shift()!();
+          return Response.json({ id: "shp_1", refund_status: status.now });
+        });
+        const provider = createEasyPostPostageLabelProvider({ apiKey: "EZTK", fetch: fetch as never });
+        return { calls, ask: () => provider.refundUspsShipment!({ providerShipmentId: "shp_1" }) };
+      }
+      const read = "GET /v2/shipments/shp_1";
+      const post = "POST /v2/shipments/shp_1/refund";
+
+      it("asks once, and afterwards only reads how the refund stands", async () => {
+        const status = { now: null as string | null };
+        const { calls, ask } = refunding(
+          [
+            () => {
+              status.now = "submitted";
+              return Response.json({ id: "shp_1", refund_status: "submitted" });
+            },
+          ],
+          status,
+        );
+        await expect(ask()).resolves.toEqual({ status: "submitted", refundReference: "shp_1" });
+        await expect(ask()).resolves.toEqual({ status: "submitted", refundReference: "shp_1" });
+        status.now = "refunded";
+        await expect(ask()).resolves.toEqual({ status: "refunded", refundReference: "shp_1" });
+        status.now = "not_applicable";
+        await expect(ask()).resolves.toEqual({ status: "rejected", refundReference: "shp_1" });
+        expect(calls).toEqual([read, post, read, read, read]);
+      });
+
+      it("reads the shipment again when the request is refused, since an earlier one may stand", async () => {
+        const status = { now: null as string | null };
+        const refused = () => Response.json({ error: { message: "Refund already requested" } }, { status: 422 });
+        const standing = refunding(
+          [
+            () => {
+              status.now = "submitted";
+              return refused();
+            },
+          ],
+          status,
+        );
+        await expect(standing.ask()).resolves.toEqual({ status: "submitted", refundReference: "shp_1" });
+        const plain = refunding([refused]);
+        await expect(plain.ask()).resolves.toEqual({ status: "rejected", refundReference: null });
+        expect(plain.calls).toEqual([read, post, read]);
+      });
+
+      it.each([
+        ["a server error", () => Response.json({ error: { message: "Try later" } }, { status: 503 })],
+        ["an answer without a status", () => Response.json({ id: "shp_1" })],
+        ["an answer that is not JSON", () => new Response("<html>", { status: 200 })],
+      ])("says nothing either way after %s", async (_name, answer) => {
+        await expect(refunding([answer]).ask()).rejects.toMatchObject({ name: "postage_provider_error" });
+      });
+    });
   });
 
   it("reads a label document only from EasyPost's file bucket, without the API key", async () => {

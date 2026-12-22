@@ -1783,8 +1783,9 @@ pub mod url {
             pub format: Option<&'a str>,
         }
 
-        /// Tell a shipped order's channel about it again (`retry`) from the documents page. The host
-        /// forwards the authenticated seller command to Fulfillment, then returns to the documents.
+        /// Tell a shipped order's channel about it again (`retry`), or give a label back to the carrier
+        /// (`void`), from the documents page. The host forwards the authenticated seller command to
+        /// Fulfillment, then returns to the documents.
         #[route(
             "/account/sales/shipments/postage/documents/package/{package}/{action}",
             post = crate::batch_documents::package_action

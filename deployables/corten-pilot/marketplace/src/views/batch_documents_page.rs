@@ -8,6 +8,8 @@
 //! the seller to do; the folded list opens when something is.
 //! A test label never counts as ready: it says `Test label, not valid for shipping` beside its
 //! link and on its slip.
+//! A label the seller will not use can be given back from its place in that list, folded under
+//! `Void label`; the package then says how that stands and where to buy a new one.
 //!
 //! Last comes Mark as shipped, while a package with a real label is not: one button for all of them,
 //! with the packages to choose from folded above it, all chosen. One package has its own button in
@@ -40,6 +42,10 @@ struct DocumentsFields {
 /// The Mark as shipped panel, where the postage page sends a seller whose labels are all printed.
 #[derive(Id)]
 pub struct ShipPackagesId;
+
+/// A package's place in the list of labels, where voiding its label returns the seller.
+#[derive(Id)]
+pub struct LabelRowId<'a>(pub &'a str);
 
 fn package_title(t: Pilot, number: u64, total: u64) -> String {
     t.postage_docs_package(pilot::PostageDocsPackage { number, total }).to_string()
@@ -162,17 +168,25 @@ pub fn BatchDocumentsPage<'a>(
                             }
                         </div>
                     }
-                    <details class={Each} open={documents.sheets.is_empty() || documents.to_mark_shipped_count > 0}>
+                    <details
+                        class={Each}
+                        open={documents.sheets.is_empty()
+                            || documents.to_mark_shipped_count > 0
+                            || documents.packages.iter().any(|slip| slip.void_note.is_some())}
+                    >
                         <summary>{t.postage_docs_each_label()}</summary>
                         <ol class={Labels}>
                             for slip in &documents.packages {
-                                <li>
+                                <li id={slip.package_id.as_deref().map(LabelRowId)}>
                                     <span>{package_name(t, slip, documents.package_count)}</span>
-                                    if let Some(href) = &slip.label_url {
+                                    if let Some(note) = &slip.void_note { <p class={Note}>{note}</p> }
+                                    if let Some(href) = slip.label_url.as_ref().filter(|_| slip.void.as_deref() != Some("asking")) {
                                         if slip.test_label { <strong class={Test}>{t.postage_docs_test_label()}</strong> }
                                         <a href={href} target="_blank" rel="noopener">{t.postage_open_label()}</a>
-                                    } else {
+                                    } else if slip.void.is_none() {
                                         <span class={Muted}>{t.postage_docs_no_label()}</span>
+                                    } else if slip.label_url.is_none() {
+                                        <a href={url::Postage{batch:Some(&documents.attempt)}}>{t.postage_docs_buy_again()}</a>
                                     }
                                     if let Some(package_id) = &slip.package_id {
                                         if slip.shipped {
@@ -193,6 +207,20 @@ pub fn BatchDocumentsPage<'a>(
                                                     {t.postage_mark_shipped()}
                                                 </button>
                                             </form>
+                                        }
+                                        if can_ship && slip.can_void {
+                                            <details class={(Each, Void)}>
+                                                <summary>{t.postage_docs_void()}</summary>
+                                                <p class={Muted}>
+                                                    {if slip.test_label { t.postage_docs_void_hint_test() } else { t.postage_docs_void_hint() }}
+                                                </p>
+                                                <form method="post" action={url::PostageDocumentAction { package: package_id, action: "void" }}>
+                                                    <input type="hidden" name="batch" value={&documents.attempt}>
+                                                    <button class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}} type="submit">
+                                                        {t.postage_docs_void_confirm()}
+                                                    </button>
+                                                </form>
+                                            </details>
                                         }
                                     }
                                 </li>

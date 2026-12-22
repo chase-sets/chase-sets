@@ -721,6 +721,25 @@
       }
     },
     {
+      "id": "fulfillment.channel-postage-void",
+      "owner": "fulfillment",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /void"
+      ],
+      "visibleDestination": {
+        "description": "The seller receives the batch with the package's label voided and its refund's state, still bought because the carrier refused, or waiting for the carrier's answer."
+      },
+      "proof": {
+        "authoritativeResponse": "A bought label has one durable void operation, started under a lock on its purchase that marking the package shipped also takes, so a label is never both voided and shipped. The provider is asked about the one shipment and answers a repeated request with the refund it already has. Once the carrier has the request, one transaction records it and closes the label's purchase and the holds of the orders it was combined with, so those orders can have a new label. The wallet is credited once, with exactly what was charged, only after the carrier refunded the label. An unanswered request or an undecided refund stays open and the worker follows it. The response is rebuilt from those committed operations.",
+        "tests": [
+          "bounded-contexts/fulfillment/features/channel-fulfillment/tests/postage.test.ts",
+          "bounded-contexts/fulfillment/features/channel-fulfillment/tests/package-lifecycle.db.test.ts"
+        ]
+      }
+    },
+    {
       "id": "fulfillment.channel-package-lifecycle",
       "owner": "fulfillment",
       "risk": "important",

@@ -142,6 +142,17 @@ function failure(c: Context<FulfillmentApiEnv>, error: string | undefined, extra
         },
         404,
       );
+    case "not_voidable":
+      return c.json(
+        {
+          error: {
+            code: error,
+            message: t("fulfillment.features.channelFulfillment.postage.notVoidable"),
+            nextAction: t("fulfillment.features.channelFulfillment.postage.notVoidableAction"),
+          },
+        },
+        409,
+      );
     default:
       return c.json(
         {
@@ -295,6 +306,25 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
       return c.json({ error: { code: "validation_failed" } }, 400);
     const result = await postage!.check(scope.actor, scope.context, input.attempt, input.recordId);
     if (!result) return c.json({ error: { code: "not_found" } }, 404);
+    return c.json(result);
+  });
+  app.post("/void", async (c) => {
+    if (!c.get("actor")!.permissions.includes("fulfillment.manage"))
+      return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    const scope = writer(c);
+    if (!scope) return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    const input = body(await c.req.json().catch(() => null), ["attempt", "recordId"]);
+    if (
+      !input ||
+      typeof input.attempt !== "string" ||
+      !attemptId.test(input.attempt) ||
+      typeof input.recordId !== "string" ||
+      !recordId.test(input.recordId)
+    )
+      return c.json({ error: { code: "validation_failed" } }, 400);
+    const result = await postage!.void(scope.actor, scope.context, input.attempt, input.recordId);
+    if (!result) return c.json({ error: { code: "not_found" } }, 404);
+    if ("error" in result) return failure(c, result.error);
     return c.json(result);
   });
   return app;

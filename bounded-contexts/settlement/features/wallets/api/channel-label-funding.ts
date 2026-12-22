@@ -33,7 +33,10 @@ const LABEL_HOLD_TTL_MS = 24 * 60 * 60 * 1000;
 const LABEL_HOLD_MIN_LEFT_MS = 60 * 60 * 1000;
 
 const holdId = (purchase: LabelPurchase) => `hold_channel_label_${purchase.operationId}`;
-const entryId = (purchase: LabelPurchase) => `led_channel_label_${purchase.operationId}` as LedgerEntryId;
+const entryId = (purchase: Pick<LabelPurchase, "operationId">) =>
+  `led_channel_label_${purchase.operationId}` as LedgerEntryId;
+const refundId = (purchase: Pick<LabelPurchase, "operationId">) =>
+  `led_channel_label_refund_${purchase.operationId}` as LedgerEntryId;
 
 /** A purchase's holds, oldest first. It has more than one only when an earlier one expired. */
 const holdsOf = (state: WalletState, purchase: LabelPurchase) =>
@@ -47,7 +50,10 @@ const activeHoldOf = (state: WalletState, purchase: LabelPurchase) =>
  * the hold.
  */
 export function createChannelLabelFunding(
-  wallets: Pick<WalletServices, "loadWalletState" | "reserveSpendHold" | "chargeSpendHold" | "releaseSpendHold">,
+  wallets: Pick<
+    WalletServices,
+    "loadWalletState" | "reserveSpendHold" | "chargeSpendHold" | "releaseSpendHold" | "postEntry"
+  >,
   now: () => Date = () => new Date(),
 ) {
   return {
@@ -132,6 +138,37 @@ export function createChannelLabelFunding(
         },
         purchase.context,
       );
+    },
+    /**
+     * Returns exactly what a label was charged, once, after the carrier refunded it. A label that was
+     * never charged returns nothing.
+     */
+    async refund(purchase: Omit<LabelPurchase, "amountCents" | "currency">) {
+      const accountId = purchase.sellerAccountId as AccountId;
+      const refunded = (state: WalletState) =>
+        state.entries.some((entry) => entry.ledgerEntryId === refundId(purchase));
+      const state = await wallets.loadWalletState(accountId);
+      const charge = state.entries.find((entry) => entry.ledgerEntryId === entryId(purchase));
+      if (!charge || refunded(state)) return;
+      try {
+        await wallets.postEntry(
+          {
+            accountId,
+            ledgerEntryId: refundId(purchase),
+            kind: "platform-purchase",
+            direction: "credit",
+            amount: charge.amount,
+            currencyCode: charge.currencyCode,
+            fundsStatus: "available",
+            description: `Refunded shipping label for order ${purchase.orderReferences.join(", ")}`,
+            postedAt: now().toISOString(),
+          },
+          purchase.context,
+        );
+      } catch (error) {
+        // Another request may have recorded the same refund a moment ago.
+        if (!refunded(await wallets.loadWalletState(accountId))) throw error;
+      }
     },
   };
 }

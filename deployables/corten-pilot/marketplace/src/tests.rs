@@ -29473,6 +29473,19 @@ fn postage_api(action: &str, body: &str) -> Response {
                     .collect();
             Json(json!({"shipped":named.len() - left.len(),"left":left})).into_response()
         }
+        // Package 5 shipped a moment ago; package 6's void is not answered.
+        "void" => {
+            assert_eq!(sent["attempt"], "123e4567-e89b-42d3-a456-426614174666");
+            match sent["recordId"].as_str().expect("the package") {
+                "pkg_5" => (
+                    StatusCode::CONFLICT,
+                    Json(json!({"error":{"code":"not_voidable","message":"This label can no longer be voided.","nextAction":"Go back to the batch to see how the package stands."}})),
+                )
+                    .into_response(),
+                "pkg_6" => StatusCode::BAD_GATEWAY.into_response(),
+                _ => Json(json!({"attempt":sent["attempt"]})).into_response(),
+            }
+        }
         action if action.starts_with("packages/") => {
             assert!(sent["expectedVersion"].is_number());
             assert_eq!(action, "packages/pkg_3/write-back/cfr_57/retry");
@@ -29599,6 +29612,27 @@ fn postage_api(action: &str, body: &str) -> Response {
                 "attempt":"123e4567-e89b-42d3-a456-426614174555","packageCount":9,"labelCount":8,"testLabelCount":1,"labelsReady":false,
                 "omittedCount":0,"packages":packages,
                 "sheets":[{"size":"4x6","mode":"production","count":8,"testCount":0}]
+            }))
+            .into_response()
+        }
+        // Labels a seller can give back, is giving back and gave back.
+        "documents" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174666" => {
+            let slip = |number: u64, more: Value| {
+                let mut package = json!({"number":number,"packageId":format!("pkg_{number}"),"packageVersion":0,"shipTo":null,
+                    "shipFrom":null,"state":"bought","labelUrl":format!("https://labels.test/{number}.pdf"),
+                    "orders":[{"externalOrderReference":format!("SHOP-8{number}"),"lines":[]}]});
+                package.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+                package
+            };
+            Json(json!({
+                "attempt":"123e4567-e89b-42d3-a456-426614174666","packageCount":4,"labelCount":1,"testLabelCount":1,"labelsReady":false,
+                "omittedCount":0,"sheets":[{"size":"4x6","mode":"production","count":2,"testCount":0}],
+                "packages":[
+                    slip(1, json!({"canShip":true,"canVoid":true})),
+                    slip(2, json!({"testLabel":true,"canVoid":true})),
+                    slip(3, json!({"void":"asking","voidNote":"We have not heard back about voiding order SHOP-83's label."})),
+                    slip(4, json!({"state":"not-bought","labelUrl":null,"void":"refunding","voidNote":"Order SHOP-84's label was voided."}))
+                ]
             }))
             .into_response()
         }
@@ -30129,6 +30163,55 @@ async fn a_shipped_batch_says_what_each_channel_knows_and_what_is_left_to_do() {
         let (status, _, page) = pilot.send(post(retry, "shipper", &form(record), false)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{record}: {page}");
     }
+}
+
+#[tokio::test]
+async fn a_label_the_seller_will_not_use_is_given_back_from_its_place_in_the_list() {
+    let pilot = Pilot::new().await;
+    let batch = "123e4567-e89b-42d3-a456-426614174666";
+    let uri = format!("/account/sales/shipments/postage/documents?batch={batch}");
+    let (status, _, page) = pilot.send(get(&uri, Some("shipper"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let list = page.split("<ol").nth(1).and_then(|list| list.split("</ol>").next()).expect("the labels");
+    let row = |number: usize| list.split("<li").nth(number).expect("the package").to_owned();
+    let action = |number: u64| format!(r#"action="/account/sales/shipments/postage/documents/package/pkg_{number}/void""#);
+    // The choice is folded, and says what giving the label back means before it is made.
+    let live = row(1);
+    assert!(live.contains(&action(1)) && live.contains("<details") && !live.contains("<details open"), "{live}");
+    assert_eq!(hidden(&live, "batch"), batch);
+    assert!(text(&live).contains("Its postage goes back to your wallet once USPS approves the refund"), "{live}");
+    let test = row(2);
+    assert!(test.contains(&action(2)) && !text(&test).contains("wallet"), "{test}");
+    // While the carrier has not answered there is no label to open or use, and nothing to press.
+    let asking = row(3);
+    assert!(text(&asking).contains("We have not heard back about voiding order SHOP-83"), "{asking}");
+    assert!(!asking.contains("labels.test") && !asking.contains("<form") && !text(&asking).contains("No label yet"), "{asking}");
+    let gone = row(4);
+    assert!(text(&gone).contains("SHOP-84's label was voided.") && text(&gone).contains("Buy a new label"), "{gone}");
+    assert!(gone.contains(&format!("/account/sales/shipments/postage?batch={batch}")) && !gone.contains("<form"), "{gone}");
+    let folded = page.split("<details").find(|part| part.contains("https://labels.test/1.pdf")).expect("the packages");
+    assert!(folded.split('>').next().unwrap().contains(" open"), "what became of a label is shown: {folded}");
+
+    let to = |package: &str| format!("/account/sales/shipments/postage/documents/package/{package}/void");
+    let form = format!("batch={batch}");
+    let (status, headers, sent) = pilot.send(post(&to("pkg_1"), "shipper", &form, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{sent}");
+    let (path, anchor) = headers["location"].to_str().unwrap().split_once('#').expect("the package's place");
+    assert_eq!(path, uri);
+    assert!(live.contains(&format!(r#"id="{anchor}""#)), "{anchor}: {live}");
+
+    let (status, _, late) = pilot.send(post(&to("pkg_5"), "shipper", &form, false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{late}");
+    assert!(text(&late).contains("This label can no longer be voided."), "{late}");
+    let (status, _, lost) = pilot.send(post(&to("pkg_6"), "shipper", &form, false)).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{lost}");
+    let (status, _, page) = pilot.send(post(&to("pkg_1"), "shipper", "batch=nope", false)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{page}");
+
+    let (_, _, reader) = pilot.send(get(&uri, Some("tracker"))).await;
+    assert!(text(&reader).contains("SHOP-84's label was voided.") && !reader.contains("/void\""), "{reader}");
+    let (status, _, _) = pilot.send(post(&to("pkg_1"), "tracker", &form, false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
