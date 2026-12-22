@@ -135,9 +135,6 @@ describeDb("a rebuild of the return shipment pages", () => {
       projectionName,
       handlers: buildFulfillmentReturnShipmentProjectionHandlers(target),
     });
-    const projectionGroups = fulfillmentModule
-      .buildProjectionGroups()
-      .filter((candidate) => candidate.projectionName === projectionName);
     const [resolved] = resolveModuleProjectionGroups(
       [
         {
@@ -145,9 +142,13 @@ describeDb("a rebuild of the return shipment pages", () => {
           pool: target,
           services: {},
           projectionHandlerSets: [handlerSet],
-          module: { ...fulfillmentModule, eventSubscriptions: [], buildProjectionGroups: () => projectionGroups },
+          module: {
+            ...fulfillmentModule,
+            eventSubscriptions: [],
+            projectionGroups: fulfillmentModule.projectionGroups?.filter((g) => g.projectionName === projectionName),
+          },
         },
-      ] as never,
+      ],
       [
         createSubscriptionRunner("fulfillment", target, pool, {
           subscriptionName: `fulfillment.${projectionName}`,
