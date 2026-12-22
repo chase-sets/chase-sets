@@ -1768,7 +1768,7 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             "",
         ),
         (
-            "collections-pause",
+            "balance-pause",
             &pauses::REPLAY,
             &[][..],
             &["SETTLEMENT", "MARKETPLACE"][..],

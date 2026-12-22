@@ -7,7 +7,8 @@ Marketplace, revision 1, order 91) under the group lease
 `projection-group:marketplace.marketplace-settlement-negative-balance-projection`
 and the checkpoint
 `marketplace-settlement-negative-balance-projection:settlement:v1`, on the
-shared runner's `run_fenced`, `recover_fenced` and `retry_fenced`.
+shared runner's `run_fenced`, `recover_fenced` and `retry_fenced`. The worker's
+host serves it as the group `balance-pause`.
 
 It writes no table. When Settlement opens collections on a seller's negative
 balance, the `marketplace.seller-listing-availability.disabled` fact that pauses
@@ -57,7 +58,7 @@ replay. Before a rebuild, compare the sellers paused before and after it.
   stream on that race.
 - The commit notification for the wake relay is sent only when the worker says
   its own Marketplace event store would send one. The host takes that decision
-  beside the group's socket as `NATIVE_HOST_COLLECTIONS_PAUSE_WAKES`. It is not
+  beside the group's socket as `NATIVE_HOST_BALANCE_PAUSE_WAKES`. It is not
   attested: it changes when a consumer hears of an event, never what is stored.
 
 ## Evidence and cutover
