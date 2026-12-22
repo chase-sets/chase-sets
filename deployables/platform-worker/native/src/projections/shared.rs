@@ -703,6 +703,15 @@ multi_groups! {
             (IDENTITY, IDENTITY_ORDER, &[]),
             (MARKETPLACE, MARKETPLACE_ORDER, chase_sets_marketplace_account_page_runner::MARKETPLACE_STREAM_PREFIXES)
         ];
+    "settle-risk" => chase_sets_settlement_account_risk_runner,
+        sources: [identity, marketplace, payments, settlement],
+        named: Sources,
+        members: [
+            (IDENTITY, IDENTITY_ORDER, &[]),
+            (MARKETPLACE, MARKETPLACE_ORDER, &[]),
+            (PAYMENTS, PAYMENTS_ORDER, &[]),
+            (SETTLEMENT, SETTLEMENT_ORDER, &[])
+        ];
 }
 
 /// The environment variable that carries a group's indexing decision, `on` or

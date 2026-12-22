@@ -1298,7 +1298,17 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&account_page::MARKETPLACE, account_page::MARKETPLACE_ORDER),
         ])
     );
-    // Only these two groups' subscriptions declare stream prefixes.
+    use chase_sets_settlement_account_risk_runner as settle_risk;
+    assert_eq!(
+        members("settle-risk"),
+        expect(&[
+            (&settle_risk::IDENTITY, settle_risk::IDENTITY_ORDER),
+            (&settle_risk::MARKETPLACE, settle_risk::MARKETPLACE_ORDER),
+            (&settle_risk::PAYMENTS, settle_risk::PAYMENTS_ORDER),
+            (&settle_risk::SETTLEMENT, settle_risk::SETTLEMENT_ORDER),
+        ])
+    );
+    // Only the waitlist-email and account-page subscriptions declare stream prefixes.
     for group in shared::MULTI_GROUPS {
         let streams: Vec<_> = group.members.iter().map(|m| m.streams).collect();
         if group.name == "waitlist-email" {

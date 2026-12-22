@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-risk-runner",
+  "holds": "The Settlement account risk runner holds Settlement's account risk, review, saved instrument and address source writes, and reads the shared Fact and which orders carry a trust signal.",
+  "manifest": "29c73907a941fa4897c6c534a952f54fd6771a4a600492bb0b551b8d8a07696e",
+  "consumers": {
+    "examples/settlement_account_risk_runner_parity.rs": "1a96db0d85c60d8eed8777c2574297b2f7334f4b5c517a3c2afa1e31a007dc17",
+    "src/lib.rs": "1594f1aa7189a7dbb396cd70b717d5d8eb4d71efb6794e3edd44de61c74f8239",
+    "src/postgres.rs": "c4d0b858c2aae01fa1b76b1f1501e234bf5aa8bc981ad7bbd4c319c7f4d4bb76",
+    "src/sql.rs": "3282855fea257fb376c438fe9d0aa5c366718f48901fa698cba3d145266a02e0",
+    "src/tests.rs": "a5a95d896fc75f903303d1248c1bcf18926886c957ae04d99c71cee16529dc59"
+  }
+}

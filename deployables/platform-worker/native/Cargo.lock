@@ -1821,6 +1821,7 @@ dependencies = [
  "chase-sets-reported-content-runner",
  "chase-sets-risk-alert-runner",
  "chase-sets-seller-compliance-sales-runner",
+ "chase-sets-settlement-account-risk-runner",
  "chase-sets-settlement-payout-email-runner",
  "chase-sets-settlement-payout-readiness-runner",
  "chase-sets-settlement-payout-runner",
@@ -2079,6 +2080,19 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-settlement-account-risk-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "chase-sets-review-scoring-facts",
  "serde_json",
  "tokio",
  "tokio-postgres",
