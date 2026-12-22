@@ -913,13 +913,14 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
         }
     }
     // The Channels publication facts groups select their group by value too, and
-    // read another context's facts by event type.
+    // read another context's facts, or Channels' own, by event type.
     {
         use chase_sets_channel_publication_facts_runner as facts;
         for (name, replay, source) in [
             ("channel-catalog", &facts::CATALOG_REPLAY, "catalog"),
             ("channel-stock", &facts::INVENTORY_REPLAY, "inventory"),
             ("channel-listing", &facts::MARKETPLACE_REPLAY, "marketplace"),
+            ("channel-state", &facts::STATE_REPLAY, "channels"),
         ] {
             let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
             assert_eq!(group.replay.subscription, replay.subscription, "{name}");

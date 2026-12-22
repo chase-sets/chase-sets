@@ -1,11 +1,13 @@
 {
   "dir": "bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner",
-  "holds": "The Channels publication facts runner holds the version-guarded writes of Channels' Catalog category and external reference, Inventory item, hold and allocation, and Marketplace listing and seller availability facts, and reads the shared Fact.",
+  "holds": "The Channels publication facts runner holds the version-guarded writes of Channels' Catalog category and external reference, Inventory item, hold and allocation, and Marketplace listing and seller availability facts, and of its own connections, publication settings, mappings, Listing Links, reconciliation runs and publication operations, and reads the shared Fact.",
   "manifest": "11750778c2f3f84411d2e4e5fff0fd13af80baee465b1dec7ef9e2fe772e8f2a",
   "consumers": {
-    "examples/channel_publication_facts_runner_parity.rs": "4bb40d5395c665d7fa43b3a18a196d041dee7daad90061bcf02a4c4dc51553c9",
-    "src/lib.rs": "4c94cfcb3c8a1ff30d4be346331abf03b6e419f7db992302389241439e0f19fe",
-    "src/postgres.rs": "6c172c1ea39d8f8549c4211a307ff532abea248bbe06e73ddab5432f782027d9",
-    "src/tests.rs": "50ccdb68fabf70270e8a52603be375ff86a7dc58b5586f77c93364120628a931"
+    "examples/channel_publication_facts_runner_parity.rs": "f3cb39a44e517d90ce6f56cb9a03610a29c7886e19a97af816810ba975380bac",
+    "src/lib.rs": "88f5f45149fd66ef65e514e043b6c57252a0fcee06de9ad86b387883cfd15b2f",
+    "src/postgres.rs": "e76099ed38a433445210949369ef519fc440ba9a8dad47d301b9fe65f318090f",
+    "src/state.rs": "34fbfd5f2f516d96036e1ec13eb39d03472ffaf533ee351bbe31ea2d1cf104a8",
+    "src/state_tests.rs": "54bbe2e28c00b62de8112ee580afffb7ee0282383acb5835473509a103419a3f",
+    "src/tests.rs": "ae308c227603c56fa112fe687a18c35613f94daafb8a6494af433f5639a5e15a"
   }
 }

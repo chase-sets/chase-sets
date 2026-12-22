@@ -1,4 +1,7 @@
-use crate::{CATALOG_REPLAY, Group, INVENTORY_REPLAY, MARKETPLACE_REPLAY, Statement, Stop, plan};
+use crate::{
+    CATALOG_REPLAY, Group, INVENTORY_REPLAY, MARKETPLACE_REPLAY, STATE_REPLAY, Statement, Stop, plan,
+    state::OPERATION_BOUND_SQL,
+};
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
@@ -20,6 +23,7 @@ pub async fn run_once(
         Group::Catalog => postgres::run_once(Catalog, endpoints, owner).await,
         Group::Inventory => postgres::run_once(Inventory, endpoints, owner).await,
         Group::Marketplace => postgres::run_once(Marketplace, endpoints, owner).await,
+        Group::State => postgres::run_once(State, endpoints, owner).await,
     }
 }
 
@@ -34,6 +38,7 @@ pub async fn run_fenced(
         Group::Catalog => postgres::run_fenced(Catalog, endpoints, owner).await,
         Group::Inventory => postgres::run_fenced(Inventory, endpoints, owner).await,
         Group::Marketplace => postgres::run_fenced(Marketplace, endpoints, owner).await,
+        Group::State => postgres::run_fenced(State, endpoints, owner).await,
     }
 }
 
@@ -51,6 +56,7 @@ pub async fn recover_fenced(
         Group::Marketplace => {
             postgres::recover_fenced(Marketplace, endpoints, owner, request).await
         }
+        Group::State => postgres::recover_fenced(State, endpoints, owner, request).await,
     }
 }
 
@@ -65,6 +71,7 @@ pub async fn retry_fenced(
         Group::Catalog => postgres::retry_fenced(Catalog, endpoints, owner, stream).await,
         Group::Inventory => postgres::retry_fenced(Inventory, endpoints, owner, stream).await,
         Group::Marketplace => postgres::retry_fenced(Marketplace, endpoints, owner, stream).await,
+        Group::State => postgres::retry_fenced(State, endpoints, owner, stream).await,
     }
 }
 
@@ -115,21 +122,28 @@ macro_rules! facts {
 facts!(Catalog, CATALOG_REPLAY);
 facts!(Inventory, INVENTORY_REPLAY);
 facts!(Marketplace, MARKETPLACE_REPLAY);
+facts!(State, STATE_REPLAY);
 
 async fn apply(handler: &mut Handler<'_>, group: Group, row: &Fact) -> Result<(), Error> {
-    match plan(group, row) {
-        Ok(Some(statement)) => run(handler, &statement).await,
-        Ok(None) => Ok(()),
+    let statements = plan(group, row).map_err(|stop| match stop {
         // A throw in the incumbent quarantines the stream on both sides.
-        Err(Stop::Poison) => Err(Error::Handler),
+        Stop::Poison => Error::Handler,
         // A payload the incumbent's page read refuses itself, or a value this
         // port does not coerce: stall the group rather than quarantine its stream.
-        Err(Stop::Data | Stop::Coercion(_)) => Err(Error::State),
+        Stop::Data | Stop::Coercion(_) => Error::State,
+    })?;
+    for statement in &statements {
+        let rows = run(handler, statement).await?;
+        // The incumbent throws unless the operation kept exactly this binding.
+        if statement.sql == OPERATION_BOUND_SQL && rows != 1 {
+            return Err(Error::Handler);
+        }
     }
+    Ok(())
 }
 
-/// Runs one planned write.
-async fn run(handler: &mut Handler<'_>, planned: &Statement) -> Result<(), Error> {
+/// Runs one planned statement and counts the rows it returned.
+async fn run(handler: &mut Handler<'_>, planned: &Statement) -> Result<usize, Error> {
     let stmt = handler.prepare(planned.sql).await?;
     if stmt.params().len() != planned.values.len() || !stmt.params().iter().all(TextBind::accepts) {
         return Err(Error::State);
@@ -140,7 +154,7 @@ async fn run(handler: &mut Handler<'_>, planned: &Statement) -> Result<(), Error
         .map(|v| TextBind(v.as_deref()))
         .collect();
     let refs: Vec<&(dyn ToSql + Sync)> = binds.iter().map(|b| b as &(dyn ToSql + Sync)).collect();
-    handler.query(&stmt, &refs).await.map(drop)
+    handler.query(&stmt, &refs).await.map(|rows| rows.len())
 }
 
 #[cfg(test)]

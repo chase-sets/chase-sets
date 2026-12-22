@@ -1,36 +1,45 @@
 # Channels publication facts projection runner
 
-The opt-in `native-postgres` feature runs one leased pass of any of three
-replay-only groups that keep what Channels knows of other contexts' facts for
-composing channel listings:
+The opt-in `native-postgres` feature runs one leased pass of any of four
+replay-only groups: what Channels knows of other contexts' facts for composing
+channel listings, and its own publication state.
 
 | Group | Source | Version | Tables |
 | --- | --- | --- | --- |
 | `channel-catalog-publication-facts` | Catalog | 1 | item categories, external product references, external Catalog item references |
 | `channel-inventory-publication-facts` | Inventory | 2 | items, holds, channel stock allocations |
 | `channel-marketplace-publication-facts` | Marketplace | 1 | listings, seller availability |
+| `channel-owned-publication-state` | Channels | 1 | connections, publication and shipped message settings, mappings, Listing Links, reconciliation runs, publication operations |
 
 It also runs their leased replay-only recovery and the operator's
 blocked-stream retry. Each group's settings are checked against Channels'
 worker-graph contract and `context.json`, and the statements, bindings and
-helpers against the text of `facts-projection.ts`. The host serves them as the
-`channel-catalog`, `channel-stock` and `channel-listing` groups, each off
-unless the worker lists it.
+helpers against the text of `facts-projection.ts` and
+`state-projection.ts`. The host serves them as the `channel-catalog`,
+`channel-stock`, `channel-listing` and `channel-state` groups, each off unless
+the worker lists it.
 
 The shared runner owns the sessions, lease, transaction, application ledger
-and quarantine. Each stored fact becomes the one write of the incumbent
-`buildChannelCatalogFactsProjectionHandlers`,
+and quarantine. Each fact from another context becomes the one write of the
+incumbent `buildChannelCatalogFactsProjectionHandlers`,
 `buildChannelInventoryFactsProjectionHandlers` or
-`buildChannelMarketplaceFactsProjectionHandlers`. The plan is `plan` in
-`src/lib.rs`; the write runs in `src/postgres.rs`, which sends each value as
-the text node-postgres sends.
+`buildChannelMarketplaceFactsProjectionHandlers`. Each of Channels' own facts
+becomes the writes of `buildChannelConnectionFactsProjectionHandlers` or
+`buildChannelListingStateProjectionHandlers`: one per mapping candidate, and
+for a publication its operation, that operation's binding read back, and the
+Listing Link. The plan is `plan` in `src/lib.rs` and `src/state.rs`; the
+statements run in `src/postgres.rs`, which sends each value as the text
+node-postgres sends.
 
 - Every write is guarded by the fact's stream version, so a replay over the
-  kept rows writes nothing older and adds no quantity twice.
+  kept rows writes nothing older and adds no quantity twice. A proposed mapping
+  and a publication operation are kept only when their key is new.
 - The subscriptions filter by event type, not by stream prefix.
 - A Catalog fact outside a `catalog.item-` stream, a null selected option and
   a certification number that is not a non-empty string throw in the
-  incumbent and quarantine the stream, as here.
+  incumbent and quarantine the stream, as here. So do null settings, a null
+  mapping candidate or outcome, a desired state whose sequence is not its
+  stream version, and an operation already bound to another desired state.
 - The selected option key trims, drops blank pairs and orders by Unicode
   scalar, as `deriveChannelSelectedOptionKey` does.
 

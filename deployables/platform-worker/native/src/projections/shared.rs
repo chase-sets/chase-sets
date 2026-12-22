@@ -251,6 +251,9 @@ groups! {
     "channel-listing" => chase_sets_channel_publication_facts_runner,
         group: Marketplace, replay: MARKETPLACE_REPLAY,
         streams: &[];
+    "channel-state" => chase_sets_channel_publication_facts_runner,
+        group: State, replay: STATE_REPLAY,
+        streams: &[];
     "channel-connect" => chase_sets_channels_connection_runner,
         streams: chase_sets_channels_connection_runner::STREAM_PREFIXES;
     "sync-run" => chase_sets_channels_sync_run_runner,

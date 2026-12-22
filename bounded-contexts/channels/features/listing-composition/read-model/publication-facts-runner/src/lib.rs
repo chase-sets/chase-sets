@@ -1,12 +1,12 @@
 //! The leased Channels publication facts replay passes: what Channels keeps of
 //! Catalog items, Inventory items and Marketplace listings for composing channel
-//! listings. Each group runs with its replay-only reset-and-replay recovery and
+//! listings, and its own publication state. Each group runs with its replay-only reset-and-replay recovery and
 //! the operator's blocked-stream retry. No bootstrap, wake or readiness. Each
 //! stored fact becomes the write of the incumbent
 //! `buildChannelCatalogFactsProjectionHandlers`,
 //! `buildChannelInventoryFactsProjectionHandlers` or
-//! `buildChannelMarketplaceFactsProjectionHandlers`, with the values
-//! node-postgres would bind. See the README for what it does not cover.
+//! `buildChannelMarketplaceFactsProjectionHandlers`, or the writes of the
+//! state handlers (`state`), with the values node-postgres would bind. See the README for what it does not cover.
 use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
 use serde_json::{Map, Value, json};
 use std::num::{NonZeroU32, NonZeroUsize};
@@ -14,6 +14,9 @@ use std::time::Duration;
 
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
+mod state;
+#[cfg(test)]
+mod state_tests;
 #[cfg(test)]
 mod tests;
 
@@ -48,6 +51,25 @@ pub const MARKETPLACE_EVENT_TYPES: [&str; 10] = [
     "marketplace.listing.withdrawn",
     "marketplace.seller-listing-availability.enabled",
     "marketplace.seller-listing-availability.disabled",
+];
+pub const STATE_EVENT_TYPES: [&str; 17] = [
+    "channels.connection.connected",
+    "channels.connection.activated",
+    "channels.connection.paused",
+    "channels.connection.resumed",
+    "channels.connection.disconnected",
+    "channels.channel-publication-configuration.settings-replaced",
+    "channels.channel-publication-configuration.shipped-message-replaced",
+    "channels.channel-publication-configuration.mapping-candidate-recorded",
+    "channels.channel-publication-configuration.mapping-review-decided",
+    "channels.channel-listing.desired-state-changed",
+    "channels.channel-listing.existing-ended",
+    "channels.channel-listing.existing-managed",
+    "channels.channel-listing.publication-blocked",
+    "channels.channel-listing.publication-recorded",
+    "channels.channel-listing-reconciliation.run-enqueued",
+    "channels.channel-listing-reconciliation.chunk-drained",
+    "channels.channel-listing-reconciliation.run-settled",
 ];
 
 const fn replay(
@@ -107,6 +129,15 @@ pub const MARKETPLACE_REPLAY: Replay = replay(
     "projection-group:channels.channel-marketplace-publication-facts",
     &MARKETPLACE_EVENT_TYPES,
 );
+pub const STATE_REPLAY: Replay = replay(
+    "channels.channel-owned-publication-state",
+    "channel-owned-publication-state",
+    "channels",
+    1,
+    "channel-owned-publication-state:channels:v1",
+    "projection-group:channels.channel-owned-publication-state",
+    &STATE_EVENT_TYPES,
+);
 
 /// The group a pass or plan is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,6 +145,8 @@ pub enum Group {
     Catalog,
     Inventory,
     Marketplace,
+    /// Channels' own publication state.
+    State,
 }
 
 impl Group {
@@ -122,6 +155,7 @@ impl Group {
             Group::Catalog => &CATALOG_REPLAY,
             Group::Inventory => &INVENTORY_REPLAY,
             Group::Marketplace => &MARKETPLACE_REPLAY,
+            Group::State => &STATE_REPLAY,
         }
     }
 
@@ -141,6 +175,15 @@ impl Group {
             Group::Marketplace => &[
                 "channels_listing_publication_facts",
                 "channels_seller_availability_facts",
+            ],
+            Group::State => &[
+                "channels_connection_facts",
+                "channels_connection_publication_settings",
+                "channels_connection_shipped_message_settings",
+                "channels_channel_mappings",
+                "channels_channel_listing_links",
+                "channels_listing_reconciliation_runs",
+                "channels_channel_publication_operations",
             ],
         }
     }
@@ -260,8 +303,9 @@ pub enum Stop {
     /// such a row before any handler runs, so its group stalls on it.
     Data,
     /// The incumbent handler throws (a Catalog fact outside its item streams, a
-    /// certification number that is not a non-empty string, a null selection),
-    /// which quarantines the stream.
+    /// certification number that is not a non-empty string, a null selection,
+    /// settings, mapping candidate or outcome, a desired state out of
+    /// sequence), which quarantines the stream.
     Poison,
     /// An array or object where the incumbent binds a scalar. This port does
     /// not build node-postgres's text for one; the group stalls.
@@ -328,23 +372,24 @@ fn selected(selections: &[[&str; 2]]) -> [Option<String>; 2] {
     ]
 }
 
-/// The incumbent's write in `group` for a stored fact, or `None` for another
-/// type.
-pub fn plan(group: Group, row: &Fact) -> Result<Option<Statement>, Stop> {
+/// The incumbent's writes in `group` for a stored fact, in its order; none for
+/// another type.
+pub fn plan(group: Group, row: &Fact) -> Result<Vec<Statement>, Stop> {
     let kind = row.kind.as_str();
     if !group.replay().event_types.contains(&kind) {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let data = row.payload.as_object().ok_or(Stop::Data)?;
     let (sql, mut values) = match group {
         Group::Catalog => catalog(row, kind, data)?,
         Group::Inventory => inventory(kind, data)?,
         Group::Marketplace => marketplace(row, kind, data)?,
+        Group::State => return state::plan(row, kind, data),
     };
-    // Every statement binds the fact's recorded time, then its stream version, last.
+    // Every facts statement binds the fact's recorded time, then its stream version, last.
     values.push(Some(row.recorded_at.clone()));
     values.push(Some(row.version.to_string()));
-    Ok(Some(Statement { sql, values }))
+    Ok(vec![Statement { sql, values }])
 }
 
 type Write = (&'static str, Vec<Option<String>>);
