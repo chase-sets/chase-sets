@@ -732,11 +732,12 @@ it.skipIf(!config)(
         await parity();
         console.info("d: Payments' rejections quarantine their streams and halt Settlement");
 
-        // Marketplace: a rating that is no integer, a scoring fact it cannot read and held directions that are null or no
-        // array.
+        // Marketplace: a rating that is no integer, a scoring fact with no decision, which only gives context, one with no
+        // time, and held directions that are null or no array.
         await review("r9", "submitted", { ...submitted("r9"), rating: "five" });
         await review("r9", "revealed", { reviewId: "r9", revealedAt: at(9) });
         await scored("ord_r8", { buyerToSeller: null });
+        await scored("ord_r8", { projectedAt: null });
         await held("terminal-recorded", "ord_r4", null);
         await held("placed", "ord_r3", { 0: "buyer-to-seller" });
         await held("placed", "ord_r2", [["buyer-to-seller"], []]);
