@@ -926,7 +926,9 @@ it.skipIf(!config)(
 
         // Shapes this port does not build stall the native group without
         // writing: an array and an object where the incumbent binds text, and
-        // an offer id that is not a string. The incumbent applies each on handback.
+        // an offer id that is not a string. The incumbent applies the first two on
+        // handback and quarantines the third, whose removal of the buyer's own
+        // Match has no string id.
         const stalls: [string, () => Promise<number>, string][] = [
           ["c", () => submitted("ofr_s1", { itemTitle: ["a", "b,c"] }), "ofr_s1"],
           ["o", () => submitted("ofr_s2", { itemSubtitle: { code: "r" } }), "ofr_s2"],
@@ -957,8 +959,9 @@ it.skipIf(!config)(
         }
         expect(await page("ofr_s1")).toMatchObject({ item_title: '{"a","b,c"}' });
         expect(await page("ofr_s2")).toMatchObject({ item_subtitle: '{"code":"r"}' });
-        expect(await page("5")).toMatchObject({ offer_id: "5" });
-        console.info("c, o, r: unported shapes stall the native group; the incumbent applies them on handback");
+        expect(await page("5")).toBeUndefined();
+        expect((await quarantineDetail(native)).blocked.map((b) => b.stream_id)).toContain(stream("ofr_s3"));
+        console.info("c, o, r: unported shapes stall the native group; the incumbent settles them on handback");
 
         // A lost recovery marker with blocked streams and the stalled facts in
         // the history: both truncate and replay and complete no rebuild.
@@ -978,7 +981,7 @@ it.skipIf(!config)(
         });
         note("e-incumbent", incumbentRebuild);
         note("e-generation", JSON.stringify([await generation(native), await generation(inc)]));
-        const unported = ["ofr_s1", "ofr_s2", "5"];
+        const unported = ["ofr_s1", "ofr_s2"];
         const without = (rows: string[]) => rows.filter((row) => !unported.some((id) => row.startsWith(id + " ")));
         expect(await pages(native)).toEqual(without(await pages(inc)));
         // The reset keeps the outbox, so the stalled facts' earlier patches stand.
