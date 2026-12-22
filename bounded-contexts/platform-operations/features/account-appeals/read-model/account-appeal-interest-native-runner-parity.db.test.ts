@@ -555,6 +555,17 @@ it.skipIf(!config)(
         note("c-states", await states(...lea(11, 30, 31)));
         console.info("c: a changed attribution marks the first claim and blocks its own stream");
 
+        // The same conflict as its page's only refusal: the runner finds it on the shared page, applies the first claim
+        // alone and quarantines the second without asking its handler again.
+        await operatorUnlist(32, 32);
+        await operatorUnlist(33, 32, { accountId: owner(33) });
+        note("d", await probe());
+        note("d-together", await markedWithQuarantine());
+        await ts();
+        await parity();
+        note("d-states", await states(...lea(32)));
+        console.info("d: a conflict that is its page's only refusal still marks the first claim");
+
         // A removal timed before the year 1000 stalls the member without writing. The incumbent applies it on handback.
         const before = await registry(native);
         await operatorUnlist(40, 40, { occurredAt: "0999-12-05T12:00:00.000Z" });
@@ -569,8 +580,16 @@ it.skipIf(!config)(
         await parity();
         console.info("s: a time this port does not evaluate stalls until the incumbent takes the group back");
 
-        // Identity, the first member: its refusals and conflicts block, and its blocked streams halt Marketplace on
-        // both sides.
+        // Identity, the first member: a conflict as its page's only refusal, then its other refusals and conflicts. Its
+        // blocked streams halt Marketplace on both sides.
+        await enforce("suspended", owner(56), 56);
+        await enforce("suspended", owner(57), 56);
+        note("i", await probe());
+        note("i-together", await markedWithQuarantine());
+        await ts();
+        await parity();
+        note("i-states", await states(...enf(56)));
+        console.info("i: Identity's lone conflict marks the first claim");
         await enforce("suspended", owner(50), 50, { reason: "appeal-upheld" });
         await enforce("closed", owner(50), 51);
         await enforce("closed", owner(51), 52, { reference: "sup_1" });

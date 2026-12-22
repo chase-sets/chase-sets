@@ -66,6 +66,7 @@ two checkpoints, the ledger and quarantine through:
 - an action claimed again on its own stream in a later page, and from another
   stream and owner in the same page, with the mark and the quarantine record
   written by one transaction
+- the same conflict as its page's only refusal, for each member
 - handback in both directions, and the stall above with its own
 - recovery: a lost marker, an operator rebuild, member retries and a reset with
   blocked streams, which keeps every mark
