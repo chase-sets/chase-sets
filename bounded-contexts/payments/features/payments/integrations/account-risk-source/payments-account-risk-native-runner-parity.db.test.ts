@@ -187,7 +187,7 @@ function incumbent(target: PgTransactionalPool, sources: Sources) {
   );
   const group = resolved.find((g) => g.projectionName === projection);
   expect(group?.subscriptionRunners.map((r) => r.checkpointKey)).toEqual(keys);
-  expect(group).toMatchObject({ resetStrategy: "truncate-owned-tables", projectionRevision: 1 });
+  expect(group).toMatchObject({ resetStrategy: "truncate-owned-tables", projectionRevision: 2 });
   return group!;
 }
 

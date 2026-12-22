@@ -422,6 +422,22 @@ function createProcessorGateway() {
   };
 }
 
+/** The account risk read always answers with one row, defaulted when the account has none. */
+function accountRiskRead(params: readonly unknown[] | undefined, risk?: Record<string, unknown>) {
+  return {
+    rows: [
+      {
+        account_id: params?.[0],
+        source_incomplete: false,
+        manual_payout_review: false,
+        stripe_fraud_flag: false,
+        stripe_review_open_count: 0,
+        ...risk,
+      },
+    ],
+  };
+}
+
 function createWebhookOperationJournal() {
   const operations = new Map<string, Record<string, unknown>>();
   return (sql: string, params?: readonly unknown[]) => {
@@ -770,19 +786,10 @@ function createOrderInputDb(
       }
 
       if (sql.includes("JOIN payments_account_risk_sources")) {
-        const risk = accountRiskRows.find((row) => row.account_id === params?.[0]);
-        return {
-          rows: [
-            {
-              account_id: params?.[0],
-              source_incomplete: false,
-              manual_payout_review: false,
-              stripe_fraud_flag: false,
-              stripe_review_open_count: 0,
-              ...risk,
-            },
-          ],
-        };
+        return accountRiskRead(
+          params,
+          accountRiskRows.find((row) => row.account_id === params?.[0]),
+        );
       }
 
       if (sql.includes("INSERT INTO payments_payment_creation_reservations")) {
@@ -909,6 +916,10 @@ function createReconciliationDb(options: {
       if (effect) return effect;
       if (sql.includes("FROM payments_saved_checkout_instruments")) {
         return { rows: [] };
+      }
+
+      if (sql.includes("JOIN payments_account_risk_sources")) {
+        return accountRiskRead(params);
       }
 
       if (sql.includes("order_ids ? $1")) {
