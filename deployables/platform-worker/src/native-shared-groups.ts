@@ -383,6 +383,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "fulfillment-channel-record-projection",
     sourceContextName: "fulfillment",
   }),
+  "shipment-page": Object.freeze({
+    targetContextName: "fulfillment",
+    projectionName: "fulfillment-shipment-projection",
+    sourceContextName: "fulfillment",
+  }),
   "inv-catalog": Object.freeze({
     targetContextName: "inventory",
     projectionName: "inventory-catalog-item-projection",
@@ -508,6 +513,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
   "managed-offer": Object.freeze({
     targetContextName: "marketplace",
     projectionName: "marketplace-managed-offer-projection",
+    sourceContextName: "marketplace",
+  }),
+  offer: Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-offer-projection",
     sourceContextName: "marketplace",
   }),
   "review-hold": Object.freeze({
@@ -686,6 +696,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "customer-feedback-csat-analytics-projection",
     sourceContextName: "customer-feedback",
   }),
+  "evidence-locator": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "support-evidence-cleanup-locator-projection",
+    sourceContextName: "platform-operations",
+  }),
   "affected-line": Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "support-affected-line-amount-projection",
@@ -767,10 +782,35 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "reported-content-queue-projection",
     sourceContextNames: Object.freeze(["identity", "marketplace", "platform-operations"] as const),
   }),
+  "appeal-interest": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "account-appeal-interest-projection",
+    sourceContextNames: Object.freeze(["identity", "marketplace"] as const),
+  }),
   "compliance-sales": Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "seller-compliance-sales-projection",
     sourceContextNames: Object.freeze(["ordering", "payments"] as const),
+  }),
+  "csat-outcome": Object.freeze({
+    targetContextName: "customer-feedback",
+    projectionName: "customer-feedback-csat-outcome-fact-projection",
+    sourceContextNames: Object.freeze([
+      "auth",
+      "identity",
+      "discovery",
+      "fulfillment",
+      "payments",
+      "settlement",
+      "platform-operations",
+      "marketplace",
+      "inventory",
+    ] as const),
+  }),
+  "waitlist-email": Object.freeze({
+    targetContextName: "public-presence",
+    projectionName: "public-presence-waitlist-transactional-email-projection",
+    sourceContextNames: Object.freeze(["public-presence", "identity"] as const),
   }),
 } as const);
 

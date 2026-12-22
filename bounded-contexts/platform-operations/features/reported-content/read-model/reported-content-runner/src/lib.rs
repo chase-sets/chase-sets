@@ -6,7 +6,7 @@
 //! with the group's replay-only reset-and-replay recovery and the operator's
 //! blocked-stream retry of any member. No bootstrap, wake or readiness. See
 //! the README for what it does not cover.
-use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
+use chase_sets_projection_runner::{Cascades, Fact, Replay, js, time};
 use serde_json::{Map, Value, json};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
@@ -18,7 +18,6 @@ pub mod postgres;
 pub mod response;
 #[cfg(test)]
 mod tests;
-pub mod time;
 
 use facts::Report;
 

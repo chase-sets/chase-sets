@@ -110,6 +110,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-account-appeal-interest-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chase-sets-reported-content-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-account-appeal-runner"
 version = "0.1.0"
 dependencies = [
@@ -725,6 +737,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-customer-feedback-csat-outcome-fact-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-discovery-category-projection"
 version = "0.1.0"
 dependencies = [
@@ -958,6 +982,18 @@ dependencies = [
  "bytes",
  "chase-sets-projection-runner",
  "chrono",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-fulfillment-shipment-page-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
  "serde_json",
  "tokio",
  "tokio-postgres",
@@ -1310,6 +1346,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-marketplace-offer-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-marketplace-review-account-runner"
 version = "0.1.0"
 dependencies = [
@@ -1595,6 +1643,7 @@ dependencies = [
 name = "chase-sets-platform-worker"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-account-appeal-interest-runner",
  "chase-sets-account-appeal-runner",
  "chase-sets-auth-identity-account-capability-runner",
  "chase-sets-auth-identity-account-runner",
@@ -1645,6 +1694,7 @@ dependencies = [
  "chase-sets-customer-feedback-case-runner",
  "chase-sets-customer-feedback-csat-analytics-runner",
  "chase-sets-customer-feedback-csat-invitation-runner",
+ "chase-sets-customer-feedback-csat-outcome-fact-runner",
  "chase-sets-discovery-category-runner",
  "chase-sets-discovery-feed-row-runner",
  "chase-sets-discovery-item-detail-runner",
@@ -1659,6 +1709,7 @@ dependencies = [
  "chase-sets-fulfillment-account-runner",
  "chase-sets-fulfillment-channel-record-runner",
  "chase-sets-fulfillment-shipment-email-runner",
+ "chase-sets-fulfillment-shipment-page-runner",
  "chase-sets-identity-account-runner",
  "chase-sets-identity-api-key-runner",
  "chase-sets-identity-consent-runner",
@@ -1685,6 +1736,7 @@ dependencies = [
  "chase-sets-marketplace-managed-offer-runner",
  "chase-sets-marketplace-offer-payment-authorization-runner",
  "chase-sets-marketplace-offer-policy-runner",
+ "chase-sets-marketplace-offer-runner",
  "chase-sets-marketplace-review-account-runner",
  "chase-sets-marketplace-review-hold-runner",
  "chase-sets-marketplace-review-runner",
@@ -1722,6 +1774,7 @@ dependencies = [
  "chase-sets-pricing-shipping-evidence-runner",
  "chase-sets-projection-runner",
  "chase-sets-public-doc-review-runner",
+ "chase-sets-public-presence-waitlist-email-runner",
  "chase-sets-public-presence-waitlist-runner",
  "chase-sets-reported-content-runner",
  "chase-sets-risk-alert-runner",
@@ -1732,6 +1785,7 @@ dependencies = [
  "chase-sets-settlement-protection-coverage-runner",
  "chase-sets-settlement-support-hold-runner",
  "chase-sets-support-affected-line-amount-runner",
+ "chase-sets-support-cleanup-locator-runner",
  "chase-sets-support-order-source-runner",
  "chase-sets-support-request-email-runner",
  "chase-sets-support-return-label-runner",
@@ -1920,6 +1974,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-public-presence-waitlist-email-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "chrono",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-public-presence-waitlist-runner"
 version = "0.1.0"
 dependencies = [
@@ -2044,6 +2111,19 @@ dependencies = [
  "bytes",
  "chase-sets-projection-runner",
  "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-support-cleanup-locator-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
  "url",

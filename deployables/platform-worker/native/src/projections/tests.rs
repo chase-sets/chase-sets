@@ -767,6 +767,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_platform_feedback_runner::REPLAY.subscription,
             chase_sets_platform_feedback_runner::STREAM_PREFIXES,
         ),
+        // The Support evidence cleanup locator group reads its own context.
+        (
+            "evidence-locator",
+            chase_sets_support_cleanup_locator_runner::REPLAY.subscription,
+            chase_sets_support_cleanup_locator_runner::STREAM_PREFIXES,
+        ),
         // The Marketplace offer payment authorization group reads its own context.
         (
             "offer-payment",
@@ -790,6 +796,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             "managed-offer",
             chase_sets_marketplace_managed_offer_runner::REPLAY.subscription,
             chase_sets_marketplace_managed_offer_runner::STREAM_PREFIXES,
+        ),
+        // The Marketplace offer group reads its own context.
+        (
+            "offer",
+            chase_sets_marketplace_offer_runner::REPLAY.subscription,
+            chase_sets_marketplace_offer_runner::STREAM_PREFIXES,
         ),
         // The Pricing recommendation group reads its own context.
         (
@@ -826,6 +838,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             "channel-record",
             chase_sets_fulfillment_channel_record_runner::REPLAY.subscription,
             chase_sets_fulfillment_channel_record_runner::STREAM_PREFIXES,
+        ),
+        // The Fulfillment shipment pages read their own context.
+        (
+            "shipment-page",
+            chase_sets_fulfillment_shipment_page_runner::REPLAY.subscription,
+            chase_sets_fulfillment_shipment_page_runner::STREAM_PREFIXES,
         ),
         // The Customer Feedback case group reads its own context.
         (
@@ -1218,6 +1236,14 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
         ])
     );
     assert_eq!(reported::OPERATORS.source, "platform-operations");
+    use chase_sets_account_appeal_interest_runner as appeals;
+    assert_eq!(
+        members("appeal-interest"),
+        expect(&[
+            (&appeals::ACCOUNTS, appeals::ACCOUNTS_ORDER),
+            (&appeals::LISTINGS, appeals::LISTINGS_ORDER),
+        ])
+    );
     use chase_sets_seller_compliance_sales_runner as compliance;
     assert_eq!(
         members("compliance-sales"),
@@ -1226,6 +1252,47 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&compliance::PAYMENTS, compliance::PAYMENTS_ORDER),
         ])
     );
+    use chase_sets_customer_feedback_csat_outcome_fact_runner as outcome;
+    assert_eq!(
+        members("csat-outcome"),
+        expect(&[
+            (&outcome::AUTH, outcome::AUTH_ORDER),
+            (&outcome::IDENTITY, outcome::IDENTITY_ORDER),
+            (&outcome::DISCOVERY, outcome::DISCOVERY_ORDER),
+            (&outcome::FULFILLMENT, outcome::FULFILLMENT_ORDER),
+            (&outcome::PAYMENTS, outcome::PAYMENTS_ORDER),
+            (&outcome::SETTLEMENT, outcome::SETTLEMENT_ORDER),
+            (
+                &outcome::PLATFORM_OPERATIONS,
+                outcome::PLATFORM_OPERATIONS_ORDER
+            ),
+            (&outcome::MARKETPLACE, outcome::MARKETPLACE_ORDER),
+            (&outcome::INVENTORY, outcome::INVENTORY_ORDER),
+        ])
+    );
+    use chase_sets_public_presence_waitlist_email_runner as waitlist_email;
+    assert_eq!(
+        members("waitlist-email"),
+        expect(&[
+            (&waitlist_email::SIGNUPS, waitlist_email::SIGNUPS_ORDER),
+            (&waitlist_email::ACCOUNTS, waitlist_email::ACCOUNTS_ORDER),
+        ])
+    );
+    // Only that group's subscriptions declare stream prefixes.
+    for group in shared::MULTI_GROUPS {
+        let streams: Vec<_> = group.members.iter().map(|m| m.streams).collect();
+        if group.name == "waitlist-email" {
+            assert_eq!(
+                streams,
+                [
+                    waitlist_email::SIGNUP_STREAM_PREFIXES,
+                    waitlist_email::ACCOUNT_STREAM_PREFIXES
+                ]
+            );
+        } else {
+            assert!(streams.iter().all(|s| s.is_empty()), "{}", group.name);
+        }
+    }
     // Only the market group reads the indexing decision.
     assert_eq!(
         shared::MULTI_GROUPS

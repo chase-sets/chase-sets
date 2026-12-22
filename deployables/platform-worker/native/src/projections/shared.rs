@@ -279,6 +279,8 @@ groups! {
         streams: chase_sets_fulfillment_shipment_email_runner::STREAM_PREFIXES;
     "channel-record" => chase_sets_fulfillment_channel_record_runner,
         streams: chase_sets_fulfillment_channel_record_runner::STREAM_PREFIXES;
+    "shipment-page" => chase_sets_fulfillment_shipment_page_runner,
+        streams: chase_sets_fulfillment_shipment_page_runner::STREAM_PREFIXES;
     "inv-catalog" => chase_sets_inventory_catalog_item_runner,
         streams: &[];
     "cart-catalog" => chase_sets_checkout_catalog_item_runner,
@@ -345,6 +347,8 @@ groups! {
         streams: chase_sets_marketplace_offer_policy_runner::STREAM_PREFIXES;
     "managed-offer" => chase_sets_marketplace_managed_offer_runner,
         streams: chase_sets_marketplace_managed_offer_runner::STREAM_PREFIXES;
+    "offer" => chase_sets_marketplace_offer_runner,
+        streams: chase_sets_marketplace_offer_runner::STREAM_PREFIXES;
     "review-hold" => chase_sets_marketplace_review_hold_runner,
         streams: chase_sets_marketplace_review_hold_runner::STREAM_PREFIXES;
     "review" => chase_sets_marketplace_review_runner,
@@ -416,6 +420,8 @@ groups! {
         streams: chase_sets_platform_feedback_runner::STREAM_PREFIXES;
     "csat-analytics" => chase_sets_customer_feedback_csat_analytics_runner,
         streams: chase_sets_customer_feedback_csat_analytics_runner::STREAM_PREFIXES;
+    "evidence-locator" => chase_sets_support_cleanup_locator_runner,
+        streams: chase_sets_support_cleanup_locator_runner::STREAM_PREFIXES;
 }
 
 /// One subscription of a group that reads several sources: its replay contract,
@@ -650,12 +656,42 @@ multi_groups! {
             (MARKETPLACE, MARKETPLACE_ORDER, &[]),
             (OPERATORS, OPERATORS_ORDER, &[])
         ];
+    "appeal-interest" => chase_sets_account_appeal_interest_runner,
+        sources: [identity, marketplace],
+        named: Sources,
+        members: [
+            (ACCOUNTS, ACCOUNTS_ORDER, &[]),
+            (LISTINGS, LISTINGS_ORDER, &[])
+        ];
     "compliance-sales" => chase_sets_seller_compliance_sales_runner,
         sources: [ordering, payments],
         named: Sources,
         members: [
             (ORDERS, ORDERS_ORDER, &[]),
             (PAYMENTS, PAYMENTS_ORDER, &[])
+        ];
+    "csat-outcome" => chase_sets_customer_feedback_csat_outcome_fact_runner,
+        sources: [
+            auth, identity, discovery, fulfillment, payments, settlement, platform_operations,
+            marketplace, inventory
+        ],
+        named: Sources,
+        members: [
+            (AUTH, AUTH_ORDER, &[]),
+            (IDENTITY, IDENTITY_ORDER, &[]),
+            (DISCOVERY, DISCOVERY_ORDER, &[]),
+            (FULFILLMENT, FULFILLMENT_ORDER, &[]),
+            (PAYMENTS, PAYMENTS_ORDER, &[]),
+            (SETTLEMENT, SETTLEMENT_ORDER, &[]),
+            (PLATFORM_OPERATIONS, PLATFORM_OPERATIONS_ORDER, &[]),
+            (MARKETPLACE, MARKETPLACE_ORDER, &[]),
+            (INVENTORY, INVENTORY_ORDER, &[])
+        ];
+    "waitlist-email" => chase_sets_public_presence_waitlist_email_runner,
+        sources: [public_presence, identity],
+        members: [
+            (SIGNUPS, SIGNUPS_ORDER, chase_sets_public_presence_waitlist_email_runner::SIGNUP_STREAM_PREFIXES),
+            (ACCOUNTS, ACCOUNTS_ORDER, chase_sets_public_presence_waitlist_email_runner::ACCOUNT_STREAM_PREFIXES)
         ];
 }
 
