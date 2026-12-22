@@ -19,6 +19,7 @@ const capturedAt = "2026-10-10T11:00:00.000Z";
 const at = "2026-10-10T12:00:00.000Z";
 const upgradeId = "20261010_channels_live_export_snapshot";
 const consumerId = "20261010_channels_live_export_consumer";
+const linksNotedId = "20261222_channels_live_export_links_noted";
 const oldSources = (sql: string) =>
   sql.replaceAll("'operator-declared', 'ingest', 'connector-captured'", "'operator-declared', 'ingest'");
 
@@ -46,7 +47,7 @@ describeDb("live-export-snapshot-bootstrap", () => {
       ...channelsModule,
       schemaSql: oldSources(channelsModule.schemaSql.replace(liveExportSnapshotSchemaSql, "")),
       schemaMigrations: channelsModule
-        .schemaMigrations!.filter((m) => ![upgradeId, consumerId].includes(m.migrationId))
+        .schemaMigrations!.filter((m) => ![upgradeId, consumerId, linksNotedId].includes(m.migrationId))
         .map((m) => ({ ...m, statements: m.statements.map(oldSources) })),
     };
     await bootstrapContextDatabase(previous, h.db);
@@ -122,7 +123,9 @@ describeDb("live-export-snapshot-bootstrap", () => {
     expect((await h.db.query("SELECT * FROM bounded_context_schema_migrations ORDER BY migration_id")).rows).toEqual(
       ledger.rows,
     );
-    expect(ledger.rows.filter((row) => [upgradeId, consumerId].includes(String(row.migration_id)))).toHaveLength(2);
+    expect(
+      ledger.rows.filter((row) => [upgradeId, consumerId, linksNotedId].includes(String(row.migration_id))),
+    ).toHaveLength(3);
   });
 });
 
