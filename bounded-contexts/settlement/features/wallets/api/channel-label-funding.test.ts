@@ -113,6 +113,64 @@ describe("channel label funding", () => {
     expect(await availableCents()).toBe(500);
   });
 
+  it("holds the money again after a hold expired, only when the wallet still covers it, and charges once", async () => {
+    const { funding, wallets, availableCents, readAll } = await setup("5.00");
+    const expire = (holdId: string) =>
+      wallets.releaseSpendHold({ accountId: seller, holdId, reason: "expired" }, context);
+    await funding.reserve(purchase("pop_1"));
+    await expire("hold_channel_label_pop_1");
+    // Another purchase took the money first.
+    await funding.reserve(purchase("pop_2"));
+    expect(await funding.reserve(purchase("pop_1"))).toBe("insufficient");
+    await funding.release(purchase("pop_2"));
+
+    expect(await funding.reserve(purchase("pop_1"))).toBe("held");
+    expect(await funding.reserve(purchase("pop_1"))).toBe("held");
+    expect(await availableCents()).toBe(37);
+    await expire("hold_channel_label_pop_1_1");
+    expect(await funding.reserve(purchase("pop_1"))).toBe("held");
+    expect((await wallets.loadWalletState(seller)).spendHolds.map((hold) => [hold.holdId, hold.status])).toEqual([
+      ["hold_channel_label_pop_1", "released"],
+      ["hold_channel_label_pop_2", "released"],
+      ["hold_channel_label_pop_1_1", "released"],
+      ["hold_channel_label_pop_1_2", "active"],
+    ]);
+
+    await funding.settle(purchase("pop_1"), label(463));
+    await funding.settle(purchase("pop_1"), label(463));
+    expect(await availableCents()).toBe(37);
+    expect(await funding.reserve(purchase("pop_1"))).toBe("unavailable");
+    expect((await wallets.loadWalletState(seller)).spendHolds.every((hold) => hold.status === "released")).toBe(true);
+    expect(
+      (await readAll()).filter((event) => (event.payload as { direction?: string }).direction === "debit"),
+    ).toHaveLength(1);
+  });
+
+  it("returns the money from a hold placed again after the first expired", async () => {
+    const { funding, wallets, availableCents } = await setup("5.00");
+    await funding.reserve(purchase("pop_1"));
+    await wallets.releaseSpendHold(
+      { accountId: seller, holdId: "hold_channel_label_pop_1", reason: "expired" },
+      context,
+    );
+    await funding.reserve(purchase("pop_1"));
+    await funding.release(purchase("pop_1"));
+    expect(await availableCents()).toBe(500);
+    expect(await funding.reserve(purchase("pop_1"))).toBe("unavailable");
+  });
+
+  it("does not fund a label again once it was charged without a hold", async () => {
+    const { funding, wallets, availableCents } = await setup("10.00");
+    await funding.reserve(purchase("pop_1"));
+    await wallets.releaseSpendHold(
+      { accountId: seller, holdId: "hold_channel_label_pop_1", reason: "expired" },
+      context,
+    );
+    await funding.settle(purchase("pop_1"), label(463));
+    expect(await funding.reserve(purchase("pop_1"))).toBe("unavailable");
+    expect(await availableCents()).toBe(537);
+  });
+
   it("releases nothing for a purchase that never held money, even without a wallet", async () => {
     const { funding, readAll } = await setup();
     await funding.release(purchase("pop_1"));

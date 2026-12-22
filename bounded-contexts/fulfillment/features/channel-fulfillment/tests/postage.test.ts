@@ -1118,6 +1118,32 @@ describe("seller batch postage", () => {
     expect(release).toHaveBeenLastCalledWith(expect.objectContaining({ context }));
   });
 
+  it("never buys a label on money a slower request is still returning", async () => {
+    const money = wallet(10_000);
+    let answer: () => void = () => {};
+    const release = vi.fn(async (hold: LabelFundingHold) => {
+      if (release.mock.calls.length === 1) await new Promise<void>((resolve) => (answer = resolve));
+      await money.funding.release(hold);
+    });
+    const { accept, postage, provider, confirm, advance } = setup({ funding: { ...money.funding, release } });
+    const { input } = await confirm([await accept()]);
+    provider.setBehavior(() => "refuse-rate");
+    const slow = postage.buy(actor, context, input);
+    await vi.waitFor(() => expect(release).toHaveBeenCalledTimes(1));
+
+    // The first request's claim lapses while the wallet is slow, and the rate is acceptable again.
+    advance(61_000);
+    provider.setBehavior(() => "buy");
+    const resumed = (await postage.buy(actor, context, input)) as PostageBatch;
+    expect(resumed).toMatchObject({ done: true, packages: [{ state: "not-bought", reason: "rate-changed" }] });
+    answer();
+    await slow;
+    expect(provider.charges).toEqual([]);
+    expect(provider.buys).toHaveLength(1);
+    expect(money.settled.size).toBe(0);
+    expect(money.available()).toBe(10_000);
+  });
+
   it("buys what the wallet covers, in order, and says how many it covered", async () => {
     const money = wallet(160);
     const { accept, postage, provider, confirm } = setup({ funding: money.funding });
@@ -1276,29 +1302,29 @@ describe("seller batch postage", () => {
     expect(provider.charges).toEqual([id]);
   });
 
-  it("does not buy an unconfirmed label later when its hold expired and the wallet no longer covers it", async () => {
+  it("buys an unconfirmed label later only on money held for it", async () => {
     const money = wallet(100);
-    let expired = false;
-    let spendable = 0;
+    // The wallet shows enough money throughout; only an answer that it is held allows the purchase.
+    let answer: "held" | "insufficient" | "unavailable" | "down" = "held";
     const funding: ChannelLabelFunding = {
       ...money.funding,
-      source: async () => ({
-        kind: "wallet",
-        availableCents: expired ? spendable : money.available(),
-        currency: "USD",
-      }),
-      reserve: async (hold) => (expired ? "unavailable" : money.funding.reserve(hold)),
+      source: async () => ({ kind: "wallet", availableCents: 100, currency: "USD" }),
+      reserve: async (hold) => {
+        if (answer === "down") throw new Error("wallet unavailable");
+        return answer === "held" ? money.funding.reserve(hold) : answer;
+      },
     };
     const { accept, provider, buyAll, check } = setup({ funding });
     const id = await accept();
     provider.setBehavior(() => "dropped");
     const { preview } = await buyAll([id]);
     provider.setBehavior(() => "buy");
-    expired = true;
-    expect((await check(preview.attempt, id)).packages[0]!.state).toBe("checking");
-    expect(provider.buys).toHaveLength(1);
+    for (answer of ["insufficient", "unavailable", "down"] as const) {
+      expect((await check(preview.attempt, id)).packages[0]!.state).toBe("checking");
+      expect(provider.buys).toHaveLength(1);
+    }
 
-    spendable = 73;
+    answer = "held";
     expect((await check(preview.attempt, id)).packages[0]!.state).toBe("bought");
     expect(provider.charges).toEqual([id]);
     expect(money.settled.size).toBe(1);
