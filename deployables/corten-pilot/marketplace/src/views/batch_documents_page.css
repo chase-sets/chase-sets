@@ -208,6 +208,12 @@
 .ship-form .each {
   width: 100%;
 }
+.ship-form button,
+.choice input {
+  scroll-margin-block-end: calc(
+    var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px) + var(--space-3)
+  );
+}
 .choice {
   display: flex;
   align-items: center;
