@@ -1435,6 +1435,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-marketplace-review-moderation-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chase-sets-reported-content-facts",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-marketplace-review-runner"
 version = "0.1.0"
 dependencies = [
@@ -1838,6 +1849,7 @@ dependencies = [
  "chase-sets-marketplace-offer-runner",
  "chase-sets-marketplace-review-account-runner",
  "chase-sets-marketplace-review-hold-runner",
+ "chase-sets-marketplace-review-moderation-runner",
  "chase-sets-marketplace-review-runner",
  "chase-sets-marketplace-review-source-runner",
  "chase-sets-marketplace-review-support-runner",
@@ -2117,11 +2129,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-reported-content-facts"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-reported-content-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",
  "chase-sets-projection-runner",
+ "chase-sets-reported-content-facts",
  "serde_json",
  "tokio",
  "tokio-postgres",

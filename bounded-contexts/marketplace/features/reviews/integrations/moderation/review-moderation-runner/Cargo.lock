@@ -123,10 +123,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "chase-sets-marketplace-review-support-runner"
+name = "chase-sets-marketplace-review-moderation-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
+ "chase-sets-reported-content-facts",
  "serde_json",
  "tokio",
  "url",
@@ -154,6 +155,14 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-postgres",
+]
+
+[[package]]
+name = "chase-sets-reported-content-facts"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
 ]
 
 [[package]]

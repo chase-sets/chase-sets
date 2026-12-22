@@ -525,9 +525,7 @@ it.skipIf(!config)(
         await written("rvw_a", [revealed("rvw_a"), replied("rvw_a")]);
         await written("rvw_b", [], { authorRole: " seller ", rating: 5 });
         await written("rvw_c", [], { feedback: " \ufeff" });
-        await written("rvw_d", [
-          ["review.withdrawn", { reviewId: "rvw_d", withdrawnAt: "2026-12-01T03:00:00.000Z" }],
-        ]);
+        await written("rvw_d", [["review.withdrawn", { reviewId: "rvw_d", withdrawnAt: "2026-12-01T03:00:00.000Z" }]]);
         await written(
           "rvw_e",
           [
@@ -633,7 +631,11 @@ it.skipIf(!config)(
         await ts();
         expect(nativeWakes).toEqual(await drainWakes());
         expect(nativeWakes).toMatchObject([
-          { correlationId: "event", emitted: "string", payload: { eventTypes: ["marketplace.review.feedback-redacted"] } },
+          {
+            correlationId: "event",
+            emitted: "string",
+            payload: { eventTypes: ["marketplace.review.feedback-redacted"] },
+          },
           { correlationId: "0af7651916cd43dd8448eb211c80319c", payload: { sourceContextName: "marketplace" } },
         ]);
         expect(nativeWakes).toHaveLength(2);
@@ -742,8 +744,8 @@ it.skipIf(!config)(
         await written("rvw_q1");
         await correct("rvw_q9", "payload-'severity'");
         for (const id of ["rvw_q1", "rvw_q9"]) {
-          note("d-late", await probe({ retry: content(id) }));
-          note("d-late-incumbent", await retryIncumbent(id));
+          note("d-late-" + id, await probe({ retry: content(id) }));
+          note("d-late-incumbent-" + id, await retryIncumbent(id));
         }
         await parity();
         expect((await moderated()).slice(-3).map(([id, type]) => [id, type])).toEqual([
@@ -779,6 +781,33 @@ it.skipIf(!config)(
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
       expect(receipts).toEqual([
+        "empty=applied 0 0",
+        "a=applied 14 13",
+        "a-outputs=[1,1,1,0,0,0,1,1,0,0,0,0,0]",
+        "b-incumbent=1",
+        "b-native=applied 17 2",
+        "w=applied 20 3",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 20 0",
+        "g-steps=reset,completed",
+        "g-after=applied 20 0",
+        "t-stalled=page refused",
+        "t-corrected=applied 21 1",
+        "d=applied 32 11",
+        'd-blocked=[["rvw_q1",1],["rvw_q2",0],["rvw_q3",0],["rvw_q4",0],["rvw_q5",0],["rvw_q6",0],["rvw_q7",0],["rvw_q8",0],["rvw_q9",0]]',
+        "d-retry=still blocked",
+        "d-retry-incumbent=still-blocked",
+        "d-retry-none=already resolved",
+        "d-late-rvw_q1=resolved",
+        "d-late-incumbent-rvw_q1=resolved",
+        "d-late-rvw_q9=resolved",
+        "d-late-incumbent-rvw_q9=resolved",
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'marketplace.marketplace-review-moderation-reaction' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
       ]);
     } finally {
       listener.release();

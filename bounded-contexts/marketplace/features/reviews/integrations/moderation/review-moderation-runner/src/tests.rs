@@ -158,15 +158,60 @@ fn the_rules_are_the_incumbent_text() {
     let common = include_str!("../../../../domain/common.ts");
     let runtime = include_str!("../../../../api/runtime.ts");
     let pins = [
-        (reaction, "function subscriptionEventContext(", "", 0x8eb1_a636_89a4_328e),
-        (domain, "export const initialReviewState", "export type SubmitReviewCommand", 0x1bba_8555_7ac7_2c54),
-        (domain, "    case \"OperatorWithdrawReview\": {", "    case \"SubmitReviewReply\": {", 0x0eb2_904d_609e_f5ae),
-        (domain, "    case \"OperatorWithdrawReviewReply\": {", "    default:", 0x2e14_eedd_3160_80bf),
-        (domain, "export const evolveReview", "", 0x8d83_210c_0f62_29e0),
-        (common, "export function normalizeRequiredText(", "/** Adds `days` whole days", 0x9c5b_4e82_a15f_20d3),
-        (common, "export function normalizeRating(", "// A subject reply is never optional", 0x25b2_fd08_80f4_069f),
-        (runtime, "    async operatorWithdrawReview(", "    async submitReviewReply(", 0xd990_9eb0_6fe0_e74b),
-        (runtime, "    async operatorWithdrawReviewReply(", "    async sweepReviewWindowExpirations(", 0xe9fd_e5d3_4267_89c9),
+        (
+            reaction,
+            "function subscriptionEventContext(",
+            "",
+            0x8eb1_a636_89a4_328e,
+        ),
+        (
+            domain,
+            "export const initialReviewState",
+            "export type SubmitReviewCommand",
+            0x1bba_8555_7ac7_2c54,
+        ),
+        (
+            domain,
+            "    case \"OperatorWithdrawReview\": {",
+            "    case \"SubmitReviewReply\": {",
+            0x0eb2_904d_609e_f5ae,
+        ),
+        (
+            domain,
+            "    case \"OperatorWithdrawReviewReply\": {",
+            "    default:",
+            0x2e14_eedd_3160_80bf,
+        ),
+        (
+            domain,
+            "export const evolveReview",
+            "",
+            0x8d83_210c_0f62_29e0,
+        ),
+        (
+            common,
+            "export function normalizeRequiredText(",
+            "/** Adds `days` whole days",
+            0x9c5b_4e82_a15f_20d3,
+        ),
+        (
+            common,
+            "export function normalizeRating(",
+            "// A subject reply is never optional",
+            0x25b2_fd08_80f4_069f,
+        ),
+        (
+            runtime,
+            "    async operatorWithdrawReview(",
+            "    async submitReviewReply(",
+            0xd990_9eb0_6fe0_e74b,
+        ),
+        (
+            runtime,
+            "    async operatorWithdrawReviewReply(",
+            "    async sweepReviewWindowExpirations(",
+            0xe9fd_e5d3_4267_89c9,
+        ),
     ];
     let changed: Vec<_> = pins
         .iter()
@@ -291,7 +336,10 @@ fn what_is_already_done_decides_nothing() {
         ),
         (
             "redact-review-feedback",
-            vec![event("updated", json!({ "rating": 1, "feedback": " \u{feff}" }))],
+            vec![event(
+                "updated",
+                json!({ "rating": 1, "feedback": " \u{feff}" }),
+            )],
         ),
         (
             "withdraw-review-reply",
@@ -299,7 +347,8 @@ fn what_is_already_done_decides_nothing() {
         ),
     ];
     for (name, after) in settled {
-        let history = [vec![submitted(json!({}))], after].concat();
+        let mut history = vec![submitted(json!({}))];
+        history.extend(after);
         assert_eq!(over(&history, name), Ok(None), "{name}");
         // Its reason is checked only when it decides an event.
         let long = json!({ "action": name, "note": "x".repeat(1001) });

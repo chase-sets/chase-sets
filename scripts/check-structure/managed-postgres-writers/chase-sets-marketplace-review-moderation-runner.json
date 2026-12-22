@@ -1,11 +1,11 @@
 {
   "dir": "bounded-contexts/marketplace/features/reviews/integrations/moderation/review-moderation-runner",
   "holds": "Binds Marketplace's review moderation reaction to the shared runner, which appends its command's event.",
-  "manifest": "",
+  "manifest": "0a73eb77d3efd4133bd5b8b92bb045f45e93e8e115d00f9f3e41a9cb5b2f9f40",
   "consumers": {
-    "examples/marketplace_review_moderation_runner_parity.rs": "",
-    "src/lib.rs": "",
-    "src/postgres.rs": "",
-    "src/tests.rs": ""
+    "examples/marketplace_review_moderation_runner_parity.rs": "25c76a5321204722ba5d167624a6ec6039d32e95b86b3727ca534a78b338b3a6",
+    "src/lib.rs": "f9ea546f96136d925b48ccf5c979662025d1343fca972ec56a5c6dfc309ce059",
+    "src/postgres.rs": "4f570567b3225a955197fd2668dcadbc1c7cfb225e6724a95b0ba2c52c4166b2",
+    "src/tests.rs": "8280a6091c0f9e06f1b7474f96a91a6ff83ff233239d8313ce58082b4f789121"
   }
 }
