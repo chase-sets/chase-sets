@@ -26518,7 +26518,7 @@ async fn tcgplayer_orders_to_check_say_what_sold_why_and_what_to_do_about_it() {
     assert_eq!((words.matches("Already counted").count(), words.matches(" Done ").count()), (1, 2), "{words}");
     // One way to match an item, and matched stock is a link.
     assert_eq!(html.matches(r#"href="/account/inventory/tcgplayer-listings""#).count(), 1, "{html}");
-    assert!(html.contains("/account/inventory/itm_charizard"), "{html}");
+    assert!(html.contains(r#"href="/account/inventory/items/itm_charizard""#), "{html}");
 
     // Who may not open stock gets no link to it, and who may not change orders no answer.
     let (_, _, html) = pilot.send(get(page, Some("sales_reader"))).await;
