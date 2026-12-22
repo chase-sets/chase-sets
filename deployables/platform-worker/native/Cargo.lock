@@ -1919,6 +1919,7 @@ dependencies = [
  "chase-sets-pricing-inventory-input-runner",
  "chase-sets-pricing-market-estimate-runner",
  "chase-sets-pricing-market-input-runner",
+ "chase-sets-pricing-market-trades-runner",
  "chase-sets-pricing-order-input-runner",
  "chase-sets-pricing-recommendation-runner",
  "chase-sets-pricing-repricing-evaluation-runner",
@@ -2027,6 +2028,18 @@ dependencies = [
 
 [[package]]
 name = "chase-sets-pricing-market-input-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-pricing-market-trades-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",

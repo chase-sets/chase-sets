@@ -259,8 +259,8 @@ fn an_order_locks_its_accounts_then_writes_its_lines_and_checks_the_cutoff() {
             (
                 INSERT_LINE_SQL,
                 bound(&[
-                    "ord_1", "l1", "inv_1", "acc_s", buyer, "cat_1", "p1", "12.50", "2",
-                    "listing", AT
+                    "ord_1", "l1", "inv_1", "acc_s", buyer, "cat_1", "p1", "12.50", "2", "listing",
+                    AT
                 ])
             ),
             (
@@ -291,7 +291,11 @@ fn an_order_locks_its_accounts_then_writes_its_lines_and_checks_the_cutoff() {
     for lines in [json!(null), json!("ab"), json!({}), json!([null])] {
         let mut refused = order.clone();
         refused["lines"] = lines.clone();
-        assert_eq!(step(ORDER_CREATED, refused), Step::Throw("lines"), "{lines}");
+        assert_eq!(
+            step(ORDER_CREATED, refused),
+            Step::Throw("lines"),
+            "{lines}"
+        );
     }
     let mut nested = order;
     nested["lines"][0]["quantity"] = json!([2]);
@@ -317,7 +321,8 @@ fn a_fact_with_two_members_runs_its_one_statement() {
 
 #[test]
 fn a_shipment_names_each_line_it_carries() {
-    let shipment = |lines: Value| json!({ "orderId": "ord_1", "shipmentId": "shp_1", "lines": lines });
+    let shipment =
+        |lines: Value| json!({ "orderId": "ord_1", "shipmentId": "shp_1", "lines": lines });
     assert_eq!(
         ran(
             SHIPMENT_CREATED,
@@ -356,7 +361,8 @@ fn a_review_badge_flags_the_account_its_stream_names() {
 
 #[test]
 fn a_payment_binds_its_orders_as_one_array() {
-    let captured = |orders: Value| json!({ "orderIds": orders, "currencyCode": "usd", "capturedAt": "t" });
+    let captured =
+        |orders: Value| json!({ "orderIds": orders, "currencyCode": "usd", "capturedAt": "t" });
     assert_eq!(
         ran(PAYMENT_CAPTURED, captured(json!(["ord_1", null, 7]))),
         [

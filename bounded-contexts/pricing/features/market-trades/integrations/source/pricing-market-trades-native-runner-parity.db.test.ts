@@ -151,8 +151,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
     const events = sources[member];
     await events.query(composeModuleSchemaSql({ schemaSql: "" }));
     // Positions do not overlap, so each checkpoint names the source its member read.
-    if (i > 0)
-      await events.query(`ALTER SEQUENCE event_store_events_global_position_seq RESTART WITH ${i * 1000 + 1}`);
+    if (i > 0) await events.query(`ALTER SEQUENCE event_store_events_global_position_seq RESTART WITH ${i * 1000 + 1}`);
     await events.query(
       `GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO trades_${member}_reader`,
     );
@@ -228,9 +227,9 @@ async function checkpoints(db: PgQueryable) {
 async function rows(db: PgQueryable) {
   const all: Record<string, unknown[]> = {};
   for (const [table, key] of Object.entries(tables))
-    all[table] = (await db.query<{ row: string }>(`SELECT to_jsonb(t)::text AS row FROM ${table} t ORDER BY ${key}`)).rows.map(
-      ({ row }) => JSON.parse(row) as unknown,
-    );
+    all[table] = (
+      await db.query<{ row: string }>(`SELECT to_jsonb(t)::text AS row FROM ${table} t ORDER BY ${key}`)
+    ).rows.map(({ row }) => JSON.parse(row) as unknown);
   return all;
 }
 // Each line of the tape in brief: its state after the group's facts.
@@ -506,14 +505,16 @@ it.skipIf(!config)(
         await order("ord_7", "acc_s7", "acc_b7");
         await order("ord_8", "acc_s1", "acc_held");
         await order("ord_9", "acc_s7", "acc_b9");
-        for (const id of ["ord_1", "ord_2", "ord_3", "ord_4", "ord_5", "ord_6", "ord_7", "ord_8"]) await ready(id, "01");
+        for (const id of ["ord_1", "ord_2", "ord_3", "ord_4", "ord_5", "ord_6", "ord_7", "ord_8"])
+          await ready(id, "01");
         await ready("ord_1", "02");
         await ready("ord_9", "03");
         await cancel("ord_3");
         await shipment("created", "shp_1", { orderId: "ord_1", lines: [{ orderLineId: "l1" }, { orderLineId: "l9" }] });
         await shipment("created", "shp_4", { orderId: "ord_4", lines: [{ orderLineId: "l1" }] });
         await shipment("created", "shp_5", { orderId: "ord_5", lines: "ab" });
-        for (const day of ["10", "11"]) await shipment("delivered", "shp_1", { deliveredAt: `2026-11-${day}T10:00:00Z` });
+        for (const day of ["10", "11"])
+          await shipment("delivered", "shp_1", { deliveredAt: `2026-11-${day}T10:00:00Z` });
         await shipment("returned", "shp_4", { returnedAt: "2026-11-15T10:00:00.000Z" });
         await badge("identity.account-acc_frozen", "manual-payout-review");
         await badge("identity.account-acc_s1", "trusted-seller");
@@ -556,7 +557,9 @@ it.skipIf(!config)(
         await linkage("cleared", "a", ["acc_s7", "acc_b9"]);
         await pass("k-other");
         const pair = async () =>
-          (await tape(native)).filter((l) => /^ord_(7|9|11|later) /u.test(l)).map((l) => l.replace(" l1 listing 1", ""));
+          (await tape(native))
+            .filter((l) => /^ord_(7|9|11|later) /u.test(l))
+            .map((l) => l.replace(" l1 listing 1", ""));
         // Cluster b still covers the pair.
         expect(await pair()).toEqual([
           "ord_11 - self-dealing",
@@ -571,7 +574,9 @@ it.skipIf(!config)(
 
         // A cluster the stopped v1 subscription applied is not applied again
         // while its checkpoint covers the fact; without the checkpoint it is.
-        await both("UPDATE pricing_market_trade_linkage_clusters SET stream_version=0 WHERE cluster_hash=$1", [hash("a")]);
+        await both("UPDATE pricing_market_trade_linkage_clusters SET stream_version=0 WHERE cluster_hash=$1", [
+          hash("a"),
+        ]);
         await both(
           `INSERT INTO event_subscription_checkpoints
             SELECT legacy.* FROM event_subscription_checkpoints AS current, jsonb_populate_record(current,
@@ -582,7 +587,9 @@ it.skipIf(!config)(
         await linkage("flagged", "a", ["acc_s7", "acc_b7"]);
         await pass("l-covered");
         expect((await pair())[1]).toBe("ord_7 - sold");
-        await both("DELETE FROM event_subscription_checkpoints WHERE checkpoint_key=$1", [projection + ":settlement:v1"]);
+        await both("DELETE FROM event_subscription_checkpoints WHERE checkpoint_key=$1", [
+          projection + ":settlement:v1",
+        ]);
         await linkage("flagged", "a", ["acc_s7", "acc_b7"]);
         await pass("l-applied");
         expect((await pair())[1]).toBe("ord_7 - sold self-dealing");

@@ -64,7 +64,8 @@ pub const LOCK_SQL: &str = r#"SELECT pg_advisory_xact_lock(lock_key)
        ORDER BY lock_key
      ) AS locks"#;
 /// Drops the order's lines a repeated creation no longer names.
-pub const RETAIN_LINES_SQL: &str = r#"DELETE FROM pricing_market_trades WHERE order_id = $1 AND NOT (line_id = ANY($2::text[]))"#;
+pub const RETAIN_LINES_SQL: &str =
+    r#"DELETE FROM pricing_market_trades WHERE order_id = $1 AND NOT (line_id = ANY($2::text[]))"#;
 /// One order line, excluded when an active cluster covers both accounts.
 pub const INSERT_LINE_SQL: &str = r#"WITH linkage AS (
              SELECT EXISTS (
@@ -523,12 +524,7 @@ const fn replay(
 }
 
 pub const ORDERING: Replay = replay("ordering", 3, ORDERING_KEY, &ORDERING_EVENT_TYPES);
-pub const FULFILLMENT: Replay = replay(
-    "fulfillment",
-    1,
-    FULFILLMENT_KEY,
-    &FULFILLMENT_EVENT_TYPES,
-);
+pub const FULFILLMENT: Replay = replay("fulfillment", 1, FULFILLMENT_KEY, &FULFILLMENT_EVENT_TYPES);
 pub const IDENTITY: Replay = replay("identity", 1, IDENTITY_KEY, &IDENTITY_EVENT_TYPES);
 pub const PAYMENTS: Replay = replay("payments", 1, PAYMENTS_KEY, &PAYMENTS_EVENT_TYPES);
 pub const AUTHENTICITY: Replay = replay(
@@ -730,9 +726,7 @@ fn linkage(fact: &Fact, data: &Map<String, Value>) -> Result<Vec<Bind>, Halt> {
     let hash = data
         .get("clusterHash")
         .and_then(Value::as_str)
-        .filter(|h| {
-            h.len() == 64 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        })
+        .filter(|h| h.len() == 64 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
         .ok_or(Halt::Throw("clusterHash"))?;
     let kind = data
         .get("signalKind")
@@ -793,11 +787,7 @@ pub fn plan(fact: &Fact) -> Option<Step> {
     })
 }
 
-fn statements(
-    kind: &str,
-    fact: &Fact,
-    data: &Map<String, Value>,
-) -> Result<Vec<Statement>, Halt> {
+fn statements(kind: &str, fact: &Fact, data: &Map<String, Value>) -> Result<Vec<Statement>, Halt> {
     let recorded = || Some(fact.recorded_at.clone());
     // One statement over two members of the payload.
     let pair = |sql, a: &'static str, b: &'static str| {
