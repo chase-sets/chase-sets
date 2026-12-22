@@ -21,6 +21,8 @@ export type HistoryWork = Readonly<{
   orderNumber: string | null;
   seller: string | null;
   expiresAt: number;
+  /** Lists only the orders waiting to ship. Sent only to a connector that says it can read them. */
+  newOrders?: true;
 }>;
 export type HistoryResult =
   | { kind: "page"; seller: string; references: string[]; signatures?: (string | null)[]; total: number }

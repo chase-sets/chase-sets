@@ -109,6 +109,15 @@ const saleStartedColumn =
 // When the paired browser last read the seller's TCGplayer orders: a page or a detail TCGplayer
 // answered, including one that no longer exists. A claim, a refusal or a failed read leaves it.
 const historyReadColumn = "ALTER TABLE channel_order_history_scans ADD COLUMN IF NOT EXISTS last_read_at timestamptz";
+// The orders waiting to ship are listed between and during passes: when that list is next due, where
+// it continues, and whether the open lease asked for it. rescan_at keeps the next pass's own time.
+const newOrderColumns = [
+  `ALTER TABLE channel_order_history_scans ADD COLUMN IF NOT EXISTS rescan_at timestamptz,
+    ADD COLUMN IF NOT EXISTS new_orders_due_at timestamptz,
+    ADD COLUMN IF NOT EXISTS new_orders_offset integer NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS new_orders_requested boolean NOT NULL DEFAULT false`,
+  "ALTER TABLE channel_order_history_members ADD COLUMN IF NOT EXISTS new_order boolean NOT NULL DEFAULT false",
+] as const;
 const historyOverlap =
   "IF NOT EXISTS channel_order_observations_history_idx ON channel_order_observations (account_id,order_reference) WHERE order_reference IS NOT NULL";
 export const tcgplayerOrdersSchemaSql =
@@ -123,6 +132,7 @@ export const tcgplayerOrdersSchemaSql =
     absorptionTable,
     saleStartedColumn,
     historyReadColumn,
+    ...newOrderColumns,
   ].join(";\n") + ";";
 export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
   {
@@ -169,5 +179,10 @@ export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
     migrationId: "20261221_channels_order_history_last_read",
     description: "Keep when each connection's paired browser last read the seller's TCGplayer orders.",
     statements: ["SET LOCAL lock_timeout = '5s'", historyReadColumn],
+  },
+  {
+    migrationId: "20261222_channels_order_history_new_orders",
+    description: "Keep when each connection's orders waiting to ship are next listed, apart from the full pass.",
+    statements: ["SET LOCAL lock_timeout = '5s'", ...newOrderColumns],
   },
 ];
