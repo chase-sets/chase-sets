@@ -163,6 +163,8 @@ pub struct Handler<'a> {
     active: &'a dyn Fn() -> bool,
     deadline: Option<std::time::Instant>,
     key: &'static str,
+    /// The group's target context, which owns every stream it appends to.
+    pub(super) target: &'static str,
     event: &'a str,
     progress: Option<Progress>,
     /// The positions a reaction appended, for its ledger row. None: a
@@ -235,6 +237,7 @@ impl<'a> Handler<'a> {
             active,
             deadline,
             key: replay.checkpoint,
+            target: replay.target,
             event,
             progress,
             appended: None,
