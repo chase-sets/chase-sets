@@ -39,7 +39,10 @@ import {
   type ProviderAgreementCandidate,
 } from "../domain/provider-agreement";
 import type { CatalogMergeCandidateIdentity } from "../../source-observations/domain/catalog-merge-candidate";
-import type { SourceObservationNormalized } from "../../source-observations/domain/domain";
+import type {
+  SourceObservationNormalized,
+  SourceObservationNormalizedKind,
+} from "../../source-observations/domain/domain";
 
 // Database-mode facts for a Production Catalog Completion Report. Every fact is
 // read from Catalog-owned tables inside one read-only repeatable-read snapshot,
@@ -493,6 +496,15 @@ async function queryObservedUnits(
   });
 }
 
+// Observations that describe a set or pack. A candidate made only of these never becomes a Catalog Item.
+const referenceObservationKinds: readonly SourceObservationNormalizedKind[] = [
+  "magic-set-reference",
+  "yugioh-set-reference",
+  "yugioh-pack-reference",
+  "one-piece-set-reference",
+  "lorcana-set-reference",
+];
+
 async function queryMergeCandidates(
   tx: PgQueryable,
   scopeRecordIds: readonly string[],
@@ -502,12 +514,23 @@ async function queryMergeCandidates(
     scope_record_id: string;
     status: string;
     conflicts_json: unknown;
+    reference_only: boolean;
   }>(
-    `SELECT candidate_id, scope_record_id, status, conflicts_json
-       FROM catalog_merge_candidates
-      WHERE scope_record_id = ANY($1::text[])
-      ORDER BY candidate_id ASC`,
-    [scopeRecordIds],
+    `SELECT candidate.candidate_id, candidate.scope_record_id, candidate.status, candidate.conflicts_json,
+            coalesce(members.reference_only, false) AS reference_only
+       FROM catalog_merge_candidates candidate
+       LEFT JOIN (
+         SELECT member.candidate_id,
+                bool_and(coalesce(observation.normalized->>'kind' = ANY($2::text[]), false)) AS reference_only
+           FROM catalog_merge_candidate_observations member
+           JOIN catalog_merge_candidates owner
+             ON owner.candidate_id = member.candidate_id AND owner.scope_record_id = ANY($1::text[])
+           LEFT JOIN catalog_source_observations observation ON observation.observation_id = member.observation_id
+          GROUP BY member.candidate_id
+       ) members ON members.candidate_id = candidate.candidate_id
+      WHERE candidate.scope_record_id = ANY($1::text[])
+      ORDER BY candidate.candidate_id ASC`,
+    [scopeRecordIds, referenceObservationKinds],
   );
   return result.rows.map((row) => {
     const conflicts = parseConflicts(row.conflicts_json);
@@ -517,6 +540,7 @@ async function queryMergeCandidates(
       status: normalizeCandidateStatus(row.status),
       blockingConflictCount: conflicts.filter((conflict) => conflict.severity === "blocking").length,
       duplicatePreventionBlocked: conflicts.some((conflict) => conflict.kind === "duplicate-prevention"),
+      ...(row.reference_only ? { referenceOnly: true } : {}),
     };
   });
 }
