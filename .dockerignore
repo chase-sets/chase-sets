@@ -379,6 +379,9 @@ infrastructure/**/target
 !bounded-contexts/platform-operations/features/platform-feedback/read-model/platform-feedback-runner/**/*.rs
 !bounded-contexts/platform-operations/features/platform-feedback/read-model/platform-feedback-runner/**/Cargo.toml
 !bounded-contexts/platform-operations/features/platform-feedback/read-model/platform-feedback-runner/**/Cargo.lock
+!bounded-contexts/platform-operations/features/support-requests/read-model/cleanup-locator-runner/**/*.rs
+!bounded-contexts/platform-operations/features/support-requests/read-model/cleanup-locator-runner/**/Cargo.toml
+!bounded-contexts/platform-operations/features/support-requests/read-model/cleanup-locator-runner/**/Cargo.lock
 !bounded-contexts/platform-operations/features/reported-content/read-model/reported-content-runner/**/*.rs
 !bounded-contexts/platform-operations/features/reported-content/read-model/reported-content-runner/**/Cargo.toml
 !bounded-contexts/platform-operations/features/reported-content/read-model/reported-content-runner/**/Cargo.lock
@@ -596,6 +599,7 @@ bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-
 bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner/**/target
 bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner/**/target
 bounded-contexts/platform-operations/features/platform-feedback/read-model/platform-feedback-runner/**/target
+bounded-contexts/platform-operations/features/support-requests/read-model/cleanup-locator-runner/**/target
 bounded-contexts/platform-operations/features/reported-content/read-model/reported-content-runner/**/target
 bounded-contexts/platform-operations/features/risk-alerts/read-model/risk-alert-runner/**/target
 bounded-contexts/platform-operations/features/seller-compliance-sales/read-model/seller-compliance-sales-runner/**/target

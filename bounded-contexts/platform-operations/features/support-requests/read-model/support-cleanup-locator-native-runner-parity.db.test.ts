@@ -625,4 +625,20 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = ["empty=applied 0 0",
+        "a=applied 85 83",
+        "b-incumbent=1",
+        "b-native=applied 87 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        "f-generation={\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":1}",
+        "f-current=current",
+        "g-steps=reset,completed",
+        "d=applied 614 4",
+        "d-blocked=[[\"support.attachment-operation-sup_req-21-sao_01JZ0000000000000000000021\",1]]",
+        "d-retry=still blocked",
+        "d-retry-incumbent=still-blocked",
+        "s-setup=applied 621 7",
+        "s-native=page refused",
+        "s-incumbent=1",
+        "s-resume=applied 622 0"];

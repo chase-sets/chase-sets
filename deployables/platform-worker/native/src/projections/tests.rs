@@ -767,6 +767,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_platform_feedback_runner::REPLAY.subscription,
             chase_sets_platform_feedback_runner::STREAM_PREFIXES,
         ),
+        // The Support evidence cleanup locator group reads its own context.
+        (
+            "evidence-cleanup",
+            chase_sets_support_cleanup_locator_runner::REPLAY.subscription,
+            chase_sets_support_cleanup_locator_runner::STREAM_PREFIXES,
+        ),
         // The Marketplace offer payment authorization group reads its own context.
         (
             "offer-payment",

@@ -416,6 +416,8 @@ groups! {
         streams: chase_sets_platform_feedback_runner::STREAM_PREFIXES;
     "csat-analytics" => chase_sets_customer_feedback_csat_analytics_runner,
         streams: chase_sets_customer_feedback_csat_analytics_runner::STREAM_PREFIXES;
+    "evidence-cleanup" => chase_sets_support_cleanup_locator_runner,
+        streams: chase_sets_support_cleanup_locator_runner::STREAM_PREFIXES;
 }
 
 /// One subscription of a group that reads several sources: its replay contract,

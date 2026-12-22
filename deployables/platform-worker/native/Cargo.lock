@@ -1745,6 +1745,7 @@ dependencies = [
  "chase-sets-settlement-protection-coverage-runner",
  "chase-sets-settlement-support-hold-runner",
  "chase-sets-support-affected-line-amount-runner",
+ "chase-sets-support-cleanup-locator-runner",
  "chase-sets-support-order-source-runner",
  "chase-sets-support-request-email-runner",
  "chase-sets-support-return-label-runner",
@@ -2057,6 +2058,19 @@ dependencies = [
  "bytes",
  "chase-sets-projection-runner",
  "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-support-cleanup-locator-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
  "url",
