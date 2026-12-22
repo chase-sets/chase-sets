@@ -81,7 +81,49 @@ describeDb("manual-sync command ownership survives the actual TCGplayer CSV proj
     });
   });
 
-  it("refuses a reset declaration that omits the projection-owned snapshot-row FK child", async () => {
+  it("keeps imported inventory snapshots and the staged header pin, which no event can restore", async () => {
+    const run = composedRun();
+    await projectChannelSyncRunComposed(pool, { run, csvHeader: Object.keys(run.members[0]!.csvRow!) }, 1);
+    await pool.query(
+      `INSERT INTO channel_export_schema_pins
+       (connection_id,provider_key,surface,header,condition_column,pinned_from_snapshot_id,pinned_at)
+       VALUES ($1,'tcgplayer','staged','["TCGplayer Id"]'::jsonb,'absent',$2,'2026-09-10T11:00:00.000Z')`,
+      [run.connectionId, run.basisSnapshotId],
+    );
+    await pool.query(
+      `INSERT INTO channel_inventory_snapshots
+       (snapshot_id,snapshot_generation,connection_id,provider_key,surface,parsed_row_count,completeness,
+        ingested_at,captured_at,captured_at_source)
+       VALUES ($1,1,$2,'tcgplayer','staged',1,'unverified','2026-09-10T11:00:00.000Z','2026-09-10T11:00:00.000Z','ingest')`,
+      [run.basisSnapshotId, run.connectionId],
+    );
+    await pool.query(
+      `INSERT INTO channel_inventory_snapshot_rows
+       (snapshot_id,snapshot_generation,connection_id,provider_key,surface,external_key,condition_text,total_quantity,
+        pending_quantity_delta,price_amount_text,price_amount_minor,currency,reference_columns,row_number,ingested_at,
+        captured_at,captured_at_source)
+       VALUES ($1,1,$2,'tcgplayer','staged','product:projection-rebuild','Near Mint',2,0,'1.00',100,'USD','{}'::jsonb,2,
+        '2026-09-10T11:00:00.000Z','2026-09-10T11:00:00.000Z','ingest')`,
+      [run.basisSnapshotId, run.connectionId],
+    );
+    const stored = async () => ({
+      pins: (await pool.query("SELECT * FROM channel_export_schema_pins")).rows,
+      snapshots: (await pool.query("SELECT * FROM channel_inventory_snapshots")).rows,
+      rows: (await pool.query("SELECT * FROM channel_inventory_snapshot_rows")).rows,
+    });
+    const before = await stored();
+    expect([before.pins, before.snapshots, before.rows].map((rows) => rows.length)).toEqual([1, 1, 1]);
+
+    await rebuildProjectionGroup(
+      actualProjectionGroup("tcgplayer-csv-projection", async () =>
+        projectChannelSyncRunComposed(pool, { run, csvHeader: Object.keys(run.members[0]!.csvRow!) }, 1),
+      ),
+    );
+
+    expect(await stored()).toEqual(before);
+  });
+
+  it("refuses a reset declaration that omits the projection-owned run-row FK child", async () => {
     const declared = channelsModule.projectionGroups?.find(
       (group) => group.projectionName === "tcgplayer-csv-projection",
     );
@@ -89,7 +131,7 @@ describeDb("manual-sync command ownership survives the actual TCGplayer CSV proj
     const group = actualProjectionGroup(
       declared.projectionName,
       async () => undefined,
-      declared.ownedTables.filter((tableName) => tableName !== "channel_inventory_snapshot_rows"),
+      declared.ownedTables.filter((tableName) => tableName !== "channel_sync_run_rows"),
     );
     const rejection = await group.reset().catch((error: unknown) => error);
 
