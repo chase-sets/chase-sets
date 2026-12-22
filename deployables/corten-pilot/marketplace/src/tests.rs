@@ -25984,7 +25984,9 @@ async fn a_connections_publication_shows_its_settings_blocked_listings_and_mappi
     );
     assert!(html.contains(r#"name="priceIncreasePercent" value="10""#), "{html}");
     assert!(
-        words.contains("Raise prices here by (%) Helps cover a channel's fees. 10 turns a $20.00 Chase Sets price into $22.00 here."),
+        words.contains(
+            "Raise prices here by (%) Helps cover a channel's fees. 10 turns a $20.00 Chase Sets price into $22.00 here."
+        ),
         "{words}"
     );
     assert!(html.contains(">cat_a\ncat_b</textarea>"), "one category a line: {html}");
