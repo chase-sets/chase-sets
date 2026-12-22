@@ -226,10 +226,12 @@ fn PackageSlip<'a>(t: Pilot, slip: &'a Slip, total: u64) -> impl Render {
             </header>
             if slip.test_label { <p class={Test}>{t.postage_docs_test_label()}</p> }
             <section class={Addresses}>
-                <div>
-                    <h3 class={SectionTitle}>{t.postage_docs_ship_to()}</h3>
-                    for line in slip.ship_to.lines() { <div class={Line}>{line}</div> }
-                </div>
+                if let Some(to) = &slip.ship_to {
+                    <div>
+                        <h3 class={SectionTitle}>{t.postage_docs_ship_to()}</h3>
+                        for line in to.lines() { <div class={Line}>{line}</div> }
+                    </div>
+                }
                 if let Some(from) = &slip.ship_from {
                     <div>
                         <h3 class={SectionTitle}>{t.postage_docs_ship_from()}</h3>

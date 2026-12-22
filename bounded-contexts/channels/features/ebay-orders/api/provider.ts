@@ -3,44 +3,81 @@ import { readEbayProviderJson } from "../../ebay-connection/api/provider";
 import {
   EbayOrderReadError,
   ebayOrderReading,
-  parseEbayOrderPage,
+  parseEbayOrders,
   type EbayOrderLine,
+  type EbayOrders,
   type EbayOrderWindow,
 } from "../domain/orders";
+import { parseEbayOpenOrders, parseEbayShipTo, type EbayOpenOrder } from "../domain/shipping";
 
 /**
- * Every order line eBay created in a window. A list that shrinks, comes back short or repeats an
- * order while it is read may have skipped another, so the whole window is read again later instead
+ * Every order that matches. A list that shrinks, comes back short or repeats an order while it is
+ * read may have skipped another, so the whole list is read again later instead
  * of being trusted.
  */
+async function readOrders<T>(
+  transport: typeof fetch,
+  grant: EbayGrant,
+  query: Readonly<Record<string, string>>,
+  parse: (page: unknown) => EbayOrders<T>,
+  signal: AbortSignal,
+): Promise<readonly T[]> {
+  const { maximumPageBytes, maximumPages, pageSize } = ebayOrderReading;
+  const orders: T[] = [];
+  const orderIds = new Set<string>();
+  let total = 0;
+  for (let offset = 0; offset === 0 || offset < total; offset += pageSize) {
+    const url = new URL(`${ebayHosts(grant.environment).api}/sell/fulfillment/v1/order`);
+    url.search = new URLSearchParams({
+      ...query,
+      limit: String(pageSize),
+      offset: String(offset),
+    }).toString();
+    const page = parse(await readPage(transport, url, grant.accessToken, maximumPageBytes, signal));
+    if (page.total > pageSize * maximumPages) throw new EbayOrderReadError("too-many-orders");
+    if (page.total < total || page.orderIds.length !== Math.min(pageSize, Math.max(0, page.total - offset)))
+      throw new EbayOrderReadError("unavailable");
+    total = page.total;
+    orders.push(...page.orders);
+    for (const orderId of page.orderIds) orderIds.add(orderId);
+  }
+  if (orderIds.size !== total) throw new EbayOrderReadError("unavailable");
+  return orders;
+}
+
+/** Every order line eBay created in a window. */
 export async function readEbayOrders(
   transport: typeof fetch,
   grant: EbayGrant,
   window: Pick<EbayOrderWindow, "from" | "to">,
   signal: AbortSignal,
 ): Promise<readonly EbayOrderLine[]> {
-  const { maximumPageBytes, maximumPages, pageSize } = ebayOrderReading;
-  const lines: EbayOrderLine[] = [];
-  const orders = new Set<string>();
-  let total = 0;
-  for (let offset = 0; offset === 0 || offset < total; offset += pageSize) {
-    const url = new URL(`${ebayHosts(grant.environment).api}/sell/fulfillment/v1/order`);
-    url.search = new URLSearchParams({
-      filter: `creationdate:[${window.from.toISOString()}..${window.to.toISOString()}]`,
-      limit: String(pageSize),
-      offset: String(offset),
-    }).toString();
-    const page = parseEbayOrderPage(await readPage(transport, url, grant.accessToken, maximumPageBytes, signal));
-    if (page.total > pageSize * maximumPages) throw new EbayOrderReadError("too-many-orders");
-    if (page.total < total || page.orderIds.length !== Math.min(pageSize, Math.max(0, page.total - offset)))
-      throw new EbayOrderReadError("unavailable");
-    total = page.total;
-    lines.push(...page.lines);
-    for (const orderId of page.orderIds) orders.add(orderId);
-  }
-  if (orders.size !== total) throw new EbayOrderReadError("unavailable");
-  return lines;
+  const filter = `creationdate:[${window.from.toISOString()}..${window.to.toISOString()}]`;
+  const parse = (page: unknown) => parseEbayOrders(page, (_order, lines) => lines);
+  return (await readOrders(transport, grant, { filter }, parse, signal)).flat();
 }
+
+/** Every order eBay still waits for the seller to ship. */
+export const readOpenEbayOrders = (
+  transport: typeof fetch,
+  grant: EbayGrant,
+  signal: AbortSignal,
+): Promise<readonly EbayOpenOrder[]> =>
+  readOrders(
+    transport,
+    grant,
+    { filter: "orderfulfillmentstatus:{NOT_STARTED|IN_PROGRESS}" },
+    parseEbayOpenOrders,
+    signal,
+  );
+
+/** Where these orders ship, for up to `ebayOrderReading.namedOrders` of them. */
+export const readEbayShipTo = (
+  transport: typeof fetch,
+  grant: EbayGrant,
+  orderIds: readonly string[],
+  signal: AbortSignal,
+) => readOrders(transport, grant, { orderIds: orderIds.join(",") }, parseEbayShipTo, signal);
 
 async function readPage(
   transport: typeof fetch,

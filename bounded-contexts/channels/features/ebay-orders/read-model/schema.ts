@@ -47,6 +47,15 @@ export const ebayOrderSchemaMigrations: readonly BcSchemaMigration[] = [
  WHERE check_due_at IS NOT NULL`,
     ],
   },
+  {
+    migrationId: "20261224_channels_ebay_shipping",
+    description: "Keep the sale Inventory recorded for each eBay order line, so the order can be picked and shipped.",
+    statements: [
+      `ALTER TABLE channels_ebay_order_lines ADD COLUMN IF NOT EXISTS committed_sale jsonb`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS channels_ebay_order_lines_sale_idx ON channels_ebay_order_lines
+ (connection_id, (committed_sale->'saleKey'->>'orderLineIdentity')) WHERE committed_sale IS NOT NULL`,
+    ],
+  },
 ];
 
 export const ebayOrderRetentionSweeps: readonly BcRetentionSweep[] = [

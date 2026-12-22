@@ -607,6 +607,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       }),
       ebayOrders: createEbayOrderRuntime({
         db: pool,
+        eventStore,
         ebayConnection,
         channelSaleRecorder: ports.channelSaleRecorder,
       }),
