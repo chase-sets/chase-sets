@@ -191,10 +191,93 @@ describe("claimed-reconcile-production-day-after", () => {
       connectionId: "connection-1",
       snapshots: [],
       freshness: "unknown",
-      maxListings: 10,
+      externalListingIds: [],
     });
     expect(source.sourceAuthority.kind).toBe("declared-incomplete");
     expect(db.query).not.toHaveBeenCalled();
+  });
+
+  const readManaged = async (
+    options: Readonly<{ storedRows: number; appliedRows?: readonly object[]; maxAppliedRows?: number }>,
+  ) => {
+    const keyReads: unknown[] = [];
+    const db = {
+      query: vi.fn(async (sql: string, values: unknown[]) => {
+        if (sql.includes("count(*)")) return { rows: [{ count: String(options.storedRows) }] };
+        if (sql.includes("external_key=ANY")) {
+          keyReads.push(values[2]);
+          return {
+            rows: [
+              {
+                external_key: "product:90000001",
+                condition_text: "Near Mint",
+                total_quantity: 2,
+                pending_quantity_delta: 0,
+                price_amount_text: "10.00",
+                price_amount_minor: "1000",
+                reference_columns: {},
+                row_number: 1,
+              },
+            ],
+          };
+        }
+        if (sql.includes("FROM channel_inventory_snapshots"))
+          return {
+            rows: [
+              {
+                connection_id: "connection-1",
+                surface: "live",
+                snapshot_id: "SYN-large",
+                snapshot_generation: "1",
+                ingested_at: to,
+                captured_at: to,
+                captured_at_source: "connector-reported",
+                parsed_row_count: 250_000,
+              },
+            ],
+          };
+        if (sql.includes("WITH ranked")) return { rows: options.appliedRows ?? [] };
+        throw new Error(`unexpected-sql: ${sql.slice(0, 60)}`);
+      }),
+    } as unknown as PgQueryable;
+    const source = await readPersistedClaimedState(db, {
+      connectionId: "connection-1",
+      snapshots: [
+        {
+          snapshotId: "SYN-large",
+          snapshotGeneration: 1,
+          ingestedAt: to,
+          capturedAt: to,
+          capturedAtSource: "connector-captured",
+        },
+      ],
+      freshness: "current",
+      externalListingIds: ["tcgplayer:16:product:90000001:9:Near Mint", "tcgplayer:8:90000002:0:", "SYN-not-a-listing"],
+      ...(options.maxAppliedRows ? { maxAppliedRows: options.maxAppliedRows } : {}),
+    });
+    return { source, keyReads };
+  };
+
+  it("reads only managed SKUs, in both stored forms, out of a store far larger than the managed set", async () => {
+    const { source, keyReads } = await readManaged({ storedRows: 250_000 });
+    expect(keyReads).toEqual([["90000001", "product:90000001", "90000002", "product:90000002"]]);
+    expect(source.sourceAuthority).toEqual({
+      kind: "present-rows",
+      collectedCount: 1,
+      snapshotRowTotal: 250_000,
+    });
+    expect(source.rows).toHaveLength(1);
+  });
+
+  it("refuses a snapshot that lost stored rows and names unusable applied membership separately", async () => {
+    expect((await readManaged({ storedRows: 249_999 })).source.sourceAuthority).toEqual({
+      kind: "declared-incomplete",
+      reason: "claimed-material-unavailable",
+    });
+    const two = ["channel-1", "channel-2"].map((id) => ({ channel_listing_id: id, run_id: `run-${id}` }));
+    expect(
+      (await readManaged({ storedRows: 250_000, appliedRows: two, maxAppliedRows: 1 })).source.sourceAuthority,
+    ).toEqual({ kind: "declared-incomplete", reason: "applied-membership-unavailable" });
   });
 });
 

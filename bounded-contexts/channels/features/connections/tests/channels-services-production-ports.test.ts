@@ -18,7 +18,7 @@ describe("channels-services-production-ports", () => {
       expect(text).toContain("channelSaleRecorder");
     }
     expect(source("bounded-contexts/inventory/features/storage-locations/api/authority.ts")).toMatch(
-      /export function createStorageLocationAuthorityBinding\(pool: PgTransactionalPool \| undefined\) \{\s*return \{\s*resolve: pool \? createStorageLocationAuthority\(pool\)\.resolveStorageLocationAuthority : async \(\) => null,\s*\};\s*\}/,
+      /export function createStorageLocationAuthorityBinding\(pool: PgTransactionalPool \| undefined\) \{\s*const authority = pool && createStorageLocationAuthority\(pool\);\s*return \{\s*resolve: authority \? authority\.resolveStorageLocationAuthority : async \(\) => null,\s*shipFrom: authority \? authority\.resolveStorageLocationShipFrom : async \(\) => null,\s*\};\s*\}/,
     );
     for (const file of [
       "deployables/platform-api/src/bootstrap.ts",

@@ -652,6 +652,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // may only see them.
             "channeler" => actor(&["channels.view", "channels.manage"]),
             "channel_reader" => actor(&["channels.view"]),
+            // A seller with a single storage location.
+            "channel_solo" => actor(&["channels.view", "channels.manage"]),
             "channel_stock" => actor(&["channels.view", "inventory.view"]),
             // TCGplayer automatic sales: `sales_switcher` may turn them on and off, `sales_reader`
             // may only see them.
@@ -1193,6 +1195,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
                 "Projection read model did not catch up to the requested write receipt before the freshness timeout.",
             ),
             Some("44") => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+            _ if session == "channel_solo" => {
+                Json(json!({ "items": [location("loc_main", "Main shelf", false)] })).into_response()
+            }
             _ => Json(json!({ "items": [location("loc_main", "Main shelf", false), location("loc_old", "Old bin", true)] }))
                 .into_response(),
         };
@@ -16444,7 +16449,7 @@ async fn the_desk_shows_the_queue_in_its_own_words_and_the_counts_it_could_read(
     for shown in [
         "Seller Desk",
         "4 to handle",
-        "Health reasons needing attention: 1. First: Inventory differences. Affected listings: 1. Inbound clamp recovery needs review for connection conn_1.",
+        "Health reasons needing attention: 1. First: Inventory check. Listings that differ from Chase Sets: 1. Inbound clamp recovery needs review for connection conn_1.",
         "Open manual sync",
         "Offer on Pikachu is awaiting your response",
         "2,341 listings have been held at their price floor past your alert threshold",
@@ -25357,6 +25362,11 @@ fn connector_pairing_api(method: &str, id: &str, rest: &str, body: &str, asked: 
 /// `ebay_partial` (pending) has an incomplete return list, `ebay_empty` (pending) no payment
 /// policy, and `ebay_broken`'s (pending) setup cannot be read. A save that names the
 /// generation the connection holds activates it; any other is a `generation-conflict`.
+/// `ebay_create`, `ebay_unusable`, `ebay_slow` and `ebay_no_create` (all pending) have no eBay
+/// location: Channels may create one but for the last, and refuses to for `ebay_unusable`'s address
+/// and while eBay does not show `ebay_slow`'s. `ebay_choice` (pending) may create one or use either
+/// of two in different places; a third, in the second's place, is disabled. `ebay_retired`'s only
+/// location (pending) is disabled.
 ///
 /// All of these are test accounts (consent lists three scopes, five with publication) but
 /// `ebay_real` (disconnected) and `ebay_real_empty` (pending, no payment policy). `ebay_bare`
@@ -25434,6 +25444,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         let generation = match id {
             "conn_active" | "ebay_checking" => 3,
             "ebay_pending" | "ebay_partial" | "ebay_empty" | "ebay_real_empty" => 0,
+            "ebay_create" | "ebay_choice" | "ebay_retired" | "ebay_no_create" | "ebay_unusable" | "ebay_slow" => 0,
             "ebay_broken" => return Some(conflict()),
             _ => return Some((StatusCode::CONFLICT, Json(json!({ "error": { "code": "invalid-selection" } }))).into_response()),
         };
@@ -25452,6 +25463,15 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         });
         if method == Method::POST {
             let sent: Value = serde_json::from_str(body).unwrap_or_default();
+            let unmade = match id {
+                "ebay_no_create" => Some("location-permission"),
+                "ebay_unusable" => Some("location-address"),
+                "ebay_slow" => Some("location-unconfirmed"),
+                _ => None,
+            };
+            if let Some(code) = unmade {
+                return Some((StatusCode::CONFLICT, Json(json!({ "error": { "code": code } }))).into_response());
+            }
             return Some(if sent["expectedSetupGeneration"] == json!(generation) {
                 Json(json!({ "selection": sent, "status": "active" })).into_response()
             } else {
@@ -25468,8 +25488,31 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         } else {
             complete(json!([{ "paymentPolicyId": "pp_1", "name": "Immediate pay", "marketplaceId": "EBAY_US" }]))
         };
+        let at = |postal_code: &str| json!({ "address": { "postalCode": postal_code, "country": "US" } });
+        let locations = match id {
+            "ebay_create" | "ebay_no_create" | "ebay_unusable" | "ebay_slow" => json!([]),
+            "ebay_choice" => json!([
+                { "merchantLocationKey": "wh_1", "name": "Dallas warehouse", "merchantLocationStatus": "ENABLED",
+                  "location": at("75201") },
+                { "merchantLocationKey": "wh_2", "name": "Austin warehouse", "merchantLocationStatus": "ENABLED",
+                  "location": at("78701") },
+                { "merchantLocationKey": "wh_3", "name": "Old Austin warehouse", "merchantLocationStatus": "DISABLED",
+                  "location": at("78701") },
+            ]),
+            "ebay_retired" => json!([
+                { "merchantLocationKey": "wh_3", "name": "Old Austin warehouse", "merchantLocationStatus": "DISABLED",
+                  "location": at("78701") },
+            ]),
+            _ => json!([
+                { "merchantLocationKey": "wh_1", "name": "Dallas warehouse", "merchantLocationStatus": "ENABLED",
+                  "locationTypes": ["WAREHOUSE"], "location": {} },
+                { "merchantLocationKey": "wh_2", "merchantLocationStatus": "ENABLED", "locationTypes": ["STORE"],
+                  "location": {} },
+            ]),
+        };
         return Some(
             Json(json!({
+                "canCreateLocations": matches!(id, "ebay_create" | "ebay_choice" | "ebay_retired" | "ebay_unusable" | "ebay_slow"),
                 "selection": selection,
                 "lists": {
                     "fulfillment": complete(json!([
@@ -25478,12 +25521,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
                     ])),
                     "payment": payments,
                     "return": returns,
-                    "locations": complete(json!([
-                        { "merchantLocationKey": "wh_1", "name": "Dallas warehouse", "merchantLocationStatus": "ENABLED",
-                          "locationTypes": ["WAREHOUSE"], "location": {} },
-                        { "merchantLocationKey": "wh_2", "merchantLocationStatus": "ENABLED", "locationTypes": ["STORE"],
-                          "location": {} },
-                    ])),
+                    "locations": complete(locations),
                 },
             }))
             .into_response(),
@@ -25508,6 +25546,9 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
                 "conn_active" | "ebay_checking" => ("active", true),
                 "ebay_paused" => ("paused", true),
                 "ebay_pending" | "ebay_partial" | "ebay_empty" | "ebay_broken" => ("pending-setup", true),
+                "ebay_create" | "ebay_choice" | "ebay_retired" | "ebay_no_create" | "ebay_unusable" | "ebay_slow" => {
+                    ("pending-setup", true)
+                }
                 // Real accounts; every other one is a test account.
                 "ebay_real_empty" => ("pending-setup", true),
                 "ebay_off" | "ebay_real" => ("disconnected", true),
@@ -27034,6 +27075,71 @@ async fn ebay_seller_setup_picks_policies_and_location_pairs_and_activates_the_c
     assert!(!pilot.stand.calls.lock().unwrap()[before..].iter().any(|c| c.method == Method::POST && c.path.ends_with("/setup")));
     let (status, _, _) = pilot.send(post(&at("ebay_pending"), "channel_reader", save, false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn ebay_seller_setup_creates_the_ebay_location_a_seller_does_not_have() {
+    let pilot = Pilot::new().await;
+    let at = |id: &str| format!("{EBAY_SCREEN}?connectionId={id}");
+    let storage_select = r#"<select class="channels-page__control" name="storageLocationId">"#;
+
+    // One storage location and nothing on eBay: nothing to choose, and what will be made is said first.
+    let (status, _, html) = pilot.send(get(&at("ebay_create"), Some("channel_solo"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    assert!(words.contains("Chase Sets will create your eBay location from: Main shelf (78701, US)"), "{words}");
+    assert!(words.contains("does not send eBay the street address"), "{words}");
+    assert!(html.contains(r#"<input type="hidden" name="storageLocationId" value="loc_main">"#), "{html}");
+    assert!(
+        !html.contains("<select class=\"channels-page__control\" name=\"storageLocationId\"")
+            && !html.contains(r#"value="add-pair""#)
+    );
+    assert!(!html.contains(r#"name="merchantLocationKey""#), "{html}");
+
+    // Saving that form asks Channels for the location.
+    let save = "intent=select-setup&connectionId=ebay_create&setupGeneration=0&fulfillmentPolicyId=fp_1\
+                &paymentPolicyId=pp_1&returnPolicyId=rp_1&storageLocationId=loc_main";
+    let (status, _, _) = pilot.send(post(&at("ebay_create"), "channel_solo", save, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let sent =
+        pilot.stand.calls.lock().unwrap().iter().rev().find(|c| c.path.ends_with("/ebay_create/setup")).unwrap().body.clone();
+    let sent: Value = serde_json::from_str(&sent).unwrap();
+    assert_eq!(sent["locationPairs"], json!([{ "storageLocationId": "loc_main", "merchantLocationKey": null }]));
+
+    // Several storage locations and nothing on eBay: only the storage location is chosen.
+    let (_, _, html) = pilot.send(get(&at("ebay_create"), Some("channeler"))).await;
+    assert!(
+        html.contains(storage_select) && html.contains(r#"<option value="loc_main">Main shelf (78701, US)</option>"#),
+        "{html}"
+    );
+    assert!(!html.contains(r#"name="merchantLocationKey""#), "{html}");
+
+    // eBay locations to use: the one in the same place is chosen, and a new one can be asked for.
+    let (_, _, html) = pilot.send(get(&at("ebay_choice"), Some("channel_solo"))).await;
+    assert!(html.contains(r#"<option value="wh_2" selected>Austin warehouse</option>"#), "{html}");
+    assert!(html.contains(r#"<option value="">Create a new eBay location</option>"#), "{html}");
+
+    // A location eBay has disabled is offered, never suggested, even when it is the only one.
+    let (_, _, html) = pilot.send(get(&at("ebay_retired"), Some("channel_solo"))).await;
+    assert!(html.contains(r#"<option value="wh_3">Old Austin warehouse</option>"#), "{html}");
+    assert!(html.contains(r#"<option value="">Create a new eBay location</option>"#), "{html}");
+
+    // Access that cannot create one asks for it, rather than showing a form that cannot be saved.
+    let (_, _, html) = pilot.send(get(&at("ebay_no_create"), Some("channel_solo"))).await;
+    assert!(text(&html).contains("This eBay account has no inventory location yet."), "{html}");
+    assert!(!html.contains(r#"value="select-setup""#) && html.contains(r#"name="publication" value="true""#), "{html}");
+
+    // A refusal says what the seller can do about it.
+    for (id, expected) in [
+        ("ebay_unusable", "Check its postal code and two-letter country code"),
+        ("ebay_slow", "It will not be created twice."),
+        ("ebay_no_create", "eBay does not let Chase Sets create a location yet."),
+    ] {
+        let save = save.replace("ebay_create", id);
+        let (status, _, html) = pilot.send(post(&at(id), "channel_solo", &save, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{id}: {html}");
+        assert!(text(&html).contains(expected), "{id}: {html}");
+    }
 }
 
 #[tokio::test]

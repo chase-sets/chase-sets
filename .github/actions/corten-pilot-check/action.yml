@@ -64,6 +64,10 @@ runs:
 
     - name: corten check (cargo fmt, corten fmt, clippy -D warnings, the scripts' types, tests)
       shell: bash
+      env:
+        # Each app's rustc peaks near 5 GB and the runner has 16 GB: four at once (each app and its tests,
+        # on a cold cache) can exhaust it and lose the runner.
+        CARGO_BUILD_JOBS: "2"
       working-directory: deployables/corten-pilot
       run: |
         set -euo pipefail
