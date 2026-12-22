@@ -860,6 +860,56 @@ describeDb("Channel Reconciliation guarded production path", () => {
     },
   );
 
+  it("compares listings the seller's extension published with the export that follows", async () => {
+    const fixture = await installedPairRuntime();
+    await pools.channels.query("DELETE FROM channel_sync_run_rows");
+    await pools.channels.query("DELETE FROM channel_sync_runs");
+    await fixture.capture(fixture.rows);
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { inSync: 0, sourceUnavailable: 3 } });
+
+    await persistExtensionRun("SYN-extension-first", 2, fixture.rows, new Date(Date.now() - 3_600_000));
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { inSync: 3, sourceUnavailable: 0 } });
+
+    // The seller changes one price on TCGplayer.
+    const edited = fixture.rows.map((row, index) =>
+      index === 0 ? { ...row, priceAmountMinor: 1200, priceAmountText: "12.00" } : row,
+    );
+    await fixture.capture(edited);
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { inSync: 2, foreignEdit: 1 } });
+
+    // Chase Sets moves a new price to Live. Until a Live readback proves it, the listing is not compared.
+    const repriced = [{ ...fixture.rows[0]!, priceAmountMinor: 1100, priceAmountText: "11.00" }];
+    await persistExtensionRun("SYN-extension-second", 3, repriced, null);
+    await expect(fixture.run()).resolves.toMatchObject({
+      counts: { inSync: 2, foreignEdit: 0, sourceUnavailable: 1 },
+    });
+    await pools.channels.query(
+      "UPDATE channel_sync_runs SET state='applied',live_readback='{}',updated_at=now() WHERE run_id='SYN-extension-second'",
+    );
+    // The proof is newer than the export, so the export's older price is not the seller's edit.
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { inSync: 3, foreignEdit: 0 } });
+  });
+
+  it("does not report a quantity Chase Sets lowered through the extension as a missed sale", async () => {
+    const fixture = await installedPairRuntime();
+    const before = fixture.rows.map((row, index) => (index === 0 ? { ...row, totalQuantity: 7 } : row));
+    await persistExtensionRun("SYN-extension-first", 2, before, new Date(Date.now() - 3_600_000));
+    await fixture.captureDrop();
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { missedSaleGaps: 1, inSync: 3 } });
+    await persistExtensionRun("SYN-extension-second", 3, fixture.rows.slice(0, 1), new Date());
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { missedSaleGaps: 0, inSync: 3 } });
+    expect(await pairFindings()).toEqual([{ open: false, safe_reason: "snapshot-quantity-drop-unaccounted" }]);
+  });
+
+  it("leaves a listing to the file import that changed it after the extension did", async () => {
+    const fixture = await installedPairRuntime();
+    const older = fixture.rows.map((row) => ({ ...row, priceAmountMinor: 1200, priceAmountText: "12.00" }));
+    await pools.channels.query("UPDATE channel_sync_runs SET sequence=9 WHERE run_id='SYN-applied'");
+    await persistExtensionRun("SYN-extension-older", 2, older, new Date());
+    await fixture.capture(older);
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { inSync: 0, foreignEdit: 3 } });
+  });
+
   it("N2 installed reader ignores unreferenced closed finding history", async () => {
     const fixture = await installedPairRuntime();
     await fixture.capture(fixture.rows);
@@ -5670,6 +5720,54 @@ async function persistAppliedMembership(rows: readonly ChannelInventorySnapshotR
     );
   }
   return members;
+}
+
+/** A run the seller's extension moved to Live, proven at `provenAt` or still waiting for its Live readback. */
+async function persistExtensionRun(
+  runId: string,
+  sequence: number,
+  rows: readonly ChannelInventorySnapshotRow[],
+  provenAt: Date | null,
+) {
+  await pools.channels.query(
+    `INSERT INTO channel_sync_runs
+    (run_id,revision,sequence,connection_id,provider_key,reservation_id,claimant_kind,claimant_id,lease_expires_at,
+     state,basis_kind,basis_digest,csv_header,member_count,member_digest,upload_attempted_at,upload_file_name,
+     staged_readback,move_attempted_at,live_readback,created_at,updated_at,last_stream_version)
+    VALUES ($1,1,$2,'connection-1','tcgplayer',$1,'connector','SYN-connector',$3::timestamptz,$4,'connector-readback',
+      $5,'[]',$6,$5,$3::timestamptz,'SYN-upload.csv','{}',$3::timestamptz,$7::jsonb,$3::timestamptz,$3::timestamptz,1)`,
+    [
+      runId,
+      sequence,
+      (provenAt ?? new Date()).toISOString(),
+      provenAt ? "applied" : "awaiting-live-verification",
+      fingerprint("a"),
+      rows.length,
+      provenAt ? "{}" : null,
+    ],
+  );
+  for (const [ordinal, row] of rows.entries()) {
+    const name = ["repairable", "foreign", "structural"][ordinal]!;
+    await pools.channels.query(
+      `INSERT INTO channel_sync_run_rows
+      (run_id,operation_id,ordinal,reservation_id,attempt_id,claim_generation,channel_listing_id,listing_id,
+       desired_state_sequence,listing_revision,payload_digest,member_kind,external_key,condition_text,
+       basis_total_quantity,basis_price_amount_minor,target_quantity,target_price_amount_minor,csv_row_json)
+      VALUES ($1,$2,$3,$1,$2,1,$4,$5,1,1,$6,'composed',$7,$8,0,1,$9,$10,'{}')`,
+      [
+        runId,
+        `${runId}-${ordinal}`,
+        ordinal,
+        `channel-${name}`,
+        `listing-${name}`,
+        fingerprint("1"),
+        row.externalKey,
+        row.conditionText,
+        row.totalQuantity,
+        row.priceAmountMinor,
+      ],
+    );
+  }
 }
 
 async function seedAgeConnection(at: Date) {

@@ -4,14 +4,22 @@ import type { ChannelPublicationDraft } from "../../publication-port/domain/cont
 import { assertChannelPublicationDraft } from "../../publication-port/domain/validation";
 import type { EnqueueOutboundOperation } from "../../outbound-sync/domain/contracts";
 import { createHash } from "node:crypto";
-import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
-import type { ChannelInventorySnapshotRow } from "../../tcgplayer-csv/domain/contracts";
+import { parseTcgplayerExternalListingId, tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
+import type { ChannelInventorySnapshotRow, ExtensionLiveChange } from "../../tcgplayer-csv/domain/contracts";
 import type { ChannelDriftObservation, ClaimedChannelStateRead, ChannelObservedMaterial } from "../domain/contracts";
 import { localRowCountsAgree } from "../domain/classification";
 
 export const CHANNEL_OBSERVED_MATERIAL_SCHEME = "channels.claimed-live-material/v1";
 
-export function observedMaterialFingerprint(row: ChannelInventorySnapshotRow): string {
+/** How far an extension's clock may run ahead of the server's, which records when a change was proven. */
+const extensionClockSkewMs = 300_000;
+
+export function observedMaterialFingerprint(
+  row: Pick<
+    ChannelInventorySnapshotRow,
+    "externalKey" | "conditionText" | "currency" | "priceAmountMinor" | "totalQuantity"
+  >,
+): string {
   return createHash("sha256")
     .update(
       JSON.stringify([
@@ -70,9 +78,23 @@ export function indexClaimedMaterial(
           },
     );
   }
+  const extensionChanges = new Map(
+    source.extensionChanges?.changes.map((change) => [change.materialIdentity, change] as const),
+  );
+  for (const [identity, change] of extensionChanges) {
+    if (change.provenAt === null) {
+      // Nobody knows which values an unproven change left, so this listing cannot be compared.
+      if (items.has(identity)) items.set(identity, null);
+    } else if (!capturedAfter(source.extensionChanges!.capturedAt, change.provenAt)) {
+      // The Live readback that proved the change is newer than this export.
+      items.set(identity, provenMaterial(change));
+    }
+  }
   return {
     sourceAuthority: authority,
     items,
+    extensionChanges,
+    sentByListing: new Map(source.extensionChanges?.changes.map((change) => [change.channelListingId, change])),
     appliedChannelListingIds: new Set(source.appliedChannelListingIds),
     appliedMaterialIdentities: source.appliedMaterialIdentities
       ? new Map(source.appliedMaterialIdentities.map((member) => [member.channelListingId, member.materialIdentity]))
@@ -85,7 +107,38 @@ export type ClaimedMaterialIndex = Readonly<{
   items: ReadonlyMap<string, ChannelObservedMaterial | null>;
   appliedChannelListingIds: ReadonlySet<string>;
   appliedMaterialIdentities: ReadonlyMap<string, string> | null;
+  /** The newest extension change behind each material identity. */
+  extensionChanges: ReadonlyMap<string, ExtensionLiveChange>;
+  sentByListing: ReadonlyMap<string, ExtensionLiveChange>;
 }>;
+
+function capturedAfter(capturedAt: string, provenAt: string): boolean {
+  return Date.parse(capturedAt) - extensionClockSkewMs >= Date.parse(provenAt);
+}
+
+function provenMaterial(change: ExtensionLiveChange): ChannelObservedMaterial | null {
+  const reference = parseTcgplayerExternalListingId(change.materialIdentity);
+  if (!reference) return null;
+  return {
+    present: true,
+    revision: null,
+    materialIdentity: change.materialIdentity,
+    price: { amountMinor: change.priceAmountMinor, currency: "USD" },
+    quantity: change.quantity,
+    fingerprint: observedMaterialFingerprint({
+      ...reference,
+      currency: "USD",
+      priceAmountMinor: change.priceAmountMinor,
+      totalQuantity: change.quantity,
+    }),
+  };
+}
+
+/** Whether Chase Sets may have changed this listing since `capturedAt`, so a quantity drop since then can be its own. */
+export function extensionChangedSince(source: ClaimedMaterialIndex, identity: string, capturedAt: string): boolean {
+  const change = source.extensionChanges.get(identity);
+  return change !== undefined && (change.provenAt === null || !capturedAfter(capturedAt, change.provenAt));
+}
 
 export function resolveClaimedMaterial(
   listing: Pick<
@@ -93,7 +146,7 @@ export function resolveClaimedMaterial(
     "channelListingId" | "expectedPrice" | "externalListingId" | "externalOfferId"
   >,
   source: ClaimedMaterialIndex | null,
-): Pick<ChannelDriftObservation, "observed" | "sourceAuthority" | "expectedMaterialIdentity"> {
+): Pick<ChannelDriftObservation, "observed" | "sourceAuthority" | "expectedMaterialIdentity" | "lastSent"> {
   const unavailable = {
     observed: { present: false },
     sourceAuthority: { kind: "declared-incomplete", reason: "claimed-material-unavailable" },
@@ -117,6 +170,7 @@ export function resolveClaimedMaterial(
     observed,
     sourceAuthority: source.sourceAuthority,
     expectedMaterialIdentity: listing.externalListingId,
+    lastSent: source.sentByListing.get(listing.channelListingId) ?? null,
   };
 }
 

@@ -198,7 +198,12 @@ describe("claimed-reconcile-production-day-after", () => {
   });
 
   const readManaged = async (
-    options: Readonly<{ storedRows: number; appliedRows?: readonly object[]; maxAppliedRows?: number }>,
+    options: Readonly<{
+      storedRows: number;
+      appliedRows?: readonly object[];
+      sentRows?: readonly object[];
+      maxAppliedRows?: number;
+    }>,
   ) => {
     const keyReads: unknown[] = [];
     const db = {
@@ -237,6 +242,7 @@ describe("claimed-reconcile-production-day-after", () => {
             ],
           };
         if (sql.includes("WITH ranked")) return { rows: options.appliedRows ?? [] };
+        if (sql.includes("WITH newest")) return { rows: options.sentRows ?? [] };
         throw new Error(`unexpected-sql: ${sql.slice(0, 60)}`);
       }),
     } as unknown as PgQueryable;
@@ -278,6 +284,44 @@ describe("claimed-reconcile-production-day-after", () => {
     expect(
       (await readManaged({ storedRows: 250_000, appliedRows: two, maxAppliedRows: 1 })).source.sourceAuthority,
     ).toEqual({ kind: "declared-incomplete", reason: "applied-membership-unavailable" });
+    const sent = ["channel-1", "channel-2"].map((id) => ({
+      channel_listing_id: id,
+      external_key: "product:90000001",
+      condition_text: "Near Mint",
+      target_quantity: 2,
+      target_price_amount_minor: "1000",
+      proven_at: to,
+    }));
+    expect(
+      (await readManaged({ storedRows: 250_000, sentRows: sent, maxAppliedRows: 1 })).source.sourceAuthority,
+    ).toEqual({ kind: "declared-incomplete", reason: "applied-membership-unavailable" });
+  });
+
+  it("counts a listing the extension put on the channel as applied and reads its row", async () => {
+    const { source, keyReads } = await readManaged({
+      storedRows: 250_000,
+      sentRows: [
+        {
+          channel_listing_id: "channel-sent",
+          external_key: "90000003",
+          condition_text: "Near Mint",
+          target_quantity: 4,
+          target_price_amount_minor: "1250",
+          proven_at: new Date(to),
+        },
+      ],
+    });
+    const materialIdentity = "tcgplayer:8:90000003:9:Near Mint";
+    expect(keyReads).toEqual([
+      ["90000001", "product:90000001", "90000002", "product:90000002", "90000003", "product:90000003"],
+    ]);
+    expect(source.appliedMaterialIdentities).toEqual([{ channelListingId: "channel-sent", materialIdentity }]);
+    expect(source.extensionChanges).toEqual({
+      capturedAt: to,
+      changes: [
+        { channelListingId: "channel-sent", materialIdentity, provenAt: to, priceAmountMinor: 1250, quantity: 4 },
+      ],
+    });
   });
 });
 

@@ -7,6 +7,7 @@ import type {
   ChannelInventorySnapshotRow,
   ChannelSyncRun,
   ChannelSyncRunMember,
+  ExtensionLiveChange,
   ManualClaimLeasePolicySnapshot,
   TcgplayerLocalRefusalReason,
 } from "../domain/contracts";
@@ -81,6 +82,48 @@ export async function readAppliedListingMembership(
     });
   }
   return result;
+}
+
+/**
+ * Reads each listing whose newest change on Live came from the seller's extension, oldest change first. A listing
+ * a file import changed since is left to `readAppliedListingMembership`. Returns null past `maxRows` listings.
+ */
+export async function readExtensionLiveChanges(
+  db: PgQueryable,
+  input: Readonly<{ connectionId: string; maxRows: number }>,
+): Promise<readonly ExtensionLiveChange[] | null> {
+  assertClosedRecord(input, ["connectionId", "maxRows"], "extension live changes input");
+  assertBoundedText(input.connectionId, "connectionId");
+  assertSafeInteger(input.maxRows, 1, tcgplayerLocalSnapshotRowCeiling, "maxRows");
+  const result = await db.query<{
+    channel_listing_id: string;
+    external_key: string;
+    condition_text: string | null;
+    target_quantity: number;
+    target_price_amount_minor: string | number;
+    proven_at: string | Date | null;
+  }>(
+    `WITH newest AS (
+       SELECT DISTINCT ON (member.channel_listing_id)
+         member.channel_listing_id,member.external_key,member.condition_text,member.target_quantity,
+         member.target_price_amount_minor,run.basis_kind,run.sequence,
+         CASE WHEN run.state='applied' THEN run.updated_at END AS proven_at
+       FROM channel_sync_runs AS run JOIN channel_sync_run_rows AS member USING (run_id)
+       WHERE member.member_kind<>'refused' AND run.connection_id=$1
+         AND (run.state='applied' OR run.move_attempted_at IS NOT NULL)
+       ORDER BY member.channel_listing_id,run.sequence DESC,member.desired_state_sequence DESC
+     ) SELECT channel_listing_id,external_key,condition_text,target_quantity,target_price_amount_minor,proven_at
+       FROM newest WHERE basis_kind='connector-readback' ORDER BY sequence,channel_listing_id LIMIT $2`,
+    [input.connectionId, input.maxRows + 1],
+  );
+  if (result.rows.length > input.maxRows) return null;
+  return result.rows.map((row) => ({
+    channelListingId: row.channel_listing_id,
+    materialIdentity: tcgplayerExternalListingId(row.external_key, row.condition_text),
+    provenAt: row.proven_at === null ? null : new Date(row.proven_at).toISOString(),
+    priceAmountMinor: number(row.target_price_amount_minor),
+    quantity: number(row.target_quantity),
+  }));
 }
 
 /**

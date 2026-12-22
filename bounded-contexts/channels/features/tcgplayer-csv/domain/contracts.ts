@@ -385,3 +385,13 @@ export class ChannelSyncRunError extends Error {
     this.name = "ChannelSyncRunError";
   }
 }
+
+/** The newest change Chase Sets moved to Live for one listing through the seller's extension. */
+export type ExtensionLiveChange = Readonly<{
+  channelListingId: string;
+  materialIdentity: string;
+  /** When a Live readback proved the change; null while its result is unproven. */
+  provenAt: string | null;
+  priceAmountMinor: number;
+  quantity: number;
+}>;
