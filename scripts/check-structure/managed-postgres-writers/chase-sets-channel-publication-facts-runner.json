@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner",
+  "holds": "The Channels publication facts runner holds the version-guarded writes of Channels' Catalog category and external reference, Inventory item, hold and allocation, and Marketplace listing and seller availability facts, and reads the shared Fact.",
+  "manifest": "11750778c2f3f84411d2e4e5fff0fd13af80baee465b1dec7ef9e2fe772e8f2a",
+  "consumers": {
+    "examples/channel_publication_facts_runner_parity.rs": "4bb40d5395c665d7fa43b3a18a196d041dee7daad90061bcf02a4c4dc51553c9",
+    "src/lib.rs": "4c94cfcb3c8a1ff30d4be346331abf03b6e419f7db992302389241439e0f19fe",
+    "src/postgres.rs": "6c172c1ea39d8f8549c4211a307ff532abea248bbe06e73ddab5432f782027d9",
+    "src/tests.rs": "50ccdb68fabf70270e8a52603be375ff86a7dc58b5586f77c93364120628a931"
+  }
+}
