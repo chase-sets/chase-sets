@@ -405,12 +405,13 @@ describe("Discovery category host configuration", () => {
       "marketplace",
       "channels",
       "commercial-terms",
+      "customer-feedback",
+      "notifications",
       "fulfillment",
       "pricing",
       "public-presence",
       "settlement",
       "auth",
-      "customer-feedback",
     ]);
     expect(loadDiscoveryCategoryHostUrls({ BOOTSTRAP_DATABASE_URL_INVENTORY: ` ${inventory} ` }).inventory).toBe(
       inventory,
