@@ -60,7 +60,7 @@ describe("release health flake digest", () => {
     expect(workflow).toContain("artifacts/release-health/ci-flake-digest-issue.md");
     expect(workflow).toContain('--artifact-producer-outcome "${{ steps.artifact.outcome }}"');
     expect(workflow).toContain("--validate-payloads true");
-    expect(workflow).toContain("path: artifacts/release-health/ci-flake-digest*");
+    expect(workflow).toContain("path: artifacts/release-health/ci-flake-digest.json");
     expect(workflow).toContain("--producer-job digest");
     expect(workflow).toContain("--producer-step artifact");
     expect(workflow).not.toContain("gh issue create");
