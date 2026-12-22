@@ -5,9 +5,9 @@
   "consumers": {
     "examples/channel_publication_facts_runner_parity.rs": "f3cb39a44e517d90ce6f56cb9a03610a29c7886e19a97af816810ba975380bac",
     "src/lib.rs": "88f5f45149fd66ef65e514e043b6c57252a0fcee06de9ad86b387883cfd15b2f",
-    "src/postgres.rs": "e76099ed38a433445210949369ef519fc440ba9a8dad47d301b9fe65f318090f",
-    "src/state.rs": "34fbfd5f2f516d96036e1ec13eb39d03472ffaf533ee351bbe31ea2d1cf104a8",
-    "src/state_tests.rs": "54bbe2e28c00b62de8112ee580afffb7ee0282383acb5835473509a103419a3f",
+    "src/postgres.rs": "7b5deb0025c2b5d2006d77b68d108528b4aee42679b06afc40b6818787c0cc0e",
+    "src/state.rs": "9c0e4d820152edd8131f84cbf89c6b41272cb6aa04babb657c153efa93fd72c7",
+    "src/state_tests.rs": "f3a7f2ae47a826d0a6865bdfd7d2ca309e2fe8aadc81605b28df584d282a9ee8",
     "src/tests.rs": "ae308c227603c56fa112fe687a18c35613f94daafb8a6494af433f5639a5e15a"
   }
 }

@@ -421,7 +421,11 @@ fn a_configuration_fact_binds_its_settings_and_mappings() {
             },
         ]
     );
-    for none in [json!({}), json!({"candidates": {"0": {}}}), json!({"candidates": []})] {
+    for none in [
+        json!({}),
+        json!({"candidates": {"0": {}}}),
+        json!({"candidates": []}),
+    ] {
         assert_eq!(planned(recorded, none), Ok(vec![]));
     }
     assert_eq!(
@@ -489,10 +493,7 @@ fn a_link_fact_binds_its_desired_state() {
     );
     assert_eq!(
         one("channel-listing.publication-blocked", link),
-        (
-            BLOCKED_SQL,
-            vec![s("c"), s("l"), s("k"), s(r#"["r"]"#)]
-        )
+        (BLOCKED_SQL, vec![s("c"), s("l"), s("k"), s(r#"["r"]"#)])
     );
 }
 
@@ -513,23 +514,71 @@ fn a_publication_writes_its_operation_then_its_link() {
     };
     let succeeded = json!({"kind": "succeeded", "externalListingId": "e", "externalOfferId": null, "providerRevision": 5});
     let hash = json!({"reportedDesiredStateHash": "h"});
-    let bound = r#"{"channelListingId":"k","desiredStateHash":"h","listingRevision":2,"sequence":3}"#;
+    let bound =
+        r#"{"channelListingId":"k","desiredStateHash":"h","listingRevision":2,"sequence":3}"#;
     let unhashed = r#"{"channelListingId":"k","listingRevision":2,"sequence":3}"#;
     let adopted = json!({"reportedDesiredStateHash": "h", "adoption": "identity-adopted"});
     let pushed = vec![s("e"), None, s("5")];
     for (outcome, extra, sql, reported_values, binding) in [
-        (succeeded.clone(), hash.clone(), PUBLISHED_SQL, pushed.clone(), bound),
-        (succeeded.clone(), json!({"adoption": "other"}), PUBLISHED_SQL, pushed.clone(), unhashed),
+        (
+            succeeded.clone(),
+            hash.clone(),
+            PUBLISHED_SQL,
+            pushed.clone(),
+            bound,
+        ),
+        (
+            succeeded.clone(),
+            json!({"adoption": "other"}),
+            PUBLISHED_SQL,
+            pushed.clone(),
+            unhashed,
+        ),
         (succeeded, adopted.clone(), ADOPTED_SQL, pushed, bound),
-        (json!({"kind": "rejected", "code": "c1"}), adopted, FAILED_SQL, vec![s("c1")], bound),
-        (json!({"kind": "rejected"}), hash.clone(), FAILED_SQL, vec![None], bound),
-        (json!({"kind": "timed-out", "code": []}), hash.clone(), FAILED_SQL, vec![s("outcome-unknown")], bound),
-        (json!("succeeded"), hash.clone(), FAILED_SQL, vec![s("outcome-unknown")], bound),
-        (json!({"kind": ["succeeded"]}), hash, FAILED_SQL, vec![s("outcome-unknown")], bound),
+        (
+            json!({"kind": "rejected", "code": "c1"}),
+            adopted,
+            FAILED_SQL,
+            vec![s("c1")],
+            bound,
+        ),
+        (
+            json!({"kind": "rejected"}),
+            hash.clone(),
+            FAILED_SQL,
+            vec![None],
+            bound,
+        ),
+        (
+            json!({"kind": "timed-out", "code": []}),
+            hash.clone(),
+            FAILED_SQL,
+            vec![s("outcome-unknown")],
+            bound,
+        ),
+        (
+            json!("succeeded"),
+            hash.clone(),
+            FAILED_SQL,
+            vec![s("outcome-unknown")],
+            bound,
+        ),
+        (
+            json!({"kind": ["succeeded"]}),
+            hash,
+            FAILED_SQL,
+            vec![s("outcome-unknown")],
+            bound,
+        ),
     ] {
         let hash = (binding == bound).then(|| "h".to_owned());
         let operation = vec![s("op"), s("k"), s("3"), s("2"), hash];
-        let link = [vec![s("k"), s("op")], reported_values, vec![s(binding), s(AT), s("4")]].concat();
+        let link = [
+            vec![s("k"), s("op")],
+            reported_values,
+            vec![s(binding), s(AT), s("4")],
+        ]
+        .concat();
         assert_eq!(
             reported(outcome, extra),
             Ok(vec![
@@ -587,8 +636,14 @@ fn a_reconciliation_fact_binds_its_run() {
 #[test]
 fn a_null_member_quarantines_and_an_uncoerced_one_stalls() {
     for (kind, member) in [
-        ("channel-publication-configuration.settings-replaced", "settings"),
-        ("channel-publication-configuration.shipped-message-replaced", "shippedMessage"),
+        (
+            "channel-publication-configuration.settings-replaced",
+            "settings",
+        ),
+        (
+            "channel-publication-configuration.shipped-message-replaced",
+            "shippedMessage",
+        ),
         ("channel-listing.publication-recorded", "outcome"),
         ("channel-listing-reconciliation.run-settled", "outcome"),
     ] {
@@ -607,8 +662,16 @@ fn a_null_member_quarantines_and_an_uncoerced_one_stalls() {
         Err(Stop::Poison)
     );
     for (kind, payload, member) in [
-        ("connection.connected", json!({"accountId": {}}), "accountId"),
-        ("connection.paused", json!({"connectionId": []}), "connectionId"),
+        (
+            "connection.connected",
+            json!({"accountId": {}}),
+            "accountId",
+        ),
+        (
+            "connection.paused",
+            json!({"connectionId": []}),
+            "connectionId",
+        ),
         (
             "channel-publication-configuration.settings-replaced",
             json!({"settings": {"titlePrefix": []}}),
@@ -635,7 +698,11 @@ fn a_null_member_quarantines_and_an_uncoerced_one_stalls() {
             "code",
         ),
     ] {
-        assert_eq!(planned(kind, payload), Err(Stop::Coercion(member)), "{kind}");
+        assert_eq!(
+            planned(kind, payload),
+            Err(Stop::Coercion(member)),
+            "{kind}"
+        );
     }
     for kind in STATE_EVENT_TYPES {
         for payload in [Value::Null, json!("x"), json!([1])] {

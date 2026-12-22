@@ -310,10 +310,7 @@ pub(crate) fn plan(row: &Fact, kind: &str, data: &Members) -> Result<Vec<Stateme
             .filter_map(|(name, member)| Some((name.to_owned(), data.get(member)?.clone())))
             .collect();
             let binding = Some(js::stringify(&Value::Object(binding)));
-            let link = [
-                bind(data, "channelListingId")?,
-                bind(data, "operationId")?,
-            ];
+            let link = [bind(data, "channelListingId")?, bind(data, "operationId")?];
             let is = |members: &Members, name: &str, text: &str| {
                 members.get(name).and_then(Value::as_str) == Some(text)
             };

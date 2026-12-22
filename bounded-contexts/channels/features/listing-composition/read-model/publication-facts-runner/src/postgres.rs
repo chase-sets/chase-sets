@@ -1,6 +1,6 @@
 use crate::{
-    CATALOG_REPLAY, Group, INVENTORY_REPLAY, MARKETPLACE_REPLAY, STATE_REPLAY, Statement, Stop, plan,
-    state::OPERATION_BOUND_SQL,
+    CATALOG_REPLAY, Group, INVENTORY_REPLAY, MARKETPLACE_REPLAY, STATE_REPLAY, Statement, Stop,
+    plan, state::OPERATION_BOUND_SQL,
 };
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{

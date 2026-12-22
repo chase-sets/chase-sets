@@ -788,7 +788,12 @@ it.skipIf(!config)(
         // without a code, of an unknown outcome and delisted; an existing
         // listing managed, adopted and ended; a blocked Link composed later;
         // a publication whose Link is unknown.
-        const succeeded = { kind: "succeeded", externalListingId: "ext_1", externalOfferId: "off_1", providerRevision: 7 };
+        const succeeded = {
+          kind: "succeeded",
+          externalListingId: "ext_1",
+          externalOfferId: "off_1",
+          providerRevision: 7,
+        };
         await desired("chl_1");
         await recorded("chl_1", "op_1", succeeded);
         await recorded("chl_1", "op_1", { kind: "succeeded", externalListingId: "ext_2" }, { adoption: "other" });
@@ -910,7 +915,15 @@ it.skipIf(!config)(
           ["run_3", "failed", 0, false, "provider-down"],
           ["run_4", "failed", 0, false, null],
         ]);
-        expect(operations!.map((r) => r.operation_id)).toEqual(["op_1", "op_2", "op_3", "op_4", "op_5", "op_6", "op_7"]);
+        expect(operations!.map((r) => r.operation_id)).toEqual([
+          "op_1",
+          "op_2",
+          "op_3",
+          "op_4",
+          "op_5",
+          "op_6",
+          "op_7",
+        ]);
         console.info("a: every fact type, guards, options, bound types and filters");
 
         // Hand each leased checkpoint to the incumbent on the native target and back.
@@ -1064,19 +1077,19 @@ it.skipIf(!config)(
       expect(receipts).toEqual({
         catalog: [
           "empty=applied 0 0",
-          "a=applied 56 12",
+          "a=applied 113 12",
           "b-incumbent=1",
-          "b-native=applied 62 1",
+          "b-native=applied 121 1",
           "f-steps=reset,completed",
           "f-incumbent=completed",
           'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
           "f-current=current",
-          "f-after=applied 62 0",
+          "f-after=applied 121 0",
           "g-steps=reset,completed",
-          "g-after=applied 62 0",
+          "g-after=applied 121 0",
           "s=page refused",
           "s-incumbent=1",
-          "d=applied 80 5",
+          "d=applied 149 5",
           'd-blocked=[["catalog.item-q2",0],["catalog.item-q3",1],["catalog.product-q1",0]]',
           "d-retry=still blocked",
           "d-retry-none=already resolved",
@@ -1087,19 +1100,19 @@ it.skipIf(!config)(
         ],
         inventory: [
           "empty=applied 0 0",
-          "a=applied 56 21",
+          "a=applied 113 21",
           "b-incumbent=1",
-          "b-native=applied 62 1",
+          "b-native=applied 121 1",
           "f-steps=reset,completed",
           "f-incumbent=completed",
           'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
           "f-current=current",
-          "f-after=applied 62 0",
+          "f-after=applied 121 0",
           "g-steps=reset,completed",
-          "g-after=applied 62 0",
+          "g-after=applied 121 0",
           "s=page refused",
           "s-incumbent=1",
-          "d=applied 80 5",
+          "d=applied 149 5",
           'd-blocked=[["inventory.channel-stock-allocation-q2",0],["inventory.channel-stock-allocation-q3",0],["inventory.item-q1",1]]',
           "d-retry=still blocked",
           "d-retry-none=already resolved",
@@ -1110,25 +1123,48 @@ it.skipIf(!config)(
         ],
         marketplace: [
           "empty=applied 0 0",
-          "a=applied 56 22",
+          "a=applied 113 22",
           "b-incumbent=1",
-          "b-native=applied 62 1",
+          "b-native=applied 121 1",
           "f-steps=reset,completed",
           "f-incumbent=completed",
           'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
           "f-current=current",
-          "f-after=applied 62 0",
+          "f-after=applied 121 0",
           "g-steps=reset,completed",
-          "g-after=applied 62 0",
+          "g-after=applied 121 0",
           "s=page refused",
           "s-incumbent=1",
-          "d=applied 80 5",
+          "d=applied 149 5",
           'd-blocked=[["marketplace.listing-q1",1],["marketplace.listing-q2",0],["marketplace.seller-listing-availability-q3",0]]',
           "d-retry=still blocked",
           "d-retry-none=already resolved",
           "d-retry-incumbent=still-blocked",
           "e-steps=reset,recovery stalled",
           "e-incumbent=Projection group 'channels.channel-marketplace-publication-facts' cannot complete rebuild with blocked streams.",
+          'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+        ],
+        channels: [
+          "empty=applied 0 0",
+          "a=applied 113 57",
+          "b-incumbent=1",
+          "b-native=applied 121 1",
+          "f-steps=reset,completed",
+          "f-incumbent=completed",
+          'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+          "f-current=current",
+          "f-after=applied 121 0",
+          "g-steps=reset,completed",
+          "g-after=applied 121 0",
+          "s=page refused",
+          "s-incumbent=1",
+          "d=applied 149 9",
+          'd-blocked=[["channels.channel-listing-q1",1],["channels.channel-listing-q4",0],["channels.channel-listing-q5",0],["channels.channel-listing-reconciliation-scope-q7",0],["channels.channel-publication-configuration-q2",0],["channels.channel-publication-configuration-q3",0],["channels.connection-q6",0]]',
+          "d-retry=still blocked",
+          "d-retry-none=already resolved",
+          "d-retry-incumbent=still-blocked",
+          "e-steps=reset,recovery stalled",
+          "e-incumbent=Projection group 'channels.channel-owned-publication-state' cannot complete rebuild with blocked streams.",
           'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
         ],
       });
