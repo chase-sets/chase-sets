@@ -66,10 +66,11 @@ the shared runner's `postgres::append`.
 against the incumbent's own subscription runner and Identity services on
 separate schemas of one disposable database. It compares every column of the
 target's events except the ids and times each appender makes for itself, the
-stream heads, the row count of every Identity table, the ledger, the checkpoint and the quarantine through:
+stream heads, the row count of every Identity table, the ledger, the checkpoint
+and the quarantine through:
 
-- a redaction and the positions the native ledger records for it, its repeat, a later action after the owner took a new name, and a
-  traced fact
+- a redaction and the positions the native ledger records for it, its repeat, a
+  later action after the owner took a new name, and a traced fact
 - names set after the action, in its millisecond and a fraction of one before it
 - accounts suspended, reactivated, badged, closed, missing, of another tenant,
   stored under another id and stored without a legal name

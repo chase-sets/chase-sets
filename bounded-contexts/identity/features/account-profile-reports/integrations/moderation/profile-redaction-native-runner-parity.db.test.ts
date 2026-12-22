@@ -874,7 +874,38 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        "a=applied 21 20",
+        "a-outputs=[2,0,0,2,0,2,2,0,0,0,0,0,0,2,2,0,0,0,0,0]",
+        "b-incumbent=1",
+        "b-native=applied 24 2",
+        "w=applied 27 3",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 27 0",
+        "g-steps=reset,completed",
+        "g-after=applied 27 0",
+        "t-stalled=page refused",
+        "t-corrected=applied 28 1",
+        "t-badge=page refused",
+        "t-badge-corrected=applied 29 1",
+        "h=applied 31 2",
+        "d=applied 40 9",
+        "d-blocked=[[20,0],[21,1],[22,0],[23,0],[24,0],[25,0],[26,0],[27,0]]",
+        "d-retry=still blocked",
+        "d-retry-incumbent=still-blocked",
+        "d-retry-none=already resolved",
+        "d-late-21=resolved",
+        "d-late-incumbent-21=resolved",
+        "d-late-27=resolved",
+        "d-late-incumbent-27=resolved",
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'identity.identity-profile-redaction-reaction' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       listener.release();
       await closeMultiContextTestPools(pools);
