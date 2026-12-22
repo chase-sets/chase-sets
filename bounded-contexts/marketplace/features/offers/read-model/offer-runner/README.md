@@ -78,9 +78,12 @@ a replay writes today's values over the retained patch of an old fact.
 
 `context.json` resets the group at revision 4 by truncating the three pages.
 The outbox is kept, and a replay rewrites its rows by position and patch key
-and sends their wake hints again. A foreign key onto any of the three from a table outside the group
-refuses the native truncate, where the incumbent would reset the referencing
-table's group with it. No such table exists today.
+and sends their wake hints again. A foreign key onto any of the three from a
+table outside the group refuses the native truncate, where the incumbent would
+reset the referencing table's group with it. No such table exists today. The
+three are UNLOGGED, so a crash or failover empties them and the group replays
+from the start: through the native recovery once an environment lists the group,
+and through the incumbent's own recovery until then.
 
 ## Quarantine
 
@@ -93,14 +96,15 @@ sides and writes and patches nothing; a transient SQLSTATE retries.
 ## Differences from the incumbent
 
 Each of these stalls the group without writing, so it needs a handback to
-pass; the incumbent applies it:
+pass:
 
 - a payload that is not an object (the incumbent's page read refuses it
   itself);
 - a bind that is an array or object other than the options and the shipping
   destination (node-postgres sends a PostgreSQL array literal or
   `JSON.stringify` text in JavaScript's member order);
-- an offer id that is a number or boolean on a fact that patches;
+- an offer id that is a number or boolean on a fact that patches. The
+  incumbent applies it, or quarantines it where a seller's Match is removed;
 - a number beyond the double range (`1e400`) in a fact payload, which does
   not parse.
 
@@ -124,8 +128,9 @@ and replay, operator rebuild, a foreign-key dependent, thrown and rejected
 facts with their retries, and the stalls. The native checkpoint is pinned through
 the receipts; the two sides' checkpoints are not compared.
 
-Buyers' and sellers' offer screens read these pages and follow these patches,
-and offer commands check the seller controls (`read-model/queries.ts`). A native
-stall or handback lag shows them older offers. Cut it over with the runbook's
-readiness fingerprint and handback rehearsal, and check that an open buyer and
-seller screen follow a price change under each runner.
+Buyers' and sellers' offer screens read the offer and decline pages
+(`read-model/queries.ts`) and follow these patches, so a native stall or
+handback lag shows them older offers. Nothing reads the controls page today. Cut
+it over with the runbook's readiness fingerprint and handback rehearsal, and
+check that an open buyer and seller screen follow a price change under each
+runner.

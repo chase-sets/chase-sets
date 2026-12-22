@@ -797,6 +797,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_marketplace_managed_offer_runner::REPLAY.subscription,
             chase_sets_marketplace_managed_offer_runner::STREAM_PREFIXES,
         ),
+        // The Marketplace offer group reads its own context.
+        (
+            "offer",
+            chase_sets_marketplace_offer_runner::REPLAY.subscription,
+            chase_sets_marketplace_offer_runner::STREAM_PREFIXES,
+        ),
         // The Pricing recommendation group reads its own context.
         (
             "recommendation",

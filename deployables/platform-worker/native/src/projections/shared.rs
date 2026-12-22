@@ -345,6 +345,8 @@ groups! {
         streams: chase_sets_marketplace_offer_policy_runner::STREAM_PREFIXES;
     "managed-offer" => chase_sets_marketplace_managed_offer_runner,
         streams: chase_sets_marketplace_managed_offer_runner::STREAM_PREFIXES;
+    "offer" => chase_sets_marketplace_offer_runner,
+        streams: chase_sets_marketplace_offer_runner::STREAM_PREFIXES;
     "review-hold" => chase_sets_marketplace_review_hold_runner,
         streams: chase_sets_marketplace_review_hold_runner::STREAM_PREFIXES;
     "review" => chase_sets_marketplace_review_runner,

@@ -345,6 +345,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/marketplace/features/offer-payment-authorization/read-model/offer-payment-authorization-runner",
   "bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runner",
   "bounded-contexts/marketplace/features/offers/read-model/managed-offer-runner",
+  "bounded-contexts/marketplace/features/offers/read-model/offer-runner",
   "bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner",
   "bounded-contexts/marketplace/features/reviews/integrations/source/review-source-runner",
   "bounded-contexts/marketplace/features/reviews/read-model/review-hold-runner",
