@@ -43,7 +43,7 @@ fn status_word(t: ChannelsMsg, status: &str) -> &str {
 }
 
 /// A sales channel's name.
-fn provider_word(t: ChannelsMsg, key: &str) -> &str {
+pub(super) fn provider_word(t: ChannelsMsg, key: &str) -> &str {
     match key {
         "tcgplayer" => t.connections_provider_name_tcgplayer(),
         "ebay" => t.connections_provider_name_ebay(),
@@ -905,7 +905,7 @@ const PERMISSIONS: [&str; 6] = [
     "sell.inventory",
     "sell.inventory.readonly",
     "sell.listing.read",
-    "sell.fulfillment.readonly",
+    "sell.fulfillment",
 ];
 
 /// What consent asks for: what each permission allows, the scopes themselves folded (open when one

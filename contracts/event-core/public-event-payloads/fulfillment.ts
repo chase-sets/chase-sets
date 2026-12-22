@@ -90,6 +90,9 @@ export type ChannelPackageWriteBackPayload = ChannelPackageLifecycleBase &
     operationId?: string;
   }>;
 
+/** The channels Chase Sets can mark an order shipped on. */
+export type TrackedChannel = "tcgplayer" | "ebay";
+
 export type ChannelPackageWriteBackRetryQueuedPayload = ChannelPackageLifecycleBase &
   Readonly<{
     recordId: string;
@@ -98,7 +101,7 @@ export type ChannelPackageWriteBackRetryQueuedPayload = ChannelPackageLifecycleB
     attemptKey: string;
     kind: "tracking" | "shipped-no-tracking";
     connectionId: string;
-    providerKey: "tcgplayer";
+    providerKey: TrackedChannel;
     carrierName?: string;
     trackingIdentifier?: string;
     publicTrackingUrl?: string | null;

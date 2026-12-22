@@ -78,6 +78,30 @@ async function crashThenResume(
 }
 
 describe("tcgplayer-live-export-crash-matrix", () => {
+  it("lets a slow upload use the rest of the export's budget", async () => {
+    const f = await liveExportFixture();
+    const claim = await f.claim();
+    const { budgetMs, postTimeoutMs } = claim.operations[0]!.payload.bounds;
+    const timers: { ms: number; controller: AbortController }[] = [];
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const controller = new AbortController();
+      timers.push({ ms, controller });
+      return controller.signal;
+    });
+    const pass = (elapsed: number) =>
+      timers.filter(({ ms }) => ms <= elapsed).forEach(({ controller }) => controller.abort());
+    const cut: boolean[] = [];
+    f.platform.ingest = async (_body, signal) => {
+      for (const elapsed of [postTimeoutMs, budgetMs - 1, budgetMs]) {
+        pass(elapsed);
+        cut.push(signal.aborted);
+      }
+      return new Response("{}", { status: 202 });
+    };
+    f.platform.claims.push(claim);
+    await f.coordinator().coordinate(f.input);
+    expect(cut).toEqual([false, false, true]);
+  });
   it("before fetch: the member stays prepared and the next coordinate dispatches once", async () => {
     let crashed = false;
     const { f, row } = await crashThenResume(() => {}, "worker-restart", {

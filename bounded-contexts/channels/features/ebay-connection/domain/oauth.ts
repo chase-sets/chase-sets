@@ -24,15 +24,16 @@ export function hashOAuthState(state: string) {
 }
 // Publication also reads the seller's whole active listing census, including
 // listings made in Seller Hub or older tools, so Chase Sets never lists a second
-// copy of stock that is already live, and reads the seller's orders so an eBay sale
-// takes its stock out everywhere. A grant without `listingCensus` keeps unlinked
-// stock held, and one without `orders` reads no sales, until the seller reconnects.
+// copy of stock that is already live. It reads the seller's orders so an eBay sale
+// takes its stock out everywhere, and marks an order shipped with its tracking number.
+// A grant without `listingCensus` keeps unlinked stock held, and one without `orders`
+// reads no sales, until the seller reconnects.
 export function scopesForCapabilities(publication: boolean): readonly string[] {
   return [
     "commerce.identity.readonly",
     "sell.account.readonly",
     "sell.inventory.readonly",
-    ...(publication ? ["sell.inventory", "sell.listing.read", "sell.fulfillment.readonly"] : []),
+    ...(publication ? ["sell.inventory", "sell.listing.read", "sell.fulfillment"] : []),
   ].map((scope) => `https://api.ebay.com/oauth/api_scope/${scope}`);
 }
 export const capabilitiesForConsent = (publication: boolean) => [

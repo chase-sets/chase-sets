@@ -8,6 +8,7 @@ import {
   type EbayOrders,
   type EbayOrderWindow,
 } from "../domain/orders";
+import { ebayListsShipment, ebayShipmentBody, EbayShipmentRefused, type EbayShipment } from "../domain/shipped";
 import { parseEbayOpenOrders, parseEbayShipTo, type EbayOpenOrder } from "../domain/shipping";
 
 /**
@@ -79,6 +80,62 @@ export const readEbayShipTo = (
   signal: AbortSignal,
 ) => readOrders(transport, grant, { orderIds: orderIds.join(",") }, parseEbayShipTo, signal);
 
+/**
+ * Marks an order shipped with its tracking number. Safe to repeat: eBay is first asked whether it
+ * already has it, because an earlier answer may have been lost.
+ */
+export async function tellEbayShipped(
+  transport: typeof fetch,
+  grant: EbayGrant,
+  shipment: EbayShipment,
+  signal: AbortSignal,
+): Promise<void> {
+  const url = new URL(
+    `${ebayHosts(grant.environment).api}/sell/fulfillment/v1/order/${encodeURIComponent(shipment.orderId)}/shipping_fulfillment`,
+  );
+  const known = await shipmentAnswer(await ask(transport, url, grant.accessToken, signal));
+  if (ebayListsShipment(await readJson(known, ebayOrderReading.maximumPageBytes, signal), shipment.trackingNumber))
+    return;
+  const taken = await shipmentAnswer(
+    await ask(transport, url, grant.accessToken, signal, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(ebayShipmentBody(shipment)),
+    }),
+  );
+  await taken.body?.cancel();
+}
+
+/** Tells an answer that will not change from one worth asking for again. */
+async function shipmentAnswer(response: Response): Promise<Response> {
+  if (response.ok) return response;
+  await response.body?.cancel();
+  const { status } = response;
+  if (status === 401 || status === 408 || status === 409 || status === 429 || status >= 500)
+    throw new EbayOrderReadError("unavailable");
+  throw new EbayShipmentRefused(status === 403 ? "permission-needed" : status === 404 ? "order-not-found" : "refused");
+}
+
+async function ask(
+  transport: typeof fetch,
+  url: URL,
+  accessToken: string,
+  signal: AbortSignal,
+  { headers, ...init }: RequestInit = {},
+): Promise<Response> {
+  try {
+    return await transport(url, {
+      ...init,
+      signal,
+      redirect: "error",
+      cache: "no-store",
+      headers: { authorization: `Bearer ${accessToken}`, accept: "application/json", ...headers },
+    });
+  } catch {
+    throw new EbayOrderReadError("unavailable");
+  }
+}
+
 async function readPage(
   transport: typeof fetch,
   url: URL,
@@ -86,21 +143,15 @@ async function readPage(
   maximumBytes: number,
   signal: AbortSignal,
 ): Promise<unknown> {
-  let response: Response;
-  try {
-    response = await transport(url, {
-      signal,
-      redirect: "error",
-      cache: "no-store",
-      headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
-    });
-  } catch {
-    throw new EbayOrderReadError("unavailable");
-  }
+  const response = await ask(transport, url, accessToken, signal);
   if (!response.ok) {
     await response.body?.cancel();
     throw new EbayOrderReadError(response.status === 401 || response.status === 403 ? "access-denied" : "unavailable");
   }
+  return readJson(response, maximumBytes, signal);
+}
+
+async function readJson(response: Response, maximumBytes: number, signal: AbortSignal): Promise<unknown> {
   try {
     return await readEbayProviderJson(response, maximumBytes);
   } catch {

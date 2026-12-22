@@ -175,6 +175,15 @@
   gap: 0.5rem;
   margin-top: 0.5rem;
 }
+.attention {
+  margin: 0;
+  font-weight: 700;
+}
+.left {
+  display: grid;
+  gap: var(--space-2);
+  flex-basis: 100%;
+}
 .footer {
   margin: 0;
   color: var(--color-text-secondary);
