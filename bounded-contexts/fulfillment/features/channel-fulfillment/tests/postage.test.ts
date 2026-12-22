@@ -39,6 +39,7 @@ import { channelFulfillmentRecordId } from "../domain/record";
 import { buildChannelObservationHandlers, planChannelRecord } from "../integrations/observations";
 import { recordDispatchedEvent } from "../integrations/package-events";
 import { readChannelRecordSnapshot } from "../integrations/snapshot";
+import type { ChannelPackagePage } from "../read-model/package-projection";
 import type { ChannelRecordEntry } from "../read-model/pick-orders";
 import { accepted as fixture, labelPdf, ports } from "./fixtures";
 
@@ -427,14 +428,7 @@ function setup(
     combine?: boolean;
     /** Reads the addresses a channel keeps. */
     shipTo?: ChannelAddressPort["channelShipToResolver"];
-    packageState?: (
-      packageIds: readonly string[],
-    ) => Promise<
-      ReadonlyMap<
-        string,
-        { version: number; packing: "awaiting-packing" | "packing" | "packed"; dispatchedAt: string | null }
-      >
-    >;
+    packageState?: (packageIds: readonly string[]) => Promise<ReadonlyMap<string, ChannelPackagePage>>;
   } = {},
 ) {
   const { eventStore: store } = createInMemoryEventStore();
@@ -1754,6 +1748,8 @@ describe("combined packages and batch documents", () => {
 
   it("keeps dispatched orders out of postage selection while documents read them as shipped", async () => {
     const dispatched = new Set<string>();
+    let id = "";
+    let writeBacks: Pick<ChannelPackagePage["members"][number]["writeBacks"][number], "state" | "reason">[] = [];
     const test = setup({
       packageState: async (packageIds) =>
         new Map(
@@ -1763,11 +1759,26 @@ describe("combined packages and batch documents", () => {
               version: dispatched.has(packageId) ? 2 : 0,
               packing: "packed" as const,
               dispatchedAt: dispatched.has(packageId) ? "2026-12-14T12:01:00.000Z" : null,
+              trackingIdentifier: dispatched.has(packageId) ? "9400-dispatched" : null,
+              members: [
+                {
+                  recordId: id,
+                  externalOrderReference: "order-1",
+                  packedQuantityByLine: {},
+                  writeBacks: writeBacks.map((writeBack, index) => ({
+                    kind: "tracking" as const,
+                    labelReference: "label-dispatched",
+                    attemptKey: `try-${index}`,
+                    at: "2026-12-14T12:01:00.000Z",
+                    ...writeBack,
+                  })),
+                },
+              ],
             },
           ]),
         ),
     });
-    const id = await test.accept("parcel");
+    id = await test.accept("parcel");
     const { batch, preview } = await test.buyAll([id]);
     const streamId = recordPrefix + id;
     const history = await test.store.readStream({ streamId });
@@ -1791,7 +1802,28 @@ describe("combined packages and batch documents", () => {
     const documentsResult = await test.postage.documents(actor, context, preview.attempt);
     expect(documentsResult).not.toBeNull();
     const documents = documentsResult as PostageDocuments;
-    expect(documents.packages[0]).toMatchObject({ shipped: true, packageVersion: 2 });
+    expect(documents.packages[0]).toMatchObject({
+      shipped: true,
+      packageVersion: 2,
+      trackingNumber: "9400-dispatched",
+    });
+    expect(documents.packages[0]!.orders[0]).not.toHaveProperty("channel");
+    const refused = { state: "rejected" as const, reason: "refused" };
+    for (const [tries, state, toMarkShippedCount] of [
+      [[{ state: "pending" }], "sending", 0],
+      [[refused, { state: "pending" }], "sending", 0],
+      [[refused, { state: "applied" }], "sent", 0],
+      [[refused], "refused", 1],
+      [[{ state: "rejected", reason: "permission-needed" }], "reconnect", 1],
+      [[{ state: "rejected", reason: "not-connected" }], "manual", 1],
+      [[{ state: "unknown" }], "check", 1],
+      [[{ state: "not-sent", reason: "carrier-unavailable" }], "manual", 1],
+    ] as const) {
+      writeBacks = [...tries];
+      const now = (await test.postage.documents(actor, context, preview.attempt)) as PostageDocuments;
+      expect(now.toMarkShippedCount, JSON.stringify(tries)).toBe(toMarkShippedCount);
+      expect(now.packages[0]!.orders[0]!.channel).toEqual({ recordId: id, providerKey: "tcgplayer", state });
+    }
   });
 
   it("says when labels are still missing and leaves out a slip whose order can no longer be read", async () => {

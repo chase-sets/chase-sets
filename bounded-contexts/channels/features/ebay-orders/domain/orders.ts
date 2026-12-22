@@ -247,6 +247,8 @@ export function afterEbayOrderWindow(
 /** Waits longer after each failure in a row: 1, 2, 4 and so on, up to 60 minutes. */
 export const ebayOrderRetryMs = (failures: number) => Math.min(60, 2 ** Math.min(failures - 1, 6)) * minute;
 
+const ebayLineIdentity = "ebay-order-line/v1";
+
 /**
  * The seller binding outlives a reconnect, so an order read again through a new connection is the
  * same sale to Inventory.
@@ -260,6 +262,16 @@ export function ebayOrderSaleKey(
     version: "v1",
     providerKey: "ebay",
     sellerEnvironmentLineage: JSON.stringify(["ebay-seller/v1", environment, bindingId]),
-    orderLineIdentity: JSON.stringify(["ebay-order-line/v1", line.orderId, line.lineItemId]),
+    orderLineIdentity: JSON.stringify([ebayLineIdentity, line.orderId, line.lineItemId]),
   };
+}
+
+/** The eBay line item behind a sale's line, or nothing when it is not a line of this order. */
+export function ebayLineItemOf(orderId: string, orderLineIdentity: string): string | null {
+  try {
+    const [version, order, lineItemId] = JSON.parse(orderLineIdentity) as unknown[];
+    return version === ebayLineIdentity && order === orderId && typeof lineItemId === "string" ? lineItemId : null;
+  } catch {
+    return null;
+  }
 }

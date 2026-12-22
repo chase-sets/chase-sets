@@ -25574,7 +25574,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             if uri.query() == Some("publication=true") {
                 scopes.push("https://api.ebay.com/oauth/api_scope/sell.inventory");
                 scopes.push("https://api.ebay.com/oauth/api_scope/sell.listing.read");
-                scopes.push("https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly");
+                scopes.push("https://api.ebay.com/oauth/api_scope/sell.fulfillment");
             }
             Json(json!({ "environment": "sandbox", "scopes": scopes, "capabilities": [] })).into_response()
         }
@@ -26852,7 +26852,7 @@ async fn ebay_consent_says_what_it_allows_and_a_connection_its_state_for_who_may
         "Read your shipping, payment and return policies",
         "Read and update your eBay inventory and listings",
         "See all your active listings, so nothing is listed twice",
-        "See your eBay orders, so an item sold there leaves your stock here",
+        "See your eBay orders, so an item sold there leaves your stock here, and mark them shipped",
         "Exact eBay permissions",
         "sell.account.readonly",
         "Continue to eBay",
@@ -29458,9 +29458,15 @@ fn postage_api(action: &str, body: &str) -> Response {
         sent["recordIds"].as_array().map(|ids| ids.iter().map(|v| v.as_str().unwrap().to_owned()).collect()).unwrap_or_default();
     match action {
         action if action.starts_with("packages/") => {
+            assert!(sent["expectedVersion"].is_number());
+            if action.ends_with("/retry") {
+                assert_eq!(action, "packages/pkg_3/write-back/cfr_57/retry");
+                assert_eq!(sent["attempt"], "123e4567-e89b-42d3-a456-426614174333");
+                assert!(sent["attemptKey"].is_string() && sent.get("idempotencyKey").is_none(), "{sent}");
+                return Json(json!({"packageId":"pkg_3","version":5})).into_response();
+            }
             assert!(action.ends_with("/pack") || action.ends_with("/dispatch"), "unknown package action: {action}");
             assert_eq!(sent["attempt"], "123e4567-e89b-42d3-a456-426614174000");
-            assert!(sent["expectedVersion"].is_number());
             if action.ends_with("/dispatch") {
                 assert!(sent["idempotencyKey"].is_string());
             } else {
@@ -29543,6 +29549,31 @@ fn postage_api(action: &str, body: &str) -> Response {
             ]
         }))
         .into_response(),
+        // A shipped batch whose channels answered in every way they can.
+        "documents" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174333" => {
+            let order = |digits: &str, provider: &str, state: &str| {
+                json!({"externalOrderReference":format!("SHOP-{digits}"),"lines":[],
+                    "channel":{"recordId":format!("cfr_{digits}"),"providerKey":provider,"state":state}})
+            };
+            let shipped = |number: u64, orders: Value| {
+                json!({"number":number,"packageId":format!("pkg_{number}"),"packageVersion":4,"packingState":"packed","shipped":true,
+                    "trackingNumber":format!("940011{number}"),"shipTo":null,"shipFrom":null,"state":"bought",
+                    "labelUrl":format!("https://labels.test/{number}.pdf"),"orders":orders})
+            };
+            Json(json!({
+                "attempt":"123e4567-e89b-42d3-a456-426614174333","packageCount":6,"labelCount":6,"testLabelCount":0,"labelsReady":true,
+                "omittedCount":0,"toMarkShippedCount":4,"sheets":[{"size":"4x6","mode":"production","count":6,"testCount":0}],
+                "packages":[
+                    shipped(1, json!([order("51", "ebay", "sent")])),
+                    shipped(2, json!([order("52", "tcgplayer", "sending")])),
+                    shipped(3, json!([order("56", "ebay", "sent"), order("57", "ebay", "refused")])),
+                    shipped(4, json!([order("58", "ebay", "reconnect")])),
+                    shipped(5, json!([order("59", "tcgplayer", "check")])),
+                    shipped(6, json!([order("60", "ebay", "manual")]))
+                ]
+            }))
+            .into_response()
+        }
         "labels" if sent.get("part").is_some() => {
             assert_eq!(sent["part"], 2, "only a later part is named: {sent}");
             ([("content-type", "application/pdf"), ("x-label-count", "100")], "%PDF-1.4 stand-in part").into_response()
@@ -29963,6 +29994,58 @@ async fn printing_a_label_batch_opens_each_label_size_as_one_pdf() {
         .send(get(&format!("/account/sales/shipments/postage/labels?batch={batch}&size=4x6&mode=sandbox"), Some("shipper")))
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{unknown_mode}");
+}
+
+#[tokio::test]
+async fn a_shipped_batch_says_what_each_channel_knows_and_what_is_left_to_do() {
+    let pilot = Pilot::new().await;
+    let batch = "123e4567-e89b-42d3-a456-426614174333";
+    let uri = format!("/account/sales/shipments/postage/documents?batch={batch}");
+    let (status, _, page) = pilot.send(get(&uri, Some("shipper"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let shown = text(&page);
+    assert!(shown.contains("4 shipped orders still need to be marked shipped on their channel. See below."), "{shown}");
+    let list = page.split("<details").find(|part| part.contains("https://labels.test/1.pdf")).expect("the packages");
+    assert!(list.split('>').next().unwrap().contains(" open"), "the packages show when something is left: {list}");
+    // One quiet line when the channel has it or is being told.
+    let package = |number: u64| {
+        let from = list.split(&format!("https://labels.test/{number}.pdf")).nth(1).expect("the package");
+        from.split("</li>").next().unwrap().to_owned()
+    };
+    for (number, note) in [(1, "Marked shipped on eBay"), (2, "Shipped. Updating TCGplayer.")] {
+        let html = package(number);
+        assert!(text(&html).contains(note) && !html.contains("<form") && !html.contains("940011"), "{html}");
+    }
+    // Of a combined package only the order that is left, with its tracking number and one action.
+    let refused = package(3);
+    let words = text(&refused);
+    assert!(words.contains("Order SHOP-57") && !words.contains("Order SHOP-56") && words.contains("9400113"), "{words}");
+    assert!(words.contains("eBay did not accept this shipment. Try again, or mark it shipped there."), "{words}");
+    assert!(refused.contains(r#"action="/account/sales/shipments/postage/documents/package/pkg_3/retry""#), "{refused}");
+    assert_eq!(hidden(&refused, "record"), "cfr_57");
+    let reconnect = package(4);
+    assert!(text(&reconnect).contains("eBay needs your permission to mark orders shipped. Reconnect it, then try again."));
+    assert!(reconnect.contains(r#"href="/account/channels""#) && reconnect.contains("<form"), "{reconnect}");
+    for (number, note) in
+        [(5, "Check that TCGplayer shows this order as shipped."), (6, "Mark this order shipped on eBay yourself.")]
+    {
+        let html = package(number);
+        let words = text(&html);
+        assert!(words.contains(note) && words.contains(&format!("940011{number}")) && !html.contains("<form"), "{html}");
+    }
+
+    // Each attempt has a key of its own, so eBay is asked again and not told twice.
+    let key = hidden(&refused, "idempotencyKey");
+    assert_ne!(key, hidden(&reconnect, "idempotencyKey"));
+    let retry = "/account/sales/shipments/postage/documents/package/pkg_3/retry";
+    let form = |record: &str| format!("batch={batch}&record={record}&expectedVersion=4&idempotencyKey={key}");
+    let (status, headers, sent) = pilot.send(post(retry, "shipper", &form("cfr_57"), false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{sent}");
+    assert_eq!(headers["location"], uri.as_str());
+    for record in ["", "..%2Fdispatch", "cfr_57%3Fx"] {
+        let (status, _, page) = pilot.send(post(retry, "shipper", &form(record), false)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{record}: {page}");
+    }
 }
 
 #[tokio::test]
