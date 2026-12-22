@@ -546,8 +546,8 @@ describe("managed Postgres Rust client recognition", () => {
     expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
     expect(member(ok, writerDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
     expect(member(ok, runnerDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
-    // The manifest and the four statement files precede the consumers.
-    for (const target of runnerPaths.slice(5))
+    // The manifest and the five statement files precede the consumers.
+    for (const target of runnerPaths.slice(6))
       expect(member(ok, runnerDir + "/" + target)?.class).toBe("rust-validated-seam-writer");
     for (const target of ["src/postgres.rs", "examples/category_projection_runner_parity.rs"])
       expect(member(ok, writerDir + "/" + target)?.class).toBe("rust-validated-seam-writer");

@@ -441,9 +441,9 @@ describe("Discovery category host configuration", () => {
     const multis = shared.slice(shared.indexOf("\nmulti_groups! {"));
     const entry = /^ {4}"([a-z0-9-]+)" => ([a-z0-9_]+),$/gmu;
     const single = [...singles.matchAll(entry)].map((match) => match[1]!);
-    // Each multi-source entry names its sources in binding order.
-    const multi = [...multis.matchAll(/^ {4}"([a-z0-9-]+)" => [a-z0-9_]+,\n {8}sources: \[([a-z_, ]+)\],$/gmu)].map(
-      (match) => [match[1]!, match[2]!.split(", ").map((source) => source.replaceAll("_", "-"))] as const,
+    // Each multi-source entry names its sources in binding order, on one line or one to a line.
+    const multi = [...multis.matchAll(/^ {4}"([a-z0-9-]+)" => [a-z0-9_]+,\n {8}sources: \[([a-z_,\s]+)\],$/gmu)].map(
+      (match) => [match[1]!, match[2]!.match(/[a-z_]+/gu)!.map((source) => source.replaceAll("_", "-"))] as const,
     );
     expect(multi.length).toBeGreaterThan(0);
     expect([...single, ...multi.map(([name]) => name)]).toEqual(Object.keys(NATIVE_SHARED_GROUPS));
