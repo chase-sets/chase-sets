@@ -257,6 +257,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "pricing-repricing-halt-projection",
     sourceContextName: "pricing",
   }),
+  "repricing-eval": Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "pricing-repricing-evaluation-projection",
+    sourceContextName: "pricing",
+  }),
   "repricing-policy": Object.freeze({
     targetContextName: "pricing",
     projectionName: "pricing-repricing-policy-projection",
@@ -336,6 +341,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "channels",
     projectionName: "channel-marketplace-publication-facts",
     sourceContextName: "marketplace",
+  }),
+  "channel-state": Object.freeze({
+    targetContextName: "channels",
+    projectionName: "channel-owned-publication-state",
+    sourceContextName: "channels",
   }),
   "channel-connect": Object.freeze({
     targetContextName: "channels",
@@ -857,6 +867,16 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "ordering-marketplace-supply-input-projection",
     sourceContextNames: Object.freeze(["marketplace", "catalog"] as const),
     signals: true,
+  }),
+  "settle-risk": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-account-risk-source-projection",
+    sourceContextNames: Object.freeze(["identity", "marketplace", "payments", "settlement"] as const),
+  }),
+  "listing-page": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-listing-projection",
+    sourceContextNames: Object.freeze(["catalog", "marketplace"] as const),
   }),
 } as const);
 

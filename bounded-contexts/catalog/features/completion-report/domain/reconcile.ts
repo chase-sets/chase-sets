@@ -65,6 +65,8 @@ export type ProductionCatalogCompletionReport = Readonly<{
   mergeCandidates: Readonly<{
     total: number;
     disposed: number;
+    /** Set and pack references: evidence about a set, never a product to promote. */
+    referenceOnly: number;
     unresolved: number;
     unresolvedConflicts: number;
     duplicatePreventionBlocks: number;
@@ -280,12 +282,17 @@ function summarizeMergeCandidates(manifest: ProductionCatalogCompletionManifest)
   const byStatus = new Map<string, number>();
   const blockers: CompletionBlocker[] = [];
   let disposed = 0;
+  let referenceOnly = 0;
   let unresolved = 0;
   let unresolvedConflicts = 0;
   let duplicatePreventionBlocks = 0;
 
   for (const candidate of manifest.mergeCandidates) {
     byStatus.set(candidate.status, (byStatus.get(candidate.status) ?? 0) + 1);
+    if (candidate.referenceOnly) {
+      referenceOnly += 1;
+      continue;
+    }
     const isDisposed =
       candidate.status === "promoted" || candidate.status === "rejected" || candidate.status === "deferred";
     if (isDisposed) {
@@ -326,6 +333,7 @@ function summarizeMergeCandidates(manifest: ProductionCatalogCompletionManifest)
     summary: {
       total: manifest.mergeCandidates.length,
       disposed,
+      referenceOnly,
       unresolved,
       unresolvedConflicts,
       duplicatePreventionBlocks,

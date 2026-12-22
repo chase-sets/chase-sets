@@ -875,6 +875,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_pricing_forecast_ledger_runner::REPLAY.subscription,
             chase_sets_pricing_forecast_ledger_runner::STREAM_PREFIXES,
         ),
+        // The Pricing repricing evaluation group reads its own context.
+        (
+            "repricing-eval",
+            chase_sets_pricing_repricing_evaluation_runner::REPLAY.subscription,
+            chase_sets_pricing_repricing_evaluation_runner::STREAM_PREFIXES,
+        ),
         // The Payments fraud alert group reads its own context.
         (
             "fraud-alert",
@@ -913,13 +919,14 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
         }
     }
     // The Channels publication facts groups select their group by value too, and
-    // read another context's facts by event type.
+    // read another context's facts, or Channels' own, by event type.
     {
         use chase_sets_channel_publication_facts_runner as facts;
         for (name, replay, source) in [
             ("channel-catalog", &facts::CATALOG_REPLAY, "catalog"),
             ("channel-stock", &facts::INVENTORY_REPLAY, "inventory"),
             ("channel-listing", &facts::MARKETPLACE_REPLAY, "marketplace"),
+            ("channel-state", &facts::STATE_REPLAY, "channels"),
         ] {
             let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
             assert_eq!(group.replay.subscription, replay.subscription, "{name}");
@@ -1309,7 +1316,25 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&listing_supply::CATALOG, listing_supply::CATALOG_ORDER),
         ])
     );
-    // Only these two groups' subscriptions declare stream prefixes.
+    use chase_sets_settlement_account_risk_runner as settle_risk;
+    assert_eq!(
+        members("settle-risk"),
+        expect(&[
+            (&settle_risk::IDENTITY, settle_risk::IDENTITY_ORDER),
+            (&settle_risk::MARKETPLACE, settle_risk::MARKETPLACE_ORDER),
+            (&settle_risk::PAYMENTS, settle_risk::PAYMENTS_ORDER),
+            (&settle_risk::SETTLEMENT, settle_risk::SETTLEMENT_ORDER),
+        ])
+    );
+    use chase_sets_marketplace_listing_runner as listing_page;
+    assert_eq!(
+        members("listing-page"),
+        expect(&[
+            (&listing_page::CATALOG, listing_page::CATALOG_ORDER),
+            (&listing_page::MARKETPLACE, listing_page::MARKETPLACE_ORDER),
+        ])
+    );
+    // Only the waitlist-email and account-page subscriptions declare stream prefixes.
     for group in shared::MULTI_GROUPS {
         let streams: Vec<_> = group.members.iter().map(|m| m.streams).collect();
         if group.name == "waitlist-email" {

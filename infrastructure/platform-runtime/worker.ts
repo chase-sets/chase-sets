@@ -307,6 +307,13 @@ type WorkerRunnerLoopOptions = Readonly<{
    * keeps loops whose runners expose no `refreshPriority` free of extra work.
    */
   priorityRefreshIntervalMs?: number;
+  /**
+   * After a runner that found work, give every other runner one turn without a
+   * poll wait in between. Without it, a runner whose pass is one unit of work
+   * finishes one unit per `pollIntervalMs` times the number of idle runners
+   * sharing its slot. Turns are counted, so a loop with no work still polls.
+   */
+  skipIdleWaitAfterWork?: boolean;
   observer?: WorkerRuntimeObserver;
   onError?: (error: unknown, runner: WorkerRunner) => void;
 }>;
@@ -847,6 +854,7 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
   let activeSharedSlotCount = 0;
   let leaseMissCount = 0;
   let scheduleQueued = false;
+  let turnsWithoutIdleWait = 0;
   let scheduling = false;
   let scheduleAgainAfterCurrentPass = false;
   const requestedLeaseYields = new Set<string>();
@@ -1085,6 +1093,7 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
     const runAbortController = new AbortController();
     let completedResult: ProjectorRunResult | undefined;
     let leaseAcquired = false;
+    let foundWork = false;
     let acquiredLease: HeldRunnerLease | null = null;
     const promise = acquireHeldRunnerLease(runner)
       .then<LeasedRunnerOutcome | void>((heldLease) => {
@@ -1191,11 +1200,20 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
           }
           try {
             if (!yieldRequested && shouldRescheduleAfterCompletion(runner, completedResult)) {
+              foundWork = true;
               queueImmediateSchedule();
             }
           } catch (error) {
             options.onError?.(error, runner);
           }
+        }
+        if (!options.skipIdleWaitAfterWork) return;
+        if (foundWork) {
+          turnsWithoutIdleWait = options.runners.length - 1;
+        } else if (turnsWithoutIdleWait > 0) {
+          // Idle, failed and leased-away passes all use up a turn.
+          turnsWithoutIdleWait -= 1;
+          queueImmediateSchedule();
         }
       });
     active.add(promise);
