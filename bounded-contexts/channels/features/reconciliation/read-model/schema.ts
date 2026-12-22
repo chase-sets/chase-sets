@@ -101,13 +101,17 @@ const detailMigrationIndexes = detailIndexes.map((statement) =>
 export const retainedDriftGenerationExpansion =
   "ALTER TABLE channel_reconciliation_state ADD COLUMN IF NOT EXISTS drift_generation jsonb NULL";
 
+/** The price and quantity on each side of an open channel edit, so the seller can see what differs. */
+export const comparedValuesExpansion =
+  "ALTER TABLE channel_reconciliation_items ADD COLUMN IF NOT EXISTS compared_values jsonb NULL";
+
 const snapshotAgeFindingExpansion = [
   "ALTER TABLE channel_reconciliation_findings DROP CONSTRAINT IF EXISTS channel_reconciliation_findings_kind_check",
   `ALTER TABLE channel_reconciliation_findings ADD CONSTRAINT channel_reconciliation_findings_kind_check
    CHECK (kind IN ('unmappable-sale','backdated-sale','unmapped-channel-state','persistent-sale-gap','stale-snapshot'))`,
 ] as const;
 
-export const channelReconciliationSchemaSql = `${tables.join(";\n")};\n${retainedDriftGenerationExpansion};\n${detailIdentitySql};\n${[...indexes, ...detailIndexes, ...snapshotAgeFindingExpansion].join(";\n")};`;
+export const channelReconciliationSchemaSql = `${tables.join(";\n")};\n${retainedDriftGenerationExpansion};\n${comparedValuesExpansion};\n${detailIdentitySql};\n${[...indexes, ...detailIndexes, ...snapshotAgeFindingExpansion].join(";\n")};`;
 
 export const channelReconciliationSchemaMigrations: readonly BcSchemaMigration[] = [
   {
@@ -145,6 +149,11 @@ export const channelReconciliationSchemaMigrations: readonly BcSchemaMigration[]
     migrationId: "20260916_channels_reconciliation_snapshot_age",
     description: "Allow the connection-scoped stale snapshot finding without rewriting existing findings.",
     statements: ["SET LOCAL lock_timeout = '5s'", ...snapshotAgeFindingExpansion],
+  },
+  {
+    migrationId: "20261222_channels_reconciliation_compared_values",
+    description: "Keep the price and quantity on each side of an open channel edit for the seller to settle.",
+    statements: ["SET LOCAL lock_timeout = '5s'", comparedValuesExpansion],
   },
 ];
 

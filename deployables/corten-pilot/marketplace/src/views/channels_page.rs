@@ -43,7 +43,7 @@ fn status_word(t: ChannelsMsg, status: &str) -> &str {
 }
 
 /// A sales channel's name.
-pub(super) fn provider_word(t: ChannelsMsg, key: &str) -> &str {
+pub(crate) fn provider_word(t: ChannelsMsg, key: &str) -> &str {
     match key {
         "tcgplayer" => t.connections_provider_name_tcgplayer(),
         "ebay" => t.connections_provider_name_ebay(),
@@ -242,6 +242,19 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                     <p>{t.publication_start_prompt(channel)}</p>
                     <p class={Row}>
                         <a class={Button} href={publication_href(&connection.connection_id)}>{t.publication_start_action()}</a>
+                    </p>
+                </div>
+            }
+            if screen.differences > 0 {
+                let channel = provider_word(t, &connection.provider_key);
+                <div class={Banner} data-tone="warning" role="status">
+                    <p class={Strong}>
+                        {p.listing_differences_banner(pilot::ListingDifferencesBanner { count: screen.differences, channel })}
+                    </p>
+                    <p class={Row}>
+                        <a class={(Button, Secondary)} href={url::ChannelDifferences { id: &connection.connection_id }}>
+                            {p.listing_differences_banner_action()}
+                        </a>
                     </p>
                 </div>
             }
