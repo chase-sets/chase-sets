@@ -323,6 +323,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "identity",
     signals: true,
   }),
+  // Signals: how telling a channel that an order shipped ended is appended to the order's package.
+  "shipped-outcome": Object.freeze({
+    targetContextName: "fulfillment",
+    projectionName: "fulfillment-channel-tracking-writeback-subscription",
+    sourceContextName: "channels",
+    signals: true,
+  }),
   economics: Object.freeze({
     targetContextName: "pricing",
     projectionName: "pricing-economics-overrides-projection",
