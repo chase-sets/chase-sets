@@ -42,7 +42,8 @@ the shared runner's `postgres::append`.
 
 - A stream that moves between the read and the append is transient: the page
   rolls back, nothing is quarantined, and the same pass applies the fact again.
-  The incumbent quarantines the request on that race and waits for an operator.
+  The incumbent tries the command three times, then quarantines the request and
+  waits for an operator.
 - A time outside the ISO forms, or not text, stalls the group. JavaScript may
   read it as a time. So does a scoring fact whose request id is not text, and an
   event on the order's stream in a shape neither command writes.
