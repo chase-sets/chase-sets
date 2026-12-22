@@ -630,6 +630,17 @@ it.skipIf(!config)(
           for (const group of groupNames) seen.push(await probe({ group, ...input }));
           return seen.join("; ");
         };
+        // A pass whose ledger rows list every event it appended, in order.
+        const listedPass = async (input?: Omit<ProbeInput, "group">) => {
+          const before = (await events(native)).length;
+          const seen = await pass(input);
+          const appended = (await events(native)).slice(before).map(position);
+          const outputs = (await ledger(native)).flatMap(
+            (row) => (row.output_global_positions as string[] | null) ?? [],
+          );
+          expect(outputs.filter((at) => appended.includes(at))).toEqual(appended);
+          return seen;
+        };
         // Recovery steps of each reaction until one settles or refuses.
         const recoverUntilSettled = async (step: "recover" | "rebuild") => {
           const seen: string[] = [];
@@ -703,12 +714,9 @@ it.skipIf(!config)(
         await redacted("a1", { scope: undefined, reason: "" });
         await append(survey("a1"), "customer-feedback.survey.opened", {});
         await drainWakes();
-        note("a", await pass());
+        note("a", await listedPass());
         // A host given no wake contexts notifies nobody.
         expect(await drainWakes()).toEqual([]);
-        // Every event a fact appended is an output of its ledger row.
-        const outputs = (await ledger(native)).flatMap((row) => (row.output_global_positions as string[] | null) ?? []);
-        expect(outputs).toEqual((await events(native)).map(position));
         note("a-incumbent", String(await ts()));
         await parity();
         const opening = ["case.opened", "case.attention-requested"];
@@ -777,7 +785,7 @@ it.skipIf(!config)(
         await reported("g1", "digest", { digestId: "dig_1", outcome: "failed", deliveryReference: undefined });
         await reported("g2", "digest", { digestId: "dig_2", reportedAt: null });
         await reported("g2", "digest", { digestId: "dig_2", reportedAt: undefined });
-        note("r", await pass());
+        note("r", await listedPass());
         await ts();
         await parity();
         const outcome = (type: string) => `case.${type}-delivery-outcome-recorded`;
@@ -817,7 +825,7 @@ it.skipIf(!config)(
         await follow("b1", 3, { outcome: "failed" });
         await follow("b1", 3);
         const handedBack = await Promise.all(groupNames.map((group) => token(control, group)));
-        note("b-native", await pass());
+        note("b-native", await listedPass());
         for (const [i, group] of groupNames.entries()) {
           expect(BigInt((await token(control, group))!)).toBeGreaterThan(BigInt(handedBack[i]!));
           expect(await checkpoint(native, group)).toMatchObject({ owner: "customer-feedback-case-reaction-native" });
@@ -838,7 +846,7 @@ it.skipIf(!config)(
         await attend("w1", 4, {}, { trace: { traceId: "0af7651916cd43dd8448eb211c80319c" } });
         await reported("w3", "digest", { digestId: "dig_w" });
         await drainWakes();
-        note("w", await pass({ wakes: true }));
+        note("w", await listedPass({ wakes: true }));
         const nativeWakes = await drainWakes();
         await ts();
         expect(await drainWakes()).toEqual([]);

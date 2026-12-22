@@ -38,8 +38,9 @@ their positions and the checkpoint commit together or not at all.
 
 What a command throws quarantines the fact's stream on both sides, such as an
 invitation id that is not text, a blank idempotency key, affirmative consent
-without its time, a case the page does not have, a follow-up nobody requested
-and a sending without consent.
+whose time is null, a case the page does not have, a follow-up nobody requested
+and a sending without consent. Affirmative consent with no time at all opens a
+case that records none, on both sides.
 
 The plan is `response`, `report`, `fold` and `record` in `src/lib.rs`; the read
 and the append are the shared runner's `postgres::append`.
@@ -48,10 +49,11 @@ and the append are the shared runner's `postgres::append`.
 
 - A stream that moves between the read and the append is transient: the page
   rolls back, nothing is quarantined, and the same pass applies the fact again.
-  The incumbent tries again at most a few times, then quarantines the stream and
-  waits for an operator.
-- A time outside the ISO forms, or not text, stalls the group. JavaScript may
-  read it as a time. So does a rating that is not a number, two lists or objects
+  The incumbent opens a case again up to five times and lets a digest go, whose
+  stream already holds its outcome. It quarantines the stream for anything else
+  and waits for an operator.
+- A time outside the ISO forms, or not text, stalls the group. JavaScript, or
+  PostgreSQL for a digest, may read it as a time. So does a rating that is not a number, two lists or objects
   where a delivery is compared, and a case event in a shape no command writes.
 - A digest reported at a time PostgreSQL cannot store stalls both sides, since
   the incumbent's store reports a refused insert as retryable. This port stalls
@@ -59,11 +61,10 @@ and the append are the shared runner's `postgres::append`.
 - A ledger row lists the positions of every event its fact appended. The
   incumbent's row leaves out an opened case and a digest outcome, which it
   appends past the command handler that reports them. Only a read that waits for
-  a reaction's events uses the list, and no Customer Feedback route declares one.
+  a reaction's events uses the list, and no context's route waits for either of these.
 - The commit notification for the wake relay is sent only when the worker says
   its own Customer Feedback event store would send one, which the wake registry
-  does not enable today. The host takes that
-  decision beside each group's socket as `NATIVE_HOST_CASE_OPENING_WAKES` and
+  does not enable today. The host takes that decision beside each group's socket as `NATIVE_HOST_CASE_OPENING_WAKES` and
   `NATIVE_HOST_CASE_DELIVERY_WAKES`. It is not attested: it changes when a
   consumer hears of an event, never what is stored.
 
