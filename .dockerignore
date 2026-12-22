@@ -308,6 +308,9 @@ infrastructure/**/target
 !bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner/**/*.rs
 !bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner/**/Cargo.lock
+!bounded-contexts/marketplace/features/listings/read-model/listing-runner/**/*.rs
+!bounded-contexts/marketplace/features/listings/read-model/listing-runner/**/Cargo.toml
+!bounded-contexts/marketplace/features/listings/read-model/listing-runner/**/Cargo.lock
 !bounded-contexts/marketplace/features/offer-payment-authorization/read-model/offer-payment-authorization-runner/**/*.rs
 !bounded-contexts/marketplace/features/offer-payment-authorization/read-model/offer-payment-authorization-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/offer-payment-authorization/read-model/offer-payment-authorization-runner/**/Cargo.lock
@@ -451,6 +454,9 @@ infrastructure/**/target
 !bounded-contexts/pricing/features/recommendations/read-model/recommendation-runner/**/*.rs
 !bounded-contexts/pricing/features/recommendations/read-model/recommendation-runner/**/Cargo.toml
 !bounded-contexts/pricing/features/recommendations/read-model/recommendation-runner/**/Cargo.lock
+!bounded-contexts/pricing/features/repricing-engine/read-model/evaluation-runner/**/*.rs
+!bounded-contexts/pricing/features/repricing-engine/read-model/evaluation-runner/**/Cargo.toml
+!bounded-contexts/pricing/features/repricing-engine/read-model/evaluation-runner/**/Cargo.lock
 !bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-runner/**/*.rs
 !bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-runner/**/Cargo.toml
 !bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-runner/**/Cargo.lock
@@ -475,6 +481,9 @@ infrastructure/**/target
 !bounded-contexts/settlement/features/payouts/read-model/payout-runner/**/*.rs
 !bounded-contexts/settlement/features/payouts/read-model/payout-runner/**/Cargo.toml
 !bounded-contexts/settlement/features/payouts/read-model/payout-runner/**/Cargo.lock
+!bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-risk-runner/**/*.rs
+!bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-risk-runner/**/Cargo.toml
+!bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-risk-runner/**/Cargo.lock
 !bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-runner/**/*.rs
 !bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-runner/**/Cargo.toml
 !bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-runner/**/Cargo.lock
@@ -597,6 +606,7 @@ bounded-contexts/inventory/features/turnaround/read-model/turnaround-publication
 bounded-contexts/inventory/features/turnaround/read-model/turnaround-runner/**/target
 bounded-contexts/marketplace/features/listings/integrations/supply/account-page-runner/**/target
 bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner/**/target
+bounded-contexts/marketplace/features/listings/read-model/listing-runner/**/target
 bounded-contexts/marketplace/features/offer-payment-authorization/read-model/offer-payment-authorization-runner/**/target
 bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runner/**/target
 bounded-contexts/marketplace/features/offers/read-model/managed-offer-runner/**/target
@@ -644,6 +654,7 @@ bounded-contexts/pricing/features/recommendations/integrations/source/inventory-
 bounded-contexts/pricing/features/recommendations/integrations/source/market-input-runner/**/target
 bounded-contexts/pricing/features/recommendations/integrations/source/order-input-runner/**/target
 bounded-contexts/pricing/features/recommendations/read-model/recommendation-runner/**/target
+bounded-contexts/pricing/features/repricing-engine/read-model/evaluation-runner/**/target
 bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-runner/**/target
 bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner/**/target
 bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner/**/target
@@ -652,6 +663,7 @@ bounded-contexts/settlement/features/payout-readiness/read-model/payout-readines
 bounded-contexts/settlement/features/protection-coverage/read-model/coverage-runner/**/target
 bounded-contexts/settlement/features/payouts/integrations/transactional-email/payout-email-runner/**/target
 bounded-contexts/settlement/features/payouts/read-model/payout-runner/**/target
+bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-risk-runner/**/target
 bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-runner/**/target
 infrastructure/bounded-context-runtime/native/**/target
 infrastructure/bounded-context-runtime/native-projection-runner/**/target

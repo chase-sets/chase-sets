@@ -111,9 +111,9 @@ type Ports = Readonly<{
   wait?(ms: number, signal: AbortSignal): Promise<void>;
   /**
    * Holds the browser worker alive and returns the release. Chrome ends an idle extension service worker
-   * 30 seconds after its last event or extension API call, and an in-flight fetch does not count, so a
-   * staged-import reservation holds it from preparation through its report, including floor waits, slow
-   * Staged reads and the reconciliation read. Issue: https://github.com/chase-sets/chase-sets/issues/12625
+   * 30 seconds after its last event or extension API call, and an in-flight fetch does not count, so each
+   * coordination holds it to the end: floor waits, slow Staged reads, export downloads and uploads, reports
+   * and seller reads. Issue: https://github.com/chase-sets/chase-sets/issues/12625
    */
   keepAlive?(): () => void;
   /** The extension-wide host scheduler. Every connector profile uses this shared scheduler. */
@@ -760,21 +760,6 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     );
   }
   async function process(
-    input: CoordinatorInput,
-    state: OperationJournal,
-    reservation: OperationReservation,
-  ): Promise<CoordinatorResult> {
-    const release =
-      executors.get(reservation.executorKey)?.providerRequests === "tcgplayer-staged-import"
-        ? ports.keepAlive?.()
-        : undefined;
-    try {
-      return await processReservation(input, state, reservation);
-    } finally {
-      release?.();
-    }
-  }
-  async function processReservation(
     input: CoordinatorInput,
     state: OperationJournal,
     reservation: OperationReservation,
@@ -1548,11 +1533,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         }
         const available = await journal.capacity(input.connectionId);
         if ((await authority(input)) !== "paired-idle") break;
-        const idle =
-          input.reason === "work" &&
-          available > 0 &&
-          count === 0 &&
-          !state.reservations.some((row) => row.phase !== "acked");
+        const idle = available > 0 && count === 0 && !state.reservations.some((row) => row.phase !== "acked");
         const access = idle ? await ports.historyAccess?.() : undefined;
         // A history lease also holds the provider window. Don't take it when
         // we can't read: a local cooldown is not a missing or failed order.
@@ -1885,9 +1866,14 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       // Network readers may deliberately absorb transport failures. A wiring
       // bug must instead fail this coordinator and never report a false result.
       if (wiringError) throw wiringError;
-      const result = await coordinate(input);
-      if (wiringError) throw wiringError;
-      return result;
+      const release = ports.keepAlive?.();
+      try {
+        const result = await coordinate(input);
+        if (wiringError) throw wiringError;
+        return result;
+      } finally {
+        release?.();
+      }
     },
   };
 }
