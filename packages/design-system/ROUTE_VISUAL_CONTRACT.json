@@ -36,49 +36,57 @@
       "name": "landing",
       "path": "/",
       "surfaceRole": "editorial",
-      "assertions": ["landmark", "focus", "overflow", "actions", "states"]
+      "assertions": ["landmark", "focus", "overflow", "actions", "states"],
+      "stateEvidence": { "ready": ["catalog"] }
     },
     {
       "name": "browse",
       "path": "/search",
       "surfaceRole": "spotlight",
-      "assertions": ["landmark", "focus", "overflow", "actions", "states"]
+      "assertions": ["landmark", "focus", "overflow", "actions", "states"],
+      "stateEvidence": { "ready": ["catalog-results"], "empty": ["browse-empty"], "error": ["browse-error"] }
     },
     {
       "name": "buy-cart",
       "path": "/account/cart",
       "surfaceRole": "cart-overview",
-      "assertions": ["landmark", "focus", "overflow", "actions", "states"]
+      "assertions": ["landmark", "focus", "overflow", "actions", "states"],
+      "stateEvidence": { "ready": ["cart-delivered", "cart-mixed"], "empty": ["cart-empty"], "error": ["cart-error"] }
     },
     {
       "name": "item-detail",
       "path": "/items/:slug",
       "surfaceRole": "item-detail",
-      "assertions": ["landmark", "focus", "overflow", "actions", "states"]
+      "assertions": ["landmark", "focus", "overflow", "actions", "states"],
+      "stateEvidence": { "ready": ["item-detail"] }
     },
     {
       "name": "seller-inventory",
       "path": "/account/inventory",
       "surfaceRole": "inventory-list",
-      "assertions": ["landmark", "focus", "overflow", "actions", "states"]
+      "assertions": ["landmark", "focus", "overflow", "actions", "states"],
+      "stateEvidence": { "ready": ["locations", "restock", "intake"], "empty": ["listings-empty"], "error": ["locations-error", "imports-error"] }
     },
     {
       "name": "seller-listings",
       "path": "/account/listings",
       "surfaceRole": "seller-listings",
-      "assertions": ["landmark", "focus", "overflow", "actions", "states"]
+      "assertions": ["landmark", "focus", "overflow", "actions", "states"],
+      "stateEvidence": { "ready": ["listings", "floor"], "empty": ["listings-empty"] }
     },
     {
       "name": "checkout",
       "path": "/account/checkout",
       "surfaceRole": "checkout-workflow",
-      "assertions": ["landmark", "focus", "overflow", "actions", "states"]
+      "assertions": ["landmark", "focus", "overflow", "actions", "states"],
+      "stateEvidence": { "ready": ["checkout-recorded", "checkout-quote"] }
     },
     {
       "name": "support",
       "path": "/account/support/:id",
       "surfaceRole": "support-case",
-      "assertions": ["landmark", "focus", "overflow", "actions", "states"]
+      "assertions": ["landmark", "focus", "overflow", "actions", "states"],
+      "stateEvidence": { "ready": ["support-"], "error": ["sup_does_not_exist"] }
     }
   ]
 }
