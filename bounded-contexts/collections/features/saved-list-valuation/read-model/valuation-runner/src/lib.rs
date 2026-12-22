@@ -5,7 +5,7 @@
 //! lease, with the group's truncating reset and replay and the operator's
 //! blocked-stream retry of either member. No bootstrap, wake or readiness.
 //! See the README for what it does not cover.
-use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
+use chase_sets_projection_runner::{Cascades, Fact, Replay, js, time};
 use serde_json::{Map, Value};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
@@ -15,7 +15,6 @@ mod money;
 pub mod postgres;
 #[cfg(test)]
 mod tests;
-mod time;
 
 pub const SUBSCRIPTION: &str = "collections.saved-list-valuation-projection";
 pub const PROJECTION: &str = "collections-saved-list-valuation-projection";

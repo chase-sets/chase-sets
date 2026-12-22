@@ -273,6 +273,9 @@ pub struct ConnectionScreen {
     /// The browser extension's pairing, for a seller who may manage an active or paused TCGplayer
     /// connection.
     pub pairing: Option<PairingPanel>,
+    /// The connection is active and keeping it in sync has not been started, for a seller who may
+    /// start it.
+    pub sync_waits: bool,
 }
 
 fn noindex() -> impl Render {
@@ -367,7 +370,7 @@ pub(crate) async fn connect(
     }
 }
 
-fn refusal_status(status: Option<StatusCode>) -> StatusCode {
+pub(crate) fn refusal_status(status: Option<StatusCode>) -> StatusCode {
     if status.is_some_and(|s| s.is_client_error()) { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::BAD_GATEWAY }
 }
 
@@ -447,7 +450,19 @@ async fn render_connection_with(
     let sales = async { if shows_sales { Some(caller.automatic_sales(id).await) } else { None } };
     let shows_pairing = manage && is_sales_connection(&connection);
     let pairing = async { if shows_pairing { Some(caller.connector_pairing(id).await) } else { None } };
-    let (manual, coverage, sales, pairing, locations) = tokio::join!(caller.manual_sync(id), coverage, sales, pairing, async {
+    let sync_waits = async {
+        if !(manage && connection.status == "active") {
+            return false;
+        }
+        match caller.channel_publications().await {
+            Ok(channels) => channels.iter().any(|channel| channel.connection_id == id && channel.sync_waits()),
+            Err(read) => {
+                tracing::warn!("a connection's sync state read failed: {read}");
+                false
+            }
+        }
+    };
+    let locations = async {
         if !(manage && connection.status == "pending-setup") {
             return Some(Vec::new());
         }
@@ -464,7 +479,9 @@ async fn render_connection_with(
                 None
             }
         }
-    });
+    };
+    let (manual, coverage, sales, pairing, locations, sync_waits) =
+        tokio::join!(caller.manual_sync(id), coverage, sales, pairing, locations, sync_waits);
     let manual = manual.map_err(|read| tracing::warn!("a connection's manual sync read failed: {read}")).ok();
     let sales = sales.map(|read| SalesPanel {
         id: id.to_owned(),
@@ -480,7 +497,7 @@ async fn render_connection_with(
         error: None,
         hand_off: false,
     });
-    let screen = ConnectionScreen { connection, manage, locations, error, manual, coverage, said, sales, pairing };
+    let screen = ConnectionScreen { connection, manage, locations, error, manual, coverage, said, sales, pairing, sync_waits };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.connections_connection_meta_title()} head={noindex()}>
             <views::ChannelConnectionPage t={t} p={req.t()} screen={&screen} />
@@ -1007,8 +1024,9 @@ impl PublicationPlace {
     }
 }
 
-/// A publication write, in marketplace's names: `replace-settings` with the settings, or
-/// `decide-mapping` with the mapping and its decision; each made at `expectedStreamVersion`.
+/// A publication write, in marketplace's names: `start-sync` with the default settings (every
+/// category, no limits), `replace-settings` with the settings, or `decide-mapping` with the
+/// mapping and its decision; each made at `expectedStreamVersion`.
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PublicationForm {
@@ -1060,11 +1078,12 @@ fn whole(text: &str) -> Result<Option<i64>, ()> {
 impl PublicationForm {
     /// The settings the form sends, or `Err` when a number is not a whole number.
     pub fn settings(&self) -> Result<PublicationSettings, ()> {
+        let categories = lines(&self.category_allowlist);
         Ok(PublicationSettings {
             title_prefix: self.title_prefix.clone(),
             title_suffix: self.title_suffix.clone(),
             description_footer: self.description_footer.clone(),
-            category_allowlist: lines(&self.category_allowlist),
+            category_allowlist: (!categories.is_empty()).then_some(categories),
             excluded_listing_ids: lines(&self.excluded_listing_ids),
             publish_quantity_cap: whole(&self.publish_quantity_cap)?,
             low_stock_withhold_units: whole(&self.low_stock_withhold_units)?,
@@ -1185,8 +1204,8 @@ pub(crate) async fn publication(
     .await
 }
 
-/// Save publication settings or decide a mapping, at the version the page was drawn with: the page
-/// waiting for the version the write made; or the page with what was refused (422), with the
+/// Start syncing, save publication settings or decide a mapping, at the version the page was drawn
+/// with: the page waiting for the version the write made; or the page with what was refused (422), with the
 /// settings as sent; a version that is no longer current is a 409 that says to reload.
 pub(crate) async fn publication_write(
     req: Req,
@@ -1212,6 +1231,7 @@ pub(crate) async fn publication_write(
     };
     let caller = config.platform.caller(&headers, config.proto, None);
     let answer = match form.intent.as_str() {
+        "start-sync" => caller.replace_publication_settings(id, &PublicationSettings::default(), expected).await,
         "replace-settings" => match form.settings() {
             Ok(settings) => caller.replace_publication_settings(id, &settings, expected).await,
             Err(()) => {

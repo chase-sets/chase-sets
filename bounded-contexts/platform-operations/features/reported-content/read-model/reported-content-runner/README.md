@@ -67,8 +67,8 @@ pass; the incumbent applies the fact or quarantines it:
   itself);
 - an array or object where a historical automatic unlisting (one without an
   enforcement) binds its time, report or threshold;
-- an acknowledgement time in a form `src/time.rs` does not evaluate: it reads
-  a date and time with seconds and a zone, where `Date.parse` reads more;
+- an acknowledgement time in a form the shared runner's `time` module does not
+  evaluate: it reads a date and time with seconds and a zone, where `Date.parse` reads more;
 - a time in a year before 1000;
 - a response that starts from 1970 through 2006 or from 9999 on. The incumbent
   reads Chicago's older daylight-saving rules from the runtime's zone data,

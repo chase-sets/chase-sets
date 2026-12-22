@@ -78,7 +78,7 @@ mod sealed {
 }
 
 /// A group's member projections, one per subscription, in manifest order.
-/// Implemented only for tuples of up to eight projections.
+/// Implemented only for tuples of up to nine projections.
 pub trait Members: sealed::Sealed {
     const REPLAYS: &'static [Replay];
     const ORDERS: &'static [u32];
@@ -413,3 +413,4 @@ members!(A 0, B 1, C 2, D 3, E 4);
 members!(A 0, B 1, C 2, D 3, E 4, F 5);
 members!(A 0, B 1, C 2, D 3, E 4, F 5, G 6);
 members!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7);
+members!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8);

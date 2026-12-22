@@ -218,7 +218,8 @@ fn the_statements_are_the_incumbent_text() {
             data.paymentId,
             data.processorStatus,
             data.refundedAt,
-            data.refundedAmount,
+            // Refunds recorded before cumulative tracking carry only `amount`, which was the cumulative figure then.
+            data.refundedAmount ?? data.amount,
             JSON.stringify(Array.isArray(data.refundedOrderAmounts) ? data.refundedOrderAmounts : []),
             event.streamVersion,
           ],"#,
@@ -491,6 +492,27 @@ fn each_update_binds_its_members() {
         planned("payments.payment.provider-rejected.v1", json!({})).values[3],
         None
     );
+}
+
+/// A refund recorded before cumulative tracking carries only `amount`; a
+/// missing or null cumulative figure falls back to it, any other value does not.
+#[test]
+fn a_refund_without_a_cumulative_amount_uses_its_amount() {
+    let refunded = |data| planned("payments.payment-refunded", data).values[3].clone();
+    assert_eq!(refunded(json!({"amount": "12.50"})), s("12.50"));
+    assert_eq!(
+        refunded(json!({"amount": "12.50", "refundedAmount": null})),
+        s("12.50")
+    );
+    assert_eq!(
+        refunded(json!({"amount": "1.00", "refundedAmount": "12.50"})),
+        s("12.50")
+    );
+    assert_eq!(
+        refunded(json!({"amount": "1.00", "refundedAmount": ""})),
+        s("")
+    );
+    assert_eq!(refunded(json!({})), None);
 }
 
 /// Every statement has as many placeholders as binds.

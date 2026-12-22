@@ -145,19 +145,31 @@ export function createInventoryChannelSkuReadPort(getInventoryServices: () => un
 
 /**
  * Channels hands each admitted TCGplayer Live export here, bound lazily to the mounted Inventory
- * services; Inventory checks it as an import batch that is never applied.
+ * services; Inventory checks it as an import batch that is never applied. An export Inventory could
+ * not read is passed over, so the host reports it.
  */
-export function createInventoryConnectorShadowImportPort(getInventoryServices: () => unknown) {
-  return (input: InventoryConnectorLiveSnapshot): Promise<InventoryConnectorShadowReceipt> => {
+export function createInventoryConnectorShadowImportPort(
+  getInventoryServices: () => unknown,
+  onRefused?: (refused: Readonly<{ connectionId: string; snapshotId: string; reason: string }>) => void,
+) {
+  return async (input: InventoryConnectorLiveSnapshot): Promise<InventoryConnectorShadowReceipt> => {
     const services = getInventoryServices();
     const importBatches =
       services && typeof services === "object" && "importBatches" in services ? services.importBatches : undefined;
     if (importBatches && typeof importBatches === "object" && "ingestConnectorLiveSnapshot" in importBatches) {
       const ingest = importBatches.ingestConnectorLiveSnapshot;
-      if (typeof ingest === "function")
-        return (ingest as InventoryServices["importBatches"]["ingestConnectorLiveSnapshot"])(input);
+      if (typeof ingest === "function") {
+        const receipt = await (ingest as InventoryServices["importBatches"]["ingestConnectorLiveSnapshot"])(input);
+        if (receipt.outcome === "refused")
+          onRefused?.({
+            connectionId: input.connectionId,
+            snapshotId: input.snapshotId,
+            reason: receipt.refusal ?? "",
+          });
+        return receipt;
+      }
     }
-    return Promise.reject(new Error("Inventory import batches are unavailable."));
+    throw new Error("Inventory import batches are unavailable.");
   };
 }
 

@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/fulfillment/features/shipments/read-model/shipment-page-runner",
+  "holds": "The Fulfillment shipment page runner holds the shipment page, line, exception, conflict, address audit and postage authority writes, and reads the shared Fact.",
+  "manifest": "b4b0993f8366d111e5e46526028b43d9834a146688fb394c1c958bc7a1a12d72",
+  "consumers": {
+    "examples/fulfillment_shipment_page_runner_parity.rs": "d5df81efe9165c810d7f286f7ca3c5b2ebd1f768ea00bd113d4d6131a555d159",
+    "src/lib.rs": "3d87f3483e88a966b1e380a951835f76ffb7a6fc8aefeb2587a1f2f4f1d688a0",
+    "src/postgres.rs": "6abe70c6c60467e8adc25f48fb2bcae6690de6f683048cebd3e3400b3259f41e",
+    "src/tests.rs": "baa041930ff56af9eef5134d7c55af03eadc5840d12a3ff51e3ca59f6340cdff"
+  }
+}

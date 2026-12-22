@@ -39,6 +39,7 @@ pub mod postgres;
 pub mod recovery;
 #[cfg(test)]
 mod tests;
+pub mod time;
 
 #[derive(Clone, Copy)]
 pub enum Cascades {

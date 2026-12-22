@@ -152,10 +152,16 @@ export type ChannelStorageLocationAuthorityResult = Readonly<{
   status: "active" | "retired";
 }>;
 
+/** What a channel may be told about where a storage location ships from. */
+export type ChannelStorageLocationShipFrom = Readonly<{ name: string; postalCode: string; country: string }>;
+
 export interface ChannelStorageLocationAuthorityResolver {
   resolve(
     input: Readonly<{ accountId: string; storageLocationId: string }>,
   ): Promise<ChannelStorageLocationAuthorityResult | null>;
+  shipFrom?(
+    input: Readonly<{ accountId: string; storageLocationId: string }>,
+  ): Promise<ChannelStorageLocationShipFrom | null>;
 }
 
 export type ChannelPolicyAuthorityResult = Readonly<{

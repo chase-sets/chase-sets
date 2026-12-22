@@ -263,7 +263,7 @@ export function assertChannelPublicationSettingsPayload(value: unknown): void {
   text(data.titlePrefix, 1_000, true);
   text(data.titleSuffix, 1_000, true);
   text(data.descriptionFooter, 5_000, true);
-  stringArray(data.categoryAllowlist, 1_000, 128);
+  if (data.categoryAllowlist !== null) stringArray(data.categoryAllowlist, 1_000, 128);
   stringArray(data.excludedListingIds, 1_000, 128);
   if (Object.hasOwn(data, "publishQuantityCap") && data.publishQuantityCap !== null) {
     integer(data.publishQuantityCap);

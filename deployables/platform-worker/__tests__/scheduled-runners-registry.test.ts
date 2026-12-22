@@ -27,6 +27,11 @@ const sellerSetupRunner = {
   lease: "job:channels.ebay-seller-setup-reconciliation",
   intervalMs: null,
 };
+const ebayOrdersRunner = {
+  name: "channels-ebay-orders",
+  lease: "job:channels-ebay-orders",
+  intervalMs: 60_000,
+};
 type RunnerCensus = Record<
   keyof (typeof baseline.profiles)["proof:enabled"],
   { name: string; lease: string; intervalMs: number | null }[]
@@ -49,6 +54,8 @@ function expectedCensus(profile: "landing" | "proof" | "public", enabled = true)
       ({ name }) => name === "marketplace.review-opportunity-backfill",
     );
     expected.scheduled.splice(setupPredecessor + 1, 0, sellerSetupRunner);
+    const ordersPredecessor = expected.scheduled.findIndex(({ name }) => name === "channels-tcgplayer-orders");
+    expected.scheduled.splice(ordersPredecessor + 1, 0, ebayOrdersRunner);
     const afterRollups = expected.scheduled.findIndex(({ name }) => name === "pricing.market-rollups-closer") + 1;
     if (afterRollups) expected.scheduled.splice(afterRollups, 0, recoveryRunner);
     else {
@@ -67,6 +74,7 @@ async function census(input: ReturnType<typeof censusInput>, entries: Registry =
   );
   expectedIntervals.add(recoveryRunner.name);
   expectedIntervals.add(sellerSetupRunner.name);
+  expectedIntervals.add(ebayOrdersRunner.name);
   for (const runner of groups.scheduled) if (expectedIntervals.has(runner.name)) await runner.runOnce();
   const schedules = new Map(input.claims.map((claim) => [claim.runnerName, claim.intervalMs]));
   for (const entry of entries)

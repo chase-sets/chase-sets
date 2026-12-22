@@ -43,8 +43,8 @@ evaluates them:
   `recipientUserId` use JavaScript truthiness;
 - `triageDueAt(actedAt, priority)` adds the rule's minutes for the priority
   (60, 240, 1,440 or 2,880) to `Date.parse(actedAt)` and renders
-  `toISOString`, reading the same time forms as the Marketplace review source
-  runner's `time.rs`;
+  `toISOString`, reading the time forms the shared runner's `time` module
+  evaluates;
 - `items.length` is an array's length, a string's UTF-16 length, an object's
   own `length` member, or `undefined` on a number or boolean;
 - `updated_at` on the case updates is the fact's `event.timing.recordedAt`

@@ -441,9 +441,9 @@ describe("Discovery category host configuration", () => {
     const multis = shared.slice(shared.indexOf("\nmulti_groups! {"));
     const entry = /^ {4}"([a-z0-9-]+)" => ([a-z0-9_]+),$/gmu;
     const single = [...singles.matchAll(entry)].map((match) => match[1]!);
-    // Each multi-source entry names its sources in binding order.
-    const multi = [...multis.matchAll(/^ {4}"([a-z0-9-]+)" => [a-z0-9_]+,\n {8}sources: \[([a-z_, ]+)\],$/gmu)].map(
-      (match) => [match[1]!, match[2]!.split(", ").map((source) => source.replaceAll("_", "-"))] as const,
+    // Each multi-source entry names its sources in binding order, on one line or one to a line.
+    const multi = [...multis.matchAll(/^ {4}"([a-z0-9-]+)" => [a-z0-9_]+,\n {8}sources: \[([a-z_,\s]+)\],$/gmu)].map(
+      (match) => [match[1]!, match[2]!.match(/[a-z_]+/gu)!.map((source) => source.replaceAll("_", "-"))] as const,
     );
     expect(multi.length).toBeGreaterThan(0);
     expect([...single, ...multi.map(([name]) => name)]).toEqual(Object.keys(NATIVE_SHARED_GROUPS));
@@ -1589,6 +1589,60 @@ describe("Discovery category host admission", () => {
     await expect(again).resolves.toBe("search ran");
     expect(order).toEqual(["search", "category", "search"]);
     expect(calls).toEqual([acquire, "release 1", acquire, "release 2", acquire, "release 3"]);
+  });
+
+  it("gives every waiting projection its turn in arrival order, none of them contention", async () => {
+    const { calls, port } = leases();
+    const admission = createHostAdmission(port, "worker-a");
+    const order: string[] = [];
+    const finish: (() => void)[] = [];
+    const run = (name: string) =>
+      admittedHostPort(
+        socket(async () => {
+          order.push(name);
+          await new Promise<void>((resolve) => finish.push(resolve));
+          return `${name} ran`;
+        }),
+        admission,
+      ).run("fp", live());
+    const names = ["search", "category", "item", "hold", "field"];
+    const passes = [];
+    for (const name of names) {
+      passes.push(run(name));
+      await vi.waitFor(() => expect(order).toEqual(["search"]));
+    }
+    for (const [i, name] of names.entries()) {
+      await vi.waitFor(() => expect(order).toEqual(names.slice(0, i + 1)));
+      expect(finish).toHaveLength(i + 1);
+      finish[i]!();
+      await expect(passes[i]).resolves.toBe(`${name} ran`);
+    }
+    // One admission at a time throughout.
+    expect(calls).toEqual(names.flatMap((_, i) => [acquire, `release ${i + 1}`]));
+  });
+
+  it("bounds a projection's whole wait, not each turn of it", async () => {
+    vi.useFakeTimers();
+    try {
+      const { port } = leases();
+      const admission = createHostAdmission(port, "worker-a", { turnWaitMs: 100 });
+      const order: string[] = [];
+      const run = (name: string) =>
+        admittedHostPort(
+          socket(async () => {
+            order.push(name);
+            await new Promise<void>((resolve) => setTimeout(resolve, 60));
+            return name;
+          }),
+          admission,
+        ).run("fp", live());
+      const passes = Promise.all([run("search"), run("category"), run("item")]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(passes).resolves.toEqual(["search", "category", { kind: "contended" }]);
+      expect(order).toEqual(["search", "category"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("stops waiting for the other projection's turn when cancelled, without calling the host", async () => {

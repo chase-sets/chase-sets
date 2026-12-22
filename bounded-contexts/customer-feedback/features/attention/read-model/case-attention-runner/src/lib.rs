@@ -5,7 +5,7 @@
 //! `buildFeedbackAttentionProjectionHandlers`, if it writes one, with
 //! node-postgres's binds over the passthrough payload. See the README for
 //! what it does not cover.
-use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
+use chase_sets_projection_runner::{Cascades, Fact, Replay, js, time};
 use serde_json::Value;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
@@ -14,7 +14,6 @@ use std::time::Duration;
 pub mod postgres;
 #[cfg(test)]
 mod tests;
-pub mod time;
 
 pub const SUBSCRIPTION: &str = "customer-feedback.customer-feedback-case-attention-projection";
 pub const PROJECTION: &str = "customer-feedback-case-attention-projection";

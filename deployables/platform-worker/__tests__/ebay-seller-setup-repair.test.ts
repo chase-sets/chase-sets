@@ -312,13 +312,18 @@ async function fixture({ attempt = 0, disconnected = false, changed = false, del
   vi.spyOn(services.ebayConnection!, "withSellerSetupCredential").mockImplementation(async (_target, work) => {
     await barriers.beforeCredential();
     const result = await withPgTransaction(db, (tx) =>
-      work(tx, { environment: "sandbox" } as Parameters<typeof work>[1], {
-        format: "ChannelOAuthTokenSet/v1",
-        accessToken: "synthetic-token",
-        accessExpiresAt: "2031-01-01T00:00:00.000Z",
-        issuedAt: new Date(due).toISOString(),
-        refresh: { kind: "absent" },
-      }),
+      work(
+        tx,
+        { environment: "sandbox" } as Parameters<typeof work>[1],
+        {
+          format: "ChannelOAuthTokenSet/v1",
+          accessToken: "synthetic-token",
+          accessExpiresAt: "2031-01-01T00:00:00.000Z",
+          issuedAt: new Date(due).toISOString(),
+          refresh: { kind: "absent" },
+        },
+        ["sellerSetup"],
+      ),
     );
     await barriers.afterCredential();
     return result;

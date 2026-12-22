@@ -597,7 +597,7 @@ function buildCardAuthenticationAssessment(
     processorAmount: string;
     highPaymentAmount: string;
     marketplaceRiskMetadata: Readonly<Record<string, string | number | boolean>>;
-    accountRisk: PaymentAccountRiskSourceRow | null;
+    accountRisk: PaymentAccountRiskSourceRow;
   }>,
 ): CardAuthenticationAssessment | null {
   if (params.paymentMethodCategory !== "card" || compareMoney(params.processorAmount, "0.00") <= 0) {
@@ -605,9 +605,10 @@ function buildCardAuthenticationAssessment(
   }
 
   const reasonCodes = [
-    ...(params.accountRisk?.stripe_fraud_flag ? ["stripe-fraud-flag"] : []),
-    ...(params.accountRisk && params.accountRisk.stripe_review_open_count > 0 ? ["stripe-fraud-review-open"] : []),
-    ...(params.accountRisk?.manual_payout_review ? ["manual-payout-review"] : []),
+    ...(params.accountRisk.stripe_fraud_flag ? ["stripe-fraud-flag"] : []),
+    ...(params.accountRisk.stripe_review_open_count > 0 ? ["stripe-fraud-review-open"] : []),
+    ...(params.accountRisk.manual_payout_review ? ["manual-payout-review"] : []),
+    ...(params.accountRisk.source_incomplete ? ["account-risk-incomplete"] : []),
     ...(compareMoney(params.processorAmount, params.highPaymentAmount) >= 0 ? ["high-payment-amount"] : []),
     ...(params.marketplaceRiskMetadata.high_dollar_order === true ? ["high-dollar-seller-exposure"] : []),
   ];

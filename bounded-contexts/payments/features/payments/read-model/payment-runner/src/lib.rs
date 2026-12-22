@@ -346,7 +346,11 @@ pub fn plan(row: &Fact) -> Result<Option<Statement>, Stop> {
                 get("paymentId")?,
                 get("processorStatus")?,
                 get("refundedAt")?,
-                get("refundedAmount")?,
+                // A refund recorded before cumulative tracking has only `amount`.
+                match get("refundedAmount")? {
+                    None => get("amount")?,
+                    cumulative => cumulative,
+                },
                 list(data, "refundedOrderAmounts"),
                 version,
             ],

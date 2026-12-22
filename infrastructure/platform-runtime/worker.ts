@@ -705,7 +705,9 @@ export function startProjectionDispatchPump(
         failures = 0;
         if (result.processed > 0) delay = 1;
       } else if (result.kind === "satisfied") failures = 0;
-      else failures++;
+      // Contended: another owner holds the group or the host's admission. That is not
+      // a failure, so the poll keeps its cadence. Groups that fell behind together and
+      // backed off here retried in step, and most lost the admission again each time.
     } catch (error) {
       if (controller.signal.aborted) return;
       if (error instanceof ProjectionDispatchRecoveryRequiredError && options.recover) {

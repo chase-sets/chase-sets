@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/platform-operations/features/support-requests/read-model/cleanup-locator-runner",
+  "holds": "The Support evidence cleanup locator runner holds the locator upsert and the truncating reset, and re-reads each attachment operation's source stream through the shared runner.",
+  "manifest": "b6bd4609e928a6ac461339faea71f9251b288929dd4bff22c5598c3ed064ec29",
+  "consumers": {
+    "examples/support_cleanup_locator_runner_parity.rs": "dcb627857c00d9ca294ad62a46a6749b14ccdd4ef51e90015ec8ce7649e95531",
+    "src/lib.rs": "a2f5512ee2865a805bc09295b3227780ea9b7f895abfbd02472b6e52d7f4cc69",
+    "src/operation.rs": "fd48d2b2a1bc056f6933138e37537b0f7bcb60798bf348d5c2e1822b014f679a",
+    "src/postgres.rs": "87b82b8d611214386f2fd4505cc5b47d3d391de2e35fc2c0e3a06eca07701b6e",
+    "src/tests.rs": "78aa7cf8c529beec3eaaf31b2a941447e5d2284673f3cf06571f85bef9f95098"
+  }
+}

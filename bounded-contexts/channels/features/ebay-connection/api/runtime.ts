@@ -47,6 +47,7 @@ import { resolveChannelHealthPolicy } from "../../connection-health/api/policy";
 import { createConnectorLivenessReader } from "../../connector-feed/read-model/liveness";
 import type { ConnectionHealthServices } from "../../connection-health/domain/contracts";
 import { EbaySetupError } from "../domain/setup-material";
+import { forgetEbayOrders } from "../../ebay-orders/read-model/store";
 
 type Target = Readonly<{ accountId: string; connectionId: string }>;
 type Attempt = {
@@ -167,7 +168,12 @@ export function createEbayConnectionRuntime(deps: {
   });
   async function withSellerSetupCredential<T>(
     target: Target,
-    work: (db: PgQueryable, envelope: ChannelCredentialEnvelope, material: ChannelOAuthTokenSet) => Promise<T>,
+    work: (
+      db: PgQueryable,
+      envelope: ChannelCredentialEnvelope,
+      material: ChannelOAuthTokenSet,
+      capabilities: readonly string[],
+    ) => Promise<T>,
     transaction?: PgQueryable,
   ): Promise<T> {
     configured();
@@ -178,7 +184,7 @@ export function createEbayConnectionRuntime(deps: {
       const material = await tokens(db, envelope);
       if (!material.accessExpiresAt || Date.parse(material.accessExpiresAt) <= now().getTime())
         throw new EbaySetupError("credential-not-current");
-      return work(db, envelope, material);
+      return work(db, envelope, material, binding.capabilities);
     };
     return transaction ? execute(transaction) : withPgTransaction(deps.db, execute);
   }
@@ -406,6 +412,7 @@ export function createEbayConnectionRuntime(deps: {
       const remote = remoteRevocation ?? (await revokeCurrentGrant(provider, refreshToken));
       await credentials.delete(db, envelope);
       await retireCredentialRefresh(db, target.connectionId);
+      await forgetEbayOrders(db, target.connectionId);
       await db.query(
         `UPDATE channel_outbound_operations SET status='failed',revision=revision+1,terminal_reason='connection-disconnected',terminal_at=$2
         WHERE connection_id=$1 AND status IN ('pending','in-flight')`,

@@ -36,6 +36,7 @@ import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import { module as settlementModule } from "@chase-sets/settlement";
 
 import {
+  createInventoryChannelSkuReadPort,
   createInventoryConnectorShadowImportPort,
   createInventoryCutoverAuthorityForPool,
   createInventoryItemGradedCardAuthority,
@@ -382,9 +383,20 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       ...(pools.inventory
         ? { channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pools.inventory, pools.marketplace) }
         : {}),
-      // Each automatic TCGplayer Live export is checked as an Inventory import that is never applied.
+      // Each automatic TCGplayer Live export is checked as an Inventory import that is never applied,
+      // and the SKUs it lists are linked once the seller's connector can read them.
       ...(pools.inventory
-        ? { liveExportShadowImports: createInventoryConnectorShadowImportPort(() => runtime?.services.inventory) }
+        ? {
+            liveExportShadowImports: createInventoryConnectorShadowImportPort(
+              () => runtime?.services.inventory,
+              (refused) =>
+                logger.warn("Inventory refused to check a TCGplayer Live export.", {
+                  type: "inventory.live_export_check_refused",
+                  ...refused,
+                }),
+            ),
+            channelSkuReads: createInventoryChannelSkuReadPort(() => runtime?.services.inventory),
+          }
         : {}),
       ...(pools.inventory
         ? { readInventoryCutoverHold: createInventoryCutoverAuthorityForPool(pools.inventory).readOutboundHold }

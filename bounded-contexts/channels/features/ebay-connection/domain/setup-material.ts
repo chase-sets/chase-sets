@@ -12,6 +12,11 @@ export class EbaySetupError extends Error {
       | "inventory-changing"
       | "check-timeout"
       | "invalid-selection"
+      // Creating the seller's eBay location: the seller did not allow it, eBay cannot use
+      // the address, or eBay does not show the location yet.
+      | "location-permission"
+      | "location-address"
+      | "location-unconfirmed"
       | "generation-conflict"
       | "credential-not-current"
       | "read-only"

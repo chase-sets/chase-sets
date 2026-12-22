@@ -118,6 +118,43 @@ export async function resolveTcgplayerOrderSaleTarget(
   return target;
 }
 
+/** Where a sale of one Inventory item comes from, for listings linked to that item directly. */
+export async function resolveInventoryItemSaleTarget(
+  db: PgQueryable,
+  input: Readonly<{ accountId: string; connectionId: string; inventoryItemId: string | null }>,
+): Promise<
+  | Readonly<{ kind: "mapped"; inventoryItemId: string; storageLocationId: string }>
+  | Extract<ChannelExternalSaleTarget, { kind: "unmappable" }>
+> {
+  if (input.inventoryItemId === null) return { kind: "unmappable", reason: "link-not-found" };
+  const { rows } = await db.query<{
+    connection_account_id: string;
+    item_account_id: string | null;
+    storage_location_id: string | null;
+    bindings: unknown;
+  }>(
+    `SELECT connection.account_id AS connection_account_id,connection.bindings,item.account_id AS item_account_id,
+            item.storage_location_id
+     FROM channel_connections AS connection
+     LEFT JOIN channels_inventory_item_facts AS item ON item.item_id=$2
+     WHERE connection.connection_id=$1`,
+    [input.connectionId, input.inventoryItemId],
+  );
+  const row = rows[0];
+  if (!row) return { kind: "unmappable", reason: "link-not-found" };
+  if (row.item_account_id === null) return { kind: "unmappable", reason: "item-not-found" };
+  if (row.connection_account_id !== input.accountId || row.item_account_id !== input.accountId)
+    return { kind: "unmappable", reason: "account-mismatch" };
+  if (!row.storage_location_id) return { kind: "unmappable", reason: "storage-location-not-found" };
+  if (!bindingIds(row.bindings).has(row.storage_location_id))
+    return { kind: "unmappable", reason: "storage-location-not-bound" };
+  return {
+    kind: "mapped",
+    inventoryItemId: input.inventoryItemId,
+    storageLocationId: row.storage_location_id,
+  };
+}
+
 function bindingIds(value: unknown): ReadonlySet<string> {
   if (!Array.isArray(value)) return new Set();
   return new Set(

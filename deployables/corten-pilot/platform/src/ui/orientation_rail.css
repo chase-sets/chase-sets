@@ -79,46 +79,41 @@
 @media (max-width: 30rem) {
   .orientation-rail {
     gap: var(--space-1);
-    padding: var(--space-1) var(--space-2);
+    padding: var(--space-2);
   }
   .orientation-head {
     gap: 0;
   }
-  .orientation-eyebrow {
-    display: none;
-  }
   .orientation-head h2 {
-    font-size: 1rem;
+    font-size: 1.125rem;
   }
   .orientation-head > p:last-child {
     display: none;
   }
   .orientation-choices {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.25rem;
+    gap: var(--space-1);
   }
   .orientation-choice {
     display: flex;
     flex-direction: column;
     gap: 0.25rem;
-    padding: 0.375rem;
+    padding: var(--space-1) var(--space-2);
   }
   .orientation-choice > svg {
-    width: 1rem;
-    height: 1rem;
     margin-top: 0;
   }
   .orientation-choice p {
     display: none;
   }
   .orientation-choice h3 {
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
     line-height: 1.2;
   }
   .orientation-action {
     min-height: 0;
     margin-top: 0;
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
   }
 }
 @media (--md) {

@@ -68,8 +68,8 @@ a bounded cascade budget of 100 as well.
   object's `JSON.stringify` text in its jsonb key order. No producer writes
   one.
 - An estimate time is checked with `Date.parse` only over the forms
-  `src/time.rs` evaluates: an ISO date and time with seconds and `Z` or an
-  offset. Pricing writes every time with `toISOString`. Any other form stalls
+  the shared runner's `time` module evaluates: an ISO date and time with
+  seconds and `Z` or an offset. Pricing writes every time with `toISOString`. Any other form stalls
   the group unless the decoder refuses the estimate for another reason, in
   which case both sides quarantine the stream.
 - A stall holds both members until an operator hands the group back to the
