@@ -554,6 +554,8 @@ const marketWriter = {
     "src/postgres/marketplace/sql.rs": "6a2787616c9e45321c78422741397b214ca32882396e135014777964e54faa3b",
     "../../runtime-support/slug-backend/Cargo.toml": "acde3879ec2ec03b201d4c3503e8104b671d829e1bb23eb24ae7f6c818cefd78",
     "../../runtime-support/slug-backend/src/lib.rs": "37f6b757c1cc962751f0ea54cfa59984f3a8ab70536da29ef6e37072aaf7cf19",
+    // Shared with Checkout's seller accounts runner and Marketplace's review runner: before
+    // repinning a change here, rerun all three runners' parity tests.
     "../../../../../infrastructure/event-core-postgres/native-review-scoring/Cargo.toml":
       "aa14d981eb33be396c55ee92dc07329be8389eb1db50ba1a729a36c5e9aa3218",
     "../../../../../infrastructure/event-core-postgres/native-review-scoring/src/lib.rs":
