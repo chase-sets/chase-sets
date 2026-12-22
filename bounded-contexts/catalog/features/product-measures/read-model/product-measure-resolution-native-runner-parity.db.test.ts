@@ -229,7 +229,13 @@ async function checkpoint(db: PgQueryable) {
 // appender's own: an id must have the store's shape and an event one time.
 async function events(db: PgQueryable) {
   return (
-    await db.query<{ global_position: string; stream_id: string; event_type: string; payload: string; trace_id: string | null }>(
+    await db.query<{
+      global_position: string;
+      stream_id: string;
+      event_type: string;
+      payload: string;
+      trace_id: string | null;
+    }>(
       `SELECT global_position,stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,
         payload::text AS payload,metadata::text AS metadata,performed_by_user_id,for_account_id,trace_id,span_id,
         parent_span_id,trace_state,event_id ~ '^evt_[0-9A-HJKMNP-TV-Z]{26}$' AS minted,occurred_at=recorded_at AS one_time,
@@ -506,6 +512,8 @@ it.skipIf(!config)(
         await leased(c, "catalog-measure-resolution-setup", (ctx) =>
           rebuildProjectionGroup(incumbent(db, source).group, ctx),
         );
+      // The one publication the fixture deletes, still on its ledger row.
+      const removed = new Map<string, string>();
       async function parity() {
         const appended = await events(native);
         expect(appended).toEqual(await events(inc));
@@ -514,9 +522,12 @@ it.skipIf(!config)(
         // The incumbent publishes straight on its event store, which leaves the
         // positions out of its ledger. The native row lists them, each on its
         // own item's publication.
-        const streams = new Map(appended.map((event) => [event.global_position, event.stream_id]));
+        const streams = new Map([...removed, ...appended.map((e) => [e.global_position, e.stream_id] as const)]);
         const settled = async (db: PgQueryable) =>
-          (await ledger(db)).map(({ output_global_positions: output, ...row }) => ({ ...row, listed: output !== null }));
+          (await ledger(db)).map(({ output_global_positions: output, ...row }) => ({
+            ...row,
+            listed: output !== null,
+          }));
         expect(await settled(native)).toEqual(await settled(inc));
         for (const row of await ledger(inc)) expect(row.output_global_positions ?? []).toEqual([]);
         for (const row of await ledger(native))
@@ -632,10 +643,7 @@ it.skipIf(!config)(
         expect((await published("box"))[0]?.products).toMatchObject([{ productId: "box::", note: "\u00e9\u2028" }]);
         expect(await published("plain")).toEqual([{ type: "resolved", products: [] }]);
         expect((await events(native)).filter((event) => event.trace_id !== null)).toHaveLength(1);
-        note(
-          "a-outputs",
-          JSON.stringify((await ledger(native)).map((row) => row.output_global_positions?.length)),
-        );
+        note("a-outputs", JSON.stringify((await ledger(native)).map((row) => row.output_global_positions?.length)));
         console.info("a: each allowed Product takes the first matching profile, once");
 
         // A Category that is assigned and removed changes what matches, and a
@@ -709,6 +717,7 @@ it.skipIf(!config)(
         const whole = (await published("many")).map(({ type }) => type);
         note("m-parts", whole.join(","));
         const many = publication("many");
+        removed.set((await events(native)).filter((event) => event.stream_id === many).at(-1)!.global_position, many);
         await onBoth("DELETE FROM event_store_events WHERE stream_id=$1 AND stream_version=$2", [many, whole.length]);
         await onBoth("UPDATE event_store_streams SET current_version=$2 WHERE stream_id=$1", [many, whole.length - 1]);
         await happened("many");
