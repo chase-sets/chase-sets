@@ -53,8 +53,8 @@ use serde::Deserialize;
 use crate::{
     api::{
         ApiError, AutomaticSales, ChannelCalls as _, ChannelConnection, ChannelConnectionPage, ChannelPublication,
-        ChannelPublicationSummary, ConnectorPairing, ImportSummary, IngestReceipt, Inventory as _, ManualSyncCalls as _,
-        ManualSyncPanel, MappingDecision, MarketCoverage, PublicationSettings, RunAt,
+        ChannelPublicationSummary, ConnectorPairing, ImportSummary, IngestReceipt, Inventory as _, Location,
+        ManualSyncCalls as _, ManualSyncPanel, MappingDecision, MarketCoverage, PublicationSettings, RunAt,
     },
     app::{CHANNELS_MANAGE, ORDERS_MANAGE, ORDERS_VIEW, Shared, VIEW, read_failed, sign_in, url},
     auth::{ChannelsMember, Viewer},
@@ -268,11 +268,45 @@ impl PairingPanel {
     }
 }
 
+/// The seller's storage locations, archived ones too, for naming where a connection's stock is;
+/// `None` when their read failed.
+pub struct StockLocations(Option<Vec<Location>>);
+
+impl StockLocations {
+    async fn read(caller: &crate::api::Caller<'_>) -> Self {
+        let read = caller.locations().await;
+        Self(read.map_err(|read| tracing::warn!("the storage locations' read failed: {read}")).ok().map(|list| list.items))
+    }
+
+    /// Where `connection` sells from, in the seller's words; `None` when it has no locations, as
+    /// before setup and after a disconnect. An id never shows.
+    pub fn words(&self, p: Pilot, connection: &ChannelConnection) -> Option<String> {
+        if connection.storage_location_ids.is_empty() {
+            return None;
+        }
+        let Some(locations) = &self.0 else { return Some(p.channels_stock_unread().to_owned()) };
+        let mut names: Vec<String> = Vec::new();
+        for id in &connection.storage_location_ids {
+            let name = match locations.iter().find(|location| location.storage_location_id == *id) {
+                Some(location) if location.is_archived => p.channels_stock_archived(&location.name).to_string(),
+                Some(location) => location.name.clone(),
+                None => p.channels_stock_gone().to_owned(),
+            };
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        Some(p.channels_stock_from(&names.join(", ")).to_string())
+    }
+}
+
 /// What the list shows.
 pub struct ChannelsScreen {
     /// Channels' page; `None` when the read failed.
     pub page: Option<ChannelConnectionPage>,
     pub place: ListPlace,
+    /// Where the connections' stock is, for a seller who may see inventory.
+    pub stock: Option<StockLocations>,
     /// The providers Channels says the seller may connect.
     pub providers: Vec<String>,
     /// What Connect was refused for.
@@ -290,6 +324,8 @@ pub struct ConnectionScreen {
     pub connection: ChannelConnection,
     /// The seller may write (`channels.manage`).
     pub manage: bool,
+    /// Where the connection's stock is, for a seller who may see inventory.
+    pub stock: Option<StockLocations>,
     /// While it is pending setup, the storage locations to activate on (`None`: their read failed).
     pub locations: Option<Vec<SetupLocation>>,
     /// What a write was refused for.
@@ -329,9 +365,11 @@ async fn render_list(
     let t: ChannelsMsg = req.t();
     let caller = config.platform.caller(headers, config.proto, None);
     let manage = viewer.actor.can(CHANNELS_MANAGE);
-    let (connections, providers) = tokio::join!(caller.channel_connections(place.status(), place.cursor()), async {
-        if manage { caller.channel_providers().await } else { Ok(Vec::new()) }
-    });
+    let (connections, providers, stock) = tokio::join!(
+        caller.channel_connections(place.status(), place.cursor()),
+        async { if manage { caller.channel_providers().await } else { Ok(Vec::new()) } },
+        async { if viewer.actor.can(VIEW) { Some(StockLocations::read(&caller).await) } else { None } },
+    );
     let read = connections.and_then(|page| providers.map(|providers| (page, providers)));
     let (page, providers, status) = match read {
         Ok((page, providers)) => (Some(page), providers.into_iter().map(|p| p.provider_key).collect(), status),
@@ -344,7 +382,7 @@ async fn render_list(
             (None, Vec::new(), StatusCode::BAD_GATEWAY)
         }
     };
-    let screen = ChannelsScreen { page, place, providers, connect_error };
+    let screen = ChannelsScreen { page, place, stock, providers, connect_error };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.connections_meta_title()} head={noindex()}>
             <views::ChannelsPage t={t} p={req.t()} screen={&screen} />
@@ -478,6 +516,13 @@ async fn render_connection_with(
             None
         }
     };
+    let stock = async {
+        if viewer.actor.can(VIEW) && !connection.storage_location_ids.is_empty() {
+            Some(StockLocations::read(&caller).await)
+        } else {
+            None
+        }
+    };
     let shows_sales = viewer.actor.can(ORDERS_VIEW) && is_sales_connection(&connection);
     // A refused change on a connection that no longer shows its sales says so above it all.
     let (error, sales_refused) = match sales_refused {
@@ -530,8 +575,8 @@ async fn render_connection_with(
             }
         }
     };
-    let (manual, coverage, sales, pairing, locations, sync_waits, differences) =
-        tokio::join!(caller.manual_sync(id), coverage, sales, pairing, locations, sync_waits, differences);
+    let (manual, coverage, stock, sales, pairing, locations, sync_waits, differences) =
+        tokio::join!(caller.manual_sync(id), coverage, stock, sales, pairing, locations, sync_waits, differences);
     let manual = manual.map_err(|read| tracing::warn!("a connection's manual sync read failed: {read}")).ok();
     let sales = sales.map(|read| SalesPanel::of(viewer, id, read, sales_refused));
     let pairing = pairing.map(|read| PairingPanel {
@@ -545,6 +590,7 @@ async fn render_connection_with(
     let screen = ConnectionScreen {
         connection,
         manage,
+        stock,
         locations,
         error,
         manual,

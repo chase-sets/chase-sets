@@ -10487,6 +10487,8 @@ pub struct ChannelConnection {
     pub created_at: String,
     /// What the connection allows now: `pause`, `resume` or `disconnect`, in Channels' order.
     pub allowed_actions: Vec<String>,
+    /// The storage locations the connection sells from, in the order they were chosen.
+    pub storage_location_ids: Vec<String>,
 }
 
 /// A TCGplayer connection's automatic-sales switch and what its order reads show
