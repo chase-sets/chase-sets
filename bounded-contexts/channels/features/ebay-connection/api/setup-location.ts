@@ -35,22 +35,25 @@ export function usableShipFrom(value: ChannelStorageLocationShipFrom | null): Ch
   const country = value?.country.trim() ?? "";
   if (!value || !/^[A-Z]{2}$/.test(country) || !/^[A-Za-z0-9][A-Za-z0-9 -]{1,15}$/.test(postalCode))
     throw new EbaySetupError("location-address");
-  return { name: value.name, postalCode, country };
+  return { name: value.name.slice(0, 1000), postalCode, country };
 }
 
 /**
  * The same storage location and address always give the same eBay key, so asking again after a
- * lost answer finds the first location instead of making a second one. A corrected address gives
- * a new key, so an earlier location with the old address is never reused. eBay allows 36 characters.
+ * lost answer, or after connecting the same eBay account again, finds the first location instead
+ * of making a second one. eBay never changes a location's address, so a corrected address gives a
+ * new key and the earlier location stays on eBay, unused. eBay allows 36 characters.
  */
 export function createdLocationKey(
-  connectionId: string,
   storageLocationId: string,
   { postalCode, country }: ChannelStorageLocationShipFrom,
 ): string {
-  const material = JSON.stringify([connectionId, storageLocationId, country, postalCode]);
+  const material = JSON.stringify([storageLocationId, country, postalCode]);
   return `cs-${createHash("sha256").update(material, "utf8").digest("hex").slice(0, 32)}`;
 }
+
+/** How long one save may spend creating eBay locations; any left over are created by the next save. */
+export const locationCreationBudgetMs = 20_000;
 
 /**
  * Sends one creation, and says what to tell the seller if eBay's own list does not show the
@@ -60,8 +63,8 @@ export async function createEbayLocation(
   { environment, accessToken }: EbayGrant,
   key: string,
   { name, postalCode, country }: ChannelStorageLocationShipFrom,
+  signal: AbortSignal,
   write: SetupWrite = writeEbayLocation,
-  signal: AbortSignal = AbortSignal.timeout(10000),
 ): Promise<EbaySetupError["code"]> {
   const body = JSON.stringify({
     name,

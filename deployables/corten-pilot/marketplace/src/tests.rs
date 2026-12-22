@@ -25365,7 +25365,8 @@ fn connector_pairing_api(method: &str, id: &str, rest: &str, body: &str, asked: 
 /// `ebay_create`, `ebay_unusable`, `ebay_slow` and `ebay_no_create` (all pending) have no eBay
 /// location: Channels may create one but for the last, and refuses to for `ebay_unusable`'s address
 /// and while eBay does not show `ebay_slow`'s. `ebay_choice` (pending) may create one or use either
-/// of two in different places.
+/// of two in different places; a third, in the second's place, is disabled. `ebay_retired`'s only
+/// location (pending) is disabled.
 ///
 /// All of these are test accounts (consent lists three scopes, five with publication) but
 /// `ebay_real` (disconnected) and `ebay_real_empty` (pending, no payment policy). `ebay_bare`
@@ -25443,7 +25444,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         let generation = match id {
             "conn_active" | "ebay_checking" => 3,
             "ebay_pending" | "ebay_partial" | "ebay_empty" | "ebay_real_empty" => 0,
-            "ebay_create" | "ebay_choice" | "ebay_no_create" | "ebay_unusable" | "ebay_slow" => 0,
+            "ebay_create" | "ebay_choice" | "ebay_retired" | "ebay_no_create" | "ebay_unusable" | "ebay_slow" => 0,
             "ebay_broken" => return Some(conflict()),
             _ => return Some((StatusCode::CONFLICT, Json(json!({ "error": { "code": "invalid-selection" } }))).into_response()),
         };
@@ -25491,8 +25492,16 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         let locations = match id {
             "ebay_create" | "ebay_no_create" | "ebay_unusable" | "ebay_slow" => json!([]),
             "ebay_choice" => json!([
-                { "merchantLocationKey": "wh_1", "name": "Dallas warehouse", "location": at("75201") },
-                { "merchantLocationKey": "wh_2", "name": "Austin warehouse", "location": at("78701") },
+                { "merchantLocationKey": "wh_1", "name": "Dallas warehouse", "merchantLocationStatus": "ENABLED",
+                  "location": at("75201") },
+                { "merchantLocationKey": "wh_2", "name": "Austin warehouse", "merchantLocationStatus": "ENABLED",
+                  "location": at("78701") },
+                { "merchantLocationKey": "wh_3", "name": "Old Austin warehouse", "merchantLocationStatus": "DISABLED",
+                  "location": at("78701") },
+            ]),
+            "ebay_retired" => json!([
+                { "merchantLocationKey": "wh_3", "name": "Old Austin warehouse", "merchantLocationStatus": "DISABLED",
+                  "location": at("78701") },
             ]),
             _ => json!([
                 { "merchantLocationKey": "wh_1", "name": "Dallas warehouse", "merchantLocationStatus": "ENABLED",
@@ -25503,7 +25512,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         };
         return Some(
             Json(json!({
-                "canCreateLocations": matches!(id, "ebay_create" | "ebay_choice" | "ebay_unusable" | "ebay_slow"),
+                "canCreateLocations": matches!(id, "ebay_create" | "ebay_choice" | "ebay_retired" | "ebay_unusable" | "ebay_slow"),
                 "selection": selection,
                 "lists": {
                     "fulfillment": complete(json!([
@@ -25537,7 +25546,9 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
                 "conn_active" | "ebay_checking" => ("active", true),
                 "ebay_paused" => ("paused", true),
                 "ebay_pending" | "ebay_partial" | "ebay_empty" | "ebay_broken" => ("pending-setup", true),
-                "ebay_create" | "ebay_choice" | "ebay_no_create" | "ebay_unusable" | "ebay_slow" => ("pending-setup", true),
+                "ebay_create" | "ebay_choice" | "ebay_retired" | "ebay_no_create" | "ebay_unusable" | "ebay_slow" => {
+                    ("pending-setup", true)
+                }
                 // Real accounts; every other one is a test account.
                 "ebay_real_empty" => ("pending-setup", true),
                 "ebay_off" | "ebay_real" => ("disconnected", true),
@@ -27106,6 +27117,11 @@ async fn ebay_seller_setup_creates_the_ebay_location_a_seller_does_not_have() {
     // eBay locations to use: the one in the same place is chosen, and a new one can be asked for.
     let (_, _, html) = pilot.send(get(&at("ebay_choice"), Some("channel_solo"))).await;
     assert!(html.contains(r#"<option value="wh_2" selected>Austin warehouse</option>"#), "{html}");
+    assert!(html.contains(r#"<option value="">Create a new eBay location</option>"#), "{html}");
+
+    // A location eBay has disabled is offered, never suggested, even when it is the only one.
+    let (_, _, html) = pilot.send(get(&at("ebay_retired"), Some("channel_solo"))).await;
+    assert!(html.contains(r#"<option value="wh_3">Old Austin warehouse</option>"#), "{html}");
     assert!(html.contains(r#"<option value="">Create a new eBay location</option>"#), "{html}");
 
     // Access that cannot create one asks for it, rather than showing a form that cannot be saved.

@@ -173,10 +173,13 @@ impl SetupDraft {
                 [item] => word(item, key),
                 _ => String::new(),
             };
+            // A location eBay has disabled can be chosen, never suggested.
+            let enabled: Vec<&serde_json::Value> =
+                setup.lists.locations.items.iter().filter(|item| item["merchantLocationStatus"] == "ENABLED").collect();
             // Of several eBay locations, the only one at the storage location's postal code.
             let same_place = |location: &SetupLocation| {
                 let from = &location.ship_from_address;
-                let mut found = setup.lists.locations.items.iter().filter(|item| {
+                let mut found = enabled.iter().filter(|item| {
                     let at = &item["location"]["address"];
                     !from.postal_code.is_empty() && at["postalCode"] == from.postal_code && at["country"] == from.country
                 });
@@ -192,9 +195,10 @@ impl SetupDraft {
             for ((slot, list), (_, key)) in draft.policies.iter_mut().zip(setup.lists.policies()).zip(POLICY_TYPES) {
                 *slot = only(list, key);
             }
-            let on_ebay = Some(only(&setup.lists.locations, "merchantLocationKey"))
-                .filter(|key| !key.is_empty())
-                .or_else(|| storage.map(same_place));
+            let on_ebay = match enabled.as_slice() {
+                [item] => Some(word(item, "merchantLocationKey")),
+                _ => storage.map(same_place),
+            };
             draft.pairs = vec![EbayLocationPair {
                 storage_location_id: storage.map(|location| location.storage_location_id.clone()).unwrap_or_default(),
                 merchant_location_key: on_ebay.unwrap_or_default(),

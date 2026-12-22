@@ -4,6 +4,7 @@ import { parseSetupCommand, parseSetupSelection } from "../domain/setup-selectio
 import { choice, grant } from "./setup-fixtures";
 
 const shipFrom = { name: "Main shelf", postalCode: "78701", country: "US" };
+const soon = () => AbortSignal.timeout(1000);
 afterEach(() => vi.unstubAllGlobals());
 
 describe("eBay location creation", () => {
@@ -14,7 +15,9 @@ describe("eBay location creation", () => {
     ] as const) {
       const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: 204 }));
       vi.stubGlobal("fetch", fetch);
-      expect(await createEbayLocation(grant("token", environment), "cs-key", shipFrom)).toBe("location-unconfirmed");
+      expect(await createEbayLocation(grant("token", environment), "cs-key", shipFrom, soon())).toBe(
+        "location-unconfirmed",
+      );
       expect(fetch).toHaveBeenCalledTimes(1);
       const [url, init] = fetch.mock.calls[0]!;
       expect(url).toBe(`${host}/sell/inventory/v1/location/cs-key`);
@@ -37,32 +40,34 @@ describe("eBay location creation", () => {
     };
     for (const [status, code] of Object.entries(answers)) {
       vi.stubGlobal("fetch", async () => new Response("{}", { status: Number(status) }));
-      expect(await createEbayLocation(grant(), "cs-key", shipFrom)).toBe(code);
+      expect(await createEbayLocation(grant(), "cs-key", shipFrom, soon())).toBe(code);
     }
     const lost = async () => {
       throw new Error("connection reset");
     };
-    expect(await createEbayLocation(grant(), "cs-key", shipFrom, lost)).toBe("location-unconfirmed");
+    expect(await createEbayLocation(grant(), "cs-key", shipFrom, soon(), lost)).toBe("location-unconfirmed");
     vi.stubGlobal("fetch", async () => new Response(null, { status: 201 }));
-    expect(await writeEbayLocation("https://api.ebay.com/x", "t", "{}", AbortSignal.timeout(1000))).toBe("answered");
+    expect(await writeEbayLocation("https://api.ebay.com/x", "t", "{}", soon())).toBe("answered");
+    vi.unstubAllGlobals();
+    expect(await createEbayLocation(grant(), "cs-key", shipFrom, AbortSignal.abort())).toBe("location-unconfirmed");
   });
 
   it("gives one storage location and address one key, and a corrected address another", () => {
-    const key = createdLocationKey("connection", "storage", shipFrom);
+    const key = createdLocationKey("storage", shipFrom);
     expect(key).toMatch(/^cs-[a-f0-9]{32}$/);
     expect(key.length).toBeLessThanOrEqual(36);
-    expect(createdLocationKey("connection", "storage", { ...shipFrom, name: "Renamed" })).toBe(key);
+    expect(createdLocationKey("storage", { ...shipFrom, name: "Renamed" })).toBe(key);
     for (const other of [
-      createdLocationKey("other", "storage", shipFrom),
-      createdLocationKey("connection", "other", shipFrom),
-      createdLocationKey("connection", "storage", { ...shipFrom, postalCode: "78702" }),
-      createdLocationKey("connection", "storage", { ...shipFrom, country: "CA" }),
+      createdLocationKey("other", shipFrom),
+      createdLocationKey("storage", { ...shipFrom, postalCode: "78702" }),
+      createdLocationKey("storage", { ...shipFrom, country: "CA" }),
     ])
       expect(other).not.toBe(key);
   });
 
   it("refuses an address eBay cannot use before anything is sent", () => {
     expect(usableShipFrom({ ...shipFrom, postalCode: " 78701-1234 " }).postalCode).toBe("78701-1234");
+    expect(usableShipFrom({ ...shipFrom, name: "n".repeat(1001) }).name).toHaveLength(1000);
     for (const value of [
       null,
       { ...shipFrom, country: "USA" },

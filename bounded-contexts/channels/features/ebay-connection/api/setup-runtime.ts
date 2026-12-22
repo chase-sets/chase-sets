@@ -12,6 +12,7 @@ import { createConnectionEpochs, type ConnectionEpochs } from "../../connections
 import type {
   ChannelConnectionBinding,
   ChannelStorageLocationAuthorityResolver,
+  ChannelStorageLocationShipFrom,
 } from "../../connections/domain/contracts";
 import { ebaySetupDeclaration, type EbayGrant } from "../domain/configuration";
 import { EbaySetupError, materialFingerprint } from "../domain/setup-material";
@@ -24,7 +25,13 @@ import {
 } from "../domain/setup-selection";
 import { readSetupSelection, resolveEbaySetupPolicy } from "../read-model/setup-selection";
 import { readSetupLists, type SetupRead } from "./setup-listing";
-import { createdLocationKey, createEbayLocation, usableShipFrom, type SetupWrite } from "./setup-location";
+import {
+  createdLocationKey,
+  createEbayLocation,
+  locationCreationBudgetMs,
+  usableShipFrom,
+  type SetupWrite,
+} from "./setup-location";
 import type { EbayConnectionServices } from "./runtime";
 import { createEbayListingMatches } from "./listing-matches";
 import type { ChannelStockAllocationBufferPolicyValue } from "../../listing-composition/domain/allocation";
@@ -83,38 +90,42 @@ export function createEbaySellerSetupRuntime(deps: {
     return authority;
   }
   /**
-   * Creates the eBay locations the seller asked for, before anything is saved. Everything else in
-   * the choice must already hold, so a choice that cannot be saved leaves nothing behind on eBay.
+   * Creates the eBay locations the seller asked for, before anything is saved and while no database
+   * connection is held. Everything else in the choice is checked first. If the save still fails
+   * afterwards, the new location stays on eBay unused, and the next save finds it by its key.
    */
   async function createRequested(target: Target, command: SelectEbaySellerSetup) {
     const unseen = new Map<string, EbaySetupError["code"]>();
-    if (command.locationPairs.every((pair) => pair.merchantLocationKey !== null)) return { command, unseen };
-    return deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope, material, capabilities) => {
-      await requireOpen(readerOn(db), target, envelope.environment);
-      await requireGeneration(db, target, command.expectedSetupGeneration);
-      if (!capabilities.includes("inventoryPublication")) throw new EbaySetupError("location-permission");
-      const requested = new Map<string, { key: string; shipFrom: ReturnType<typeof usableShipFrom> }>();
-      for (const { storageLocationId, merchantLocationKey } of command.locationPairs) {
-        await requireStorage(target.accountId, storageLocationId);
-        if (merchantLocationKey !== null) continue;
-        const shipFrom = usableShipFrom(
-          (await deps.storageLocationAuthority.shipFrom?.({ accountId: target.accountId, storageLocationId })) ?? null,
-        );
-        const key = createdLocationKey(target.connectionId, storageLocationId, shipFrom);
-        requested.set(storageLocationId, { key, shipFrom });
-      }
-      const grant = { environment: envelope.environment, accessToken: material.accessToken };
-      const { location } = await readChosen(grant, command);
-      if (command.locationPairs.some(({ merchantLocationKey: key }) => key !== null && !location(key)))
-        throw new EbaySetupError("invalid-selection");
-      for (const { key, shipFrom } of requested.values())
-        if (!location(key)) unseen.set(key, await createEbayLocation(grant, key, shipFrom, deps.write));
-      const locationPairs = command.locationPairs.map(({ storageLocationId, merchantLocationKey }) => ({
-        storageLocationId,
-        merchantLocationKey: merchantLocationKey ?? requested.get(storageLocationId)!.key,
-      }));
-      return { command: { ...command, locationPairs }, unseen };
-    });
+    const requested = new Map<string, { key: string; revision: number; shipFrom: ChannelStorageLocationShipFrom }>();
+    if (command.locationPairs.every((pair) => pair.merchantLocationKey !== null)) return { command, requested, unseen };
+    const grant = await deps.ebayConnection.withSellerSetupCredential(
+      target,
+      async (db, envelope, material, capabilities): Promise<EbayGrant> => {
+        await requireOpen(readerOn(db), target, envelope.environment);
+        await requireGeneration(db, target, command.expectedSetupGeneration);
+        if (!capabilities.includes("inventoryPublication")) throw new EbaySetupError("location-permission");
+        return { environment: envelope.environment, accessToken: material.accessToken };
+      },
+    );
+    for (const { storageLocationId, merchantLocationKey } of command.locationPairs) {
+      const { revision } = await requireStorage(target.accountId, storageLocationId);
+      if (merchantLocationKey !== null) continue;
+      const shipFrom = usableShipFrom(
+        (await deps.storageLocationAuthority.shipFrom?.({ accountId: target.accountId, storageLocationId })) ?? null,
+      );
+      requested.set(storageLocationId, { key: createdLocationKey(storageLocationId, shipFrom), revision, shipFrom });
+    }
+    const { location } = await readChosen(grant, command);
+    if (command.locationPairs.some(({ merchantLocationKey: key }) => key !== null && !location(key)))
+      throw new EbaySetupError("invalid-selection");
+    const budget = AbortSignal.timeout(locationCreationBudgetMs);
+    for (const { key, shipFrom } of requested.values())
+      if (!location(key)) unseen.set(key, await createEbayLocation(grant, key, shipFrom, budget, deps.write));
+    const locationPairs = command.locationPairs.map(({ storageLocationId, merchantLocationKey }) => ({
+      storageLocationId,
+      merchantLocationKey: merchantLocationKey ?? requested.get(storageLocationId)!.key,
+    }));
+    return { command: { ...command, locationPairs }, requested, unseen };
   }
   return {
     ...createEbayListingMatches(deps),
@@ -132,7 +143,7 @@ export function createEbaySellerSetupRuntime(deps: {
       });
     },
     async select(target: Target, value: unknown, context: EventStoreContext) {
-      const { command, unseen } = await createRequested(target, parseSetupCommand(value));
+      const { command, requested, unseen } = await createRequested(target, parseSetupCommand(value));
       return epochs.transaction([`connection/${target.connectionId}`], (db: PgQueryable) =>
         deps.ebayConnection.withSellerSetupCredential(
           target,
@@ -154,6 +165,9 @@ export function createEbaySellerSetupRuntime(deps: {
               const item = location(key);
               if (!item) throw new EbaySetupError(unseen.get(key) ?? "invalid-selection");
               const authority = await requireStorage(target.accountId, choice.storageLocationId);
+              // The storage location changed after its eBay location was made from it.
+              const made = requested.get(choice.storageLocationId);
+              if (made && made.revision !== authority.revision) throw new EbaySetupError("invalid-selection");
               if (!bindings.some((binding) => binding.storageLocationId === choice.storageLocationId))
                 bindings.push({ storageLocationId: choice.storageLocationId, revision: authority.revision });
               locationPairs.push({ ...choice, materialFingerprint: materialFingerprint(item) });

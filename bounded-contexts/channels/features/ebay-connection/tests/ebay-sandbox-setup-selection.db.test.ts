@@ -202,6 +202,53 @@ describe("eBay location created during setup", () => {
     expect(slow.write).toHaveBeenCalledTimes(1);
   });
 
+  it("holds no transaction open while eBay creates it", async () => {
+    const s = await setup();
+    await allow(s.target.connectionId);
+    const ebay = account();
+    const open = async () =>
+      (
+        await f
+          .db()
+          .query<{
+            open: number;
+          }>("SELECT count(*)::int AS open FROM pg_stat_activity WHERE datname=current_database() AND state='idle in transaction'")
+      ).rows[0]!.open;
+    const during: Record<"read" | "write", number[]> = { read: [], write: [] };
+    const read: SetupRead = async (...input) => {
+      if (input[0].includes("/location")) during.read.push(await open());
+      return ebay.read(...input);
+    };
+    const write: SetupWrite = async (...input) => {
+      during.write.push(await open());
+      return ebay.write(...input);
+    };
+    expect((await s.runtime(read, write).select(s.target, requested(), context())).status).toBe("active");
+    expect(during.write).toEqual([0]);
+    // Only the save itself reads eBay inside its transaction.
+    expect(during.read).toEqual([0, expect.any(Number)]);
+    expect(during.read[1]).toBeGreaterThan(0);
+  });
+
+  it("refuses the save when the storage location changed after its eBay location was made", async () => {
+    const s = await setup();
+    await allow(s.target.connectionId);
+    const before = await s.snapshot();
+    const ebay = account();
+    const at = (revision: number) => ({
+      accountId: owner,
+      storageLocationId: "storage-1",
+      revision,
+      status: "active" as const,
+    });
+    vi.mocked(s.authority.resolve).mockResolvedValueOnce(at(1)).mockResolvedValue(at(2));
+    const runtime = s.runtime(ebay.read, ebay.write);
+    await expect(runtime.select(s.target, requested(), context())).rejects.toMatchObject({ code: "invalid-selection" });
+    expect(await s.snapshot()).toEqual(before);
+    expect((await runtime.select(s.target, requested(), context())).status).toBe("active");
+    expect(ebay.write).toHaveBeenCalledTimes(1);
+  });
+
   it("sends eBay nothing when the choice could not be saved anyway", async () => {
     const s = await setup();
     const ebay = account();
