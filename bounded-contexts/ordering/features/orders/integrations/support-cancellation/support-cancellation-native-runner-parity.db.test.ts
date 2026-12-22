@@ -652,7 +652,7 @@ it.skipIf(!config)(
           db.query(
             `WITH moved AS (UPDATE event_store_streams SET current_version=current_version+1 WHERE stream_id=$1 RETURNING current_version)
               INSERT INTO event_store_events (event_id,stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,payload,occurred_at,recorded_at,performed_by_user_id,for_account_id)
-              SELECT 'evt_01ARYZ6S410000000000000000',$1,current_version,'tnt_other','ordering','ordering.order','ordering.order.ready-for-fulfillment-recorded','{}',h.updated_at,h.updated_at,'usr_other','acc_other' FROM moved,event_store_streams h WHERE h.stream_id=$1`,
+              SELECT 'evt_01ARYZ6S410000000000000000',$1,moved.current_version,'tnt_other','ordering','ordering.order','ordering.order.ready-for-fulfillment-recorded','{}',h.updated_at,h.updated_at,'usr_other','acc_other' FROM moved,event_store_streams h WHERE h.stream_id=$1`,
             [order("ord_i")],
           );
         const held = await native.connect();
