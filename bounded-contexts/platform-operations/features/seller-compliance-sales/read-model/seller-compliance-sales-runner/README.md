@@ -18,7 +18,7 @@ subscriptions and the operator's blocked-stream retry on either member. Its
 tests pin its settings to Platform Operations' worker-graph contract and
 `context.json`, its statements to the incumbent's text, and the incumbent
 sources it ports by fingerprint. The host serves it as the
-`seller-compliance-sales` group, off unless the worker lists it.
+`compliance-sales` group, off unless the worker lists it.
 
 The shared runner owns the sessions, lease, transaction, application ledger and
 quarantine. The projection publishes no realtime change. Each fact becomes the
