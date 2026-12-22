@@ -1563,6 +1563,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           "claim",
           {
             ...(history ? { history } : {}),
+            ...(history === "granted" ? { newOrders: true } : {}),
             ...(skuReads ? { skuReads } : {}),
             ...(marketEvidence ? { marketEvidence } : {}),
             ...(buyerMessages ? { buyerMessages } : {}),

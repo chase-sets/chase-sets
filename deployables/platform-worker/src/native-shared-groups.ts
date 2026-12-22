@@ -10,7 +10,11 @@
  * whose runner refreshes a bounded cascade declares that budget in
  * `cascadeBudget`, which its worker subscription's chunk size must equal; a
  * multi-source group declares each cascading member's budget in
- * `memberCascadeBudgets`, by the source that member reads.
+ * `memberCascadeBudgets`, by the source that member reads. A single-source group
+ * that is a reaction declares `reaction`, and a group of any arity whose
+ * handlers also append events to its target declares `signals`; the host of
+ * either also takes the worker's decision whether those appends notify the wake
+ * relay.
  */
 export const NATIVE_SHARED_GROUPS = Object.freeze({
   allocation: Object.freeze({
@@ -212,6 +216,26 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "ordering",
     projectionName: "ordering-order-transactional-email-projection",
     sourceContextName: "ordering",
+  }),
+  // A reaction: a support resolution that cancels an order appends Ordering's own event.
+  "support-cancel": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-support-cancellation",
+    sourceContextName: "platform-operations",
+    reaction: true,
+  }),
+  // Both signal: the end of an Open Order appends its seller's capacity crossing.
+  "order-page": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-order-projection",
+    sourceContextName: "ordering",
+    signals: true,
+  }),
+  "ship-cancel": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-fulfillment-cancellation-inputs",
+    sourceContextName: "fulfillment",
+    signals: true,
   }),
   economics: Object.freeze({
     targetContextName: "pricing",
@@ -837,6 +861,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "marketplace-identity-account-projection",
     sourceContextNames: Object.freeze(["identity", "marketplace"] as const),
   }),
+  // Signals: a seller's new Open Order cap appends their capacity crossing.
+  "listing-supply": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-marketplace-supply-input-projection",
+    sourceContextNames: Object.freeze(["marketplace", "catalog"] as const),
+    signals: true,
+  }),
   "settle-risk": Object.freeze({
     targetContextName: "settlement",
     projectionName: "settlement-account-risk-source-projection",
@@ -873,6 +904,24 @@ export function sharedGroupReadsIndexing(name: NativeSharedGroupName) {
 /** The host's environment variable for a group's indexing decision, `on` or `off`. */
 export function sharedGroupIndexingVariable(name: NativeSharedGroupName) {
   return `NATIVE_HOST_${contextEnvironmentToken(name)}_INDEXING`;
+}
+
+/** Whether a registered group is a reaction: its ledger records the events it appends to its target. */
+export function sharedGroupReacts(name: NativeSharedGroupName) {
+  return "reaction" in NATIVE_SHARED_GROUPS[name];
+}
+
+/**
+ * Whether a registered group's handlers append events to its target: a reaction,
+ * or a projection that also signals. Its host takes the worker's wake decision.
+ */
+export function sharedGroupAppends(name: NativeSharedGroupName) {
+  return sharedGroupReacts(name) || "signals" in NATIVE_SHARED_GROUPS[name];
+}
+
+/** The host's environment variable for whether a group's appends notify the wake relay, `on` or `off`. */
+export function sharedGroupWakesVariable(name: NativeSharedGroupName) {
+  return `NATIVE_HOST_${contextEnvironmentToken(name)}_WAKES`;
 }
 
 /** The cascade budget a registered single-source group declares, if it cascades. */

@@ -231,6 +231,104 @@ describeDb("TCGplayer connector sale interpretation", () => {
     expect((await claim(3823))?.orderNumber).toBe("D");
     expect((await historySummary(db, scope.accountId, 0)).count).toBe(4);
   });
+  describe("orders waiting to ship", () => {
+    const scope = { accountId: "account-1", connectionId: "connection-1", pairingId: "pair-1" };
+    const seller = "a".repeat(64);
+    const at = (seconds: number) => new Date(Date.UTC(2026, 11, 1) + seconds * 1000);
+    const claim = (seconds: number, newOrders = true) =>
+      withPgTransaction(pools.channels, (tx) => claimHistory(tx, scope, "granted", at(seconds), newOrders));
+    const page = (references: string[], total = references.length, signature = "a") =>
+      ({ kind: "page", seller, references, total, signatures: references.map(() => signature.repeat(64)) }) as const;
+    const answer = async (seconds: number, result?: Parameters<typeof settleHistory>[3]) => {
+      const work = (await claim(seconds))!;
+      expect(work, `a read at ${seconds}`).not.toBeNull();
+      const read = work.orderNumber ?? (work.newOrders ? `new@${work.offset}` : `all@${work.offset}`);
+      await withPgTransaction(pools.channels, (tx) =>
+        settleHistory(
+          tx,
+          scope,
+          work.lease,
+          result ?? { kind: "detail", seller, order: soldOrder(work.orderNumber!, at(0)) },
+          at(seconds + 2),
+        ),
+      );
+      return read;
+    };
+    const scan = async () =>
+      (await pools.channels.query("SELECT status,checked,total FROM channel_order_history_scans")).rows[0];
+
+    it("reads them before the rest of a long first import, including while it is still listing", async () => {
+      expect(await answer(0, page(["A", "B", "C"], 4))).toBe("all@0");
+      expect(await answer(3, page(["NEW", "B"]))).toBe("new@0");
+      expect(await answer(6)).toBe("B");
+      expect(await answer(9)).toBe("NEW");
+      expect(await scan()).toMatchObject({ status: "importing", total: null });
+      expect(await answer(12, page(["C", "D"], 4))).toBe("all@2");
+      // Five orders in one roster: the two new ones stay read.
+      expect(await scan()).toEqual({ status: "importing", checked: 2, total: 5 });
+      expect(await answer(15)).toBe("A");
+      // A sale during the import is next, five minutes after the last list, not after the import.
+      expect(await answer(303, page(["NEW", "LATER"]))).toBe("new@0");
+      expect(await answer(306)).toBe("LATER");
+      expect(await answer(309)).toBe("C");
+      expect(await answer(312)).toBe("D");
+      expect(await scan()).toEqual({ status: "sampled", checked: 6, total: null });
+    });
+    it("finds a new order between passes without moving the next pass or reading an unchanged order again", async () => {
+      await answer(0, page(["A"]));
+      await answer(3, page(["A"]));
+      expect(await answer(6)).toBe("A");
+      expect(await scan()).toMatchObject({ status: "sampled" });
+      expect(await claim(9)).toBeNull();
+      // An older connector never asks for new orders and waits for the next pass, as before.
+      expect(await claim(304, false)).toBeNull();
+      expect(await answer(304, page(["A"]))).toBe("new@0");
+      expect(await claim(310)).toBeNull();
+      expect(await answer(605, page(["A", "NEW"]))).toBe("new@0");
+      expect(await scan()).toMatchObject({ status: "sampled", total: null });
+      expect(await answer(608)).toBe("NEW");
+      expect(await scan()).toEqual({ status: "sampled", checked: 2, total: null });
+      // A changed summary, such as an address release or a cancellation, is read again.
+      expect(await answer(906, page(["A"], 1, "b"))).toBe("new@0");
+      expect(await answer(909)).toBe("A");
+      expect(await claim(3600, false)).toBeNull();
+      expect(await claim(3609, false)).toMatchObject({ offset: 0, orderNumber: null });
+    });
+    it("continues over several pages and starts again from the first at the next list", async () => {
+      await answer(0, page(["A"]));
+      expect(await answer(3, page(["N1", "N2", "N3"], 4))).toBe("new@0");
+      expect(await answer(6, page(["N3", "N4"], 4))).toBe("new@2");
+      for (const [index, next] of ["N1", "N2", "N3", "N4", "A"].entries())
+        expect(await answer(9 + index * 3)).toBe(next);
+      expect(await answer(320, page([]))).toBe("new@0");
+      expect(await scan()).toMatchObject({ status: "sampled" });
+    });
+    it("keeps the pass going when the list fails, and waits out a sign-in and a lost answer", async () => {
+      await answer(0, page(["A", "B"]));
+      expect(await answer(3, { kind: "unreadable" })).toBe("new@0");
+      expect(await answer(20)).toBe("A");
+      expect(await answer(23)).toBe("B");
+      expect(await scan()).toMatchObject({ status: "sampled" });
+      expect(await answer(310, { kind: "sign-in" })).toBe("new@0");
+      expect(await scan()).toMatchObject({ status: "sign-in" });
+      expect(await claim(609)).toBeNull();
+      expect(await answer(613, page(["A"]))).toBe("new@0");
+      expect(await scan()).toMatchObject({ status: "sampled" });
+      // The browser closed during this read. The next pass still waits for its own time.
+      expect(await claim(920)).toMatchObject({ newOrders: true });
+      expect(await claim(1100)).toBeNull();
+      expect(await answer(1221, page(["A", "NEW"]))).toBe("new@0");
+      expect(await answer(1224)).toBe("NEW");
+    });
+    it("starts reading again as soon as a withdrawn permission is granted", async () => {
+      await answer(0, page([]));
+      expect(await scan()).toMatchObject({ status: "sampled" });
+      await withPgTransaction(pools.channels, (tx) => claimHistory(tx, scope, "required", at(60)));
+      expect(await scan()).toMatchObject({ status: "permission" });
+      expect(await claim(63, false)).toMatchObject({ offset: 0, orderNumber: null });
+      expect(await scan()).toMatchObject({ status: "importing" });
+    });
+  });
   it("does not let an unreadable detail strand later orders or count toward observed coverage", async () => {
     const scope = { accountId: "account-1", connectionId: "connection-1", pairingId: "pair-1" };
     const db = pools.channels;

@@ -456,10 +456,13 @@ fn search_setting(aliases: bool) -> &'static str {
     }
 }
 
-/// A shared group's setting: its stream prefixes, then the indexing decision of
-/// a group that reads it, as the worker's single-source fingerprint orders them.
+/// A shared group's setting: its stream prefixes, then that it is a reaction,
+/// then the indexing decision of a group that reads it, as the worker's single-source fingerprint orders them.
 fn shared_setting(group: &shared::Group, indexing: bool) -> Option<String> {
     let mut setting = streams_setting(group.streams)?;
+    if group.reaction {
+        setting.push_str("handler=reaction ");
+    }
     if group.indexing {
         setting.push_str(if indexing {
             "indexing=on "
@@ -1177,6 +1180,9 @@ async fn host() -> Result<(), ()> {
         result = config.verify() => result?,
     }
     let config = &config;
+    if !chase_sets_projection_runner::postgres::append::commit_wakes(config.commit_wakes()) {
+        return Err(());
+    }
     let mut paths = vec![path];
     paths.extend(search_host.as_ref().map(|host| host.path));
     paths.extend(picker_host.as_ref().map(|host| host.path));

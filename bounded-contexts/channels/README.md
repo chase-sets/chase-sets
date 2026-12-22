@@ -59,7 +59,10 @@ minute for uncertain outcomes. Order history and card reads hold the same
 window, one read at a time and in turn. An answered read reopens it at once and
 the connector asks for the next about a second later; one that was not answered
 keeps it closed for ten seconds or longer. The connector's request budget spaces
-requests to each TCGplayer host either way. If the worker crashes before completion, the
+requests to each TCGplayer host either way. Every five minutes one order read
+lists only the orders waiting to ship, and their details are read before the
+rest, so a sale waits for neither a long first import nor the hourly pass. A
+connector that does not say `newOrders` keeps listing every order. If the worker crashes before completion, the
 window holds through lease expiry plus at least a minute. Order rereads during
 recovery need a new window. The stricter staged and per-pull request pacing
 still applies within a dispatch. The provider-free canary needs no window.
