@@ -168,7 +168,8 @@ async function seller(orders: Order[], transport: typeof fetch = ebay(orders)) {
         connectionId,
         providerKey: "ebay",
         kind: "tracking",
-        attemptKey: retry ?? "first",
+        // Fulfillment names each order in the key, as two orders can leave at once.
+        attemptKey: `${retry ?? "first"}:record-${orderId}`,
       };
       const { tenantId } = context();
       if (retry)
@@ -200,7 +201,7 @@ async function seller(orders: Order[], transport: typeof fetch = ebay(orders)) {
     answers: async () =>
       (
         await db.query<{ answer: unknown[] }>(
-          `SELECT jsonb_build_array(payload->>'externalOrderReference',payload->>'attemptKey',payload->>'state',payload->>'reason') AS answer
+          `SELECT jsonb_build_array(payload->>'externalOrderReference',split_part(payload->>'attemptKey',':',1),payload->>'state',payload->>'reason') AS answer
            FROM event_store_events WHERE event_type='channels.tracking-writeback.reported' ORDER BY global_position`,
         )
       ).rows.map(({ answer }) => answer),
