@@ -55,6 +55,7 @@ describe("Corten public staging, first slice", () => {
       // Then for removing admin-web from the base values: production no longer needs to disable it.
       // Then for the native Discovery search host: the production worker gets WORKER_DISCOVERY_SEARCH_HOST=native.
       // Then for the native picker and allocation groups: the production worker binds Collections and Inventory.
+      // Then for Inventory's other single-source groups: the production worker lists all ten.
       "values.production.yaml": "95ecb8ba7a5d4c802669c03d86b919b0379ec11976234e9e5ee9bd53fec93afa",
     })) {
       expect(
