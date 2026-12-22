@@ -360,6 +360,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/marketplace/features/listings/read-model/listing-runner",
   "bounded-contexts/marketplace/features/offer-payment-authorization/read-model/offer-payment-authorization-runner",
   "bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runner",
+  "bounded-contexts/marketplace/features/offers/integrations/managed-offer-request-runner",
   "bounded-contexts/marketplace/features/offers/read-model/managed-offer-runner",
   "bounded-contexts/marketplace/features/offers/read-model/offer-runner",
   "bounded-contexts/marketplace/features/reviews/integrations/moderation/review-moderation-runner",

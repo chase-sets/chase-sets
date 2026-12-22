@@ -1013,6 +1013,7 @@ describe("Discovery category host configuration", () => {
       "case-delivery",
       "reserve-outcome",
       "payment-capture",
+      "offer-work",
       "order-page",
       "ship-cancel",
       "hold-facts",

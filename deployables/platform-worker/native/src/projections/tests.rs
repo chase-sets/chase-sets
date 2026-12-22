@@ -1589,7 +1589,8 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
             "case-opening",
             "case-delivery",
             "reserve-outcome",
-            "payment-capture"
+            "payment-capture",
+            "offer-work"
         ]
     );
     let group = shared::GROUPS.iter().find(|g| g.reaction).unwrap();
@@ -1659,6 +1660,7 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
     use chase_sets_identity_founder_number_runner as numbers;
     use chase_sets_identity_profile_redaction_runner as profiles;
     use chase_sets_marketplace_listing_moderation_runner as listings;
+    use chase_sets_marketplace_managed_offer_request_runner as offers;
     use chase_sets_marketplace_review_moderation_runner as moderation;
     use chase_sets_marketplace_review_support_runner as runner;
     use chase_sets_ordering_order_outcome_runner as orders;
@@ -1731,6 +1733,7 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
             "ordering",
             &orders::PAYMENT_REPLAY,
         ),
+        ("offer-work", "PRICING", "marketplace", &offers::REPLAY),
     ] {
         let owner = target.to_ascii_uppercase().replace('-', "_");
         let contexts = &[source, owner.as_str()][..];

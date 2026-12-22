@@ -271,6 +271,9 @@ groups! {
         group: Payment, replay: PAYMENT_REPLAY,
         reaction: PaymentCapture,
         streams: &[];
+    "offer-work" => chase_sets_marketplace_managed_offer_request_runner,
+        reaction: ManagedOfferRequest,
+        streams: &[];
     "order-page" => chase_sets_ordering_order_page_runner,
         group: Orders, replay: ORDER_REPLAY,
         signals: Orders,

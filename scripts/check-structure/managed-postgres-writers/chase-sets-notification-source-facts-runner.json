@@ -6,7 +6,7 @@
     "examples/notification_source_facts_runner_parity.rs": "e43e1b10b87a0bd0c0c0b46c0420e755f897e79f398ddb953a3981641a7cf84b",
     "src/commerce.rs": "4e4cb32be0492115022df116f9461cf5f12e941fee26059acdd96085511ea5bc",
     "src/copy.rs": "81295dc7a98a14e831dde55787f6849efe3954b88cb4736768a99c728841021b",
-    "src/lib.rs": "956b0e675ab92416838fd9f9dfbbc8dec9d0dc11db5994e6e70c82a6a5ff380f",
+    "src/lib.rs": "77168a4d49ac82177a9488758c08e88ecaa8990cc6950a6d037007dc48524052",
     "src/message.rs": "cb50200277b75b27d1320358195b2a5110983c370eeed52a4e8e067f9b82b8fc",
     "src/operations.rs": "166761de680f4f3731bf9293cc3310d34715387d85dce286e50960c9c4029764",
     "src/postgres.rs": "de8c7f7c795282639002e0392bec78933c4db4cb9990c8c65b84eb8daf002fdb",
