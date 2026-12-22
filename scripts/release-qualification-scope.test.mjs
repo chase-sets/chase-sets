@@ -1053,9 +1053,10 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
       // moved into the Channels worker-jobs owner, which the reconciliation registry entry now names. The
       // fifteen Catalog import-to-promotion React UI modules, fourteen persistent and one ruled, left with
       // admin-web. A seller's listing differences add their rules and their reads, both under
-      // features/reconciliation/ and both persistent.
-      discovered: 163,
-      persistentCount: 159,
+      // features/reconciliation/ and both persistent. The native eBay setup reconciliation runner added its
+      // six source and manifest files.
+      discovered: 169,
+      persistentCount: 165,
       ruledCount: 4,
     });
   });

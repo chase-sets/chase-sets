@@ -20,6 +20,7 @@ const dto: PublicChannelConnection = {
   status: "active",
   createdAt: "2026-09-05T00:00:00.000Z",
   allowedActions: ["pause", "disconnect"],
+  storageLocationIds: ["location_1"],
 };
 
 describe("channel-connection-http-contract", () => {
@@ -71,6 +72,7 @@ describe("channel-connection-http-contract", () => {
         "status",
         "createdAt",
         "allowedActions",
+        "storageLocationIds",
       ]);
       expect(item).toEqual(dto);
       expect(JSON.stringify(body)).not.toMatch(/accountId|credentialReference|bindings|adversarial-secret-marker/);

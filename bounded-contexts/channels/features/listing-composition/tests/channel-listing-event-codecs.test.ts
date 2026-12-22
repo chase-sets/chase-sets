@@ -31,7 +31,7 @@ describe("channel-listing-closed-event-history", () => {
   });
 
   it.each([null, 1, 2, 1_000])("round-trips publish quantity cap %s", (publishQuantityCap) => {
-    const settings = { ...legacySettings, publishQuantityCap, lowStockWithholdUnits: null };
+    const settings = { ...legacySettings, publishQuantityCap, lowStockWithholdUnits: null, priceIncreasePercent: null };
     const original = {
       type: "channels.channel-publication-configuration.settings-replaced" as const,
       data: { connectionId: "connection-1", settings },
@@ -71,7 +71,7 @@ describe("channel-listing-closed-event-history", () => {
     const decoded = channelPublicationConfigurationEventCodec.decode(stored);
     expect(
       evolveChannelPublicationConfiguration(initialChannelPublicationConfigurationState, decoded).settings,
-    ).toEqual({ ...legacySettings, publishQuantityCap: 2, lowStockWithholdUnits: null });
+    ).toEqual({ ...legacySettings, publishQuantityCap: 2, lowStockWithholdUnits: null, priceIncreasePercent: null });
     expect(stored.payload.settings).not.toHaveProperty("lowStockWithholdUnits");
   });
 
@@ -80,7 +80,7 @@ describe("channel-listing-closed-event-history", () => {
       type: "channels.channel-publication-configuration.settings-replaced" as const,
       data: {
         connectionId: "connection-1",
-        settings: { ...legacySettings, publishQuantityCap: null, lowStockWithholdUnits },
+        settings: { ...legacySettings, publishQuantityCap: null, lowStockWithholdUnits, priceIncreasePercent: null },
       },
     };
     expect(
@@ -93,6 +93,28 @@ describe("channel-listing-closed-event-history", () => {
       channelPublicationConfigurationEventCodec.decode({
         eventType: "channels.channel-publication-configuration.settings-replaced",
         payload: { connectionId: "connection-1", settings: { ...legacySettings, lowStockWithholdUnits } } as never,
+      }),
+    ).toThrow("Invalid closed Channels desired-state event.");
+  });
+
+  it.each([null, 1, 100])("round-trips price increase %s", (priceIncreasePercent) => {
+    const original = {
+      type: "channels.channel-publication-configuration.settings-replaced" as const,
+      data: {
+        connectionId: "connection-1",
+        settings: { ...legacySettings, publishQuantityCap: null, lowStockWithholdUnits: null, priceIncreasePercent },
+      },
+    };
+    expect(
+      channelPublicationConfigurationEventCodec.decode(channelPublicationConfigurationEventCodec.encode(original)),
+    ).toEqual(original);
+  });
+
+  it.each([0, 101, 1.5, -10, "10", undefined])("rejects invalid price increase %s", (priceIncreasePercent) => {
+    expect(() =>
+      channelPublicationConfigurationEventCodec.decode({
+        eventType: "channels.channel-publication-configuration.settings-replaced",
+        payload: { connectionId: "connection-1", settings: { ...legacySettings, priceIncreasePercent } } as never,
       }),
     ).toThrow("Invalid closed Channels desired-state event.");
   });

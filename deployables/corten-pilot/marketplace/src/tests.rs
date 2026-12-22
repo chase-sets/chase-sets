@@ -654,7 +654,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "channel_reader" => actor(&["channels.view"]),
             // A seller with a single storage location.
             "channel_solo" => actor(&["channels.view", "channels.manage"]),
-            "channel_stock" => actor(&["channels.view", "inventory.view"]),
+            "channel_stock" | "channel_stock_dark" => actor(&["channels.view", "inventory.view"]),
             // TCGplayer automatic sales: `sales_switcher` may turn them on and off, `sales_reader`
             // may only see them.
             "sales_switcher" => actor(&["channels.view", "channels.manage", "orders.view", "orders.manage"]),
@@ -1118,7 +1118,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if let Some(answer) = checkout(&stand, session, &method, uri.path(), &body) {
         return answer;
     }
-    if method == Method::GET && session == "stock_dark" && uri.path() == LOCATIONS {
+    if method == Method::GET && matches!(session, "stock_dark" | "channel_stock_dark") && uri.path() == LOCATIONS {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     if method == Method::GET && session == "batches_dark" && uri.path() == IMPORT_BATCHES {
@@ -25208,6 +25208,15 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
         "conn_paused" | "conn_ext_orphan_paused" => Some("paused"),
         _ => None,
     };
+    let connection = |id: &str, status: &str| {
+        let mut connection = connection(id, status);
+        connection["storageLocationIds"] = match id {
+            "conn_active" => json!(["loc_main", "loc_old", "loc_gone_1", "loc_gone_2"]),
+            _ if matches!(status, "active" | "paused") => json!(["loc_main"]),
+            _ => json!([]),
+        };
+        connection
+    };
     let transition = |refused: bool, id: &str, to: &str| {
         if refused {
             refusal(StatusCode::CONFLICT, "invalid_transition", "invalid_transition")
@@ -25299,7 +25308,7 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
 
 /// A connection's listings that differ on TCGplayer, as Channels answers them: `conn_now` has two
 /// changed listings and one that may have sold, of 60, and two that match nothing here;
-/// `conn_hours` has one changed listing with no title; `conn_day` has never been compared;
+/// `conn_hours` has one changed listing with no title, from a comparison that could not check everything; `conn_day` has never been compared;
 /// `conn_failure` cannot be read or answered (503); every other has none. The key `old` changed since
 /// the page was read, and `lost` is refused.
 fn listing_differences_api(method: &str, id: &str, body: &str) -> Response {
@@ -25335,8 +25344,9 @@ fn listing_differences_api(method: &str, id: &str, body: &str) -> Response {
         "conn_day" => (Value::Null, 0, 0, Vec::new()),
         _ => (json!("2026-12-22T17:05:00.000Z"), 0, 0, Vec::new()),
     };
-    Json(json!({ "providerKey": "tcgplayer", "comparedAt": compared, "total": total, "otherCount": other, "rows": rows }))
-        .into_response()
+    Json(json!({ "providerKey": "tcgplayer", "comparedAt": compared, "total": total, "otherCount": other,
+                 "incomplete": id == "conn_hours", "rows": rows }))
+    .into_response()
 }
 
 /// A connection's automatic sales, as Channels answers them: `conn_active` and `conn_paused` are
@@ -25898,7 +25908,8 @@ fn channel_publication_api(method: &Method, uri: &Uri, body: &str) -> Option<Res
                                 "syncAvailable": true, "usesListingText": true, "reviewCount": 2 },
                 "settings": { "titlePrefix": "[CS] ", "titleSuffix": "", "descriptionFooter": "Ships fast.",
                               "categoryAllowlist": ["cat_a", "cat_b"], "excludedListingIds": [],
-                              "publishQuantityCap": 5, "lowStockWithholdUnits": null },
+                              "publishQuantityCap": 5, "lowStockWithholdUnits": null,
+                              "priceIncreasePercent": 10 },
                 "shippedMessage": { "enabled": true,
                                     "template": "Your order has shipped. Track it here: {trackingLink}",
                                     "isDefault": true },
@@ -25956,6 +25967,7 @@ fn publication_form(fields: &[(&str, &str)]) -> String {
         ("descriptionFooter", "Ships fast."),
         ("publishQuantityCap", "5"),
         ("lowStockWithholdUnits", ""),
+        ("priceIncreasePercent", "10"),
         ("categoryAllowlist", "cat_a\r\ncat_b"),
         ("excludedListingIds", ""),
     ];
@@ -26025,6 +26037,13 @@ async fn a_connections_publication_shows_its_settings_blocked_listings_and_mappi
         html.contains(r#"name="titlePrefix" value="[CS] ""#) && html.contains(r#"name="publishQuantityCap" value="5""#),
         "{html}"
     );
+    assert!(html.contains(r#"name="priceIncreasePercent" value="10""#), "{html}");
+    assert!(
+        words.contains(
+            "Raise prices here by (%) Helps cover a channel&#39;s fees. 10 turns a $20.00 Chase Sets price into $22.00 here."
+        ),
+        "{words}"
+    );
     assert!(html.contains(">cat_a\ncat_b</textarea>"), "one category a line: {html}");
     assert!(html.contains(r#"name="expectedStreamVersion" value="3""#), "made at the version read: {html}");
     assert!(
@@ -26079,6 +26098,7 @@ async fn a_publication_write_waits_for_its_version_and_says_what_was_refused() {
     assert_eq!(sent["expectedStreamVersion"], 3);
     assert_eq!(sent["settings"]["categoryAllowlist"], json!(["cat_b", "cat_a"]), "trimmed, once each, in order");
     assert_eq!(sent["settings"]["publishQuantityCap"], Value::Null, "empty is no cap");
+    assert_eq!(sent["settings"]["priceIncreasePercent"], 10, "the raise goes back as it was");
 
     // Channels still reads version 3: the page waits, its forms off, and reads itself again.
     let (status, _, html) = pilot.send(get(&to, Some("channeler"))).await;
@@ -26108,6 +26128,11 @@ async fn a_publication_write_waits_for_its_version_and_says_what_was_refused() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(text(&html).contains("Enter a whole number, or leave it empty."), "{html}");
     assert!(html.contains(r#"name="publishQuantityCap" value="2.5""#), "{html}");
+    assert_eq!(publication_writes(&pilot).len(), before);
+    let (status, _, html) =
+        pilot.send(post(PUBLICATION, "channeler", &publication_form(&[("priceIncreasePercent", "7.5")]), false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains(r#"name="priceIncreasePercent" value="7.5""#), "{html}");
     assert_eq!(publication_writes(&pilot).len(), before);
     // Channels decides the range.
     let (status, _, html) =
@@ -26181,7 +26206,8 @@ async fn syncing_a_channel_starts_with_one_choice_that_says_what_it_does() {
         sent,
         json!({ "expectedStreamVersion": 0, "settings": {
             "titlePrefix": "", "titleSuffix": "", "descriptionFooter": "", "categoryAllowlist": null,
-            "excludedListingIds": [], "publishQuantityCap": null, "lowStockWithholdUnits": null } }),
+            "excludedListingIds": [], "publishQuantityCap": null, "lowStockWithholdUnits": null,
+            "priceIncreasePercent": null } }),
         "every category and no limits"
     );
     // Someone else started it meanwhile.
@@ -26358,6 +26384,29 @@ async fn channels_lists_the_connections_by_status_and_page_and_shows_a_connectio
         let (status, _, html) = pilot.send(get(&format!("/account/channels/{id}"), Some("channel_stock"))).await;
         assert_eq!(status, StatusCode::OK);
         assert!(text(&html).contains(expected), "{id}: {html}");
+    }
+    // Where the stock is, by name on the list and the connection, for a seller who may see inventory.
+    let sells = "Sells stock from Main shelf, Old bin (archived), a location that’s no longer available.";
+    let (_, _, html) = pilot.send(get(CHANNELS_SCREEN, Some("channel_stock"))).await;
+    assert!(text(&html).contains(&format!("Active {sells}")) && !text(&html).contains("Pending setup Sells stock"), "{html}");
+    let (_, _, html) = pilot.send(get("/account/channels?cursor=c2", Some("channel_stock"))).await;
+    assert_eq!(text(&html).matches("Sells stock from Main shelf.").count(), 2, "{html}");
+    let (_, _, html) = pilot.send(get("/account/channels/conn_active", Some("channel_stock"))).await;
+    assert!(text(&html).contains(&format!("{sells} Manage storage locations")), "{html}");
+    assert!(html.contains(r#"href="/account/inventory/locations""#) && !html.contains("loc_"), "no id shows: {html}");
+    for (path, who) in [("/account/channels/conn_active", "channeler"), ("/account/channels/conn_pending", "channel_stock")] {
+        let before = pilot.stand.calls.lock().unwrap().len();
+        let (_, _, html) = pilot.send(get(path, Some(who))).await;
+        assert!(!text(&html).contains("Sells stock"), "{path} {who}: {html}");
+        let read = pilot.stand.calls.lock().unwrap()[before..].iter().any(|c| c.path.starts_with(LOCATIONS));
+        assert!(!read, "{path} {who}: nothing to name");
+    }
+    // The page still draws when the names cannot be read.
+    for path in [CHANNELS_SCREEN, "/account/channels/conn_active"] {
+        let (status, _, html) = pilot.send(get(path, Some("channel_stock_dark"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(text(&html).contains("We couldn’t load the names of the locations this sells from."), "{html}");
+        assert!(!html.contains("loc_"), "{html}");
     }
     let (_, _, html) = pilot.send(get("/account/channels/conn_pending", Some("channeler"))).await;
     assert!(
@@ -26549,10 +26598,10 @@ async fn listings_that_differ_show_both_sides_and_keep_the_ones_that_may_have_so
         "Listings that differ on TCGplayer",
         "Last compared Dec 22, 2026",
         "Changed on TCGplayer",
-        "Charizard Base Set · Near Mint TCGplayer $1,200.00 1 for sale Chase Sets $999.50 1 for sale",
-        "Pikachu Base Set · Near Mint TCGplayer $4.00 9 for sale Chase Sets $4.00 3 for sale",
+        "Charizard Base Set · Near Mint TCGplayer $1,200.00 1 for sale From Chase Sets $999.50 1 for sale",
+        "Pikachu Base Set · Near Mint TCGplayer $4.00 9 for sale From Chase Sets $4.00 3 for sale",
         "Fewer for sale on TCGplayer",
-        "Blastoise Base Set · Near Mint TCGplayer $80.00 1 for sale Chase Sets $80.00 2 for sale",
+        "Blastoise Base Set · Near Mint TCGplayer $80.00 1 for sale From Chase Sets $80.00 2 for sale",
         "Showing 3 of 60.",
         "2 listings or sales on TCGplayer match nothing in Chase Sets.",
     ] {
@@ -26567,6 +26616,10 @@ async fn listings_that_differ_show_both_sides_and_keep_the_ones_that_may_have_so
     // One listing needs no bulk action, and one without a title still has a name.
     let (_, _, html) = pilot.send(get("/account/channels/conn_hours/differences", Some("channeler"))).await;
     assert!(text(&html).contains("Untitled listing") && !html.contains("values for all"), "{html}");
+    // A comparison that could not check everything never reads as a complete one.
+    let words = text(&html);
+    assert!(words.contains("Not everything could be checked") && words.contains("Last checked Dec 22, 2026"), "{words}");
+    assert!(!words.contains("Last compared"), "{words}");
     // Nothing compared yet, nothing that differs, and a read that failed each say so.
     let (_, _, html) = pilot.send(get("/account/channels/conn_day/differences", Some("channeler"))).await;
     assert!(text(&html).contains("compared yet") && !html.contains("Last compared"), "{html}");

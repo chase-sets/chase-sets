@@ -57,6 +57,7 @@ describeDb("channel-projection-concurrent-write", () => {
       "last_stream_version",
       "publish_quantity_cap",
       "low_stock_withhold_units",
+      "price_increase_percent",
     ]);
     await pools.channels.query(
       `INSERT INTO channels_connection_publication_settings VALUES
@@ -72,19 +73,22 @@ describeDb("channel-projection-concurrent-write", () => {
       ...channelsModule,
       schemaSql: channelsModule.schemaSql
         .replace(",\n    publish_quantity_cap integer NULL", "")
-        .replace(",\n    low_stock_withhold_units integer NULL", ""),
+        .replace(",\n    low_stock_withhold_units integer NULL", "")
+        .replace(",\n    price_increase_percent integer NULL", ""),
       schemaMigrations: channelsModule.schemaMigrations
         .filter(
           (migration) =>
             migration.migrationId !== migrationId &&
-            migration.migrationId !== "20261008_channels_connection_low_stock_withhold",
+            migration.migrationId !== "20261008_channels_connection_low_stock_withhold" &&
+            migration.migrationId !== "20261222_channels_connection_price_increase",
         )
         .map((migration) => ({
           ...migration,
           statements: migration.statements.map((statement) =>
             statement
               .replace(",\n    publish_quantity_cap integer NULL", "")
-              .replace(",\n    low_stock_withhold_units integer NULL", ""),
+              .replace(",\n    low_stock_withhold_units integer NULL", "")
+              .replace(",\n    price_increase_percent integer NULL", ""),
           ),
         })),
     };
@@ -350,6 +354,35 @@ describeDb("channel-projection-concurrent-write", () => {
         publishableQuantity: mode === "partitioned" ? 0 : Math.max(0, available),
         lowStockWithheld: false,
       });
+    }
+    for (const priceIncreasePercent of [10, null]) {
+      const settingsEvent = event(
+        "channels.channel-publication-configuration.settings-replaced",
+        {
+          connectionId: "connection-1",
+          settings: {
+            titlePrefix: "",
+            titleSuffix: "",
+            descriptionFooter: "",
+            categoryAllowlist: null,
+            excludedListingIds: [],
+            publishQuantityCap: null,
+            lowStockWithholdUnits: null,
+            priceIncreasePercent,
+          },
+        },
+        "channels.channel-publication-configuration-connection-1",
+        ++version,
+      );
+      await projection[settingsEvent.type]!(settingsEvent);
+      expect(
+        (
+          await readChannelPublicationConnection(pools.channels, {
+            accountId: "account-1",
+            connectionId: "connection-1",
+          })
+        )?.settings?.priceIncreasePercent,
+      ).toBe(priceIncreasePercent);
     }
   });
 

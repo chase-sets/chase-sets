@@ -210,6 +210,7 @@ function panel(state: ChannelSyncRunState | null): ManualSyncPanel {
       status: "active",
       createdAt: "2026-09-10T11:00:00.000Z",
       allowedActions: ["pause", "disconnect"],
+      storageLocationIds: ["location-tcg"],
     },
     inboundCoverage: { state: "dark", reason: "no-inbound-authority" },
     run: value,

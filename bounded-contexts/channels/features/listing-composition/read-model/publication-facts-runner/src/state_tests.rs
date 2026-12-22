@@ -29,6 +29,7 @@ export function buildChannelListingStateProjectionHandlers(db: PgQueryable): Pro
           JSON.stringify(settings.excludedListingIds),
           settings.publishQuantityCap ?? null,
           settings.lowStockWithholdUnits ?? null,
+          settings.priceIncreasePercent ?? null,
           event.timing.recordedAt,
           event.streamVersion,
         ],
@@ -357,7 +358,7 @@ fn a_configuration_fact_binds_its_settings_and_mappings() {
             json!({"connectionId": "c", "settings": {
                 "titlePrefix": "A", "titleSuffix": "", "descriptionFooter": "f",
                 "categoryAllowlist": ["x", 1.0], "excludedListingIds": null,
-                "publishQuantityCap": 4, "lowStockWithholdUnits": null
+                "publishQuantityCap": 4, "lowStockWithholdUnits": null, "priceIncreasePercent": 10
             }})
         ),
         (
@@ -370,7 +371,8 @@ fn a_configuration_fact_binds_its_settings_and_mappings() {
                 s(r#"["x",1]"#),
                 s("null"),
                 s("4"),
-                None
+                None,
+                s("10")
             ]
         )
     );
@@ -378,7 +380,7 @@ fn a_configuration_fact_binds_its_settings_and_mappings() {
     for odd in [json!("text"), json!(5), json!(false), json!([])] {
         assert_eq!(
             one(settings, json!({"settings": odd})),
-            (SETTINGS_SQL, vec![None; 8])
+            (SETTINGS_SQL, vec![None; 9])
         );
     }
     assert_eq!(

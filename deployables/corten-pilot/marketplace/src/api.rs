@@ -10487,6 +10487,8 @@ pub struct ChannelConnection {
     pub created_at: String,
     /// What the connection allows now: `pause`, `resume` or `disconnect`, in Channels' order.
     pub allowed_actions: Vec<String>,
+    /// The storage locations the connection sells from, in the order they were chosen.
+    pub storage_location_ids: Vec<String>,
 }
 
 /// A TCGplayer connection's automatic-sales switch and what its order reads show
@@ -10553,6 +10555,8 @@ pub struct ListingDifferences {
     pub total: u64,
     /// Listings and sales on the channel that match nothing here, which no answer settles.
     pub other_count: u64,
+    /// The newest comparison could not check everything.
+    pub incomplete: bool,
     pub rows: Vec<ListingDifference>,
 }
 
@@ -10731,6 +10735,8 @@ pub struct PublicationSettings {
     pub excluded_listing_ids: Vec<String>,
     pub publish_quantity_cap: Option<i64>,
     pub low_stock_withhold_units: Option<i64>,
+    /// Whole percent added to the Chase Sets price here; `None` publishes the same price.
+    pub price_increase_percent: Option<i64>,
 }
 
 /// A page of mappings to review (`ChannelMappingReviewPage`).

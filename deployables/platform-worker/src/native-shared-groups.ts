@@ -894,6 +894,16 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "support-evidence-cleanup-locator-projection",
     sourceContextName: "platform-operations",
   }),
+  "ebay-setup": Object.freeze({
+    targetContextName: "channels",
+    projectionName: "ebay-seller-setup-reconciliation",
+    sourceContextName: "channels",
+  }),
+  "support-page": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "support-request-projection",
+    sourceContextName: "platform-operations",
+  }),
   "affected-line": Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "support-affected-line-amount-projection",
