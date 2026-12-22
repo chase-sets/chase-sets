@@ -26,7 +26,7 @@ import {
   recordPackageWriteBack,
   retryRejectedTrackingWriteBack,
 } from "../domain/package-shipping";
-import { buildChannelPackageProjectionHandlers } from "../read-model/package-projection";
+import { buildChannelPackageProjectionHandlers, readChannelPackageStates } from "../read-model/package-projection";
 
 const context = {
   tenantId: "tnt_identity" as never,
@@ -283,6 +283,20 @@ describeDb("channel package lifecycle (hosted DB)", () => {
           [packageId],
         )
       ).rows[0]!;
+
+    // The seller's documents read the committed events, before any projection has run.
+    const states = await readChannelPackageStates(pool, [packageId, "pkg_db_never_packed"]);
+    expect([...states.keys()]).toEqual([packageId]);
+    expect(states.get(packageId)).toMatchObject({
+      version: 5,
+      packing: "packed",
+      dispatchedAt: "2026-12-17T00:01:00.000Z",
+      trackingIdentifier: "9400000000000000000001",
+      members: [
+        { recordId, writeBacks: [{ state: "rejected", reason: "provider-refused" }, { state: "applied" }] },
+        { recordId: "cfr_db_2", writeBacks: [{ state: "pending" }] },
+      ],
+    });
 
     for (const event of stored) await projection[event.eventType]!(toTransportEvent(event));
     const page = await readPage();
