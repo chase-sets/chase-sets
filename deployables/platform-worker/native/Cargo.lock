@@ -2007,6 +2007,7 @@ dependencies = [
  "chase-sets-seller-compliance-sales-runner",
  "chase-sets-settlement-account-risk-runner",
  "chase-sets-settlement-payout-email-runner",
+ "chase-sets-settlement-payout-hold-migration-runner",
  "chase-sets-settlement-payout-readiness-runner",
  "chase-sets-settlement-payout-runner",
  "chase-sets-settlement-protection-coverage-runner",
@@ -2326,6 +2327,16 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-settlement-payout-hold-migration-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
  "url",
 ]
 

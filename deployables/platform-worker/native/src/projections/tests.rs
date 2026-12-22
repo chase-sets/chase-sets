@@ -1743,6 +1743,7 @@ fn signalling_config(name: &str, contexts: &[&str], wakes: Option<&str>) -> Opti
 fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_more() {
     use chase_sets_marketplace_collections_pause_runner as pauses;
     use chase_sets_ordering_order_page_runner as runner;
+    use chase_sets_settlement_payout_hold_migration_runner as reviews;
     use chase_sets_settlement_support_hold_facts_runner as holds;
     let signalling: Vec<_> = shared::GROUPS.iter().filter(|g| g.signals).collect();
     let expected = [
@@ -1772,6 +1773,13 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             &pauses::REPLAY,
             &[][..],
             &["SETTLEMENT", "MARKETPLACE"][..],
+            "",
+        ),
+        (
+            "payout-hold",
+            &reviews::REPLAY,
+            &[][..],
+            &["IDENTITY", "SETTLEMENT"][..],
             "",
         ),
     ];

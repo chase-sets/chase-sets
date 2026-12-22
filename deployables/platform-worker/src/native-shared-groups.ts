@@ -316,6 +316,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "settlement",
     signals: true,
   }),
+  // Signals: a changed payout review badge appends a fact that places or releases the account's hold.
+  "payout-hold": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-payout-review-hold-migration",
+    sourceContextName: "identity",
+    signals: true,
+  }),
   economics: Object.freeze({
     targetContextName: "pricing",
     projectionName: "pricing-economics-overrides-projection",
