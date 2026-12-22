@@ -36,6 +36,17 @@ export const ebayOrderSchemaMigrations: readonly BcSchemaMigration[] = [
  WHERE checked_at IS NULL AND (state<>'recorded' OR cancelled OR detail IS NOT NULL)`,
     ],
   },
+  {
+    migrationId: "20261223_channels_ebay_sold_counts",
+    description: "Compare how many units eBay says it sold with the orders already read.",
+    statements: [
+      `ALTER TABLE channels_ebay_sale_links ADD COLUMN IF NOT EXISTS sold_base integer NOT NULL DEFAULT 0,
+ ADD COLUMN IF NOT EXISTS sold_from timestamptz, ADD COLUMN IF NOT EXISTS unexplained integer CHECK (unexplained>0), ADD COLUMN IF NOT EXISTS unexplained_since timestamptz,
+ ADD COLUMN IF NOT EXISTS check_due_at timestamptz`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS channels_ebay_sale_links_check_idx ON channels_ebay_sale_links(check_due_at)
+ WHERE check_due_at IS NOT NULL`,
+    ],
+  },
 ];
 
 export const ebayOrderRetentionSweeps: readonly BcRetentionSweep[] = [

@@ -559,6 +559,37 @@ describeDb("Production Catalog completion facts from the database (db)", () => {
     expect(JSON.stringify(agreement)).not.toMatch(/candidate_|obs_agreement|fallback-1|Same|Different/);
   });
 
+  it("marks a candidate reference only when every member describes a set", async () => {
+    await projectScope(db, "scope_reference", "lorcana");
+    await createBatch(db, "batch_reference", [plan("scope_reference", [tcgdexUnit])]);
+    for (const [observationId, kind] of [
+      ["obs_reference_set", "lorcana-set-reference"],
+      ["obs_reference_card", "lorcana-card-print"],
+    ] as const) {
+      await insertObservation(db, { observationId, syncRunId: null, normalized: { kind } });
+    }
+    const identity = { scopeRecordId: "scope_reference", collectorNumber: null, languageCode: "en", productForm: null };
+    await insertMergeCandidate(db, "candidate_reference_empty", identity, []);
+    await insertMergeCandidate(db, "candidate_reference_missing", identity, [["obs_reference_gone", "lorcanajson"]]);
+    await insertMergeCandidate(db, "candidate_reference_mixed", identity, [
+      ["obs_reference_set", "lorcanajson"],
+      ["obs_reference_card", "lorcanajson"],
+    ]);
+    await insertMergeCandidate(db, "candidate_reference_only", identity, [["obs_reference_set", "lorcanajson"]]);
+
+    const facts = await queryProductionCatalogCompletionFacts(db, {
+      batchId: "batch_reference",
+      observedAt: new Date().toISOString(),
+    });
+
+    expect(facts.manifest.mergeCandidates.map((row) => [row.candidateId, row.referenceOnly ?? false])).toEqual([
+      ["candidate_reference_empty", false],
+      ["candidate_reference_missing", false],
+      ["candidate_reference_mixed", false],
+      ["candidate_reference_only", true],
+    ]);
+  });
+
   it("AC2 sample: samples only active items the batch applied and reports each shortfall", async () => {
     await projectScope(db, "scope_sample_magic", "magic");
     await projectScope(db, "scope_sample_pokemon", "pokemon");
