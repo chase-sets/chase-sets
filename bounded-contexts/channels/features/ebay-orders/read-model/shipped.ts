@@ -15,17 +15,21 @@ type Package = Readonly<{
   attemptKey: string;
 }>;
 
-/** Queues telling eBay that an order shipped. A second try keeps the day the package really left. */
+/** Queues telling eBay that an order shipped. A second try keeps what the package held and the day it really left. */
 export async function queueEbayShipment(
   db: PgQueryable,
-  shipped: Package & Readonly<{ carrier: EbayCarrier; trackingNumber: string; shippedAt: string }>,
+  shipped: Package &
+    Readonly<{ carrier: EbayCarrier; trackingNumber: string; shippedAt: string; lines?: EbayShipment["lines"] }>,
 ) {
   await db.query(
     `INSERT INTO channels_ebay_shipments
      (operation_id,tenant_id,account_id,connection_id,package_id,record_id,order_id,label_reference,attempt_key,carrier,
-      tracking_number,shipped_at)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,coalesce(
-       (SELECT min(shipped_at) FROM channels_ebay_shipments WHERE package_id=$5 AND record_id=$6),$12))
+      tracking_number,shipped_at,lines)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,
+       coalesce((SELECT shipped_at FROM channels_ebay_shipments WHERE package_id=$5 AND record_id=$6
+                 ORDER BY queued_at LIMIT 1),$12),
+       coalesce((SELECT lines FROM channels_ebay_shipments WHERE package_id=$5 AND record_id=$6
+                 ORDER BY queued_at LIMIT 1),$13::jsonb))
      ON CONFLICT(operation_id) DO NOTHING`,
     [
       deriveTrackingWriteBackOperationId(shipped),
@@ -40,6 +44,7 @@ export async function queueEbayShipment(
       shipped.carrier,
       shipped.trackingNumber,
       shipped.shippedAt,
+      JSON.stringify(shipped.lines ?? []),
     ],
   );
 }
@@ -62,10 +67,7 @@ export async function claimEbayShipment(
 ): Promise<EbayShipmentJob | null> {
   const { rows } = await db.query<EbayShipmentJob>(
     `WITH due AS (
-       SELECT shipment.operation_id,binding.current_connection_id IS NOT NULL AS connected,
-         (SELECT coalesce(jsonb_agg(jsonb_build_object('lineItemId',line_item_id,'quantity',quantity) ORDER BY line_item_id),'[]')
-          FROM channels_ebay_order_lines line WHERE line.connection_id=shipment.connection_id
-            AND line.order_id=shipment.order_id AND line.quantity IS NOT NULL) AS lines
+       SELECT shipment.operation_id,binding.current_connection_id IS NOT NULL AS connected
        FROM channels_ebay_shipments shipment LEFT JOIN channels_ebay_seller_bindings binding
          ON binding.current_connection_id=shipment.connection_id AND binding.account_id=shipment.account_id
          AND binding.environment=$1
@@ -76,7 +78,7 @@ export async function claimEbayShipment(
      RETURNING shipment.operation_id AS "operationId",tenant_id AS "tenantId",account_id AS "accountId",
        connection_id AS "connectionId",package_id AS "packageId",record_id AS "recordId",order_id AS "orderId",
        label_reference AS "labelReference",attempt_key AS "attemptKey",carrier,tracking_number AS "trackingNumber",
-       shipped_at AS "shippedAt",due_at AS "claimedUntil",failures,due.connected,due.lines,
+       shipped_at AS "shippedAt",due_at AS "claimedUntil",failures,due.connected,lines,
        queued_at AS "queuedAt"`,
     [environment],
   );

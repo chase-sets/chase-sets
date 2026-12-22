@@ -1,4 +1,4 @@
-import { record, EbayOrderReadError } from "./orders";
+import { ebayLineItemOf, EbayOrderReadError, record } from "./orders";
 
 export const ebayCarriers = ["USPS", "UPS", "FedEx"] as const;
 export type EbayCarrier = (typeof ebayCarriers)[number];
@@ -11,6 +11,17 @@ export type EbayShipment = Readonly<{
   shippedAt: Date;
   lines: readonly Readonly<{ lineItemId: string; quantity: number }>[];
 }>;
+
+/** What a package held of one order, as eBay names its lines. Empty when any of it cannot be named. */
+export function ebayShippedLines(
+  orderId: string,
+  packed: readonly Readonly<{ lineId: string; packedQuantity: number }>[],
+): EbayShipment["lines"] {
+  const lines = packed
+    .filter((line) => line.packedQuantity > 0)
+    .map((line) => ({ lineItemId: ebayLineItemOf(orderId, line.lineId), quantity: line.packedQuantity }));
+  return lines.every((line): line is EbayShipment["lines"][number] => line.lineItemId !== null) ? lines : [];
+}
 
 /** Why eBay will not take a shipment, however often it is sent as it is. */
 export type EbayShipmentRefusal =

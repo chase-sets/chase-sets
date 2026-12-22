@@ -65,7 +65,7 @@ export const ebayOrderSchemaMigrations: readonly BcSchemaMigration[] = [
   operation_id text PRIMARY KEY, tenant_id text NOT NULL, account_id text NOT NULL, connection_id text NOT NULL,
   package_id text NOT NULL, record_id text NOT NULL, order_id text NOT NULL, label_reference text NOT NULL,
   attempt_key text NOT NULL, carrier text NOT NULL CHECK (carrier IN ('USPS','UPS','FedEx')),
-  tracking_number text NOT NULL, shipped_at timestamptz NOT NULL, queued_at timestamptz NOT NULL DEFAULT now(),
+  tracking_number text NOT NULL, lines jsonb NOT NULL, shipped_at timestamptz NOT NULL, queued_at timestamptz NOT NULL DEFAULT now(),
   failures integer NOT NULL DEFAULT 0 CHECK (failures>=0), due_at timestamptz DEFAULT now()
  )`,
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS channels_ebay_shipments_due_idx ON channels_ebay_shipments(due_at)
