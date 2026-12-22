@@ -448,14 +448,17 @@ it.skipIf(!config)(
         // A lost recovery marker on one member makes the native step truncate
         // the table and replay both subscriptions to the incumbent's rows,
         // then settle revision 1, as the incumbent's own sync does.
-        const beforeReset = await rows(native);
+        const risk = async () => (await rows(native)).map(({ updated_at: _, ...row }) => row);
+        const beforeReset = await risk();
         for (const db of [native, inc])
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [keys[1]]);
         note("f-steps", await recoverUntilSettled(probe));
         note("f-incumbent", await incumbentSync());
         await parity();
-        // The replay counts every warning and open review once, not on top of the old rows.
-        expect(await rows(native)).toEqual(beforeReset);
+        // The replay counts every warning and open review once, not on top of the
+        // old rows. It reads one source after the other, so the last to touch a row,
+        // and with it updated_at, can differ from the live order.
+        expect(await risk()).toEqual(beforeReset);
         note("f-generation", JSON.stringify(await generation(native)));
         expect(await generation(native)).toEqual(await generation(inc));
         note("f-current", await probe({ step: "recover" }));
