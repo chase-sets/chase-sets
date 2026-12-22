@@ -162,10 +162,7 @@ fn query(db: &str, sql: &str, binds: &[&str], one_line: bool) -> String {
     let binds = if one_line {
         format!("[{}]", binds.join(", "))
     } else {
-        format!(
-            "[\n          {},\n        ]",
-            binds.join(",\n          ")
-        )
+        format!("[\n          {},\n        ]", binds.join(",\n          "))
     };
     format!("      await {db}.query(\n        `{sql}`,\n        {binds},\n      );")
 }

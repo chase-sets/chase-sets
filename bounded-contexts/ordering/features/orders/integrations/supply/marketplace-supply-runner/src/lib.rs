@@ -285,11 +285,7 @@ pub struct Plan {
 }
 
 /// `value ?? fallback` as it is bound.
-fn or(
-    value: Option<&Value>,
-    fallback: &str,
-    name: &'static str,
-) -> Result<Option<String>, Stop> {
+fn or(value: Option<&Value>, fallback: &str, name: &'static str) -> Result<Option<String>, Stop> {
     Ok(bind(value, name)?.or_else(|| Some(fallback.to_owned())))
 }
 
