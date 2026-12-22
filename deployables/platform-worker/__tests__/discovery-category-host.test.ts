@@ -1017,6 +1017,8 @@ describe("Discovery category host configuration", () => {
       "balance-pause",
       "payout-hold",
       "shipped-outcome",
+      "coverage-reserve",
+      "coverage-recover",
       "listing-supply",
     ]);
     const identifier = (name: string) => name.replaceAll("-", "_");
@@ -1035,6 +1037,8 @@ describe("Discovery category host configuration", () => {
       ["balance-pause", "NATIVE_HOST_BALANCE_PAUSE", ""],
       ["payout-hold", "NATIVE_HOST_PAYOUT_HOLD", ""],
       ["shipped-outcome", "NATIVE_HOST_SHIPPED_OUTCOME", ""],
+      ["coverage-reserve", "NATIVE_HOST_COVERAGE_RESERVE", ""],
+      ["coverage-recover", "NATIVE_HOST_COVERAGE_RECOVER", ""],
     ] as const) {
       const { projectionName, sourceContextName, targetContextName } = NATIVE_SHARED_GROUPS[name];
       const runners = graph(targetContextName).runners.filter((r) => r.projectionName === projectionName);

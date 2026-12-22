@@ -523,6 +523,9 @@ infrastructure/**/target
 !bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner/**/*.rs
 !bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner/**/Cargo.toml
 !bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner/**/Cargo.lock
+!bounded-contexts/settlement/features/protection-coverage/integrations/coverage-command-runner/**/*.rs
+!bounded-contexts/settlement/features/protection-coverage/integrations/coverage-command-runner/**/Cargo.toml
+!bounded-contexts/settlement/features/protection-coverage/integrations/coverage-command-runner/**/Cargo.lock
 !bounded-contexts/settlement/features/protection-coverage/read-model/coverage-runner/**/*.rs
 !bounded-contexts/settlement/features/protection-coverage/read-model/coverage-runner/**/Cargo.toml
 !bounded-contexts/settlement/features/protection-coverage/read-model/coverage-runner/**/Cargo.lock
@@ -737,6 +740,7 @@ bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy
 bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner/**/target
 bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner/**/target
 bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner/**/target
+bounded-contexts/settlement/features/protection-coverage/integrations/coverage-command-runner/**/target
 bounded-contexts/settlement/features/protection-coverage/read-model/coverage-runner/**/target
 bounded-contexts/settlement/features/payouts/integrations/transactional-email/payout-email-runner/**/target
 bounded-contexts/settlement/features/payouts/read-model/payout-runner/**/target

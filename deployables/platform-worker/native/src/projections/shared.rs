@@ -283,6 +283,14 @@ groups! {
     "shipped-outcome" => chase_sets_fulfillment_tracking_outcome_runner,
         signals: TrackingOutcome,
         streams: &[];
+    "coverage-reserve" => chase_sets_settlement_coverage_command_runner,
+        group: Reserve, replay: RESERVE_REPLAY,
+        signals: CoverageReserve,
+        streams: &[];
+    "coverage-recover" => chase_sets_settlement_coverage_command_runner,
+        group: Recover, replay: RECOVER_REPLAY,
+        signals: CoverageRecovery,
+        streams: &[];
     "economics" => chase_sets_pricing_economics_override_runner,
         streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;
     "forecast-ledger" => chase_sets_pricing_forecast_ledger_runner,

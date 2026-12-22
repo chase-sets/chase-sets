@@ -640,7 +640,13 @@ it.skipIf(!config)(
         await asked(
           "a1",
           " 0040.0 ",
-          { coverageId: " cov_a1\n", remedyId: "\u00a0rmd_a1", causationId: " evt_0 ", currencyCode: " USD ", note: "x" },
+          {
+            coverageId: " cov_a1\n",
+            remedyId: "\u00a0rmd_a1",
+            causationId: " evt_0 ",
+            currencyCode: " USD ",
+            note: "x",
+          },
           { tenantId: "tnt_other", trace },
         );
         await asked("a1", "40");
@@ -1056,7 +1062,50 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each pass receipt is checkpoint and processed count, reserve then recover.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+  "empty=applied 0 0; applied 0 0",
+  "a=applied 9 8; applied 9 0",
+  "a-incumbent=8,0",
+  "v=applied 13 0; applied 13 3",
+  "v-reserve=applied 16 3; applied 16 0",
+  "b-incumbent=1,1",
+  "b-native=applied 23 3; applied 23 2",
+  "w=applied 26 2; applied 26 1",
+  "f-steps=reset,completed; reset,completed",
+  "f-incumbent=completed; completed",
+  "f-generation=[{\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":1},{\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":1}]",
+  "f-current=current; current",
+  "f-after=applied 26 0; applied 26 0",
+  "g-steps=reset,completed; reset,completed",
+  "g-after=applied 26 0; applied 26 0",
+  "i-raced=applied 27 1",
+  "i-again=applied 27 0; applied 27 0",
+  "j-refused=page refused",
+  "j-again=applied 28 1; applied 28 0",
+  "t-stalled=page refused; page refused",
+  "t-corrected=applied 30 1; applied 30 1",
+  "s=source refused",
+  "s-incumbent=stalled",
+  "s-mended=applied 31 1; applied 31 0",
+  "d=applied 44 7; applied 44 6",
+  "d-blocked-reserve=[[\"support.support-request-q1\",1],[\"support.support-request-q2\",0],[\"support.support-request-q3\",0],[\"support.support-request-q4\",0],[\"support.support-request-q5\",0]]",
+  "d-blocked-recover=[[\"inventory.recovered-item-p1\",1],[\"inventory.recovered-item-p2\",0],[\"inventory.recovered-item-p3\",0],[\"inventory.recovered-item-p4\",0]]",
+  "d-retry-reserve=still blocked",
+  "d-retry-reserve-incumbent=still-blocked",
+  "d-retry-recover=still blocked",
+  "d-retry-recover-incumbent=still-blocked",
+  "d-retry-none=already resolved; already resolved",
+  "d-late-reserve=resolved",
+  "d-late-reserve-incumbent=resolved",
+  "d-late-recover=resolved",
+  "d-late-recover-incumbent=resolved",
+  "n=applied 45 1; applied 45 0",
+  "n-funded=resolved",
+  "n-funded-incumbent=resolved",
+  "e-steps=reset,recovery stalled; reset,recovery stalled",
+  "e-incumbent=Projection group 'settlement.settlement-liability-allocation-reserve-projection' cannot complete rebuild with blocked streams.; Projection group 'settlement.settlement-inventory-recovery-workflow' cannot complete rebuild with blocked streams.",
+  "e-generation=[{\"state\":\"rebuilding\",\"rebuilding\":true,\"projection_revision\":1},{\"state\":\"rebuilding\",\"rebuilding\":true,\"projection_revision\":1}]"
+]);
     } finally {
       listener.release();
       await closeMultiContextTestPools(pools);

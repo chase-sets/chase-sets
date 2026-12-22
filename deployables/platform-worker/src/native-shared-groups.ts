@@ -330,6 +330,20 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "channels",
     signals: true,
   }),
+  // Signal: a support case's platform coverage is reserved, and a recovered item's value posted, by
+  // appending to the currency's protection reserve.
+  "coverage-reserve": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-liability-allocation-reserve-projection",
+    sourceContextName: "platform-operations",
+    signals: true,
+  }),
+  "coverage-recover": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-inventory-recovery-workflow",
+    sourceContextName: "inventory",
+    signals: true,
+  }),
   economics: Object.freeze({
     targetContextName: "pricing",
     projectionName: "pricing-economics-overrides-projection",

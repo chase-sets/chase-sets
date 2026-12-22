@@ -1744,6 +1744,7 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
     use chase_sets_fulfillment_tracking_outcome_runner as outcomes;
     use chase_sets_marketplace_collections_pause_runner as pauses;
     use chase_sets_ordering_order_page_runner as runner;
+    use chase_sets_settlement_coverage_command_runner as coverage;
     use chase_sets_settlement_payout_hold_migration_runner as reviews;
     use chase_sets_settlement_support_hold_facts_runner as holds;
     let signalling: Vec<_> = shared::GROUPS.iter().filter(|g| g.signals).collect();
@@ -1788,6 +1789,20 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             &outcomes::REPLAY,
             &[][..],
             &["CHANNELS", "FULFILLMENT"][..],
+            "",
+        ),
+        (
+            "coverage-reserve",
+            &coverage::RESERVE_REPLAY,
+            &[][..],
+            &["PLATFORM_OPERATIONS", "SETTLEMENT"][..],
+            "",
+        ),
+        (
+            "coverage-recover",
+            &coverage::RECOVER_REPLAY,
+            &[][..],
+            &["INVENTORY", "SETTLEMENT"][..],
             "",
         ),
     ];
