@@ -87,13 +87,13 @@ The cutover needs the runbook's readiness fingerprint and handback rehearsal
 like any other group. Commands depend on this table, so a native stall or
 handback lag delays them, not only reads:
 
-- the case commands (`api/runtime.ts`) find a case's stream through
-  `getFeedbackCaseStreamId` and `getFeedbackCaseStreamIdByInvitationId`
-  (`read-model/queries.ts`), so a case the group has not opened yet cannot be
-  triaged, assigned or redacted;
+- the triage and assignment commands (`api/runtime.ts`) find a case's stream
+  through `getFeedbackCaseStreamId` (`read-model/queries.ts`), so a case the
+  group has not opened yet cannot be triaged or assigned; redaction reads the
+  case's own stream and does not wait for this group;
 - the attention queue and staff digest (`attention/read-model/queries.ts`)
   and the attention route's delivery metrics join or count the cases.
 
 While a reset truncates and replays, the case table is partial, so a command
-on a case not yet replayed reports `case-not-found` and redaction protection
-finds no case; the incumbent's reset has the same window.
+on a case not yet replayed reports `case-not-found`; the incumbent's reset has
+the same window.
