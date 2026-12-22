@@ -28,11 +28,12 @@ function milestoneJson(status: string, occurredAt: string, detail: string | null
 
 /**
  * Projects the ReturnShipment stream into two separate read models. The
- * `requested` handler seeds both rows with an idempotent upsert, restarting the
- * lists and the count that later facts add to: a rebuild keeps the rows, so
- * replaying over them would otherwise add every entry again. Later milestone
- * handlers advance status, stamp the matching timestamp, and append to the
- * operator custody timeline. The customer projection never receives the
+ * `requested` handler seeds both rows with an upsert. On the operator row it
+ * also restarts the lists and the count that later facts add to: a rebuild
+ * keeps the rows, so replaying over them would otherwise add every entry again.
+ * That is safe only because `requested` is the stream's one first fact. Later
+ * milestone handlers advance status, stamp the matching timestamp, and append
+ * to the operator custody timeline. The customer projection never receives the
  * ship-from address, facility postal address, facility id/version, operational
  * routing, or cost allocation.
  */
