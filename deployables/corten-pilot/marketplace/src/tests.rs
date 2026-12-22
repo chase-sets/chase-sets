@@ -25359,7 +25359,8 @@ fn connector_pairing_api(method: &str, id: &str, rest: &str, body: &str, asked: 
 /// generation the connection holds activates it; any other is a `generation-conflict`.
 ///
 /// All of these are test accounts (consent lists three scopes, five with publication) but
-/// `ebay_real` (disconnected) and `ebay_real_empty` (pending, no payment policy).
+/// `ebay_real` (disconnected) and `ebay_real_empty` (pending, no payment policy). `ebay_bare`
+/// is answered as a Channels from before real accounts does, without its environment.
 fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let rest = uri.path().strip_prefix("/api/channels/ebay/")?;
     if rest == "connections/ebay_checking/listing-matches" {
@@ -25515,9 +25516,12 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
                 _ => return Some(Json(Value::Null).into_response()),
             };
             let environment = if id.starts_with("ebay_real") { "production" } else { "sandbox" };
-            Json(json!({ "capabilities": [], "remoteRevocation": null, "environment": environment, "status": status,
-                         "authorizationAvailable": available }))
-            .into_response()
+            let mut connection = json!({ "capabilities": [], "remoteRevocation": null, "environment": environment,
+                                         "status": status, "authorizationAvailable": available });
+            if id == "ebay_bare" {
+                connection.as_object_mut().unwrap().remove("environment");
+            }
+            Json(connection).into_response()
         }
         ("POST", "start") if body.contains(r#""connectionId":"ebay_pending""#) => refused(),
         ("POST", "start") if body.contains(r#""connectionId":"ebay_paused""#) => {
@@ -26650,6 +26654,8 @@ async fn ebay_consent_says_what_it_allows_and_a_connection_its_state_for_who_may
     let (_, _, html) = pilot.send(get(&at("ebay_bare"), Some("channeler"))).await;
     assert!(!html.contains(r#"value="authorize""#) && html.contains(r#"value="disconnect""#), "{html}");
     assert!(!pilot.stand.calls.lock().unwrap()[before..].iter().any(|c| c.path.ends_with("/consent")));
+    // An older Channels, mid-rollout, names no environment: it connects test accounts only.
+    assert!(text(&html).contains("Test account"), "{html}");
     let (status, _, _) = pilot.send(get(&at("ebay_odd"), Some("channeler"))).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "a status the journey does not know");
     let (status, _, _) = pilot.send(get(&at("ebay_other"), Some("channeler"))).await;

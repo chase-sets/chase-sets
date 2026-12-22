@@ -427,7 +427,8 @@ async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
     };
     let screen = EbayScreen {
         state,
-        test_account: environment.as_deref() == Some("sandbox"),
+        // A Channels that does not say predates real accounts, so what it connects is a test one.
+        test_account: environment.as_deref() != Some("production"),
         scopes,
         connection_id: place.connection_id().map(str::to_owned),
         publication: place.publication(),
