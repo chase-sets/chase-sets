@@ -1,16 +1,18 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { ChannelOrderFulfillmentAcceptedPayload } from "@chase-sets/event-core/public-event-payloads";
 import { tcgplayerSaleKey } from "../../tcgplayer-orders/domain/contracts";
+import { openEbayOrderSql } from "./schema";
 
 type PickSale = Pick<ChannelOrderFulfillmentAcceptedPayload, "connectionId" | "externalOrderReference"> &
   Pick<
     ChannelOrderFulfillmentAcceptedPayload["lines"][number],
     "saleKey" | "inventoryItemId" | "storageLocationId" | "quantity"
   >;
+export type HeldPickReason = "cancel-requested" | "check-sale" | "on-ebay";
 
 export const acceptedReadyToShipSql = `accepted_at IS NOT NULL
   AND provider_order_status IN ('{"surface":"list","value":"Ready to Ship"}'::jsonb,
-    '{"surface":"detail","value":"Ready to Ship"}'::jsonb)`;
+    '{"surface":"detail","value":"Ready to Ship"}'::jsonb,'{"surface":"ebay","value":"ready"}'::jsonb)`;
 
 // Start from the seller's current work, not years of historical fulfillment records.
 export async function listReadyChannelPickOrders(db: PgQueryable, seller: string) {
@@ -27,8 +29,22 @@ export async function listReadyChannelPickOrders(db: PgQueryable, seller: string
   return result.rows;
 }
 
+/** Orders that wait for the seller to do something on eBay, or about their sale, before they ship. */
+export async function listHeldChannelPickOrders(db: PgQueryable, seller: string) {
+  const result = await db.query<{ externalOrderReference: string; reason: HeldPickReason }>(
+    `SELECT order_reference AS "externalOrderReference",provider_order_status->>'value' AS reason
+     FROM channel_fulfillment_orders WHERE account_id=$1 AND ${openEbayOrderSql}
+       AND provider_order_status->>'value' IN ('cancel-requested','check-sale','on-ebay')
+     ORDER BY order_reference`,
+    [seller],
+  );
+  return result.rows;
+}
+
 // The provider's SKU belongs to the versioned sale key, not the listing's current mapping.
 function acceptedSku(seller: string, line: PickSale) {
+  // eBay sells the listing's exact Product and has no SKU of its own for it.
+  if (line.saleKey.providerKey === "ebay") return "";
   let identity: unknown;
   try {
     identity = JSON.parse(line.saleKey.orderLineIdentity);
@@ -66,9 +82,16 @@ export async function readReadyChannelPickSales(db: PgQueryable, seller: string,
      FROM jsonb_array_elements($2::jsonb) WITH ORDINALITY AS request(line, ordinality)
      JOIN channel_fulfillment_orders orders ON orders.connection_id = line->>'connectionId'
        AND orders.order_reference = line->>'externalOrderReference'
-     JOIN channel_order_lines sale ON sale.connection_id = orders.connection_id
-       AND sale.committed_sale->'saleKey'->>'providerKey' = line->'saleKey'->>'providerKey'
-       AND sale.committed_sale->'saleKey'->>'orderLineIdentity' = line->'saleKey'->>'orderLineIdentity'
+     CROSS JOIN LATERAL (
+       SELECT recorded.committed_sale FROM channel_order_lines recorded
+       WHERE recorded.connection_id = orders.connection_id
+         AND recorded.committed_sale->'saleKey'->>'providerKey' = line->'saleKey'->>'providerKey'
+         AND recorded.committed_sale->'saleKey'->>'orderLineIdentity' = line->'saleKey'->>'orderLineIdentity'
+       UNION ALL
+       SELECT recorded.committed_sale FROM channels_ebay_order_lines recorded
+       WHERE recorded.connection_id = orders.connection_id AND recorded.committed_sale IS NOT NULL
+         AND recorded.committed_sale->'saleKey'->>'orderLineIdentity' = line->'saleKey'->>'orderLineIdentity'
+     ) sale
      WHERE orders.account_id = $1 AND orders.status = 'active' AND ${acceptedReadyToShipSql}
        AND sale.committed_sale->>'accountId' = $1 AND sale.committed_sale->'saleKey' = line->'saleKey'
        AND sale.committed_sale->>'inventoryItemId' = line->>'inventoryItemId'
@@ -82,7 +105,7 @@ export async function readReadyChannelPickSales(db: PgQueryable, seller: string,
     const sku = acceptedSku(seller, line);
     sales[position] =
       !seen.has(position) &&
-      sku &&
+      sku !== null &&
       Number.isSafeInteger(refused) &&
       refused >= 0 &&
       Number.isSafeInteger(applied) &&

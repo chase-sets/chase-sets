@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import type { CommittedExternalChannelSalePayload } from "@chase-sets/event-core/public-event-payloads";
 import type { ChannelEnvironment } from "../../connections/domain/contracts";
 import { reconcileOrderAttention } from "../../connection-attention/read-model/order-contributions";
+import { openEbayOrderSql } from "../../order-fulfillment-observations/read-model/schema";
 import {
   ebayOrderReading,
   ebayOrderRetryMs,
@@ -43,6 +45,8 @@ export async function startEbayListingSales(
       inventoryItemId: string;
       countedFrom: Date;
       salesFrom: Date;
+      /** What eBay said this listing had sold before. */
+      soldBefore: number;
     }>,
   now: string,
 ) {
@@ -55,12 +59,21 @@ export async function startEbayListingSales(
   const identity = [link.connectionId, link.externalListingId, link.variation];
   await db.query(
     `INSERT INTO channels_ebay_sale_links
-     (connection_id,external_listing_id,variation,account_id,listing_id,inventory_item_id,counted_from,sales_from)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+     (connection_id,external_listing_id,variation,account_id,listing_id,inventory_item_id,counted_from,sales_from,sold_base)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
      ON CONFLICT(connection_id,external_listing_id,variation) DO UPDATE SET account_id=EXCLUDED.account_id,
      listing_id=EXCLUDED.listing_id,inventory_item_id=EXCLUDED.inventory_item_id,counted_from=EXCLUDED.counted_from,
-     sales_from=EXCLUDED.sales_from,ended_at=NULL`,
-    [...identity, link.accountId, link.listingId, link.inventoryItemId, link.countedFrom, link.salesFrom],
+     sales_from=EXCLUDED.sales_from,sold_base=EXCLUDED.sold_base,sold_from=NULL,unexplained=NULL,unexplained_since=NULL,
+     check_due_at=NULL,ended_at=NULL`,
+    [
+      ...identity,
+      link.accountId,
+      link.listingId,
+      link.inventoryItemId,
+      link.countedFrom,
+      link.salesFrom,
+      link.soldBefore,
+    ],
   );
   // The seller just confirmed a count that already includes older sales nobody recorded.
   const settled = await db.query<{ order_id: string }>(
@@ -97,6 +110,12 @@ export async function forgetEbayOrders(db: PgQueryable, connectionId: string) {
     "channel_order_attention",
   ])
     await db.query(`DELETE FROM ${table} WHERE connection_id=$1`, [connectionId]);
+  // Orders already handed to shipping keep their identity but are no longer work to do here.
+  await db.query(
+    `UPDATE channel_fulfillment_orders SET provider_order_status=NULL,revision=revision+1
+     WHERE connection_id=$1 AND ${openEbayOrderSql}`,
+    [connectionId],
+  );
 }
 
 export async function claimEbayOrderRead(
@@ -173,12 +192,18 @@ export async function finishEbayOrderRead(db: PgQueryable, job: EbayOrderReadJob
   );
 }
 
-export async function failEbayOrderRead(db: PgQueryable, job: EbayOrderReadJob, problem: EbayOrderReadProblem) {
+/** Keeps what was read before the failure, so later sales are never held up by it. */
+export async function failEbayOrderRead(
+  db: PgQueryable,
+  job: EbayOrderReadJob,
+  problem: EbayOrderReadProblem,
+  progress = job.progress,
+) {
   const failures = job.failures + 1;
   await db.query(
     `UPDATE channels_ebay_order_reads SET lease_id=NULL,lease_until=NULL,failures=$3,problem=$4,
-     due_at=now()+make_interval(secs=>$5) WHERE connection_id=$1 AND lease_id=$2`,
-    [job.connectionId, job.lease, failures, problem, ebayOrderRetryMs(failures) / 1000],
+     due_at=now()+make_interval(secs=>$5),read_through=$6 WHERE connection_id=$1 AND lease_id=$2`,
+    [job.connectionId, job.lease, failures, problem, ebayOrderRetryMs(failures) / 1000, progress.readThrough],
   );
 }
 
@@ -309,18 +334,36 @@ export async function moveEbayOrderLine(
   line: Readonly<{ orderId: string; lineItemId: string }>,
   state: EbayOrderLineState,
   detail: EbayOrderLineDetail | null,
+  sale: CommittedExternalChannelSalePayload | null = null,
 ): Promise<boolean> {
   await holdEbayOrderRead(db, job);
   // A change noticed while the sale was being recorded still needs the seller afterwards.
   const { rows } = await db.query(
     `UPDATE channels_ebay_order_lines
-     SET state=$4,detail=coalesce($5::text,CASE WHEN detail='quantity-changed' THEN detail END)
+     SET state=$4,detail=coalesce($5::text,CASE WHEN detail='quantity-changed' THEN detail END),
+       committed_sale=coalesce($6::jsonb,committed_sale)
      WHERE connection_id=$1 AND order_id=$2 AND line_item_id=$3 AND checked_at IS NULL RETURNING order_id`,
-    [job.connectionId, line.orderId, line.lineItemId, state, detail],
+    [job.connectionId, line.orderId, line.lineItemId, state, detail, sale && JSON.stringify(sale)],
   );
   if (!rows.length) return false;
+  if (state === "recorded") await checkStockSoon(db, job.connectionId, line);
   await reconcileOrders(db, job, [line.orderId], job.now.toISOString());
   return true;
+}
+
+/** A sale that was held back is dealt with. The stock change it caused gets a moment to arrive first. */
+async function checkStockSoon(
+  db: PgQueryable,
+  connectionId: string,
+  line: Readonly<{ orderId: string; lineItemId: string }>,
+) {
+  await db.query(
+    `UPDATE channels_ebay_sale_links link SET check_due_at=now()+interval '2 minutes'
+     FROM channels_ebay_order_lines line WHERE line.connection_id=$1 AND line.order_id=$2 AND line.line_item_id=$3
+       AND link.connection_id=line.connection_id AND link.external_listing_id=line.external_listing_id
+       AND link.check_due_at>now()+interval '2 minutes'`,
+    [connectionId, line.orderId, line.lineItemId],
+  );
 }
 
 export type EbaySalesStatus = Readonly<{
@@ -422,6 +465,7 @@ export async function answerEbayOrderLine(
     identity,
   );
   if (!rows.length) return;
+  if (answer.outcome === "handled") await checkStockSoon(db, target.connectionId, answer);
   if (answer.outcome === "record")
     await db.query("UPDATE channels_ebay_order_reads SET due_at=least(due_at,now()) WHERE connection_id=$1", [
       target.connectionId,

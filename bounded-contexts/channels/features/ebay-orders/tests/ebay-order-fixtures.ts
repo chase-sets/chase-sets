@@ -13,7 +13,27 @@ export function ebayOrder(orderId: string, changes: Json & { line?: Json } = {})
       username: "synthetic-buyer",
       buyerRegistrationAddress: { fullName: "Synthetic Buyer", email: "x@y.test" },
     },
-    fulfillmentStartInstructions: [{ shippingStep: { shipTo: { contactAddress: { city: "Austin" } } } }],
+    fulfillmentStartInstructions: [
+      {
+        fulfillmentInstructionsType: "SHIP_TO",
+        ebaySupportedFulfillment: false,
+        shippingStep: {
+          shippingServiceCode: "USPSParcel",
+          shipTo: {
+            fullName: "Synthetic Buyer",
+            email: "x@y.test",
+            primaryPhone: { phoneNumber: "555-0100" },
+            contactAddress: {
+              addressLine1: "1 Test St",
+              city: "Austin",
+              stateOrProvince: "TX",
+              postalCode: "78701",
+              countryCode: "US",
+            },
+          },
+        },
+      },
+    ],
     lineItems: [
       {
         lineItemId: `${orderId}-line`,

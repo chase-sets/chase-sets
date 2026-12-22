@@ -1,11 +1,19 @@
-import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgTransactionalPool, type PostgresEventStore } from "@chase-sets/event-core-postgres";
+import type { EbayGrant } from "../../ebay-connection/domain/configuration";
 import { EbaySetupError } from "../../ebay-connection/domain/setup-material";
 import { EbayConnectionError } from "../../ebay-connection/domain/oauth";
 import type { EbayConnectionServices } from "../../ebay-connection/api/runtime";
 import { recordMappedChannelSale } from "../../reconciliation/api/sale-recorder";
 import type { ChannelReconciliationRuntimeDependencies } from "../../reconciliation/domain/contracts";
 import { resolveInventoryItemSaleTarget } from "../../reconciliation/read-model/sale-target";
-import { afterEbayOrderWindow, EbayOrderReadError, ebayOrderSaleKey, nextEbayOrderWindow } from "../domain/orders";
+import {
+  afterEbayOrderWindow,
+  EbayOrderReadError,
+  ebayOrderReading,
+  ebayOrderSaleKey,
+  nextEbayOrderWindow,
+} from "../domain/orders";
+import type { EbayShipTo } from "../domain/shipping";
 import {
   answerEbayOrderLine,
   claimEbayOrderRead,
@@ -18,15 +26,19 @@ import {
   type EbayOrderReadJob,
   type EbayOrderSale,
 } from "../read-model/store";
-import { readEbayOrders } from "./provider";
+import { saveEbayOpenOrders } from "../read-model/shipping";
+import { readEbayOrders, readEbayShipTo, readOpenEbayOrders } from "./provider";
 
 type Target = Readonly<{ accountId: string; connectionId: string }>;
 // One pass stays inside its schedule, and one window stays inside the claim on it.
 const passMs = 45_000;
 const windowMs = 90_000;
+// A seller is waiting for the label or slip that needs the address.
+const addressMs = 8_000;
 
 export function createEbayOrderRuntime(deps: {
   db: PgTransactionalPool;
+  eventStore: Pick<PostgresEventStore, "appendToStreamInTransaction">;
   ebayConnection: Pick<EbayConnectionServices, "environment" | "withSellerSetupCredential">;
   channelSaleRecorder: ChannelReconciliationRuntimeDependencies["channelSaleRecorder"];
   transport?: typeof fetch;
@@ -59,7 +71,7 @@ export function createEbayOrderRuntime(deps: {
     });
     await withPgTransaction(deps.db, (db) =>
       "status" in outcome
-        ? moveEbayOrderLine(db, job, sale, "recorded", null)
+        ? moveEbayOrderLine(db, job, sale, "recorded", null, outcome.sale)
         : moveEbayOrderLine(db, job, sale, "refused", "inventory-refused"),
     );
   }
@@ -70,9 +82,13 @@ export function createEbayOrderRuntime(deps: {
       await record(job, sale).catch((error: unknown) => failures.push(error));
   }
 
-  async function readWindow(job: EbayOrderReadJob, window: NonNullable<ReturnType<typeof nextEbayOrderWindow>>) {
+  async function read<T>(
+    target: Target,
+    ask: (transport: typeof fetch, grant: EbayGrant, signal: AbortSignal) => Promise<T>,
+    timeoutMs = windowMs,
+  ) {
     const grant = await deps.ebayConnection
-      .withSellerSetupCredential(job, async (_db, envelope, material) => ({
+      .withSellerSetupCredential(target, async (_db, envelope, material) => ({
         environment: envelope.environment,
         accessToken: material.accessToken,
       }))
@@ -82,7 +98,7 @@ export function createEbayOrderRuntime(deps: {
           throw new EbayOrderReadError("unavailable");
         throw error;
       });
-    return readEbayOrders(deps.transport ?? globalThis.fetch, grant, window, AbortSignal.timeout(windowMs));
+    return ask(deps.transport ?? globalThis.fetch, grant, AbortSignal.timeout(timeoutMs));
   }
 
   async function processRead(job: EbayOrderReadJob, failures: unknown[]) {
@@ -90,7 +106,7 @@ export function createEbayOrderRuntime(deps: {
     let progress = job.progress;
     if (window) {
       try {
-        const lines = await readWindow(job, window);
+        const lines = await read(job, (transport, grant, signal) => readEbayOrders(transport, grant, window, signal));
         await withPgTransaction(deps.db, (db) => saveEbayOrderLines(db, job, lines));
         progress = afterEbayOrderWindow(progress, window, job.now);
       } catch (error) {
@@ -102,6 +118,17 @@ export function createEbayOrderRuntime(deps: {
       }
     }
     await recordSales(job, failures);
+    // Once every sale up to now is known, what is left to ship can be told apart from what is not.
+    if (window?.kind === "new" && window.to.getTime() === job.now.getTime()) {
+      try {
+        const orders = await read(job, readOpenEbayOrders);
+        await withPgTransaction(deps.db, (db) => saveEbayOpenOrders(db, deps.eventStore, job, orders));
+      } catch (error) {
+        if (error instanceof EbayOrderReadError) return failEbayOrderRead(deps.db, job, error.problem, progress);
+        // Trouble with shipping is reported, and never keeps new sales from being read.
+        failures.push(error);
+      }
+    }
     await finishEbayOrderRead(deps.db, job, progress);
   }
 
@@ -123,6 +150,36 @@ export function createEbayOrderRuntime(deps: {
       return processed;
     },
     salesStatus: (target: Target) => readEbaySalesStatus(deps.db, target),
+    /**
+     * Where these orders ship, asked of eBay each time and never stored. Null for an order eBay no
+     * longer waits for. Rejects when eBay cannot answer for all of them.
+     */
+    async shippingAddresses(
+      accountId: string,
+      orders: readonly Readonly<{ connectionId: string; externalOrderReference: string }>[],
+    ): Promise<readonly (EbayShipTo | null)[]> {
+      const wanted = new Map<string, string[]>();
+      for (const { connectionId, externalOrderReference } of orders)
+        wanted.set(connectionId, [...(wanted.get(connectionId) ?? []), externalOrderReference]);
+      const found = new Map<string, EbayShipTo | null>();
+      const reads = [...wanted].flatMap(([connectionId, orderIds]) =>
+        Array.from({ length: Math.ceil(orderIds.length / ebayOrderReading.namedOrders) }, async (_, index) => {
+          const start = index * ebayOrderReading.namedOrders;
+          const asked = orderIds.slice(start, start + ebayOrderReading.namedOrders);
+          const answered = await read(
+            { accountId, connectionId },
+            (transport, grant, signal) => readEbayShipTo(transport, grant, asked, signal),
+            addressMs,
+          );
+          for (const { orderId, shipTo } of answered) found.set(JSON.stringify([connectionId, orderId]), shipTo);
+        }),
+      );
+      await Promise.all(reads);
+      return orders.map(
+        ({ connectionId, externalOrderReference }) =>
+          found.get(JSON.stringify([connectionId, externalOrderReference])) ?? null,
+      );
+    },
     async answerOrder(target: Target, value: unknown, now = new Date().toISOString()) {
       const answer = parseAnswer(value);
       await withPgTransaction(deps.db, (db) => answerEbayOrderLine(db, target, answer, now));

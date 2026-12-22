@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { channelProviderRegistry } from "@chase-sets/channels";
 import { isChannelsServices, OutboundSyncError, type ChannelsServices } from "@chase-sets/channels/server";
 import {
   readConnectorLivenessAuthority,
@@ -37,7 +38,7 @@ describe("Channels outbound worker wiring", () => {
       "utf8",
     );
     expect(source).toContain('import { isChannelsServices } from "./services"');
-    expect(source).toContain("registry: channelProviderRegistry");
+    expect(source).toContain("const registry = candidate.providerRegistry;");
     expect(source).toContain('workflowName: "channels.outbound-operations"');
     expect(source).toContain("channelsOutboundOperationLaneCount");
     expect(source).not.toMatch(/services\.channels\s+as\s+\{/);
@@ -276,7 +277,13 @@ function validChannelsCandidate(
       readDueOrders: vi.fn<ChannelsServices["ebayOrders"]["readDueOrders"]>(),
       salesStatus: vi.fn<ChannelsServices["ebayOrders"]["salesStatus"]>(),
       answerOrder: vi.fn<ChannelsServices["ebayOrders"]["answerOrder"]>(),
+      shippingAddresses: vi.fn<ChannelsServices["ebayOrders"]["shippingAddresses"]>(),
     } satisfies ChannelsServices["ebayOrders"],
+    ebayPublication: {
+      descriptors: [],
+      resumeListings: vi.fn<ChannelsServices["ebayPublication"]["resumeListings"]>(),
+    } satisfies ChannelsServices["ebayPublication"],
+    providerRegistry: channelProviderRegistry,
     ebaySellerSetupReconciliation: {
       sweep: vi.fn<ChannelsServices["ebaySellerSetupReconciliation"]["sweep"]>(),
       readEligibility: vi.fn<ChannelsServices["ebaySellerSetupReconciliation"]["readEligibility"]>(),

@@ -1,5 +1,9 @@
 import { moneyToCents } from "@chase-sets/primitives/money";
-import type { ChannelPublicationAttribute, ChannelPublicationDraft } from "../../publication-port/domain/contracts";
+import type {
+  ChannelPublicationAttribute,
+  ChannelPublicationDraft,
+  ChannelPublicationPrice,
+} from "../../publication-port/domain/contracts";
 import { assertChannelPublicationDraft } from "../../publication-port/domain/validation";
 import {
   buildChannelCategorySourceKeys,
@@ -94,22 +98,13 @@ export function composeChannelListingPublication(
   const reasons = orderReasons(listingReasons, channelPublicationListingBlockingReasons);
   if (reasons.length > 0) {
     const link = input.link.kind === "existing" ? input.link.state : null;
-    if (
-      link &&
-      link.externalListingId !== null &&
-      link.publishState !== "delisted" &&
-      link.lastPushedPriceAmountMinor !== null &&
-      link.lastPushedPriceCurrency !== null &&
-      link.lastPushedQuantity !== null
-    ) {
+    const lastPublished = link && lastPublishedOffer(input.connection.providerKey, link, reasons, price);
+    if (link && link.externalListingId !== null && link.publishState !== "delisted" && lastPublished) {
       const delist = {
         channelListingId: link.channelListingId,
         listingRevision: listing.listingRevision,
-        lastPublishedPrice: {
-          amountMinor: link.lastPushedPriceAmountMinor,
-          currency: link.lastPushedPriceCurrency,
-        },
-        lastPublishedQuantity: link.lastPushedQuantity,
+        lastPublishedPrice: lastPublished.price,
+        lastPublishedQuantity: lastPublished.quantity,
         delistReasons: reasons,
       } as const;
       return {
@@ -156,6 +151,28 @@ export function composeChannelListingPublication(
     draft,
     desiredStateHash: hashChannelDesiredState({ intent, draft }),
   };
+}
+
+function lastPublishedOffer(
+  providerKey: string,
+  link: Extract<ChannelListingCompositionInput["link"], { kind: "existing" }>["state"],
+  reasons: readonly ChannelPublicationBlockingReason[],
+  price: ChannelPublicationPrice | null,
+): Readonly<{ price: ChannelPublicationPrice; quantity: number }> | null {
+  if (
+    link.lastPushedPriceAmountMinor !== null &&
+    link.lastPushedPriceCurrency !== null &&
+    link.lastPushedQuantity !== null
+  )
+    return {
+      price: { amountMinor: link.lastPushedPriceAmountMinor, currency: link.lastPushedPriceCurrency },
+      quantity: link.lastPushedQuantity,
+    };
+  // A listing the seller already had on eBay was never published from here. Once its stock sells
+  // somewhere else it still has to stop selling; any other reason leaves it as the seller had it.
+  return providerKey === "ebay" && reasons.includes("sold-out")
+    ? { price: price ?? { amountMinor: 0, currency: "USD" }, quantity: 0 }
+    : null;
 }
 
 function isPausedByChannelInboundClamp(

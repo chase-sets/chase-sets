@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { grant } from "../../ebay-connection/tests/setup-fixtures";
-import { readEbayOrders } from "../api/provider";
+import { readEbayOrders, readOpenEbayOrders } from "../api/provider";
+import { createEbayOrderRuntime } from "../api/runtime";
 import {
   afterEbayOrderWindow,
   ebayOrderReading,
@@ -15,6 +16,7 @@ import {
   type EbaySaleLink,
   type StoredEbayOrderLine,
 } from "../domain/orders";
+import { ebayOrderReadiness, parseEbayOpenOrders, parseEbayShipTo, type EbayLineSale } from "../domain/shipping";
 import { ebayOrder } from "./ebay-order-fixtures";
 
 const hash = (sku: string) => createHash("sha256").update(sku).digest("hex");
@@ -239,6 +241,213 @@ describe("the key Inventory knows an eBay sale by", () => {
       ebayOrderSaleKey("production", "binding-a", { ...line, lineItemId: "23" }),
     ])
       expect(JSON.stringify(other)).not.toBe(key);
+  });
+});
+
+describe("orders eBay still waits for", () => {
+  const open = (changes: Parameters<typeof ebayOrder>[1] = {}) =>
+    parseEbayOpenOrders({ total: 1, orders: [ebayOrder("11-1", changes)] }).orders[0]!;
+  const shipping = (step: Record<string, unknown>, instruction: Record<string, unknown> = {}) => ({
+    fulfillmentStartInstructions: [
+      {
+        fulfillmentInstructionsType: "SHIP_TO",
+        shippingStep: { shipTo: { contactAddress: { countryCode: "US" } }, ...step },
+        ...instruction,
+      },
+    ],
+  });
+
+  it("keeps what shipping needs and nothing about the buyer", () => {
+    const order = open({
+      pricingSummary: {
+        deliveryCost: { value: "5.00", currency: "USD" },
+        deliveryDiscount: { value: "-1.25", currency: "USD" },
+      },
+    });
+    expect(order).toMatchObject({
+      orderId: "11-1",
+      orderedAt: "2026-12-20T10:00:00.000Z",
+      status: "active",
+      standing: "ready",
+      shippingOption: "standard",
+      label: "tracked",
+      shippingAmount: "3.75",
+      lines: [{ lineItemId: "11-1-line", quantity: 1 }],
+    });
+    expect(JSON.stringify(order)).not.toMatch(/buyer|Synthetic|Austin|y\.test|555/u);
+  });
+  it.each([
+    ["cancelled", { cancelStatus: { cancelState: "CANCELED" } }, "cancelled", "ready"],
+    ["refunded", { orderPaymentStatus: "FULLY_REFUNDED" }, "refunded", "waiting"],
+    ["asked to cancel", { cancelStatus: { cancelState: "IN_PROGRESS" } }, "active", "cancel-requested"],
+    ["not paid yet", { orderPaymentStatus: "PENDING" }, "active", "waiting"],
+    ["partly refunded", { orderPaymentStatus: "PARTIALLY_REFUNDED" }, "active", "ready"],
+    ["partly shipped", { orderFulfillmentStatus: "IN_PROGRESS" }, "active", "on-ebay"],
+    ["for pickup", shipping({}, { fulfillmentInstructionsType: "PREPARE_FOR_PICKUP" }), "active", "on-ebay"],
+    ["without instructions", { fulfillmentStartInstructions: undefined }, "active", "on-ebay"],
+    [
+      "to two places",
+      { fulfillmentStartInstructions: Array(2).fill(shipping({}).fulfillmentStartInstructions[0]) },
+      "active",
+      "on-ebay",
+    ],
+  ])("tells an order %s apart", (_name, changes, status, standing) => {
+    expect(open(changes)).toMatchObject({ status, standing });
+  });
+  it.each([
+    ["USPSParcel", "standard", "tracked"],
+    ["USPSPriority", "expedited", "tracked"],
+    ["UPS3rdDay", "expedited", "tracked"],
+    ["US_eBayStandardEnvelope", "standard", "channel"],
+    ["USPSExpressMail", "expedited", "channel"],
+    ["UPSNextDay", "standard", "channel"],
+    [undefined, "standard", "tracked"],
+  ])("reads the service %s as %s with a %s label", (shippingServiceCode, shippingOption, label) => {
+    expect(open(shipping({ shippingServiceCode }))).toMatchObject({ shippingOption, label });
+  });
+  it("leaves the label to eBay for its own programs and for other countries", () => {
+    expect(open(shipping({}, { ebaySupportedFulfillment: true })).label).toBe("channel");
+    expect(open({ program: { authenticityVerification: { status: "PENDING" } } }).label).toBe("channel");
+    expect(open(shipping({ shipTo: { contactAddress: { countryCode: "CA" } } })).label).toBe("channel");
+    expect(open(shipping({ shipTo: undefined })).label).toBe("channel");
+  });
+
+  const sale: EbayLineSale = {
+    lineItemId: "11-1-line",
+    state: "recorded",
+    detail: null,
+    quantity: 1,
+    cancelled: false,
+    checked: false,
+    committed: true,
+  };
+  it.each([
+    ["its sale is recorded", {}, "ready"],
+    ["its sale is still being recorded", { state: "recording", committed: false }, "waiting"],
+    ["the seller asked to record it", { state: "in-check", checked: false }, "check-sale"],
+    ["its sale could not be placed", { state: "unmapped", committed: false }, "check-sale"],
+    ["the seller dealt with it", { state: "refused", committed: false, checked: true }, "on-ebay"],
+    ["the seller answered before it was recorded", { state: "pending", committed: false, checked: true }, "on-ebay"],
+    ["eBay changed its quantity", { quantity: 2 }, "check-sale"],
+    ["its sale was kept before places were", { committed: false }, "on-ebay"],
+  ] as const)("is prepared here only when every sale agrees: %s", (_name, changes, readiness) => {
+    expect(ebayOrderReadiness(open(), [{ ...sale, ...changes }])).toBe(readiness);
+  });
+  it("leaves an order to eBay when it holds something not sold from here", () => {
+    const extra = { ...open().lines[0]!, lineItemId: "elsewhere" };
+    const mixed = { ...open(), lines: [...open().lines, extra] };
+    expect(ebayOrderReadiness(mixed, [sale])).toBe("on-ebay");
+    expect(ebayOrderReadiness(open({ cancelStatus: { cancelState: "CANCELED" } }), [sale])).toBe("closed");
+    expect(ebayOrderReadiness(open({ cancelStatus: { cancelState: "IN_PROGRESS" } }), [sale])).toBe("cancel-requested");
+  });
+});
+
+describe("where an eBay order ships", () => {
+  const read = (order: ReturnType<typeof ebayOrder>) => parseEbayShipTo({ total: 1, orders: [order] }).orders[0]!;
+  const to = (contact: Record<string, unknown>, address: Record<string, unknown> = {}) => ({
+    fulfillmentStartInstructions: [
+      {
+        fulfillmentInstructionsType: "SHIP_TO",
+        shippingStep: {
+          shipTo: {
+            fullName: "Synthetic Buyer",
+            contactAddress: {
+              addressLine1: "1 Test St",
+              city: "Austin",
+              stateOrProvince: "TX",
+              postalCode: "78701",
+              countryCode: "US",
+              ...address,
+            },
+            ...contact,
+          },
+        },
+      },
+    ],
+  });
+
+  it("gives the address without the buyer's phone, email or user name", () => {
+    const { shipTo } = read(ebayOrder("11-1", to({}, { addressLine2: " Apt 2 " })));
+    expect(shipTo).toEqual({
+      name: "Synthetic Buyer",
+      line1: "1 Test St",
+      line2: "Apt 2",
+      city: "Austin",
+      state: "TX",
+      postalCode: "78701",
+      country: "US",
+    });
+    expect(JSON.stringify(read(ebayOrder("11-1")))).not.toMatch(/555|y\.test|synthetic-buyer/u);
+    expect(read(ebayOrder("11-1", to({ fullName: "", companyName: "Synthetic Cards" }))).shipTo?.name).toBe(
+      "Synthetic Cards",
+    );
+  });
+  it.each([
+    ["shipped", { orderFulfillmentStatus: "FULFILLED" }],
+    ["partly shipped", { orderFulfillmentStatus: "IN_PROGRESS" }],
+    ["cancelled", { cancelStatus: { cancelState: "CANCELED" } }],
+    ["being cancelled", { cancelStatus: { cancelState: "IN_PROGRESS" } }],
+    ["refunded", { orderPaymentStatus: "FULLY_REFUNDED" }],
+    ["without a name", to({ fullName: undefined })],
+    ["without a street", to({}, { addressLine1: " " })],
+    ["without a postal code", to({}, { postalCode: undefined })],
+  ])("gives none for an order %s", (_name, changes) => {
+    expect(read(ebayOrder("11-1", changes))).toEqual({ orderId: "11-1", shipTo: null });
+  });
+
+  const services = (transport: typeof fetch) =>
+    createEbayOrderRuntime({
+      db: {} as never,
+      eventStore: {} as never,
+      channelSaleRecorder: vi.fn(),
+      transport,
+      ebayConnection: {
+        environment: "sandbox",
+        withSellerSetupCredential: vi.fn(async (target: { connectionId: string }, use) =>
+          use({} as never, { environment: "sandbox" } as never, { accessToken: target.connectionId } as never),
+        ) as never,
+      },
+    });
+  const asked = (orderIds: string[], connectionId = "con_1") =>
+    orderIds.map((externalOrderReference) => ({ connectionId, externalOrderReference }));
+
+  it("asks for fifty orders at a time on each connection and answers in the order asked", async () => {
+    const transport = vi.fn<typeof fetch>(async (input) => {
+      const ids = new URL(String(input)).searchParams.get("orderIds")!.split(",");
+      return Response.json({
+        total: ids.length,
+        orders: ids.reverse().map((id) => ebayOrder(id, to({ fullName: id }))),
+      });
+    });
+    const orders = [...asked(Array.from({ length: 51 }, (_, index) => `o-${index}`)), ...asked(["other"], "con_2")];
+    const found = await services(transport).shippingAddresses("acc_1", orders);
+    expect(found.map((shipTo) => shipTo?.name)).toEqual(orders.map((order) => order.externalOrderReference));
+    const requests = transport.mock.calls.map(([url, init]) => [
+      new URL(String(url)).searchParams.get("orderIds")!.split(",").length,
+      new Headers(init!.headers).get("authorization"),
+    ]);
+    expect(requests).toEqual([
+      [50, "Bearer con_1"],
+      [1, "Bearer con_1"],
+      [1, "Bearer con_2"],
+    ]);
+  });
+  it("gives none for an order eBay leaves out, and refuses when eBay cannot answer", async () => {
+    const answers = async () => Response.json({ total: 1, orders: [ebayOrder("11-1", to({}))] });
+    expect(await services(answers).shippingAddresses("acc_1", asked(["11-2", "11-1"]))).toEqual([
+      null,
+      expect.objectContaining({ line1: "1 Test St" }),
+    ]);
+    await expect(
+      services(async () => new Response(null, { status: 500 })).shippingAddresses("acc_1", asked(["11-1"])),
+    ).rejects.toMatchObject({ problem: "unavailable" });
+  });
+  it("asks eBay for everything not fully shipped", async () => {
+    const transport = vi.fn<typeof fetch>(async () => Response.json({ total: 1, orders: [ebayOrder("11-1")] }));
+    expect(await readOpenEbayOrders(transport, grant("synthetic-token"), AbortSignal.timeout(5000))).toHaveLength(1);
+    expect(new URL(String(transport.mock.calls[0]![0])).searchParams.get("filter")).toBe(
+      "orderfulfillmentstatus:{NOT_STARTED|IN_PROGRESS}",
+    );
   });
 });
 
