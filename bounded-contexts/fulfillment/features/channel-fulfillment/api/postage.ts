@@ -1048,6 +1048,41 @@ export function createChannelPostage(deps: Deps) {
     return plan;
   }
 
+  /**
+   * Closes a purchase that bought nothing, returning its money first, and only while this request
+   * still holds the purchase. The reason is recorded before that: from then on any request only
+   * finishes closing it, so a label is never bought on money being returned, however long the wallet
+   * takes to answer.
+   */
+  async function closeUnbought(
+    claim: ClaimedPostageOperation,
+    pkg: FrozenBatchPackage,
+    access: Buyer,
+    closedReason: string,
+    from: "reserved" | "invoking" = "reserved",
+  ) {
+    if (!(await operations.transition({ claim, from, to: "reserved", providerInvoked: false, closedReason }))) return;
+    try {
+      await funding.release(hold(access, claim.operation_id, pkg));
+    } catch {
+      await operations.release(claim).catch(() => {});
+      return;
+    }
+    await operations.transition({
+      claim,
+      from: "reserved",
+      to: "failed-safe",
+      closedReason,
+      completedAt: now().toISOString(),
+    });
+  }
+
+  /** Finishes closing a purchase that began to close. It needs nothing about the orders now. */
+  async function finishClosing(operation: PostageOperationAuthority, pkg: FrozenBatchPackage, access: Buyer) {
+    const claim = await operations.claimReserved(operation);
+    if (claim?.closed_reason) await closeUnbought(claim, pkg, access, claim.closed_reason);
+  }
+
   async function buyOne(
     batch: FrozenBatch,
     pkg: FrozenBatchPackage,
@@ -1097,24 +1132,7 @@ export function createChannelPostage(deps: Deps) {
     const yieldClaim = () => operations.release(claim).catch(() => {});
     if (halted()) return yieldClaim();
     const funds = hold(access, claim.operation_id, pkg);
-    // Closing returns the money first, and only while this request still holds the purchase. The
-    // reason is recorded before that: from then on any request only finishes closing it, so a label
-    // is never bought on money being returned, however long the wallet takes to answer.
-    const close = async (closedReason: string, from: "reserved" | "invoking" = "reserved") => {
-      if (!(await operations.transition({ claim, from, to: "reserved", providerInvoked: false, closedReason }))) return;
-      try {
-        await funding.release(funds);
-      } catch {
-        return yieldClaim();
-      }
-      await operations.transition({
-        claim,
-        from: "reserved",
-        to: "failed-safe",
-        closedReason,
-        completedAt: now().toISOString(),
-      });
-    };
+    const close = (closedReason: string, from?: "invoking") => closeUnbought(claim, pkg, access, closedReason, from);
     if (claim.closed_reason) return close(claim.closed_reason);
     if (!usable) return close(plan as "order-unavailable" | "order-changed");
     // Every other order in the package is fenced before anything is bought: while the package's
@@ -1228,6 +1246,7 @@ export function createChannelPostage(deps: Deps) {
         try {
           const existing = found.get(pkg.recordId);
           if (existing?.status === "provider-succeeded") return await finishBought(existing, pkg, access);
+          if (existing?.closed_reason) return await finishClosing(existing, pkg, access);
           // Readiness is read again right before each purchase, so an order cancelled mid-batch is skipped.
           const ready = await deps.records(
             access,
