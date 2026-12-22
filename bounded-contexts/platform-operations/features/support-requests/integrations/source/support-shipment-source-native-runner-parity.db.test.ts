@@ -1144,6 +1144,8 @@ it.skipIf(!config)(
         note("t-time", await probe());
         await correct(parcel("t2"), { deliveredAt: day(8) });
         note("t-timed", await probe());
+        await ts();
+        await parity();
         await opened("t3");
         await intake("t3", { remedyId: 7 });
         note("t-remedy", await probe());
