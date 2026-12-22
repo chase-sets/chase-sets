@@ -362,7 +362,11 @@ mod tests {
             // A refusal comes before a time that is not evaluated.
             json!({"directedAt": "0999-12-31T00:00:00Z", "listingId": "lst_1"}),
         ] {
-            assert_eq!(directive(refused.clone()), Err(Unread::Refused), "{refused}");
+            assert_eq!(
+                directive(refused.clone()),
+                Err(Unread::Refused),
+                "{refused}"
+            );
         }
         assert_eq!(
             directive(json!({"directedAt": "0999-12-31T00:00:00Z"})),

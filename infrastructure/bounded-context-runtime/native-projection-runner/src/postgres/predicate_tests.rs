@@ -1,8 +1,7 @@
 use super::*;
 
-const MARKETPLACE: &str = include_str!(
-    "../../../../../bounded-contexts/marketplace/support/runtime-support/services.ts"
-);
+const MARKETPLACE: &str =
+    include_str!("../../../../../bounded-contexts/marketplace/support/runtime-support/services.ts");
 const CATALOG: &str =
     include_str!("../../../../../bounded-contexts/catalog/support/authoring-support/services.ts");
 const PRICING: &str =
@@ -10,7 +9,7 @@ const PRICING: &str =
 
 fn decided(kinds: &[&'static str]) -> Vec<Decided> {
     let event = |kind: &&'static str| Decided {
-        kind: *kind,
+        kind,
         payload: json!({}),
     };
     kinds.iter().map(event).collect()
@@ -41,7 +40,10 @@ fn closes_a_listing_for_the_events_marketplace_enrols() {
         );
         assert_eq!(key("marketplace.review-rev_1", &decided(&[kind])), Ok(None));
     }
-    assert_eq!(key("marketplace.listing-lst_1", &decided(&[photos])), Ok(None));
+    assert_eq!(
+        key("marketplace.listing-lst_1", &decided(&[photos])),
+        Ok(None)
+    );
     assert_eq!(key("marketplace.listing-lst_1", &[]), Ok(None));
 }
 

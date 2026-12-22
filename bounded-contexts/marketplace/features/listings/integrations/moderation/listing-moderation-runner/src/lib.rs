@@ -25,7 +25,6 @@ pub const EVENT_TYPES: [&str; 1] = [REMOVAL_DIRECTED];
 pub const OWNED_TABLES: &[&str] = &[];
 
 pub const OPERATOR_UNLISTED: &str = "marketplace.listing.operator-unlisted";
-const AUTO_UNLISTED: &str = "marketplace.listing.auto-unlisted";
 
 const OPERATOR_SOURCE: &str = "operator-unlist";
 const REPORT_SOURCE: &str = "automatic-report-threshold";
@@ -307,7 +306,8 @@ fn photos(data: &Value) -> Result<(), Stop> {
 impl Listing {
     /// `applyListingEnforcement`.
     fn remove(&mut self, removal: &Enforcement<'_>) -> Result<(), Stop> {
-        let repeated = |(action, id): &(String, String)| action == removal.action || id == removal.id;
+        let repeated =
+            |(action, id): &(String, String)| action == removal.action || id == removal.id;
         refuse(
             !self.created
                 || !self.active

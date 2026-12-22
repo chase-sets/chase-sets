@@ -20,6 +20,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
 import {
   createPostgresEventStore,
+  eventCorePostgresSchemaSql,
   withPgTransaction,
   type PgQueryable,
   type PgTransactionalPool,
@@ -136,8 +137,13 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   ];
   await source.query(composeModuleSchemaSql({ schemaSql: "" }));
   // Marketplace's full schema, its event store among it: the commands read and
-  // append to listing streams there.
-  for (const target of [native, inc]) await target.query(composeModuleSchemaSql(marketplaceModule));
+  // append to listing streams there. Migrations, not that schema, create the
+  // owner predicates' tables and the store's identity.
+  for (const target of [native, inc]) {
+    await target.query(composeModuleSchemaSql(marketplaceModule));
+    for (const part of ["configuration-epoch-schema", "owner-stream-reservation-schema"])
+      await target.query(eventCorePostgresSchemaSql.split(`-- ${part}:start`)[1]!.split(`-- ${part}:end`)[0]!);
+  }
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
   await source.query(
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO marketplace_listing_moderation_source_reader",
@@ -719,7 +725,9 @@ it.skipIf(!config)(
           streamId: content("A"),
           expectedVersion: "any",
           context: context(),
-          events: [{ eventType: "platform-operations.reported-content.action-recorded", payload: { action: "unlist" } }],
+          events: [
+            { eventType: "platform-operations.reported-content.action-recorded", payload: { action: "unlist" } },
+          ],
         });
         await drainWakes();
         note("a", await probe());
@@ -943,7 +951,10 @@ it.skipIf(!config)(
           note("d-late-incumbent-" + label, await retryIncumbent(label));
         }
         await parity();
-        expect((await events(native)).slice(-2).map((event) => event.stream_id)).toEqual([listing("1Q"), listing("2Q")]);
+        expect((await events(native)).slice(-2).map((event) => event.stream_id)).toEqual([
+          listing("1Q"),
+          listing("2Q"),
+        ]);
         console.info("d: the throws quarantine the same streams; a retry appends");
 
         // A lost recovery marker with blocked streams: both replay and complete

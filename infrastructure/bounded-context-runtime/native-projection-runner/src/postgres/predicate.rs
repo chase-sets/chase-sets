@@ -155,10 +155,7 @@ async fn close(client: &Client, key: &str) -> Result<Vec<Reservation>, Error> {
         .query_one(OWNER_LOCK, &[&key])
         .await
         .map_err(failed)?;
-    client
-        .execute(OPEN_INTENT, &[&key])
-        .await
-        .map_err(failed)?;
+    client.execute(OPEN_INTENT, &[&key]).await.map_err(failed)?;
     let members: Vec<String> = client
         .query_one(REQUEST_ABORT, &[&key])
         .await
@@ -208,7 +205,9 @@ async fn finalise(
                 .execute(ABORT_TERMINAL, &[store, request])
                 .await
                 .map_err(failed)?;
-            (aborted == 1).then_some(Some("ABORTED")).ok_or(Error::State)
+            (aborted == 1)
+                .then_some(Some("ABORTED"))
+                .ok_or(Error::State)
         }
         _ => Ok(None),
     }
@@ -259,7 +258,9 @@ fn owns(binding: &Value, reservation: &Value) -> bool {
 }
 
 fn members(binding: &Value) -> &[Value] {
-    binding["reservations"].as_array().map_or(&[], Vec::as_slice)
+    binding["reservations"]
+        .as_array()
+        .map_or(&[], Vec::as_slice)
 }
 
 /// Whether `assertRequestTerminalBinding` accepts a stored binding.

@@ -111,9 +111,9 @@ pub async fn truncate_owned_tables(
 mod group;
 mod group_recovery;
 mod lease;
-mod predicate;
 #[cfg(feature = "measures")]
 pub mod measures;
+mod predicate;
 pub mod realtime;
 mod recovery;
 mod reference;

@@ -1,6 +1,4 @@
-use super::{
-    Error, Handler, Projection, Session, handler::OnRejection, predicate, source::Source,
-};
+use super::{Error, Handler, Projection, Session, handler::OnRejection, predicate, source::Source};
 use crate::{Cascades, Fact, recovery};
 use chase_sets_bounded_context_runtime::*;
 use std::collections::HashSet;

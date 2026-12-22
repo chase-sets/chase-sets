@@ -57,7 +57,11 @@ fn listed(after: Vec<Fact>) -> Vec<Fact> {
 }
 
 fn over(history: &[Fact]) -> Result<Option<Decision>, Stop> {
-    decide(history, &command(&directive(json!({}))).unwrap().unwrap(), LEA)
+    decide(
+        history,
+        &command(&directive(json!({}))).unwrap().unwrap(),
+        LEA,
+    )
 }
 
 fn enforced(extra: Value) -> Value {
@@ -226,15 +230,60 @@ fn the_rules_are_the_incumbent_text() {
         "../../../../../../../../contracts/event-core/public-event-payloads/marketplace.ts"
     );
     let pins = [
-        (reaction, "    \"platform-operations.reported-content.listing-removal-directed\": async", "", 0x93ba_f792_8fc2_e56f),
-        (domain, "export function listingPhotoAssetRevision(", "export type MarketplaceGradedCardDetails", 0xb96c_68bf_0a17_3593),
-        (domain, "    case \"OperatorUnlistListing\": {", "    case \"WithdrawListing\":", 0x1fbe_5590_8930_b04f),
-        (domain, "export const evolveMarketplaceListing", "function rejectInvalidListingEnforcement", 0xf319_607c_df6a_5b18),
-        (domain, "export function hydrateStoredListingPhoto(", "function mergeListingPhotos(", 0xf5f2_e06e_1ff2_0cc2),
-        (target, "export function listingPriceTargetKey(", "export function normalizeAcceptedListingPrice(", 0xde5e_a9b4_6b79_4054),
-        (runtime, "    operatorUnlistListing: async (params, context) => {", "    withdrawListing: async (params, context) => {", 0x72de_0291_e707_20ff),
-        (contract, "export function parseMarketplaceListingCreatedPayload(", "  for (const key of [\n", 0x15df_bb82_2236_c07c),
-        (contract, "export function parseMarketplaceListingAutoUnlistedPayload(", "export type MarketplaceReportSubmittedPayload", 0xcda1_2403_3cfd_92bb),
+        (
+            reaction,
+            "    \"platform-operations.reported-content.listing-removal-directed\": async",
+            "",
+            0x93ba_f792_8fc2_e56f,
+        ),
+        (
+            domain,
+            "export function listingPhotoAssetRevision(",
+            "export type MarketplaceGradedCardDetails",
+            0xb96c_68bf_0a17_3593,
+        ),
+        (
+            domain,
+            "    case \"OperatorUnlistListing\": {",
+            "    case \"WithdrawListing\":",
+            0x1fbe_5590_8930_b04f,
+        ),
+        (
+            domain,
+            "export const evolveMarketplaceListing",
+            "function rejectInvalidListingEnforcement",
+            0xf319_607c_df6a_5b18,
+        ),
+        (
+            domain,
+            "export function hydrateStoredListingPhoto(",
+            "function mergeListingPhotos(",
+            0xf5f2_e06e_1ff2_0cc2,
+        ),
+        (
+            target,
+            "export function listingPriceTargetKey(",
+            "export function normalizeAcceptedListingPrice(",
+            0xde5e_a9b4_6b79_4054,
+        ),
+        (
+            runtime,
+            "    operatorUnlistListing: async (params, context) => {",
+            "    withdrawListing: async (params, context) => {",
+            0x72de_0291_e707_20ff,
+        ),
+        (
+            contract,
+            "export function parseMarketplaceListingCreatedPayload(",
+            "  for (const key of [\n",
+            0x15df_bb82_2236_c07c,
+        ),
+        (
+            contract,
+            "export function parseMarketplaceListingAutoUnlistedPayload(",
+            "export type MarketplaceReportSubmittedPayload",
+            0xcda1_2403_3cfd_92bb,
+        ),
     ];
     let changed: Vec<_> = pins
         .iter()
@@ -266,7 +315,10 @@ fn a_directive_becomes_the_listings_command() {
             directed_at: DIRECTED.into(),
         }))
     );
-    assert_eq!(command(&fact("platform-operations.csat", json!([]))), Ok(None));
+    assert_eq!(
+        command(&fact("platform-operations.csat", json!([]))),
+        Ok(None)
+    );
     let refused = directive(json!({ "listingId": "lst_1" }));
     assert_eq!(command(&refused), Err(Stop::Poison));
     let early = directive(json!({ "directedAt": "0999-12-31T00:00:00Z" }));
@@ -292,7 +344,10 @@ fn a_listing_on_sale_is_removed_with_the_directives_own_time() {
     for on_sale in [
         vec![],
         vec![event("paused", json!({})), event("published", json!({}))],
-        vec![event("withdrawn", json!({})), event("channel-activated", json!({}))],
+        vec![
+            event("withdrawn", json!({})),
+            event("channel-activated", json!({})),
+        ],
         // Removed by another source, then published again.
         vec![by_operator(json!({})), event("published", json!({}))],
         vec![
@@ -311,7 +366,10 @@ fn a_listing_on_sale_is_removed_with_the_directives_own_time() {
             event("offer-commitment-recorded", json!({})),
             event("photos-reordered", json!({ "orderedPhotoIds": [] })),
             event("photos-added", json!({ "evidence": null })),
-            event("photo-replaced", json!({ "photo": { "assetRevision": "rev-1" } })),
+            event(
+                "photo-replaced",
+                json!({ "photo": { "assetRevision": "rev-1" } }),
+            ),
             event(
                 "target-price-accepted",
                 json!({ "acceptedTargetPrice": { "target": {} } }),
@@ -349,26 +407,34 @@ fn what_the_decision_refuses_quarantines() {
     assert_eq!(over(&[]), Err(Stop::Poison));
     assert_eq!(over(&[event("published", json!({}))]), Err(Stop::Poison));
     let on_sale = |creation: Fact| over(&[creation, event("published", json!({}))]);
-    assert_eq!(on_sale(created(json!({ "listingId": null }))), Err(Stop::Poison));
+    assert_eq!(
+        on_sale(created(json!({ "listingId": null }))),
+        Err(Stop::Poison)
+    );
     for account in [json!(null), json!(""), json!(" acc_1"), json!(1)] {
         let creation = created(json!({ "accountId": account }));
         assert_eq!(on_sale(creation), Err(Stop::Poison));
     }
     // An id stored as undefined is not null; an owner must be text.
-    let mut unnamed = created(json!({}));
-    unnamed.payload.as_object_mut().unwrap().remove("listingId");
-    assert!(on_sale(unnamed.clone()).unwrap().is_some());
-    unnamed.payload.as_object_mut().unwrap().remove("accountId");
-    assert_eq!(on_sale(unnamed), Err(Stop::Poison));
+    let without = |name: &str| {
+        let mut creation = created(json!({}));
+        creation.payload.as_object_mut().unwrap().remove(name);
+        on_sale(creation)
+    };
+    assert!(without("listingId").unwrap().is_some());
+    assert_eq!(without("accountId"), Err(Stop::Poison));
     // An owner is refused even where the listing is off sale.
-    assert_eq!(over(&[created(json!({ "accountId": "" }))]), Err(Stop::Poison));
+    assert_eq!(
+        over(&[created(json!({ "accountId": "" }))]),
+        Err(Stop::Poison)
+    );
     // The new id was used by another removal.
-    let reused = by_operator(json!({ "listingEnforcementActionId": LEA }));
-    assert_eq!(over(&listed(vec![reused.clone()])), Err(Stop::Poison));
+    let reused = json!({ "listingEnforcementActionId": LEA });
+    let history = listed(vec![by_operator(reused.clone())]);
+    assert_eq!(over(&history), Err(Stop::Poison));
     // But an action already followed is found first.
-    let mut followed = reused;
-    followed.payload["listingEnforcement"]["sourceActionId"] = json!(RCA);
-    assert_eq!(over(&listed(vec![followed])), Ok(None));
+    let followed = with(reused, json!({ "sourceActionId": RCA }));
+    assert_eq!(over(&listed(vec![by_operator(followed)])), Ok(None));
 }
 
 #[test]
@@ -387,8 +453,14 @@ fn a_stored_removal_the_aggregate_refuses_quarantines() {
         event("operator-unlisted", json!({})),
         event("operator-unlisted", json!({ "listingEnforcement": null })),
         by_reports(json!({ "extra": 1 }), json!({})),
-        by_reports(json!({ "reportId": "rpt_01ARZ3NDEKTSV4RRFFQ69G5FAW" }), json!({})),
-        by_reports(json!({ "autoUnlistedAt": "2026-12-01T00:00:00Z" }), json!({})),
+        by_reports(
+            json!({ "reportId": "rpt_01ARZ3NDEKTSV4RRFFQ69G5FAW" }),
+            json!({}),
+        ),
+        by_reports(
+            json!({ "autoUnlistedAt": "2026-12-01T00:00:00Z" }),
+            json!({}),
+        ),
         by_reports(json!({ "reportCount": 2 }), json!({})),
         by_reports(json!({ "reportCount": 3.5 }), json!({})),
         by_reports(json!({ "threshold": 0 }), json!({})),
@@ -403,20 +475,21 @@ fn a_stored_removal_the_aggregate_refuses_quarantines() {
             json!({ "source": "operator-unlist", "sourceActionId": OTHER_RCA }),
         ),
     ] {
-        assert_eq!(over(&listed(vec![refused.clone()])), Err(Stop::Poison), "{}", refused.payload);
+        let history = listed(vec![refused]);
+        assert_eq!(over(&history), Err(Stop::Poison), "{} {}", history[2].kind, history[2].payload);
     }
     // Off sale, repeated, or before the listing exists.
-    let again = event("published", json!({}));
+    let again = || event("published", json!({}));
     let same_id = by_operator(json!({ "sourceActionId": "rca_01ARZ3NDEKTSV4RRFFQ69G5FAX" }));
     let same_action = by_operator(json!({ "listingEnforcementActionId": LEA }));
     for after in [
         vec![event("paused", json!({})), by_operator(json!({}))],
-        vec![by_operator(json!({})), again.clone(), same_id],
-        vec![by_operator(json!({})), again.clone(), same_action],
+        vec![by_operator(json!({})), again(), same_id],
+        vec![by_operator(json!({})), again(), same_action],
     ] {
         assert_eq!(over(&listed(after)), Err(Stop::Poison));
     }
-    assert_eq!(over(&[again, by_operator(json!({}))]), Err(Stop::Poison));
+    assert_eq!(over(&[again(), by_operator(json!({}))]), Err(Stop::Poison));
     let early = by_operator(json!({ "occurredAt": "0999-12-31T00:00:00Z" }));
     assert_eq!(over(&listed(vec![early])), Err(Stop::Time));
     // jsonb keeps `3.0` and `1.0`, which JavaScript reads as whole numbers.
@@ -433,7 +506,10 @@ fn a_history_the_aggregate_refuses_quarantines() {
         event("photos-reordered", json!({})),
         event("photos-reordered", json!({ "orderedPhotoIds": "a" })),
         event("target-price-accepted", json!({})),
-        event("target-price-accepted", json!({ "acceptedTargetPrice": null })),
+        event(
+            "target-price-accepted",
+            json!({ "acceptedTargetPrice": null }),
+        ),
         event(
             "target-price-accepted",
             json!({ "acceptedTargetPrice": { "target": null } }),
@@ -457,7 +533,8 @@ fn a_history_the_aggregate_refuses_quarantines() {
         channel_only(json!({ "nativeFeeState": null })),
         channel_only(json!({ "note": "x" })),
     ] {
-        assert_eq!(over(&listed(vec![refused.clone()])), Err(Stop::Poison), "{}", refused.kind);
+        let history = listed(vec![refused]);
+        assert_eq!(over(&history), Err(Stop::Poison), "{} {}", history[2].kind, history[2].payload);
     }
     let hashed = json!({ "assetSet": { "sourceHash": "abc" } });
     for kept in [
