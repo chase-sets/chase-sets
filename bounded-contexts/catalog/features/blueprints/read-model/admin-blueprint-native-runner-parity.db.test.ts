@@ -850,7 +850,9 @@ it.skipIf(!config)(
         expect(await generation(native)).toEqual({ state: "active", rebuilding: false, projection_revision: 1 });
         expect(await generation(inc)).toEqual(await generation(native));
         await parity();
-        console.info("e: a replay over stalled facts stops natively and completes on handback once its stream is resolved");
+        console.info(
+          "e: a replay over stalled facts stops natively and completes on handback once its stream is resolved",
+        );
 
         // A field change under another stream family: the field projection
         // quarantines it, so its checkpoint never covers the fact and both
