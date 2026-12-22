@@ -51,6 +51,26 @@ describe("payment page projection", () => {
     expect(values).toEqual(expect.arrayContaining(["pay_1", "acc_buyer", JSON.stringify(["ord_1", "ord_2"]), 7]));
   });
 
+  it("reads a refund recorded before cumulative tracking from its amount", async () => {
+    const db = { query: vi.fn(async () => ({ rows: [] })) };
+    const handlers = buildPaymentProjectionHandlers(db as never);
+    const refund = {
+      paymentId: "pay_1",
+      processorStatus: "succeeded",
+      refundedAt: "2026-06-01T12:00:00.000Z",
+      amount: "12.50",
+    };
+
+    await handlers["payments.payment-refunded"]?.({ streamVersion: 3, data: refund } as never);
+    await handlers["payments.payment-refunded"]?.({
+      streamVersion: 4,
+      data: { ...refund, amount: "1.00", refundedAmount: "2.00" },
+    } as never);
+
+    const amounts = (db.query.mock.calls as unknown as [string, readonly unknown[]][]).map(([, values]) => values[3]);
+    expect(amounts).toEqual(["12.50", "2.00"]);
+  });
+
   it("ignores duplicate source create events instead of poisoning the payment page projection", async () => {
     const db = { query: vi.fn(async () => ({ rows: [] })) };
     const handlers = buildPaymentProjectionHandlers(db as never);

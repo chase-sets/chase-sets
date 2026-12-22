@@ -104,6 +104,7 @@ export {
   getProjectionReplaySummary,
   listProjectionGroupStatuses,
   loadProjectionGroupGeneration,
+  projectionGroupRowsIncompleteSql,
   rebuildAllContextProjectionGroups,
   rebuildContextProjectionGroup,
   rebuildProjectionGroup,

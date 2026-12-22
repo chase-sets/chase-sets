@@ -1,8 +1,8 @@
 //! The leased Payments account risk source group: Settlement's payout review
 //! hold facts and Payments' own fraud facts into `payments_account_risk_sources`,
-//! both subscriptions under the group's one lease, with the group's replay-only
-//! reset-and-replay recovery and the operator's blocked-stream retry of either
-//! member. No bootstrap, wake or readiness.
+//! both subscriptions under the group's one lease, with the group's
+//! truncating reset-and-replay recovery and the operator's blocked-stream retry
+//! of either member. No bootstrap, wake or readiness.
 pub const SUBSCRIPTION: &str = "payments.account-risk-source-projection";
 pub const PROJECTION: &str = "payments-account-risk-source-projection";
 pub const LEASE: &str = "projection-group:payments.payments-account-risk-source-projection";
@@ -13,7 +13,10 @@ pub const PAYMENTS_EVENT_TYPES: [&str; 3] = [FRAUD_WARNING, REVIEW_OPENED, REVIE
 /// The subscriptions' manifest orders.
 pub const SETTLEMENT_ORDER: u32 = 30;
 pub const PAYMENTS_ORDER: u32 = 31;
-pub const OWNED_TABLES: [&str; 1] = ["payments_account_risk_sources"];
+/// The group's `ownedTables`. Its reset truncates them: the fraud counts add to
+/// the stored row, so a replay over kept rows would count each fact again.
+pub const OWNED_TABLES: &[&str] = &["payments_account_risk_sources"];
+pub const TRUNCATE: &str = "TRUNCATE TABLE payments_account_risk_sources";
 
 pub const HOLD_PLACED: &str = "settlement.payout-review-hold.placed";
 pub const HOLD_RELEASED: &str = "settlement.payout-review-hold.released";
@@ -95,7 +98,7 @@ const fn replay(
         source,
         target: "payments",
         version: 1,
-        revision: 1,
+        revision: 2,
         checkpoint,
         lease: LEASE,
         event_types,

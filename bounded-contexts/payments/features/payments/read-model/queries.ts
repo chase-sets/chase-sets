@@ -1,4 +1,10 @@
+import { createCheckpointKey, projectionGroupRowsIncompleteSql } from "@chase-sets/bounded-context-runtime";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+
+const accountRiskProjectionName = "payments-account-risk-source-projection";
+export const accountRiskCheckpointKeys = ["settlement", "payments"].map((sourceContextName) =>
+  createCheckpointKey({ projectionName: accountRiskProjectionName, sourceContextName, subscriptionVersion: 1 }),
+);
 
 export type PaymentDetailRow = Readonly<{
   payment_id: string;
@@ -69,12 +75,14 @@ export type PaymentProviderEventRow = Readonly<{
 
 export type PaymentAccountRiskSourceRow = Readonly<{
   account_id: string;
+  /** The source is being rebuilt, so the other values can be missing facts already recorded. */
+  source_incomplete: boolean;
   manual_payout_review: boolean;
   stripe_fraud_flag: boolean;
   stripe_fraud_flagged_at: string | null;
   stripe_fraud_signal_count: number;
   stripe_review_open_count: number;
-  updated_at: string;
+  updated_at: string | null;
 }>;
 
 export type SavedCheckoutInstrumentRow = Readonly<{
@@ -285,22 +293,24 @@ const paymentSelect = `
 export async function getPaymentAccountRiskSource(
   db: PgQueryable,
   accountId: string,
-): Promise<PaymentAccountRiskSourceRow | null> {
+): Promise<PaymentAccountRiskSourceRow> {
   const result = await db.query<PaymentAccountRiskSourceRow>(
     `SELECT
-       account_id,
-       payout_review_hold AS manual_payout_review,
-       stripe_fraud_flag,
-       stripe_fraud_flagged_at,
-       stripe_fraud_signal_count,
-       stripe_review_open_count,
-       updated_at
-     FROM payments_account_risk_sources
-     WHERE account_id = $1`,
-    [accountId],
+       requested.account_id,
+       ${projectionGroupRowsIncompleteSql({ targetContextName: 2, projectionName: 3, checkpointKeys: 4 })} AS source_incomplete,
+       COALESCE(risk.payout_review_hold, FALSE) AS manual_payout_review,
+       COALESCE(risk.stripe_fraud_flag, FALSE) AS stripe_fraud_flag,
+       risk.stripe_fraud_flagged_at,
+       COALESCE(risk.stripe_fraud_signal_count, 0) AS stripe_fraud_signal_count,
+       COALESCE(risk.stripe_review_open_count, 0) AS stripe_review_open_count,
+       risk.updated_at
+     FROM (VALUES ($1::text)) AS requested(account_id)
+     LEFT JOIN payments_account_risk_sources AS risk ON risk.account_id = requested.account_id`,
+    [accountId, "payments", accountRiskProjectionName, accountRiskCheckpointKeys],
   );
-
-  return result.rows[0] ?? null;
+  const row = result.rows[0];
+  if (!row) throw new Error("The account risk read returned no row.");
+  return row;
 }
 
 export async function getAccountPayment(

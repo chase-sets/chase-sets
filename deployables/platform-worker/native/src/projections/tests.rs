@@ -833,6 +833,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_channels_connection_runner::REPLAY.subscription,
             chase_sets_channels_connection_runner::STREAM_PREFIXES,
         ),
+        // The Channels TCGplayer sync runs read their own context.
+        (
+            "sync-run",
+            chase_sets_channels_sync_run_runner::REPLAY.subscription,
+            chase_sets_channels_sync_run_runner::STREAM_PREFIXES,
+        ),
         // The Fulfillment channel record group reads its own context.
         (
             "channel-record",

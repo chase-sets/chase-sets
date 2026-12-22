@@ -291,6 +291,7 @@
     },
     {
       "projectionName": "payments-account-risk-source-projection",
+      "projectionRevision": 2,
       "sourceContextNames": [
         "settlement",
         "payments"
@@ -299,7 +300,7 @@
         "payments_account_risk_sources"
       ],
       "requiredDuringBootstrap": false,
-      "resetStrategy": "replay-only"
+      "resetStrategy": "truncate-owned-tables"
     },
     {
       "projectionName": "payments-dispute-evidence-submission",
