@@ -769,7 +769,7 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
         ),
         // The Support evidence cleanup locator group reads its own context.
         (
-            "evidence-cleanup",
+            "evidence-locator",
             chase_sets_support_cleanup_locator_runner::REPLAY.subscription,
             chase_sets_support_cleanup_locator_runner::STREAM_PREFIXES,
         ),

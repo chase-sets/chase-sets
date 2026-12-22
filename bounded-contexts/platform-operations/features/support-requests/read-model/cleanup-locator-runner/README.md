@@ -11,7 +11,7 @@ under the group lease
 It reads the `support.attachment-operation-` streams. Its tests pin its settings
 to Platform Operations' worker-graph contract and `context.json`, and its
 statement and replay rules to the incumbent's text. The host serves it as the
-`evidence-cleanup` group, off unless the worker lists it.
+`evidence-locator` group, off unless the worker lists it.
 
 The locator finds cleanup candidates. It never authorizes a deletion: the
 cleanup process replays the operation itself before it acts.
@@ -38,14 +38,19 @@ quarantines the stream.
 
 ## Differences from the incumbent
 
-Each of these stalls the group without writing, so it needs a handback to pass:
+Each of these stalls the group without writing a locator, so it needs a handback
+to pass. A stall leaves one `transient` ledger row for the fact:
 
 - A time in a form the port does not evaluate, where the incumbent applies
   JavaScript's `Date.parse`. The commands write ISO times. The parity test
   stalls on `1 Dec 2026` in a reference claim's `submittedAt` and the incumbent
   applies it on handback.
 - A stored fact in the stream whose payload is not an object. No command writes
-  one. The incumbent refuses it on its page read or stores `invalid-history`.
+  one. The incumbent also fails the read, but where only the re-read of the
+  stream meets that fact it blocks the one stream and other streams continue.
+- A stream whose complete re-read takes longer than the shared runner's four
+  second source limit. The incumbent has no such limit. The limit covers all
+  pages of 500 events, so it needs a stream far longer than the commands write.
 
 ## Evidence and cutover
 
