@@ -429,7 +429,10 @@ pub fn payout_readiness(row: &Fact) -> Result<Vec<Message>, Stop> {
             "notifications.intents.payoutReadinessRegression.body",
             &[
                 ("reason", &Js::text(reason.as_str())),
-                ("deadline", if deadline.nullish() { &none } else { &deadline }),
+                (
+                    "deadline",
+                    if deadline.nullish() { &none } else { &deadline },
+                ),
             ],
         ),
         template_id: template,
@@ -547,10 +550,7 @@ fn stock_message(order: &Js, stock: &Stock, copy: &StockCopy) -> Result<Message,
         message_type: copy.message_type,
         criticality: COMMERCE,
         title: t(copy.title, &[("orderReference", &reference(order))]),
-        body: t(
-            copy.body,
-            &[("quantity", &quantity), ("lineCount", &lines)],
-        ),
+        body: t(copy.body, &[("quantity", &quantity), ("lineCount", &lines)]),
         template_id: copy.template_id,
         template_data: object(&[
             ("orderId", order.json()),
@@ -608,7 +608,10 @@ fn ledger_href(item: &Js, kind: &str) -> Result<Js, Stop> {
         return Ok(Js::NULL);
     }
     let page = link("/account/inventory/items/", item, "itemId")?;
-    Ok(Js::text(format!("{page}?ledgerKind={}", encode_query(kind))))
+    Ok(Js::text(format!(
+        "{page}?ledgerKind={}",
+        encode_query(kind)
+    )))
 }
 
 fn email_then_web(address: Option<&str>, account: &Js, href: &str) -> Vec<Channel> {

@@ -123,6 +123,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-notification-source-facts-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "chrono",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-platform-runtime"
 version = "0.1.0"
 dependencies = [
@@ -144,19 +157,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-postgres",
-]
-
-[[package]]
-name = "chase-sets-notification-source-facts-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "chrono",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
 ]
 
 [[package]]

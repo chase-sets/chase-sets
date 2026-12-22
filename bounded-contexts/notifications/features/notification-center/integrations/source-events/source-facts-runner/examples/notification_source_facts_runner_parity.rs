@@ -39,12 +39,36 @@ async fn probe(data: Value) -> Option<String> {
     let source = |key, schema, role| endpoint(&data, key, schema, role, &comment);
     let sources = Sources {
         ordering: source("ordering", "facts_ordering_events", "facts_ordering_reader")?,
-        fulfillment: source("fulfillment", "facts_fulfillment_events", "facts_fulfillment_reader")?,
-        inventory: source("inventory", "facts_inventory_events", "facts_inventory_reader")?,
-        settlement: source("settlement", "facts_settlement_events", "facts_settlement_reader")?,
-        marketplace: source("marketplace", "facts_marketplace_events", "facts_marketplace_reader")?,
-        customer_feedback: source("customer_feedback", "facts_customer_feedback_events", "facts_customer_feedback_reader")?,
-        platform_operations: source("platform_operations", "facts_platform_operations_events", "facts_platform_operations_reader")?,
+        fulfillment: source(
+            "fulfillment",
+            "facts_fulfillment_events",
+            "facts_fulfillment_reader",
+        )?,
+        inventory: source(
+            "inventory",
+            "facts_inventory_events",
+            "facts_inventory_reader",
+        )?,
+        settlement: source(
+            "settlement",
+            "facts_settlement_events",
+            "facts_settlement_reader",
+        )?,
+        marketplace: source(
+            "marketplace",
+            "facts_marketplace_events",
+            "facts_marketplace_reader",
+        )?,
+        customer_feedback: source(
+            "customer_feedback",
+            "facts_customer_feedback_events",
+            "facts_customer_feedback_reader",
+        )?,
+        platform_operations: source(
+            "platform_operations",
+            "facts_platform_operations_events",
+            "facts_platform_operations_reader",
+        )?,
         pricing: source("pricing", "facts_pricing_events", "facts_pricing_reader")?,
     };
     let target = source("target", "facts_native", "facts_target_writer")?;

@@ -209,5 +209,6 @@ fn display(id: &str) -> Option<String> {
     let (_, display) = DISPLAY_PREFIXES.iter().find(|(p, _)| *p == prefix)?;
     let upper = ulid.to_uppercase();
     let crockford = |b: u8| b.is_ascii_digit() || (b.is_ascii_uppercase() && !b"ILOU".contains(&b));
-    (upper.len() == 26 && upper.bytes().all(crockford)).then(|| format!("{display}-{}", &upper[18..]))
+    (upper.len() == 26 && upper.bytes().all(crockford))
+        .then(|| format!("{display}-{}", &upper[18..]))
 }

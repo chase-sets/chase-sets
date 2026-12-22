@@ -64,7 +64,10 @@ fn the_replays_match_the_worker_graph_contract() {
     assert_eq!(found.len(), REPLAYS.len());
     for (s, (replay, order)) in found.into_iter().zip(REPLAYS) {
         assert!(replay.valid());
-        assert_eq!(replay.lease, format!("projection-group:notifications.{PROJECTION}"));
+        assert_eq!(
+            replay.lease,
+            format!("projection-group:notifications.{PROJECTION}")
+        );
         assert_eq!(s["subscriptionName"], json!(replay.subscription));
         assert_eq!(s["handlerKind"], json!("projection"));
         assert_eq!(s["sourceContextName"], json!(replay.source));
@@ -217,7 +220,8 @@ fn the_copy_is_the_english_locale() {
 }
 
 /// Every page a message links to is its owner's own route, takes only what the
-/// port gives it, and is the only route of its owner that such a link matches.
+/// port gives it, and outranks every other route of its owner such a link
+/// matches: the router prefers literal segments over parameters.
 #[test]
 fn each_link_is_its_owners_one_route() {
     let none = json!({});
@@ -233,7 +237,11 @@ fn each_link_is_its_owners_one_route() {
         (ORDERING_CONTEXT, "account/purchases/:purchaseId", &none),
         (ORDERING_CONTEXT, "account/sales/:orderId", &none),
         (FULFILLMENT_CONTEXT, "account/shipments/:shipmentId", &none),
-        (INVENTORY_CONTEXT, "account/inventory/items/:itemId", &ledger),
+        (
+            INVENTORY_CONTEXT,
+            "account/inventory/items/:itemId",
+            &ledger,
+        ),
         (MARKETPLACE_CONTEXT, "account/listings", &none),
         (SETTLEMENT_CONTEXT, "account/payouts/setup", &none),
         (SUPPORT_CONTEXT, "account/support/:id", &none),
@@ -250,7 +258,7 @@ fn each_link_is_its_owners_one_route() {
             .collect();
         let matching: Vec<&&Value> = routes
             .iter()
-            .filter(|r| overlap(path, r["routePath"].as_str().unwrap_or("")))
+            .filter(|r| rivals(path, r["routePath"].as_str().unwrap_or("")))
             .collect();
         let [route] = matching.as_slice() else {
             panic!("{path}: {} routes", matching.len());
@@ -270,11 +278,14 @@ const SUPPORT_CONTEXT: &str = include_str!("../../../../../../../platform-operat
 const FEEDBACK_CONTEXT: &str = include_str!("../../../../../../../customer-feedback/context.json");
 const PRICING_CONTEXT: &str = include_str!("../../../../../../../pricing/context.json");
 
-/// Whether some path matches both templates.
-fn overlap(a: &str, b: &str) -> bool {
+/// Whether some path matches both templates and `b` has no fewer literal
+/// segments than `a`, so that `a` would not simply win.
+fn rivals(a: &str, b: &str) -> bool {
     assert!(!b.contains(['*', '?']), "{b}");
     let (a, b): (Vec<&str>, Vec<&str>) = (a.split('/').collect(), b.split('/').collect());
+    let literals = |path: &[&str]| path.iter().filter(|s| !s.starts_with(':')).count();
     a.len() == b.len()
+        && literals(&b) >= literals(&a)
         && a.iter()
             .zip(&b)
             .all(|(a, b)| a == b || a.starts_with(':') || b.starts_with(':'))

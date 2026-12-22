@@ -182,7 +182,14 @@ fn an_order_the_incumbent_cannot_read_throws_or_stalls() {
         told(ORDER_CREATED, json!({ "orderId": "ord_1" })).map(|all| all.len()),
         Err(Stop::Poison("shippingDestinationSnapshot"))
     );
-    for id in [json!(null), json!(""), json!("a/b"), json!(".."), json!(7), json!(["ord_1"])] {
+    for id in [
+        json!(null),
+        json!(""),
+        json!("a/b"),
+        json!(".."),
+        json!(7),
+        json!(["ord_1"]),
+    ] {
         assert_eq!(order("orderId", id), Err(Stop::Poison("orderId")));
     }
     assert_eq!(
@@ -190,7 +197,10 @@ fn an_order_the_incumbent_cannot_read_throws_or_stalls() {
         Err(Stop::Poison("email"))
     );
     assert_eq!(order("shippingDestinationSnapshot", json!("none")), Ok(1));
-    assert_eq!(order("totalAmount", json!([1])), Err(Stop::Unported("totalAmount")));
+    assert_eq!(
+        order("totalAmount", json!([1])),
+        Err(Stop::Unported("totalAmount"))
+    );
     for empty in [json!(null), json!(""), json!([])] {
         assert_eq!(order("reservationRequests", empty), Ok(1));
     }
@@ -250,8 +260,14 @@ fn a_cancellation_returns_only_stock_that_was_held() {
     assert_eq!(names(&own[2]), ["web"]);
     for (status, body) in [
         ("pending-reservation", "You have not been charged."),
-        ("ready-for-fulfillment", "View your order for any payment or refund details."),
-        ("shipped", "View your order for details about this cancellation."),
+        (
+            "ready-for-fulfillment",
+            "View your order for any payment or refund details.",
+        ),
+        (
+            "shipped",
+            "View your order for details about this cancellation.",
+        ),
     ] {
         let all = cancelled(json!({ "statusBeforeCancellation": status }));
         assert_eq!(all[2].body, body);
@@ -276,7 +292,12 @@ fn a_dispatch_routes_only_on_its_four_values() {
     });
     let all = told(DISPATCHED, whole.clone()).unwrap();
     assert_eq!(all[0].body, "Tracking identifier: 1Z.");
-    for name in ["orderId", "buyerAccountId", "sellerAccountId", "trackingIdentifier"] {
+    for name in [
+        "orderId",
+        "buyerAccountId",
+        "sellerAccountId",
+        "trackingIdentifier",
+    ] {
         let mut partial = whole.clone();
         partial.as_object_mut().unwrap().remove(name);
         assert!(told(DISPATCHED, partial).unwrap().is_empty(), "{name}");
@@ -293,7 +314,10 @@ fn a_dispatch_routes_only_on_its_four_values() {
     }
     let mut unlinked = whole;
     unlinked["shipmentId"] = json!(null);
-    assert!(matches!(told(DISPATCHED, unlinked), Err(Stop::Poison("shipmentId"))));
+    assert!(matches!(
+        told(DISPATCHED, unlinked),
+        Err(Stop::Poison("shipmentId"))
+    ));
 }
 
 #[test]
@@ -303,8 +327,14 @@ fn stock_facts_fall_back_to_their_older_members() {
         json!({ "accountId": "acc_a", "sourceRef": { "orderId": ORDER }, "itemId": "" }),
     )
     .unwrap();
-    assert_eq!(sale[0].title, format!("Sale recorded for order {ORDER_NAME}"));
-    assert_eq!(sale[0].body, "1 units across 1 lines were recorded as sold.");
+    assert_eq!(
+        sale[0].title,
+        format!("Sale recorded for order {ORDER_NAME}")
+    );
+    assert_eq!(
+        sale[0].body,
+        "1 units across 1 lines were recorded as sold."
+    );
     assert_eq!(
         data(&sale[0]),
         json!({
@@ -337,22 +367,28 @@ fn stock_facts_fall_back_to_their_older_members() {
         Some("/account/inventory/items/inv_1?ledgerKind=hold-consumed")
     );
     assert!(
-        told(RESTOCK_PENDING, json!({ "accountId": "acc_a", "orderId": "ord_1" }))
-            .unwrap()
-            .is_empty()
+        told(
+            RESTOCK_PENDING,
+            json!({ "accountId": "acc_a", "orderId": "ord_1" })
+        )
+        .unwrap()
+        .is_empty()
     );
 }
 
 #[test]
 fn only_a_regression_and_a_scheduled_restore_notify() {
     let readiness = |more: Value| {
-        let mut payload = json!({ "accountId": "acc_a", "previousStatus": "ready", "status": "restricted" });
+        let mut payload =
+            json!({ "accountId": "acc_a", "previousStatus": "ready", "status": "restricted" });
         for (name, value) in more.as_object().unwrap() {
             payload[name] = value.clone();
         }
         told(PAYOUT_READINESS, payload)
     };
-    let missing = readiness(json!({ "missingRequirements": ["tax", "", null, "id"], "disabledReason": " " })).unwrap();
+    let missing =
+        readiness(json!({ "missingRequirements": ["tax", "", null, "id"], "disabledReason": " " }))
+            .unwrap();
     assert_eq!(
         missing[0].body,
         "Payouts are blocked until you resolve Required information: tax, id. Deadline: no deadline provided."
@@ -408,7 +444,10 @@ fn an_attention_request_tells_an_operator() {
         "adminHref": "/customer-feedback/attention?caseId=case_1",
     });
     let message = feedback(ATTENTION_REQUESTED, payload).unwrap().unwrap();
-    assert_eq!(message.body, "A high-priority CSAT response rated 1 needs review.");
+    assert_eq!(
+        message.body,
+        "A high-priority CSAT response rated 1 needs review."
+    );
     assert_eq!(
         message.channels[0].json,
         r#"{"channel":"web","recipient":{"userId":"usr_1"},"actionHref":"/customer-feedback/attention?caseId=case_1"}"#
@@ -417,8 +456,16 @@ fn an_attention_request_tells_an_operator() {
     let json: Value = serde_json::from_str(&message.json("c")).unwrap();
     assert_eq!(json["actor"], json!({ "userId": null }));
     assert!(json.get("recipientAccountId").is_none());
-    assert!(feedback(ATTENTION_REQUESTED, json!({ "ownerId": "" })).unwrap().is_none());
-    assert!(feedback("customer-feedback.case.closed", json!([])).unwrap().is_none());
+    assert!(
+        feedback(ATTENTION_REQUESTED, json!({ "ownerId": "" }))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        feedback("customer-feedback.case.closed", json!([]))
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
@@ -428,7 +475,10 @@ fn an_attention_link_is_the_queues_own_or_refused() {
     for (href, built) in [
         (queue.to_owned(), queue.to_owned()),
         (format!("{queue}?"), queue.to_owned()),
-        (format!("{queue}?caseId=a:b"), format!("{queue}?caseId=a%3Ab")),
+        (
+            format!("{queue}?caseId=a:b"),
+            format!("{queue}?caseId=a%3Ab"),
+        ),
         (format!("{queue}?&caseId=x&"), format!("{queue}?caseId=x")),
     ] {
         assert_eq!(link(&href), Ok(built));
@@ -451,8 +501,14 @@ fn an_attention_link_is_the_queues_own_or_refused() {
         assert_eq!(link(&unread), Err(Stop::Unported("adminHref")), "{unread}");
     }
     assert_eq!(attention_link(None), Err(Stop::Poison("adminHref")));
-    assert_eq!(attention_link(Some(&json!(7))), Err(Stop::Poison("adminHref")));
-    assert_eq!(attention_link(Some(&json!([queue]))), Err(Stop::Unported("adminHref")));
+    assert_eq!(
+        attention_link(Some(&json!(7))),
+        Err(Stop::Poison("adminHref"))
+    );
+    assert_eq!(
+        attention_link(Some(&json!([queue]))),
+        Err(Stop::Unported("adminHref"))
+    );
 }
 
 #[test]
@@ -463,7 +519,7 @@ fn a_digest_counts_its_items_over_its_window() {
             "digestId": "dig_1",
             "items": [{}, {}],
             "windowStart": "2026-12-01T00:00:00Z",
-            "windowEnd": "2026-12-02",
+            "windowEnd": "2026-12-01T19:00:00-05:00",
             "capped": false,
         });
         for (name, value) in more.as_object().unwrap() {
@@ -491,7 +547,14 @@ fn a_digest_counts_its_items_over_its_window() {
         (json!({ "items": null }), Stop::Poison("items")),
         (json!({ "items": "ab" }), Stop::Unported("items")),
         (json!({ "windowStart": "" }), Stop::Poison("windowStart")),
-        (json!({ "windowEnd": "Dec 2, 2026" }), Stop::Unported("windowEnd")),
+        (
+            json!({ "windowEnd": "Dec 2, 2026" }),
+            Stop::Unported("windowEnd"),
+        ),
+        (
+            json!({ "windowEnd": "2026-12-02" }),
+            Stop::Unported("windowEnd"),
+        ),
         (json!({ "windowEnd": 0 }), Stop::Unported("windowEnd")),
     ] {
         assert_eq!(digest(more).map(|_| ()), Err(stop));
@@ -507,7 +570,10 @@ fn a_digest_counts_its_items_over_its_window() {
         r#"{"channel":"web","recipient":{"accountId":"acc_1"}}"#
     );
     assert!(account(json!(null)).unwrap().is_none());
-    assert_eq!(account(json!(7)).map(|_| ()), Err(Stop::Poison("recipientAccountId")));
+    assert_eq!(
+        account(json!(7)).map(|_| ()),
+        Err(Stop::Poison("recipientAccountId"))
+    );
 }
 
 #[test]
@@ -542,7 +608,10 @@ fn an_opened_case_is_stored_and_told_to_both() {
         ]
     );
     assert!(told[0].body.contains("Respond by as soon as possible"));
-    assert_eq!((told[0].criticality, told[1].criticality), ("commerce", "operational"));
+    assert_eq!(
+        (told[0].criticality, told[1].criticality),
+        ("commerce", "operational")
+    );
     for id in [json!(null), json!("a b"), json!({})] {
         assert_eq!(
             support::opened(&fact(CASE_OPENED, json!({ "supportRequestId": id }))).map(|_| ()),
@@ -556,18 +625,54 @@ fn each_later_fact_tells_who_it_concerns() {
     let offer = |by: &str, with: &str| json!({ "offerId": "off_1", "offeredByRole": by, "pendingWithRole": with, "resolutionType": "partial-refund" });
     let (buyer, seller) = ("acc_buyer", "acc_seller");
     for (kind, payload, told) in [
-        (CASE_RESPONSE, json!({ "offer": offer("seller", "buyer") }), vec![buyer]),
-        (CASE_RESPONSE, json!({ "offer": offer("buyer", "seller") }), vec![seller]),
-        (CASE_RESPONSE, json!({ "offer": offer("seller", "support") }), vec![]),
-        (CASE_RESPONSE, json!({ "response": { "submittedByRole": "buyer" } }), vec![seller]),
-        (CASE_RESPONSE, json!({ "response": { "submittedByRole": "seller" } }), vec![buyer]),
-        (CASE_RESPONSE, json!({ "response": { "submittedByRole": "support" } }), vec![]),
-        (CASE_OFFER_DECLINED, json!({ "offer": offer("buyer", "seller") }), vec![buyer]),
-        (CASE_OFFER_DECLINED, json!({ "offer": offer("support", "buyer") }), vec![]),
+        (
+            CASE_RESPONSE,
+            json!({ "offer": offer("seller", "buyer") }),
+            vec![buyer],
+        ),
+        (
+            CASE_RESPONSE,
+            json!({ "offer": offer("buyer", "seller") }),
+            vec![seller],
+        ),
+        (
+            CASE_RESPONSE,
+            json!({ "offer": offer("seller", "support") }),
+            vec![],
+        ),
+        (
+            CASE_RESPONSE,
+            json!({ "response": { "submittedByRole": "buyer" } }),
+            vec![seller],
+        ),
+        (
+            CASE_RESPONSE,
+            json!({ "response": { "submittedByRole": "seller" } }),
+            vec![buyer],
+        ),
+        (
+            CASE_RESPONSE,
+            json!({ "response": { "submittedByRole": "support" } }),
+            vec![],
+        ),
+        (
+            CASE_OFFER_DECLINED,
+            json!({ "offer": offer("buyer", "seller") }),
+            vec![buyer],
+        ),
+        (
+            CASE_OFFER_DECLINED,
+            json!({ "offer": offer("support", "buyer") }),
+            vec![],
+        ),
         (CASE_ESCALATED, json!({}), vec![buyer, seller]),
         (CASE_CANCELLED, json!({}), vec![buyer, seller]),
         (CASE_REMINDER, json!({ "actingRole": "buyer" }), vec![buyer]),
-        (CASE_REMINDER, json!({ "actingRole": "seller" }), vec![seller]),
+        (
+            CASE_REMINDER,
+            json!({ "actingRole": "seller" }),
+            vec![seller],
+        ),
         (CASE_REMINDER, json!({ "actingRole": "support" }), vec![]),
         (CASE_RETURN_DELIVERED, json!({}), vec![seller]),
         (CASE_RETURN_DISPUTED, json!({}), vec![buyer]),
@@ -582,11 +687,17 @@ fn each_later_fact_tells_who_it_concerns() {
         }
     }
     for (kind, name) in [(CASE_RESPONSE, "response"), (CASE_OFFER_DECLINED, "offer")] {
-        assert_eq!(followed(kind, json!({})).map(|_| ()), Err(Stop::Poison(name)));
+        assert_eq!(
+            followed(kind, json!({})).map(|_| ()),
+            Err(Stop::Poison(name))
+        );
     }
     let answered = |payload: Value| data(&followed(CASE_RESPONSE, payload).unwrap()[0]);
     let by_buyer = json!({ "submittedByRole": "buyer" });
-    assert_eq!(answered(json!({ "response": by_buyer }))["hasOffer"], json!(true));
+    assert_eq!(
+        answered(json!({ "response": by_buyer }))["hasOffer"],
+        json!(true)
+    );
     assert_eq!(
         answered(json!({ "response": by_buyer, "offer": null }))["hasOffer"],
         json!(false)
@@ -599,15 +710,22 @@ fn a_reminder_says_what_happens_at_its_deadline() {
         let payload = json!({ "actingRole": "seller", "dueAt": AT, "remindedAt": NOW, "deadlineOutcome": outcome });
         followed(CASE_REMINDER, payload).unwrap().remove(0)
     };
-    let automatic = reminder(json!({ "type": "automatic-resolution", "resolutionType": "full-refund" }));
+    let automatic =
+        reminder(json!({ "type": "automatic-resolution", "resolutionType": "full-refund" }));
     assert_eq!(
         automatic.body,
-        format!("Your response is still needed. Respond by {AT}, or a full refund is applied automatically.")
+        format!(
+            "Your response is still needed. Respond by {AT}, or a full refund is applied automatically."
+        )
     );
     assert_eq!(data(&automatic)["resolutionType"], json!("full-refund"));
     assert!(automatic.key.ends_with(&format!(":{AT}:acc_seller")));
     let review = reminder(json!({ "type": "support-review", "resolutionType": "full-refund" }));
-    assert!(review.body.ends_with("moves to Chase Sets support review automatically."));
+    assert!(
+        review
+            .body
+            .ends_with("moves to Chase Sets support review automatically.")
+    );
     assert_eq!(data(&review)["resolutionType"], json!(null));
     let older = reminder(json!(null));
     assert!(older.body.ends_with("to keep the case out of review."));
@@ -630,9 +748,21 @@ fn a_resolution_names_who_decided_it() {
         ))
     };
     for (basis, body, binding) in [
-        ("operator-finding", "Chase Sets support decided this case: replacement.", true),
-        ("party-accepted-resolution", "Both parties agreed on replacement.", false),
-        ("deterministic-policy", "This case was resolved automatically with replacement.", false),
+        (
+            "operator-finding",
+            "Chase Sets support decided this case: replacement.",
+            true,
+        ),
+        (
+            "party-accepted-resolution",
+            "Both parties agreed on replacement.",
+            false,
+        ),
+        (
+            "deterministic-policy",
+            "This case was resolved automatically with replacement.",
+            false,
+        ),
         ("other", "This case was resolved with replacement.", false),
     ] {
         let all = resolve(json!({
@@ -656,11 +786,19 @@ fn a_resolution_names_who_decided_it() {
         );
     }
     let unnamed = resolve(json!({ "resolutionType": "swap", "evidenceBasis": {} })).unwrap();
-    assert!(unnamed[0].body.contains(
-        "[missing:en:notifications.intents.supportDispute.resolution.swap]"
-    ));
-    assert_eq!(resolve(json!(null)).map(|_| ()), Err(Stop::Poison("resolution")));
-    assert_eq!(resolve(json!({})).map(|_| ()), Err(Stop::Poison("evidenceBasis")));
+    assert!(
+        unnamed[0]
+            .body
+            .contains("[missing:en:notifications.intents.supportDispute.resolution.swap]")
+    );
+    assert_eq!(
+        resolve(json!(null)).map(|_| ()),
+        Err(Stop::Poison("resolution"))
+    );
+    assert_eq!(
+        resolve(json!({})).map(|_| ()),
+        Err(Stop::Poison("evidenceBasis"))
+    );
 }
 
 #[test]
@@ -668,8 +806,14 @@ fn only_a_typed_ulid_has_a_display_reference() {
     for (id, shown) in [
         (ORDER, ORDER_NAME),
         ("sup_01jabcdefghjkmnpqrstvwxyz0", "SUP-STVWXYZ0"),
-        ("acc_01JABCDEFGHJKMNPQRSTVWXYZ0", "acc_01JABCDEFGHJKMNPQRSTVWXYZ0"),
-        ("ord_01JABCDEFGHJKMNPQRSTVWXYZU", "ord_01JABCDEFGHJKMNPQRSTVWXYZU"),
+        (
+            "acc_01JABCDEFGHJKMNPQRSTVWXYZ0",
+            "acc_01JABCDEFGHJKMNPQRSTVWXYZ0",
+        ),
+        (
+            "ord_01JABCDEFGHJKMNPQRSTVWXYZU",
+            "ord_01JABCDEFGHJKMNPQRSTVWXYZU",
+        ),
         ("ord_seed_checkout_pending", "ord_seed_checkout_pending"),
         ("ord", "ord"),
     ] {
