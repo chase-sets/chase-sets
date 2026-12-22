@@ -503,7 +503,8 @@ it.skipIf(!config)(
       const tsMessage = () =>
         ts().then(
           (r) => "processed " + r.processed,
-          (error: unknown) => (error instanceof Error ? error.message : "rejected"),
+          (error: unknown) =>
+            error instanceof Error ? error.message.replace(/evt_[0-9A-Z]{26}/u, "the event") : "rejected",
         );
       for (const [db, c] of [
         [inc, otherControl],
@@ -951,6 +952,7 @@ it.skipIf(!config)(
         await itemsProjected();
         const generatedFrom = (await events(native)).length;
         await both("r");
+        await both("r-rest");
         const generated = (await events(native)).slice(generatedFrom);
         const sizes = generated.map((e) => (JSON.parse(e.payload) as { products: readonly unknown[] }).products.length);
         note(
