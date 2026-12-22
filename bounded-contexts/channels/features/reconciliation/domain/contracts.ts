@@ -9,7 +9,7 @@ import type {
   ConnectionHealthServices,
 } from "../../connection-health/domain/contracts";
 import type { DriftGenerationMember } from "./generation";
-import type { ChannelInventorySnapshotRow } from "../../tcgplayer-csv/domain/contracts";
+import type { ChannelInventorySnapshotRow, ExtensionLiveChange } from "../../tcgplayer-csv/domain/contracts";
 
 export type { ChannelHealthObservation as ChannelHealthObservationV1 } from "../../connection-health/domain/contracts";
 
@@ -73,6 +73,8 @@ export type ChannelDriftObservation = Omit<ChannelDriftObservationV1, "observed"
   Readonly<{
     expectedMaterialIdentity?: string | null;
     observed: ChannelObservedListing | ChannelObservedMaterial;
+    /** What the seller's extension last proved it put on the channel, when that is how the listing got there. */
+    lastSent?: Readonly<{ priceAmountMinor: number; quantity: number }> | null;
   }>;
 
 /** Why a readable snapshot still cannot be compared: Chase Sets' own record of applied listings is unusable. */
@@ -86,6 +88,7 @@ export type ClaimedChannelStateRead = Readonly<{
   rows: readonly ChannelInventorySnapshotRow[];
   appliedChannelListingIds: readonly string[];
   appliedMaterialIdentities?: readonly Readonly<{ channelListingId: string; materialIdentity: string }>[];
+  extensionChanges?: Readonly<{ capturedAt: string; changes: readonly ExtensionLiveChange[] }>;
   pair?: Readonly<{ previousRows: readonly ChannelInventorySnapshotRow[]; from: string; to: string }> | null;
 }>;
 

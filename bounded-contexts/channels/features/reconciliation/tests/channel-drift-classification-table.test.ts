@@ -7,6 +7,7 @@ import type {
   ClaimedChannelStateRead,
 } from "../domain/contracts";
 import {
+  extensionChangedSince,
   indexClaimedMaterial,
   resolveClaimedMaterial,
   observedMaterialFingerprint,
@@ -14,6 +15,7 @@ import {
   type ClaimedMaterialIndex,
 } from "../read-model/source";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
+import type { ExtensionLiveChange } from "../../tcgplayer-csv/domain/contracts";
 import { syntheticLiveRow, syntheticClaimedSource } from "./fixtures/material.test-data";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -522,5 +524,92 @@ describe("claimed-row-authority", () => {
     expect(drift).toContain("Provider census remains unverified");
     expect(drift).toContain("source-unavailable");
     expect(drift).toContain("complete sales authority");
+  });
+});
+
+describe("listings the seller's extension published", () => {
+  const capturedAt = "2026-09-12T04:00:00.000Z";
+  const identity = "tcgplayer:16:product:90000001:9:Near Mint";
+  const sent: ExtensionLiveChange = {
+    channelListingId: "channel-foreign",
+    materialIdentity: identity,
+    provenAt: "2026-09-12T03:00:00.000Z",
+    priceAmountMinor: 1000,
+    quantity: 2,
+  };
+  type Shown = readonly [price: string, quantity: number];
+  type Expected = readonly [priceAmountMinor: number, quantity: number];
+  const index = (shown: Shown, change: ExtensionLiveChange) =>
+    indexClaimedMaterial("connection-1", {
+      ...syntheticClaimedSource(syntheticLiveRow(...shown)),
+      sourceAuthority: { kind: "present-rows", collectedCount: 1, snapshotRowTotal: 1 },
+      extensionChanges: { capturedAt, changes: [change] },
+    })!;
+  function compare(shown: Shown, expected: Expected, change: ExtensionLiveChange = sent): ChannelDriftObservation {
+    const expectedPrice = { amountMinor: expected[0], currency: "USD" };
+    return {
+      ...observation({
+        expectedPrice,
+        expectedQuantity: expected[1],
+        expectedMaterialFingerprint: "e".repeat(64),
+        lastAppliedRevision: null,
+      }),
+      ...resolveClaimedMaterial(
+        { channelListingId: "channel-foreign", externalListingId: identity, externalOfferId: null, expectedPrice },
+        index(shown, change),
+      ),
+    };
+  }
+
+  it.each([
+    ["a new price Chase Sets has not sent yet", ["10.00", 2], [1100, 2], "in-sync"],
+    ["a sale Chase Sets has not lowered the quantity for yet", ["10.00", 2], [1000, 1], "in-sync"],
+    ["a sale that already lowered the quantity on the channel", ["10.00", 1], [1000, 1], "in-sync"],
+    ["a sale while a larger quantity is waiting to be sent", ["10.00", 1], [1000, 5], "in-sync"],
+    ["two sales with one of them imported", ["10.00", 0], [1000, 1], "foreign-edit"],
+    ["a sale that has not been imported", ["10.00", 1], [1000, 2], "foreign-edit"],
+    ["a price changed on the channel", ["12.00", 2], [1000, 2], "foreign-edit"],
+    ["a price changed on the channel after an imported sale", ["12.00", 1], [1000, 1], "foreign-edit"],
+    ["a quantity raised on the channel", ["10.00", 4], [1000, 2], "foreign-edit"],
+    ["a quantity raised on the channel while another is waiting", ["10.00", 4], [1000, 5], "foreign-edit"],
+  ] as const)("compares %s", (_label, shown, expected, result) => {
+    expect(classifyChannelDrift(compare(shown, expected))).toBe(result);
+  });
+
+  it("keeps a listing nobody published through the extension on exact comparison", () => {
+    const { lastSent, ...withoutHistory } = compare(["10.00", 2], [1100, 2]);
+    expect(lastSent).toEqual(sent);
+    expect(classifyChannelDrift(withoutHistory)).toBe("foreign-edit");
+    expect(classifyChannelDrift({ ...withoutHistory, lastSent: null })).toBe("foreign-edit");
+  });
+
+  it.each([
+    ["before the change was proven", "2026-09-12T05:00:00.000Z", 1000, "in-sync"],
+    ["inside the clock allowance after the change", "2026-09-12T03:55:01.000Z", 1000, "in-sync"],
+    ["past the clock allowance after the change", "2026-09-12T03:55:00.000Z", 700, "foreign-edit"],
+  ] as const)("reads an export captured %s", (_label, provenAt, observedPrice, result) => {
+    const candidate = compare(["7.00", 9], [1000, 2], { ...sent, provenAt });
+    expect(candidate.observed).toMatchObject({ present: true, price: { amountMinor: observedPrice } });
+    expect(classifyChannelDrift(candidate)).toBe(result);
+  });
+
+  it("gives a proven change the fingerprint its export row will have", () => {
+    const newer = compare(["7.00", 9], [1000, 2], { ...sent, provenAt: "2026-09-12T05:00:00.000Z" });
+    expect(newer.observed).toEqual(compare(["10.00", 2], [1000, 2]).observed);
+  });
+
+  it("does not compare a listing whose change is unproven", () => {
+    const candidate = compare(["10.00", 2], [1000, 2], { ...sent, provenAt: null });
+    expect(classifyChannelDrift(candidate)).toBe("source-unavailable");
+  });
+
+  it.each([
+    ["proven after the earlier export", "2026-09-12T03:00:00.000Z", "2026-09-11T04:00:00.000Z", true],
+    ["proven before the earlier export", "2026-09-10T03:00:00.000Z", "2026-09-11T04:00:00.000Z", false],
+    ["still unproven", null, "2026-09-11T04:00:00.000Z", true],
+  ] as const)("knows a quantity drop can be its own when the change is %s", (_label, provenAt, from, changed) => {
+    const source = index(["10.00", 2], { ...sent, provenAt });
+    expect(extensionChangedSince(source, identity, from)).toBe(changed);
+    expect(extensionChangedSince(source, "tcgplayer:8:90000002:0:", from)).toBe(false);
   });
 });

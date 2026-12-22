@@ -1,7 +1,11 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { parseTcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import { tcgplayerLocalSnapshotRowCeiling } from "../../tcgplayer-csv/domain/contracts";
-import { readAppliedListingMembership, readSnapshotRowsById } from "../../tcgplayer-csv/read-model/queries";
+import {
+  readAppliedListingMembership,
+  readExtensionLiveChanges,
+  readSnapshotRowsById,
+} from "../../tcgplayer-csv/read-model/queries";
 import { APPLIED_MEMBERSHIP_UNAVAILABLE, type ClaimedChannelStateRead } from "../domain/contracts";
 import type { SnapshotAgeMetadata } from "../domain/snapshot-age";
 
@@ -29,10 +33,20 @@ export async function readPersistedClaimedState(
     appliedChannelListingIds: [],
   });
   if (input.freshness !== "current" || !input.snapshots[0]) return unavailable();
-  const applied = await readAppliedListingMembership(db, {
+  const membership = {
     connectionId: input.connectionId,
     maxRows: input.maxAppliedRows ?? maxAppliedMembershipRows,
-  });
+  };
+  const imported = await readAppliedListingMembership(db, membership);
+  const changes = await readExtensionLiveChanges(db, membership);
+  const sent = new Set(changes?.map((change) => change.channelListingId));
+  const applied =
+    imported && changes
+      ? [
+          ...imported.filter((member) => !sent.has(member.channelListingId)),
+          ...changes.map(({ channelListingId, materialIdentity }) => ({ channelListingId, materialIdentity })),
+        ]
+      : null;
   const externalKeys = managedExternalKeys([
     ...input.externalListingIds,
     ...(applied ?? []).map((member) => member.materialIdentity),
@@ -59,7 +73,7 @@ export async function readPersistedClaimedState(
     )
   )
     return unavailable();
-  if (!applied) return unavailable(APPLIED_MEMBERSHIP_UNAVAILABLE);
+  if (!applied || !changes) return unavailable(APPLIED_MEMBERSHIP_UNAVAILABLE);
   const current = materials[0]!;
   return {
     sourceAuthority: {
@@ -72,6 +86,7 @@ export async function readPersistedClaimedState(
     rows: current.rows,
     appliedChannelListingIds: applied.map((member) => member.channelListingId),
     appliedMaterialIdentities: applied,
+    extensionChanges: { capturedAt: current.snapshot.capturedAt, changes },
     pair: materials[1]
       ? { previousRows: materials[1].rows, from: materials[1].snapshot.capturedAt, to: current.snapshot.capturedAt }
       : null,

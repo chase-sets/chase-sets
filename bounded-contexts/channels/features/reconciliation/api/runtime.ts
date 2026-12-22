@@ -43,6 +43,7 @@ import {
   listDueReconciliationConnectionIds,
   readExpectedReconciliationListings,
   readReconciliationConnection,
+  extensionChangedSince,
   indexClaimedMaterial,
   resolveClaimedMaterial,
   type ReconciliationConnectionSource,
@@ -271,7 +272,9 @@ export function createChannelReconciliationRuntime(
         const accounting = accountSnapshotPair(claimedSource.pair.previousRows, claimedSource.rows, sales);
         pairAccountingAvailable = accounting.kind === "known";
         if (accounting.kind === "known") {
-          for (const drop of accounting.drops) drops.set(drop.identity, drop.quantity);
+          for (const drop of accounting.drops)
+            if (!extensionChangedSince(claimedMaterial, drop.identity, claimedSource.pair.from))
+              drops.set(drop.identity, drop.quantity);
           const previousIdentities = new Set(
             claimedSource.pair.previousRows.map((row) =>
               tcgplayerExternalListingId(row.externalKey, row.conditionText),
