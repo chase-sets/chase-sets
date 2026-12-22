@@ -25963,9 +25963,14 @@ async fn syncing_a_channel_starts_with_one_choice_that_says_what_it_does() {
         assert!(words.contains(expected), "{expected}: {words}");
     }
     // Nothing else to decide first.
-    for later in
-        ["on this channel follow", "Sync settings", "Not syncing", "Mapping review", "category IDs", "This connection is not active"]
-    {
+    for later in [
+        "on this channel follow",
+        "Sync settings",
+        "Not syncing",
+        "Mapping review",
+        "category IDs",
+        "This connection is not active",
+    ] {
         assert!(!words.contains(later), "{later}: {words}");
     }
     let start = "intent=start-sync&expectedStreamVersion=0";
