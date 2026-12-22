@@ -50,13 +50,7 @@ const eventTypes = [
   "marketplace.offer.withdrawn",
 ];
 const roles = ["offer_source_reader", "offer_target_writer", "offer_lease_writer"] as const;
-const schemas = [
-  "offer_events",
-  "offer_native",
-  "offer_control",
-  "offer_incumbent",
-  "incumbent_control",
-] as const;
+const schemas = ["offer_events", "offer_native", "offer_control", "offer_incumbent", "incumbent_control"] as const;
 
 function configuration() {
   const url = process.env.MARKETPLACE_OFFER_RUNNER_URL,
@@ -253,9 +247,9 @@ async function pages(db: PgQueryable) {
   const rows: string[] = [];
   for (const [table, id] of tables)
     rows.push(
-      ...(
-        await db.query(`SELECT ${id} || ' ' || to_jsonb(p)::text AS page FROM ${table} p ORDER BY 1`)
-      ).rows.map((row) => String(row.page)),
+      ...(await db.query(`SELECT ${id} || ' ' || to_jsonb(p)::text AS page FROM ${table} p ORDER BY 1`)).rows.map(
+        (row) => String(row.page),
+      ),
     );
   return rows;
 }
@@ -447,7 +441,10 @@ async function seedMarket(
     ],
   ];
   for (const [policyId, status, offers, outcomes, version] of policies) {
-    await append("marketplace.offer-policy-" + policyId, "marketplace.offer-policy.authorized", { revision: 1, outcomes });
+    await append("marketplace.offer-policy-" + policyId, "marketplace.offer-policy.authorized", {
+      revision: 1,
+      outcomes,
+    });
     const state = { status, revision: 1, authority: { offers: offers.map((offerId) => ({ offerId })) } };
     await db.query(
       "INSERT INTO marketplace_buyer_offer_policy_pages (policy_id,buyer_account_id,state,last_stream_version) VALUES ($1,'acc_buyer',$2,$3)",
@@ -700,7 +697,12 @@ it.skipIf(!config)(
         // Options that are not an array, and ones whose ids are not strings.
         await submitted("ofr_no_options", { selectedOptions: { d1: "o1" } });
         const odd = await submitted("ofr_odd", {
-          selectedOptions: [{ dimensionId: 0.1 + 0.2, optionId: 1e21 }, { optionId: { b: 1, a: [null, true] } }, "text", 7],
+          selectedOptions: [
+            { dimensionId: 0.1 + 0.2, optionId: 1e21 },
+            { optionId: { b: 1, a: [null, true] } },
+            "text",
+            7,
+          ],
           productSummary: true,
         });
         // Managed offers in each standing, from the policy, the evaluation and the consent.
@@ -720,7 +722,11 @@ it.skipIf(!config)(
         const own = await change(first, "offer:ofr_a");
         expect(own).toMatchObject({
           op: "upsert",
-          value: { price_amount: "4.00", offers_away: false, selected_options: [{ dimensionId: "d1", optionId: "o1" }] },
+          value: {
+            price_amount: "4.00",
+            offers_away: false,
+            selected_options: [{ dimensionId: "d1", optionId: "o1" }],
+          },
         });
         // No subscriber sees where the buyer lives.
         expect(own?.value).not.toHaveProperty("shipping_destination_snapshot");
@@ -745,7 +751,12 @@ it.skipIf(!config)(
         const stock = await change(first, match("acc_seller_c"));
         expect(stock).toMatchObject({
           op: "upsert",
-          value: { fill_source: "inventory", inventory_item_id: "inv_c", inventory_available_quantity: 3, can_fulfill: false },
+          value: {
+            fill_source: "inventory",
+            inventory_item_id: "inv_c",
+            inventory_available_quantity: 3,
+            can_fulfill: false,
+          },
         });
         expect(stock?.value).not.toHaveProperty("listing_id");
         expect(await change(first, match("acc_seller_d"))).toMatchObject({
@@ -755,7 +766,9 @@ it.skipIf(!config)(
         expect(await change(first, match("acc_seller_e"))).toMatchObject({ value: { fill_source: "inventory" } });
         expect(await change(first, match("acc_seller_gone"))).toBeUndefined();
         expect(await change(first, match("acc_buyer"))).toMatchObject({ op: "remove" });
-        expect(await change(priced, match("acc_seller_a"))).toMatchObject({ value: { offer_price_gap_amount: "4.50" } });
+        expect(await change(priced, match("acc_seller_a"))).toMatchObject({
+          value: { offer_price_gap_amount: "4.50" },
+        });
         expect(await change(paused, match("acc_seller_a"))).toMatchObject({ op: "remove" });
         expect(await change(declinedAt, match("acc_seller_a"))).toMatchObject({ op: "remove" });
         expect(await change(declinedAt, match("acc_seller_b"))).toMatchObject({ op: "upsert" });
@@ -1008,4 +1021,37 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS = ["UNPINNED"];
+const RECEIPTS = ["empty=applied 0 0",
+        "a=applied 37 35",
+        "a-wakes=11",
+        "a-patches=185",
+        "b-incumbent=1",
+        "b-native=applied 39 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        "f-replayed-patches=0",
+        "f-generation={\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":4}",
+        "f-current=current",
+        "f-after=applied 39 0",
+        "g-steps=reset,completed",
+        "g-after=applied 39 0",
+        "h-rebuild=recovery stalled",
+        "d=applied 51 12",
+        "d-blocked=[[\"marketplace.offer-ofr_q01\",0],[\"marketplace.offer-ofr_q02\",0],[\"marketplace.offer-ofr_q03\",1],[\"marketplace.offer-ofr_q04\",0],[\"marketplace.offer-ofr_q05\",0],[\"marketplace.offer-ofr_q06\",0],[\"marketplace.offer-ofr_q07\",0],[\"marketplace.offer-ofr_q08\",0],[\"marketplace.offer-ofr_q09\",0],[\"marketplace.offer-ofr_q10\",0]]",
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        "c-native=page refused",
+        "c-incumbent=1",
+        "c-resume=applied 52 0",
+        "o-native=page refused",
+        "o-incumbent=1",
+        "o-resume=applied 53 0",
+        "r-native=page refused",
+        "r-incumbent=1",
+        "r-resume=applied 54 0",
+        "e-steps=reset,recovery database error",
+        "e-native-c=transient",
+        "e-native-checkpoint=-1",
+        "e-incumbent=Projection group 'marketplace.marketplace-offer-projection' cannot complete rebuild with blocked streams.",
+        "e-generation=[{\"state\":\"rebuilding\",\"rebuilding\":true,\"projection_revision\":4},{\"state\":\"rebuilding\",\"rebuilding\":true,\"projection_revision\":4}]"];
