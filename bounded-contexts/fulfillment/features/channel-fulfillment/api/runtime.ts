@@ -79,7 +79,9 @@ export function createChannelFulfillmentRuntime(
     operations: postgresPostageOperations(pool),
     provider,
     shipTo: ports?.channelShipToResolver,
-    funding: ports?.channelLabelFunding ?? createTestModeLabelFunding(provider),
+    funding:
+      (provider?.providerMode === "production" ? ports?.channelLabelFunding : undefined) ??
+      createTestModeLabelFunding(provider),
   });
 
   const packageShipping = createChannelPackages({

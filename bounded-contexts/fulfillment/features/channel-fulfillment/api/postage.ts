@@ -1027,6 +1027,7 @@ export function createChannelPostage(deps: Deps) {
       sellerAccountId,
       operationId,
       recordId: pkg.recordId,
+      orderReferences: pkg.orders.map((order) => order.externalOrderReference),
       amountCents: pkg.amountCents,
       currency: pkg.currency,
     };
