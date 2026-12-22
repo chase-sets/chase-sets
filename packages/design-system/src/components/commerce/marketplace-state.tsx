@@ -23,6 +23,7 @@ export interface MarketplaceStateProps {
   className?: string;
 }
 
+/** Render the shared loading, empty, error, and unavailable states for marketplace routes. */
 export function MarketplaceState({
   kind,
   title,

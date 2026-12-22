@@ -286,6 +286,23 @@ describe("Playwright Chromium installer primitive", () => {
     expect(f.lines).toEqual([result.diagnostic]);
   });
 
+  it("reports fixed phase and APT diagnostics for staging deployment refusals without retrying", async () => {
+    const f = supervisedInstall({ policy: "single-attempt", site: "platform-production-deploy-staging" });
+    f.children[0].stderr.write("E: Failed to fetch https://private.invalid/pkg.deb  503\n");
+    f.children[0].stdout.write("Installing dependencies...\nprivate output\n");
+    f.children[0].emit("message", { installerStatus: 1 });
+    await vi.advanceTimersByTimeAsync(5_000);
+    const result = await f.result;
+    expect(result).toMatchObject({ status: 1, reason: "refused", cache: "incomplete" });
+    expect(f.lines).toEqual([
+      "playwright-e2e-refused phase=native-dependencies",
+      "playwright-e2e-apt-error category=fetch",
+      'Playwright Chromium install failed {"site":"platform-production-deploy-staging","attempt":"2","reason":"refused","cache":"incomplete"}',
+    ]);
+    expect(f.children).toHaveLength(1);
+    expect(f.delayImpl).not.toHaveBeenCalled();
+  });
+
   it("single-attempt supervisor enforces 600 seconds plus five-second grace without a retry", async () => {
     const f = supervisedInstall({ policy: "single-attempt" });
     await vi.advanceTimersByTimeAsync(599_999);
