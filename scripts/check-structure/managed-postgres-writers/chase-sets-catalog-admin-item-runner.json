@@ -1,0 +1,15 @@
+{
+  "dir": "bounded-contexts/catalog/features/catalog-items/read-model/admin-catalog-item-runner",
+  "holds": "The Catalog admin item runner folds an item's own stream on the target, reads the Catalog rows its pages show, writes the two admin item page tables, the display identities and their recompute work through the shared runner's handler, records the admin list patch through the shared outbox, and reads the shared Fact.",
+  "manifest": "5288c7236f891d0727813eddadfc958212cd6b5ee40d74e0d551f70bbd7d2c54",
+  "consumers": {
+    "examples/catalog_admin_item_runner_parity.rs": "054fb85819f3b88d1e8da15d14167e734d9b889bad534bd48e8dae70f3c9d300",
+    "src/history.rs": "6249ef294977a79965f0cda2b311f3e1490ab55f5c0d63e223196248ac9dbf74",
+    "src/identity.rs": "c36d9035156a5a1308b5e865f09028b085eaa90736386bab9e13dd23df43e667",
+    "src/lib.rs": "cdf50efb4ef8a977e359455d786d8987d2a4a007784969545918ccb5d05cbec0",
+    "src/pages.rs": "48e7af5cd22c7b9fcc85a2817f39798e0c567e1728afc0fe1548cf6777630076",
+    "src/postgres.rs": "cd9aa61cffcf78aa1a136a863dcb4c02bcbf0a6b10227ee17293c5ec65dae7aa",
+    "src/sql.rs": "b1df847f25b7ea1b325b9464dd344fbe40fb8d5dda444f81f4438c6f0aa7e887",
+    "src/tests.rs": "8df874bf46d0b4359eb8fb833077b9403ba32caf69db5de56c8d172e863a2c45"
+  }
+}

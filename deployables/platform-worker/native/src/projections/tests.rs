@@ -675,6 +675,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_catalog_admin_component_runner::REPLAY.subscription,
             chase_sets_catalog_admin_component_runner::STREAM_PREFIXES,
         ),
+        // The Catalog admin item page group reads its own context.
+        (
+            "admin-item",
+            chase_sets_catalog_admin_item_runner::REPLAY.subscription,
+            chase_sets_catalog_admin_item_runner::STREAM_PREFIXES,
+        ),
         (
             "alias",
             chase_sets_catalog_alias_runner::REPLAY.subscription,

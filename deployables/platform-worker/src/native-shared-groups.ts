@@ -136,6 +136,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "catalog-admin-component-detail-projection",
     sourceContextName: "catalog",
   }),
+  "admin-item": Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-admin-catalog-item-projection",
+    sourceContextName: "catalog",
+  }),
   alias: Object.freeze({
     targetContextName: "catalog",
     projectionName: "catalog-alias-projection",

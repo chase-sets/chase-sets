@@ -194,6 +194,8 @@ groups! {
         streams: chase_sets_catalog_admin_category_runner::STREAM_PREFIXES;
     "admin-component" => chase_sets_catalog_admin_component_runner,
         streams: chase_sets_catalog_admin_component_runner::STREAM_PREFIXES;
+    "admin-item" => chase_sets_catalog_admin_item_runner,
+        streams: chase_sets_catalog_admin_item_runner::STREAM_PREFIXES;
     "alias" => chase_sets_catalog_alias_runner,
         streams: chase_sets_catalog_alias_runner::STREAM_PREFIXES;
     "measures" => chase_sets_catalog_measures_runner,
