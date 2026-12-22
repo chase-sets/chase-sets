@@ -192,6 +192,13 @@ composition never invoke this helper; it is not a production entrypoint.
 - Connector Pairing, connection-scoped operation authority, and safe connector request audit
 - Channel Operation Feed claim/report and membership-independent write-only inbound admission
 
+A projection rebuild keeps rows that commands write and no event carries. Tracking
+write-back operations hold their claim and outcome, so `channel-tracking-writeback`
+resets `replay-only`: a replay adds missing operations and leaves existing ones alone,
+and a finished write-back is never offered to a connector again. Imported inventory
+snapshots and the staged header pin are left out of `tcgplayer-csv-projection`'s
+`ownedTables` for the same reason.
+
 ## Connector Transport
 
 Manual Sync panels derive Channel Inbound Coverage from the connector feed's
