@@ -630,8 +630,8 @@ fn affordances_write_each_instrument_then_the_account() {
     let kind = "payments.checkout-affordances-published";
     let published = |instruments: Value| json!({"accountId": "acc_b", "publishedAt": "t", "savedCheckoutInstruments": instruments});
     let own = Step::Run(statement(sql::INSTRUMENT_REFRESH, &["acc_b", "t"]));
-    assert_eq!(steps(kind, published(json!([]))), [own.clone()]);
-    assert_eq!(steps(kind, published(json!(""))), [own.clone()]);
+    assert_eq!(steps(kind, published(json!([]))), std::slice::from_ref(&own));
+    assert_eq!(steps(kind, published(json!(""))), std::slice::from_ref(&own));
     for (item, expected) in [
         (
             json!({"instrumentId": "i", "instrumentRiskClusterKey": "k", "readiness": "ready"}),
