@@ -1542,7 +1542,7 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
             "support-cancel",
             "hold-reaction",
             "scoring-reaction",
-            "review-moderation"
+            "moderate-review"
         ]
     );
     let group = shared::GROUPS.iter().find(|g| g.reaction).unwrap();
@@ -1612,7 +1612,7 @@ fn the_review_reactions_select_their_own_subscriptions() {
     for (name, replay) in [
         ("hold-reaction", &runner::HOLD_REPLAY),
         ("scoring-reaction", &runner::SCORING_REPLAY),
-        ("review-moderation", &moderation::REPLAY),
+        ("moderate-review", &moderation::REPLAY),
     ] {
         let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
         assert_eq!(group.replay.subscription, replay.subscription);

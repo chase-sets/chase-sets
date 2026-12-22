@@ -238,7 +238,7 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     reaction: true,
   }),
   // A reaction: an operator's moderation of a reported review appends the review's own event.
-  "review-moderation": Object.freeze({
+  "moderate-review": Object.freeze({
     targetContextName: "marketplace",
     projectionName: "marketplace-review-moderation-reaction",
     sourceContextName: "platform-operations",

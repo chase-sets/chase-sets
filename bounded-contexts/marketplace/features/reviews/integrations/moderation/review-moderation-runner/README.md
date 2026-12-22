@@ -2,7 +2,7 @@
 
 The opt-in `native-postgres` feature runs one leased pass, one leased recovery
 step or an operator's blocked-stream retry of
-`marketplace-review-moderation-reaction`, the host's `review-moderation`, on the
+`marketplace-review-moderation-reaction`, the host's `moderate-review`, on the
 shared runner's `run_fenced`, `recover_fenced` and `retry_fenced`. It is
 revision 1, under the lease
 `projection-group:marketplace.marketplace-review-moderation-reaction` and the

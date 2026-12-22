@@ -2,7 +2,6 @@
 //! closed reader of an operator's recorded moderation action, which every
 //! consumer of the fact calls first. A refusal is a throw in the incumbent, so
 //! it quarantines the stream on both sides.
-use chase_sets_projection_runner::{js, time};
 use serde_json::{Map, Value};
 
 /// Why a record was not read.
@@ -40,6 +39,20 @@ fn refuse(refused: bool) -> Result<(), Unread> {
         Err(Unread::Refused)
     } else {
         Ok(())
+    }
+}
+
+/// `String.prototype.trim`: Unicode White_Space without U+0085, plus U+FEFF.
+fn trim(text: &str) -> &str {
+    text.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
+}
+
+fn days_in_month(year: u32, month: u32) -> u32 {
+    match month {
+        4 | 6 | 9 | 11 => 30,
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        _ => 31,
     }
 }
 
@@ -96,7 +109,7 @@ pub fn instant(text: &str) -> Result<(), Unread> {
     }
     refuse(!(1..=12).contains(&month) || hour > 23 || minute > 59 || second > 59)?;
     refuse(
-        !(1..=time::days_in_month(i64::from(year), i64::from(month))).contains(&i64::from(day)),
+        !(1..=days_in_month(year, month)).contains(&day),
     )?;
     if year < 1000 {
         return Err(Unread::Time);
@@ -142,7 +155,7 @@ pub fn action_recorded(data: &Map<String, Value>) -> Result<Action, Unread> {
         Value::String(text) => Ok(Some(text.as_str())),
         _ => Err(Unread::Refused),
     };
-    let unpadded = |text: &str| !text.is_empty() && js::trim(text) == text;
+    let unpadded = |text: &str| !text.is_empty() && trim(text) == text;
 
     let action_id = text("actionId")?;
     refuse(!strict_ulid(action_id, "rca"))?;
@@ -153,7 +166,7 @@ pub fn action_recorded(data: &Map<String, Value>) -> Result<Action, Unread> {
     // No target of another type accepts any action.
     let status = action_status(target_type, action).ok_or(Unread::Refused)?;
     let note = nullable("note")?;
-    refuse(NOTED_ACTIONS.contains(&action) && note.is_none_or(|note| js::trim(note).is_empty()))?;
+    refuse(NOTED_ACTIONS.contains(&action) && note.is_none_or(|note| trim(note).is_empty()))?;
     let operator = nullable("operatorUserId")?;
     refuse(operator.is_some_and(|operator| !unpadded(operator)))?;
     let recorded_at = text("recordedAt")?;
