@@ -2,7 +2,7 @@
 
 The opt-in `native-postgres` feature runs one leased pass, one leased recovery
 step or an operator's blocked-stream retry of the
-`payments-account-risk-source-projection` group (target Payments, revision 1):
+`payments-account-risk-source-projection` group (target Payments, revision 2):
 its Settlement subscription (`settlement.payout-review-hold.placed` and
 `.released`, checkpoint `payments-account-risk-source-projection:settlement:v1`,
 manifest order 30) and then its Payments subscription (the payment fraud

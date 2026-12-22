@@ -98,7 +98,7 @@ const fn replay(
         source,
         target: "payments",
         version: 1,
-        revision: 1,
+        revision: 2,
         checkpoint,
         lease: LEASE,
         event_types,

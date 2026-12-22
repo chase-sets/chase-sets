@@ -120,7 +120,7 @@ fn replays_both_incumbent_subscriptions_in_manifest_order() {
 }
 
 /// Payments declares a truncating group over the one table, not required
-/// during bootstrap and with no revision of its own, and registers each
+/// during bootstrap and at the runner's revision, and registers each
 /// subscription's own handlers.
 #[test]
 fn the_context_declares_the_group_reset_and_table() {
@@ -139,7 +139,8 @@ fn the_context_declares_the_group_reset_and_table() {
         json!([SETTLEMENT.source, PAYMENTS.source])
     );
     assert!(group.get("optionalSourceContextNames").is_none());
-    assert!(group.get("projectionRevision").is_none());
+    assert_eq!(group["projectionRevision"], json!(SETTLEMENT.revision));
+    assert_eq!(PAYMENTS.revision, SETTLEMENT.revision);
     assert_eq!(group["resetStrategy"], json!("truncate-owned-tables"));
     assert_eq!(group["requiredDuringBootstrap"], json!(false));
     assert_eq!(group["ownedTables"], json!(OWNED_TABLES));

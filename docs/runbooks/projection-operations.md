@@ -94,7 +94,7 @@ Blocked-stream operations use those tiers:
 
 - Projection rebuilds are worker-owned queued operations, not synchronous API requests.
 - Projection rebuilds replay from checkpoints without truncating live read tables.
-- If a projection needs destructive replacement, declare an explicit reset strategy. Prefer projection-specific generation/shadow cutover; use `truncate-owned-tables` only for operator-hidden read models where temporary emptiness is acceptable.
+- If a projection needs destructive replacement, declare an explicit reset strategy. Prefer projection-specific generation/shadow cutover; use `truncate-owned-tables` only for operator-hidden read models where temporary emptiness is acceptable, or where every reader takes the strict decision while the rows can be missing (`projectionGroupRowsIncompleteSql`, as Payments' 3DS request does with its account risk source).
 - A replay or late retry of a group that enqueues notifications does not send a delivery whose fact is 30 days or more older than the enqueue: the outbox claim marks it `failed` instead (see the shared terminal notification outbox in `docs/architecture/postgres-retention-sweeps.md`). Retry a quarantined email stream or hand back a stalled email group within 30 days if its notifications should still go out.
 - A failed rebuild should leave the currently visible read model intact unless the projection has explicitly declared a safe generation or shadow-table cutover.
 - `generation-cutover` projections must write/read generation-scoped rows and should cut over only after replay catches up. Without a projection-specific adapter, generation cutover fails closed.

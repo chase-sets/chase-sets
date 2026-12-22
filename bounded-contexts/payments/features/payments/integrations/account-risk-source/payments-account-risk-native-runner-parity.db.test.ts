@@ -447,7 +447,7 @@ it.skipIf(!config)(
 
         // A lost recovery marker on one member makes the native step truncate
         // the table and replay both subscriptions to the incumbent's rows,
-        // then settle revision 1, as the incumbent's own sync does.
+        // then settle revision 2, as the incumbent's own sync does.
         const risk = async () => (await rows(native)).map(({ updated_at: _, ...row }) => row);
         const beforeReset = await risk();
         for (const db of [native, inc])
@@ -550,7 +550,7 @@ it.skipIf(!config)(
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [keys[0]]);
         note("h-steps", await recoverUntilSettled(probe));
         note("h-incumbent", await incumbentSync());
-        const stalledGeneration = { state: "rebuilding", rebuilding: true, projection_revision: 1 };
+        const stalledGeneration = { state: "rebuilding", rebuilding: true, projection_revision: 2 };
         expect(await generation(native)).toEqual(stalledGeneration);
         expect(await generation(inc)).toEqual(stalledGeneration);
         console.info("h: a reset with blocked streams leaves both rebuilds unfinished");
@@ -567,7 +567,7 @@ it.skipIf(!config)(
         // as the incumbent's sync does; an operator rebuild does the same.
         "f-steps=reset,completed 5:5:0 1010:10:0",
         "f-incumbent=completed",
-        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":2}',
         "f-current=current",
         "f-after=applied 5:0:0 1010:0:0",
         "g-steps=reset,completed 5:5:0 1010:10:0",

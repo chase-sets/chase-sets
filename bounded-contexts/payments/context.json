@@ -291,6 +291,7 @@
     },
     {
       "projectionName": "payments-account-risk-source-projection",
+      "projectionRevision": 2,
       "sourceContextNames": [
         "settlement",
         "payments"

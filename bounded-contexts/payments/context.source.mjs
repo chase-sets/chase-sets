@@ -197,6 +197,7 @@ export const contextManifest = {
     },
     {
       projectionName: "payments-account-risk-source-projection",
+      projectionRevision: 2,
       sourceContextNames: ["settlement", "payments"],
       ownedTables: ["payments_account_risk_sources"],
       requiredDuringBootstrap: false,

@@ -4,8 +4,8 @@
   "manifest": "d9e12be09d99e4c7f4f669c08595db7d19570b15cbed7e64e24eaa90af9a26dd",
   "consumers": {
     "examples/payments_account_risk_runner_parity.rs": "554d5632847d7e4f56f5567796c121ac6738a8bd0f998428f93a0c2d993e6097",
-    "src/lib.rs": "4c107564186604c6dc3aad29bccf68a50dbc198095ad28b9347a39db3eb37562",
+    "src/lib.rs": "aab49e7f57b9ffa39ac2dc3c0ec1e94c0a3464bacd8f3f22d41b8fb2d0d51035",
     "src/postgres.rs": "98ca5d30a804d49444c5fd280b701579e5c7f80b55a7fb7d1202f192225962b0",
-    "src/tests.rs": "ee2c6cea327e212f17ec8124058192f84eb6affe58996ccaf77d552a92f9ccef"
+    "src/tests.rs": "bb3ad6006518670e7de147514f904e3e7215cbca4770eb6f97fa0b78ae156523"
   }
 }

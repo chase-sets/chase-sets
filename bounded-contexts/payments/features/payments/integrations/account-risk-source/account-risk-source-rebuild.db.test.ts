@@ -4,6 +4,7 @@ import {
   createProjectionAwarePool,
   createSubscriptionRunner,
   rebuildProjectionGroup,
+  resetProjectionGroup,
   resolveModuleProjectionGroups,
 } from "@chase-sets/bounded-context-runtime";
 import {
@@ -85,6 +86,28 @@ describeDb("a rebuild of the Payments account risk source", () => {
       stripe_fraud_signal_count: 0,
       stripe_review_open_count: 0,
     });
+  });
+
+  it("reports its rows as incomplete from the reset, or a crash, until the replay finishes", async () => {
+    await append("payments", "payments.payment-pay_1", "payments.payment-fraud-warning-received", {
+      buyerAccountId: "acc_flagged",
+      receivedAt: "2026-12-01T10:00:00.000Z",
+    });
+    await rebuildProjectionGroup(group());
+    await expect(risk("acc_flagged")).resolves.toMatchObject({ source_incomplete: false, stripe_fraud_flag: true });
+    await expect(risk("acc_unknown")).resolves.toMatchObject({ source_incomplete: false, stripe_fraud_flag: false });
+
+    // The reset commits the emptied table and the rebuild's start together.
+    await resetProjectionGroup(group());
+    await expect(risk("acc_flagged")).resolves.toMatchObject({ source_incomplete: true, stripe_fraud_flag: false });
+    await rebuildProjectionGroup(group());
+    await expect(risk("acc_flagged")).resolves.toMatchObject({ source_incomplete: false, stripe_fraud_flag: true });
+
+    // A database crash empties the unlogged table and the recovery markers.
+    await pools.payments.query("TRUNCATE payments_account_risk_sources, event_projection_recovery_markers");
+    await expect(risk("acc_flagged")).resolves.toMatchObject({ source_incomplete: true, stripe_fraud_flag: false });
+    await rebuildProjectionGroup(group());
+    await expect(risk("acc_flagged")).resolves.toMatchObject({ source_incomplete: false, stripe_fraud_flag: true });
   });
 
   const risk = (accountId: string) => getPaymentAccountRiskSource(pools.payments, accountId);

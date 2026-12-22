@@ -136,6 +136,7 @@ Notes:
 - With no active policy document, both amounts are the policy's compiled default.
 - Payment creation reads the policy once, so both rules see the same revision. The Payment records the 3DS request and its reason codes, not the amounts in force.
 - 3DS step-up for a fraud flag, an open fraud review or a manual payout review does not depend on this policy.
+- While the account risk source is being rebuilt, or waits to be after a database crash, its rows can be missing. Every card payment then requests 3DS with the reason `account-risk-incomplete`, until the rebuild finishes.
 
 ## Payment Handler
 
