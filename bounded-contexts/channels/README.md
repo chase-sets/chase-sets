@@ -157,7 +157,10 @@ complete inline channel observations with expected Link state, retains seller
 drift decisions, records missed external sales through Inventory, and applies
 outbound-only health and operator holds. For TCGplayer it compares the listings
 Chase Sets manages with the latest Live export and leaves the seller's other
-rows alone, so the size of the seller's store does not limit it.
+rows alone, so the size of the seller's store does not limit it. A listing the
+seller's extension published is compared with what Chase Sets last sent as well
+as with what it wants now, so a change still waiting to be sent is not reported
+as the seller's edit.
 
 The [Order Pull Scalability Worksheet](./docs/order-pull-scalability.md) records
 the governed allocation envelope and conditional intake/follow-up estimates.
@@ -502,6 +505,10 @@ queue, production key provisioning, or deletion policy is supplied here.
     invokes a claimed provider. An incomplete source never proves absence.
     Its drift health says only whether the Live evidence is usable. A listing
     difference stays visible as attention without pausing the connection.
+    An extension change is compared only once a Live readback proves it, and an
+    export older than that proof never overrides it. A sale the channel shows
+    before its order is imported is a difference until the import. A quantity
+    the seller raises back to exactly what Chase Sets last sent is not seen.
 11. Seller, health, and operator holds block outbound provider work only;
     eligible active/paused inline reconciliation still acquires bounded sales
     through the existing recorder. Its held completion is non-clean, retains
