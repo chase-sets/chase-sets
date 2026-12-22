@@ -347,7 +347,7 @@ fn report(fact: &Fact, report: Report) -> Vec<Step> {
 }
 
 fn operator_unlisted(fact: &Fact, data: &Map<String, Value>) -> Result<Vec<Step>, Stop> {
-    let at = facts::operator_unlisted(data)?;
+    let at = facts::operator_unlisted(data)?.occurred_at;
     Ok(vec![Step::Run(Statement {
         sql: OPERATOR_UNLISTED_SQL,
         values: vec![Some(listing_id(fact)), Some(at)],

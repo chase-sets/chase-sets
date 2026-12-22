@@ -1,4 +1,4 @@
-use super::{Error, Handler, Projection, Session, source::Source};
+use super::{Error, Handler, Projection, Session, handler::OnRejection, source::Source};
 use crate::{Cascades, Fact, recovery};
 use chase_sets_bounded_context_runtime::*;
 use std::collections::HashSet;
@@ -26,6 +26,8 @@ pub(crate) struct Target<'a, P> {
     pass_refreshed: u32,
     /// The pass's source session, for a handler's source projection check.
     source: Option<&'a Source>,
+    /// The write the last rejected fact's handler left for its quarantine.
+    on_rejection: Option<OnRejection>,
 }
 impl<'a, P: Projection> Target<'a, P> {
     pub(super) async fn new(
@@ -81,6 +83,7 @@ impl<'a, P: Projection> Target<'a, P> {
             active,
             pass_refreshed: 0,
             source: None,
+            on_rejection: None,
         })
     }
     /// Lets this target's handlers ask whether a source projection has applied
@@ -303,12 +306,24 @@ impl<'a, P: Projection> Target<'a, P> {
         r
     }
     async fn write(&mut self, s: &str, p: &[&(dyn ToSql + Sync)]) -> Result<(), Error> {
+        self.write_all(&[(s, p)]).await
+    }
+    /// The statements in the open transaction, or in one of their own.
+    async fn write_all(
+        &mut self,
+        statements: &[(&str, &[&(dyn ToSql + Sync)])],
+    ) -> Result<(), Error> {
         if self.state == State::Open {
-            return self.exec(s, p).await.map(|_| ());
+            for (s, p) in statements {
+                self.exec(s, p).await?;
+            }
+            return Ok(());
         }
         let r = async {
             self.start().await?;
-            self.exec(s, p).await?;
+            for (s, p) in statements {
+                self.exec(s, p).await?;
+            }
             self.finish().await
         }
         .await;
@@ -349,6 +364,10 @@ impl<'a, P: Projection> Target<'a, P> {
         .with_source(self.source.map(|s| (s, row)));
         let applied = self.projection.apply(&mut handler, row).await;
         let refreshed = handler.refreshed();
+        self.on_rejection = match applied {
+            Err(Error::Handler) => handler.take_on_rejection(),
+            _ => None,
+        };
         let result = applied.and_then(|()| handler.finish());
         self.pass_refreshed = self.pass_refreshed.saturating_add(refreshed);
         result
@@ -586,24 +605,26 @@ impl<P: Projection> SubscriptionPoisonTarget<Fact> for Target<'_, P> {
         p: SubscriptionPoison<'_>,
         e: ApplicationEvent<'_>,
     ) -> Result<(), Error> {
-        self.write(
-            s,
-            &[
-                &p.projection_key,
-                &e.id,
-                &p.projection_name,
-                &p.target_context_name,
-                &p.source_context_name,
-                &p.subscription_version,
-                &e.stream_id,
-                &e.stream_version,
-                &e.event_type,
-                &e.global_position,
-                &p.message,
-                &p.stack,
-            ],
-        )
-        .await
+        let poison: &[&(dyn ToSql + Sync)] = &[
+            &p.projection_key,
+            &e.id,
+            &p.projection_name,
+            &p.target_context_name,
+            &p.source_context_name,
+            &p.subscription_version,
+            &e.stream_id,
+            &e.stream_version,
+            &e.event_type,
+            &e.global_position,
+            &p.message,
+            &p.stack,
+        ];
+        let kept = self.on_rejection.take().filter(|kept| kept.event == e.id);
+        let Some(kept) = kept else {
+            return self.write(s, poison).await;
+        };
+        let values: Vec<&(dyn ToSql + Sync)> = kept.values.iter().map(|v| v as _).collect();
+        self.write_all(&[(s, poison), (kept.sql, &values)]).await
     }
     async fn upsert_poison_blocked_stream(
         &mut self,

@@ -75,6 +75,16 @@ pub struct AutoUnlisted {
     pub at: Option<String>,
     pub report_id: Option<String>,
     pub threshold: Option<String>,
+    pub enforcement: Option<Enforcement>,
+}
+
+/// The `listingEnforcement` record of an unlisting.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Enforcement {
+    pub action_id: String,
+    pub account_id: String,
+    pub source_action_id: String,
+    pub occurred_at: String,
 }
 
 fn refuse(refused: bool) -> Result<(), Stop> {
@@ -82,7 +92,7 @@ fn refuse(refused: bool) -> Result<(), Stop> {
 }
 
 /// A record of exactly these members.
-fn closed(data: &Data, keys: &[&str]) -> Result<(), Stop> {
+pub fn closed(data: &Data, keys: &[&str]) -> Result<(), Stop> {
     refuse(data.len() != keys.len() || keys.iter().any(|key| !data.contains_key(*key)))
 }
 
@@ -227,7 +237,7 @@ pub fn profile_report(data: &Data) -> Result<Report, Stop> {
 }
 
 /// `input.version === 1`.
-fn version_one(data: &Data) -> bool {
+pub fn version_one(data: &Data) -> bool {
     data.get("version").and_then(Value::as_f64) == Some(1.0)
 }
 
@@ -269,9 +279,8 @@ pub fn marketplace_report(data: &Data) -> Result<Report, Stop> {
     })
 }
 
-/// `parseMarketplaceListingEnforcementData` for one source: the record's
-/// source id and time.
-fn enforcement<'a>(data: &'a Data, source: &str, prefix: &str) -> Result<(&'a str, String), Stop> {
+/// `parseMarketplaceListingEnforcementData` for one source.
+fn enforcement(data: &Data, source: &str, prefix: &str) -> Result<Enforcement, Stop> {
     let data = data
         .get("listingEnforcement")
         .and_then(Value::as_object)
@@ -288,17 +297,21 @@ fn enforcement<'a>(data: &'a Data, source: &str, prefix: &str) -> Result<(&'a st
         ],
     )?;
     refuse(!version_one(data))?;
-    ulid(data, "listingEnforcementActionId", "lea")?;
-    checked(data, "accountId", unpadded)?;
+    let action_id = ulid(data, "listingEnforcementActionId", "lea")?;
+    let account_id = checked(data, "accountId", unpadded)?;
     refuse(text(data, "source")? != source)?;
-    let source_action = ulid(data, "sourceActionId", prefix)?;
-    Ok((source_action, instant_text(data, "occurredAt")?))
+    Ok(Enforcement {
+        action_id: action_id.to_owned(),
+        account_id: account_id.to_owned(),
+        source_action_id: ulid(data, "sourceActionId", prefix)?.to_owned(),
+        occurred_at: instant_text(data, "occurredAt")?,
+    })
 }
 
-/// The enforcement time of an operator's unlisting.
-pub fn operator_unlisted(data: &Data) -> Result<String, Stop> {
+/// `parseMarketplaceListingOperatorUnlistedPayload`.
+pub fn operator_unlisted(data: &Data) -> Result<Enforcement, Stop> {
     closed(data, &["listingEnforcement"])?;
-    enforcement(data, "operator-unlist", "rca").map(|(_, at)| at)
+    enforcement(data, "operator-unlist", "rca")
 }
 
 pub fn auto_unlisted(data: &Data) -> Result<AutoUnlisted, Stop> {
@@ -307,6 +320,7 @@ pub fn auto_unlisted(data: &Data) -> Result<AutoUnlisted, Stop> {
             at: bind(data.get("autoUnlistedAt"), "autoUnlistedAt")?,
             report_id: bind(data.get("reportId"), "reportId")?,
             threshold: bind(data.get("threshold"), "threshold")?,
+            enforcement: None,
         });
     }
     closed(
@@ -330,12 +344,13 @@ pub fn auto_unlisted(data: &Data) -> Result<AutoUnlisted, Stop> {
     refuse(count("reportCount")? < count("threshold")?)?;
     let at = text(data, "autoUnlistedAt")?;
     // The enforcement's time must equal this one, so its reader decides both.
-    let (source_action, occurred_at) = enforcement(data, "automatic-report-threshold", "rpt")?;
-    refuse(source_action != report_id || occurred_at != at)?;
+    let enforcement = enforcement(data, "automatic-report-threshold", "rpt")?;
+    refuse(enforcement.source_action_id != report_id || enforcement.occurred_at != at)?;
     Ok(AutoUnlisted {
-        at: Some(occurred_at),
+        at: Some(enforcement.occurred_at.clone()),
         report_id: Some(report_id.to_owned()),
         threshold: bind(data.get("threshold"), "threshold")?,
+        enforcement: Some(enforcement),
     })
 }
 

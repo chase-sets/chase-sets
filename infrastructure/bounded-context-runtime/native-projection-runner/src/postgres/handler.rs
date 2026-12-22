@@ -131,6 +131,13 @@ impl Store<'_> {
 /// The longest a handler's source projection check may read.
 const SOURCE_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(4);
 
+/// A write kept past the rollback of the fact whose handler rejected it.
+pub(super) struct OnRejection {
+    pub event: String,
+    pub sql: &'static str,
+    pub values: Vec<String>,
+}
+
 /// A borrowed handler scope. The session and transaction lifecycle are private.
 pub struct Handler<'a> {
     db: Store<'a>,
@@ -141,6 +148,7 @@ pub struct Handler<'a> {
     key: &'static str,
     event: &'a str,
     progress: Option<Progress>,
+    on_rejection: Option<OnRejection>,
 }
 
 fn rejection(error: tokio_postgres::Error) -> Error {
@@ -205,6 +213,7 @@ impl<'a> Handler<'a> {
             key: replay.checkpoint,
             event,
             progress,
+            on_rejection: None,
         }
     }
 
@@ -276,6 +285,23 @@ impl<'a> Handler<'a> {
             .query(stmt, params)
             .await
             .map_err(rejection)
+    }
+
+    /// A text-bound write an incumbent handler makes outside its transaction
+    /// just before it throws, so that it outlives the rollback. It runs only if
+    /// this handler returns `Error::Handler` and the rejection quarantines the
+    /// fact, in the transaction that records the quarantine: the two commit
+    /// together, under the pass's lease and generation. The last one set wins.
+    pub fn on_rejection(&mut self, sql: &'static str, values: Vec<String>) {
+        self.on_rejection = Some(OnRejection {
+            event: self.event.to_owned(),
+            sql,
+            values,
+        });
+    }
+
+    pub(super) fn take_on_rejection(&mut self) -> Option<OnRejection> {
+        self.on_rejection.take()
     }
 
     pub fn remaining(&self) -> Option<u32> {
