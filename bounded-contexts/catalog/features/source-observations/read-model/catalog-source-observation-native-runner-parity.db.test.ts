@@ -225,18 +225,19 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
     [runner],
   );
   expect(group).toMatchObject({
-      resetStrategy: "truncate-owned-tables",
-      projectionRevision: 1,
-      ownedTables: ["catalog_source_observations","catalog_source_observation_integration_scope_summaries","catalog_merge_candidates","catalog_merge_candidate_observations"],
-    });
+    resetStrategy: "truncate-owned-tables",
+    projectionRevision: 1,
+    ownedTables: [
+      "catalog_source_observations",
+      "catalog_source_observation_integration_scope_summaries",
+      "catalog_merge_candidates",
+      "catalog_merge_candidate_observations",
+    ],
+  });
   return { runner, group: group! };
 }
 
-async function leased<T>(
-  control: PgQueryable,
-  owner: string,
-  work: (context: ProjectionRunContext) => Promise<T>,
-) {
+async function leased<T>(control: PgQueryable, owner: string, work: (context: ProjectionRunContext) => Promise<T>) {
   const result = await tryRunWithRenewedLease(
     createPostgresWorkerLeasePort(control),
     { leaseName, ownerId: owner, ttlMs: 20000, renewIntervalMs: 1500 },
@@ -485,7 +486,11 @@ it.skipIf(!config)(
           ? { sourcePayload: undefined, sourcePayloadEncoding: encoding, sourcePayloadChunkCount: counts.source }
           : {}),
         ...("evidence" in counts
-          ? { normalized: undefined, normalizedEvidenceEncoding: encoding, normalizedEvidenceChunkCount: counts.evidence }
+          ? {
+              normalized: undefined,
+              normalizedEvidenceEncoding: encoding,
+              normalizedEvidenceChunkCount: counts.evidence,
+            }
           : {}),
         ...payload,
       });
@@ -624,6 +629,7 @@ it.skipIf(!config)(
         await record(
           "o_b",
           {
+            syncRunId: "  ",
             status: "promoted",
             statusReason: "kept",
             promotedCatalogItemId: null,
