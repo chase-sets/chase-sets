@@ -456,9 +456,9 @@ fn waive(workflow: Js<'_>, waiver: Js<'_>) -> Result<Option<Value>, Stop> {
     .map(Some)
 }
 
-/// `addAutoCloseWindow`: seven days on. The incumbent adds them in its own
-/// time zone, which is UTC wherever it runs. `new Date(undefined)` renders as
-/// a throw and `new Date(null)` is the epoch.
+/// `addAutoCloseWindow`: seven days on, in UTC. The incumbent adds them in its
+/// process's time zone, which the image and chart leave at UTC (see the README).
+/// `new Date(undefined)` renders as a throw and `new Date(null)` is the epoch.
 fn auto_close(completed_at: Js<'_>) -> Result<String, Stop> {
     let from = match completed_at {
         None => return Err(Stop::Poison),

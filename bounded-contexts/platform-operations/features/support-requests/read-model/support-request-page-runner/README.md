@@ -58,6 +58,8 @@ PostgreSQL refuses it:
 - an array or object where the incumbent binds or renders a scalar, a string
   where it spreads or counts a list, and a remedy part of the wrong kind where
   it spreads an object;
+- a required approval count stored as text, a list or an object, which the
+  incumbent coerces to a number;
 - remedy facts it has to sort by a time or id that is not text;
 - remedy facts it has to sort by text beyond printable ASCII. The incumbent
   sorts with `localeCompare`; this port has the order of Node's default
@@ -73,7 +75,9 @@ for them.
 The seven days before a completed remedy's case closes are counted in UTC. The
 incumbent counts them in its process's time zone; the image and chart set
 none, so that is UTC too. The two would differ by an hour across a
-daylight-saving change in another zone. A quarantined stream's stored reason for a PostgreSQL rejection is this
+daylight-saving change in another zone.
+
+A quarantined stream's stored reason for a PostgreSQL rejection is this
 runner's fixed text rather than PostgreSQL's message.
 
 ## Evidence and cutover
