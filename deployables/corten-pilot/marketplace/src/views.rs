@@ -103,12 +103,12 @@ pub use cart_item::{
     AttemptBanner, CartHeading, CartIssue, CartItem, CartList, CartNotice, CartStack, ChangedSummary, CheckoutLink, EmptyCart,
     OrderSummary,
 };
+pub(crate) use channels_page::provider_word;
 pub use channels_page::{
     AutomaticSalesId, AutomaticSalesPanel, ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage,
     ChannelsPending, EbayCheckPanel, EbayMatchesPage, EbayPage, EbaySalesId, EbaySalesPanel, ExtensionPairingId,
     ExtensionPairingPanel,
 };
-pub(crate) use channels_page::provider_word;
 pub use checkout_page::{BuyConfirmationPage, CheckoutPage, CheckoutRecovery};
 pub use checkout_start_page::CheckoutStartPage;
 pub use command_center_page::CommandCenterPage;

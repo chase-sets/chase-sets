@@ -512,8 +512,19 @@ async fn render_connection_with(
         error: None,
         hand_off: false,
     });
-    let screen =
-        ConnectionScreen { connection, manage, locations, error, manual, coverage, said, sales, pairing, sync_waits, differences };
+    let screen = ConnectionScreen {
+        connection,
+        manage,
+        locations,
+        error,
+        manual,
+        coverage,
+        said,
+        sales,
+        pairing,
+        sync_waits,
+        differences,
+    };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.connections_connection_meta_title()} head={noindex()}>
             <views::ChannelConnectionPage t={t} p={req.t()} screen={&screen} />

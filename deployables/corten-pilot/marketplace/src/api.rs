@@ -11071,12 +11071,8 @@ pub trait ChannelCalls {
     async fn listing_differences(&self, id: &str) -> Result<ListingDifferences, ApiError>;
     /// Answer the differences `keys` names (`channels.manage`): `restore` sends Chase Sets' values,
     /// `keep` leaves the channel's.
-    async fn settle_listing_differences(
-        &self,
-        id: &str,
-        decision: &str,
-        keys: &[String],
-    ) -> Result<SettledDifferences, ApiError>;
+    async fn settle_listing_differences(&self, id: &str, decision: &str, keys: &[String])
+    -> Result<SettledDifferences, ApiError>;
     /// A connection's browser-extension pairing (`channels.manage`).
     async fn connector_pairing(&self, id: &str) -> Result<ConnectorPairing, ApiError>;
     /// Open a ten-minute request for the seller's extension to pair with a connection

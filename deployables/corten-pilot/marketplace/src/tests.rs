@@ -26570,7 +26570,10 @@ async fn answering_a_difference_says_what_happened_in_place_or_once_after_the_re
     let cookie = format!("chase_sets_session=channeler; {}", notice.split(';').next().unwrap());
     let (_, _, html) = pilot.send(with_cookie(DIFFERENCES, &cookie)).await;
     let words = text(&html);
-    assert!(words.contains("1 listing left as is. 1 listing changed after you opened this page, so it was not touched."), "{words}");
+    assert!(
+        words.contains("1 listing left as is. 1 listing changed after you opened this page, so it was not touched."),
+        "{words}"
+    );
     // When every listing had changed, nothing was done and the page says so with the list as it is now.
     for patched in [true, false] {
         let (status, _, html) = pilot.send(post(DIFFERENCES, "channeler", "decision=restore&keys=old", patched)).await;

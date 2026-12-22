@@ -91,7 +91,8 @@ pub(crate) async fn settle(
 ) -> HtmlResult {
     let p: Pilot = req.t();
     let id: &str = &route.id;
-    let refused = |status| show(&req, &viewer, &config, &headers, id, status, Some((false, p.listing_differences_refused().to_owned())));
+    let refused =
+        |status| show(&req, &viewer, &config, &headers, id, status, Some((false, p.listing_differences_refused().to_owned())));
     if !matches!(form.decision.as_str(), "restore" | "keep") || form.keys.is_empty() {
         return refused(StatusCode::UNPROCESSABLE_ENTITY).await;
     }

@@ -31,8 +31,7 @@ pub fn ListingDifferencesPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Differen
     let (sold, changed): (Vec<_>, Vec<_>) = found.rows.iter().partition(|row| row.maybe_sold);
     let shown = found.rows.len() as u64;
     let compared = found.compared_at.as_deref().map(|at| {
-        parse_timestamp(at)
-            .map_or_else(|| at.to_owned(), |at| p.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
+        parse_timestamp(at).map_or_else(|| at.to_owned(), |at| p.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
     });
     html! {
         <section id={ListingDifferencesId} class={Page}>
@@ -60,9 +59,14 @@ pub fn ListingDifferencesPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Differen
                     <h2 id="differences-changed" class={PartTitle}>{p.listing_differences_changed(channel)}</h2>
                     <p class={Muted}>{p.listing_differences_changed_hint()}</p>
                     if screen.manage && changed.len() > 1 {
-                        <Answer screen={screen} rows={&changed} decision="restore" variant={ButtonVariant::Primary}
+                        <Answer
+                            screen={screen}
+                            rows={&changed}
+                            decision="restore"
+                            variant={ButtonVariant::Primary}
                             size={ButtonSize::Md}
-                            label={&p.listing_differences_restore_all(&p.number(changed.len() as u64).to_string()).to_string()} />
+                            label={&p.listing_differences_restore_all(&p.number(changed.len() as u64).to_string()).to_string()}
+                        />
                     }
                     <Rows p={p} channel={channel} screen={screen} rows={&changed} />
                 </section>
@@ -79,7 +83,9 @@ pub fn ListingDifferencesPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Differen
                     {p.listing_differences_more(pilot::ListingDifferencesMore { shown: p.number(shown), total: p.number(found.total) })}
                 </p>
             }
-            if found.other_count > 0 { <p>{p.listing_differences_unmatched(pilot::ListingDifferencesUnmatched { count: found.other_count, channel })}</p> }
+            if found.other_count > 0 {
+                <p>{p.listing_differences_unmatched(pilot::ListingDifferencesUnmatched { count: found.other_count, channel })}</p>
+            }
         </section>
     }
 }
@@ -101,10 +107,22 @@ fn Rows<'a>(p: Pilot, channel: &'a str, screen: &'a DifferencesScreen, rows: &'a
                     </dl>
                     if screen.manage {
                         <div class={Actions} role="group" aria-label={name}>
-                            <Answer screen={screen} rows={&[*row]} decision="restore" variant={ButtonVariant::Outline}
-                                size={ButtonSize::Sm} label={p.listing_differences_restore()} />
-                            <Answer screen={screen} rows={&[*row]} decision="keep" variant={ButtonVariant::Ghost}
-                                size={ButtonSize::Sm} label={p.listing_differences_keep()} />
+                            <Answer
+                                screen={screen}
+                                rows={&[*row]}
+                                decision="restore"
+                                variant={ButtonVariant::Outline}
+                                size={ButtonSize::Sm}
+                                label={p.listing_differences_restore()}
+                            />
+                            <Answer
+                                screen={screen}
+                                rows={&[*row]}
+                                decision="keep"
+                                variant={ButtonVariant::Ghost}
+                                size={ButtonSize::Sm}
+                                label={p.listing_differences_keep()}
+                            />
                         </div>
                     }
                 </li>
