@@ -31,7 +31,11 @@ const adminAccount = {
 };
 export const platformAdminAccount = {
   ...(configuredAdminEmail || configuredAdminPassword
-    ? { email: configuredAdminEmail, password: configuredAdminPassword }
+    ? configuredAdminEmail && configuredAdminPassword
+      ? { email: configuredAdminEmail, password: configuredAdminPassword }
+      : (() => {
+          throw new Error("CATALOG_ADMIN_E2E_EMAIL and CATALOG_ADMIN_E2E_PASSWORD must be configured together.");
+        })()
     : resolveBrowserE2ePlatformAdminAccount()),
 };
 const authApiTimeoutMs = 90_000;
