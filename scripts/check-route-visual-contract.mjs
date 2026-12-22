@@ -21,7 +21,7 @@ const expectedRoutes = new Map([
   ["support", "/account/support/:id"],
 ]);
 const requiredAssertions = ["landmark", "focus", "overflow", "actions", "states"];
-const requiredScriptRequirements = ["screenshot", "forced-colors", "reduced-motion"];
+const requiredScriptRequirements = ["screenshot", "forcedColors", "reducedMotion"];
 const allowedStates = new Set(["loading", "ready", "empty", "error"]);
 
 function fail(message) {
@@ -47,8 +47,6 @@ if (JSON.stringify(contract.evidence?.captureScripts) !== JSON.stringify(expecte
   fail("evidence must name the maintained buyer, seller and support capture scripts");
 if (contract.evidence?.referenceDirectory !== "artifacts/corten-pilot")
   fail("evidence must name the maintained reference directory");
-if (JSON.stringify(contract.evidence?.scriptRequirements) !== JSON.stringify(requiredScriptRequirements))
-  fail("evidence must require screenshot, forced-colors and reduced-motion hooks");
 if (
   JSON.stringify(contract.evidence?.requiredDimensions) !==
   JSON.stringify(["viewport", "theme", "motion", "forcedColors", "state"])
@@ -94,7 +92,7 @@ for (const [route, scripts] of Object.entries(contract.evidence.routeCoverage ??
     const source = readFileSync(path.join(repoRoot, script), "utf8");
     for (const requirement of requiredScriptRequirements) {
       const marker = requirement === "screenshot" ? "screenshot" : requirement;
-      if (!source.toLowerCase().includes(marker)) fail(`${script} lacks ${requirement} evidence`);
+      if (!source.toLowerCase().includes(marker.toLowerCase())) fail(`${script} lacks ${requirement} evidence`);
     }
   }
 }

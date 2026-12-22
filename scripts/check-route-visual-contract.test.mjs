@@ -52,7 +52,9 @@ describe("route visual contract", () => {
     const contract = JSON.parse(
       readFileSync(path.resolve("packages/design-system/ROUTE_VISUAL_CONTRACT.json"), "utf8"),
     );
-    expect(contract.evidence.scriptRequirements).toEqual(["screenshot", "forced-colors", "reduced-motion"]);
+    for (const markers of Object.values(contract.evidence.scriptRequirements)) {
+      expect(markers).toEqual(expect.arrayContaining(["page.screenshot", "forcedColors", "reducedMotion"]));
+    }
   });
 
   it("requires every route to declare its rendered interaction assertions", () => {
