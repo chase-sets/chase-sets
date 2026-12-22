@@ -110,6 +110,29 @@ for (const route of contract.routes) {
     fail(`route ${route.name} needs the canonical rendered assertion set`);
   }
   const stateEvidence = route.stateEvidence;
+  const stateCoverage = route.stateCoverage;
+  if (!stateCoverage || typeof stateCoverage !== "object") {
+    fail(`route ${route.name} needs an explicit stateCoverage policy`);
+  }
+  for (const state of allowedStates) {
+    const policy = stateCoverage[state];
+    if (policy === "required") {
+      if (!Array.isArray(stateEvidence?.[state]) || stateEvidence[state].length === 0) {
+        fail(`route ${route.name} requires ${state}-state evidence`);
+      }
+    } else if (
+      !policy ||
+      typeof policy !== "object" ||
+      policy.status !== "not-applicable" ||
+      typeof policy.reason !== "string" ||
+      policy.reason.trim().length < 20
+    ) {
+      fail(`route ${route.name} needs required or an explained not-applicable ${state} policy`);
+    }
+    if (policy === "required" && !stateEvidence?.[state]) {
+      fail(`route ${route.name} needs ${state}-state capture markers`);
+    }
+  }
   if (!stateEvidence || !Array.isArray(stateEvidence.ready) || stateEvidence.ready.length === 0) {
     fail(`route ${route.name} needs at least one ready-state capture marker`);
   }
