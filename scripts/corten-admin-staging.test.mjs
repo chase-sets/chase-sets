@@ -74,7 +74,8 @@ describe("Corten admin staging deployment", () => {
       // and production no longer disables it.
       // Then for retiring public-web: the base values no longer carry the public-web component.
       // Then for retiring admin-web: the base values no longer carry the admin-web component.
-      "values.yaml": "9d0f0f1a2579aeda129e01a2018e2eed52380f6184e0de70437ed91d92d8ca22",
+      // Then for the upload routes' own Ingress entries (#13285).
+      "values.yaml": "ed7a66a78d9bda4e3cc9b44d60e9f3c79cbac9736d38910361ee66ae9981e901",
       // Then for retiring admin-web: production keeps no admin-web resources and disables it.
       // Then for retiring public-web: production keeps no public-web resources and disables it.
       // Then for removing public-web from the base values: production no longer needs to disable it.
@@ -158,8 +159,8 @@ describe("Corten admin staging deployment", () => {
 
   it("renders the staging Deployment, Service and TLS host, and keeps that host out of production", () => {
     const nativeHelm = spawnSync("helm", ["version", "--short"], { encoding: "utf8" }).status === 0;
-    const render = (overlay, extra = []) => {
-      const args = ["template", "chase-sets-platform", "infrastructure/helm/platform", "--values", overlay, ...extra];
+    const render = (overlay, extra = [], release = "chase-sets-platform") => {
+      const args = ["template", release, "infrastructure/helm/platform", "--values", overlay, ...extra];
       const output = execFileSync(
         nativeHelm ? "helm" : "docker",
         nativeHelm
@@ -224,6 +225,82 @@ describe("Corten admin staging deployment", () => {
     );
     expect(production.some((item) => item.kind === "Deployment" && item.metadata.name === name)).toBe(true);
     expect(JSON.stringify(production)).not.toContain("admin-corten.staging.chasesets.com");
+    // #13285: ingress-nginx refuses bodies over 1 MB, which refused a 15.5 MB TCGplayer export. Only the routes that
+    // take files accept more, on every host serving them, and no host and path belongs to two Ingresses.
+    for (const [environment, manifests] of Object.entries({ staging: staged, production })) {
+      const routes = manifests
+        .filter(({ kind }) => kind === "Ingress")
+        .flatMap(({ metadata, spec }) =>
+          spec.rules.flatMap(({ host, http }) =>
+            http.paths.map(({ path, backend }) => ({
+              route: `${host}${path}`,
+              path,
+              host,
+              service: backend.service.name.replace("chase-sets-platform-chase-sets-platform-", ""),
+              limit: metadata.annotations?.["nginx.ingress.kubernetes.io/proxy-body-size"],
+            })),
+          ),
+        );
+      expect(new Set(routes.map(({ route }) => route)).size, environment).toBe(routes.length);
+      const raised = [
+        ["platform-api", "32m", ["/channel-connector/oauth/connections"]],
+        ["platform-api", "3m", ["/api/public/catalog/operator-session"]],
+        [
+          "marketplace-corten",
+          "34m",
+          ["/account/channels", "/account/bulk-reprice", "/account/inventory/imports", "/account/inventory/switching"],
+        ],
+        ["marketplace-corten", "61m", ["/account/listings", "/account/sell-list/evidence", "/account/support"]],
+        ["admin-corten", "17m", ["/catalog/scopes/sync-batches"]],
+        ["admin-corten", "101m", ["/commerce/return-intake"]],
+      ].flatMap(([service, limit, paths]) => {
+        const hosts = new Set(
+          routes.filter((route) => route.service === service && !route.limit).map(({ host }) => host),
+        );
+        if (service !== "marketplace-corten" || environment === "staging")
+          expect(hosts.size, service).toBeGreaterThan(0);
+        return [...hosts].flatMap((host) => paths.map((path) => `${service} ${host}${path} ${limit}`));
+      });
+      // A progressive rollout weights its upload routes with its other routes.
+      for (const { spec } of manifests.filter(({ kind }) => kind === "Rollout")) {
+        const { stableService, trafficRouting } = spec.strategy.canary;
+        expect([...trafficRouting.nginx.stableIngresses].sort(), stableService).toEqual(
+          manifests
+            .filter(
+              ({ kind, spec: { rules } = {} }) =>
+                kind === "Ingress" &&
+                rules.some(({ http }) => http.paths.some(({ backend }) => backend.service.name === stableService)),
+            )
+            .map(({ metadata }) => metadata.name)
+            .sort(),
+        );
+      }
+      expect(
+        routes
+          .filter(({ limit }) => limit)
+          .map(({ service, route, limit }) => `${service} ${route} ${limit}`)
+          .sort(),
+        environment,
+      ).toEqual(raised.sort());
+    }
+    expect(
+      staged.some(({ kind }) => kind === "Rollout"),
+      "the canary check above ran",
+    ).toBe(true);
+    // Helm allows 53-character release names: every upload Ingress still gets its own name.
+    const longNames = render(
+      "infrastructure/helm/platform/values.staging.yaml",
+      args.slice(args.indexOf("--values") + 2),
+      "r".repeat(53),
+    ).filter(({ kind }) => kind === "Ingress");
+    const uploadNames = longNames
+      .filter(({ metadata }) => metadata.labels["chase-sets.com/traffic-role"] === "uploads")
+      .map(({ metadata }) => metadata.name);
+    expect(uploadNames).toHaveLength(6);
+    for (const name of uploadNames) {
+      expect(name.length).toBeLessThanOrEqual(63);
+      expect(longNames.filter(({ metadata }) => metadata.name === name)).toHaveLength(1);
+    }
     expect(() =>
       render("infrastructure/helm/platform/values.staging.yaml", ["--set", "doksIngress.enabled=true"]),
     ).toThrow("component.image is required");
