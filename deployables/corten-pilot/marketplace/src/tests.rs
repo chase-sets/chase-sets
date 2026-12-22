@@ -29630,7 +29630,7 @@ fn postage_api(action: &str, body: &str) -> Response {
                 "packages":[
                     slip(1, json!({"canShip":true,"canVoid":true})),
                     slip(2, json!({"testLabel":true,"canVoid":true})),
-                    slip(3, json!({"void":"asking","voidNote":"We have not heard back about voiding order SHOP-83's label."})),
+                    slip(3, json!({"labelUrl":null,"void":"asking","voidNote":"We have not heard back about voiding order SHOP-83's label."})),
                     slip(4, json!({"state":"not-bought","labelUrl":null,"void":"refunding","voidNote":"Order SHOP-84's label was voided."}))
                 ]
             }))
@@ -30185,7 +30185,7 @@ async fn a_label_the_seller_will_not_use_is_given_back_from_its_place_in_the_lis
     // While the carrier has not answered there is no label to open or use, and nothing to press.
     let asking = row(3);
     assert!(text(&asking).contains("We have not heard back about voiding order SHOP-83"), "{asking}");
-    assert!(!asking.contains("labels.test") && !asking.contains("<form") && !text(&asking).contains("No label yet"), "{asking}");
+    assert!(!asking.contains("<form") && !asking.contains("<a ") && !text(&asking).contains("No label yet"), "{asking}");
     let gone = row(4);
     assert!(text(&gone).contains("label was voided.") && text(&gone).contains("Buy a new label"), "{gone}");
     assert!(gone.contains(&format!("/account/sales/shipments/postage?batch={batch}")) && !gone.contains("<form"), "{gone}");

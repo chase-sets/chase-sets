@@ -1575,7 +1575,8 @@ export function createChannelPostage(deps: Deps) {
                 ? { trackingIdentifier: label.trackingIdentifier }
                 : {}),
               ...(label.carrierName ? { carrierName: label.carrierName } : {}),
-              ...(label.labelDocumentUrl ? { labelUrl: label.labelDocumentUrl } : {}),
+              // Not to be used while the carrier is asked to take it back.
+              ...(label.labelDocumentUrl && asked !== "asking" ? { labelUrl: label.labelDocumentUrl } : {}),
               ...(label.providerLabelId ? { labelReference: label.providerLabelId } : {}),
               ...(label.publicTrackingUrl !== undefined ? { publicTrackingUrl: label.publicTrackingUrl } : {}),
               providerMode: operation?.provider_mode === "production" ? "production" : "test",
@@ -1888,7 +1889,7 @@ export function createChannelPostage(deps: Deps) {
         const page = stored && (stored.batchId === frozen.batch || stored.dispatchedAt) ? stored : undefined;
         const purchase = purchases.get(pkg.recordId);
         const usable = bought.state === "bought" && !page?.dispatchedAt && bought.void !== "asking";
-        const test = bought.labelUrl !== undefined && purchase?.provider_mode !== "production";
+        const test = bought.providerMode === "test";
         const slip: PackageSlip = {
           number: index + 1,
           shipTo: lead.shipTo && printed(lead.shipTo),
@@ -1917,10 +1918,10 @@ export function createChannelPostage(deps: Deps) {
       });
       const packages = slips.filter((slip): slip is PackageSlip => slip !== null);
       // Only what is returned counts, and only a real label is ready to ship.
-      const labelCount = packages.filter((slip) => slip.labelUrl && !slip.testLabel && slip.void !== "asking").length;
+      const labelCount = packages.filter((slip) => slip.labelUrl && !slip.testLabel).length;
       const omittedCount = frozen.packages.length - packages.length;
-      // The sheets print every bought label of the batch, as `labels` reads them: one per size and
-      // mode for each hundred packages, so a part always names the same packages.
+      // The sheets print every bought label of the batch not being voided, as `labels` reads them: one
+      // per size and mode for each hundred packages, so a part always names the same packages.
       const sheets: LabelSheetSummary[] = [];
       const parts = Math.max(1, Math.ceil(frozen.packages.length / labelSheetPartPackages));
       for (const size of labelSheetSizes) {
@@ -1931,6 +1932,7 @@ export function createChannelPostage(deps: Deps) {
               .slice(start, start + labelSheetPartPackages)
               .flatMap((pkg, index) =>
                 pkg.state === "bought" &&
+                pkg.void !== "asking" &&
                 pkg.labelSize === size &&
                 (purchases.get(pkg.recordId)?.provider_mode === "production" ? "production" : "test") === mode
                   ? [start + index + 1]
@@ -1967,6 +1969,7 @@ export function createChannelPostage(deps: Deps) {
     /**
      * Every bought label of one size and provider mode among one hundred of the batch's packages,
      * `part` from 1, as one PDF in package order. A batch of a hundred packages or fewer has one part.
+     * A label the carrier is asked to take back is left out.
      */
     async labels(
       access: PickAccess,
@@ -1980,6 +1983,7 @@ export function createChannelPostage(deps: Deps) {
       if (!frozen || frozen === "foreign") return null;
       const read = deps.provider?.readLabelDocument?.bind(deps.provider);
       const found = await ledger(frozen, access.accountId);
+      const voided = await voids(access.accountId, found);
       const at = now();
       const start = (part - 1) * labelSheetPartPackages;
       const labels = frozen.packages.slice(start, start + labelSheetPartPackages).flatMap((pkg) => {
@@ -1988,6 +1992,7 @@ export function createChannelPostage(deps: Deps) {
         if (
           labelSheetSize(pkg.mailpiece) !== size ||
           packageState(operation, at).state !== "bought" ||
+          voided.get(pkg.recordId) === "asking" ||
           operationMode !== mode
         )
           return [];

@@ -2583,7 +2583,10 @@ describe("voided labels", () => {
       packages: [{ state: "bought", void: "asking" }],
     });
     const documents = (await postage.documents(actor, context, preview.attempt)) as PostageDocuments;
-    expect(documents).toMatchObject({ labelCount: 0, labelsReady: false });
+    // There is no way left to print it: not its own link, not a sheet, not the sheet's address.
+    expect(documents).toMatchObject({ labelCount: 0, labelsReady: false, sheets: [] });
+    expect(documents.packages[0]).not.toHaveProperty("labelUrl");
+    expect(await postage.labels(actor, context, preview.attempt, "4x6", "production")).toEqual({ error: "no_labels" });
     expect(documents.packages[0]).toMatchObject({
       void: "asking",
       voidNote: "We have not heard back about voiding order order-1's label. Do not use it. We will keep asking.",
@@ -2596,7 +2599,10 @@ describe("voided labels", () => {
     expect(await postage.settleVoids()).toEqual({ checked: 1, failed: 0 });
     // The carrier kept the label, so it is the seller's to use again.
     const kept = await slipOf(test, preview.attempt);
-    expect(kept).toMatchObject({ state: "bought", void: "refused", canShip: true });
+    expect(kept).toMatchObject({ state: "bought", void: "refused", canShip: true, labelUrl: expect.any(String) });
+    expect(((await postage.documents(actor, context, preview.attempt)) as PostageDocuments).sheets).toMatchObject([
+      { size: "4x6", mode: "production", count: 1 },
+    ]);
     expect(kept.voidNote).toBe("USPS did not take back order order-1's label. You can still ship with it.");
     expect(kept).not.toHaveProperty("canVoid");
     expect(await packages.ship(actor, context, ship)).toEqual({ shipped: 1, left: [] });

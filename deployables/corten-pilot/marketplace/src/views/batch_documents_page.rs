@@ -180,12 +180,12 @@ pub fn BatchDocumentsPage<'a>(
                                 <li id={slip.package_id.as_deref().map(LabelRowId)}>
                                     <span>{package_name(t, slip, documents.package_count)}</span>
                                     if let Some(note) = &slip.void_note { <p class={Note}>{note}</p> }
-                                    if let Some(href) = slip.label_url.as_ref().filter(|_| slip.void.as_deref() != Some("asking")) {
+                                    if let Some(href) = &slip.label_url {
                                         if slip.test_label { <strong class={Test}>{t.postage_docs_test_label()}</strong> }
                                         <a href={href} target="_blank" rel="noopener">{t.postage_open_label()}</a>
                                     } else if slip.void.is_none() {
                                         <span class={Muted}>{t.postage_docs_no_label()}</span>
-                                    } else if slip.label_url.is_none() && can_ship {
+                                    } else if can_ship && slip.void.as_deref() != Some("asking") {
                                         <a href={url::Postage{batch:Some(&documents.attempt)}}>{t.postage_docs_buy_again()}</a>
                                     }
                                     if let Some(package_id) = &slip.package_id {
