@@ -26,7 +26,7 @@ describe("synthetic staged-import-floor-protocol-budget (not provider qualificat
       { costMs: 185001 },
       { leaseExpiresAt: 215000 },
       { policyRemainingMs: 185000 },
-      { dispatchDeadlineMs: 600001 },
+      { dispatchDeadlineMs: 900001 },
       { costMs: Infinity },
     ])
       expect(() =>

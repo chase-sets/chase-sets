@@ -14,6 +14,7 @@ import {
 import type { ChannelSyncRun } from "../../tcgplayer-csv/domain/contracts";
 import type { ClaimedReservationRunSettlement } from "../../outbound-sync/domain/contracts";
 import { assertConnectorRunSettlement } from "../../connector-feed/domain/run-settlement";
+import { recordedTcgplayerMoveToLiveQualification } from "../domain/tcgplayer-move-to-live-qualification";
 import { tcgplayerStagedImportRunSettlement } from "../domain/tcgplayer-staged-import-executor";
 import {
   continuationSentinel,
@@ -372,6 +373,83 @@ describe("Move to Live after a proven Staged bracket", () => {
       expect(() =>
         assertChannelSyncRunSettlement(moved, { ...report.runSettlement, context: null, toState: "applied" }),
       ).toThrow();
+  });
+
+  describe("on the recorded founder qualification", () => {
+    // The stand-in's staged record has its own digest; everything else is the recorded record unchanged.
+    const recorded = {
+      ...(recordedTcgplayerMoveToLiveQualification as Record<string, unknown>),
+      stagedCaptureDigest: "e".repeat(64),
+    };
+    const answer = (update: readonly unknown[], extra: Record<string, unknown> = {}) =>
+      JSON.stringify({ Success: [], Warning: [], Error: [], Update: update, ...extra });
+    const item = (sku: number) => ({ ProductConditionId: sku, Message: "x".repeat(140) });
+
+    it("sends the observed form and proves the move", async () => {
+      const f = await moving({ moveQualification: recorded });
+      provider.state.moveBody = answer([item(101)]);
+      expect((await f.run()).outcome).toBe("ok");
+      expect([...provider.state.moves[0]!.entries()]).toEqual([
+        ["scope", "3"],
+        ["connectionId", ""],
+        ["stagedPricingUploadId", continuationSentinel],
+        ["type", "Pricing"],
+      ]);
+      expect(f.decisions).toMatchObject([{ kind: "live", liveReadback: { kind: "applied" } }]);
+    });
+
+    it("accepts the answer of a full 500-row batch, which is larger than a staging acknowledgement", async () => {
+      const f = await moving({ moveQualification: recorded });
+      provider.state.moveBody = answer(Array.from({ length: 500 }, (_, index) => item(1_000_000 + index)));
+      expect(provider.state.moveBody.length).toBeGreaterThan(65_536);
+      expect(provider.state.moveBody.length).toBeLessThan(94_840);
+      expect((await f.run()).outcome).toBe("ok");
+      expect(f.decisions).toMatchObject([{ kind: "live", liveReadback: { kind: "applied" } }]);
+    });
+
+    it("holds the move unknown when a list the window never saw filled names a listing", async () => {
+      for (const list of ["Success", "Warning", "Error"]) {
+        Object.assign(provider.state, standInProvider().state);
+        const f = await moving({ moveQualification: recorded });
+        provider.state.moveBody = answer([], { [list]: [item(101)] });
+        expect((await f.run()).outcome).toBe("unknown");
+        expect(f.decisions).toEqual([]);
+      }
+    });
+  });
+
+  it("reads a Live export larger than the store the qualification measured", async () => {
+    const { liveReadback, ...record } = syntheticMoveQualification();
+    const f = await moving({
+      moveQualification: { ...record, liveReadback: { ...liveReadback, maxBytes: 1, maxRecords: 1 } },
+    });
+    expect((await f.run()).outcome).toBe("ok");
+    expect(f.decisions).toMatchObject([{ kind: "live", liveReadback: { kind: "applied" } }]);
+  });
+
+  it("gives every export read of the reservation room for a two-minute answer", async () => {
+    const f = await moving();
+    let reads = 0;
+    for (const path of ["/Admin/Pricing/DownloadStagedInventoryExportCSV", "/Admin/Pricing/DownloadMyExportCSV"])
+      f.settings.beforeSend.set(path, () => {
+        // The basis read runs before the dispatch and has its own time.
+        reads += 1;
+        if (reads > 1) f.advance(110_000);
+      });
+    expect((await f.run()).outcome).toBe("ok");
+    expect(reads).toBe(4);
+    expect(provider.state.log).toEqual([...bracket, move, liveRead]);
+    expect(f.decisions).toMatchObject([{ kind: "live", liveReadback: { kind: "applied" } }]);
+  });
+
+  it("gives the one Live reconciliation read the same room", async () => {
+    const f = await moving();
+    provider.state.liveReadStatus.set(1, 503);
+    expect((await f.run()).outcome).toBe("unknown");
+    f.settings.beforeSend.set("/Admin/Pricing/DownloadMyExportCSV", () => f.advance(120_000));
+    await f.restart();
+    expect(provider.state.log).toEqual([...bracket, move, liveRead, liveRead]);
+    expect(f.decisions).toMatchObject([{ kind: "live", liveReadback: { kind: "applied" } }]);
   });
 
   it("stops at Staged-applied without the move stage, so nothing reaches Live", async () => {

@@ -48,6 +48,7 @@ export {
   createTcgplayerStagedImportExecutor,
   tcgplayerStagedImportRunSettlement,
 } from "./features/connector-client/domain/tcgplayer-staged-import-executor";
+export { createRecordedTcgplayerMoveToLiveStage } from "./features/connector-client/domain/tcgplayer-move-to-live-qualification";
 export type {
   StagedImportSend,
   StagedImportPreparation,

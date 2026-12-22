@@ -26,12 +26,13 @@ import {
   type StagedImportReconciliationRead,
   type StagedImportSend,
 } from "./staged-import-dispatch";
-import type { StagedImportCapturePlan } from "./staged-import-fit";
+import { stagedImportDispatchDeadlineMaxMs, type StagedImportCapturePlan } from "./staged-import-fit";
 import { isLiveExportAuthorityRequest, tcgplayerLiveExportAuthority } from "./live-export-authority";
 import {
   deriveTcgplayerLiveMoveExpectedState,
   deriveTcgplayerLiveMoveReadbackVerdict,
   parseTcgplayerLiveMoveRead,
+  tcgplayerLiveMoveReadbackCeilings,
   type TcgplayerLiveMoveExpectedState,
   type TcgplayerLiveMoveRead,
   type TcgplayerLiveMoveReadbackAuthority,
@@ -40,6 +41,7 @@ import {
 import {
   TcgplayerMoveToLiveQualificationError,
   tcgplayerMoveToLiveAuthority,
+  tcgplayerMoveToLiveHopCeilingMs,
   type TcgplayerMoveToLiveAcknowledgement,
   type TcgplayerMoveToLiveQualification,
   type TcgplayerMoveToLiveStage,
@@ -137,8 +139,8 @@ export type TcgplayerStagedImportExecutorPorts = Pick<ConnectorExecutorPorts, "c
     providerOrigin?: string;
     /**
      * The Move to Live after a proven bracket. Absent, a proven bracket settles Staged-applied and nothing
-     * reaches Live. Built only by createTcgplayerMoveToLiveStage, which the qualified host cannot do until
-     * a founder window records the Move to Live qualification. Issue: https://github.com/chase-sets/chase-sets/issues/12495
+     * reaches Live. Built only by createTcgplayerMoveToLiveStage, on the qualified host from the recorded
+     * founder qualification alone. Issue: https://github.com/chase-sets/chase-sets/issues/12495
      */
     moveToLive?: TcgplayerMoveToLiveStage;
   }>;
@@ -542,13 +544,13 @@ async function acknowledgeMove(response: Response, expected: TcgplayerMoveToLive
 }
 
 /**
- * Reads a fresh Live export within the qualified limits. The authority is judged from the request this
+ * Reads a fresh Live export within the readback ceilings; the qualified sizes describe one seller's store, so
+ * they bound nobody else's. The authority is judged from the request this
  * executor actually sent; anything but a complete CSV body under the pinned Live header is unread, never proof.
  */
 async function readLiveExport(
   sent: Request,
   response: Response,
-  qualification: TcgplayerMoveToLiveQualification,
 ): Promise<Readonly<{ post: TcgplayerLiveMoveRead; authority: TcgplayerLiveMoveReadbackAuthority }>> {
   const contentType = response.headers.get("content-type") ?? "";
   const authority: TcgplayerLiveMoveReadbackAuthority = {
@@ -564,7 +566,7 @@ async function readLiveExport(
   }
   let bytes: Uint8Array | null;
   try {
-    bytes = await boundedResponseBody(response, qualification.liveReadback.maxBytes);
+    bytes = await boundedResponseBody(response, tcgplayerLiveMoveReadbackCeilings.maxBytes);
   } catch (error) {
     return {
       post: {
@@ -582,7 +584,7 @@ async function readLiveExport(
     } catch {
       return { post: { kind: "unread", reason: "unreadable-readback" }, authority };
     }
-    return { post: parseTcgplayerLiveMoveRead(csv, qualification.liveReadback.maxRecords), authority };
+    return { post: parseTcgplayerLiveMoveRead(csv, tcgplayerLiveMoveReadbackCeilings.maxRecords), authority };
   } finally {
     bytes.fill(0);
   }
@@ -688,7 +690,7 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
     const liveRequest = request(liveReadUrl);
     try {
       response = await staged.read(liveRequest, {
-        maximumDurationMs: moveStage.qualification.hops.liveRead.maximumDurationMs,
+        maximumDurationMs: tcgplayerMoveToLiveHopCeilingMs(moveStage.qualification, "liveRead"),
         platformReadMs,
         parsingMs,
         reportMs,
@@ -698,7 +700,7 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
         return decide(unread("authority-unavailable"));
       return null;
     }
-    const live = await readLiveExport(liveRequest, response, moveStage.qualification);
+    const live = await readLiveExport(liveRequest, response);
     return decide(
       deriveTcgplayerLiveMoveReadbackVerdict({
         expected,
@@ -717,7 +719,7 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
       ["delist", "delist"],
     ],
     unit: "reservation",
-    dispatchDeadlineMs: 600_000,
+    dispatchDeadlineMs: moveStage ? stagedImportDispatchDeadlineMaxMs : 600_000,
     providerRequests: "tcgplayer-staged-import",
     providerOrigin: origin,
     stagedBasis: Object.freeze({ ...stagedImportReadUrls(origin), header: qualification.readbackHeader }),
@@ -800,12 +802,12 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
                     {
                       requestId: stagedImportRequestId("move"),
                       kind: "live-mutation" as const,
-                      maximumDurationMs: moveStage.qualification.hops.move.maximumDurationMs,
+                      maximumDurationMs: tcgplayerMoveToLiveHopCeilingMs(moveStage.qualification, "move"),
                     },
                     {
                       requestId: stagedImportRequestId("liveRead"),
                       kind: "live-read" as const,
-                      maximumDurationMs: moveStage.qualification.hops.liveRead.maximumDurationMs,
+                      maximumDurationMs: tcgplayerMoveToLiveHopCeilingMs(moveStage.qualification, "liveRead"),
                     },
                   ]
                 : []),
@@ -960,11 +962,7 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
         moveStage.qualification.acknowledgement,
       );
       const liveRequest = request(liveReadUrl);
-      const live = await readLiveExport(
-        liveRequest,
-        await staged.send(stagedImportRequestId("liveRead"), liveRequest),
-        moveStage.qualification,
-      );
+      const live = await readLiveExport(liveRequest, await staged.send(stagedImportRequestId("liveRead"), liveRequest));
       // An unusable Live read proves nothing either way: the move stays unknown until one Live reconciliation read.
       if (live.post.kind !== "read") return unknown();
       return ports.settle(unit, run, {
