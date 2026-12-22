@@ -8,7 +8,7 @@ import { createEventStoreWakeNotificationConfigForSourceContext } from "@chase-s
 import { centsToMoneyAmount, moneyToCents } from "@chase-sets/primitives/money";
 import type { AccountId, LedgerEntryId } from "@chase-sets/primitives/typed-ids";
 import { normalizeCurrencyCode } from "../../../support/runtime-support/common";
-import { walletSpendableBalanceAmount } from "../domain/domain";
+import { walletSpendableBalanceAmount, type WalletState } from "../domain/domain";
 import { createWalletRuntime, type WalletServices } from "./runtime";
 
 /**
@@ -33,6 +33,12 @@ const LABEL_HOLD_TTL_MS = 24 * 60 * 60 * 1000;
 const holdId = (purchase: LabelPurchase) => `hold_channel_label_${purchase.operationId}`;
 const entryId = (purchase: LabelPurchase) => `led_channel_label_${purchase.operationId}` as LedgerEntryId;
 
+/** A purchase's holds, oldest first. It has more than one only when an earlier one expired. */
+const holdsOf = (state: WalletState, purchase: LabelPurchase) =>
+  state.spendHolds.filter((hold) => hold.holdId === holdId(purchase) || hold.holdId.startsWith(`${holdId(purchase)}_`));
+const activeHoldOf = (state: WalletState, purchase: LabelPurchase) =>
+  holdsOf(state, purchase).find((hold) => hold.status === "active");
+
 /**
  * Pays for a seller's channel labels from their wallet's available balance. The full price is held
  * before a label is bought, never part of it, and becomes the charge in the same commit that ends
@@ -51,12 +57,22 @@ export function createChannelLabelFunding(
         currency: (state.currencyCode ?? "usd").toUpperCase(),
       };
     },
+    /**
+     * Holds the full price. A hold that expired is replaced by a new one, so a purchase is only ever
+     * made on money held for it. One whose money was returned or charged is never funded again.
+     */
     async reserve(purchase: LabelPurchase): Promise<"held" | "insufficient" | "unavailable"> {
       const placedAt = now();
+      const state = await wallets.loadWalletState(purchase.sellerAccountId as AccountId);
+      const holds = holdsOf(state, purchase);
+      const active = activeHoldOf(state, purchase);
+      const charged = state.entries.some((entry) => entry.ledgerEntryId === entryId(purchase));
+      if (charged || (!active && holds.some((hold) => hold.releaseReason !== "expired"))) return "unavailable";
+      const nextId = holds.length ? `${holdId(purchase)}_${holds.length}` : holdId(purchase);
       const held = await wallets.reserveSpendHold(
         {
           accountId: purchase.sellerAccountId as AccountId,
-          holdId: holdId(purchase),
+          holdId: active?.holdId ?? nextId,
           amount: centsToMoneyAmount(purchase.amountCents),
           currencyCode: normalizeCurrencyCode(purchase.currency),
           placedAt: placedAt.toISOString(),
@@ -76,10 +92,11 @@ export function createChannelLabelFunding(
     ) {
       // A test label costs nothing, even one finished after the shop began buying real labels.
       if (label.providerMode === "test") return this.release(purchase);
+      const state = await wallets.loadWalletState(purchase.sellerAccountId as AccountId);
       await wallets.chargeSpendHold(
         {
           accountId: purchase.sellerAccountId as AccountId,
-          holdId: holdId(purchase),
+          holdId: activeHoldOf(state, purchase)?.holdId ?? holdId(purchase),
           ledgerEntryId: entryId(purchase),
           amount: centsToMoneyAmount(label.postageAmountCents ?? purchase.amountCents),
           currencyCode: normalizeCurrencyCode(label.postageCurrency ?? purchase.currency),
@@ -92,12 +109,12 @@ export function createChannelLabelFunding(
     },
     async release(purchase: LabelPurchase) {
       // Most purchases that close never held anything, and the seller may not have a wallet yet.
-      const { spendHolds } = await wallets.loadWalletState(purchase.sellerAccountId as AccountId);
-      if (!spendHolds.some((hold) => hold.holdId === holdId(purchase) && hold.status === "active")) return;
+      const active = activeHoldOf(await wallets.loadWalletState(purchase.sellerAccountId as AccountId), purchase);
+      if (!active) return;
       await wallets.releaseSpendHold(
         {
           accountId: purchase.sellerAccountId as AccountId,
-          holdId: holdId(purchase),
+          holdId: active.holdId,
           reason: "label-purchase-failed",
           releasedAt: now().toISOString(),
         },

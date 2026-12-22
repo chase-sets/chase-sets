@@ -1097,10 +1097,11 @@ export function createChannelPostage(deps: Deps) {
     const yieldClaim = () => operations.release(claim).catch(() => {});
     if (halted()) return yieldClaim();
     const funds = hold(access, claim.operation_id, pkg);
-    // Closing returns the money first, and only while this request still holds the purchase. If the
-    // wallet does not answer, the purchase stays reserved, so the next request returns it instead.
+    // Closing returns the money first, and only while this request still holds the purchase. The
+    // reason is recorded before that: from then on any request only finishes closing it, so a label
+    // is never bought on money being returned, however long the wallet takes to answer.
     const close = async (closedReason: string, from: "reserved" | "invoking" = "reserved") => {
-      if (!(await operations.transition({ claim, from, to: "reserved", providerInvoked: false }))) return;
+      if (!(await operations.transition({ claim, from, to: "reserved", providerInvoked: false, closedReason }))) return;
       try {
         await funding.release(funds);
       } catch {
@@ -1114,6 +1115,7 @@ export function createChannelPostage(deps: Deps) {
         completedAt: now().toISOString(),
       });
     };
+    if (claim.closed_reason) return close(claim.closed_reason);
     if (!usable) return close(plan as "order-unavailable" | "order-changed");
     // Every other order in the package is fenced before anything is bought: while the package's
     // purchase holds, no other label can be bought for any of its orders, here or in another batch.
@@ -1268,22 +1270,6 @@ export function createChannelPostage(deps: Deps) {
   }
 
   /**
-   * Whether a label may still be bought on this purchase's money: its hold stands, or the hold has
-   * expired and the wallet covers the price again.
-   */
-  async function stillFunded(funds: LabelFundingHold) {
-    try {
-      if ((await funding.reserve(funds)) === "held") return true;
-      const source = await funding.source(funds.sellerAccountId);
-      return (
-        source.kind === "wallet" && source.currency === funds.currency && source.availableCents >= funds.amountCents
-      );
-    } catch {
-      return false;
-    }
-  }
-
-  /**
    * Settles a purchase whose outcome is unknown, on the one shipment it was buying. A label on it,
    * with or without tracking, was bought. Otherwise that same shipment is bought again, which the
    * provider refuses to do twice; any other answer leaves it checking. Time never decides it.
@@ -1307,7 +1293,8 @@ export function createChannelPostage(deps: Deps) {
         pkg.orders.map((order) => order.recordId),
       );
       if (!ready || typeof (await current(pkg, ready)) !== "object") return undefined;
-      if (!(await stillFunded(hold(access, claim.operation_id, pkg)))) return undefined;
+      // Its money must still be held. A hold that expired is placed again if the wallet covers it.
+      if ((await funding.reserve(hold(access, claim.operation_id, pkg))) !== "held") return undefined;
       return labelOf(
         providerShipmentId,
         await provider.buyUspsShipment!({
