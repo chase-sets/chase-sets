@@ -503,6 +503,10 @@ const nativeCrateCiSelectorFiles = new Set([
   "scripts/lib/native-crate-test-scope.mjs",
   "scripts/native-crate-test-scope.test.mjs",
 ]);
+const nativeCrateSourcePatterns = [
+  /^bounded-contexts\/(?:.+\/)?(?:native|[^/]+-native)(?:\/|$)/,
+  /^infrastructure\/(?:.+\/)?native(?:\/|$)/,
+];
 const exposurePosturePatterns = {
   "public-marketplace-launch": [
     /^scripts\/marketplace-(?:launch|production|promotion|public-presence)/,
@@ -699,7 +703,10 @@ export function classifyChanges({
   const nativeCrateCiOnly =
     normalizedFiles.includes(".github/workflows/platform-pr.yml") &&
     normalizedFiles.some((filePath) => nativeCrateCiSelectorFiles.has(filePath)) &&
-    normalizedFiles.every((filePath) => nativeCrateCiOnlyFiles.has(filePath));
+    normalizedFiles.every(
+      (filePath) =>
+        nativeCrateCiOnlyFiles.has(filePath) || nativeCrateSourcePatterns.some((pattern) => pattern.test(filePath)),
+    );
 
   for (const filePath of normalizedFiles) {
     catalogUatSyntheticChanged ||= matchesAny(filePath, catalogUatSyntheticPatterns);
