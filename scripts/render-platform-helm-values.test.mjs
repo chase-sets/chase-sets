@@ -31,6 +31,11 @@ import {
   syncPlatformHelmValues,
 } from "./render-platform-helm-values.mjs";
 import { PROVIDER_WEBHOOK_PATHS } from "./provider-webhook-paths.mjs";
+import {
+  contextEnvironmentToken,
+  hostContexts,
+  isNativeSharedGroupName,
+} from "../deployables/platform-worker/src/native-shared-groups.ts";
 
 const repoRoot = path.resolve(".");
 
@@ -779,6 +784,24 @@ describe("render platform Helm values", () => {
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.production.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(componentUsesDatabaseSecret({ ...baselineWorker, env: stagingWorker.env })).toBe(true);
+  });
+
+  it.each([
+    ["staging", buildPlatformHelmStagingValues],
+    ["production", buildPlatformHelmProductionValues],
+  ])("binds every context the %s worker's listed native groups read or write", (_environment, build) => {
+    const { env } = build().components["platform-worker"];
+    const value = (name) => env.find((entry) => entry.name === name)?.value;
+    const groups = value("WORKER_NATIVE_PROJECTION_GROUPS").split(",");
+    expect(groups.filter((name) => !isNativeSharedGroupName(name))).toEqual([]);
+    // A listed group whose binding is missing would stay on TypeScript, which looks healthy from a release.
+    const picker = value("WORKER_DISCOVERY_PICKER_HOST") === "native";
+    const required = ["catalog", "discovery", ...hostContexts(picker, groups)].map(
+      (context) => `BOOTSTRAP_DATABASE_URL_${contextEnvironmentToken(context)}`,
+    );
+    const bound = env.filter((entry) => entry.name.startsWith("BOOTSTRAP_DATABASE_URL_"));
+    expect(bound.map((entry) => entry.name).sort()).toEqual(required.sort());
+    for (const entry of bound) expect(entry).toEqual({ name: entry.name, secret: true, secretKey: entry.name });
   });
 
   it("renders a staging-only DOKS worker overlay with representative wake headroom", () => {
