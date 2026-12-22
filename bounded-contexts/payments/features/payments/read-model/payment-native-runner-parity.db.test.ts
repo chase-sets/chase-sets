@@ -484,6 +484,10 @@ it.skipIf(!config)(
         await payment("-failed", "pay_f", failure);
         await payment("-captured", "pay_f", { processorStatus: "succeeded", capturedAt: day(3) });
         await payment("-refunded", "pay_f", refundOf(12.5, day(4), { orderId: "ord_pay_f" }));
+        // A full refund recorded before cumulative tracking has only its amount.
+        await created("pay_l");
+        await payment("-captured", "pay_l", { processorStatus: "succeeded", capturedAt: day(3) });
+        await payment("-refunded", "pay_l", { processorStatus: "succeeded", refundedAt: day(4), amount: "12.50" });
         await created("pay_g", { orderIds: [] });
         await payment("-cancelled", "pay_g", { cancelledAt: "2026-12-02T02:00:00+02:00" });
         await created("pay_h", { orderIds: ["ord_h", 7] });
@@ -538,6 +542,7 @@ it.skipIf(!config)(
           failure_code: null,
           order_refunded_amounts: [],
         });
+        expect(await page("pay_l")).toMatchObject({ status: "refunded", refunded_amount: 12.5 });
         expect(await page("pay_g")).toMatchObject({ status: "cancelled" });
         expect(await linked("pay_g")).toEqual([]);
         expect(await page("pay_h")).toMatchObject({ status: "disputed", failure_code: "needs_response" });
@@ -716,31 +721,31 @@ it.skipIf(!config)(
 
 const RECEIPTS = [
   "empty=applied 0 0",
-  "a=applied 25 23",
+  "a=applied 28 26",
   "b-incumbent=1",
-  "b-native=applied 27 1",
+  "b-native=applied 30 1",
   "f-steps=reset,completed",
   "f-incumbent=completed",
   'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
   "f-current=current",
-  "f-after=applied 27 0",
+  "f-after=applied 30 0",
   "g-steps=reset,completed",
-  "g-after=applied 27 0",
+  "g-after=applied 30 0",
   "h-rebuild=recovery stalled",
-  "d=applied 39 12",
+  "d=applied 42 12",
   'd-blocked=[["payments.payment-pay_g",0],["payments.payment-pay_h",0],["payments.payment-pay_q1",0],["payments.payment-pay_q2",1],["payments.payment-pay_q3",0],["payments.payment-pay_q4",0],["payments.payment-pay_q5",0],["payments.payment-pay_q6",0],["payments.payment-pay_q7",0],["payments.payment-pay_q8",0]]',
   "d-retry=still blocked",
   "d-retry-none=already resolved",
   "d-retry-incumbent=still-blocked",
   "c-native=page refused",
   "c-incumbent=1",
-  "c-resume=applied 40 0",
+  "c-resume=applied 43 0",
   "o-native=page refused",
   "o-incumbent=1",
-  "o-resume=applied 41 0",
+  "o-resume=applied 44 0",
   "r-native=page refused",
   "r-incumbent=1",
-  "r-resume=applied 42 0",
+  "r-resume=applied 45 0",
   "e-steps=reset,recovery database error",
   "e-native-c=transient",
   "e-native-checkpoint=-1",

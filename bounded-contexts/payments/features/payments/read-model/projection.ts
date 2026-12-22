@@ -293,7 +293,8 @@ export function buildPaymentProjectionHandlers(db: PgQueryable): ProjectorHandle
             data.paymentId,
             data.processorStatus,
             data.refundedAt,
-            data.refundedAmount,
+            // Refunds recorded before cumulative tracking carry only `amount`, which was the cumulative figure then.
+            data.refundedAmount ?? data.amount,
             JSON.stringify(Array.isArray(data.refundedOrderAmounts) ? data.refundedOrderAmounts : []),
             event.streamVersion,
           ],
