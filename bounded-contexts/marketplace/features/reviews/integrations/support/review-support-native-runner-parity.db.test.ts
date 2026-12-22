@@ -722,10 +722,10 @@ it.skipIf(!config)(
         for (const group of groupNames) expect((await quarantineDetail(native, group)).poison).toEqual([]);
         expect(await events(native)).toEqual(kept);
         const correct = (id: string, payload: object) =>
-          source.query("UPDATE event_store_events SET payload=payload||$2::jsonb WHERE stream_id=$1 AND stream_version=1", [
-            request(id),
-            JSON.stringify(payload),
-          ]);
+          source.query(
+            "UPDATE event_store_events SET payload=payload||$2::jsonb WHERE stream_id=$1 AND stream_version=1",
+            [request(id), JSON.stringify(payload)],
+          );
         await correct("sup_t", { openedAt: day(3) });
         note("t-corrected", await pass());
         await ts();

@@ -278,11 +278,7 @@ fn ordered<T>(mut entries: Vec<(&str, T)>) -> Result<Vec<(&str, T)>, Stop> {
 
 /// The event a command decides over its stream's complete history, `None` for
 /// one that changes nothing.
-pub fn decide(
-    group: Group,
-    history: &[Fact],
-    command: &Command,
-) -> Result<Option<Decision>, Stop> {
+pub fn decide(group: Group, history: &[Fact], command: &Command) -> Result<Option<Decision>, Stop> {
     // The incumbent's stream read throws on a payload that is not an object,
     // whatever its type, before it folds anything.
     if !history.iter().all(|event| event.payload.is_object()) {
@@ -330,7 +326,9 @@ fn fold_hold(history: &[Fact]) -> Result<(BTreeMap<String, Held>, Option<String>
         let (opened, terminal) = match status {
             Status::Open => (Some(at), None),
             Status::Resolved | Status::Cancelled => (
-                requests.get(id).and_then(|previous| previous.opened.clone()),
+                requests
+                    .get(id)
+                    .and_then(|previous| previous.opened.clone()),
                 Some(at),
             ),
         };
@@ -611,7 +609,11 @@ fn disposition(reviewer: &str, facts: &[&Supported]) -> Value {
             .into_iter()
             .map(|party| party.unwrap_or("undetermined"))
             .collect();
-        let subject = if reviewer == "buyer" { "seller" } else { "buyer" };
+        let subject = if reviewer == "buyer" {
+            "seller"
+        } else {
+            "buyer"
+        };
         match parties.split_first() {
             None => ("included", "normal-completion"),
             _ if !parties.iter().all(|party| recognized(party)) => {

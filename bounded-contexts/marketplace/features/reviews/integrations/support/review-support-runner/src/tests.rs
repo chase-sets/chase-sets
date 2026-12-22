@@ -174,15 +174,60 @@ fn the_rules_are_the_incumbent_text() {
     let common = include_str!("../../../../domain/common.ts");
     let runtime = include_str!("../../../../api/runtime.ts");
     let pins = [
-        (hold_reaction, "function eventContext(", "", 0x8e19_e89f_1aee_3019),
-        (scoring_reaction, "function eventContext(", "", 0x2cfe_b1b9_e9d7_d1e7),
-        (hold, "function normalizeDirections(", "export function isReviewDirectionHeld(", 0xabcc_e7a3_d4b3_a64e),
-        (scoring, "const recognizedResponsibilities", "export function reviewScoringForAuthorRole(", 0xf1ee_c161_5c94_4636),
-        (direction, "export function decideReviewScoringForDirection(", "function ineligibleDisposition(", 0x8662_aac4_38f6_5b38),
-        (common, "export function normalizeRequiredText(", "export function normalizeOptionalText(", 0x958c_6081_0f57_cb94),
-        (common, "export function ensureIsoTimestamp(", "export function normalizeReviewStatus(", 0x952e_6409_6848_bbd8),
-        (runtime, "  async function recordReviewHold(", "  function heldError(", 0xe615_96b0_b0e2_3ffd),
-        (runtime, "    recordSupportRequestOpened: async", "    recordDeliveredShipmentReviewEligibility: async", 0xb5cf_4587_c75b_e579),
+        (
+            hold_reaction,
+            "function eventContext(",
+            "",
+            0x8e19_e89f_1aee_3019,
+        ),
+        (
+            scoring_reaction,
+            "function eventContext(",
+            "",
+            0x2cfe_b1b9_e9d7_d1e7,
+        ),
+        (
+            hold,
+            "function normalizeDirections(",
+            "export function isReviewDirectionHeld(",
+            0xabcc_e7a3_d4b3_a64e,
+        ),
+        (
+            scoring,
+            "const recognizedResponsibilities",
+            "export function reviewScoringForAuthorRole(",
+            0xf1ee_c161_5c94_4636,
+        ),
+        (
+            direction,
+            "export function decideReviewScoringForDirection(",
+            "function ineligibleDisposition(",
+            0x8662_aac4_38f6_5b38,
+        ),
+        (
+            common,
+            "export function normalizeRequiredText(",
+            "export function normalizeOptionalText(",
+            0x958c_6081_0f57_cb94,
+        ),
+        (
+            common,
+            "export function ensureIsoTimestamp(",
+            "export function normalizeReviewStatus(",
+            0x952e_6409_6848_bbd8,
+        ),
+        (
+            runtime,
+            "  async function recordReviewHold(",
+            "  function heldError(",
+            0xe615_96b0_b0e2_3ffd,
+        ),
+        (
+            runtime,
+            "    recordSupportRequestOpened: async",
+            "    recordDeliveredShipmentReviewEligibility: async",
+            0xb5cf_4587_c75b_e579,
+        ),
     ];
     let changed: Vec<_> = pins
         .iter()
@@ -202,7 +247,8 @@ fn the_rules_are_the_incumbent_text() {
         })
         .collect();
     assert!(changed.is_empty(), "{changed:#?}");
-    let version = include_str!("../../../../../../../../contracts/event-core/review-scoring-facts.ts");
+    let version =
+        include_str!("../../../../../../../../contracts/event-core/review-scoring-facts.ts");
     assert!(version.contains(&format!(
         "marketplaceReviewScoringPolicyVersion = \"{POLICY_VERSION}\" as const;"
     )));
@@ -346,7 +392,7 @@ fn a_hold_is_placed_extended_reduced_and_released() {
             "holdStartedAt": AT,
         })
     );
-    let mut rows = rows.to_vec();
+    let mut rows = Vec::from(rows);
     rows.push(resolved("sup_b", 3, json!({ "resolvedAt": LATER })));
     let (kinds, last) = run(Hold, &rows);
     assert_eq!(kinds.last(), Some(&"reduced"));
@@ -465,10 +511,7 @@ fn a_scoring_fact_replaces_its_request_and_publishes_every_fact() {
             cancelled("sup_b", 3, LATER),
         ],
     );
-    assert_eq!(
-        kinds,
-        ["v1", "v1", "none", "v1"]
-    );
+    assert_eq!(kinds, ["v1", "v1", "none", "v1"]);
     assert_eq!(
         last,
         json!({
@@ -566,7 +609,11 @@ fn scoring_follows_the_resolved_responsibilities() {
     let (_, last) = run(
         Scoring,
         &[
-            resolved("sup_1", 1, json!({ "resolvedAt": AT, "responsibility": "x" })),
+            resolved(
+                "sup_1",
+                1,
+                json!({ "resolvedAt": AT, "responsibility": "x" }),
+            ),
             opened("sup_2", 1, AT),
         ],
     );
@@ -617,9 +664,6 @@ fn request_ids_sort_as_locale_compare_does() {
     for group in [Hold, Scoring] {
         let mut stream = Vec::new();
         step(group, &mut stream, &rows[0]).unwrap();
-        assert_eq!(
-            step(group, &mut stream, &rows[1]),
-            Err(Stop::Collation)
-        );
+        assert_eq!(step(group, &mut stream, &rows[1]), Err(Stop::Collation));
     }
 }
