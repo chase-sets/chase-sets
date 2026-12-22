@@ -68,6 +68,14 @@ impl<'a, P: Projection> Target<'a, P> {
         generation_sql: String,
         started_at: Option<String>,
     ) -> Result<Self, Error> {
+        // The incumbent applies a reaction's events one to a transaction, with
+        // no cascades: each ledger row holds one event's own positions.
+        if P::REACTION
+            && (P::REPLAY.checkpoint_stride.get() != 1
+                || !matches!(P::REPLAY.cascades, Cascades::Disabled))
+        {
+            return Err(Error::Identity);
+        }
         let generation = Self::generation(&session, &generation_sql, started_at.as_deref()).await?;
         Ok(Self {
             session,
@@ -346,7 +354,8 @@ impl<'a, P: Projection> Target<'a, P> {
             bounded,
         )
         .with_allowance(allowance)
-        .with_source(self.source.map(|s| (s, row)));
+        .with_source(self.source.map(|s| (s, row)))
+        .reacting(P::REACTION);
         let applied = self.projection.apply(&mut handler, row).await;
         let refreshed = handler.refreshed();
         let result = applied.and_then(|()| handler.finish());

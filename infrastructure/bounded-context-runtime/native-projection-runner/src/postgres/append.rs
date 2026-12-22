@@ -1,0 +1,360 @@
+//! What a reaction's command does through the incumbent's aggregate repository:
+//! read one complete stream of the target context, then append the events it
+//! decided at the version it read. Both run on the group's own target
+//! transaction, as the incumbent's projection-aware pool runs them in a
+//! savepoint of it, so the events, the ledger row that records their positions
+//! and the checkpoint commit or roll back together.
+//!
+//! Not here: owner predicates, configuration grants and request terminals. A
+//! context whose event store enrols any of those needs them added before a
+//! reaction appends to it.
+use super::{
+    Error, Handler,
+    handler::{STREAM_PAGE, next_version},
+    source::{Audit, STREAM, fact},
+};
+use crate::{Fact, js, time};
+use serde_json::{Value, json};
+use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio_postgres::types::ToSql;
+
+/// `EVENT_STORE_GLOBAL_APPEND_ADVISORY_LOCK_KEY`. Appenders share it; a
+/// catch-up read takes it exclusively before it captures the horizon.
+const APPEND_LOCK: i64 = -8_041_932_795_057_830_931;
+/// `EVENT_STORE_MAX_PAYLOAD_BYTES`.
+const PAYLOAD_LIMIT: usize = 64 * 1024;
+/// `EVENT_STORE_WAKE_NOTIFICATION_MAX_PAYLOAD_BYTES`.
+const WAKE_LIMIT: usize = 4 * 1024;
+
+const ENSURE_HEAD: &str = "INSERT INTO event_store_streams (stream_id, current_version, updated_at) VALUES ($1, 0, $2::text::timestamptz) ON CONFLICT (stream_id) DO NOTHING";
+const LOCK_HEAD: &str =
+    "SELECT current_version FROM event_store_streams WHERE stream_id = $1 FOR UPDATE";
+const SHARE_APPEND: &str = "SELECT pg_advisory_xact_lock_shared($1::bigint)";
+/// 122 random bits per event from the server's strong source; an id uses 80.
+const RANDOM: &str = "SELECT gen_random_uuid()::text FROM generate_series(1, $1::int4)";
+const INSERT: &str = "INSERT INTO event_store_events (event_id, stream_id, stream_version, tenant_id, stream_context_name, stream_category, event_type, payload, metadata, occurred_at, recorded_at, performed_by_user_id, for_account_id, trace_id, span_id, parent_span_id, trace_state) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text::jsonb, '{}'::jsonb, $9::text::timestamptz, $9::text::timestamptz, $10, $11, $12, $13, $14, $15) RETURNING global_position";
+const MOVE_HEAD: &str = "UPDATE event_store_streams SET current_version = $2, updated_at = $3::text::timestamptz WHERE stream_id = $1";
+const NOTIFY: &str = "SELECT pg_notify('platform_event_store_commits', $1)";
+
+static COMMIT_WAKES: OnceLock<Vec<String>> = OnceLock::new();
+
+/// Set once by the host before its first pass: the contexts whose appends
+/// notify the wake relay, which the incumbent decides from its registry and
+/// environment. Unset, an append notifies nobody and consumers find it on
+/// their next poll. Returns false if it was already set.
+pub fn commit_wakes(contexts: Vec<String>) -> bool {
+    COMMIT_WAKES.set(contexts).is_ok()
+}
+
+/// One event a command decided. Its payload is stored as `JSON.stringify`
+/// renders it, so a number read from a stored fact is written as the
+/// incumbent writes it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Decided {
+    pub kind: &'static str,
+    pub payload: Value,
+}
+
+/// The `EventStoreContext` a reaction gives its command: the applied fact's
+/// tenant, audit and trace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Context {
+    pub audit: Audit,
+    pub trace_id: Option<String>,
+    pub span_id: Option<String>,
+    pub parent_span_id: Option<String>,
+    pub trace_state: Option<String>,
+}
+
+impl Handler<'_> {
+    /// The aggregate repository's load: every event of a target stream from
+    /// version 1, on the open transaction. A stream with none is empty. A gap
+    /// in its versions, or a row the incumbent's mapping refuses, is the
+    /// permanent failure the incumbent throws.
+    pub async fn target_stream(&self, stream: &str) -> Result<Vec<Fact>, Error> {
+        let statement = self.prepare(STREAM).await?;
+        let mut history = Vec::new();
+        loop {
+            let from = next_version(&history)?;
+            let rows = self
+                .query(&statement, &[&stream, &from, &STREAM_PAGE])
+                .await?;
+            let full = rows.len() as i64 == STREAM_PAGE;
+            for row in &rows {
+                history.push(fact(row).ok_or(Error::Handler)?);
+            }
+            if !full {
+                next_version(&history)?;
+                return Ok(history);
+            }
+        }
+    }
+
+    /// The incumbent's `appendToStream` with the version the command loaded
+    /// (0 for a stream with no events). Deciding nothing appends nothing.
+    ///
+    /// A stream that moved since it was loaded is transient here, so the group
+    /// reads it again and decides again. The incumbent quarantines the source
+    /// stream on that race instead.
+    ///
+    /// Only a reaction may append: its ledger row records the positions.
+    pub async fn append(
+        &mut self,
+        context: &Context,
+        stream: &str,
+        loaded: i64,
+        events: &[Decided],
+    ) -> Result<(), Error> {
+        if !self.reaction() || loaded < 0 {
+            return Err(Error::State);
+        }
+        if events.is_empty() {
+            return Ok(());
+        }
+        let payloads: Vec<String> = events.iter().map(|e| js::stringify(&e.payload)).collect();
+        if payloads.iter().any(|payload| payload.len() > PAYLOAD_LIMIT) {
+            return Err(Error::Handler);
+        }
+        let ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|since| i64::try_from(since.as_millis()).ok())
+            .ok_or(Error::State)?;
+        let now = time::iso(ms).ok_or(Error::State)?;
+
+        self.run(ENSURE_HEAD, &[&stream, &now]).await?;
+        let heads = self.rows(LOCK_HEAD, &[&stream]).await?;
+        let [head] = heads.as_slice() else {
+            return Err(Error::Handler);
+        };
+        if head.try_get::<_, i64>(0).map_err(|_| Error::State)? != loaded {
+            return Err(Error::Database);
+        }
+        let count = i32::try_from(events.len()).map_err(|_| Error::State)?;
+        let randoms = self.rows(RANDOM, &[&count]).await?;
+        if randoms.len() != events.len() {
+            return Err(Error::State);
+        }
+        let ids = randoms
+            .iter()
+            .map(|row| event_id(ms, row.try_get(0).ok()?))
+            .collect::<Option<Vec<_>>>()
+            .ok_or(Error::State)?;
+
+        self.rows(SHARE_APPEND, &[&APPEND_LOCK]).await?;
+        let insert = self.prepare(INSERT).await?;
+        let audit = &context.audit;
+        let mut positions = Vec::with_capacity(events.len());
+        let mut version = loaded;
+        for ((event, payload), id) in events.iter().zip(&payloads).zip(&ids) {
+            version = version.checked_add(1).ok_or(Error::State)?;
+            let rows = self
+                .query(
+                    &insert,
+                    &[
+                        id,
+                        &stream,
+                        &version,
+                        &audit.tenant_id,
+                        &context_name(stream),
+                        &category(stream),
+                        &event.kind,
+                        payload,
+                        &now,
+                        &audit.performed_by_user_id,
+                        &audit.for_account_id,
+                        &context.trace_id,
+                        &context.span_id,
+                        &context.parent_span_id,
+                        &context.trace_state,
+                    ],
+                )
+                .await?;
+            let [row] = rows.as_slice() else {
+                return Err(Error::State);
+            };
+            positions.push(row.try_get::<_, i64>(0).map_err(|_| Error::State)?);
+        }
+        if self.run(MOVE_HEAD, &[&stream, &version, &now]).await? != 1 {
+            return Err(Error::State);
+        }
+        let waking = COMMIT_WAKES
+            .get()
+            .is_some_and(|contexts| contexts.iter().any(|c| c == context_name(stream)));
+        if waking {
+            let correlation = context.trace_id.as_deref().unwrap_or(&ids[0]);
+            if let Some(wake) = wake(stream, correlation, &now, events, &positions) {
+                // Delivered only if this transaction commits.
+                self.rows(NOTIFY, &[&wake]).await?;
+            }
+        }
+        self.record_appended(positions)
+    }
+
+    async fn run(&self, sql: &'static str, params: &[&(dyn ToSql + Sync)]) -> Result<u64, Error> {
+        let statement = self.prepare(sql).await?;
+        self.execute(&statement, params).await
+    }
+
+    async fn rows(
+        &self,
+        sql: &'static str,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<Vec<tokio_postgres::Row>, Error> {
+        let statement = self.prepare(sql).await?;
+        self.query(&statement, params).await
+    }
+}
+
+/// `streamContextName`: the text before the first dot, unless that is empty.
+fn context_name(stream: &str) -> &str {
+    match stream.split_once('.') {
+        Some((name, _)) if !name.is_empty() => name,
+        _ => stream,
+    }
+}
+
+/// `streamCategory`: the text before the last dash, unless that is empty.
+fn category(stream: &str) -> &str {
+    match stream.rsplit_once('-') {
+        Some((name, _)) if !name.is_empty() => name,
+        _ => stream,
+    }
+}
+
+/// `createId("evt")`: a ULID of the append's millisecond and 80 random bits.
+/// Those are a version 4 UUID's first 48 and last 32, all of them random.
+fn event_id(ms: i64, uuid: &str) -> Option<String> {
+    const DIGITS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let hex: String = uuid.chars().filter(|c| *c != '-').collect();
+    if hex.len() != 32 || !hex.is_ascii() {
+        return None;
+    }
+    let random = u128::from_str_radix(&format!("{}{}", &hex[..12], &hex[24..]), 16).ok()?;
+    let ms = u64::try_from(ms).ok().filter(|ms| *ms < 1 << 48)?;
+    let value = (u128::from(ms) << 80) | random;
+    let text = (0..26)
+        .rev()
+        .map(|place| char::from(DIGITS[((value >> (place * 5)) & 31) as usize]))
+        .collect::<String>();
+    Some(format!("evt_{text}"))
+}
+
+/// The commit notification the relay reads, or None where the incumbent drops
+/// one that is too long. It carries positions and types, never a payload.
+fn wake(
+    stream: &str,
+    correlation: &str,
+    now: &str,
+    events: &[Decided],
+    positions: &[i64],
+) -> Option<String> {
+    let mut kinds: Vec<&str> = Vec::new();
+    for event in events {
+        if !kinds.contains(&event.kind) {
+            kinds.push(event.kind);
+        }
+    }
+    let text = js::stringify(&json!({
+        "schemaVersion": 1,
+        "payloadVersion": 1,
+        "kind": "event-store.commit",
+        "source": "event-core-postgres",
+        "emittedAt": now,
+        "correlationId": correlation,
+        "payload": {
+            "sourceContextName": context_name(stream),
+            "streamCategory": category(stream),
+            "firstGlobalPosition": positions.first()?.to_string(),
+            "lastGlobalPosition": positions.last()?.to_string(),
+            "eventCount": events.len(),
+            "eventTypes": kinds,
+        },
+    }));
+    (text.len() <= WAKE_LIMIT).then_some(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_a_stream_as_the_event_store_does() {
+        for (stream, context, group) in [
+            ("ordering.order-ord_1", "ordering", "ordering.order"),
+            ("ordering.order-ord-1", "ordering", "ordering.order-ord"),
+            ("a.b.c", "a", "a.b.c"),
+            (".order", ".order", ".order"),
+            ("-1", "-1", "-1"),
+            ("plain", "plain", "plain"),
+        ] {
+            assert_eq!((context_name(stream), category(stream)), (context, group));
+        }
+    }
+
+    /// The first ten characters are `ulid`'s own encoding of the time.
+    #[test]
+    fn an_event_id_is_a_ulid_of_the_time_and_the_random_bits() {
+        let id = |ms, uuid: &str| event_id(ms, uuid);
+        assert_eq!(
+            id(1_469_918_176_385, "00000000-0000-4000-8000-000000000000").as_deref(),
+            Some("evt_01ARYZ6S410000000000000000")
+        );
+        assert_eq!(
+            id(1_469_918_176_385, "ffffffff-ffff-4fff-bfff-ffffffffffff").as_deref(),
+            Some("evt_01ARYZ6S41ZZZZZZZZZZZZZZZZ")
+        );
+        // The version and variant digits, and the bits between the two kept
+        // runs, are left out.
+        assert_eq!(
+            id(0, "00000000-0001-4abc-8def-012300000002"),
+            id(0, "00000000-0001-4000-b000-000000000002"),
+        );
+        assert_ne!(
+            id(0, "00000000-0001-4000-8000-000000000002"),
+            id(0, "00000000-0000-4000-8000-000000000002"),
+        );
+        for (ms, uuid) in [
+            (-1, "00000000-0000-4000-8000-000000000000"),
+            (1 << 48, "00000000-0000-4000-8000-000000000000"),
+            (0, "00000000"),
+            (0, "zzzzzzzz-0000-4000-8000-000000000000"),
+        ] {
+            assert_eq!(id(ms, uuid), None);
+        }
+    }
+
+    #[test]
+    fn a_wake_names_the_positions_and_each_type_once_and_drops_an_oversized_one() {
+        let event = |kind| Decided {
+            kind,
+            payload: json!({"buyerEmail": "kept out"}),
+        };
+        let events = [event("a.b"), event("a.c"), event("a.b")];
+        let text = wake(
+            "a.thing-1",
+            "trace",
+            "2026-01-01T00:00:00.000Z",
+            &events,
+            &[7, 8, 9],
+        );
+        let wake_text = text.unwrap();
+        assert!(!wake_text.contains("kept out"));
+        assert_eq!(
+            serde_json::from_str::<Value>(&wake_text).unwrap(),
+            json!({
+                "schemaVersion": 1, "payloadVersion": 1, "kind": "event-store.commit",
+                "source": "event-core-postgres", "emittedAt": "2026-01-01T00:00:00.000Z",
+                "correlationId": "trace",
+                "payload": {
+                    "sourceContextName": "a", "streamCategory": "a.thing",
+                    "firstGlobalPosition": "7", "lastGlobalPosition": "9",
+                    "eventCount": 3, "eventTypes": ["a.b", "a.c"],
+                },
+            })
+        );
+        let long = "t".repeat(WAKE_LIMIT);
+        assert_eq!(wake("a.thing-1", &long, "now", &events, &[7, 8, 9]), None);
+    }
+}

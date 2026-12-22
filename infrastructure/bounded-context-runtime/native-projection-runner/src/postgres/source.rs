@@ -1,4 +1,4 @@
-use super::{Error, Session};
+use super::{Error, Session, append::Context};
 use crate::{Fact, Replay};
 use chase_sets_event_core_postgres_read_model::{EventPageParam, EventPageStatement};
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -11,7 +11,7 @@ pub(crate) const STREAM: &str = "SELECT event_id, stream_id, stream_version, glo
 /// One stored row as the incumbent's `mapDbEventRow` accepts it: its read
 /// throws, failing the whole page or stream read, unless the payload is a JSON
 /// object and the metadata an object or null (read as `{}`).
-fn fact(r: &Row) -> Option<Fact> {
+pub(super) fn fact(r: &Row) -> Option<Fact> {
     let at = r.try_get::<_, DateTime<Utc>>("recorded_at").ok()?;
     let occurred = r.try_get::<_, DateTime<Utc>>("occurred_at").ok()?;
     let trace: Option<String> = r.try_get("trace_id").ok()?;
@@ -45,6 +45,9 @@ pub(crate) const PROJECTION_APPLIED: &str = "SELECT EXISTS (SELECT 1 FROM event_
 /// The stored audit and tenant of one event (the incumbent's `event.audit` and
 /// `event.tenantId`), matched by its id and global position.
 pub(crate) const AUDIT: &str = "SELECT performed_by_user_id, for_account_id, tenant_id FROM event_store_events WHERE event_id = $1 AND global_position = $2::bigint";
+
+/// `AUDIT` with the trace the incumbent's row mapping reads beside it.
+const CONTEXT: &str = "SELECT performed_by_user_id, for_account_id, tenant_id, trace_id, span_id, parent_span_id, trace_state FROM event_store_events WHERE event_id = $1 AND global_position = $2::bigint";
 
 /// The stored audit and tenant of one fact: all three columns are NOT NULL in
 /// the event store.
@@ -106,6 +109,36 @@ impl Source {
             performed_by_user_id: row.try_get(0).map_err(|_| Error::Source)?,
             for_account_id: row.try_get(1).map_err(|_| Error::Source)?,
             tenant_id: row.try_get(2).map_err(|_| Error::Source)?,
+        })
+    }
+    /// The stored audit, tenant and trace of `fact`. The incumbent reads an
+    /// empty trace field as absent. Every failure, including a missing row, is
+    /// `Error::Source`, which the group retries.
+    pub async fn context(&self, fact: &Fact) -> Result<Context, Error> {
+        let row = self
+            .0
+            .db
+            .client()
+            .query_opt(CONTEXT, &[&fact.id, &fact.position])
+            .await
+            .map_err(|_| Error::Source)?
+            .ok_or(Error::Source)?;
+        let text = |at: usize| row.try_get::<_, String>(at).map_err(|_| Error::Source);
+        let trace = |at: usize| {
+            row.try_get::<_, Option<String>>(at)
+                .map(|value| value.filter(|text| !text.is_empty()))
+                .map_err(|_| Error::Source)
+        };
+        Ok(Context {
+            audit: Audit {
+                performed_by_user_id: text(0)?,
+                for_account_id: text(1)?,
+                tenant_id: text(2)?,
+            },
+            trace_id: trace(3)?,
+            span_id: trace(4)?,
+            parent_span_id: trace(5)?,
+            trace_state: trace(6)?,
         })
     }
     pub async fn head(
