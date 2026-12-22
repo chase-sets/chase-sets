@@ -480,6 +480,8 @@ fn an_attention_link_is_the_queues_own_or_refused() {
             format!("{queue}?caseId=a%3Ab"),
         ),
         (format!("{queue}?&caseId=x&"), format!("{queue}?caseId=x")),
+        (format!("{queue}?caseId=x#"), format!("{queue}?caseId=x")),
+        (format!("{queue}?#"), queue.to_owned()),
     ] {
         assert_eq!(link(&href), Ok(built));
     }
@@ -493,14 +495,18 @@ fn an_attention_link_is_the_queues_own_or_refused() {
         format!("{queue}?other=a"),
         format!("{queue}?caseId=a+b"),
         format!("{queue}?caseId={}", "x".repeat(257)),
+        format!("{queue}#"),
         format!("{queue}#x"),
+        format!("{queue}?caseId=x##"),
+        format!("{queue}?caseId=x#y"),
         format!("https://admin.chasesets.com{queue}"),
     ] {
         assert_eq!(link(&wrong), Err(Stop::Poison("adminHref")), "{wrong}");
     }
-    for unread in [format!("{queue}?caseId=a%20"), format!("{queue}#")] {
-        assert_eq!(link(&unread), Err(Stop::Unported("adminHref")), "{unread}");
-    }
+    assert_eq!(
+        link(&format!("{queue}?caseId=a%20")),
+        Err(Stop::Unported("adminHref"))
+    );
     assert_eq!(attention_link(None), Err(Stop::Poison("adminHref")));
     assert_eq!(
         attention_link(Some(&json!(7))),

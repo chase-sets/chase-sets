@@ -229,9 +229,15 @@ pub(crate) fn attention_link(href: Option<&Value>) -> Result<String, Stop> {
         Some(Value::Array(_)) => return Err(Stop::Unported(NAME)),
         _ => return Err(Stop::Poison(NAME)),
     };
-    if href.contains('%') || href.ends_with('#') || js::length(href) > LINK_LIMIT {
+    if href.contains('%') || js::length(href) > LINK_LIMIT {
         return Err(Stop::Unported(NAME));
     }
+    // The parser drops an empty fragment after a query. After a bare path it
+    // stays in the last segment, which no route has.
+    let href = match href.strip_suffix('#') {
+        Some(link) if link.contains('?') => link,
+        _ => href,
+    };
     if href.contains(|c: char| c <= '\u{20}' || "\u{7f}\\#".contains(c)) {
         return Err(Stop::Poison(NAME));
     }
