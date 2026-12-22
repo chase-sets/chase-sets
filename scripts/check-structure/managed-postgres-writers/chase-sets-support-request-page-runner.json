@@ -4,9 +4,9 @@
   "manifest": "0044bd3a9d604700ef2df7168972ffae906055b1ec4b318b368793ef39159c03",
   "consumers": {
     "examples/support_request_page_runner_parity.rs": "c6613e490aa9207fabf9d901ce8c93ee9049e8a754deb76dee2ee93994ef7618",
-    "src/lib.rs": "51f9d28c9a1d48a29c6e2a72253faf9d1524d65b9ab902990fa18e225d7d5c35",
+    "src/lib.rs": "2c9e0870619a68d5fd7368fb5d34048652a4b5a3da6647a7c33a99787f39c9db",
     "src/postgres.rs": "68833b34aa3b61a9da5e221956fa81afbf94220bcfdb0cb11d321e3d5db361e3",
-    "src/remedy.rs": "9d5beae9f1d1de6958a17603f8ef01781bf6f7afb05fbaf4a30214fba98d4067",
+    "src/remedy.rs": "36c199733e70b8ece559036d1ce78b3fa4d72d2f3a50c230532163221f1367a5",
     "src/resolution.rs": "66e24f238312d875e7346ad646ec6628d5f9ac17c9d02ad0528ddff04a3496d7",
     "src/sql.rs": "eedbebf0cdf2d164bf02fdefbfa7e2b88db79600a0e3005811a94022ace8485e",
     "src/tests.rs": "cd1b8ab32b34e445c038ce323c1371b241b93ca1f33e35362a15c2a69a2dca4d",

@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/platform-operations/features/support-requests/integrations/source/shipment-source-runner",
+  "holds": "Binds Platform Operations' support shipment source projection to the shared runner's handler, which writes the shipments, reads a case's page and stream, and appends the return effect a shipment fact records on the case with the refund it releases.",
+  "manifest": "536c91a465f09e16b4d8699c57ecb437fa991d13c0102d7a3d55a0b3636f4980",
+  "consumers": {
+    "examples/support_shipment_source_runner_parity.rs": "bbbee9d9465983e2db7c3bdad85247bfb68f2010962746dc46c7f5b6ab92d767",
+    "src/case.rs": "67921c865dd0df01bc107dd2290005bbc57e9696af9a0d9cc29d141a81bcc4e6",
+    "src/lib.rs": "697cd8a543dcb9eb10140c1f3cb464f8dbc78175a7394a76dd63dbcb3296130a",
+    "src/postgres.rs": "6a6d6d0d6c6cde04567f2ccfa9a8a574c38a24bfd3d2f531de574e6d97a1ffdf",
+    "src/tests.rs": "28d355a158b83595c562199046687fac002f48e7532dac4f455195d08bf498a6"
+  }
+}

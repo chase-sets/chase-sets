@@ -87,7 +87,8 @@ heads, commit wakes, ledger, quarantine and the row count of every table through
 - a lost marker and an operator's rebuild, which append nothing again
 - a stream that moves under the command, and a failure after the append
 - the stalls above, and each refusal with its retry
-- 150 generated cases, and 150 more with one member of one event damaged
+- 150 generated cases, and 150 more with one member of one event damaged; 51 of
+  the 300 release a refund and none stalls
 
 The page is read as it is when the fact is applied, so a page projection that lags
 makes a milestone a no-op on either side. The group is `requiredDuringBootstrap`, so

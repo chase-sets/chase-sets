@@ -381,6 +381,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "fulfillment",
     signals: true,
   }),
+  // Signals: a return a carrier or a facility took records it on its support case, which can release the refund.
+  "shipment-source": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "support-shipment-source-projection",
+    sourceContextName: "fulfillment",
+    signals: true,
+  }),
   economics: Object.freeze({
     targetContextName: "pricing",
     projectionName: "pricing-economics-overrides-projection",

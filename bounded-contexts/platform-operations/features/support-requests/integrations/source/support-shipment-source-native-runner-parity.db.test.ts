@@ -1315,8 +1315,8 @@ it.skipIf(!config)(
         console.info("u, v: generated cases");
       });
       console.info("receipts", JSON.stringify(receipts));
-      // Each receipt is checkpoint and processed count.
-      expect(receipts).toEqual([]);
+      // An applied receipt is the checkpoint and the count of facts processed.
+      expect(receipts).toEqual(["empty=applied 0 0","a=applied 14 13","b=applied 27 12","h-incumbent=3","h-native=applied 33 3","w=applied 37 4","r-steps=reset,completed","r-incumbent=completed","r-generation={\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":1}","r-current=current","r-rebuild=reset,completed","r-rebuild-incumbent=false","r-after=applied 37 0","m-raced=applied 38 1","m-again=applied 38 0","k-refused=page refused","k-again=applied 40 2","t-bind=page refused","t-time=page refused","t-timed=applied 42 1","t-remedy=page refused","t-corrected=applied 43 1","q=applied 56 13","q-blocked=[[\"return-shipment-q10\",0],[\"return-shipment-q11\",0],[\"return-shipment-q3\",0],[\"return-shipment-q4\",0],[\"return-shipment-q5\",0],[\"return-shipment-q6\",0],[\"return-shipment-q7\",0],[\"return-shipment-q8\",0],[\"return-shipment-q9\",0],[\"shipment-q1\",1],[\"shipment-q2\",0]]","return-shipment-q4-retry=still blocked","return-shipment-q4-retry-incumbent=still-blocked","return-shipment-q3-retry=resolved","return-shipment-q3-retry-incumbent=resolved","shipment-q1-retry=resolved","shipment-q1-retry-incumbent=resolved","q-retry-none=already resolved","u=applied 156 100","u-again=applied 206 50","u-appended={\"remedy-effect-recorded\":55,\"refund-released.v1\":27}","u-blocked=38","v=0","v-again=applied 356 0","v-appended={\"remedy-effect-recorded\":58,\"refund-released.v1\":24}","v-blocked=34"]);
     } finally {
       listener.release();
       await closeMultiContextTestPools(pools);
