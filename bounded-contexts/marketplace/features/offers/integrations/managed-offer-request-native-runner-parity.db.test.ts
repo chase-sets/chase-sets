@@ -735,7 +735,35 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        "a=applied 9 8",
+        "a-outputs=[1,1,1,1,1,1,0,1]",
+        "b-incumbent=1",
+        "b-native=applied 11 1",
+        "w=applied 14 3",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 14 0",
+        "g-steps=reset,completed",
+        "g-after=applied 14 0",
+        "t-list=source refused",
+        "t-list-corrected=applied 15 1",
+        "d=applied 20 5",
+        "d-blocked=[[13,1],[14,0],[15,0]]",
+        "d-retry=still blocked",
+        "d-retry-incumbent=still-blocked",
+        "d-retry-none=already resolved",
+        "d-late-13=resolved",
+        "d-late-incumbent-13=resolved",
+        "d-late-15=resolved",
+        "d-late-incumbent-15=resolved",
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'marketplace.marketplace-managed-offer-reaction' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       listener.release();
       await closeMultiContextTestPools(pools);

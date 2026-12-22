@@ -12,8 +12,7 @@ use chase_sets_projection_runner::{
     recovery::Reset,
 };
 
-const HEAD: &str =
-    "SELECT current_version::int8 FROM event_store_streams WHERE stream_id = $1";
+const HEAD: &str = "SELECT current_version::int8 FROM event_store_streams WHERE stream_id = $1";
 
 pub async fn run_once(endpoints: Endpoints<'_>, owner: &str) -> Result<Receipt, Error> {
     postgres::run_once(ManagedOfferRequest, endpoints, owner).await
