@@ -33,7 +33,11 @@ const name = "catalog_measure_resolution_runner_parity";
 const projectionName = "catalog-product-measure-resolution";
 const key = projectionName + ":catalog:v1";
 const leaseName = "projection-group:catalog." + projectionName;
-const eventTypes = ["catalog.catalog-item.published","catalog.catalog-item.category-assigned","catalog.catalog-item.category-removed"];
+const eventTypes = [
+  "catalog.catalog-item.published",
+  "catalog.catalog-item.category-assigned",
+  "catalog.catalog-item.category-removed",
+];
 // The checkpoint the incumbent waits on before it reads an item's row.
 const itemKey = "catalog-item-projection:catalog:v1";
 const channel = "platform_event_store_commits";
@@ -225,7 +229,7 @@ async function checkpoint(db: PgQueryable) {
 // appender's own: an id must have the store's shape and an event one time.
 async function events(db: PgQueryable) {
   return (
-    await db.query<{ stream_id: string; event_type: string; payload: string; trace_id: string | null }>(
+    await db.query<{ global_position: string; stream_id: string; event_type: string; payload: string; trace_id: string | null }>(
       `SELECT global_position,stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,
         payload::text AS payload,metadata::text AS metadata,performed_by_user_id,for_account_id,trace_id,span_id,
         parent_span_id,trace_state,event_id ~ '^evt_[0-9A-HJKMNP-TV-Z]{26}$' AS minted,occurred_at=recorded_at AS one_time,
@@ -254,7 +258,7 @@ async function counts(db: PgQueryable) {
 }
 async function ledger(db: PgQueryable) {
   return (
-    await db.query(
+    await db.query<{ stream_id: string; output_global_positions: string[] | null }>(
       "SELECT projection_key,event_id,stream_id,stream_version,global_position,event_type,status,output_global_positions FROM event_subscription_applications ORDER BY global_position",
     )
   ).rows;
@@ -507,7 +511,17 @@ it.skipIf(!config)(
         expect(appended).toEqual(await events(inc));
         for (const event of appended) expect(event).toMatchObject({ minted: true, one_time: true, recent: true });
         expect(await heads(native)).toEqual(await heads(inc));
-        expect(await ledger(native)).toEqual(await ledger(inc));
+        // The incumbent publishes straight on its event store, which leaves the
+        // positions out of its ledger. The native row lists them, each on its
+        // own item's publication.
+        const streams = new Map(appended.map((event) => [event.global_position, event.stream_id]));
+        const settled = async (db: PgQueryable) =>
+          (await ledger(db)).map(({ output_global_positions: output, ...row }) => ({ ...row, listed: output !== null }));
+        expect(await settled(native)).toEqual(await settled(inc));
+        for (const row of await ledger(inc)) expect(row.output_global_positions ?? []).toEqual([]);
+        for (const row of await ledger(native))
+          for (const at of row.output_global_positions ?? [])
+            expect(streams.get(at)).toBe(publication(row.stream_id.slice("catalog.item-".length)));
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
         expect(await counts(native)).toEqual(await counts(inc));
       }
@@ -533,8 +547,7 @@ it.skipIf(!config)(
           taken.push(await probe({ step: "recover" }));
         return taken.join(",");
       };
-      const dropMarkers = () =>
-        onBoth("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
+      const dropMarkers = () => onBoth("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
       // The events still quarantined: a retry keeps the ones it settled.
       const quarantined = async () => (await quarantineDetail(native)).poison.filter((row) => row.state !== "resolved");
       const syncIncumbent = () =>
@@ -621,7 +634,7 @@ it.skipIf(!config)(
         expect((await events(native)).filter((event) => event.trace_id !== null)).toHaveLength(1);
         note(
           "a-outputs",
-          JSON.stringify((await ledger(native)).map((row) => (row.output_global_positions as string[] | null)?.length)),
+          JSON.stringify((await ledger(native)).map((row) => row.output_global_positions?.length)),
         );
         console.info("a: each allowed Product takes the first matching profile, once");
 
