@@ -318,6 +318,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "channel-connection-projection",
     sourceContextName: "channels",
   }),
+  "sync-run": Object.freeze({
+    targetContextName: "channels",
+    projectionName: "tcgplayer-csv-projection",
+    sourceContextName: "channels",
+  }),
   "checkout-supply": Object.freeze({
     targetContextName: "checkout",
     projectionName: "checkout-inventory-supply-projection",

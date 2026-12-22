@@ -463,6 +463,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-channels-sync-run-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-checkout-cart-runner"
 version = "0.1.0"
 dependencies = [
@@ -1636,6 +1649,7 @@ dependencies = [
  "chase-sets-channel-fulfillment-item-facts-runner",
  "chase-sets-channel-publication-facts-runner",
  "chase-sets-channels-connection-runner",
+ "chase-sets-channels-sync-run-runner",
  "chase-sets-checkout-cart-runner",
  "chase-sets-checkout-catalog-item-runner",
  "chase-sets-checkout-inventory-supply-runner",

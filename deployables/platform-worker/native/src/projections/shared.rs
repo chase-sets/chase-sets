@@ -253,6 +253,8 @@ groups! {
         streams: &[];
     "channel-connect" => chase_sets_channels_connection_runner,
         streams: chase_sets_channels_connection_runner::STREAM_PREFIXES;
+    "sync-run" => chase_sets_channels_sync_run_runner,
+        streams: chase_sets_channels_sync_run_runner::STREAM_PREFIXES;
     "checkout-supply" => chase_sets_checkout_inventory_supply_runner,
         streams: &[];
     "checkout-offer" => chase_sets_checkout_offer_standing_runner,
