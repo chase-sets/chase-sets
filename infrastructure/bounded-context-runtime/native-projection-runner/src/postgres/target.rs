@@ -364,10 +364,12 @@ impl<'a, P: Projection> Target<'a, P> {
         .with_source(self.source.map(|s| (s, row)));
         let applied = self.projection.apply(&mut handler, row).await;
         let refreshed = handler.refreshed();
-        self.on_rejection = match applied {
-            Err(Error::Handler) => handler.take_on_rejection(),
-            _ => None,
-        };
+        // A fact that applies clears nothing: the facts before a page's first
+        // rejection are applied again, alone, before that rejection is
+        // quarantined without calling its handler a second time.
+        if matches!(applied, Err(Error::Handler)) {
+            self.on_rejection = handler.take_on_rejection();
+        }
         let result = applied.and_then(|()| handler.finish());
         self.pass_refreshed = self.pass_refreshed.saturating_add(refreshed);
         result
