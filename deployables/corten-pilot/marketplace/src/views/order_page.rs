@@ -233,7 +233,12 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Ren
                             <p class={Strong}>{t.list_empty_orders_protection_title()}</p>
                             <p class={Muted}>{t.list_empty_orders_protection_description()}</p>
                         </div>
-                        <p><a class={Secondary} href={&home}>{t.list_browse_marketplace()}</a></p>
+                        if screen.may_view_history {
+                            <p>{p.orders_elsewhere()}</p>
+                            <p><a class={Secondary} href={crate::app::url::OrderHistory::default()}>{p.history_title()}</a></p>
+                        } else {
+                            <p><a class={Secondary} href={&home}>{t.list_browse_marketplace()}</a></p>
+                        }
                     </div>
                 } else {
                     <ul class={Cards}>

@@ -223,7 +223,7 @@ pub mod url {
     pub use categories::Category;
     pub use channels::{
         ChannelAutomaticSales, ChannelConnection, ChannelExtensionPairing, ChannelManualSync, ChannelManualSyncDownload,
-        ChannelPublication, ChannelPublications, Channels,
+        ChannelOrdersToCheck, ChannelPublication, ChannelPublications, Channels,
     };
     pub use checkout::{BuyCheckout, BuyConfirmation};
     pub use checkout_start::CheckoutStart;
@@ -1441,6 +1441,12 @@ pub mod url {
         /// A TCGplayer connection's automatic-sales switch: on or off.
         #[route("/account/channels/{id}/automatic-sales", post = crate::channels::automatic_sales)]
         pub struct ChannelAutomaticSales<'a> {
+            pub id: &'a str,
+        }
+
+        /// The seller's answer for one of a TCGplayer connection's orders to check.
+        #[route("/account/channels/{id}/orders-to-check", post = crate::channels::answer_order)]
+        pub struct ChannelOrdersToCheck<'a> {
             pub id: &'a str,
         }
 

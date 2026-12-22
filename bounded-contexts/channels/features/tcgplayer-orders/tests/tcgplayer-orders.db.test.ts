@@ -26,6 +26,7 @@ import { historyHeader } from "../domain/history-file";
 import { createTcgplayerOrderRuntime } from "../api/runtime";
 import { claimHistory, recordHistory, settleHistory } from "../read-model/history";
 import { readAutomaticSalesStatus, setSaleAbsorption } from "../read-model/absorption";
+import { answerOrderToCheck } from "../read-model/orders-to-check";
 import { tcgplayerSellerPortalUrl } from "../../outbound-sync/domain/staged-hold";
 import type { HistoricalOrder } from "../domain/history";
 import { historySummary } from "../read-model/history-summary";
@@ -744,7 +745,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
       signIn: null,
       recoveryUrl: null,
       openGaps: 0,
-      openAttention: 0,
+      toCheck: { count: 0, orders: [] },
     };
     expect(await (await app.request(url("connection-1"))).json()).toEqual(off);
     expect((await post(true)).status).toBe(403);
@@ -794,7 +795,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
       signIn: null,
       recoveryUrl: null,
       openGaps: 0,
-      openAttention: 0,
+      toCheck: { count: 0, orders: [] },
     });
     // A failed read is not a read of the seller's orders.
     await settle(0, { kind: "unreadable" });
@@ -814,11 +815,12 @@ describeDb("TCGplayer connector sale interpretation", () => {
     await db.query("UPDATE channel_connections SET status='active' WHERE connection_id='connection-1'");
     await db.query("UPDATE channel_tcgplayer_seller_bindings SET mismatch_at=now() WHERE connection_id='connection-1'");
     expect(await status()).toMatchObject({ signIn: "wrong-seller", recoveryUrl: tcgplayerSellerPortalUrl });
-    // Gaps count orders, and only this account's open order issues on this connection are counted.
+    // Gaps count orders that ask nothing of the seller; only this connection's open issues are to check.
     for (const [id, reference, connection] of [
       ["gap-a1", "GAP-A", "connection-1"],
       ["gap-a2", "GAP-A", "connection-1"],
       ["gap-b", "GAP-B", "connection-1"],
+      ["gap-waiting", "WAITING", "connection-1"],
       ["gap-other", "GAP-C", "connection-2"],
     ])
       await db.query(
@@ -839,8 +841,148 @@ describeDb("TCGplayer connector sale interpretation", () => {
          VALUES ('account-1',$1,$2,$3,1,'[]',now(),CASE WHEN $4 THEN now() END)`,
         [connection, reference, reason, resolved],
       );
-    expect(await status()).toMatchObject({ openGaps: 2, openAttention: 2 });
+    expect(await status()).toMatchObject({
+      openGaps: 1,
+      toCheck: {
+        count: 2,
+        orders: [
+          { orderNumber: "GAP-A", soldAt: null, reasons: ["refused"], items: [], moreItems: 0 },
+          { orderNumber: "GAP-B", soldAt: null, reasons: ["in-check"], items: [], moreItems: 0 },
+        ],
+      },
+    });
     expect(await readAutomaticSalesStatus(db, { accountId: "account-2", connectionId: "connection-1" })).toBeNull();
+  });
+  it("orders to check: names each item from the seller's own export and settles an order the seller handled by hand", async () => {
+    const at = historyClock(2 * 3_600_000);
+    // The sold-out SKU already left the newest export, so the one before it still names the item.
+    await seedLiveSnapshot(1, at(-7200), "connector-captured");
+    await seedLiveSnapshot(2, at(-3600), "connector-captured");
+    await pools.channels.query(
+      `INSERT INTO channel_inventory_snapshot_rows
+        (snapshot_id,snapshot_generation,connection_id,provider_key,surface,external_key,condition_text,total_quantity,
+         pending_quantity_delta,price_amount_text,price_amount_minor,currency,reference_columns,row_number,ingested_at,
+         captured_at,captured_at_source)
+       VALUES ('cisn_absorption_1',1,'connection-1','tcgplayer','live','product:103','Near Mint',2,0,'10.00',1000,'USD',
+         $1::jsonb,2,$2,$2,'connector-captured')`,
+      [
+        JSON.stringify({
+          "Product Name": "Umbreon",
+          "Set Name": "Neo Discovery",
+          Number: "13/75",
+          Condition: "Near Mint",
+        }),
+        at(-7200),
+      ],
+    );
+    await enableAutomaticSales(at(0));
+    const unmapped = soldOrder("UNMAPPED", at(5), {
+      lines: [{ ...order.lines[0]!, productId: "204", skuId: "103" }],
+    });
+    let { end } = await readHistory(at, 10, [unmapped]);
+    await runtime().interpretConnection("connection-1");
+    expect(await sales()).toHaveLength(0);
+    expect(await ordersToCheck()).toEqual({
+      count: 1,
+      orders: [
+        {
+          orderNumber: "UNMAPPED",
+          soldAt: at(5).toISOString(),
+          reasons: ["unmapped"],
+          items: [
+            {
+              title: "Umbreon",
+              description: "Neo Discovery · 13/75 · Near Mint",
+              productId: "204",
+              quantity: 2,
+              inventoryItemId: null,
+            },
+          ],
+          moreItems: 0,
+        },
+      ],
+    });
+    const foreign = { accountId: "account-2", connectionId: "connection-1" };
+    expect(await answerOrder("UNMAPPED", "handled", foreign)).toBe("connection-not-found");
+    expect((await ordersToCheck())?.count).toBe(1);
+    // "Record" answers only an order sold while stock was being read.
+    expect(await answerOrder("UNMAPPED", "record")).toBe("answered");
+    expect((await ordersToCheck())?.count).toBe(1);
+    expect(await answerOrder("UNMAPPED", "handled")).toBe("answered");
+    expect(await ordersToCheck()).toEqual({ count: 0, orders: [] });
+
+    // Linking the item later must not take the stock a second time, and nothing opens again.
+    await link("103", "Near Mint");
+    const inventory = await inventoryEvents();
+    for (let pass = 0; pass < 2; pass++) {
+      await runtime().interpretConnection("connection-1");
+      expect(await inventoryEvents()).toEqual(inventory);
+      expect(await ordersToCheck()).toEqual({ count: 0, orders: [] });
+      expect((await historyObservations()).map((row) => row.state)).toEqual(["completed"]);
+    }
+    ({ end } = await readHistory(at, end + 3601, [unmapped]));
+    await runtime().interpretConnection("connection-1");
+    expect(await inventoryEvents()).toEqual(inventory);
+
+    // Only the seller can put back stock they took out by hand, so a cancellation asks once.
+    await readHistory(at, end + 3601, [{ ...unmapped, status: "cancelled", refund: 2000 }]);
+    await runtime().interpretConnection("connection-1");
+    expect(await inventoryEvents()).toEqual(inventory);
+    expect((await ordersToCheck())?.orders).toMatchObject([{ orderNumber: "UNMAPPED", reasons: ["cancelled"] }]);
+    expect(await answerOrder("UNMAPPED", "handled")).toBe("answered");
+    await runtime().interpretConnection("connection-1");
+    expect(await ordersToCheck()).toEqual({ count: 0, orders: [] });
+  });
+  it("orders to check: a sale made while stock was being read is recorded once when the seller asks, and never when they counted it", async () => {
+    const at = historyClock(12 * 3_600_000);
+    await seedLiveSnapshot(1, at(-1800), "connector-captured");
+    await enableAutomaticSales(at(0));
+    const inside = [soldOrder("COUNTED", at(-700)), soldOrder("MISSED", at(-600))];
+    const { end } = await readHistory(at, 10, inside);
+    await runtime().interpretConnection("connection-1");
+    expect(await sales()).toHaveLength(0);
+    // Newest first, with what the matched stock is.
+    expect((await ordersToCheck())?.orders).toMatchObject([
+      { orderNumber: "MISSED", reasons: ["in-check"], items: [{ inventoryItemId: "item-1", quantity: 2 }] },
+      { orderNumber: "COUNTED", reasons: ["in-check"], items: [{ inventoryItemId: "item-1", quantity: 2 }] },
+    ]);
+    expect(await answerOrder("COUNTED", "handled")).toBe("answered");
+    expect(await answerOrder("MISSED", "record")).toBe("answered");
+    // A repeated tap asks for nothing more.
+    expect(await answerOrder("MISSED", "record")).toBe("answered");
+    for (let pass = 0; pass < 2; pass++) {
+      await runtime().interpretConnection("connection-1");
+      expect((await sales()).map((sale) => sale.payload.soldAt)).toEqual([at(-600).toISOString()]);
+      // Recorded long after it was sold, because the seller asked: that is not a second question.
+      expect(await ordersToCheck()).toEqual({ count: 0, orders: [] });
+    }
+    await readHistory(at, end + 3601, inside);
+    await runtime().interpretConnection("connection-1");
+    expect(await sales()).toHaveLength(1);
+    expect(await openOrderAttention()).toEqual([]);
+  });
+  it("orders to check: an order whose sale is being recorded takes no answer until that finishes", async () => {
+    const at = historyClock(2 * 3_600_000);
+    await enableAutomaticSales(at(0));
+    await readHistory(at, 10, [
+      soldOrder("BUSY", at(5), { lines: [order.lines[0]!, { ...order.lines[0]!, skuId: "103" }] }),
+    ]);
+    await runtime().interpretConnection("connection-1");
+    // The item with matched stock was recorded; only the other one is the seller's to settle.
+    expect(await sales()).toHaveLength(1);
+    expect(await ordersToCheck()).toMatchObject({ count: 1, orders: [{ items: [{ inventoryItemId: null }] }] });
+    await link("103", "Near Mint");
+    const record = recorder();
+    const answers: string[] = [];
+    await runtime(async (command) => {
+      answers.push(await answerOrder("BUSY", "handled"));
+      return record(command);
+    }).interpretConnection("connection-1");
+    expect(answers).toEqual(["busy"]);
+    // The refused answer left nothing behind: the sale was recorded and settled the issue.
+    expect(await sales()).toHaveLength(2);
+    expect(await ordersToCheck()).toEqual({ count: 0, orders: [] });
+    expect((await pools.channels.query("SELECT answer FROM channel_order_attention")).rows).toEqual([{ answer: null }]);
   });
   it("claims one exact founder page, survives lost post/report, and commits stock and sale economics exactly once", async () => {
     const startedAt = Date.now();
@@ -2179,6 +2321,13 @@ async function openOrderAttention() {
        ORDER BY order_reference,reason`,
     )
   ).rows;
+}
+const orderScope = { accountId: "account-1", connectionId: "connection-1" };
+async function ordersToCheck() {
+  return (await readAutomaticSalesStatus(pools.channels, orderScope))?.toCheck;
+}
+function answerOrder(orderNumber: string, outcome: "handled" | "record", scope = orderScope) {
+  return withPgTransaction(pools.channels, (tx) => answerOrderToCheck(tx, scope, { orderNumber, outcome }, new Date()));
 }
 async function inventoryEvents() {
   return (

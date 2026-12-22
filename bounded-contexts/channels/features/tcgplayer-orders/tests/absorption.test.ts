@@ -20,6 +20,7 @@ import {
   type TcgplayerOrderObservation,
 } from "../domain/contracts";
 import type { HistoricalOrder } from "../domain/history";
+import { orderCheckReason, sellerOrderAnswer } from "../domain/order-check";
 import { absorbHistoricalOrder, setSaleAbsorption } from "../read-model/absorption";
 import { tcgplayerSellerPortalUrl } from "../../outbound-sync/domain/staged-hold";
 
@@ -55,9 +56,14 @@ type SalesReading = {
   last_read_at: string | null;
   sign_in: "sign-in" | "wrong-seller" | null;
   open_gaps: number;
-  open_attention: number;
 };
-const unread: SalesReading = { last_read_at: null, sign_in: null, open_gaps: 0, open_attention: 0 };
+const unread: SalesReading = { last_read_at: null, sign_in: null, open_gaps: 0 };
+type OpenOrder = {
+  order_reference: string;
+  issues: { reason: string; lines: { identity: string; detail: string | null }[] }[];
+  record: TcgplayerOrderObservation | null;
+  to_check: number;
+};
 /** Answers only the statements the absorption read model issues, from plain arrays. */
 function store(
   initial: {
@@ -66,6 +72,8 @@ function store(
     status?: string;
     snapshots?: { snapshot_id: string; captured_at: string; captured_at_source: string }[];
     reading?: SalesReading;
+    toCheck?: OpenOrder[];
+    busy?: boolean;
   } = {},
 ) {
   const state = {
@@ -75,11 +83,36 @@ function store(
     status: initial.status,
     snapshots: initial.snapshots ?? [],
     rereadFrom: [] as unknown[],
+    toCheck: initial.toCheck ?? [],
+    answers: [] as unknown[],
+    recordAgain: [] as unknown[],
   };
   const db = {
     async query(sql: string, params: readonly unknown[] = []) {
       if (sql.includes("pg_advisory_xact_lock") || /^(BEGIN|COMMIT|ROLLBACK)/.test(sql)) return { rows: [] };
-      if (sql.includes("AS open_attention")) return { rows: state.status === undefined ? [] : [state.reading] };
+      if (sql.includes("AS open_gaps")) return { rows: state.status === undefined ? [] : [state.reading] };
+      if (sql.includes("AS to_check")) return { rows: state.toCheck };
+      if (sql.includes("AS sku_id"))
+        return {
+          rows: (params[1] as string[]).map((sku_id) => ({
+            sku_id,
+            reference_columns:
+              sku_id === "55" ? { "Product Name": "Charizard", "Set Name": "Base Set", Number: "" } : null,
+            item_title: null,
+            inventory_item_id: null,
+          })),
+        };
+      if (sql.includes("FROM channel_order_consumer")) return { rows: [] };
+      if (sql.includes("state='processing'")) return { rows: initial.busy ? [{}] : [] };
+      if (sql.includes("UPDATE channel_order_attention")) {
+        state.answers.push(params.slice(0, 4));
+        state.toCheck = [];
+        return { rows: [{}] };
+      }
+      if (sql.includes("UPDATE channel_order_observations SET state='pending'")) {
+        state.recordAgain.push(params);
+        return { rows: [] };
+      }
       if (sql.includes("FROM channel_connections"))
         return { rows: state.status === undefined ? [] : [{ status: state.status }] };
       if (sql.includes("FROM channel_inventory_snapshots"))
@@ -220,7 +253,14 @@ describe("sale absorption from order history", () => {
 
   it("never records a sale for a cancelled order and asks the seller only after a recorded sale", () => {
     const first = { ambiguous: false, cancelled: true, rereadChanged: false, started: false };
-    const order = { cancelled: true, lineCount: 1, leftLines: 0, recordedLineMissing: false, rereadChanged: false };
+    const order = {
+      cancelled: true,
+      lineCount: 1,
+      leftLines: 0,
+      settledBySeller: false,
+      recordedLineMissing: false,
+      rereadChanged: false,
+    };
     for (const absorbed of [null, "sale"] as const) {
       // First seen cancelled: nothing is recorded and nothing needs reversing.
       expect(saleLineStep({ ...first, recordedFactsMatch: null, absorbed })).toBe("leave");
@@ -228,6 +268,10 @@ describe("sale absorption from order history", () => {
       // Cancelled after its sale: the sale stays, inventory is not reversed, and the seller is asked.
       expect(saleLineStep({ ...first, recordedFactsMatch: true, absorbed })).toBe("recorded");
       expect(orderLevelOutcomes({ ...order, recordedLines: 1, absorbed })).toEqual([
+        { state: "sale", reason: "tcgplayer-order-cancelled" },
+      ]);
+      // Cancelled after the seller took it out of stock by hand: only they can put it back.
+      expect(orderLevelOutcomes({ ...order, recordedLines: 0, settledBySeller: true, absorbed })).toEqual([
         { state: "sale", reason: "tcgplayer-order-cancelled" },
       ]);
     }
@@ -267,6 +311,7 @@ describe("sale absorption from order history", () => {
       lineCount: 1,
       recordedLines: 0,
       leftLines: 1,
+      settledBySeller: false,
       recordedLineMissing: false,
       rereadChanged: false,
     };
@@ -311,7 +356,14 @@ describe("sale absorption from order history", () => {
     expect(saleLineStep({ ...reread, started: true, recordedFactsMatch: true, absorbed: "sale" })).toBe("recorded");
 
     // The order itself is a gap with attention even when every line it shows is already recorded.
-    const order = { cancelled: false, lineCount: 2, recordedLines: 1, leftLines: 0, recordedLineMissing: false };
+    const order = {
+      cancelled: false,
+      lineCount: 2,
+      recordedLines: 1,
+      leftLines: 0,
+      settledBySeller: false,
+      recordedLineMissing: false,
+    };
     expect(orderLevelOutcomes({ ...order, rereadChanged: true, absorbed: "sale" })).toEqual([
       { state: "gap", reason: "tcgplayer-order-recording-refused" },
     ]);
@@ -494,13 +546,147 @@ describe("sale absorption from order history", () => {
       signIn: null,
       recoveryUrl: null,
       openGaps: 0,
-      openAttention: 0,
+      toCheck: { count: 0, orders: [] },
     });
     actor.permissions.push("orders.manage");
     for (const body of ["{", {}, { enabled: "yes" }, { enabled: true, absorbFrom: "2020-01-01T00:00:00Z" }, [true]])
       expect((await post(body)).status).toBe(400);
     expect(state.absorption).toBeUndefined();
-    expect(app.routes.filter(({ method }) => method === "POST")).toHaveLength(1);
+    expect(app.routes.filter(({ method }) => method === "POST")).toHaveLength(2);
+  });
+
+  it("says why an order needs the seller, and what an answer means for its later reads", () => {
+    const at = (...details: (string | null)[]) => details.map((detail) => ({ detail }));
+    expect(orderCheckReason("tcgplayer-order-unmapped", at(null))).toBe("unmapped");
+    expect(orderCheckReason("tcgplayer-order-unmapped", at("storage-location-unmapped"))).toBe("location");
+    // One item without matched stock is what the seller must fix first.
+    expect(orderCheckReason("tcgplayer-order-unmapped", at("storage-location-unmapped", null))).toBe("unmapped");
+    expect(orderCheckReason("tcgplayer-order-unmapped", [])).toBe("unmapped");
+    expect(orderCheckReason("tcgplayer-order-identity-ambiguous", [])).toBe("unidentified");
+    expect(orderCheckReason("tcgplayer-order-in-snapshot-interval", [])).toBe("in-check");
+    expect(orderCheckReason("tcgplayer-order-cancelled", [])).toBe("cancelled");
+    expect(orderCheckReason("backdated-sale", [])).toBe("late");
+    expect(orderCheckReason("channel-order-sale-absent", [])).toBe("sale-absent");
+    expect(orderCheckReason("tcgplayer-order-recording-refused", [])).toBe("refused");
+
+    expect(sellerOrderAnswer([])).toEqual({ answered: new Set(), leave: false, record: false });
+    expect(sellerOrderAnswer([{ reason: "tcgplayer-order-unmapped", answer: "handled" }])).toEqual({
+      answered: new Set(["tcgplayer-order-unmapped"]),
+      leave: true,
+      record: false,
+    });
+    // These were recorded, so settling them leaves none of the order's stock to the seller.
+    for (const reason of ["backdated-sale", "tcgplayer-order-cancelled"] as const)
+      expect(sellerOrderAnswer([{ reason, answer: "handled" }]).leave).toBe(false);
+    expect(sellerOrderAnswer([{ reason: "tcgplayer-order-in-snapshot-interval", answer: "record" }])).toMatchObject({
+      leave: false,
+      record: true,
+    });
+  });
+
+  it("shows which items an order issue is about, and takes one closed answer for it", async () => {
+    const actor = { accountId: "account-1", permissions: ["orders.view"] };
+    const app = new Hono<ChannelsApiEnv>();
+    app.use("*", async (c, next) => {
+      c.set("actor", actor);
+      await next();
+    });
+    const record = composeAbsorbedOrder({ ...sold, lines: [line, { ...line, productId: "34", skuId: "56" }] });
+    const issue = (reason: string, ...identities: string[]) => ({
+      reason,
+      lines: identities.map((identity) => ({ identity, detail: null })),
+    });
+    const open = [
+      {
+        order_reference: sold.orderNumber,
+        issues: [issue("tcgplayer-order-unmapped", JSON.stringify(["33", "55"]))],
+        record,
+        to_check: 2,
+      },
+      { order_reference: "SHOP-102", issues: [issue("backdated-sale", "order")], record, to_check: 2 },
+    ];
+    const { state, db } = store({ status: "active", absorption: on, toCheck: open });
+    app.route("/connections", automaticSalesRoutes(db));
+    const url = "/connections/connection-1/orders-to-check";
+    const post = (body: unknown, at = app) =>
+      at.request(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: typeof body === "string" ? body : JSON.stringify(body),
+      });
+    const { toCheck } = (await (await app.request("/connections/connection-1/automatic-sales")).json()) as {
+      toCheck: unknown;
+    };
+    const charizard = {
+      title: "Charizard",
+      description: "Base Set",
+      productId: "33",
+      quantity: 1,
+      inventoryItemId: null,
+    };
+    const unnamed = { title: null, description: null, productId: "34", quantity: 1, inventoryItemId: null };
+    expect(toCheck).toEqual({
+      count: 2,
+      orders: [
+        {
+          orderNumber: "SHOP-101",
+          soldAt: "2026-12-01T12:30:00.000Z",
+          reasons: ["unmapped"],
+          items: [charizard],
+          moreItems: 0,
+        },
+        // An issue of the whole order shows every item of it.
+        {
+          orderNumber: "SHOP-102",
+          soldAt: "2026-12-01T12:30:00.000Z",
+          reasons: ["late"],
+          items: [charizard, unnamed],
+          moreItems: 0,
+        },
+      ],
+    });
+
+    const answer = { orderNumber: sold.orderNumber, outcome: "handled" };
+    expect((await post(answer)).status).toBe(403);
+    actor.permissions.push("orders.manage");
+    for (const body of [
+      "{",
+      {},
+      { ...answer, outcome: "ignore" },
+      { ...answer, orderNumber: "" },
+      { ...answer, all: true },
+    ])
+      expect((await post(body)).status).toBe(400);
+    expect(state.answers).toEqual([]);
+
+    const done = await post(answer);
+    expect(done.status).toBe(200);
+    expect(done.headers.get("Cache-Control")).toBe("no-store");
+    expect(await done.json()).toMatchObject({ enabled: true, toCheck: { count: 0, orders: [] } });
+    expect(state.recordAgain).toEqual([]);
+    expect((await post({ ...answer, outcome: "record" })).status).toBe(200);
+    expect(state.answers).toEqual([
+      ["account-1", "connection-1", "SHOP-101", "handled"],
+      ["account-1", "connection-1", "SHOP-101", "record"],
+    ]);
+    // Only a sale the seller asks to record is read again.
+    expect(state.recordAgain).toEqual([["account-1", "connection-1", "SHOP-101"]]);
+
+    const answers = async (initial: Parameters<typeof store>[0]) => {
+      const other = store(initial);
+      const at = new Hono<ChannelsApiEnv>();
+      at.use("*", async (c, next) => {
+        c.set("actor", actor);
+        await next();
+      });
+      at.route("/connections", automaticSalesRoutes(other.db));
+      const response = await post(answer, at);
+      expect(other.state.answers).toEqual([]);
+      return [response.status, await response.json()];
+    };
+    // An order being recorded right now, and a connection of another account, take no answer.
+    expect(await answers({ status: "active", busy: true })).toEqual([409, { error: { code: "order-busy" } }]);
+    expect(await answers({})).toEqual([404, { error: { code: "connection-not-found" } }]);
   });
 
   it("answers the switch with the last order read, one sign-in recovery and the open order counts", async () => {
@@ -514,7 +700,6 @@ describe("sale absorption from order history", () => {
       last_read_at: "2026-12-01T13:05:00.000Z",
       sign_in: "sign-in",
       open_gaps: 2,
-      open_attention: 3,
     };
     const { state, db } = store({ status: "active", absorption: on, reading });
     app.route("/connections", automaticSalesRoutes(db));
@@ -529,7 +714,7 @@ describe("sale absorption from order history", () => {
       signIn: "sign-in",
       recoveryUrl: tcgplayerSellerPortalUrl,
       openGaps: 2,
-      openAttention: 3,
+      toCheck: { count: 0, orders: [] },
     });
     // The recovery is offered only while sign-in is needed, and a wrong seller signs back in there.
     state.reading = { ...reading, sign_in: "wrong-seller" };
@@ -555,7 +740,7 @@ describe("sale absorption from order history", () => {
       signIn: null,
       recoveryUrl: null,
       openGaps: 2,
-      openAttention: 3,
+      toCheck: { count: 0, orders: [] },
     });
     // Another account's connection, or none, is not found for reading and writing alike.
     state.status = undefined;

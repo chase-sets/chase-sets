@@ -10503,10 +10503,42 @@ pub struct AutomaticSales {
     pub sign_in: Option<String>,
     /// Where the seller signs in, while one is needed.
     pub recovery_url: Option<String>,
-    /// Orders whose sale is waiting to record.
+    /// Orders whose sale is waiting to record, with nothing for the seller to do.
     pub open_gaps: u64,
-    /// Order issues the seller needs to check.
-    pub open_attention: u64,
+    pub to_check: OrdersToCheck,
+}
+
+/// The TCGplayer orders Channels could not settle: how many, and the latest of them.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct OrdersToCheck {
+    pub count: u64,
+    pub orders: Vec<OrderToCheck>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OrderToCheck {
+    pub order_number: String,
+    pub sold_at: Option<String>,
+    /// `unmapped`, `location`, `unidentified`, `refused`, `in-check`, `cancelled`, `late` or `sale-absent`.
+    pub reasons: Vec<String>,
+    pub items: Vec<OrderToCheckItem>,
+    /// Items of the order beyond the ones listed.
+    pub more_items: u64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OrderToCheckItem {
+    /// What the seller's TCGplayer export or stock calls it, when Channels knows it.
+    pub title: Option<String>,
+    /// Its set, number and condition.
+    pub description: Option<String>,
+    pub product_id: Option<String>,
+    pub quantity: u64,
+    /// The stock it is matched to, when it is.
+    pub inventory_item_id: Option<String>,
 }
 
 /// A connection's browser-extension pairing (`ConnectorPairingDetail`), read only by a seller with
@@ -11022,6 +11054,9 @@ pub trait ChannelCalls {
     async fn automatic_sales(&self, id: &str) -> Result<AutomaticSales, ApiError>;
     /// Turn automatic sales on or off (`orders.manage`): the committed switch, read again.
     async fn set_automatic_sales(&self, id: &str, enabled: bool) -> Result<AutomaticSales, ApiError>;
+    /// The seller's answer for one order to check (`orders.manage`): `handled`, or `record` to take
+    /// a sale made while stock was being read out of stock. The switch's state, read again.
+    async fn answer_order(&self, id: &str, order_number: &str, outcome: &str) -> Result<AutomaticSales, ApiError>;
     /// A connection's browser-extension pairing (`channels.manage`).
     async fn connector_pairing(&self, id: &str) -> Result<ConnectorPairing, ApiError>;
     /// Open a ten-minute request for the seller's extension to pair with a connection
@@ -11096,6 +11131,12 @@ impl ChannelCalls for Caller<'_> {
     async fn set_automatic_sales(&self, id: &str, enabled: bool) -> Result<AutomaticSales, ApiError> {
         let body = serde_json::json!({ "enabled": enabled });
         let path = format!("{CHANNEL_CONNECTIONS}/{}/automatic-sales", segment(id));
+        Ok(self.write(self.request(Method::POST, &path, CHANNELS).json(&body)).await?.0)
+    }
+
+    async fn answer_order(&self, id: &str, order_number: &str, outcome: &str) -> Result<AutomaticSales, ApiError> {
+        let body = serde_json::json!({ "orderNumber": order_number, "outcome": outcome });
+        let path = format!("{CHANNEL_CONNECTIONS}/{}/orders-to-check", segment(id));
         Ok(self.write(self.request(Method::POST, &path, CHANNELS).json(&body)).await?.0)
     }
 
