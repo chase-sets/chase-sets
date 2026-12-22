@@ -309,10 +309,7 @@ fn a_rule_the_incumbent_throws_on_quarantines_and_one_it_coerces_oddly_stalls() 
     }
     let throws = json!({ "allowedOptions": [null] });
     let stalls = json!({ "dimensionId": ["d"] });
-    assert_eq!(
-        ids(json!([stalls, throws]), json!([[]])),
-        Err(Stop::Poison)
-    );
+    assert_eq!(ids(json!([stalls, throws]), json!([[]])), Err(Stop::Poison));
     let odd = Item {
         categories: json!([{}]),
         ..item(json!([throws]), json!([]))
