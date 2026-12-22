@@ -25299,7 +25299,7 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
 
 /// A connection's listings that differ on TCGplayer, as Channels answers them: `conn_now` has two
 /// changed listings and one that may have sold, of 60, and two that match nothing here;
-/// `conn_hours` has one changed listing with no title, from a comparison that could not cover every listing; `conn_day` has never been compared;
+/// `conn_hours` has one changed listing with no title, from a comparison that could not check everything; `conn_day` has never been compared;
 /// `conn_failure` cannot be read or answered (503); every other has none. The key `old` changed since
 /// the page was read, and `lost` is refused.
 fn listing_differences_api(method: &str, id: &str, body: &str) -> Response {
@@ -26568,9 +26568,9 @@ async fn listings_that_differ_show_both_sides_and_keep_the_ones_that_may_have_so
     // One listing needs no bulk action, and one without a title still has a name.
     let (_, _, html) = pilot.send(get("/account/channels/conn_hours/differences", Some("channeler"))).await;
     assert!(text(&html).contains("Untitled listing") && !html.contains("values for all"), "{html}");
-    // A comparison that could not cover every listing never reads as a complete one.
+    // A comparison that could not check everything never reads as a complete one.
     let words = text(&html);
-    assert!(words.contains("Some listings couldn") && words.contains("Last checked Dec 22, 2026"), "{words}");
+    assert!(words.contains("Not everything could be checked") && words.contains("Last checked Dec 22, 2026"), "{words}");
     assert!(!words.contains("Last compared"), "{words}");
     // Nothing compared yet, nothing that differs, and a read that failed each say so.
     let (_, _, html) = pilot.send(get("/account/channels/conn_day/differences", Some("channeler"))).await;

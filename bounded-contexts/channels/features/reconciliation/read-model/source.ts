@@ -231,18 +231,21 @@ export async function readReconciliationConnection(
 const comparedLinkSql = `link.last_desired_state_sequence IS NOT NULL
        AND NOT (link.last_desired_intent='delist' AND link.publish_state='delisted')`;
 
-/** The channel's own IDs behind every link a run compares. `bounded` means there are more links than `limit`. */
-export async function readComparedExternalListingIds(
+/**
+ * Every listing a run compares, with the channel's own ID for it when the run began. The run holds itself to this
+ * list while it reads pages. `bounded` means there are more listings than `limit`.
+ */
+export async function readComparedListings(
   db: PgQueryable,
   input: Readonly<{ connectionId: string; limit: number }>,
-): Promise<Readonly<{ externalListingIds: readonly string[]; bounded: boolean }>> {
-  const result = await db.query<{ external_listing_id: string | null }>(
-    `SELECT link.external_listing_id FROM channels_channel_listing_links AS link
+): Promise<Readonly<{ listings: ReadonlyMap<string, string | null>; bounded: boolean }>> {
+  const result = await db.query<{ channel_listing_id: string; external_listing_id: string | null }>(
+    `SELECT link.channel_listing_id,link.external_listing_id FROM channels_channel_listing_links AS link
      WHERE link.connection_id=$1 AND ${comparedLinkSql} LIMIT $2`,
     [input.connectionId, input.limit + 1],
   );
   return {
-    externalListingIds: result.rows.flatMap((row) => row.external_listing_id ?? []),
+    listings: new Map(result.rows.map((row) => [row.channel_listing_id, row.external_listing_id])),
     bounded: result.rows.length > input.limit,
   };
 }

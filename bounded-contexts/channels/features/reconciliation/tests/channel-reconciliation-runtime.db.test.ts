@@ -1072,12 +1072,16 @@ describeDb("Channel Reconciliation guarded production path", () => {
     const extra = Array.from({ length: 2_100 }, (_, index) => `bulk-${String(index).padStart(5, "0")}`);
     let failSecondPage = false;
     let pagesWritten = 0;
+    let afterFirstPage: (() => Promise<void>) | null = null;
     const fixture = await materialRuntime(
       10_000,
       interceptTransactions(pools.channels, async (sql, phase) => {
         if (phase !== "before" || !sql.includes("INSERT INTO channel_reconciliation_items")) return;
         pagesWritten += 1;
         if (failSecondPage && pagesWritten === 2) throw new Error("Synthetic stop partway through a run.");
+        const change = afterFirstPage;
+        afterFirstPage = null;
+        await change?.();
       }),
     );
     const eventStore = createPostgresEventStore({ pool: pools.channels });
@@ -1134,21 +1138,42 @@ describeDb("Channel Reconciliation guarded production path", () => {
     await expect(fixture.run()).resolves.toMatchObject({ counts: { listingsReconciled: 2_103, foreignEdit: 1 } });
     expect(await items()).toEqual({ items: 2_103, writes: 2_103 });
 
-    // A difference ends when Chase Sets stops managing the listing.
-    await pools.channels.query(
-      "UPDATE channels_channel_listing_links SET last_desired_intent='delist',publish_state='delisted' WHERE channel_listing_id='channel-foreign'",
-    );
-    await fixture.captureCurrent();
-    await expect(fixture.run()).resolves.toMatchObject({ counts: { listingsReconciled: 2_102, foreignEdit: 0 } });
-    expect(
+    const openListings = async () =>
       (
         await pools.channels.query<{ identity: string }>(
           `SELECT member->>'identity' AS identity FROM channel_reconciliation_state AS run
            CROSS JOIN LATERAL jsonb_array_elements(run.drift_generation->'members') AS member
-           WHERE member->>'settlement'='open'`,
+           WHERE member->>'settlement'='open' AND member->>'identity' LIKE 'listing:%'`,
         )
-      ).rows,
-    ).toEqual([]);
+      ).rows.map((row) => row.identity);
+    const linkTo = (channelListingId: string, row: (typeof extraRows)[number]) =>
+      pools.channels.query(
+        "UPDATE channels_channel_listing_links SET external_listing_id=$2 WHERE channel_listing_id=$1",
+        [channelListingId, tcgplayerExternalListingId(row.externalKey, row.conditionText)],
+      );
+
+    // Links that change while a run is between pages wait for the next run: a listing now sharing another's row is
+    // not compared with it, and one Chase Sets just stopped managing keeps its difference.
+    afterFirstPage = async () => {
+      await linkTo("channel-bulk-02000", extraRows[0]!);
+      await pools.channels.query(
+        "UPDATE channels_channel_listing_links SET last_desired_intent='delist',publish_state='delisted' WHERE channel_listing_id='channel-foreign'",
+      );
+    };
+    await fixture.captureCurrent();
+    await expect(fixture.run()).resolves.toMatchObject({
+      clean: false,
+      counts: { listingsReconciled: 2_102, inSync: 2_101, foreignEdit: 0, structural: 0, sourceUnavailable: 1 },
+    });
+    expect(await openListings()).toEqual(["listing:channel-foreign"]);
+    expect(await read()).toMatchObject({ incomplete: true });
+
+    await linkTo("channel-bulk-02000", extraRows[2_000]!);
+    await fixture.captureCurrent();
+    await expect(fixture.run()).resolves.toMatchObject({
+      counts: { listingsReconciled: 2_102, foreignEdit: 0, sourceUnavailable: 0 },
+    });
+    expect(await openListings()).toEqual([]);
   }, 120_000);
 
   it("compares nothing and says so when a seller manages more listings than a run may cover", async () => {

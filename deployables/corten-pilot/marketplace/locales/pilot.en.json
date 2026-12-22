@@ -177,7 +177,7 @@
     "title": "Listings that differ on {channel}",
     "back": "Back to {channel}",
     "compared": "Last compared {at}.",
-    "incomplete": "Last checked {at}. Some listings couldn't be compared yet, so more may show up here after your stock is next read from {channel}.",
+    "incomplete": "Last checked {at}. Not everything could be checked, so more may show up here after your stock is next read from {channel}.",
     "not_yet": "Your listings haven't been compared yet. They are compared each time your stock is read from {channel}.",
     "none": "Nothing needs an answer. When someone changes a price or quantity on {channel}, it shows up here.",
     "read_only": "Ask an account owner to answer these.",

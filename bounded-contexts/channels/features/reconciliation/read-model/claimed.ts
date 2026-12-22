@@ -9,7 +9,8 @@ import {
 import { APPLIED_MEMBERSHIP_UNAVAILABLE, type ClaimedChannelStateRead } from "../domain/contracts";
 import type { SnapshotAgeMetadata } from "../domain/snapshot-age";
 
-const maxAppliedMembershipRows = 50_000;
+/** Counts every listing Chase Sets ever applied, withdrawn ones included, so it sits well above what one run compares. */
+const maxAppliedMembershipRows = 200_000;
 
 /**
  * Reads the snapshot rows Chase Sets manages: every linked or applied listing's SKU. The rest of the seller's

@@ -47,7 +47,7 @@ import {
 } from "../read-model/queries";
 import {
   listDueReconciliationConnectionIds,
-  readComparedExternalListingIds,
+  readComparedListings,
   readExpectedReconciliationListings,
   readReconciliationConnection,
   extensionChangedSince,
@@ -153,11 +153,12 @@ export function createChannelReconciliationRuntime(
       }
 
       const compared = heldInline
-        ? { externalListingIds: [], bounded: false }
-        : await readComparedExternalListingIds(dependencies.db, {
+        ? { listings: new Map<string, string | null>(), bounded: false }
+        : await readComparedListings(dependencies.db, {
             connectionId: connection.connectionId,
             limit: policy.maxListingsPerRun,
           });
+      const comparedExternalListingIds = [...compared.listings.values()].flatMap((identity) => identity ?? []);
       const readPage = (after?: string) =>
         readExpectedReconciliationListings(dependencies.db, {
           connectionId: connection.connectionId,
@@ -219,7 +220,7 @@ export function createChannelReconciliationRuntime(
           const source = await readClaimedState({
             connectionId: connection.connectionId,
             observedAt: startedAt,
-            externalListingIds: compared.externalListingIds,
+            externalListingIds: comparedExternalListingIds,
             snapshots,
             freshness,
           });
@@ -230,7 +231,7 @@ export function createChannelReconciliationRuntime(
         }
       }
       const absentByDesign = publication?.execution !== "inline" && !readClaimedState;
-      const linkedIdentities = new Set<string>(compared.externalListingIds);
+      const linkedIdentities = new Set<string>(comparedExternalListingIds);
       const appliedIdentities = new Set<string>(claimedMaterial?.appliedMaterialIdentities?.values() ?? []);
       const managed = (identity: string) => linkedIdentities.has(identity) || appliedIdentities.has(identity);
       let stateComparisonAvailable =
@@ -261,7 +262,7 @@ export function createChannelReconciliationRuntime(
         stateResult.kind === "complete" ? indexObservedState(stateResult.items) : new Map<string, ChannelStateLineV1>();
       const claimedIdentityCounts = new Map<string, number>();
       if (claimedMaterial)
-        for (const identity of compared.externalListingIds)
+        for (const identity of comparedExternalListingIds)
           claimedIdentityCounts.set(identity, (claimedIdentityCounts.get(identity) ?? 0) + 1);
       const members: DriftGenerationMember[] = [];
       const priorMembers = new Map(claim.driftGeneration?.members.map((member) => [member.identity, member]));
@@ -307,15 +308,6 @@ export function createChannelReconciliationRuntime(
         } else counts.sourceUnavailable += 1;
       }
 
-      await closeTransientFindings(
-        dependencies.db,
-        connection.connectionId,
-        claim.generation,
-        stateCensusComplete,
-        false,
-        startedAt,
-      );
-      const comparedListings = new Set<string>();
       const compareListings = async (listings: readonly ReconciliationExpectedListing[]) => {
         if (listings.length === 0) return;
         const listingIds = listings.map((listing) => listing.channelListingId);
@@ -350,12 +342,21 @@ export function createChannelReconciliationRuntime(
             channelListingId: listing.channelListingId,
             revision: decisionHistory.version,
           };
+          // A link that appeared or moved after the run began was not part of the channel state it read.
+          const linkMoved = compared.listings.get(listing.channelListingId) !== listing.externalListingId;
           const resolved = readClaimedState
             ? resolveClaimedMaterial(
                 listing,
-                (claimedIdentityCounts.get(listing.externalListingId ?? "") ?? 0) > 1 ? null : claimedMaterial,
+                linkMoved || (claimedIdentityCounts.get(listing.externalListingId ?? "") ?? 0) > 1
+                  ? null
+                  : claimedMaterial,
               )
-            : { observed: resolveObserved(listing, observedByIdentity), sourceAuthority };
+            : linkMoved
+              ? {
+                  observed: { present: false } as const,
+                  sourceAuthority: { kind: "declared-incomplete", reason: "link-changed-during-run" } as const,
+                }
+              : { observed: resolveObserved(listing, observedByIdentity), sourceAuthority };
           const { observed } = resolved;
           if (observed.present && "materialIdentity" in observed)
             resolvedClaimedIdentities.add(observed.materialIdentity);
@@ -392,7 +393,6 @@ export function createChannelReconciliationRuntime(
             }
           }
           const memberIdentity = `listing:${listing.channelListingId}`;
-          comparedListings.add(memberIdentity);
           const waiting = classification !== "in-sync";
           if (
             classification !== "source-unavailable" &&
@@ -508,6 +508,16 @@ export function createChannelReconciliationRuntime(
         }
       }
       if (unreadable) stateComparisonAvailable = false;
+
+      // Only now has the run read every listing, so what it does not find again below is over.
+      await closeTransientFindings(
+        dependencies.db,
+        connection.connectionId,
+        claim.generation,
+        stateCensusComplete && !unreadable,
+        false,
+        startedAt,
+      );
 
       if (stateResult.kind === "complete" && !unreadable) {
         for (const [identity, item] of observedByIdentity) {
@@ -723,7 +733,9 @@ export function createChannelReconciliationRuntime(
             .filter((member) => member.kind !== "source-unavailable" && !observedIdentities.has(member.identity))
             // A listing Chase Sets no longer manages has nothing left to settle.
             .map((member) =>
-              everyListingCompared && member.identity.startsWith("listing:") && !comparedListings.has(member.identity)
+              everyListingCompared &&
+              member.identity.startsWith("listing:") &&
+              !compared.listings.has(member.identity.slice("listing:".length))
                 ? { ...member, settlement: "recovered" as const }
                 : member,
             ),
