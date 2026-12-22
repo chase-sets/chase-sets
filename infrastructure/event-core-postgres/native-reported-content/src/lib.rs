@@ -50,7 +50,9 @@ fn trim(text: &str) -> &str {
 fn days_in_month(year: u32, month: u32) -> u32 {
     match month {
         4 | 6 | 9 | 11 => 30,
-        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => {
+            29
+        }
         2 => 28,
         _ => 31,
     }
@@ -108,9 +110,7 @@ pub fn instant(text: &str) -> Result<(), Unread> {
         _ => return Err(Unread::Refused),
     }
     refuse(!(1..=12).contains(&month) || hour > 23 || minute > 59 || second > 59)?;
-    refuse(
-        !(1..=days_in_month(year, month)).contains(&day),
-    )?;
+    refuse(!(1..=days_in_month(year, month)).contains(&day))?;
     if year < 1000 {
         return Err(Unread::Time);
     }
@@ -229,6 +229,9 @@ mod tests {
             json!({"targetType": "listing", "action": "unlist", "note": null}),
             json!({"targetType": "account-profile", "targetId": ACC, "action": "redact-profile-display-name"}),
             json!({"recordedAt": "2024-02-29T23:59:59+05:30"}),
+            json!({"recordedAt": "2000-02-29T00:00:00Z"}),
+            // `trim` keeps U+0085, which Rust counts as whitespace.
+            json!({"targetId": "\u{85}"}),
         ] {
             assert!(action_recorded(&audit(read.clone())).is_ok(), "{read}");
         }
@@ -259,6 +262,9 @@ mod tests {
             json!({"recordedAt": null}),
             json!({"recordedAt": "2026-12-01"}),
             json!({"recordedAt": "2026-02-30T00:00:00Z"}),
+            json!({"recordedAt": "2023-02-29T00:00:00Z"}),
+            json!({"recordedAt": "2100-02-29T00:00:00Z"}),
+            json!({"recordedAt": "2026-04-31T00:00:00Z"}),
             json!({"recordedAt": "2026-12-01T00:00:00"}),
             json!({"recordedAt": "2026-12-01T00:00:00.1234Z"}),
             json!({"recordedAt": "2026-12-01T00:00:60Z"}),

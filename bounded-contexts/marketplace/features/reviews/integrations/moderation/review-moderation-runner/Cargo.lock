@@ -161,7 +161,6 @@ dependencies = [
 name = "chase-sets-reported-content-facts"
 version = "0.1.0"
 dependencies = [
- "chase-sets-projection-runner",
  "serde_json",
 ]
 
