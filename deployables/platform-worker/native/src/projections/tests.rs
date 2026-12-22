@@ -773,6 +773,18 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_support_cleanup_locator_runner::REPLAY.subscription,
             chase_sets_support_cleanup_locator_runner::STREAM_PREFIXES,
         ),
+        // The Channels eBay setup group reads its own context.
+        (
+            "ebay-setup",
+            chase_sets_channels_ebay_setup_runner::REPLAY.subscription,
+            chase_sets_channels_ebay_setup_runner::STREAM_PREFIXES,
+        ),
+        // The Platform Operations support request page group reads its own context.
+        (
+            "support-page",
+            chase_sets_support_request_page_runner::REPLAY.subscription,
+            chase_sets_support_request_page_runner::STREAM_PREFIXES,
+        ),
         // The Marketplace offer payment authorization group reads its own context.
         (
             "offer-payment",
