@@ -120,7 +120,6 @@ async function fixture(
       return provider(request);
     },
   });
-  await coordinator.coordinate({ ...f.input, reason: "boot" });
   const lease = (ms: number) => {
     leaseMs = ms;
   };

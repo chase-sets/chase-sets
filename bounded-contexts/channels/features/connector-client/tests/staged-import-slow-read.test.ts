@@ -113,7 +113,7 @@ describe("a slow Staged read in the bracket", () => {
   });
 });
 
-describe("keeping the extension worker alive for a staged reservation", () => {
+describe("keeping the extension worker alive", () => {
   async function observed() {
     const f = await floorFixture();
     const probe = keepAliveProbe();
@@ -181,13 +181,30 @@ describe("keeping the extension worker alive for a staged reservation", () => {
     expect(probe.holders).toBe(0);
   });
 
-  it("is not taken for a reservation that sends no staged import", async () => {
+  it("holds it for other work too: an export upload or a seller read can also outlast an idle worker", async () => {
     const f = await coordinatorFixture("reservation");
     const probe = keepAliveProbe();
-    const result = await createConnectorOperationCoordinator({ ...f.ports, keepAlive: probe.keepAlive }).coordinate(
-      f.input,
-    );
+    const during: number[] = [];
+    const result = await createConnectorOperationCoordinator({
+      ...f.ports,
+      keepAlive: probe.keepAlive,
+      request: async (request) => {
+        during.push(probe.holders);
+        return f.request(request);
+      },
+      executors: [
+        {
+          ...f.executor,
+          dispatchOnce: async (work) => {
+            during.push(probe.holders);
+            return f.result(work);
+          },
+        },
+      ],
+    }).coordinate(f.input);
     expect(result.outcome).toBe("ok");
-    expect(probe.acquired).toBe(0);
+    expect(during.length).toBeGreaterThan(2);
+    expect(new Set(during)).toEqual(new Set([1]));
+    expect(probe.holders).toBe(0);
   });
 });

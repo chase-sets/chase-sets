@@ -121,7 +121,7 @@ export async function liveExportFixture(options: Options = {}) {
     withheld: 0,
     reports: [] as unknown[],
     posts: [] as string[],
-    ingest: async (_body: string): Promise<Response> => new Response("{}", { status: 202 }),
+    ingest: async (_body: string, _signal: AbortSignal): Promise<Response> => new Response("{}", { status: 202 }),
   };
   const request = vi.fn(async (input: Request): Promise<Response> => {
     const url = new URL(input.url);
@@ -169,7 +169,7 @@ export async function liveExportFixture(options: Options = {}) {
     }
     if (url.pathname.endsWith("/ingest")) {
       platform.posts.push(body);
-      return platform.ingest(body);
+      return platform.ingest(body, input.signal);
     }
     throw new TypeError("synthetic-route-refused");
   });

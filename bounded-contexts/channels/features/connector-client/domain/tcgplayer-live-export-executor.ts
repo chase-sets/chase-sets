@@ -174,7 +174,7 @@ export function createTcgplayerLiveExportExecutor(ports: Ports): ConnectorExecut
     signal: AbortSignal,
     execution: LiveExportExecution,
   ): Promise<ExecutorResult> {
-    const { limits, bounds } = attempt.payload;
+    const { limits } = attempt.payload;
     const terminal = (reason: Reason) => retire(attempt, handoff, reason);
     let csv: string;
     try {
@@ -222,7 +222,8 @@ export function createTcgplayerLiveExportExecutor(ports: Ports): ConnectorExecut
     if (posted.post.state !== "dispatched" || posted.post.parsedRowCount !== parsed.parsedRowCount) refuse();
     let admitted = false;
     try {
-      const response = await execution.post(body, AbortSignal.any([signal, AbortSignal.timeout(bounds.postTimeoutMs)]));
+      // An export is many megabytes, so a home connection may use whatever is left of the whole export's budget.
+      const response = await execution.post(body, signal);
       admitted = response.status === 202 && (await response.text()) === "{}";
     } catch (error) {
       if (error instanceof OperationProtocolError) throw error;
