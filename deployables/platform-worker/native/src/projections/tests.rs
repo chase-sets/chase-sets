@@ -1538,7 +1538,12 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
             .filter(|group| group.reaction)
             .map(|group| group.name)
             .collect::<Vec<_>>(),
-        ["support-cancel", "hold-reaction", "scoring-reaction"]
+        [
+            "support-cancel",
+            "hold-reaction",
+            "scoring-reaction",
+            "review-moderation"
+        ]
     );
     let group = shared::GROUPS.iter().find(|g| g.reaction).unwrap();
     assert_eq!(group.replay.subscription, runner::REPLAY.subscription);
@@ -1597,15 +1602,17 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
     );
 }
 
-/// Marketplace's two reactions share one runner: each registers its own
-/// subscription, and either's wake decision is Marketplace's.
+/// Each of Marketplace's reactions registers its own subscription, and its wake
+/// decision is Marketplace's.
 #[test]
 fn the_review_reactions_select_their_own_subscriptions() {
+    use chase_sets_marketplace_review_moderation_runner as moderation;
     use chase_sets_marketplace_review_support_runner as runner;
     let contexts = &["PLATFORM_OPERATIONS", "MARKETPLACE"][..];
     for (name, replay) in [
         ("hold-reaction", &runner::HOLD_REPLAY),
         ("scoring-reaction", &runner::SCORING_REPLAY),
+        ("review-moderation", &moderation::REPLAY),
     ] {
         let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
         assert_eq!(group.replay.subscription, replay.subscription);

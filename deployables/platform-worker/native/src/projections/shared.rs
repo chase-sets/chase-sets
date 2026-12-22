@@ -237,6 +237,9 @@ groups! {
         group: Scoring, replay: SCORING_REPLAY,
         reaction: ReviewScoring,
         streams: &[];
+    "review-moderation" => chase_sets_marketplace_review_moderation_runner,
+        reaction: ReviewModeration,
+        streams: &[];
     "order-page" => chase_sets_ordering_order_page_runner,
         group: Orders, replay: ORDER_REPLAY,
         signals: Orders,

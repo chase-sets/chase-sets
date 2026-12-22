@@ -237,6 +237,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "platform-operations",
     reaction: true,
   }),
+  // A reaction: an operator's moderation of a reported review appends the review's own event.
+  "review-moderation": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-review-moderation-reaction",
+    sourceContextName: "platform-operations",
+    reaction: true,
+  }),
   // Both signal: the end of an Open Order appends its seller's capacity crossing.
   "order-page": Object.freeze({
     targetContextName: "ordering",

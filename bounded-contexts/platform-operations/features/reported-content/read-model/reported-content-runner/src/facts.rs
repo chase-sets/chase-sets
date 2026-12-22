@@ -6,6 +6,8 @@
 use crate::time::{self, Parsed};
 use crate::{Stop, bind};
 use chase_sets_projection_runner::js;
+use chase_sets_reported_content_facts::{Unread, instant};
+pub use chase_sets_reported_content_facts::{action_recorded, action_status, strict_ulid};
 use serde_json::{Map, Value};
 
 type Data = Map<String, Value>;
@@ -23,14 +25,6 @@ const PROFILE_REASONS: [&str; 7] = [
     "spam-or-manipulation",
     "other",
 ];
-/// Actions whose audit must state the operator's reason.
-const NOTED_ACTIONS: [&str; 4] = [
-    "withdraw-review",
-    "redact-review-feedback",
-    "withdraw-review-reply",
-    "redact-profile-display-name",
-];
-
 /// One report against its target, as `projectReport` takes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
@@ -44,19 +38,6 @@ pub struct Report {
     pub reason: String,
     pub details: Option<String>,
     pub submitted_at: String,
-}
-
-/// An operator's recorded action and the queue status it sets.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Action {
-    pub action_id: String,
-    pub target_type: String,
-    pub target_id: String,
-    pub action: String,
-    pub status: &'static str,
-    pub note: Option<String>,
-    pub operator: Option<String>,
-    pub recorded_at: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,6 +66,15 @@ pub struct Enforcement {
     pub account_id: String,
     pub source_action_id: String,
     pub occurred_at: String,
+}
+
+impl From<Unread> for Stop {
+    fn from(unread: Unread) -> Self {
+        match unread {
+            Unread::Refused => Self::Poison,
+            Unread::Time => Self::Time,
+        }
+    }
 }
 
 fn refuse(refused: bool) -> Result<(), Stop> {
@@ -124,71 +114,10 @@ fn checked<'a>(data: &'a Data, key: &str, check: fn(&str) -> bool) -> Result<&'a
     Ok(text)
 }
 
-/// `parseStrictTypedUlid`: the prefix, then a canonical ULID.
-pub fn strict_ulid(value: &str, prefix: &str) -> bool {
-    let Some(body) = value
-        .strip_prefix(prefix)
-        .and_then(|rest| rest.strip_prefix('_'))
-    else {
-        return false;
-    };
-    body.len() == 26
-        && body.as_bytes()[0] <= b'7'
-        && body
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b.is_ascii_uppercase() && !b"ILOU".contains(&b)))
-}
-
 fn ulid<'a>(data: &'a Data, key: &str, prefix: &str) -> Result<&'a str, Stop> {
     let text = text(data, key)?;
     refuse(!strict_ulid(text, prefix))?;
     Ok(text)
-}
-
-/// The readers' timezone-bearing ISO instant: seconds, at most three fraction
-/// digits, then `Z` or a `+hh:mm` offset, on a real calendar day. A year before
-/// 1000 stalls: the readers differ on the first century, and no producer
-/// writes either.
-fn instant(text: &str) -> Result<(), Stop> {
-    let b = text.as_bytes();
-    let digits = |from: usize, len: usize| {
-        b.get(from..from + len)
-            .filter(|part| part.iter().all(u8::is_ascii_digit))
-            .map(|part| part.iter().fold(0u32, |n, d| n * 10 + u32::from(d - b'0')))
-            .ok_or(Stop::Poison)
-    };
-    let mark = |at: usize, c: u8| refuse(b.get(at) != Some(&c));
-    let year = digits(0, 4)?;
-    let (month, day) = (digits(5, 2)?, digits(8, 2)?);
-    let (hour, minute, second) = (digits(11, 2)?, digits(14, 2)?, digits(17, 2)?);
-    for (at, c) in [(4, b'-'), (7, b'-'), (10, b'T'), (13, b':'), (16, b':')] {
-        mark(at, c)?;
-    }
-    let mut at = 19;
-    if b.get(at) == Some(&b'.') {
-        let count = b[at + 1..]
-            .iter()
-            .take_while(|c| c.is_ascii_digit())
-            .count();
-        refuse(!(1..=3).contains(&count))?;
-        at += 1 + count;
-    }
-    match b.get(at) {
-        Some(b'Z') => refuse(b.len() != at + 1)?,
-        Some(b'+' | b'-') => {
-            mark(at + 3, b':')?;
-            refuse(b.len() != at + 6 || digits(at + 1, 2)? > 23 || digits(at + 4, 2)? > 59)?;
-        }
-        _ => return Err(Stop::Poison),
-    }
-    refuse(!(1..=12).contains(&month) || hour > 23 || minute > 59 || second > 59)?;
-    refuse(
-        !(1..=time::days_in_month(i64::from(year), i64::from(month))).contains(&i64::from(day)),
-    )?;
-    if year < 1000 {
-        return Err(Stop::Time);
-    }
-    Ok(())
 }
 
 fn instant_text(data: &Data, key: &str) -> Result<String, Stop> {
@@ -354,66 +283,10 @@ pub fn auto_unlisted(data: &Data) -> Result<AutoUnlisted, Stop> {
     })
 }
 
-/// `platformOperationsReportedContentActionsByTargetType` with
-/// `REPORTED_CONTENT_STATUS_BY_ACTION`: the status an action sets, `None` for
-/// one its target does not accept.
-pub fn action_status(target_type: &str, action: &str) -> Option<&'static str> {
-    Some(match (target_type, action) {
-        ("listing" | "review" | "account-profile", "dismiss") => "dismissed",
-        ("listing" | "review", "contact-seller") => "seller-contact-requested",
-        ("listing", "unlist") => "manually-unlisted",
-        ("listing" | "review" | "account-profile", "escalate-account-suspension") => {
-            "suspension-escalated"
-        }
-        ("review", "withdraw-review") => "review-withdrawn",
-        ("review", "redact-review-feedback") => "review-feedback-redacted",
-        ("review", "withdraw-review-reply") => "review-reply-withdrawn",
-        ("account-profile", "contact-account") => "account-contact-requested",
-        ("account-profile", "redact-profile-display-name") => "profile-display-name-redacted",
-        _ => return None,
-    })
-}
-
 fn target_type(data: &Data) -> Result<&str, Stop> {
     let target = text(data, "targetType")?;
     refuse(!matches!(target, "listing" | "review" | "account-profile"))?;
     Ok(target)
-}
-
-pub fn action_recorded(data: &Data) -> Result<Action, Stop> {
-    closed(
-        data,
-        &[
-            "actionId",
-            "targetType",
-            "targetId",
-            "action",
-            "note",
-            "operatorUserId",
-            "recordedAt",
-        ],
-    )?;
-    let action_id = ulid(data, "actionId", "rca")?;
-    let target_type = target_type(data)?;
-    let target_id = checked(data, "targetId", unpadded)?;
-    refuse(target_type == "account-profile" && !strict_ulid(target_id, "acc"))?;
-    let action = text(data, "action")?;
-    let status = action_status(target_type, action).ok_or(Stop::Poison)?;
-    let note = nullable(data, "note", |_| true)?;
-    refuse(
-        NOTED_ACTIONS.contains(&action)
-            && note.as_deref().is_none_or(|note| js::trim(note).is_empty()),
-    )?;
-    Ok(Action {
-        action_id: action_id.to_owned(),
-        target_type: target_type.to_owned(),
-        target_id: target_id.to_owned(),
-        action: action.to_owned(),
-        status,
-        note,
-        operator: nullable(data, "operatorUserId", unpadded)?,
-        recorded_at: instant_text(data, "recordedAt")?,
-    })
 }
 
 /// `parseReportedContentAcknowledgement`: an open record whose times are any

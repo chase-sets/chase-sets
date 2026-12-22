@@ -323,6 +323,9 @@ infrastructure/**/target
 !bounded-contexts/marketplace/features/offers/read-model/offer-runner/**/*.rs
 !bounded-contexts/marketplace/features/offers/read-model/offer-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/offers/read-model/offer-runner/**/Cargo.lock
+!bounded-contexts/marketplace/features/reviews/integrations/moderation/review-moderation-runner/**/*.rs
+!bounded-contexts/marketplace/features/reviews/integrations/moderation/review-moderation-runner/**/Cargo.toml
+!bounded-contexts/marketplace/features/reviews/integrations/moderation/review-moderation-runner/**/Cargo.lock
 !bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/*.rs
 !bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/Cargo.lock
@@ -514,6 +517,9 @@ infrastructure/**/target
 !infrastructure/event-core-postgres/native-read-model/**/*.rs
 !infrastructure/event-core-postgres/native-read-model/**/Cargo.toml
 !infrastructure/event-core-postgres/native-read-model/**/Cargo.lock
+!infrastructure/event-core-postgres/native-reported-content/**/*.rs
+!infrastructure/event-core-postgres/native-reported-content/**/Cargo.toml
+!infrastructure/event-core-postgres/native-reported-content/**/Cargo.lock
 !infrastructure/event-core-postgres/native-review-scoring/**/*.rs
 !infrastructure/event-core-postgres/native-review-scoring/**/Cargo.toml
 !infrastructure/event-core-postgres/native-review-scoring/**/Cargo.lock
@@ -623,6 +629,7 @@ bounded-contexts/marketplace/features/offer-payment-authorization/read-model/off
 bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runner/**/target
 bounded-contexts/marketplace/features/offers/read-model/managed-offer-runner/**/target
 bounded-contexts/marketplace/features/offers/read-model/offer-runner/**/target
+bounded-contexts/marketplace/features/reviews/integrations/moderation/review-moderation-runner/**/target
 bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/target
 bounded-contexts/marketplace/features/reviews/integrations/source/review-source-runner/**/target
 bounded-contexts/marketplace/features/reviews/integrations/support/review-support-runner/**/target
@@ -686,6 +693,7 @@ infrastructure/bounded-context-runtime/native-projection-runner/**/target
 infrastructure/event-core-postgres/native/**/target
 infrastructure/event-core-postgres/native-catalog-mirror/**/target
 infrastructure/event-core-postgres/native-read-model/**/target
+infrastructure/event-core-postgres/native-reported-content/**/target
 infrastructure/event-core-postgres/native-review-scoring/**/target
 infrastructure/platform-policy/native-projection-runner/**/target
 infrastructure/platform-runtime/native/**/target
