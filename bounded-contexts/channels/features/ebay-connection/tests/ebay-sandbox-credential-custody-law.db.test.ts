@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { withPgTransaction, type PgQueryable } from "@chase-sets/event-core-postgres";
 import { createChannelCredentialRuntime } from "../../credentials/api/runtime";
 import { payload } from "../../credentials/tests/fixtures";
-import { fixture, owner, context, keys, signal } from "./db-support";
+import { config, fixture, owner, context, keys, signal } from "./db-support";
 
 describe("ebay-sandbox-credential-custody-law", () => {
   const f = fixture("custody");
@@ -83,6 +83,7 @@ describe("ebay-sandbox-credential-custody-law", () => {
       expect(await f.envelopes()).toHaveLength(0);
       expect(await r.service.detail(target)).toEqual({
         capabilities: [],
+        environment: "sandbox",
         remoteRevocation: "unconfirmed",
         status: "disconnected",
       });
@@ -188,6 +189,7 @@ describe("ebay-sandbox-credential-custody-law", () => {
     expect(await f.envelopes()).toEqual(before);
     expect(await r.service.detail(target)).toEqual({
       capabilities: ["connection", "sellerSetup"],
+      environment: "sandbox",
       remoteRevocation: null,
       status: "pending-setup",
     });
@@ -221,5 +223,45 @@ describe("ebay-sandbox-credential-custody-law", () => {
     await r.feed.disconnectChannelConnection(target, context());
     expect(retireWork).toHaveBeenCalledTimes(3);
     expect(retireWork.mock.calls.every((call) => call[1] === target.connectionId)).toBe(true);
+  });
+  it("connects a real account on eBay's production hosts and keeps it there", async () => {
+    const r = f.runtime({ configuration: { ...config, environment: "production" } });
+    const { authorizationUrl } = await r.service.start(owner, false);
+    expect(new URL(authorizationUrl).origin).toBe("https://auth.ebay.com");
+    const target = {
+      accountId: owner,
+      ...(await r.service.callback(owner, new URL(authorizationUrl).searchParams.get("state")!, "code", context())),
+    };
+    expect(await r.service.detail(target)).toMatchObject({ environment: "production", status: "pending-setup" });
+    await r.service.withSellerSetupCredential(target, async (_db, envelope) =>
+      expect(envelope.environment).toBe("production"),
+    );
+    await r.feed.disconnectChannelConnection(target, context());
+    expect(r.provider.revoke).toHaveBeenCalledTimes(1);
+  });
+  it("never uses or revokes a grant from the other environment, and still removes it on disconnect", async () => {
+    const target = { accountId: owner, ...(await f.connect(f.runtime())) };
+    const other = f.runtime({ configuration: { ...config, environment: "production" } });
+    const work = vi.fn(async () => {});
+    await expect(other.service.withCurrentCredential(target, 1, work)).rejects.toMatchObject({
+      code: "stale-authorization",
+    });
+    await expect(other.service.withSellerSetupCredential(target, work)).rejects.toMatchObject({
+      code: "credential-not-current",
+    });
+    await f.db().query("DELETE FROM channels_ebay_credential_refresh WHERE connection_id=$1", [target.connectionId]);
+    await other.service.credentialRefresh.sweep();
+    expect(
+      (
+        await f
+          .db()
+          .query("SELECT 1 FROM channels_ebay_credential_refresh WHERE connection_id=$1", [target.connectionId])
+      ).rows,
+    ).toHaveLength(0);
+    expect(work).not.toHaveBeenCalled();
+    expect(other.provider.refresh).not.toHaveBeenCalled();
+    await other.feed.disconnectChannelConnection(target, context());
+    expect(other.provider.revoke).not.toHaveBeenCalled();
+    expect(await f.envelopes()).toHaveLength(0);
   });
 });

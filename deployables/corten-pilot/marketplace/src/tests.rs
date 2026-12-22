@@ -25345,11 +25345,10 @@ fn connector_pairing_api(method: &str, id: &str, rest: &str, body: &str, asked: 
     }
 }
 
-/// Channels' eBay Sandbox calls, as it answers them: consent lists two scopes, three with
-/// publication. `conn_active` is an active eBay connection (Disconnect goes through
+/// Channels' eBay calls, as it answers them. `conn_active` is an active eBay connection (Disconnect goes through
 /// `channels_api`), `ebay_paused` paused, `ebay_pending` pending setup, `ebay_off` disconnected,
 /// `ebay_bare` active where eBay is not configured, `ebay_odd` in a status the journey does not
-/// know, and `ebay_other` someone else's (`null`). Start answers eBay Sandbox's consent, but
+/// know, and `ebay_other` someone else's (`null`). Start answers eBay's consent, but
 /// another site's for `ebay_paused` and a 409 for `ebay_pending`; the callback commits
 /// `ebay_new` for the code `good`; declined refuses the state `used`.
 ///
@@ -25358,6 +25357,10 @@ fn connector_pairing_api(method: &str, id: &str, rest: &str, body: &str, asked: 
 /// `ebay_partial` (pending) has an incomplete return list, `ebay_empty` (pending) no payment
 /// policy, and `ebay_broken`'s (pending) setup cannot be read. A save that names the
 /// generation the connection holds activates it; any other is a `generation-conflict`.
+///
+/// All of these are test accounts (consent lists three scopes, five with publication) but
+/// `ebay_real` (disconnected) and `ebay_real_empty` (pending, no payment policy). `ebay_bare`
+/// is answered as a Channels from before real accounts does, without its environment.
 fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let rest = uri.path().strip_prefix("/api/channels/ebay/")?;
     if rest == "connections/ebay_checking/listing-matches" {
@@ -25430,7 +25433,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         let conflict = || (StatusCode::CONFLICT, Json(json!({ "error": { "code": "generation-conflict" } }))).into_response();
         let generation = match id {
             "conn_active" | "ebay_checking" => 3,
-            "ebay_pending" | "ebay_partial" | "ebay_empty" => 0,
+            "ebay_pending" | "ebay_partial" | "ebay_empty" | "ebay_real_empty" => 0,
             "ebay_broken" => return Some(conflict()),
             _ => return Some((StatusCode::CONFLICT, Json(json!({ "error": { "code": "invalid-selection" } }))).into_response()),
         };
@@ -25460,7 +25463,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         } else {
             complete(json!([{ "returnPolicyId": "rp_1", "name": "30 day returns", "marketplaceId": "EBAY_US" }]))
         };
-        let payments = if id == "ebay_empty" {
+        let payments = if id == "ebay_empty" || id == "ebay_real_empty" {
             complete(json!([]))
         } else {
             complete(json!([{ "paymentPolicyId": "pp_1", "name": "Immediate pay", "marketplaceId": "EBAY_US" }]))
@@ -25488,12 +25491,16 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     }
     Some(match (method.as_str(), rest) {
         ("GET", "consent") => {
-            let mut scopes = vec!["https://api.ebay.com/oauth/api_scope", "https://api.ebay.com/oauth/api_scope/sell.account"];
+            let mut scopes = vec![
+                "https://api.ebay.com/oauth/api_scope/commerce.identity.readonly",
+                "https://api.ebay.com/oauth/api_scope/sell.account.readonly",
+                "https://api.ebay.com/oauth/api_scope/sell.inventory.readonly",
+            ];
             if uri.query() == Some("publication=true") {
                 scopes.push("https://api.ebay.com/oauth/api_scope/sell.inventory");
                 scopes.push("https://api.ebay.com/oauth/api_scope/sell.listing.read");
             }
-            Json(json!({ "scopes": scopes, "capabilities": [] })).into_response()
+            Json(json!({ "environment": "sandbox", "scopes": scopes, "capabilities": [] })).into_response()
         }
         ("GET", connection) => {
             let id = connection.strip_prefix("connections/")?;
@@ -25501,20 +25508,30 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
                 "conn_active" | "ebay_checking" => ("active", true),
                 "ebay_paused" => ("paused", true),
                 "ebay_pending" | "ebay_partial" | "ebay_empty" | "ebay_broken" => ("pending-setup", true),
-                "ebay_off" => ("disconnected", true),
+                // Real accounts; every other one is a test account.
+                "ebay_real_empty" => ("pending-setup", true),
+                "ebay_off" | "ebay_real" => ("disconnected", true),
                 "ebay_bare" => ("active", false),
                 "ebay_odd" => ("revoked", true),
                 _ => return Some(Json(Value::Null).into_response()),
             };
-            Json(json!({ "capabilities": [], "remoteRevocation": null, "status": status, "authorizationAvailable": available }))
-                .into_response()
+            let environment = if id.starts_with("ebay_real") { "production" } else { "sandbox" };
+            let mut connection = json!({ "capabilities": [], "remoteRevocation": null, "environment": environment,
+                                         "status": status, "authorizationAvailable": available });
+            if id == "ebay_bare" {
+                connection.as_object_mut().unwrap().remove("environment");
+            }
+            Json(connection).into_response()
         }
         ("POST", "start") if body.contains(r#""connectionId":"ebay_pending""#) => refused(),
         ("POST", "start") if body.contains(r#""connectionId":"ebay_paused""#) => {
             Json(json!({ "authorizationUrl": "https://auth.example.com/oauth2/authorize?state=s1" })).into_response()
         }
         ("POST", "start") => Json(json!({
-            "authorizationUrl": "https://auth.sandbox.ebay.com/oauth2/authorize?client_id=app&response_type=code&state=s1"
+            "authorizationUrl": format!(
+                "https://{}/oauth2/authorize?client_id=app&response_type=code&state=s1",
+                if body.contains("ebay_real") { "auth.ebay.com" } else { "auth.sandbox.ebay.com" }
+            )
         }))
         .into_response(),
         ("POST", "callback") if body.contains(r#""code":"good""#) => Json(json!({ "connectionId": "ebay_new" })).into_response(),
@@ -25768,7 +25785,7 @@ async fn a_connections_publication_shows_its_settings_blocked_listings_and_mappi
     assert_eq!(status, StatusCode::OK, "{html}");
     let words = text(&html);
     assert!(
-        words.contains("Sales Channels tcgplayer Review publication settings") && words.contains("Back to publication"),
+        words.contains("Sales Channels TCGplayer Review publication settings") && words.contains("Back to publication"),
         "{words}"
     );
     assert!(
@@ -25942,11 +25959,12 @@ async fn channels_lists_the_connections_by_status_and_page_and_shows_a_connectio
     assert_eq!(status, StatusCode::OK, "{html}");
     let words = text(&html);
     for expected in
-        ["Connections", "Connect a channel", "Sales Channel", "Pending setup", "Active", "sandbox", "Load more connections"]
+        ["Connections", "Connect a channel", "Sales Channel", "TCGplayer", "Pending setup", "Active", "Load more connections"]
     {
         assert!(words.contains(expected), "{expected}: {words}");
     }
-    assert!(html.contains(r#"<option value="tcgplayer">tcgplayer</option>"#), "Channels' providers: {html}");
+    assert!(!words.contains("sandbox") && !words.contains("Test account"), "a deployment's word is not the seller's: {words}");
+    assert!(html.contains(r#"<option value="tcgplayer">TCGplayer</option>"#), "Channels' providers: {html}");
     let reads: Vec<String> = pilot.stand.calls.lock().unwrap().iter().map(|c| c.path.clone()).collect();
     assert!(reads.iter().any(|p| p == "/api/channels/connections/providers"), "{reads:?}");
     assert!(html.contains(r#"href="/account/channels" aria-current="page""#), "{html}");
@@ -25962,6 +25980,7 @@ async fn channels_lists_the_connections_by_status_and_page_and_shows_a_connectio
         html.contains(r#"href="/account/channels/ebay?connectionId=ebay_paused""#),
         "an eBay connection opens its journey: {html}"
     );
+    assert!(text(&html).contains("eBay Paused Test account"), "an eBay test account says it is one: {html}");
     let (_, _, html) = pilot.send(get("/account/channels?status=paused", Some("channeler"))).await;
     assert!(
         text(&html).contains("No channel connections")
@@ -26559,7 +26578,7 @@ fn form_action(headers: &HeaderMap) -> String {
 }
 
 #[tokio::test]
-async fn ebay_consent_lists_its_scopes_and_a_connection_its_state_for_who_may_manage_channels() {
+async fn ebay_consent_says_what_it_allows_and_a_connection_its_state_for_who_may_manage_channels() {
     let pilot = Pilot::new().await;
     let (status, headers, _) = pilot.send(get(EBAY_SCREEN, None)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
@@ -26571,53 +26590,72 @@ async fn ebay_consent_lists_its_scopes_and_a_connection_its_state_for_who_may_ma
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(headers[header::CACHE_CONTROL].to_str().unwrap().contains("no-store"), "{headers:?}");
     assert_eq!(headers[header::REFERRER_POLICY], "no-referrer");
-    // Consent's own redirects (to auth2.sandbox.ebay.com, its sign-in) are checked against it too.
+    // Consent's own redirects (to eBay's sign-in) are checked against it too, for real and test accounts.
     let allowed = form_action(&headers);
-    assert!(allowed.contains("https://*.sandbox.ebay.com"), "{allowed}");
+    assert!(allowed.contains("https://*.ebay.com"), "{allowed}");
     let words = text(&html);
     for expected in [
-        "Connect eBay Sandbox",
+        "Connect eBay",
+        "Test account This site connects eBay test accounts",
         "Review access before continuing",
-        "sell.account",
-        "Continue to eBay Sandbox",
+        "See which eBay account you connected",
+        "Read your shipping, payment and return policies",
+        "Read and update your eBay inventory and listings",
+        "See all your active listings, so nothing is listed twice",
+        "Exact eBay permissions",
+        "sell.account.readonly",
+        "Continue to eBay",
         "Back to channels",
     ] {
         assert!(words.contains(expected), "{expected}: {words}");
     }
-    assert!(!words.contains("sell.inventory") && !html.contains(r#"value="disconnect""#), "{html}");
+    // Every permission has words, so the exact ones stay folded; reading inventory is part of updating it.
+    assert!(html.contains(r#"<details class="channels-page__fold">"#) && !words.contains("Read your eBay inventory"), "{html}");
+    assert!(!html.contains(r#"value="disconnect""#), "{html}");
     // The consent is tinted furniture, as marketplace's Card elevation="tinted" (#11388).
     assert!(html.contains(r#"<div class="channels-page__card channels-page__tinted">"#), "{html}");
-    assert!(html.contains(r#"name="publication" value="false""#) && html.contains(r#"name="connectionId" value="""#), "{html}");
-    let (_, _, html) = pilot.send(get(&format!("{EBAY_SCREEN}?publication=true"), Some("channeler"))).await;
-    assert!(text(&html).contains("sell.inventory") && html.contains(r#"name="publication" value="true""#), "{html}");
-    // Publication also asks to read every listing, so listings made outside Chase Sets are never listed twice.
-    assert!(text(&html).contains("sell.listing.read"), "{html}");
+    // Consent asks to list, and so to read every listing, unless the address says not to.
+    assert!(html.contains(r#"name="publication" value="true""#) && html.contains(r#"name="connectionId" value="""#), "{html}");
+    let (_, _, html) = pilot.send(get(&format!("{EBAY_SCREEN}?publication=false"), Some("channeler"))).await;
+    let words = text(&html);
+    assert!(words.contains("Read your eBay inventory") && !words.contains("sell.listing.read"), "{words}");
+    assert!(html.contains(r#"name="publication" value="false""#), "{html}");
     // What consent came back with.
     let (_, _, html) = pilot.send(get(&format!("{EBAY_SCREEN}?outcome=declined"), Some("channeler"))).await;
     assert!(text(&html).contains("Access was declined We could not confirm authorization."), "{html}");
     let (_, _, html) = pilot.send(get(&format!("{EBAY_SCREEN}?outcome=failed"), Some("channeler"))).await;
     assert!(text(&html).contains("Connection could not be completed"), "{html}");
 
-    // A connection: its state, Reauthorize and Disconnect while it is live.
+    // A connection: its state, Renew and Disconnect while it is live.
     let at = |id: &str| format!("{EBAY_SCREEN}?connectionId={id}");
     let (status, _, html) = pilot.send(get(&at("conn_active"), Some("channeler"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let words = text(&html);
-    assert!(words.contains("Connected") && words.contains("Reauthorize with eBay Sandbox"), "{words}");
+    assert!(words.contains("eBay connection") && words.contains("Connected") && words.contains("Renew eBay access"), "{words}");
+    assert!(!words.contains("resume a paused connection"), "{words}");
     assert!(html.contains(r#"value="disconnect""#) && html.contains(r#"name="connectionId" value="conn_active""#), "{html}");
+    // Renewing access keeps what the connection may do.
+    assert!(html.contains(r#"name="publication" value="true""#), "{html}");
     let (_, _, html) = pilot.send(get(&at("ebay_paused"), Some("channeler"))).await;
-    assert!(text(&html).contains("Review access to your eBay account"), "{html}");
+    let words = text(&html);
+    assert!(words.contains("Review access to your eBay account"), "{words}");
+    assert!(words.contains("resume a paused connection"), "{words}");
     let (_, _, html) = pilot.send(get(&at("ebay_pending"), Some("channeler"))).await;
-    assert!(text(&html).contains("Connected, but setup is incomplete This connection is not active"), "{html}");
+    assert!(text(&html).contains("Connected, but setup is incomplete Choose your policies and locations"), "{html}");
     let (_, _, html) = pilot.send(get(&at("ebay_off"), Some("channeler"))).await;
     let words = text(&html);
     assert!(words.contains("Disconnected from Chase Sets") && words.contains("eBay revocation is unconfirmed"), "{words}");
-    assert!(words.contains("Continue to eBay Sandbox") && !html.contains(r#"value="disconnect""#), "a new connection: {html}");
+    assert!(words.contains("Continue to eBay") && !html.contains(r#"value="disconnect""#), "a new connection: {html}");
+    // A real account is not called a test one.
+    let (_, _, html) = pilot.send(get(&at("ebay_real"), Some("channeler"))).await;
+    assert!(!text(&html).contains("Test account") && !text(&html).contains("test accounts"), "{html}");
     // Where eBay is not configured, no consent is offered or read.
     let before = pilot.stand.calls.lock().unwrap().len();
     let (_, _, html) = pilot.send(get(&at("ebay_bare"), Some("channeler"))).await;
     assert!(!html.contains(r#"value="authorize""#) && html.contains(r#"value="disconnect""#), "{html}");
     assert!(!pilot.stand.calls.lock().unwrap()[before..].iter().any(|c| c.path.ends_with("/consent")));
+    // An older Channels, mid-rollout, names no environment: it connects test accounts only.
+    assert!(text(&html).contains("Test account"), "{html}");
     let (status, _, _) = pilot.send(get(&at("ebay_odd"), Some("channeler"))).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "a status the journey does not know");
     let (status, _, _) = pilot.send(get(&at("ebay_other"), Some("channeler"))).await;
@@ -26625,7 +26663,7 @@ async fn ebay_consent_lists_its_scopes_and_a_connection_its_state_for_who_may_ma
 }
 
 #[tokio::test]
-async fn ebay_authorize_goes_only_to_ebay_sandboxs_consent_and_disconnect_draws_the_connection() {
+async fn ebay_authorize_goes_only_to_ebays_consent_and_disconnect_draws_the_connection() {
     let pilot = Pilot::new().await;
     let last_body = |end: &str| {
         pilot.stand.calls.lock().unwrap().iter().rev().find(|c| c.path.ends_with(end)).map(|c| c.body.clone()).unwrap_or_default()
@@ -26642,6 +26680,20 @@ async fn ebay_authorize_goes_only_to_ebay_sandboxs_consent_and_disconnect_draws_
     let (status, _, _) = pilot.send(post(&at("conn_active"), "channeler", &form("conn_active"), false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(last_body("/ebay/start"), r#"{"connectionId":"conn_active","publication":true}"#);
+    let (status, headers, _) = pilot.send(post(&at("ebay_real"), "channeler", &form("ebay_real"), false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let to = headers[header::LOCATION].to_str().unwrap();
+    assert!(to.starts_with("https://auth.ebay.com/oauth2/authorize?client_id=app"), "{to}");
+    for near in [
+        "https://auth.ebay.com.example.com/oauth2/authorize",
+        "https://seller@auth.ebay.com/oauth2/authorize",
+        "https://auth.ebay.com:8443/oauth2/authorize",
+        "http://auth.ebay.com/oauth2/authorize",
+        "https://auth.ebay.com/signin",
+        "https://signin.ebay.com/oauth2/authorize",
+    ] {
+        assert!(crate::ebay::consent_address(near).is_none(), "{near}");
+    }
     // Another site's address is never followed, and Channels' refusal is the journey saying so.
     let (status, headers, html) = pilot.send(post(&at("ebay_paused"), "channeler", &form("ebay_paused"), false)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
@@ -26873,8 +26925,8 @@ async fn ebay_seller_setup_picks_policies_and_location_pairs_and_activates_the_c
     assert!(words.contains("Seller policies and locations") && words.contains("Save selection and activate"), "{words}");
     for expected in [
         r#"<option value="fp_2">Expedited shipping</option>"#,
-        r#"<option value="pp_1">Immediate pay</option>"#,
-        r#"<option value="rp_1">30 day returns</option>"#,
+        r#"<option value="pp_1" selected>Immediate pay</option>"#,
+        r#"<option value="rp_1" selected>30 day returns</option>"#,
         r#"<option value="wh_1">Dallas warehouse</option>"#,
         r#"<option value="wh_2">wh_2</option>"#,
         r#"<option value="loc_main">Main shelf</option>"#,
@@ -26884,6 +26936,8 @@ async fn ebay_seller_setup_picks_policies_and_location_pairs_and_activates_the_c
         assert!(html.contains(expected), "{expected}: {html}");
     }
     assert_eq!(html.matches(r#"name="storageLocationId""#).count(), 1, "one blank pair: {html}");
+    // Whatever there is only one of is chosen already; two shipping policies are the seller's to choose.
+    assert!(!html.contains(r#"<option value="fp_1" selected>"#) && !html.contains(r#"<option value="wh_1" selected>"#), "{html}");
     assert!(
         pilot
             .stand
@@ -26895,11 +26949,12 @@ async fn ebay_seller_setup_picks_policies_and_location_pairs_and_activates_the_c
         "the active storage locations, as marketplace reads them"
     );
 
-    // Active: the current selection, and Replace with it chosen.
+    // Active: the current selection by name, and Replace with it chosen, folded.
     let (_, _, html) = pilot.send(get(&at("conn_active"), Some("channeler"))).await;
     let words = text(&html);
-    assert!(words.contains("Sandbox connection activated") && words.contains("Fulfillment policy: fp_1"), "{words}");
-    assert!(words.contains("loc_main: wh_1") && words.contains("Replace selection"), "{words}");
+    assert!(words.contains("eBay is connected") && words.contains("Fulfillment policy: Ground shipping"), "{words}");
+    assert!(words.contains("Main shelf: Dallas warehouse") && words.contains("Replace selection"), "{words}");
+    assert!(html.contains(r#"<details class="channels-page__fold"><summary>Change policies and locations</summary>"#), "{html}");
     assert!(html.contains(r#"<option value="fp_1" selected>"#) && html.contains(r#"name="setupGeneration" value="3""#), "{html}");
     assert!(html.contains(r#"<option value="loc_main" selected>"#) && html.contains(r#"<option value="wh_1" selected>"#));
 
@@ -26911,6 +26966,8 @@ async fn ebay_seller_setup_picks_policies_and_location_pairs_and_activates_the_c
     assert!(
         html.contains(r#"href="https://www.sandbox.ebay.com/sh/ovw""#) && html.contains(r#"href="/account/inventory/locations""#)
     );
+    let (_, _, html) = pilot.send(get(&at("ebay_real_empty"), Some("channeler"))).await;
+    assert!(html.contains(r#"href="https://www.ebay.com/sh/ovw""#) && !html.contains("sandbox.ebay.com"), "{html}");
     let (status, _, html) = pilot.send(get(&at("ebay_broken"), Some("channeler"))).await;
     assert_eq!(status, StatusCode::OK, "the journey still draws: {html}");
     assert!(text(&html).contains("Seller setup could not be saved or loaded"), "{html}");
@@ -26963,6 +27020,10 @@ async fn ebay_seller_setup_picks_policies_and_location_pairs_and_activates_the_c
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("Seller setup could not be saved or loaded"), "{html}");
     assert!(html.contains(r#"<option value="fp_2" selected>"#) && html.contains(r#"<option value="loc_old" selected>"#));
+    assert!(
+        html.contains(r#"<details class="channels-page__fold" open><summary>Change policies and locations</summary>"#),
+        "a refused change stays open: {html}"
+    );
     assert!(html.contains(r#"name="setupGeneration" value="3""#), "{html}");
     // A generation that is not a number is not sent.
     let before = pilot.stand.calls.lock().unwrap().len();

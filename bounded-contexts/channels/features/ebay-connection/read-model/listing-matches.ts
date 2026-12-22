@@ -117,7 +117,7 @@ export async function ebayPublicationScope(
       JOIN event_store_streams h ON h.stream_id='channels.ebay-listing-scan-' || b.binding_id
       JOIN event_store_events e ON e.stream_id=h.stream_id AND e.stream_version=h.current_version
       JOIN channels_listing_publication_facts l ON l.account_id=b.account_id AND l.listing_id=$3
-     WHERE b.account_id=$1 AND b.current_connection_id=$2 AND b.environment='sandbox'
+     WHERE b.account_id=$1 AND b.current_connection_id=$2
        AND e.event_type='channels.ebay-listing-scan.completed' AND e.for_account_id=b.account_id
        AND e.payload->>'connectionId'=b.current_connection_id AND e.payload->>'bindingId'=b.binding_id
        AND e.payload->>'setupGeneration'=s.setup_generation::text

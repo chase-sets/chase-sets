@@ -10709,15 +10709,18 @@ pub struct ChannelCommandAnswer {
     pub code: Option<String>,
 }
 
-/// Channels' eBay Sandbox connection (`/api/channels/ebay`, marketplace's `createEbayConnectionClient`):
+/// Channels' eBay connection (`/api/channels/ebay`, marketplace's `createEbayConnectionClient`):
 /// its consent, start, callback and declined calls and a connection's detail. Channels answers
 /// every refusal 409 with only a code, and 404 from consent while eBay is not configured.
 const EBAY: &str = "/api/channels/ebay";
 
-/// What eBay is asked for (`GET /consent`): the OAuth scopes the consent lists.
+/// What eBay is asked for (`GET /consent`): the OAuth scopes the consent lists, and whether this
+/// deployment connects real accounts.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct EbayConsent {
+    /// `sandbox` or `production`; `None` from a Channels that does not say.
+    pub environment: Option<String>,
     pub scopes: Vec<String>,
 }
 
@@ -10726,6 +10729,8 @@ pub struct EbayConsent {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct EbayConnection {
+    /// `sandbox` or `production`; `None` from a Channels that does not say.
+    pub environment: Option<String>,
     /// `pending-setup`, `active`, `paused` or `disconnected`.
     pub status: String,
     pub authorization_available: bool,
@@ -10768,6 +10773,13 @@ pub struct EbaySetupLists {
     #[serde(rename = "return")]
     pub return_: EbaySetupList,
     pub locations: EbaySetupList,
+}
+
+impl EbaySetupLists {
+    /// The fulfillment, payment and return policies, in the setup form's order.
+    pub fn policies(&self) -> [&EbaySetupList; 3] {
+        [&self.fulfillment, &self.payment, &self.return_]
+    }
 }
 
 /// A policy the seller chose (`SetupSelection.policies`).
@@ -10850,7 +10862,7 @@ struct SetupLocations {
     items: Vec<SetupLocation>,
 }
 
-/// The eBay Sandbox connection's calls.
+/// The eBay connection's calls.
 pub trait EbayCalls {
     /// The scopes eBay is asked for, with `publication` or without.
     async fn ebay_consent(&self, publication: bool) -> Result<EbayConsent, ApiError>;

@@ -1,3 +1,4 @@
+import { ebayHosts, type EbayGrant } from "../domain/configuration";
 import {
   parseLocationItem,
   parsePolicyItem,
@@ -12,11 +13,11 @@ export type SetupList =
   | Readonly<{ status: "incomplete"; items: readonly [] }>;
 export type SetupLists = Readonly<Record<PolicyType | "locations", SetupList>>;
 export type SetupRead = (url: string, accessToken: string, signal: AbortSignal) => Promise<unknown>;
-const origin = "https://api.sandbox.ebay.com";
 const locationPath = "/sell/inventory/v1/location";
-export function selectedLocationUrl(key: string): string {
+const locationPageSize = 100;
+export function selectedLocationUrl(environment: EbayGrant["environment"], key: string): string {
   if (key === "." || key === "..") throw new Error("incomplete");
-  return `${origin}${locationPath}/${encodeURIComponent(key)}`;
+  return `${ebayHosts(environment).api}${locationPath}/${encodeURIComponent(key)}`;
 }
 export class EbaySelectedLocationAbsent extends Error {}
 export class EbaySetupAuthenticationDenied extends Error {}
@@ -40,10 +41,10 @@ export async function readEbaySetupJson(
   beforeSend?.();
   const response = await fetch(url, init);
   if (response.status === 401) throw new EbaySetupAuthenticationDenied();
-  if (response.status === 404 && url.startsWith(`${origin}${locationPath}/`)) {
-    const document = record(await readEbayProviderJson(response, 65536, true), ["errors"]);
+  if (response.status === 404 && new URL(url).pathname.startsWith(`${locationPath}/`)) {
+    const document = record(await readEbayProviderJson(response, 65536, true));
     if (Array.isArray(document.errors) && document.errors.length === 1) {
-      const item = record(document.errors[0], ["errorId", "domain", "category", "message", "parameters"]);
+      const item = record(document.errors[0]);
       if (item.errorId === 25805 && item.domain === "API_INVENTORY" && item.category === "REQUEST")
         throw new EbaySelectedLocationAbsent();
     }
@@ -51,56 +52,37 @@ export async function readEbaySetupJson(
   }
   return readEbayProviderJson(response, 1048576);
 }
-function record(value: unknown, allowed: readonly string[]): Record<string, unknown> {
-  if (
-    !value ||
-    typeof value !== "object" ||
-    Array.isArray(value) ||
-    Object.keys(value).some((key) => !allowed.includes(key))
-  )
-    throw new Error("incomplete");
+function record(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("incomplete");
   return value as Record<string, unknown>;
 }
 function count(value: unknown): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw new Error("incomplete");
   return value;
 }
-function locationUrl(value: unknown, offset: number, limit: number) {
-  if (typeof value !== "string") throw new Error("incomplete");
-  const url = new URL(value);
-  if (
-    url.origin !== origin ||
-    url.pathname !== locationPath ||
-    url.username ||
-    url.password ||
-    url.hash ||
-    [...url.searchParams.keys()].some((key) => !["offset", "limit"].includes(key)) ||
-    url.searchParams.getAll("offset").length !== 1 ||
-    url.searchParams.getAll("limit").length !== 1 ||
-    url.searchParams.get("offset") !== String(offset) ||
-    url.searchParams.get("limit") !== String(limit)
-  )
-    throw new Error("incomplete");
-  return url.toString();
+// eBay leaves an empty list out of its answer instead of sending [].
+function rows(page: Record<string, unknown>, key: string): unknown[] {
+  const value = page[key] === undefined && page.total === 0 ? [] : page[key];
+  if (!Array.isArray(value)) throw new Error("incomplete");
+  return value;
 }
 
 export async function readSetupLists(
-  accessToken: string,
+  { environment, accessToken }: EbayGrant,
   read: SetupRead = readEbaySetupJson,
   signal: AbortSignal = AbortSignal.timeout(20000),
   locationPageLimit = 50,
 ): Promise<SetupLists> {
   const incomplete = { status: "incomplete", items: [] } as const;
+  const { api } = ebayHosts(environment);
   async function policy(type: PolicyType): Promise<SetupList> {
     try {
-      const key = `${type}Policies`;
       const page = record(
-        await read(`${origin}/sell/account/v1/${type}_policy?marketplace_id=EBAY_US`, accessToken, signal),
-        [key, "total"],
+        await read(`${api}/sell/account/v1/${type}_policy?marketplace_id=EBAY_US`, accessToken, signal),
       );
-      if (!Array.isArray(page[key]) || page[key].length > 1000 || count(page.total) !== page[key].length)
-        throw new Error();
-      const items = page[key].map((item) => parsePolicyItem(type, item));
+      const values = rows(page, `${type}Policies`);
+      if (values.length > 1000 || count(page.total) !== values.length) throw new Error();
+      const items = values.map((item) => parsePolicyItem(type, item));
       if (new Set(items.map((item) => item[`${type}PolicyId`])).size !== items.length) throw new Error();
       return { status: "complete", items };
     } catch {
@@ -110,48 +92,34 @@ export async function readSetupLists(
   async function locations(): Promise<SetupList> {
     try {
       const items: SetupItem[] = [];
-      let url = `${origin}${locationPath}?offset=0&limit=100`;
       let total: number | undefined;
       const keys = new Set();
       for (let pages = 0; pages < locationPageLimit; pages++) {
-        const page = record(await read(url, accessToken, signal), [
-          "locations",
-          "total",
-          "href",
-          "limit",
-          "offset",
-          "next",
-          "prev",
-        ]);
-        const offset = page.offset === undefined ? 0 : count(page.offset);
-        const limit = count(page.limit);
+        const offset = items.length;
+        // Only addresses built here are requested, never a link eBay supplies.
+        const page = record(
+          await read(`${api}${locationPath}?offset=${offset}&limit=${locationPageSize}`, accessToken, signal),
+        );
+        const values = rows(page, "locations");
         if (
-          !Array.isArray(page.locations) ||
-          limit < 1 ||
-          limit > 100 ||
-          offset !== items.length ||
-          page.locations.length > limit
+          (page.offset === undefined ? 0 : count(page.offset)) !== offset ||
+          (page.limit !== undefined && page.limit !== locationPageSize) ||
+          values.length > locationPageSize
         )
           throw new Error();
-        locationUrl(url, offset, limit);
-        if (page.href !== undefined) locationUrl(page.href, offset, limit);
-        if (page.prev !== undefined) locationUrl(page.prev, Math.max(0, offset - limit), limit);
         const observedTotal = count(page.total);
         if (total !== undefined && total !== observedTotal) throw new Error();
         total = observedTotal;
-        for (const value of page.locations) {
+        for (const value of values) {
           const item = parseLocationItem(value);
           if (keys.has(item.merchantLocationKey)) throw new Error();
           keys.add(item.merchantLocationKey);
           items.push(item);
         }
-        if (items.length > total) throw new Error();
-        if (page.next === undefined) {
-          if (items.length !== total) throw new Error();
-          return { status: "complete", items };
-        }
-        if (page.locations.length !== limit || items.length >= total) throw new Error();
-        url = locationUrl(page.next, offset + limit, limit);
+        // The count and eBay's own "next" link must agree on whether this is the last page.
+        if (items.length > total || (items.length === total) !== (page.next === undefined)) throw new Error();
+        if (items.length === total) return { status: "complete", items };
+        if (values.length !== locationPageSize) throw new Error();
       }
       return incomplete;
     } catch {

@@ -1,6 +1,7 @@
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { ChannelCredentialEnvelope, ChannelOAuthTokenSet } from "../../credentials/domain/contracts";
+import type { ChannelEnvironment } from "../../connections/domain/contracts";
 import type { ChannelHealthObservation, ConnectionHealthServices } from "../../connection-health/domain/contracts";
 import { healthDigest } from "../../connection-health/domain/identity";
 import { createChannelCredentialRuntime } from "../../credentials/api/runtime";
@@ -30,6 +31,7 @@ export function createEbayCredentialRefresh(deps: {
   now: () => Date;
   health: ConnectionHealthServices;
   provider: EbayOAuthProvider | null;
+  environment: ChannelEnvironment | null;
   credentials: ReturnType<typeof createChannelCredentialRuntime>;
   current: CurrentEbayCredential;
   currentEnvelope: CurrentEbayEnvelope;
@@ -177,9 +179,10 @@ export function createEbayCredentialRefresh(deps: {
         FROM channels_connection_credentials c
         JOIN channels_ebay_seller_bindings b ON b.current_connection_id=c.connection_id AND b.credential_reference=c.row_id
         JOIN event_store_events e ON e.stream_id='channels.connection-' || c.connection_id AND e.stream_version=1
-        WHERE c.provider_key='ebay' AND c.environment='sandbox'
+        WHERE c.provider_key='ebay' AND c.environment=$1
           AND NOT EXISTS (SELECT 1 FROM channels_ebay_credential_refresh r WHERE r.connection_id=c.connection_id)
         ORDER BY c.connection_id LIMIT 100`,
+        [deps.environment],
       );
       for (const row of missing.rows) {
         try {

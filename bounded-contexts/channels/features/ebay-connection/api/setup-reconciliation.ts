@@ -28,7 +28,7 @@ export function createEbaySellerSetupReconciliation(
   deps: Readonly<{
     db: PgTransactionalPool;
     eventStore: PostgresEventStore;
-    ebayConnection: Pick<EbayConnectionServices, "enabled" | "withSellerSetupCredential">;
+    ebayConnection: Pick<EbayConnectionServices, "environment" | "withSellerSetupCredential">;
     health: Pick<ConnectionHealthServices, "readConnectionHealth" | "submitObservation">;
     admission?: EbaySellerSetupReconciliationAdmission;
     read?: SetupRead;
@@ -40,8 +40,8 @@ export function createEbaySellerSetupReconciliation(
   const admission = deps.admission;
   function admitted(target: SetupTarget) {
     return (
-      deps.ebayConnection.enabled &&
-      admission?.environment === "sandbox" &&
+      admission !== undefined &&
+      admission.environment === deps.ebayConnection.environment &&
       admission.connectionId === target.connectionId &&
       admission.accountId === target.accountId
     );
@@ -54,7 +54,7 @@ export function createEbaySellerSetupReconciliation(
     let result: SellerSetupResult | null = "unknown";
     if (!work.recovered) {
       try {
-        result = await deps.ebayConnection.withSellerSetupCredential(work.target, async (db, _envelope, material) => {
+        result = await deps.ebayConnection.withSellerSetupCredential(work.target, async (db, envelope, material) => {
           // This matches the producer's binding -> Connection lock order and fences calls after reselection/disconnect.
           if (!(await lockCurrentSetup(db, work.target, work.setupGeneration)) || !(await schedule.isCurrent(db, work)))
             return null;
@@ -67,7 +67,8 @@ export function createEbaySellerSetupReconciliation(
             return "unknown";
           const policyAt = await lockSellerSetupPolicy(db);
           let stale = false;
-          const observed = await observeSelectedSetup(baseline, material.accessToken, async (url, token, signal) => {
+          const grant = { environment: envelope.environment, accessToken: material.accessToken };
+          const observed = await observeSelectedSetup(baseline, grant, async (url, token, signal) => {
             signal.throwIfAborted();
             const refuse = () => {
               stale = true;
