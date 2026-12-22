@@ -279,6 +279,9 @@ groups! {
     "collision-case" => chase_sets_support_hold_collision_runner,
         reaction: HoldCollision,
         streams: &[];
+    "measure-publish" => chase_sets_catalog_measure_resolution_runner,
+        reaction: MeasureResolution,
+        streams: &[];
     "order-page" => chase_sets_ordering_order_page_runner,
         group: Orders, replay: ORDER_REPLAY,
         signals: Orders,

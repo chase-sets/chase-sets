@@ -390,6 +390,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-catalog-measure-resolution-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-catalog-measures-runner"
 version = "0.1.0"
 dependencies = [
@@ -1974,6 +1985,7 @@ dependencies = [
  "chase-sets-catalog-display-template-runner",
  "chase-sets-catalog-field-runner",
  "chase-sets-catalog-item-runner",
+ "chase-sets-catalog-measure-resolution-runner",
  "chase-sets-catalog-measures-runner",
  "chase-sets-catalog-product-contents-runner",
  "chase-sets-catalog-provider-scope-mapping-runner",
