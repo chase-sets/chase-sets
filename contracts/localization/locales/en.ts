@@ -4185,6 +4185,10 @@ export const englishTranslations = {
   "channels.publication.settings.excluded.listings": "Never sync these listing IDs, one per line",
   "channels.publication.settings.low.stock.withhold": "Take a listing off when this many or fewer are left",
   "channels.publication.settings.low.stock.withhold.placeholder": "Off",
+  "channels.publication.settings.price.increase": "Raise prices here by (%)",
+  "channels.publication.settings.price.increase.placeholder": "Same as Chase Sets",
+  "channels.publication.settings.price.increase.hint":
+    "Helps cover a channel's fees. 10 turns a $20.00 Chase Sets price into $22.00 here.",
   "channels.publication.settings.missing.description": "Nothing changes on this channel until you start.",
   "channels.publication.settings.missing.title": "Syncing has not started",
   "channels.publication.settings.more": "More options",

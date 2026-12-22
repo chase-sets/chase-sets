@@ -66,6 +66,20 @@ describe("channel-listing-composition-input-parse", () => {
     },
   );
 
+  it.each([0, 101, 1.5, -10, "10", undefined])(
+    "rejects every programming error before the composer can run: price increase %s",
+    (priceIncreasePercent) => {
+      const candidate = mutateInput((input) => {
+        if (input.settings.kind !== "configured") throw new Error("Expected settings.");
+        Object.assign(input.settings.settings, { priceIncreasePercent });
+      });
+      expect(parseChannelListingCompositionInput(candidate)).toEqual({
+        kind: "invalid",
+        programmingError: "bound-violation",
+      });
+    },
+  );
+
   it("rejects every programming error before the composer can run: closed quantity variants", () => {
     for (const publishableQuantity of [{ kind: "unknown" }, { kind: "low-stock-withheld", value: 0 }]) {
       const candidate = mutateInput((input) => {

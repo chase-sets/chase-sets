@@ -1110,6 +1110,7 @@ pub struct PublicationForm {
     pub description_footer: String,
     pub publish_quantity_cap: String,
     pub low_stock_withhold_units: String,
+    pub price_increase_percent: String,
     pub category_allowlist: String,
     pub excluded_listing_ids: String,
     pub dimension: String,
@@ -1160,6 +1161,7 @@ impl PublicationForm {
             excluded_listing_ids: lines(&self.excluded_listing_ids),
             publish_quantity_cap: whole(&self.publish_quantity_cap)?,
             low_stock_withhold_units: whole(&self.low_stock_withhold_units)?,
+            price_increase_percent: whole(&self.price_increase_percent)?,
         })
     }
 }
