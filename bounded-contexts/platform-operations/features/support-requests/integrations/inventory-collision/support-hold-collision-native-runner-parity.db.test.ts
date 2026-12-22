@@ -935,7 +935,48 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        "a=applied 6 5",
+        "a-outputs=[4,3,0,0,0]",
+        "p-launch=applied 7 1",
+        "p-document=applied 8 1",
+        "p-refused=applied 10 2",
+        "p3-retry=resolved",
+        "p3-retry-incumbent=resolved",
+        "p1-retry=resolved",
+        "p1-retry-incumbent=resolved",
+        "p-text=page refused",
+        "p-number=applied 11 1",
+        "b-incumbent=2",
+        "b-native=applied 15 2",
+        "w=applied 18 3",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 18 0",
+        "g-steps=reset,completed",
+        "g-after=applied 18 0",
+        "k=applied 21 3",
+        "i-raced=applied 22 1",
+        "i-again=applied 22 0",
+        "j-refused=page refused",
+        "j-again=applied 23 1",
+        "t-stalled=page refused",
+        "t-corrected=applied 24 1",
+        "d-made=applied 28 4",
+        "d=applied 40 12",
+        'd-blocked=[["p1",0],["p3",0],["q1",1],["q10",0],["q2",0],["q3",0],["q4",0],["q5",0],["q6",0],["q7",0],["q8",0],["q9",0]]',
+        "q6-retry=still blocked",
+        "q6-retry-incumbent=still-blocked",
+        "d-retry-none=already resolved",
+        "q1-retry=resolved",
+        "q1-retry-incumbent=resolved",
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'platform-operations.support-inventory-hold-collision' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       listener.release();
       await closeMultiContextTestPools(pools);
