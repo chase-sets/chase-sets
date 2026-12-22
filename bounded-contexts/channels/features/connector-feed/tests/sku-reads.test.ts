@@ -133,7 +133,6 @@ function harness(options: HarnessOptions = {}) {
         return { rows: options.duplicate ? [{ provider_event_id: "x" }] : [] };
       if (text.includes("INSERT INTO channel_connector_inbound_events"))
         return { rows: options.duplicate ? [] : [{ provider_event_id: value[0] }] };
-      if (text.includes("SELECT admitted_sequence::text")) return { rows: [{ admitted_sequence: "42" }] };
       return { rows: [{ revision: 2, pairing_id: "pair_test" }] };
     }),
     connect: async (): Promise<never> => {
@@ -478,60 +477,10 @@ describe("connector SKU reads", () => {
     expect(h.completed).toEqual([120_000, 3_600_000]);
   });
 
-  describe("exports", () => {
-    const value = exportValue([
-      row("7001"),
-      row("7002", { "Product Name": "x".repeat(257) }),
-      row("7003", { Condition: "Near Mint" }),
-      row("7003", { Condition: "Lightly Played" }),
-    ]);
-
-    it("open links, in admission order, only for a connector that can read them, and never fail the export", async () => {
-      const notGranted = harness();
-      await notGranted.services.ingest(notGranted.input, value, notGranted.identify);
-      expect(notGranted.port.noteListed).not.toHaveBeenCalled();
-      const h = harness({ granted: true });
-      h.port.noteListed.mockRejectedValueOnce(new Error("inventory down"));
-      await expect(h.services.ingest(h.input, value, h.identify)).resolves.toBeUndefined();
-      // A field Inventory would refuse, or a SKU listed twice with different evidence, is left out.
-      expect(h.port.noteListed).toHaveBeenCalledWith({
-        accountId: "acc_test",
-        connectionId: "connection_test",
-        exportSequence: "42",
-        listings: [
-          {
-            skuId: "7001",
-            listing: {
-              productLine: "Pokemon",
-              setName: "Prismatic Evolutions",
-              productName: "Eevee ex",
-              number: "167/131",
-              condition: "Near Mint Holofoil",
-            },
-          },
-        ],
-      });
-    });
-
-    it("does not hold the export's answer for its links", async () => {
-      const h = harness({ granted: true });
-      h.port.noteListed.mockReturnValueOnce(new Promise(() => {}));
-      await expect(h.services.ingest(h.input, value, h.identify)).resolves.toBeUndefined();
-      expect(h.port.noteListed).toHaveBeenCalledTimes(1);
-    });
-
-    it("open nothing for a duplicate delivery, a paused or inactive connection, or a former member", async () => {
-      for (const options of [
-        { granted: true, duplicate: true },
-        { granted: true, member: false },
-        { granted: true, paused: true },
-        { granted: true, inactive: true },
-      ]) {
-        const h = harness(options);
-        // The export itself is still admitted.
-        await expect(h.services.ingest(h.input, value, h.identify)).resolves.toBeUndefined();
-        expect(h.port.noteListed).not.toHaveBeenCalled();
-      }
-    });
+  it("admits an export without waiting for its links, which the live-export consumer opens", async () => {
+    const h = harness({ granted: true });
+    await expect(h.services.ingest(h.input, exportValue([row("7001")]), h.identify)).resolves.toBeUndefined();
+    expect(h.sql.some((text) => text.includes("INSERT INTO channel_connector_inbound_events"))).toBe(true);
+    expect(h.port.noteListed).not.toHaveBeenCalled();
   });
 });

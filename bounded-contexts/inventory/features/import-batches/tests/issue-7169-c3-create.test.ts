@@ -98,12 +98,30 @@ describe("issue-7169-c3-safe-rollout", () => {
     ).toThrow();
   });
 
-  it.each(["https://synthetic.invalid/source", "C:\\private\\source.csv", "password=synthetic", "\uFFFD"])(
-    "refuses unsafe text in a retained domain field",
-    (rowNote) => {
-      expect(() =>
-        prepareInventoryImportSnapshot({ ...source, parsedRows: [{ rowNumber: 2, values: { rowNote } }] }),
-      ).toThrow();
+  it.each([
+    "https://synthetic.invalid/source",
+    "C:\\private\\source.csv",
+    "password=synthetic",
+    "password: synthetic",
+    "token=synthetic",
+    "token:synthetic",
+    "Token: synthetic-credential-0123456789",
+    "\uFFFD",
+  ])("refuses unsafe text in a retained domain field: %s", (rowNote) => {
+    expect(() =>
+      prepareInventoryImportSnapshot({ ...source, parsedRows: [{ rowNumber: 2, values: { rowNote } }] }),
+    ).toThrow();
+  });
+
+  it.each(["Token: Yami Yugi", "Token: Joey", "Token: Yugi Muto and Silent Magician and Silent Swordsman"])(
+    "keeps a card named %s, so one token card never refuses a seller's whole file",
+    (name) => {
+      const snapshot = prepareInventoryImportSnapshot({
+        ...source,
+        sourceKey: "tcgplayer-csv",
+        parsedRows: [{ rowNumber: 2, values: { SKU: "123", "Product Name": name, Quantity: "1" } }],
+      });
+      expect(snapshot.rows[0].externalReferences[0]).toMatchObject({ externalKey: "sku:123", displayName: name });
     },
   );
 
