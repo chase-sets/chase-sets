@@ -12,6 +12,7 @@ describe("channel-publication-port-scope-fence", () => {
     expect([...new Set(relativeFiles.map((file) => file.split("/")[0]))].sort()).toEqual(["api", "domain", "tests"]);
     expect(manifest.slices).toEqual([
       "ebay-connection",
+      "ebay-orders",
       "ebay-account-deletion",
       "connector-feed",
       "connections",
