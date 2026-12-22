@@ -91,11 +91,24 @@ export type InventoryHostPorts = Readonly<{
 
 /** Typed cross-context read used by Channels' canonical outbound admission. */
 export type InventoryCutoverAuthority = Readonly<{
-  readOutboundHold(accountId: string): Promise<Readonly<{ held: boolean; reason: "cutover" | null }>>;
+  readOutboundHold(
+    accountId: string,
+    callerTransaction?: PgQueryable,
+  ): Promise<Readonly<{ held: boolean; reason: "cutover" | null }>>;
 }>;
 
-export function createInventoryCutoverAuthorityForPool(pool: PgTransactionalPool): InventoryCutoverAuthority {
-  return { readOutboundHold: (accountId) => readCutoverOutboundHold(pool, accountId) };
+/**
+ * Channels asks inside its open transaction. When `callerPool` is this same pool, as in seed commands and hosts with one
+ * shared database, the read uses that transaction: a second checkout would wait on the connection it holds.
+ */
+export function createInventoryCutoverAuthorityForPool(
+  pool: PgTransactionalPool,
+  callerPool?: PgTransactionalPool,
+): InventoryCutoverAuthority {
+  return {
+    readOutboundHold: (accountId, callerTransaction) =>
+      readCutoverOutboundHold(callerTransaction && callerPool === pool ? callerTransaction : pool, accountId),
+  };
 }
 
 type SavedListImportBatchCreator = InventoryServices["importBatches"]["createSavedListImportBatch"];

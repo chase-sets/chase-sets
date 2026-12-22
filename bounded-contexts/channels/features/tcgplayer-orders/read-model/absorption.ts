@@ -16,6 +16,7 @@ import {
   type TcgplayerSaleAbsorptionState,
 } from "../domain/contracts";
 import type { HistoricalOrder } from "../domain/history";
+import { readOrdersToCheck } from "./orders-to-check";
 
 // Issue: https://github.com/chase-sets/chase-sets/issues/8612
 // Sales are absorbed from the order-history details the seller's connector already reads. The
@@ -88,13 +89,13 @@ type SalesReadingRow = {
   last_read_at: Instant;
   sign_in: "sign-in" | "wrong-seller" | null;
   open_gaps: number;
-  open_attention: number;
 };
 
 /**
  * The seller's automatic-sales switch with what its order reads show, or null when the account has
  * no such TCGplayer connection. Sign-in is asked for only while an active connection is paired,
- * since nothing reads a paused or unpaired one. Gaps count orders, not observations.
+ * since nothing reads a paused or unpaired one. Gaps count orders, not observations, and leave out
+ * the orders the seller is asked to check or already answered.
  */
 export async function readAutomaticSalesStatus(
   db: PgQueryable,
@@ -110,9 +111,10 @@ export async function readAutomaticSalesStatus(
            WHEN s.status='sign-in' THEN 'sign-in' END AS sign_in,
          (SELECT count(DISTINCT coalesce(o.order_reference,o.provider_event_id))::integer
            FROM channel_order_observations o
-           WHERE o.connection_id=c.connection_id AND o.account_id=c.account_id AND o.state='gap') AS open_gaps,
-         (SELECT count(*)::integer FROM channel_order_attention a
-           WHERE a.account_id=c.account_id AND a.connection_id=c.connection_id AND a.resolved_at IS NULL) AS open_attention
+           WHERE o.connection_id=c.connection_id AND o.account_id=c.account_id AND o.state='gap'
+             AND NOT EXISTS (SELECT 1 FROM channel_order_attention a
+               WHERE a.connection_id=o.connection_id AND a.order_reference=o.order_reference
+                 AND (a.resolved_at IS NULL OR a.answer IS NOT NULL))) AS open_gaps
        FROM channel_connections c
        LEFT JOIN channel_order_history_scans s ON s.connection_id=c.connection_id AND s.account_id=c.account_id
        LEFT JOIN channel_tcgplayer_seller_bindings b ON b.connection_id=c.connection_id AND b.account_id=c.account_id
@@ -127,7 +129,7 @@ export async function readAutomaticSalesStatus(
     signIn: reading.sign_in,
     recoveryUrl: reading.sign_in === null ? null : tcgplayerSellerPortalUrl,
     openGaps: Number(reading.open_gaps),
-    openAttention: Number(reading.open_attention),
+    toCheck: await readOrdersToCheck(db, scope),
   };
 }
 

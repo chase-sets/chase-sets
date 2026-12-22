@@ -118,6 +118,10 @@ const newOrderColumns = [
     ADD COLUMN IF NOT EXISTS new_orders_requested boolean NOT NULL DEFAULT false`,
   "ALTER TABLE channel_order_history_members ADD COLUMN IF NOT EXISTS new_order boolean NOT NULL DEFAULT false",
 ] as const;
+// The seller's answer for an issue. An answered issue never opens again: `handled` leaves its stock to
+// the seller, `record` has a sale made while stock was being read recorded after all.
+const attentionAnswerColumn =
+  "ALTER TABLE channel_order_attention ADD COLUMN IF NOT EXISTS answer text CHECK (answer IN ('handled','record'))";
 const historyOverlap =
   "IF NOT EXISTS channel_order_observations_history_idx ON channel_order_observations (account_id,order_reference) WHERE order_reference IS NOT NULL";
 export const tcgplayerOrdersSchemaSql =
@@ -133,6 +137,7 @@ export const tcgplayerOrdersSchemaSql =
     saleStartedColumn,
     historyReadColumn,
     ...newOrderColumns,
+    attentionAnswerColumn,
   ].join(";\n") + ";";
 export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
   {
@@ -184,5 +189,10 @@ export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
     migrationId: "20261222_channels_order_history_new_orders",
     description: "Keep when each connection's orders waiting to ship are next listed, apart from the full pass.",
     statements: ["SET LOCAL lock_timeout = '5s'", ...newOrderColumns],
+  },
+  {
+    migrationId: "20261226_channels_order_attention_answer",
+    description: "Keep the seller's answer for each order issue.",
+    statements: ["SET LOCAL lock_timeout = '5s'", attentionAnswerColumn],
   },
 ];
