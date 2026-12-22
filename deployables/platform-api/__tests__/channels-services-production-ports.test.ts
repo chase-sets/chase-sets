@@ -119,6 +119,10 @@ describe("channels-services-production-ports", () => {
     expect(createServices).toHaveBeenCalledTimes(1);
     const channelSaleRecorder = createServices.mock.calls[0]?.[1]?.channelSaleRecorder;
     if (!channelSaleRecorder) throw new Error("Expected the mounted Channels sale recorder port.");
+    expect(createServices.mock.calls[0]?.[1]).toMatchObject({
+      channelSkuReads: { noteListed: expect.any(Function), claim: expect.any(Function), record: expect.any(Function) },
+      readInventoryCutoverHold: expect.any(Function),
+    });
     expect(bindRecorder).not.toHaveBeenCalled();
 
     const first: inventoryServer.RecordExternalChannelSaleCommand = {
@@ -149,6 +153,43 @@ describe("channels-services-production-ports", () => {
       });
       expect(record.mock.calls[index]?.[0]).toBe(command);
     }
+  });
+
+  it("the worker host hands Channels the Inventory checks, SKU links and switch hold it is given", ({
+    onTestFinished,
+  }) => {
+    createStoreFixture();
+    const unavailable = async (): Promise<never> => {
+      throw new Error("composition must not query storage");
+    };
+    const pool = { query: unavailable, connect: unavailable };
+    const createServices = vi.spyOn(channelsModule, "createServices");
+    onTestFinished(() => {
+      createServices.mockRestore();
+    });
+    const inventoryPorts = {
+      liveExportShadowImports: inventoryServer.createInventoryConnectorShadowImportPort(() => undefined),
+      channelSkuReads: inventoryServer.createInventoryChannelSkuReadPort(() => undefined),
+      readInventoryCutoverHold: inventoryServer.createInventoryCutoverAuthorityForPool(pool).readOutboundHold,
+    };
+    createWorkerHost(workerContextRegistry, "platform-worker", {
+      pools: Object.fromEntries(workerContextRegistry.map((entry) => [entry.contextName, pool])),
+      runtimeProfile: "public",
+      hostPorts: {
+        capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
+        processorGateway: createFakePaymentProcessorGateway(),
+        moneyMovementGateway: createFakeMoneyMovementGateway(),
+        operationsRecorder: { record: () => undefined },
+        postageLabelProvider: createSandboxPostageLabelProvider(),
+        inventoryCleanupAuthority: { kind: "not-mounted" },
+        commercialTermsResolver: createNoopCommercialTermsResolver(),
+        channelConnectionIdentityReader: { resolve: async () => null },
+        channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pool),
+        ...inventoryPorts,
+      },
+    });
+    expect(createServices).toHaveBeenCalledTimes(1);
+    expect(createServices.mock.calls[0]?.[1]).toMatchObject(inventoryPorts);
   });
 
   it.each(["platform-api", "platform-worker", "bootstrap"] as const)(

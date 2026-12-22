@@ -270,6 +270,11 @@
       "portName": "revokeAgentGrantPaymentInstruments",
       "providedBy": "platform-worker",
       "purpose": "Payments-owned saved payment instrument cleanup during agent grant revocation recovery."
+    },
+    {
+      "portName": "readConsistencyWorkSignalGateway",
+      "providedBy": "platform-api",
+      "purpose": "Wake Auth's invitation projection while an acceptance-link request waits for it; absent, that wait only polls."
     }
   ],
   "apiDeployables": ["platform-api"],

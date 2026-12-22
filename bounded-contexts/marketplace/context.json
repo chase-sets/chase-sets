@@ -791,6 +791,11 @@
       "portName": "notificationOutbox",
       "providedBy": "platform-worker",
       "purpose": "Durable notification outbox consumed by post-delivery review-opportunity, reminder, and reveal-notice nudges (m108) and dispatched through channel adapters."
+    },
+    {
+      "portName": "offerLifecycleAdmission",
+      "providedBy": "platform-api",
+      "purpose": "Open Offer Pause, Resume and Withdraw only while the operator switch is on and every live worker reads the lifecycle events; absent, they stay closed."
     }
   ],
   "apiDeployables": ["platform-api"],
