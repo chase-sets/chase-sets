@@ -3238,6 +3238,92 @@ describe("worker runner loop", () => {
     }
   });
 
+  it("finishes a job's queued work without a poll wait behind each idle, failing or leased-away job", async () => {
+    const calls: string[] = [];
+    let remaining = 3;
+    const leased = createAlwaysLeasedControlPlane();
+    const controlPlane: PlatformControlPlane = {
+      ...leased,
+      acquireLease: async (input) =>
+        input.leaseName === "job:held-elsewhere" ? null : await leased.acquireLease(input),
+    };
+    const job = (name: string, runOnce: () => number): WorkerRunner => ({
+      name,
+      kind: "job",
+      runOnce: async () => {
+        calls.push(name);
+        return { processed: runOnce(), lastGlobalPosition: "0" as never };
+      },
+    });
+    const loop = createWorkerRunnerLoop({
+      workerId: "worker-a",
+      controlPlane,
+      runners: [
+        job("busy", () => (remaining > 0 ? remaining-- && 1 : 0)),
+        job("idle", () => 0),
+        job("held-elsewhere", () => 0),
+        job("failing", () => {
+          throw new Error("failing job");
+        }),
+        job("last", () => 0),
+      ],
+      maxConcurrentRunners: 1,
+      leaseTtlMs: 1_000,
+      leaseRenewIntervalMs: 100,
+      pollIntervalMs: 60_000,
+      skipIdleWaitAfterWork: true,
+    });
+
+    loop.start();
+    try {
+      // After the third unit every job gets one more turn, then the loop waits for its poll. The
+      // failing job is backing off by then, so its turn goes to the next job in the rotation.
+      const sweep = ["busy", "idle", "last"];
+      const expected = ["busy", "idle", "failing", "last", ...sweep, ...sweep, "busy", "idle"];
+      await vi.waitFor(() => expect(calls).toEqual(expected), { timeout: 1_000 });
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(calls).toEqual(expected);
+    } finally {
+      await loop.stop();
+    }
+  });
+
+  it("keeps one idle job per poll when no job has work", async () => {
+    const calls: string[] = [];
+    const controlPlane = createAlwaysLeasedControlPlane();
+    const runners = ["first", "second"].map(
+      (name): WorkerRunner => ({
+        name,
+        kind: "job",
+        runOnce: async () => {
+          calls.push(name);
+          return { processed: 0, lastGlobalPosition: "0" as never };
+        },
+      }),
+    );
+    const loop = createWorkerRunnerLoop({
+      workerId: "worker-a",
+      controlPlane,
+      runners,
+      maxConcurrentRunners: 1,
+      leaseTtlMs: 1_000,
+      leaseRenewIntervalMs: 100,
+      pollIntervalMs: 60_000,
+      skipIdleWaitAfterWork: true,
+    });
+
+    loop.start();
+    try {
+      await vi.waitFor(() => {
+        expect(calls).toEqual(["first"]);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(calls).toEqual(["first"]);
+    } finally {
+      await loop.stop();
+    }
+  });
+
   it("nudge schedules caught-up runners immediately without waiting for the poll timer", async () => {
     const calls: string[] = [];
     const controlPlane = createAlwaysLeasedControlPlane();
