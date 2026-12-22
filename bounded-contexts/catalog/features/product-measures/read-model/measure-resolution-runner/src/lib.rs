@@ -153,7 +153,12 @@ fn list<'v>(value: &'v Value, name: &str) -> Result<&'v [Value], Stop> {
 
 /// `Array.isArray(value) ? value.map(String) : []`.
 fn strings(value: &Value) -> Result<Vec<String>, Stop> {
-    value.as_array().map_or(&[][..], Vec::as_slice).iter().map(string).collect()
+    value
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(string)
+        .collect()
 }
 
 /// `Boolean(value)`.
@@ -226,7 +231,11 @@ fn products(item: &Item) -> Result<Vec<Product>, Stop> {
     }
     let order = strings(&item.order)?;
     // With no rule at all the incumbent reads no order.
-    let order = if dimensions.is_empty() { Vec::new() } else { order };
+    let order = if dimensions.is_empty() {
+        Vec::new()
+    } else {
+        order
+    };
     dimensions.retain(|dimension| !dimension.id.is_empty());
     let mut found = Vec::new();
     visit(item, &dimensions, &order, 0, &mut Vec::new(), &mut found);
@@ -286,7 +295,11 @@ struct Candidate<'p> {
 }
 
 /// `profileMatches`, for the part that does not depend on the Product.
-fn candidate<'p>(profile: &'p Profile, item: &Item, categories: &[String]) -> Result<Option<Candidate<'p>>, Stop> {
+fn candidate<'p>(
+    profile: &'p Profile,
+    item: &Item,
+    categories: &[String],
+) -> Result<Option<Candidate<'p>>, Stop> {
     let required = strings(&profile.categories)?;
     let blueprint = profile.blueprint.as_deref().filter(|id| !id.is_empty());
     if !profile.active
@@ -299,7 +312,12 @@ fn candidate<'p>(profile: &'p Profile, item: &Item, categories: &[String]) -> Re
     let options = profile.options.as_array().map_or(&[][..], Vec::as_slice);
     let options = options
         .iter()
-        .filter_map(|entry| Some((entry.get("dimensionId")?.as_str()?, entry.get("optionId")?.as_str()?)))
+        .filter_map(|entry| {
+            Some((
+                entry.get("dimensionId")?.as_str()?,
+                entry.get("optionId")?.as_str()?,
+            ))
+        })
         .collect();
     Ok(Some(Candidate {
         options,
@@ -354,7 +372,10 @@ pub fn publication_stream(item: &str) -> String {
 /// together, which `ProductMeasurePublicationError` means there.
 fn published(history: &[Fact], stream: &str, item: &str) -> Option<Value> {
     let kinds = [RESOLVED, PART_RECORDED, COMPLETED];
-    let last = history.iter().rev().find(|event| kinds.contains(&event.kind.as_str()))?;
+    let last = history
+        .iter()
+        .rev()
+        .find(|event| kinds.contains(&event.kind.as_str()))?;
     if last.kind == RESOLVED {
         return Some(last.payload.clone());
     }
@@ -370,7 +391,10 @@ fn published(history: &[Fact], stream: &str, item: &str) -> Option<Value> {
     if parts.iter().any(|event| event.kind != PART_RECORDED) {
         return None;
     }
-    let parts: Vec<_> = parts.iter().map(|event| (event.version, event.payload.clone())).collect();
+    let parts: Vec<_> = parts
+        .iter()
+        .map(|event| (event.version, event.payload.clone()))
+        .collect();
     let products = measures::assemble(stream, last.version, &last.payload, &parts).ok()?;
     Some(json!({ "catalogItemId": item, "products": products }))
 }
@@ -379,9 +403,13 @@ fn published(history: &[Fact], stream: &str, item: &str) -> Option<Value> {
 fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
-        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b)),
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
+        }
         (Value::Object(a), Value::Object(b)) => {
-            a.len() == b.len() && a.iter().all(|(name, a)| b.get(name).is_some_and(|b| same(a, b)))
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(name, a)| b.get(name).is_some_and(|b| same(a, b)))
         }
         _ => a == b,
     }

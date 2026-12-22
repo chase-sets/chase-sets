@@ -68,7 +68,11 @@ fn a_blueprint_names_every_product_its_rules_allow() {
         "allowedOptionIds": ["slab"], "required": true });
     let language = json!({ "dimensionId": "l", "allowedOptionIds": ["en"] });
     assert_eq!(
-        ids(json!([grade, form, language]), json!(["f", "g", "l", "gone"])).unwrap(),
+        ids(
+            json!([grade, form, language]),
+            json!(["f", "g", "l", "gone"])
+        )
+        .unwrap(),
         [
             "i::f:raw|g:-|l:en|gone:-",
             "i::f:raw|g:-|l:-|gone:-",
@@ -88,7 +92,11 @@ fn a_blueprint_names_every_product_its_rules_allow() {
         (json!({}), json!(["d"]), "i::"),
         (json!([bare]), json!([]), "i::"),
         (json!([bare]), json!(null), "i::"),
-        (json!([null, "x", {}]), json!(["d", null, 7]), "i::d:-|null:-|7:-"),
+        (
+            json!([null, "x", {}]),
+            json!(["d", null, 7]),
+            "i::d:-|null:-|7:-",
+        ),
     ] {
         assert_eq!(ids(rules, order).unwrap(), [expected]);
     }
@@ -104,10 +112,18 @@ fn a_dimension_the_order_holds_twice_keeps_its_last_option() {
         let named = found.iter().filter(|product| product.id == id);
         named.collect::<Vec<_>>()
     };
-    assert!(named("i::d:y|d:y").iter().all(|product| product.selected == [pair("y"), pair("y")]));
+    assert!(
+        named("i::d:y|d:y")
+            .iter()
+            .all(|product| product.selected == [pair("y"), pair("y")])
+    );
     assert_eq!(named("i::d:y|d:y").len(), 3);
     // An Option without a name names a Product but is not a selection.
-    assert!(named("i::d:|d:").iter().all(|product| product.selected.is_empty()));
+    assert!(
+        named("i::d:|d:")
+            .iter()
+            .all(|product| product.selected.is_empty())
+    );
 }
 
 #[test]
@@ -127,17 +143,39 @@ fn a_rule_the_incumbent_throws_on_quarantines_and_one_it_coerces_oddly_stalls() 
 
 #[test]
 fn a_product_takes_the_first_profile_it_matches() {
-    let rules = json!([{ "dimensionId": "f", "allowedOptionIds": ["raw", "slab"], "required": true }]);
+    let rules =
+        json!([{ "dimensionId": "f", "allowedOptionIds": ["raw", "slab"], "required": true }]);
     let item = item(rules, json!(["f"]));
-    let both = |version: &str| vec![("i::f:raw".to_owned(), version.to_owned()), ("i::f:slab".into(), version.into())];
+    let both = |version: &str| {
+        vec![
+            ("i::f:raw".to_owned(), version.to_owned()),
+            ("i::f:slab".into(), version.into()),
+        ]
+    };
     let skipped = [
-        Profile { active: false, ..profile("no") },
-        Profile { blueprint: Some("other".into()), ..profile("no") },
-        Profile { categories: json!(["a", "c"]), ..profile("no") },
-        Profile { options: json!([{ "dimensionId": "f", "optionId": "gone" }]), ..profile("no") },
+        Profile {
+            active: false,
+            ..profile("no")
+        },
+        Profile {
+            blueprint: Some("other".into()),
+            ..profile("no")
+        },
+        Profile {
+            categories: json!(["a", "c"]),
+            ..profile("no")
+        },
+        Profile {
+            options: json!([{ "dimensionId": "f", "optionId": "gone" }]),
+            ..profile("no")
+        },
     ];
     for (index, profile_skipped) in skipped.into_iter().enumerate() {
-        assert_eq!(taken(&item, &[profile_skipped, profile("yes")]), both("yes"), "{index}");
+        assert_eq!(
+            taken(&item, &[profile_skipped, profile("yes")]),
+            both("yes"),
+            "{index}"
+        );
     }
     let matched = Profile {
         blueprint: Some("bp".into()),
@@ -147,7 +185,10 @@ fn a_product_takes_the_first_profile_it_matches() {
         ..profile("first")
     };
     assert_eq!(taken(&item, &[matched, profile("later")]), both("first"));
-    let unnamed = Profile { blueprint: Some(String::new()), ..profile("any") };
+    let unnamed = Profile {
+        blueprint: Some(String::new()),
+        ..profile("any")
+    };
     assert_eq!(taken(&item, &[unnamed]), both("any"));
     let slab = Profile {
         options: json!([{ "dimensionId": "f", "optionId": "slab" }]),
@@ -172,7 +213,15 @@ fn a_measure_is_the_snapshot_under_the_products_own_identity() {
             json!({ "unitWeightOunces": 0.07, "catalogItemId": "i", "productId": "i::f:-", "selectedOptions": [] }),
         ]
     );
-    let with = |snapshot| resolve(&item, &[Profile { snapshot, ..profile("v") }]);
+    let with = |snapshot| {
+        resolve(
+            &item,
+            &[Profile {
+                snapshot,
+                ..profile("v")
+            }],
+        )
+    };
     assert_eq!(with(json!(null)).unwrap().len(), 2);
     assert_eq!(with(json!("text")), Err(Stop::Shape));
 }
@@ -196,7 +245,9 @@ fn stored(events: &[Decision], after: i64) -> Vec<Fact> {
 
 fn copy(history: &[Fact]) -> Vec<Fact> {
     let facts = history.iter();
-    facts.map(|f| fact(f.version, &f.kind, f.payload.clone())).collect()
+    facts
+        .map(|f| fact(f.version, &f.kind, f.payload.clone()))
+        .collect()
 }
 
 #[test]
@@ -232,7 +283,10 @@ fn a_large_publication_is_recorded_in_parts_and_read_back() {
     assert_eq!(completion.payload["partCount"], parts.len());
     assert_eq!(completion.payload["productCount"], 300);
     for (index, part) in parts.iter().enumerate() {
-        assert_eq!((part.kind, &part.payload["partIndex"]), (PART_RECORDED, &json!(index)));
+        assert_eq!(
+            (part.kind, &part.payload["partIndex"]),
+            (PART_RECORDED, &json!(index))
+        );
         assert!(bytes(&part.payload) <= BUDGET);
         // The next Product would not have fitted.
         if index + 1 < parts.len() {
@@ -257,9 +311,15 @@ fn a_large_publication_is_recorded_in_parts_and_read_back() {
 
 #[test]
 fn a_publication_no_event_can_hold_is_refused() {
-    assert_eq!(publish("i", &[], vec![measure(1, BUDGET)]), Err(Stop::Poison));
+    assert_eq!(
+        publish("i", &[], vec![measure(1, BUDGET)]),
+        Err(Stop::Poison)
+    );
     // Exactly the budget is one event; one byte more is parts.
     let spare = BUDGET - bytes(&json!({ "catalogItemId": "i", "products": [measure(1, 0)] }));
     assert_eq!(publish("i", &[], vec![measure(1, spare)]).unwrap().len(), 1);
-    assert_eq!(publish("i", &[], vec![measure(1, spare + 1)]), Err(Stop::Poison));
+    assert_eq!(
+        publish("i", &[], vec![measure(1, spare + 1)]),
+        Err(Stop::Poison)
+    );
 }

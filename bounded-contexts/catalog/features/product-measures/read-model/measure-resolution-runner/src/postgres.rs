@@ -1,6 +1,6 @@
 use crate::{
-    ITEM_PROJECTION_KEY, Item, Profile, REPLAY, Stop, item_id, publication_stream, publish, resolve,
-    subscribed,
+    ITEM_PROJECTION_KEY, Item, Profile, REPLAY, Stop, item_id, publication_stream, publish,
+    resolve, subscribed,
 };
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
