@@ -10,6 +10,7 @@ import {
   type ChannelPackage,
   type PackageWriteBackIntent,
   dispatchChannelPackage,
+  isTrackedChannel,
   packAllChannelPackage,
   packChannelPackage,
   packChannelPackageLines,
@@ -180,6 +181,8 @@ export function packageWriteBackRetryQueuedEvent(
     at: input.at,
   });
   if (!next.intent) return { event: null, intent: null };
+  const { providerKey } = next.intent;
+  if (!isTrackedChannel(providerKey)) throw new Error("tracking_retry_failed");
   return {
     event: {
       eventType: "fulfillment.channel-package.write-back-retry-queued",
@@ -191,7 +194,7 @@ export function packageWriteBackRetryQueuedEvent(
         attemptKey: next.intent.attemptKey,
         kind: next.intent.kind,
         connectionId: next.intent.connectionId,
-        providerKey: "tcgplayer",
+        providerKey,
         ...(next.intent.kind === "tracking"
           ? {
               carrierName: next.intent.carrierName ?? "",

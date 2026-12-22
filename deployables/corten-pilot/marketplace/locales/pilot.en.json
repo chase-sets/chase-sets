@@ -835,6 +835,16 @@
     "package_packed": "Packed",
     "pack_package": "Pack package",
     "mark_shipped": "Mark shipped",
-    "package_shipped": "Shipped"
+    "package_shipped": "Shipped",
+    "channel_sending": "Shipped. Updating {channel}.",
+    "channel_sent": "Marked shipped on {channel}",
+    "channel_refused": "{channel} did not accept this shipment. Try again, or mark it shipped there.",
+    "channel_reconnect": "{channel} needs your permission to mark orders shipped. Reconnect it, then try again.",
+    "channel_open": "Open sales channels",
+    "channel_check": "Check that {channel} shows this order as shipped.",
+    "channel_manual": "Mark this order shipped on {channel} yourself.",
+    "channel_retry": "Try again",
+    "docs_to_mark_one": "{count} shipped order still needs to be marked shipped on its channel. See below.",
+    "docs_to_mark_other": "{count} shipped orders still need to be marked shipped on their channel. See below."
   }
 }

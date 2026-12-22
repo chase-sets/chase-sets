@@ -37,16 +37,25 @@ export type ChannelPackageReadModel = Readonly<{
   members: readonly PackageMemberReadModel[];
 }>;
 
-export async function readChannelPackagePages(db: PgQueryable, packageIds: readonly string[]) {
-  if (!packageIds.length)
-    return new Map<string, Pick<ChannelPackageReadModel, "version" | "packing" | "dispatchedAt">>();
+export type ChannelPackagePage = Pick<
+  ChannelPackageReadModel,
+  "version" | "packing" | "dispatchedAt" | "trackingIdentifier" | "members"
+>;
+
+export async function readChannelPackagePages(
+  db: PgQueryable,
+  packageIds: readonly string[],
+): Promise<ReadonlyMap<string, ChannelPackagePage>> {
+  if (!packageIds.length) return new Map();
   const result = await db.query<{
     package_id: string;
     package_version: number;
     packing: ChannelPackageReadModel["packing"];
     dispatched_at: string | null;
+    tracking_identifier: string | null;
+    members: readonly PackageMemberReadModel[];
   }>(
-    `SELECT package_id, package_version, packing, dispatched_at
+    `SELECT package_id, package_version, packing, dispatched_at, tracking_identifier, members
        FROM fulfillment_channel_package_pages
       WHERE package_id = ANY($1::text[])`,
     [packageIds],
@@ -54,7 +63,13 @@ export async function readChannelPackagePages(db: PgQueryable, packageIds: reado
   return new Map(
     result.rows.map((row) => [
       row.package_id,
-      { version: row.package_version, packing: row.packing, dispatchedAt: row.dispatched_at },
+      {
+        version: row.package_version,
+        packing: row.packing,
+        dispatchedAt: row.dispatched_at,
+        trackingIdentifier: row.tracking_identifier,
+        members: row.members,
+      },
     ]),
   );
 }

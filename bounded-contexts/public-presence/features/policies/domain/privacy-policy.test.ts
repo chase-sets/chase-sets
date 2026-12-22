@@ -192,6 +192,7 @@ describe("Privacy Policy candidate", () => {
       "ebay-listing-census",
       "ebay-location-creation",
       "ebay-order-lines",
+      "ebay-order-shipped",
       "ebay-order-shipping",
       "provider-loader-connect-js-notification-banner",
       "provider-loader-connect-js-payout-setup-page",

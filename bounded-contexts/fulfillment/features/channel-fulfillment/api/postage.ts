@@ -40,7 +40,7 @@ import {
   type NotBoughtReason,
 } from "../domain/postage";
 import type { ChannelRecordEntry } from "../read-model/pick-orders";
-import type { ChannelPackageReadModel } from "../read-model/package-projection";
+import type { ChannelPackagePage } from "../read-model/package-projection";
 import type { PickAccess } from "../read-model/pick-queue";
 import { t } from "../ui/localization/translator";
 import {
@@ -66,6 +66,7 @@ import type {
   PostagePackageView,
   PostagePreview,
   LabelSheetSummary,
+  SlipOrderChannel,
   UnfinishedPostageBatch,
 } from "./postage-contract";
 
@@ -123,9 +124,7 @@ type Deps = Readonly<{
     recordIds: readonly string[],
     includeDispatched?: boolean,
   ) => Promise<readonly ChannelRecordEntry[]>;
-  packageState?: (
-    packageIds: readonly string[],
-  ) => Promise<ReadonlyMap<string, Pick<ChannelPackageReadModel, "version" | "packing" | "dispatchedAt">>>;
+  packageState?: (packageIds: readonly string[]) => Promise<ReadonlyMap<string, ChannelPackagePage>>;
   now?: () => Date;
   /** How long one request keeps starting purchases before it answers with progress. */
   budgetMs?: number;
@@ -546,6 +545,24 @@ function printed(
 ): DocumentAddress {
   const { name, line1, line2, city, state, postalCode, country } = address;
   return { name, line1, ...(line2 ? { line2 } : {}), city, state, postalCode, country };
+}
+
+/** How marking one order shipped on its channel stands, once its package has shipped. */
+function onChannel(
+  record: Pick<ChannelFulfillmentRecordSnapshot, "channelFulfillmentRecordId" | "providerKey">,
+  page: ChannelPackagePage | undefined,
+): { channel?: SlipOrderChannel } {
+  const recordId = record.channelFulfillmentRecordId;
+  const last = page?.members.find((member) => member.recordId === recordId)?.writeBacks.at(-1);
+  if (!page?.dispatchedAt || !last) return {};
+  const refusals: Readonly<Record<string, SlipOrderChannel["state"]>> = {
+    "permission-needed": "reconnect",
+    // The connection that sold it is gone, and connecting again makes a new one.
+    "not-connected": "manual",
+  };
+  const states = { pending: "sending", applied: "sent", "not-sent": "manual", unknown: "check" } as const;
+  const state = last.state === "rejected" ? (refusals[last.reason ?? ""] ?? "refused") : states[last.state];
+  return { channel: { recordId, providerKey: record.providerKey, state } };
 }
 
 /**
@@ -1637,13 +1654,14 @@ export function createChannelPostage(deps: Deps) {
       const byId = new Map(entries.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
       const packageStates = deps.packageState
         ? await deps.packageState(frozen.packages.map((pkg) => pkg.recordId))
-        : new Map<string, Pick<ChannelPackageReadModel, "version" | "packing" | "dispatchedAt">>();
+        : new Map<string, ChannelPackagePage>();
       const slips = await mapLimit([...frozen.packages.entries()], concurrency * 2, async ([index, pkg]) => {
         const members = pkg.orders.map((order) => byId.get(order.recordId));
         if (members.some((member) => !member)) return null;
         const records = members.map((member) => member!.record);
         const lead = records[0]!;
         const bought = state.packages[index]!;
+        const page = packageStates.get(pkg.recordId);
         const test = bought.labelUrl !== undefined && purchases.get(pkg.recordId)?.provider_mode !== "production";
         const slip: PackageSlip = {
           number: index + 1,
@@ -1652,15 +1670,17 @@ export function createChannelPostage(deps: Deps) {
           orders: records.map((record) => ({
             externalOrderReference: record.externalOrderReference,
             lines: record.lines.map(({ itemTitle, quantity }) => ({ itemTitle, quantity })),
+            ...onChannel(record, page),
           })),
           state: bought.state,
           ...(bought.labelUrl ? { labelUrl: bought.labelUrl } : {}),
           ...(test ? { testLabel: true } : {}),
           labelSize: labelSheetSize(pkg.mailpiece),
           packageId: pkg.recordId,
-          packageVersion: packageStates.get(pkg.recordId)?.version ?? 0,
-          packingState: packageStates.get(pkg.recordId)?.packing ?? "awaiting-packing",
-          shipped: Boolean(packageStates.get(pkg.recordId)?.dispatchedAt),
+          packageVersion: page?.version ?? 0,
+          packingState: page?.packing ?? "awaiting-packing",
+          shipped: Boolean(page?.dispatchedAt),
+          ...(page?.trackingIdentifier ? { trackingNumber: page.trackingIdentifier } : {}),
         };
         return slip;
       });
@@ -1705,6 +1725,9 @@ export function createChannelPostage(deps: Deps) {
         testLabelCount: packages.filter((slip) => slip.testLabel).length,
         labelsReady: !omittedCount && labelCount === packages.length,
         omittedCount,
+        toMarkShippedCount: packages
+          .flatMap((slip) => slip.orders)
+          .filter(({ channel }) => channel && channel.state !== "sending" && channel.state !== "sent").length,
         packages,
         sheets,
       };

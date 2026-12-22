@@ -115,7 +115,8 @@ export function createChannelFulfillmentRuntime(
     unfinishedBatches: (input) => unfinishedPostageBatches(pool, input),
     queue: (access, cursor, exclude) => readyQueue(pool, ports ?? {}, access, cursor, exclude),
     plan: (order) => planChannelRecord(order, ports ?? {}),
-    entries: (access, recordIds) => readChannelRecords(pool, store, access, recordIds),
+    entries: (access, recordIds, includeDispatched) =>
+      readChannelRecords(pool, store, access, recordIds, includeDispatched),
     packageState: (packageIds) => readChannelPackagePages(pool, packageIds),
     operations: postgresPostageOperations(pool),
     provider,

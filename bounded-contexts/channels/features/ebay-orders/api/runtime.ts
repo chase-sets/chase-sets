@@ -6,6 +6,7 @@ import type { EbayConnectionServices } from "../../ebay-connection/api/runtime";
 import { recordMappedChannelSale } from "../../reconciliation/api/sale-recorder";
 import type { ChannelReconciliationRuntimeDependencies } from "../../reconciliation/domain/contracts";
 import { resolveInventoryItemSaleTarget } from "../../reconciliation/read-model/sale-target";
+import { reportTrackingWriteBack } from "../../outbound-sync/api/report-tracking-writeback";
 import {
   afterEbayOrderWindow,
   EbayOrderReadError,
@@ -13,6 +14,7 @@ import {
   ebayOrderSaleKey,
   nextEbayOrderWindow,
 } from "../domain/orders";
+import { ebayShipmentPatienceMs, EbayShipmentRefused, type EbayShipmentRefusal } from "../domain/shipped";
 import type { EbayShipTo } from "../domain/shipping";
 import {
   answerEbayOrderLine,
@@ -26,8 +28,14 @@ import {
   type EbayOrderReadJob,
   type EbayOrderSale,
 } from "../read-model/store";
+import {
+  claimEbayShipment,
+  finishEbayShipment,
+  postponeEbayShipment,
+  type EbayShipmentJob,
+} from "../read-model/shipped";
 import { saveEbayOpenOrders } from "../read-model/shipping";
-import { readEbayOrders, readEbayShipTo, readOpenEbayOrders } from "./provider";
+import { readEbayOrders, readEbayShipTo, readOpenEbayOrders, tellEbayShipped } from "./provider";
 
 type Target = Readonly<{ accountId: string; connectionId: string }>;
 // One pass stays inside its schedule, and one window stays inside the claim on it.
@@ -35,6 +43,8 @@ const passMs = 45_000;
 const windowMs = 90_000;
 // A seller is waiting for the label or slip that needs the address.
 const addressMs = 8_000;
+const shipmentMs = 20_000;
+const shipmentsAtOnce = 5;
 
 export function createEbayOrderRuntime(deps: {
   db: PgTransactionalPool;
@@ -132,7 +142,61 @@ export function createEbayOrderRuntime(deps: {
     await finishEbayOrderRead(deps.db, job, progress);
   }
 
+  async function finishShipment(job: EbayShipmentJob, refusal: EbayShipmentRefusal | null) {
+    await withPgTransaction(deps.db, async (db) => {
+      if (!(await finishEbayShipment(db, job))) return;
+      await reportTrackingWriteBack(deps.eventStore, db, job.tenantId, {
+        operationId: job.operationId,
+        connectionId: job.connectionId,
+        sellerAccountId: job.accountId,
+        packageId: job.packageId,
+        recordId: job.recordId,
+        externalOrderReference: job.orderId,
+        labelReference: job.labelReference,
+        attemptKey: job.attemptKey,
+        kind: "tracking",
+        state: refusal ? "rejected" : "applied",
+        ...(refusal ? { reason: refusal } : {}),
+        occurredAt: new Date().toISOString(),
+      });
+    });
+  }
+
+  async function sendShipment(job: EbayShipmentJob) {
+    try {
+      if (!job.connected) throw new EbayShipmentRefused("not-connected");
+      if (!job.lines.length) throw new EbayShipmentRefused("order-not-found");
+      await read(job, (transport, grant, signal) => tellEbayShipped(transport, grant, job, signal), shipmentMs);
+    } catch (error) {
+      if (error instanceof EbayShipmentRefused) return finishShipment(job, error.reason);
+      if (!(error instanceof EbayOrderReadError)) throw error;
+      return Date.now() - job.queuedAt.getTime() > ebayShipmentPatienceMs
+        ? finishShipment(job, "unavailable")
+        : postponeEbayShipment(deps.db, job);
+    }
+    await finishShipment(job, null);
+  }
+
   return {
+    /** Marks shipped orders on eBay with their tracking numbers. */
+    async sendDueShipments() {
+      const { environment } = deps.ebayConnection;
+      if (!environment) return 0;
+      const stop = Date.now() + passMs;
+      const failures: unknown[] = [];
+      let sent = 0;
+      const send = async () => {
+        while (Date.now() < stop) {
+          const job = await claimEbayShipment(deps.db, environment);
+          if (!job) return;
+          sent += 1;
+          await sendShipment(job).catch((error: unknown) => failures.push(error));
+        }
+      };
+      await Promise.all(Array.from({ length: shipmentsAtOnce }, send));
+      if (failures.length) throw failures[0];
+      return sent;
+    },
     async readDueOrders() {
       const { environment } = deps.ebayConnection;
       if (!environment) return 0;
