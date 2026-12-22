@@ -130,6 +130,7 @@ fn the_statements_are_the_incumbent_text() {
     let pinned = [
         (offer.as_str(), "    [offerId],"),
         (SELLERS_SQL, "    [productId],"),
+        (BUYER_OFFERS_SQL, "      [buyerAccountId, cursor],"),
         (
             STATUS_SQL,
             "        [data.offerId, status, event.streamVersion, event.timing.recordedAt],",
@@ -227,9 +228,16 @@ fn the_statements_are_the_incumbent_text() {
             .unwrap_or_else(|| panic!("{text}"));
         from += at + text.len();
     }
-    // The thirteenth pages one buyer's offers for the account and listing
-    // projections, which this group does not run.
     assert_eq!(INCUMBENT.matches("db.query").count(), 13);
+    // The page the account and listing projections walk: after the last offer
+    // read, until one comes back short.
+    assert!(BUYER_OFFERS_SQL.ends_with(&format!("LIMIT {BUYER_OFFERS_PAGE}")));
+    assert!(INCUMBENT.contains(
+        "    if (result.rows.length === 0) return;
+    for (const row of result.rows) await emitOfferPatch(db, event, row.offer_id, patchKeySuffix);
+    cursor = result.rows[result.rows.length - 1]!.offer_id;
+    if (result.rows.length < 100) return;"
+    ));
     // Eight facts patch: the status changes through one helper.
     assert_eq!(
         INCUMBENT
