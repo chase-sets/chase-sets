@@ -10708,12 +10708,12 @@ async fn pick_list_keeps_counts_through_search_pictures_and_shows_where_each_cop
     let (_, _, by_order) = pilot.send(post(uri, "shipper", &format!("{counted}&query=SHOP-32"), false)).await;
     let (status, _, legacy) = pilot.send(post(uri, "shipper", "order=first&order=legacy", false)).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(legacy.contains("Monkey D. Luffy"), "{legacy}");
+    assert!(legacy.contains("Monkey D. Luffy") && legacy.contains(">SKU 900987650<"), "{legacy}");
     // An item with no SKU, condition or printing shows only what it has.
     let (status, _, plain) = pilot.send(post(uri, "shipper", "order=first&order=plain", false)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(plain.contains("<span>English</span>") && plain.contains(r#"aria-label="Picked for Monkey D. Luffy""#), "{plain}");
-    assert!(!text(&plain).contains("SKU"), "{plain}");
+    assert!(!plain.contains(">SKU "), "{plain}");
     assert!(by_order.contains("Monkey D. Luffy") && !by_order.contains("No items match"));
     // A save keeps the rows of the search and view last asked for: what is still being typed or
     // chosen changes them only when the picker asks for it (Update list).
