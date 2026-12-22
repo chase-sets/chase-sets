@@ -51,7 +51,8 @@ and remains available after membership loss while the pairing and grant are live
 `TcgplayerStagedImportDispatchPolicy/v1` serves the product's minimum request-start
 interval for all provider requests within a founder Staged Import Batch, including
 Live, Staged and summary reads. The initial floor is 60 seconds; 600 seconds is an
-engineering bound, not a provider capacity claim. A Staged Import Capture Plan
+engineering bound, not a provider capacity claim. A reservation that also moves its
+proven batch to Live may dispatch for up to 900 seconds. A Staged Import Capture Plan
 binds the complete ordered maximum request sequence and enforced durations to its
 capture, executor, reservation, members and composed batch. Without that
 capture-derived plan, staged-import enablement is unavailable. The guarded send

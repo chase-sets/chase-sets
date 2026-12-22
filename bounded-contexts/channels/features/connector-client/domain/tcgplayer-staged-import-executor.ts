@@ -40,6 +40,7 @@ import {
 } from "./tcgplayer-live-move-readback-verdict";
 import {
   TcgplayerMoveToLiveQualificationError,
+  tcgplayerMoveToLiveAcknowledgementMaxBytes,
   tcgplayerMoveToLiveAuthority,
   tcgplayerMoveToLiveHopCeilingMs,
   type TcgplayerMoveToLiveAcknowledgement,
@@ -490,8 +491,8 @@ function moveBody(qualification: TcgplayerMoveToLiveQualification, stagedPricing
 
 /**
  * Accepts only the qualified positive move acknowledgement: its status and JSON type, an object within
- * its byte bound whose keys are exactly the observed outcome lists, each an array of objects naming a SKU,
- * and every refusal list empty. It only permits the Live read; it is never proof that a listing moved.
+ * the product's byte ceiling whose keys are exactly the observed outcome lists, each an array of objects naming
+ * a SKU, and every refusal list empty. The recorded size is one window's estimate, so it bounds no answer. It only permits the Live read; it is never proof that a listing moved.
  */
 async function acknowledgeMove(response: Response, expected: TcgplayerMoveToLiveAcknowledgement): Promise<void> {
   const type = (response.headers.get("content-type") ?? "").toLowerCase();
@@ -504,7 +505,7 @@ async function acknowledgeMove(response: Response, expected: TcgplayerMoveToLive
   }
   let bytes: Uint8Array | null;
   try {
-    bytes = await boundedResponseBody(response, expected.maxBytes);
+    bytes = await boundedResponseBody(response, tcgplayerMoveToLiveAcknowledgementMaxBytes);
   } catch {
     return unknown();
   }

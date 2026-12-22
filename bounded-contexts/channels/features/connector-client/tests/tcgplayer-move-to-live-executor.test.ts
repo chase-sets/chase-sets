@@ -407,6 +407,14 @@ describe("Move to Live after a proven Staged bracket", () => {
       expect(f.decisions).toMatchObject([{ kind: "live", liveReadback: { kind: "applied" } }]);
     });
 
+    it("accepts an answer larger than the window's own estimate for a full batch", async () => {
+      const f = await moving({ moveQualification: recorded });
+      const body = answer(Array.from({ length: 500 }, (_, index) => item(1_000_000 + index)));
+      provider.state.moveBody = body + " ".repeat(100_000);
+      expect((await f.run()).outcome).toBe("ok");
+      expect(f.decisions).toMatchObject([{ kind: "live", liveReadback: { kind: "applied" } }]);
+    });
+
     it("holds the move unknown when a list the window never saw filled names a listing", async () => {
       for (const list of ["Success", "Warning", "Error"]) {
         Object.assign(provider.state, standInProvider().state);
