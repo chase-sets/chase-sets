@@ -39,6 +39,8 @@ pub struct DifferencesScreen {
     pub manage: bool,
     /// What the last answer did, and whether all of it was saved.
     pub said: Option<(bool, String)>,
+    /// The layout shows a one-time notice over the page's foot.
+    pub noticed: bool,
 }
 
 pub(crate) async fn page(
@@ -69,7 +71,7 @@ async fn show(
     };
     let (t, p): (ChannelsMsg, Pilot) = (req.t(), req.t());
     let title = p.listing_differences_title(provider_word(t, &differences.provider_key)).to_string();
-    let screen = DifferencesScreen { id: id.to_owned(), differences, manage: viewer.actor.can(CHANNELS_MANAGE), said };
+    let screen = DifferencesScreen { id: id.to_owned(), differences, manage: viewer.actor.can(CHANNELS_MANAGE), said, noticed: req.notice().is_some(), };
     if let Some(script) = req.action() {
         return script.patch_with_status(status, html! { <ListingDifferencesPage t={t} p={p} screen={&screen} /> });
     }

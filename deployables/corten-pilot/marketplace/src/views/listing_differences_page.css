@@ -103,3 +103,8 @@
     padding: var(--space-4);
   }
 }
+/* The one-time notice covers the page's foot, and stays there without a script, so the last choices need
+   room to scroll clear of it. */
+.noticed {
+  padding-bottom: 8rem;
+}

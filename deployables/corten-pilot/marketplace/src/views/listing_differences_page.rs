@@ -34,7 +34,7 @@ pub fn ListingDifferencesPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Differen
         parse_timestamp(at).map_or_else(|| at.to_owned(), |at| p.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
     });
     html! {
-        <section id={ListingDifferencesId} class={Page}>
+        <section id={ListingDifferencesId} class={(Page, screen.noticed.then_some(Noticed))}>
             <header class={Intro}>
                 <a class={Back} href={url::ChannelConnection { id: &screen.id, place: Default::default() }}>
                     <Icon glyph={glyphs::CHEVRON_LEFT} />

@@ -977,6 +977,30 @@ describeDb("Channel Reconciliation guarded production path", () => {
     });
     expect(await deskCounts()).toEqual([2]);
 
+    // The desk counts exactly what the list shows. A listing that changed in Chase Sets since is on neither.
+    const wanted = (
+      await pools.channels.query<{ hash: string }>(
+        "SELECT last_desired_state_hash AS hash FROM channels_channel_listing_links WHERE channel_listing_id='channel-foreign'",
+      )
+    ).rows[0]!.hash;
+    const want = (hash: string) =>
+      pools.channels.query(
+        "UPDATE channels_channel_listing_links SET last_desired_state_hash=$1 WHERE channel_listing_id='channel-foreign'",
+        [hash],
+      );
+    await want(fingerprint("9"));
+    expect(await read()).toMatchObject({ total: 1, rows: [{ title: "listing-structural" }] });
+    expect(await deskCounts()).toEqual([1]);
+    await want(wanted);
+
+    // Differences found before both sides were kept are on neither until the next comparison.
+    await pools.channels.query("UPDATE channel_reconciliation_items SET compared_values=NULL");
+    expect(await read()).toMatchObject({ total: 0, rows: [] });
+    expect(await deskCounts()).toEqual([]);
+    await fixture.run();
+    expect(await read()).toMatchObject({ total: 2, rows: first.rows });
+    expect(await deskCounts()).toEqual([2]);
+
     const keep = { connectionId, decision: "keep", keys: [first.rows[0]!.key] } as const;
     expect(await reconciliation.readListingDifferences({ accountId: "another", connectionId })).toBeNull();
     await expect(
@@ -985,7 +1009,15 @@ describeDb("Channel Reconciliation guarded production path", () => {
         audit: { ...context.audit, forAccountId: "another" as never },
       }),
     ).rejects.toMatchObject({ code: "not-found" });
+    await pools.channels.query("UPDATE channel_connections SET status='disconnected'");
+    expect(await read()).toBeNull();
+    for (const decision of ["keep", "restore"] as const)
+      await expect(reconciliation.settleListingDifferences({ ...keep, decision }, context)).rejects.toMatchObject({
+        code: "not-found",
+      });
+    await pools.channels.query("UPDATE channel_connections SET status='active'");
     expect(await decisionEvents()).toEqual([]);
+    expect(await queued()).toEqual([]);
 
     // Answering takes the listing off both lists at once, and answering again changes nothing.
     for (const _attempt of ["first", "repeated"])

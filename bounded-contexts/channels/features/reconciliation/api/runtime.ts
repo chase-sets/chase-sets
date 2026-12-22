@@ -1158,7 +1158,11 @@ async function settleListingDifferences(
     throw new ChannelDriftError("invalid-command");
   const differences = input.keys.map(parseListingDifferenceKey);
   const connection = await readReconciliationConnection(dependencies.db, input.connectionId);
-  if (!connection || connection.accountId !== String(context.audit.forAccountId))
+  if (
+    !connection ||
+    connection.accountId !== String(context.audit.forAccountId) ||
+    connection.status === "disconnected"
+  )
     throw new ChannelDriftError("not-found");
   let settled = 0;
   let changed = 0;
@@ -1222,7 +1226,8 @@ async function decideDrift(
   const commandFingerprint = digest(JSON.stringify({ kind, ...input }));
   return withPgTransaction(dependencies.db, async (db) => {
     const connection = await readReconciliationConnection(db, input.connectionId);
-    if (!connection || connection.accountId !== owner.accountId) throw new ChannelDriftError("not-found");
+    if (!connection || connection.accountId !== owner.accountId || connection.status === "disconnected")
+      throw new ChannelDriftError("not-found");
     assertAccountContext(connection, context);
     await readChannelDriftDecision(db, ownedInput);
     const generation = await db.query<{ drift_generation: unknown }>(
