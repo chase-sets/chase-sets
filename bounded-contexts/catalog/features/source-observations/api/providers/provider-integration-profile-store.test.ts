@@ -42,6 +42,25 @@ describe("catalog provider integration profile version store", () => {
     });
   });
 
+  it("lists profile versions in a total order so profiles sharing a version never swap", async () => {
+    const statements: string[] = [];
+    const store = createCatalogProviderIntegrationProfileVersionStore({
+      query: async (sql: string) => {
+        statements.push(sql);
+        return { rows: [] };
+      },
+    });
+
+    await store.listProfileVersions("lorcast");
+    await store.listProfileVersions();
+
+    expect(statements).toHaveLength(2);
+    for (const sql of statements) {
+      const orderBy = /ORDER BY\s+([^`]*?)\s*$/i.exec(sql.trim())?.[1]?.replace(/\s+/g, " ");
+      expect(orderBy).toBe("provider_key ASC, profile_version DESC, profile_key ASC");
+    }
+  });
+
   it("requires a transactional pool for profile writes", async () => {
     const db = {
       query: async () => ({ rows: [] }),

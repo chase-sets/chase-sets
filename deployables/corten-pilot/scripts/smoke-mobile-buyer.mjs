@@ -61,6 +61,13 @@ async function visit(page, path) {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), path + " overflow");
 }
 
+async function visitStatus(page, path, status) {
+  const response = await page.goto(path, { waitUntil: "domcontentloaded" });
+  assert.equal(response?.status(), status, `${path} (${response?.status()})`);
+  await page.evaluate(() => document.fonts.ready);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), path + " overflow");
+}
+
 async function capture(page, name, theme) {
   await expect(page.locator("html")).toHaveCSS("color-scheme", theme);
   await page.evaluate(async () => {
@@ -543,6 +550,41 @@ async function inspectCart(page, js, theme) {
     stickyBar && nav && stickyBar.y + stickyBar.height <= nav.y,
     "focused cart action remains above phone navigation",
   );
+}
+
+// Keep the route contract honest with rendered empty and failed states, not just the happy path.
+async function buyerStateEvidence(page, js, theme) {
+  await page.context().clearCookies();
+  await visit(page, "/search?q=absent-print");
+  await expect(page.locator("main h1")).toHaveCount(1);
+  await expect(page.locator("#search-form")).toBeVisible();
+  await expect(page.locator("#results")).toHaveCount(0);
+  await expect(page.getByText(/0 results in All Categories/)).toBeVisible();
+  if (js) await capture(page, "browse-empty", theme);
+
+  await visitStatus(page, "/search?q=broken", 502);
+  await expect(page.locator("main h1")).toHaveCount(1);
+  await expect(page.locator("#search-form")).toBeVisible();
+  await expect(page.getByText("Search results could not load. Try again in a moment.", { exact: true })).toBeVisible();
+  await expect(page.locator("#results")).toHaveCount(0);
+  if (js) await capture(page, "browse-error", theme);
+
+  await page.context().addCookies([{ name: "chase_sets_session", value: "empty", url: origin }]);
+  await visit(page, "/account/cart");
+  await expect(page.locator("main h1")).toHaveCount(1);
+  await expect(page.getByText("Your buy cart is empty", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Keep shopping", exact: true })).toBeVisible();
+  await expect(page.locator("[data-cart-line]")).toHaveCount(0);
+  await expect(page.locator('form[action="/account/cart/checkout"]')).toHaveCount(0);
+  if (js) await capture(page, "cart-empty", theme);
+
+  await page.context().clearCookies();
+  await page.context().addCookies([{ name: "chase_sets_session", value: "down", url: origin }]);
+  await visitStatus(page, "/account/cart", 503);
+  await expect(page.locator("h1")).toHaveCount(1);
+  await expect(page.getByText("We could not check who you are.", { exact: true })).toBeVisible();
+  await expect(page.locator('form[action="/account/cart/checkout"]')).toHaveCount(0);
+  if (js) await capture(page, "cart-error", theme);
 }
 
 async function deliveredCart(page, js, theme) {
@@ -1218,6 +1260,7 @@ try {
     await listingEvidence(page, js, theme);
     await itemDetail(page, js, theme);
     await storefront(page, js, theme);
+    if (js && motion === "reduce" && theme === "dark") await buyerStateEvidence(page, js, theme);
     await visit(page, "/search?q=pika");
     const trigger = page.locator("#search-filter-trigger");
     const filters = page.locator("#search-filters");
