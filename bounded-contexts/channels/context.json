@@ -990,6 +990,21 @@
       }
     },
     {
+      "id": "channels.ebay-setup-location-creation",
+      "owner": "channels",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": ["api-client:bounded-contexts/channels/features/ebay-connection/api/setup-location.ts:POST H9dd53121e244#1"],
+      "visibleDestination": { "description": "Setup shows the saved eBay location with the rest of the seller's choices, or says why eBay does not show it yet and offers the same save again." },
+      "proof": {
+        "authoritativeResponse": "eBay's answer to the write never counts as created. The save reads eBay's own location list afterwards and commits the selection and activation only when that list shows the location enabled. The key comes from the storage location and its address, so saving again after a lost answer finds the first location instead of making another.",
+        "tests": [
+          "bounded-contexts/channels/features/ebay-connection/tests/setup-location.test.ts",
+          "bounded-contexts/channels/features/ebay-connection/tests/ebay-sandbox-setup-selection.db.test.ts"
+        ]
+      }
+    },
+    {
       "id": "channels.ebay-account-deletion-signed-receipt",
       "owner": "channels",
       "risk": "important",
