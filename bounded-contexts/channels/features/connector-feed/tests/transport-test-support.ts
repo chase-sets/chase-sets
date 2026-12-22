@@ -37,8 +37,7 @@ import { deriveChannelSelectedOptionKey } from "../../listing-composition/domain
 import type { ChannelListingDesiredStateChangedData } from "../../listing-composition/domain/contracts";
 import { buildChannelListingStateProjectionHandlers } from "../../listing-composition/read-model/state-projection";
 import { buildChannelOutboundOperationReactionHandlers } from "../../outbound-sync/integrations/listing-composition";
-import { createConnectorTransportRoutes } from "../api/transport-routes";
-import type { ConnectorTransportServices } from "../api/transport";
+import { createConnectorTransportRoutes, type ConnectorTransportRouteServices } from "../api/transport-routes";
 import { connectorTransportPolicy, type ConnectorPolicy } from "../domain/policy";
 
 const baseUrl = process.env.TEST_DATABASE_URL;
@@ -305,7 +304,7 @@ export function transportDatabase(
       options: {
         token?: string;
         connectionId?: string;
-        service?: ConnectorTransportServices;
+        service?: ConnectorTransportRouteServices;
         db?: PgQueryable;
         headers?: Record<string, string>;
       } = {},

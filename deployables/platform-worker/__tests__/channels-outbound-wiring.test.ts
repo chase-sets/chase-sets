@@ -333,6 +333,7 @@ function validChannelsCandidate(
     connectorFeed: {
       readAuthority: vi.fn(),
       withAuthority: vi.fn(),
+      verifyCredential: vi.fn(),
       withGrantAuthority: async () => {
         throw new Error("Unexpected connector grant authority call in a worker wiring test");
       },

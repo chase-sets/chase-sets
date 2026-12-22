@@ -193,7 +193,8 @@ export function createConnectorTransport(
    * admission order so Inventory never lets an older export reopen what a newer one opened. Rows
    * Inventory would refuse (a field too long, a SKU listed twice with different evidence) are left
    * out rather than refusing the rest. Best effort: the export is already admitted, and the next
-   * export lists the same SKUs again.
+   * export lists the same SKUs again. The connector's answer does not wait for it, so a large
+   * export is not reported as uncertain because its links took a while.
    */
   async function noteListedSkus(
     port: ChannelSkuReadPort,
@@ -225,11 +226,7 @@ export function createConnectorTransport(
     }
     const listings = [...bySku.values()].flatMap((entry) => (entry ? [entry] : []));
     if (!listings.length) return;
-    try {
-      await port.noteListed({ accountId, connectionId, listings, exportSequence });
-    } catch {
-      /* The next export lists these SKUs again. */
-    }
+    await port.noteListed({ accountId, connectionId, listings, exportSequence });
   }
   async function snapshot(): Promise<ResolvedPolicy<ConnectorPolicy>> {
     try {
@@ -772,13 +769,15 @@ export function createConnectorTransport(
         identify,
       );
       if (listedFor && deps.skuReads && value.inboundKind === "export")
-        await noteListedSkus(
+        void noteListedSkus(
           deps.skuReads,
           listedFor.accountId,
           input.connectionId,
           value.payload,
           listedFor.exportSequence,
-        );
+        ).catch(() => {
+          /* The next export lists these SKUs again. */
+        });
     },
   };
 }
