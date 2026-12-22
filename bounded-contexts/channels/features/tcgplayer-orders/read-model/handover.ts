@@ -27,7 +27,8 @@ const statusValues: Readonly<Record<HistoricalOrder["status"], string>> = {
 /**
  * Hands an order whose sale is recorded here to packing, in the transaction that keeps its detail:
  * the whole order while it waits to ship, and only its new status once it was asked about before.
- * An order that cannot be packed here never holds up the reading of the others.
+ * An order that cannot be packed here never holds up the reading of the others, and is not asked
+ * about again until its summary changes: the same answer cannot be packed either.
  */
 export async function handOverOrder(
   db: PgQueryable,
@@ -69,7 +70,10 @@ export async function handOverOrder(
   if (askedBefore) await admit({ ...identity, variant: "status-only", revision: String(sold.revision) });
 }
 
-/** Null when TCGplayer does not say which item a line sold, or when no amount can hold the total. */
+/**
+ * Null when TCGplayer does not say which item a line sold, which the seller is asked to check with
+ * the sale, or when no amount can hold the total.
+ */
 function wholeOrder(scope: Scope, order: HistoricalOrder, shipping: OrderShipping) {
   const lines: ChannelOrderFulfillmentLine[] = [];
   let product = 0n;

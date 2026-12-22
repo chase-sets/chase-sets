@@ -1086,6 +1086,21 @@ describeDb("TCGplayer connector sale interpretation", () => {
       await pass();
       expect(await fulfillmentEffects()).toEqual(before);
     });
+    it("leaves an order whose item TCGplayer does not identify to the seller", async () => {
+      const at = historyClock(2 * 3_600_000);
+      await prepareFulfillment();
+      await enableAutomaticSales(at(0));
+      const unidentified = soldOrder("UNIDENTIFIED", at(5), { lines: [{ ...order.lines[0]!, skuId: null }] });
+      await readHistory(at, 10, [unidentified, soldOrder("SOLD", at(6))], null, {
+        UNIDENTIFIED: standard,
+        SOLD: standard,
+      });
+      await pass();
+      expect((await fulfillmentEvents()).map(({ payload }) => payload.externalOrderReference)).toEqual(["SOLD"]);
+      expect((await ordersToCheck())?.orders).toMatchObject([
+        { orderNumber: "UNIDENTIFIED", reasons: ["unidentified"] },
+      ]);
+    });
     it("never asks how an order ships while automatic sales are off", async () => {
       const at = historyClock(2 * 3_600_000);
       const { read, asked } = await readHistory(at, 10, [soldOrder("SOLD", at(5))], null, { SOLD: standard });
