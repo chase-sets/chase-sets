@@ -1835,6 +1835,10 @@
           "value": ""
         },
         {
+          "name": "CHASE_SETS_MARKETPLACE_INDEXING",
+          "value": "false"
+        },
+        {
           "name": "CHASE_SETS_RUNTIME_PROFILE",
           "value": "public"
         },

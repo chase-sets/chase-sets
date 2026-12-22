@@ -16,6 +16,7 @@ native-postgres = [
 
 [dependencies]
 chase-sets-projection-runner = { path = "../../../../../infrastructure/bounded-context-runtime/native-projection-runner", features = ["measures"] }
+chase-sets-review-scoring-facts = { path = "../../../../../infrastructure/event-core-postgres/native-review-scoring" }
 chase-sets-discovery-projection-slugs = { path = "../../runtime-support/slug-backend" }
 chase-sets-discovery-feed-row-runner = { path = "../../../features/google-shopping-operations/read-model/feed-row-projection-runner" }
 # JSON.parse reads each number as the nearest double; the default parser can miss by one bit.

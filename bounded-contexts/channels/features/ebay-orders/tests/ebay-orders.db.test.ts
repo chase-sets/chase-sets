@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toTransportEvent } from "@chase-sets/event-core/transport";
 import type { RecordExternalChannelSale } from "@chase-sets/inventory/server";
+import { buildChannelConnectionProjectionHandlers } from "../../connections/read-model/projection";
 import { createEbaySellerSetupRuntime } from "../../ebay-connection/api/setup-runtime";
 import { context, fixture, owner } from "../../ebay-connection/tests/db-support";
 import { choice, setupRead } from "../../ebay-connection/tests/setup-fixtures";
@@ -47,6 +49,9 @@ async function seller(orders: Order[], transport: typeof fetch = ebay(orders)) {
       }),
     },
   }).select(target, choice(0), context());
+  const connected = buildChannelConnectionProjectionHandlers(db);
+  for (const event of await r.eventStore.readStream({ streamId: `channels.connection-${connectionId}` }))
+    await connected[event.eventType]?.(toTransportEvent(event));
   const link = { ...target, externalListingId: "123", variation };
   await startEbayListingSales(
     db,
