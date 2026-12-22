@@ -10868,6 +10868,9 @@ pub struct EbaySetupSelection {
 pub struct EbaySetup {
     pub selection: Option<EbaySetupSelection>,
     pub lists: EbaySetupLists,
+    /// The seller lets Chase Sets create eBay inventory locations.
+    #[serde(rename = "canCreateLocations")]
+    pub can_create_locations: bool,
 }
 
 /// A selection to save (`SelectEbaySellerSetup`), as marketplace's action builds it.
@@ -10890,7 +10893,8 @@ pub struct EbaySetupPolicy {
 #[serde(rename_all = "camelCase")]
 pub struct EbaySetupPair {
     pub storage_location_id: String,
-    pub merchant_location_key: String,
+    /// `None` asks Channels to create the eBay location from the storage location.
+    pub merchant_location_key: Option<String>,
 }
 
 /// What saving a selection answered: the connection's status after it (`active` once activated).
@@ -10906,6 +10910,15 @@ pub struct EbaySetupSaved {
 pub struct SetupLocation {
     pub storage_location_id: String,
     pub name: String,
+    pub ship_from_address: ShipsFrom,
+}
+
+/// The part of a storage location's address (`AddressSnapshot`) an eBay location is made from.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ShipsFrom {
+    pub postal_code: String,
+    pub country: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

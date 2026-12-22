@@ -190,6 +190,7 @@ describe("Privacy Policy candidate", () => {
       "cookie-corten-notice",
       "cookie-corten-zone",
       "ebay-listing-census",
+      "ebay-location-creation",
       "ebay-order-lines",
       "provider-loader-connect-js-notification-banner",
       "provider-loader-connect-js-payout-setup-page",

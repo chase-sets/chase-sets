@@ -23,7 +23,8 @@ export const ebaySellerSetupSelectedCodec: DomainEventCodec<EbaySellerSetupSelec
 export type SelectEbaySellerSetup = Readonly<{
   expectedSetupGeneration: number;
   policies: readonly Readonly<{ policyType: PolicyType; policyId: string }>[];
-  locationPairs: readonly Readonly<{ storageLocationId: string; merchantLocationKey: string }>[];
+  // A null key asks for a new eBay location made from the storage location.
+  locationPairs: readonly Readonly<{ storageLocationId: string; merchantLocationKey: string | null }>[];
 }>;
 function closed(value: unknown, keys: readonly string[]): asserts value is Record<string, unknown> {
   if (
@@ -62,7 +63,7 @@ export function parseSetupCommand(value: unknown): SelectEbaySellerSetup {
   const locationPairs = value.locationPairs.map((item: unknown) => {
     closed(item, ["storageLocationId", "merchantLocationKey"]);
     id(item.storageLocationId);
-    id(item.merchantLocationKey);
+    if (item.merchantLocationKey !== null) id(item.merchantLocationKey);
     return { storageLocationId: item.storageLocationId, merchantLocationKey: item.merchantLocationKey };
   });
   if (
@@ -96,6 +97,7 @@ export function parseSetupSelection(value: unknown): SetupSelection {
   });
   const locationPairs = value.locationPairs.map((item: unknown) => {
     closed(item, ["storageLocationId", "merchantLocationKey", "materialFingerprint"]);
+    id(item.merchantLocationKey);
     return {
       storageLocationId: item.storageLocationId,
       merchantLocationKey: item.merchantLocationKey,
@@ -118,7 +120,8 @@ export function parseSetupSelection(value: unknown): SetupSelection {
       materialFingerprint: policies[index].materialFingerprint,
     })),
     locationPairs: command.locationPairs.map((item, index) => ({
-      ...item,
+      storageLocationId: item.storageLocationId,
+      merchantLocationKey: locationPairs[index].merchantLocationKey,
       materialFingerprint: locationPairs[index].materialFingerprint,
     })),
   };
