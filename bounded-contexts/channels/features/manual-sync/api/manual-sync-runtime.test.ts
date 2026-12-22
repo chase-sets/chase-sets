@@ -125,6 +125,10 @@ describe("manual-sync runtime binding", () => {
                   environment: connection.environment,
                   status: scenario.status ?? connection.status,
                   created_at: connection.createdAt,
+                  bindings: connection.storageLocationIds.map((storageLocationId) => ({
+                    storageLocationId,
+                    revision: 1,
+                  })),
                 },
               ]
             : [],
@@ -733,6 +737,7 @@ function activeConnection() {
     status: "active" as const,
     createdAt: "2026-09-10T11:00:00.000Z",
     allowedActions: ["pause", "disconnect"] as const,
+    storageLocationIds: ["location-tcg"],
   };
 }
 

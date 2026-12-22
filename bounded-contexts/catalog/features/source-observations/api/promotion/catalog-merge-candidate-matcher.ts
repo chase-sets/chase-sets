@@ -240,7 +240,10 @@ function toMatchableObservation(
     match: {
       row,
       identity,
-      identityFingerprint: fingerprintIdentity(identity),
+      identityFingerprint: catalogMergeCandidateFingerprint(
+        identity,
+        distinguishingSealedProductName(row.normalized, identity),
+      ),
       externalCatalogItemReferences: normalizeExternalCatalogItemReferences(
         row.normalized.externalCatalogItemReferences,
       ),
@@ -683,7 +686,26 @@ function conflict(input: CatalogMergeCandidateConflictInput): CatalogMergeCandid
   };
 }
 
-function fingerprintIdentity(identity: CatalogMergeCandidateIdentity): string {
+/**
+ * Most sealed products have neither a collector number nor a published barcode, so the rest of the
+ * identity is the same for every one of them in a set. Only then does the printed name tell a booster
+ * pack from a starter deck; numbered and barcoded products keep matching across provider spellings.
+ */
+function distinguishingSealedProductName(
+  normalized: SourceObservationNormalized,
+  identity: CatalogMergeCandidateIdentity,
+): string | null {
+  if (!stringFact(valueAt(normalized, "sealedProductForm")) || identity.collectorNumber || identity.barcode) {
+    return null;
+  }
+  return stringFact(normalized.mergeIdentity?.printedProductName) ?? stringFact(normalized.name);
+}
+
+/** Without a product name this is the fingerprint every identity had before sealed products were told apart by name. */
+export function catalogMergeCandidateFingerprint(
+  identity: CatalogMergeCandidateIdentity,
+  productName: string | null,
+): string {
   return `sha256:${hashJson({
     scopeRecordId: identity.scopeRecordId,
     collectorNumber: canonicalText(identity.collectorNumber),
@@ -691,6 +713,7 @@ function fingerprintIdentity(identity: CatalogMergeCandidateIdentity): string {
     productForm: canonicalText(identity.productForm),
     variantKey: canonicalText(identity.variantKey),
     barcode: canonicalText(identity.barcode),
+    ...(productName ? { productName: canonicalText(productName) } : {}),
   })}`;
 }
 

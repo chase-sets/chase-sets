@@ -152,7 +152,11 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
                     Some(page) => {
                         <ul class={Cards} role="list">
                             for connection in &page.items {
-                                <ConnectionCard t={t} connection={connection} />
+                                <ConnectionCard
+                                    t={t}
+                                    connection={connection}
+                                    stock={screen.stock.as_ref().and_then(|stock| stock.words(p, connection))}
+                                />
                             }
                         </ul>
                         if let Some(cursor) = page.next_cursor.as_deref().filter(|c| !c.is_empty()) {
@@ -170,11 +174,14 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
 }
 
 #[component(css = ChannelsPage)]
-fn ConnectionCard<'a>(t: ChannelsMsg, connection: &'a ChannelConnection) -> impl Render {
+fn ConnectionCard<'a>(t: ChannelsMsg, connection: &'a ChannelConnection, stock: Option<String>) -> impl Render {
     html! {
         <li class={Card}>
             <p class={Strong}>{provider_word(t, &connection.provider_key)}</p>
             <Badges t={t} connection={connection} />
+            if let Some(stock) = &stock {
+                <p class={Muted}>{stock}</p>
+            }
             <p class={Row}>
                 if connection.provider_key == "ebay" {
                     <a
@@ -265,6 +272,11 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                 <h2 id="channel-status" class={PartTitle}>{t.connections_status_title()}</h2>
                 <div class={Card}>
                     <Badges t={t} connection={connection} />
+                    if let Some(stock) = screen.stock.as_ref().and_then(|stock| stock.words(p, connection)) {
+                        <p class={Muted}>
+                            {&stock} " " <a href={url::Locations::default()}>{p.channels_stock_manage()}</a>
+                        </p>
+                    }
                     if let Some(coverage) = &screen.coverage {
                         match coverage {
                             Ok(checks) => { <MarketChecks p={p} checks={checks} /> }
@@ -1909,6 +1921,7 @@ fn PublicationSettingsForm<'a>(
         description_footer: read.description_footer.clone(),
         publish_quantity_cap: number(read.publish_quantity_cap),
         low_stock_withhold_units: number(read.low_stock_withhold_units),
+        price_increase_percent: number(read.price_increase_percent),
         category_allowlist: read.category_allowlist.as_deref().unwrap_or_default().join("\n"),
         excluded_listing_ids: read.excluded_listing_ids.join("\n"),
         ..PublicationForm::default()
@@ -1952,6 +1965,22 @@ fn PublicationSettingsForm<'a>(
                             placeholder={t.publication_settings_low_stock_withhold_placeholder()}
                         >
                     </label>
+                    <label class={Field}>
+                        <span class={Strong}>{t.publication_settings_price_increase()}</span>
+                        <input
+                            class={Control}
+                            type="number"
+                            name={f.price_increase_percent}
+                            value={&shown.price_increase_percent}
+                            min="1"
+                            max="100"
+                            step="1"
+                            inputmode="numeric"
+                            placeholder={t.publication_settings_price_increase_placeholder()}
+                            aria-describedby="publication-price-increase-hint"
+                        >
+                    </label>
+                    <p id="publication-price-increase-hint" class={Muted}>{t.publication_settings_price_increase_hint()}</p>
                     <details class={Fold} open={screen.sent.is_some()}>
                         <summary>{t.publication_settings_more()}</summary>
                         <div class={Choices}>

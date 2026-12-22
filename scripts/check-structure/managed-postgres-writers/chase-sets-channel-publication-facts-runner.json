@@ -6,8 +6,8 @@
     "examples/channel_publication_facts_runner_parity.rs": "f3cb39a44e517d90ce6f56cb9a03610a29c7886e19a97af816810ba975380bac",
     "src/lib.rs": "89207157ff06cd2129faf896f0956afdbb99d8e19ae72af3c0e3ee456f3e13ff",
     "src/postgres.rs": "7b5deb0025c2b5d2006d77b68d108528b4aee42679b06afc40b6818787c0cc0e",
-    "src/state.rs": "9c0e4d820152edd8131f84cbf89c6b41272cb6aa04babb657c153efa93fd72c7",
-    "src/state_tests.rs": "f3a7f2ae47a826d0a6865bdfd7d2ca309e2fe8aadc81605b28df584d282a9ee8",
+    "src/state.rs": "ad8924a820271876fb179f8db607118be4e1a7fb59292c736f54595a9d51fd0b",
+    "src/state_tests.rs": "101a3dab29648642f1c97a122ab3df3e621aaeadc5ec3010a9b2bccfa9f39628",
     "src/tests.rs": "ae308c227603c56fa112fe687a18c35613f94daafb8a6494af433f5639a5e15a"
   }
 }

@@ -80,6 +80,7 @@ export function listingInput(overrides: Partial<ChannelListingCompositionInput> 
         excludedListingIds: [],
         publishQuantityCap: null,
         lowStockWithholdUnits: null,
+        priceIncreasePercent: null,
       },
     },
     link: { kind: "none" },
