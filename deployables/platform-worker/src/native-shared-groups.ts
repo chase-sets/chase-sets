@@ -919,6 +919,18 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "marketplace-listing-projection",
     sourceContextNames: Object.freeze(["catalog", "marketplace"] as const),
   }),
+  "market-trades": Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "pricing-market-trades-projection",
+    sourceContextNames: Object.freeze([
+      "ordering",
+      "fulfillment",
+      "identity",
+      "payments",
+      "authenticity",
+      "settlement",
+    ] as const),
+  }),
 } as const);
 
 export type NativeSharedGroupName = keyof typeof NATIVE_SHARED_GROUPS;

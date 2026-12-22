@@ -782,6 +782,17 @@ multi_groups! {
             (CATALOG, CATALOG_ORDER, &[]),
             (MARKETPLACE, MARKETPLACE_ORDER, &[])
         ];
+    "market-trades" => chase_sets_pricing_market_trades_runner,
+        sources: [ordering, fulfillment, identity, payments, authenticity, settlement],
+        named: Sources,
+        members: [
+            (ORDERING, ORDERING_ORDER, &[]),
+            (FULFILLMENT, FULFILLMENT_ORDER, &[]),
+            (IDENTITY, IDENTITY_ORDER, &[]),
+            (PAYMENTS, PAYMENTS_ORDER, &[]),
+            (AUTHENTICITY, AUTHENTICITY_ORDER, &[]),
+            (SETTLEMENT, SETTLEMENT_ORDER, &[])
+        ];
 }
 
 /// The environment variable that carries a group's indexing decision, `on` or

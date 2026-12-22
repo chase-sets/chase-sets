@@ -1334,6 +1334,18 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&listing_page::MARKETPLACE, listing_page::MARKETPLACE_ORDER),
         ])
     );
+    use chase_sets_pricing_market_trades_runner as trades;
+    assert_eq!(
+        members("market-trades"),
+        expect(&[
+            (&trades::ORDERING, trades::ORDERING_ORDER),
+            (&trades::FULFILLMENT, trades::FULFILLMENT_ORDER),
+            (&trades::IDENTITY, trades::IDENTITY_ORDER),
+            (&trades::PAYMENTS, trades::PAYMENTS_ORDER),
+            (&trades::AUTHENTICITY, trades::AUTHENTICITY_ORDER),
+            (&trades::SETTLEMENT, trades::SETTLEMENT_ORDER),
+        ])
+    );
     // Only the waitlist-email and account-page subscriptions declare stream prefixes.
     for group in shared::MULTI_GROUPS {
         let streams: Vec<_> = group.members.iter().map(|m| m.streams).collect();
