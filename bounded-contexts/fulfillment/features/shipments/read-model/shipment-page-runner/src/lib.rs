@@ -458,7 +458,9 @@ pub fn plan(row: &Fact, tenant: &str) -> Result<Option<Vec<Statement>>, Stop> {
     }
     let data = row.payload.as_object().ok_or(Stop::Data)?;
     let get = |name| bind(data.get(name), name);
-    let all = |names: &[&'static str]| names.iter().map(|name| get(name)).collect();
+    let all = |names: &[&'static str]| -> Result<Vec<_>, Stop> {
+        names.iter().map(|name| get(name)).collect()
+    };
     let one = |sql, names: &[&'static str]| {
         Ok::<_, Stop>(vec![Statement {
             sql,
@@ -560,7 +562,7 @@ pub fn plan(row: &Fact, tenant: &str) -> Result<Option<Vec<Statement>>, Stop> {
         DELIVERED => one(DELIVERED_SQL, &["shipmentId", "deliveredAt"])?,
         RETURNED => one(RETURNED_SQL, &["shipmentId", "returnedAt"])?,
         CANCELLATION_CONFLICT => {
-            let mut values: Vec<_> = all(&[
+            let mut values = all(&[
                 "shipmentId",
                 "orderId",
                 "origin",
