@@ -497,7 +497,7 @@ use std::time::Duration;
 
 const fn replay(
     source: &'static str,
-    version: u32,
+    version: i32,
     checkpoint: &'static str,
     event_types: &'static [&'static str],
 ) -> Replay {
