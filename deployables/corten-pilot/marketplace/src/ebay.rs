@@ -36,7 +36,10 @@
 //! inventory locations, starting from whatever there is only one of; Save posts the selection with
 //! the setup generation it replaces, and Channels activates the connection. An active connection
 //! shows its selection, and folds the form. A list eBay answered in part, an empty list, a failed read
-//! and a refused save each have their own words. Marketplace adds a pair in the browser; here Add
+//! and a refused save each have their own words. A storage location with no eBay location chosen asks
+//! Channels to create one from it, where the seller's access allows that: a seller with one storage
+//! location and nothing on eBay has nothing to choose, and one whose access does not allow it is asked
+//! to renew it. Marketplace adds a pair in the browser; here Add
 //! location pair is a submit button that draws the form again with one more pair, so it works
 //! without JavaScript, and a refused save draws the form with what the seller chose.
 use corten::{
@@ -163,19 +166,42 @@ impl SetupDraft {
             }
             draft.pairs = selection.location_pairs.clone();
         } else {
+            let word = |item: &serde_json::Value, key: &str| {
+                item.get(key).and_then(serde_json::Value::as_str).unwrap_or_default().to_owned()
+            };
             let only = |list: &EbaySetupList, key: &str| match list.items.as_slice() {
-                [item] => item.get(key).and_then(serde_json::Value::as_str).unwrap_or_default().to_owned(),
+                [item] => word(item, key),
                 _ => String::new(),
+            };
+            // A location eBay has disabled can be chosen, never suggested.
+            let enabled: Vec<&serde_json::Value> =
+                setup.lists.locations.items.iter().filter(|item| item["merchantLocationStatus"] == "ENABLED").collect();
+            // Of several eBay locations, the only one at the storage location's postal code.
+            let same_place = |location: &SetupLocation| {
+                let from = &location.ship_from_address;
+                let mut found = enabled.iter().filter(|item| {
+                    let at = &item["location"]["address"];
+                    !from.postal_code.is_empty() && at["postalCode"] == from.postal_code && at["country"] == from.country
+                });
+                match (found.next(), found.next()) {
+                    (Some(item), None) => word(item, "merchantLocationKey"),
+                    _ => String::new(),
+                }
+            };
+            let storage = match locations {
+                [location] => Some(location),
+                _ => None,
             };
             for ((slot, list), (_, key)) in draft.policies.iter_mut().zip(setup.lists.policies()).zip(POLICY_TYPES) {
                 *slot = only(list, key);
             }
+            let on_ebay = match enabled.as_slice() {
+                [item] => Some(word(item, "merchantLocationKey")),
+                _ => storage.map(same_place),
+            };
             draft.pairs = vec![EbayLocationPair {
-                storage_location_id: match locations {
-                    [location] => location.storage_location_id.clone(),
-                    _ => String::new(),
-                },
-                merchant_location_key: only(&setup.lists.locations, "merchantLocationKey"),
+                storage_location_id: storage.map(|location| location.storage_location_id.clone()).unwrap_or_default(),
+                merchant_location_key: on_ebay.unwrap_or_default(),
             }];
         }
         draft.at_least_one()
@@ -205,7 +231,8 @@ impl SetupDraft {
     }
 
     /// The selection to save, replacing generation `generation`: the pairs with neither side
-    /// chosen are left out, as marketplace leaves them out.
+    /// chosen are left out, as marketplace leaves them out, and a storage location alone asks for
+    /// a new eBay location.
     fn command(&self, generation: u64) -> EbaySetupCommand {
         EbaySetupCommand {
             expected_setup_generation: generation,
@@ -220,9 +247,32 @@ impl SetupDraft {
                 .filter(|p| !(p.storage_location_id.is_empty() && p.merchant_location_key.is_empty()))
                 .map(|p| EbaySetupPair {
                     storage_location_id: p.storage_location_id.clone(),
-                    merchant_location_key: p.merchant_location_key.clone(),
+                    merchant_location_key: Some(p.merchant_location_key.clone()).filter(|key| !key.is_empty()),
                 })
                 .collect(),
+        }
+    }
+}
+
+/// Why a save was refused, where the seller can do something in particular about it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupRefusal {
+    Failed,
+    /// Access does not allow creating an eBay location.
+    LocationPermission,
+    /// eBay cannot use the storage location's address.
+    LocationAddress,
+    /// eBay does not show the created location yet.
+    LocationUnconfirmed,
+}
+
+impl SetupRefusal {
+    fn of(error: &ApiError) -> SetupRefusal {
+        match error.code() {
+            Some("location-permission") => SetupRefusal::LocationPermission,
+            Some("location-address") => SetupRefusal::LocationAddress,
+            Some("location-unconfirmed") => SetupRefusal::LocationUnconfirmed,
+            _ => SetupRefusal::Failed,
         }
     }
 }
@@ -244,7 +294,7 @@ pub enum SetupState {
 pub struct SetupScreen {
     pub state: SetupState,
     /// A save was refused.
-    pub failed: bool,
+    pub refused: Option<SetupRefusal>,
     /// The seller is changing the selection: a save was refused, or a pair was added.
     pub editing: bool,
 }
@@ -261,14 +311,20 @@ impl SetupScreen {
         }
     }
 
-    /// A list, or the storage locations, has nothing to choose.
+    /// A policy list, or the storage locations, has nothing to choose.
     pub fn empty(&self) -> bool {
         match &self.state {
             SetupState::Loaded { setup, locations, .. } => {
-                let l = &setup.lists;
-                [&l.fulfillment, &l.payment, &l.return_, &l.locations].iter().any(|list| list.items.is_empty())
-                    || locations.is_empty()
+                setup.lists.policies().iter().any(|list| list.items.is_empty()) || locations.is_empty()
             }
+            SetupState::Error => false,
+        }
+    }
+
+    /// The account has no eBay location, and its access does not allow creating one.
+    pub fn needs_access(&self) -> bool {
+        match &self.state {
+            SetupState::Loaded { setup, .. } => setup.lists.locations.items.is_empty() && !setup.can_create_locations,
             SetupState::Error => false,
         }
     }
@@ -278,7 +334,7 @@ impl SetupScreen {
 #[derive(Default)]
 struct SetupInput {
     posted: Option<SetupDraft>,
-    failed: bool,
+    refused: Option<SetupRefusal>,
 }
 
 /// How a request draws the journey: whether a journey write failed, the setup part's input, and
@@ -401,7 +457,7 @@ async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
                     SetupState::Error
                 }
             };
-            Some(SetupScreen { state, failed: drawn.setup.failed, editing: drawn.setup.posted.is_some() })
+            Some(SetupScreen { state, refused: drawn.setup.refused, editing: drawn.setup.posted.is_some() })
         }
         _ => None,
     };
@@ -473,13 +529,13 @@ pub(crate) async fn write(
             if draft.pairs.len() < MAX_PAIRS {
                 draft.pairs.push(EbayLocationPair::default());
             }
-            let input = SetupInput { posted: Some(draft), failed: false };
+            let input = SetupInput { posted: Some(draft), refused: None };
             return render(&req, &viewer, &config, &headers, &route.place, Drawn::setup(input, StatusCode::OK)).await;
         }
         ("select-setup", Some(id)) => {
             let draft = SetupDraft::posted(&form);
             let Ok(generation) = form.setup_generation.trim().parse::<u64>() else {
-                let input = SetupInput { posted: Some(draft), failed: true };
+                let input = SetupInput { posted: Some(draft), refused: Some(SetupRefusal::Failed) };
                 let drawn = Drawn::setup(input, StatusCode::UNPROCESSABLE_ENTITY);
                 return render(&req, &viewer, &config, &headers, &route.place, drawn).await;
             };
@@ -493,6 +549,7 @@ pub(crate) async fn write(
                 }
                 Err(error) => Some(error),
             };
+            let refused = Some(error.as_ref().map_or(SetupRefusal::Failed, SetupRefusal::of));
             let status = match error {
                 Some(error) => match error.status() {
                     Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
@@ -508,7 +565,7 @@ pub(crate) async fn write(
                 },
                 None => StatusCode::BAD_GATEWAY,
             };
-            let input = SetupInput { posted: Some(draft), failed: true };
+            let input = SetupInput { posted: Some(draft), refused };
             return render(&req, &viewer, &config, &headers, &route.place, Drawn::setup(input, status)).await;
         }
         ("disconnect", Some(id)) => match caller.channel_command(id, "disconnect").await {

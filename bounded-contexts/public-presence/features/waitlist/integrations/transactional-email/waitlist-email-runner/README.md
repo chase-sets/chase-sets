@@ -59,9 +59,9 @@ where the signup is gone, as the incumbent does.
 
 ## Differences from the incumbent
 
-A handler that throws quarantines the stream on both sides: a recorded signup or
-window date that is absent, empty or not a date, and a `recipientEmail` that is
-not a string or not an email address.
+A handler that throws quarantines the stream on both sides: a recorded signup
+date that is empty or not a date, a window date that is absent, empty or not a
+date, and a `recipientEmail` that is not a string or not an email address.
 
 Each of these stalls the group without writing an email, so it needs a handback
 to pass; the incumbent applies the fact. A stall leaves one `transient` ledger

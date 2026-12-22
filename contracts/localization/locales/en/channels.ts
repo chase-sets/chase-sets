@@ -458,7 +458,9 @@ export const channelsEnglishTranslations = {
   "channels.ebay.setup.retry": "Reload the current lists and try again. No partial selection is saved.",
   "channels.ebay.setup.incomplete": "eBay returned an incomplete list",
   "channels.ebay.setup.empty":
-    "Create the missing policies or inventory locations in eBay Seller Hub, and add an active Chase storage location before selecting setup.",
+    "Create the missing policies in eBay Seller Hub, and add an active Chase storage location, before selecting setup.",
+  "channels.ebay.setup.needsAccess":
+    "This eBay account has no inventory location yet. Renew access and Chase Sets can create one from your storage location.",
   "channels.ebay.setup.sellerHub": "Open Seller Hub",
   "channels.ebay.setup.fulfillment": "Fulfillment policy",
   "channels.ebay.setup.payment": "Payment policy",
@@ -467,6 +469,16 @@ export const channelsEnglishTranslations = {
   "channels.ebay.setup.unpaired": "Not paired",
   "channels.ebay.setup.pairs": "Pair at least one Chase storage location with an eBay inventory location.",
   "channels.ebay.setup.location": "eBay inventory location",
+  "channels.ebay.setup.createLocation": "Create a new eBay location",
+  "channels.ebay.setup.willCreate": "Chase Sets will create your eBay location from:",
+  "channels.ebay.setup.createNote":
+    "A new eBay location gets the storage location's name, postal code and country. Chase Sets does not send eBay the street address.",
+  "channels.ebay.setup.locationPermission":
+    "eBay does not let Chase Sets create a location yet. Renew access, or choose a location you already have on eBay.",
+  "channels.ebay.setup.locationAddress":
+    "eBay cannot use this storage location's address. Check its postal code and two-letter country code, then save again.",
+  "channels.ebay.setup.locationUnconfirmed":
+    "eBay does not show the new location yet. Wait a moment, then save again. It will not be created twice.",
   "channels.ebay.setup.addPair": "Add location pair",
   "channels.ebay.setup.activate": "Save selection and activate",
   "channels.ebay.setup.change": "Change policies and locations",

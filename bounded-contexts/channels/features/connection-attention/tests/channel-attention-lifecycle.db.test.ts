@@ -89,19 +89,22 @@ describeDb("channel-attention-lifecycle", () => {
         .sort(),
     ).toEqual(["drift", "polling"]);
     const at = new Date();
-    for (const generation of [1, 2])
+    for (const generation of [1, 2]) {
+      const capturedAt = new Date(at.getTime() - (3 - generation) * 1000).toISOString();
       await h.db.query(
         `INSERT INTO channel_inventory_snapshots
       (snapshot_id,snapshot_generation,connection_id,provider_key,surface,parsed_row_count,completeness,ingested_at,captured_at,captured_at_source)
       VALUES ($1,$2,$3,'tcgplayer','live',1,'unverified',$4,$5,'operator-declared')`,
-        [
-          `synthetic-attention-age-${generation}`,
-          generation,
-          id,
-          at.toISOString(),
-          new Date(at.getTime() - (3 - generation) * 1000).toISOString(),
-        ],
+        [`synthetic-attention-age-${generation}`, generation, id, at.toISOString(), capturedAt],
       );
+      await h.db.query(
+        `INSERT INTO channel_inventory_snapshot_rows
+      (snapshot_id,snapshot_generation,connection_id,provider_key,surface,external_key,condition_text,total_quantity,
+       pending_quantity_delta,price_amount_text,price_amount_minor,currency,reference_columns,row_number,ingested_at,captured_at,captured_at_source)
+      VALUES ($1,$2,$3,'tcgplayer','live','product:90000099','Near Mint',1,0,'10.00',1000,'USD','{}',2,$4,$5,'operator-declared')`,
+        [`synthetic-attention-age-${generation}`, generation, id, at.toISOString(), capturedAt],
+      );
+    }
     expect(await h.services.reconciliation.reconcileConnection(input, context)).toMatchObject({
       state: "held",
       clean: false,
@@ -120,7 +123,7 @@ describeDb("channel-attention-lifecycle", () => {
     expect((await queue()).filter((item) => item.id === `channel-action:${id}`)).toHaveLength(1);
     expect(
       (await h.services.reconciliation.readChannelDriftAttentionContribution({ connectionId: id }))?.resolution,
-    ).toBeNull();
+    ).toBe("recovered-automatically");
     expect((await h.db.query("SELECT * FROM channel_sync_runs WHERE connection_id=$1", [id])).rows).toEqual(manual);
     await h.db.query("DELETE FROM channel_sync_runs WHERE run_id='synthetic-age-manual' AND connection_id=$1", [id]);
   });
