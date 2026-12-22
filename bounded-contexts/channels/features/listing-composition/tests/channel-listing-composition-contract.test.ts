@@ -56,6 +56,42 @@ describe("channel-listing-marketplace-price-source-contract", () => {
     );
     expect(missing).toEqual({ kind: "blocked", reasons: ["missing-price"] });
   });
+
+  it("raises the price on this connection only, to the nearest cent, and checks the raised price", () => {
+    const listing = present(listingInput());
+    const at = (amount: string, priceIncreasePercent: number | null, maxAmountMinor?: number) => {
+      const input = listingInput({
+        listing: { ...listing, offer: { ...listing.offer, price: { kind: "present", amount, currencyCode: "USD" } } },
+        ...(maxAmountMinor === undefined
+          ? {}
+          : {
+              profile: {
+                kind: "registered",
+                profile: { ...syntheticProfile, price: { ...syntheticProfile.price, maxAmountMinor } },
+              },
+            }),
+      });
+      if (input.settings.kind !== "configured") throw new Error("Expected settings.");
+      return composeChannelListingPublication({
+        ...input,
+        settings: { kind: "configured", settings: { ...input.settings.settings, priceIncreasePercent } },
+      });
+    };
+    for (const [amount, percent, amountMinor] of [
+      ["20.00", null, 2_000],
+      ["20.00", 10, 2_200],
+      ["20.00", 100, 4_000],
+      ["0.05", 10, 6],
+      ["0.04", 10, 4],
+      ["0.01", 1, 1],
+    ] as const)
+      expect(at(amount, percent), `${amount} at ${percent}%`).toMatchObject({
+        kind: "publishable",
+        draft: { price: { amountMinor, currency: "USD" } },
+      });
+    expect(at("20.00", 10, 2_199)).toEqual({ kind: "blocked", reasons: ["price-out-of-range"] });
+    expect(at("20.00", 10, 2_200).kind).toBe("publishable");
+  });
 });
 
 describe("channel-listing-composition-input-closure", () => {

@@ -4,6 +4,7 @@ import type { ChannelPublicationSettings } from "../domain/contracts";
 export function parseChannelPublicationSettingsForm(formData: FormData): ChannelPublicationSettings {
   const cap = text(formData, "publishQuantityCap").trim();
   const withhold = text(formData, "lowStockWithholdUnits").trim();
+  const increase = text(formData, "priceIncreasePercent").trim();
   const categories = lines(formData, "categoryAllowlist");
   const settings: ChannelPublicationSettings = {
     titlePrefix: text(formData, "titlePrefix"),
@@ -13,6 +14,7 @@ export function parseChannelPublicationSettingsForm(formData: FormData): Channel
     excludedListingIds: lines(formData, "excludedListingIds"),
     publishQuantityCap: cap === "" ? null : Number(cap),
     lowStockWithholdUnits: withhold === "" ? null : Number(withhold),
+    priceIncreasePercent: increase === "" ? null : Number(increase),
   };
   assertChannelPublicationSettingsPayload(settings);
   return settings;

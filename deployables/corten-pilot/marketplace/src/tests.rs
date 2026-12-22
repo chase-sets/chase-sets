@@ -25908,7 +25908,8 @@ fn channel_publication_api(method: &Method, uri: &Uri, body: &str) -> Option<Res
                                 "syncAvailable": true, "usesListingText": true, "reviewCount": 2 },
                 "settings": { "titlePrefix": "[CS] ", "titleSuffix": "", "descriptionFooter": "Ships fast.",
                               "categoryAllowlist": ["cat_a", "cat_b"], "excludedListingIds": [],
-                              "publishQuantityCap": 5, "lowStockWithholdUnits": null },
+                              "publishQuantityCap": 5, "lowStockWithholdUnits": null,
+                              "priceIncreasePercent": 10 },
                 "shippedMessage": { "enabled": true,
                                     "template": "Your order has shipped. Track it here: {trackingLink}",
                                     "isDefault": true },
@@ -25966,6 +25967,7 @@ fn publication_form(fields: &[(&str, &str)]) -> String {
         ("descriptionFooter", "Ships fast."),
         ("publishQuantityCap", "5"),
         ("lowStockWithholdUnits", ""),
+        ("priceIncreasePercent", "10"),
         ("categoryAllowlist", "cat_a\r\ncat_b"),
         ("excludedListingIds", ""),
     ];
@@ -26035,6 +26037,13 @@ async fn a_connections_publication_shows_its_settings_blocked_listings_and_mappi
         html.contains(r#"name="titlePrefix" value="[CS] ""#) && html.contains(r#"name="publishQuantityCap" value="5""#),
         "{html}"
     );
+    assert!(html.contains(r#"name="priceIncreasePercent" value="10""#), "{html}");
+    assert!(
+        words.contains(
+            "Raise prices here by (%) Helps cover a channel&#39;s fees. 10 turns a $20.00 Chase Sets price into $22.00 here."
+        ),
+        "{words}"
+    );
     assert!(html.contains(">cat_a\ncat_b</textarea>"), "one category a line: {html}");
     assert!(html.contains(r#"name="expectedStreamVersion" value="3""#), "made at the version read: {html}");
     assert!(
@@ -26089,6 +26098,7 @@ async fn a_publication_write_waits_for_its_version_and_says_what_was_refused() {
     assert_eq!(sent["expectedStreamVersion"], 3);
     assert_eq!(sent["settings"]["categoryAllowlist"], json!(["cat_b", "cat_a"]), "trimmed, once each, in order");
     assert_eq!(sent["settings"]["publishQuantityCap"], Value::Null, "empty is no cap");
+    assert_eq!(sent["settings"]["priceIncreasePercent"], 10, "the raise goes back as it was");
 
     // Channels still reads version 3: the page waits, its forms off, and reads itself again.
     let (status, _, html) = pilot.send(get(&to, Some("channeler"))).await;
@@ -26118,6 +26128,11 @@ async fn a_publication_write_waits_for_its_version_and_says_what_was_refused() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(text(&html).contains("Enter a whole number, or leave it empty."), "{html}");
     assert!(html.contains(r#"name="publishQuantityCap" value="2.5""#), "{html}");
+    assert_eq!(publication_writes(&pilot).len(), before);
+    let (status, _, html) =
+        pilot.send(post(PUBLICATION, "channeler", &publication_form(&[("priceIncreasePercent", "7.5")]), false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains(r#"name="priceIncreasePercent" value="7.5""#), "{html}");
     assert_eq!(publication_writes(&pilot).len(), before);
     // Channels decides the range.
     let (status, _, html) =
@@ -26191,7 +26206,8 @@ async fn syncing_a_channel_starts_with_one_choice_that_says_what_it_does() {
         sent,
         json!({ "expectedStreamVersion": 0, "settings": {
             "titlePrefix": "", "titleSuffix": "", "descriptionFooter": "", "categoryAllowlist": null,
-            "excludedListingIds": [], "publishQuantityCap": null, "lowStockWithholdUnits": null } }),
+            "excludedListingIds": [], "publishQuantityCap": null, "lowStockWithholdUnits": null,
+            "priceIncreasePercent": null } }),
         "every category and no limits"
     );
     // Someone else started it meanwhile.
@@ -26582,10 +26598,10 @@ async fn listings_that_differ_show_both_sides_and_keep_the_ones_that_may_have_so
         "Listings that differ on TCGplayer",
         "Last compared Dec 22, 2026",
         "Changed on TCGplayer",
-        "Charizard Base Set · Near Mint TCGplayer $1,200.00 1 for sale Chase Sets $999.50 1 for sale",
-        "Pikachu Base Set · Near Mint TCGplayer $4.00 9 for sale Chase Sets $4.00 3 for sale",
+        "Charizard Base Set · Near Mint TCGplayer $1,200.00 1 for sale From Chase Sets $999.50 1 for sale",
+        "Pikachu Base Set · Near Mint TCGplayer $4.00 9 for sale From Chase Sets $4.00 3 for sale",
         "Fewer for sale on TCGplayer",
-        "Blastoise Base Set · Near Mint TCGplayer $80.00 1 for sale Chase Sets $80.00 2 for sale",
+        "Blastoise Base Set · Near Mint TCGplayer $80.00 1 for sale From Chase Sets $80.00 2 for sale",
         "Showing 3 of 60.",
         "2 listings or sales on TCGplayer match nothing in Chase Sets.",
     ] {

@@ -108,6 +108,7 @@ describeDb("channel-publication-configuration-commands real DB", () => {
             excludedListingIds: [],
             publishQuantityCap: null,
             lowStockWithholdUnits: null,
+            priceIncreasePercent: null,
           },
           expectedStreamVersion: 1,
         },
@@ -227,6 +228,7 @@ describeDb("channel-publication-configuration-commands real DB", () => {
         excludedListingIds: [],
         publishQuantityCap: null,
         lowStockWithholdUnits: null,
+        priceIncreasePercent: null,
       };
       await expect(
         services.replaceChannelConnectionPublicationSettings(
@@ -345,6 +347,7 @@ describeDb("channel-publication-configuration-commands real DB", () => {
       excludedListingIds: [],
       publishQuantityCap: null,
       lowStockWithholdUnits: null,
+      priceIncreasePercent: null,
     };
     await expect(
       services.replaceChannelConnectionPublicationSettings(

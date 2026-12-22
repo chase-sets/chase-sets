@@ -11,6 +11,7 @@ import {
   type ChannelListingLinkState,
   type ParseChannelListingCompositionInputResult,
 } from "./contracts";
+import { MAX_PRICE_INCREASE_PERCENT } from "./price-increase";
 import { assertChannelCompositionProfile, deriveChannelSelectedOptionKey } from "./canonical";
 
 class CompositionInputError extends Error {
@@ -204,6 +205,7 @@ function validateSettings(value: unknown): void {
     "excludedListingIds",
     "publishQuantityCap",
     "lowStockWithholdUnits",
+    "priceIncreasePercent",
   ]);
   text(settings.titlePrefix, 1_000, true);
   text(settings.titleSuffix, 1_000, true);
@@ -218,6 +220,11 @@ function validateSettings(value: unknown): void {
   if (settings.lowStockWithholdUnits !== null) {
     safeInteger(settings.lowStockWithholdUnits);
     if (Number(settings.lowStockWithholdUnits) < 1 || Number(settings.lowStockWithholdUnits) > 1_000)
+      invalid("bound-violation");
+  }
+  if (settings.priceIncreasePercent !== null) {
+    safeInteger(settings.priceIncreasePercent);
+    if (Number(settings.priceIncreasePercent) < 1 || Number(settings.priceIncreasePercent) > MAX_PRICE_INCREASE_PERCENT)
       invalid("bound-violation");
   }
 }
