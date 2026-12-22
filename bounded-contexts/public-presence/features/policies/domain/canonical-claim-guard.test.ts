@@ -1138,7 +1138,9 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // eBay as a source and adds its counsel question. The section's six pilot-evidenced eBay refs now precede the
   // registration ref, which moves from productTruthRefs[4] to [10] with its whole-construct citation unchanged.
   // C1-C7 normalization is unchanged.
-  [citationFencePaths.privacyPolicy]: "12d0be5b3cb7c9e3e1933e0ae35f751f040ca8914ad0d6dbf5cc27d9120bba9a",
+  // Repinned for #13298: the recipients section says what eBay receives when a seller asks Chase Sets to create an
+  // eBay location. No citation moved; C1-C7 normalization is unchanged.
+  [citationFencePaths.privacyPolicy]: "f24c5e70b0c019e224debfa437cf24a988188b6bd7e7b6e2450b3a52dca40b77",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.

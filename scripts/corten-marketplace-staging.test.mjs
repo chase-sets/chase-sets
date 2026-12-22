@@ -44,7 +44,8 @@ describe("Corten marketplace staging, first slice", () => {
       // Then for retiring public-web: the base values no longer carry the public-web component.
       // Then for retiring admin-web: the base values no longer carry the admin-web component.
       // Then for the upload routes' own Ingress entries (#13285).
-      "values.yaml": "ed7a66a78d9bda4e3cc9b44d60e9f3c79cbac9736d38910361ee66ae9981e901",
+      // Then for giving the bootstrap Jobs the worker's marketplace indexing decision.
+      "values.yaml": "60d55ba912bb54822118a02bd42864f83838cc1c6937c745842404fec6421c1e",
       // Then for retiring admin-web: production keeps no admin-web resources and disables it.
       // Then for retiring public-web: production keeps no public-web resources and disables it.
       // Then for removing public-web from the base values: production no longer needs to disable it.

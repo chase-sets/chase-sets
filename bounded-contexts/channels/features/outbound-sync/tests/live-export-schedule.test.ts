@@ -4,7 +4,8 @@ import { connectorPolicyDefaults } from "../../connector-feed/domain/policy";
 import { channelProviderRegistry } from "../../publication-port/api/registry";
 import { scheduleDueLiveExports } from "../api/live-export";
 import { createOrderPullScanCursor } from "../api/order-pull";
-import type { OutboundSyncRuntimeDependencies } from "../domain/contracts";
+import { assertAdditionalOutboundHold, readsAdmittedUnderHold } from "../domain/admission";
+import type { AdditionalOutboundHold, OutboundSyncRuntimeDependencies } from "../domain/contracts";
 
 const at = "2026-10-10T12:00:00Z";
 function fixture() {
@@ -62,5 +63,28 @@ describe("live-export-schedule-due-boundary", () => {
     expect(h.query.mock.calls[0]![0]).toContain("LIMIT $4");
     expect(h.query.mock.calls[0]![1]).toEqual([at, "2026-10-10T06:00:00.000Z", "connection_previous", 100]);
     expect(h.scan.current().after).toBeNull();
+  });
+});
+
+describe("live-export-held-recovery", () => {
+  it.each([
+    [[], true, true],
+    [["health"], true, true],
+    [["cutover"], true, false],
+    [["health", "cutover"], true, false],
+    [["operator-kill"], false, false],
+    [["health", "operator-kill"], false, false],
+    [["cutover", "operator-kill"], false, false],
+  ] satisfies readonly (readonly [AdditionalOutboundHold["sources"], boolean, boolean])[])(
+    "hold sources %j admit Live export %s and order pull %s",
+    (sources, liveExport, orderPull) => {
+      const hold = { held: sources.length > 0, sources };
+      expect(() => assertAdditionalOutboundHold(hold)).not.toThrow();
+      expect(readsAdmittedUnderHold(hold)).toEqual({ liveExport, orderPull });
+    },
+  );
+  it("refuses a hold it cannot name", () => {
+    expect(() => assertAdditionalOutboundHold({ held: true, sources: ["unknown-hold"] })).toThrow();
+    expect(() => assertAdditionalOutboundHold({ held: true, sources: [] })).toThrow();
   });
 });

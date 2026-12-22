@@ -407,6 +407,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
           return null;
         }
       },
+      shipFrom: async (input) => (await ports.storageLocationAuthority?.shipFrom?.(input)) ?? null,
     };
     const connections = createChannelConnectionRuntime(
       {
