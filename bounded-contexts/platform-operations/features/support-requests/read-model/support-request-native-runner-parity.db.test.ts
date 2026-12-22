@@ -903,6 +903,7 @@ it.skipIf(!config)(
           ],
         });
         await evidence("sup_return", "return-reason");
+        await evidence("sup_return", "condition-notes");
         await respond("sup_return", "re_1", "accept-return", {
           offerId: "of_1",
           offerResolutionType: "return-for-refund",
