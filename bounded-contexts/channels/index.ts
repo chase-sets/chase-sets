@@ -319,7 +319,11 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     /** Inventory's check of each automatic TCGplayer Live export; absent, exports persist as snapshots only. */
     liveExportShadowImports?: LiveExportShadowImportPort;
     /** Inventory's account-scoped legacy cutover fence; absent for contexts without migration. */
-    readInventoryCutoverHold?: (accountId: string) => Promise<Readonly<{ held: boolean; reason: "cutover" | null }>>;
+    /** `transaction` is the open Channels transaction, which a host sharing one pool must read through. */
+    readInventoryCutoverHold?: (
+      accountId: string,
+      transaction: PgQueryable,
+    ) => Promise<Readonly<{ held: boolean; reason: "cutover" | null }>>;
   }>;
 
 const contextModule = defineBoundedContextModule<ChannelsServices, PgTransactionalPool, ChannelsHostPorts>({
@@ -518,6 +522,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
           if (ports.readInventoryCutoverHold) {
             const cutover = await ports.readInventoryCutoverHold(
               (await readReconciliationConnection(db, connectionId))?.accountId ?? "",
+              db,
             );
             if (cutover.held) sources.push("cutover");
           }

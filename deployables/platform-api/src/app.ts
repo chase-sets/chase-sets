@@ -587,7 +587,8 @@ export function createPlatformApiHost(
             inventoryCurrentItemAuthority: {
               resolve: createInventoryCurrentItemAuthority(inventoryPool).resolveInventoryCurrentItem,
             },
-            readInventoryCutoverHold: createInventoryCutoverAuthorityForPool(inventoryPool).readOutboundHold,
+            readInventoryCutoverHold: createInventoryCutoverAuthorityForPool(inventoryPool, channelsPool)
+              .readOutboundHold,
           }
         : {}),
       inventorySavedListImportBatchCreator,
