@@ -1185,6 +1185,7 @@ async function settleListingDifferences(
           },
           context,
           occurredAt,
+          difference,
         );
       else await decideDrift(dependencies, "repush", command, context, occurredAt, difference);
       settled += 1;
@@ -1211,7 +1212,7 @@ async function decideDrift(
   input: AcceptChannelDrift | RepushChannelListing,
   context: EventStoreContext,
   occurredAt: string,
-  /** The difference the seller saw, when the command itself does not carry its fingerprints. */
+  /** The difference the seller saw. It must still be the one between the channel and what Chase Sets wants now. */
   seen?: Pick<ListingDifferenceIdentity, "observedFingerprint" | "expectedMaterialFingerprint">,
 ): Promise<ChannelDriftDecision> {
   assertDecisionInput(input, kind);
@@ -1297,6 +1298,14 @@ async function decideDrift(
       !/^[a-f0-9]{64}$/.test(item.rows[0].expected_material_fingerprint)
     ) {
       throw new ChannelDriftError("ineligible");
+    }
+    if (seen) {
+      const wanted = await db.query(
+        `SELECT 1 FROM channels_channel_listing_links
+         WHERE connection_id=$1 AND channel_listing_id=$2 AND last_desired_state_hash=$3 FOR SHARE`,
+        [input.connectionId, input.channelListingId, seen.expectedMaterialFingerprint],
+      );
+      if (wanted.rows.length !== 1) throw new ChannelDriftError("stale-fingerprints");
     }
     const reviewed = kind === "accept" ? (input as AcceptChannelDrift) : seen;
     if (

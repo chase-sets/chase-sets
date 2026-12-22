@@ -991,6 +991,12 @@ describeDb("Channel Reconciliation guarded production path", () => {
     await want(fingerprint("9"));
     expect(await read()).toMatchObject({ total: 1, rows: [{ title: "listing-structural" }] });
     expect(await deskCounts()).toEqual([1]);
+    for (const decision of ["keep", "restore"] as const)
+      expect(
+        await reconciliation.settleListingDifferences({ connectionId, decision, keys: [first.rows[0]!.key] }, context),
+      ).toEqual({ settled: 0, changed: 1 });
+    expect(await decisionEvents()).toEqual([]);
+    expect(await queued()).toEqual([]);
     await want(wanted);
 
     // Differences found before both sides were kept are on neither until the next comparison.
