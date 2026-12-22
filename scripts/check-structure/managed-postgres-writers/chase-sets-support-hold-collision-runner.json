@@ -4,9 +4,9 @@
   "manifest": "288367049cd3ebc0112ddd58acfac82b34cfbe85efe78a61a798419f196d8a2d",
   "consumers": {
     "examples/support_hold_collision_runner_parity.rs": "91311ba06a876c90da2a65167c88c8ada5036a945447b351d4b004bd28a622df",
-    "src/lib.rs": "f5ba29ead7e4c5a93521fe4252c3171d0d362614a97b449bdd62d5314280e8d6",
+    "src/lib.rs": "6b584f21065c591b6b37859dcce0e0a1a646030f38d13066649dae0adeb945e7",
     "src/policy.rs": "c5c8d3bdf28a76a1a21bccc985bb627e0801d661dc6e4b7b1ba6104c989d1e11",
     "src/postgres.rs": "524351c512d694e969b6255aeb188fef78508e774dd24d581e644bcfaf2d8c67",
-    "src/tests.rs": "03f2da2d069b6c54a5aa71e2b59874425e8f499ed545356ea485d4e6b1de56de"
+    "src/tests.rs": "3df1365133e622d3ed6ee2e9c8ea79fdd66135aa94c06ef231da990d4919dd6a"
   }
 }

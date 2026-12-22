@@ -35,7 +35,7 @@ Operations when the host names that context, although its streams start with
   `platform_policy_documents`; SELECT and INSERT on `event_store_events`; SELECT,
   INSERT and UPDATE on `event_store_streams`; USAGE on
   `event_store_events_global_position_seq`; and the group's lease, checkpoint,
-  ledger, quarantine, generation and marker tables.
+  ledger, cascade progress, quarantine, generation and marker tables.
 
 ## Differences from the incumbent
 

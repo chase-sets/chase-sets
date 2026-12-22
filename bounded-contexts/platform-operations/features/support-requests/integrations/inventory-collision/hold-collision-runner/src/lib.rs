@@ -528,6 +528,9 @@ impl Case {
         let list = |value: Option<&Value>| value.and_then(Value::as_array).cloned();
         let mut items = list(self.checklist.as_ref()).ok_or(Stop::Shape)?;
         for item in &mut items {
+            if !item.is_object() {
+                return Err(Stop::Shape);
+            }
             if item.get("satisfiedAt") != Some(&Value::Null) {
                 continue;
             }

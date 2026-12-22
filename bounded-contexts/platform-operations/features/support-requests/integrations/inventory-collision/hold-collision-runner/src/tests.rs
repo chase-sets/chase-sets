@@ -13,6 +13,8 @@ const CATALOG: &str = include_str!("../../../../domain/flow-catalog.ts");
 const DEADLINES: &str = include_str!("../../../../domain/support-deadline-policy.ts");
 const RESOLVER: &str =
     include_str!("../../../../../../../../infrastructure/platform-policy/resolver.ts");
+const DOCUMENTS: &str =
+    include_str!("../../../../../../../../infrastructure/platform-policy/queries.ts");
 const MONEY: &str = include_str!("../../../../../../../../contracts/primitives/money.ts");
 const LINE_AMOUNTS: &str =
     include_str!("../../../../../../../../contracts/primitives/affected-line-item-amount.ts");
@@ -304,6 +306,12 @@ fn the_rules_are_the_incumbent_text() {
             0x1811_7bf3_7274_a71d,
         ),
         (
+            DOCUMENTS,
+            "function timestampToIso(",
+            "export async function getPolicyDocument(",
+            0xd44e_8a9c_b905_2b59,
+        ),
+        (
             MONEY,
             "export const MONEY_AMOUNT_MAX_CENTS",
             "function toIntegerBigInt(",
@@ -382,13 +390,11 @@ fn the_flows_are_the_catalog() {
 fn the_reads_are_the_incumbent_queries() {
     let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(words(RUNTIME).contains(&format!("`{}`", words(postgres::ORDER_SOURCE))));
-    let documents =
-        include_str!("../../../../../../../../infrastructure/platform-policy/queries.ts");
     // Only the value and the window of a document are read.
     let active = policy::ACTIVE_SQL
         .strip_prefix("SELECT value, effective_from, effective_until")
         .unwrap();
-    assert!(words(documents).contains(&words(active)));
+    assert!(words(DOCUMENTS).contains(&words(active)));
 }
 
 #[test]
@@ -562,6 +568,10 @@ fn a_case_that_moved_on_is_refused_or_kept() {
         after(&history).unwrap()[0].1["status"],
         json!("waiting-on-buyer")
     );
+    for item in [json!(null), json!("item"), json!({ "satisfiedAt": null })] {
+        let opened = with(all[0].1.clone(), json!({ "checklist": [item] }));
+        assert_eq!(after(&[(OPENED, opened)]), Err(Stop::Shape));
+    }
 }
 
 #[test]

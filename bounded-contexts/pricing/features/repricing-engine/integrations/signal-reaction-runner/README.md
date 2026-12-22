@@ -47,7 +47,7 @@ before the round is written. The shared runner does this through
   `pricing_repricing_evaluation_job_events`; SELECT and UPDATE on
   `event_owner_stream_reservations`; SELECT, INSERT and UPDATE on
   `event_owner_stream_invalidations`; and the group's lease, checkpoint, ledger,
-  quarantine, generation and marker tables.
+  cascade progress, quarantine, generation and marker tables.
 
 ## Differences from the incumbent
 
