@@ -634,17 +634,28 @@ it.skipIf(!config)(
         note("r", await pass());
         await ts();
         await parity();
-        note(
-          "r-reasons",
-          JSON.stringify(
-            (await events(native))
-              .filter((event) => event.stream_id.startsWith("marketplace.review-scoring-ord_r"))
-              .map((event) => {
-                const data = JSON.parse(event.payload) as Record<string, { reasonCode: string } | null>;
-                return [data.buyerToSeller?.reasonCode, data.sellerToBuyer?.reasonCode, data.operationalSignal];
-              }),
-          ),
-        );
+        const both = (reason: string, signal: string | null = null) => [reason, reason, signal];
+        expect(
+          (await events(native))
+            .filter((event) => event.stream_id.startsWith("marketplace.review-scoring-ord_r"))
+            .map((event) => {
+              const data = JSON.parse(event.payload) as Record<string, { reasonCode: string } | null>;
+              return [data.buyerToSeller?.reasonCode, data.sellerToBuyer?.reasonCode, data.operationalSignal];
+            }),
+        ).toEqual([
+          ["reviewer-responsible", "subject-responsible", null],
+          ["subject-responsible", "reviewer-responsible", null],
+          both("external-responsibility"),
+          both("external-responsibility"),
+          both("non-directional-responsibility"),
+          both("responsibility-undetermined"),
+          both("responsibility-undetermined", "responsibility-missing"),
+          both("responsibility-undetermined", "responsibility-missing"),
+          both("responsibility-unrecognized", "responsibility-unrecognized"),
+          both("responsibility-unrecognized", "responsibility-unrecognized"),
+          both("multiple-responsibilities"),
+          both("normal-completion"),
+        ]);
         console.info("r: each responsibility, for the buyer's and the seller's review");
 
         // Hand the leased checkpoints to the incumbent on the native target and
@@ -801,7 +812,35 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each pass receipt is checkpoint and processed count, hold then scoring.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0; applied 0 0",
+        "a=applied 19 18; applied 19 18",
+        "a-incumbent=18,18",
+        "r=applied 31 12; applied 31 12",
+        "b-incumbent=1,1",
+        "b-native=applied 34 2; applied 34 2",
+        "w=applied 38 4; applied 38 4",
+        "f-steps=reset,completed; reset,completed",
+        "f-incumbent=completed; completed",
+        'f-generation=[{"state":"active","rebuilding":false,"projection_revision":1},{"state":"active","rebuilding":false,"projection_revision":1}]',
+        "f-current=current; current",
+        "f-after=applied 38 0; applied 38 0",
+        "g-steps=reset,completed; reset,completed",
+        "g-after=applied 38 0; applied 38 0",
+        "t-stalled=page refused; page refused",
+        "t-corrected=applied 39 1; applied 39 1",
+        "d=applied 47 7; applied 47 7",
+        'd-blocked-hold=[["support.support-request-q1",1],["support.support-request-q2",0],["support.support-request-q3",0],["support.support-request-q4",0],["support.support-request-sup_l",0]]',
+        'd-blocked-scoring=[["support.support-request-q1",1],["support.support-request-q2",0],["support.support-request-sup_l",0]]',
+        "d-retry=still blocked; still blocked",
+        "d-retry-incumbent=still-blocked; still-blocked",
+        "d-retry-none=already resolved; already resolved",
+        "d-late=resolved; resolved",
+        "d-late-incumbent=resolved; resolved",
+        "e-steps=reset,recovery stalled; reset,recovery stalled",
+        "e-incumbent=Projection group 'marketplace.marketplace-review-hold-reaction' cannot complete rebuild with blocked streams.; Projection group 'marketplace.marketplace-review-scoring-reaction' cannot complete rebuild with blocked streams.",
+        'e-generation=[{"state":"rebuilding","rebuilding":true,"projection_revision":1},{"state":"rebuilding","rebuilding":true,"projection_revision":1}]',
+      ]);
     } finally {
       listener.release();
       await closeMultiContextTestPools(pools);
