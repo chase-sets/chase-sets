@@ -280,6 +280,9 @@ groups! {
     "payout-hold" => chase_sets_settlement_payout_hold_migration_runner,
         signals: PayoutHoldMigration,
         streams: &[];
+    "shipped-outcome" => chase_sets_fulfillment_tracking_outcome_runner,
+        signals: TrackingOutcome,
+        streams: &[];
     "economics" => chase_sets_pricing_economics_override_runner,
         streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;
     "forecast-ledger" => chase_sets_pricing_forecast_ledger_runner,

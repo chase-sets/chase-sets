@@ -1741,6 +1741,7 @@ fn signalling_config(name: &str, contexts: &[&str], wakes: Option<&str>) -> Opti
 
 #[test]
 fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_more() {
+    use chase_sets_fulfillment_tracking_outcome_runner as outcomes;
     use chase_sets_marketplace_collections_pause_runner as pauses;
     use chase_sets_ordering_order_page_runner as runner;
     use chase_sets_settlement_payout_hold_migration_runner as reviews;
@@ -1780,6 +1781,13 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             &reviews::REPLAY,
             &[][..],
             &["IDENTITY", "SETTLEMENT"][..],
+            "",
+        ),
+        (
+            "shipped-outcome",
+            &outcomes::REPLAY,
+            &[][..],
+            &["CHANNELS", "FULFILLMENT"][..],
             "",
         ),
     ];
