@@ -85,6 +85,53 @@ describe("Storage Location Authority", () => {
     expect(query).not.toHaveBeenCalled();
   });
 
+  it("tells a channel only where an owned, active location ships from", async () => {
+    const memory = createInMemoryEventStore();
+    stores.current = memory.eventStore;
+    const query = vi.fn(async (): Promise<never> => {
+      throw new Error("projection must not be read");
+    });
+    const authority = createStorageLocationAuthority({ query, connect: query });
+    const append = (expectedVersion: "no_stream" | number, eventType: string, payload: Record<string, unknown>) =>
+      memory.eventStore.appendToStream({
+        streamId: "inventory.storage-location-location",
+        expectedVersion,
+        context: {
+          tenantId: "tenant" as never,
+          audit: { performedByUserId: "user" as never, forAccountId: "owner" as never },
+        },
+        events: [{ eventType, payload }],
+      });
+    await append("no_stream", "inventory.storage-location.created", {
+      storageLocationId: "location",
+      accountId: "owner",
+      name: "Shelf",
+      description: null,
+      shipFromCode: "shelf",
+      shipFromAddress: {
+        name: "Synthetic Seller",
+        line1: "1 Test Way",
+        city: "Austin",
+        state: "TX",
+        postalCode: "78701",
+        country: "US",
+        phone: "555-0100",
+      },
+    });
+    const owned = { accountId: "owner", storageLocationId: "location" };
+    expect(await authority.resolveStorageLocationShipFrom(owned)).toEqual({
+      name: "Shelf",
+      postalCode: "78701",
+      country: "US",
+    });
+    expect(await authority.resolveStorageLocationShipFrom({ ...owned, accountId: "foreign" })).toBeNull();
+    await expect(authority.resolveStorageLocationShipFrom({ ...owned, revision: 1 } as never)).rejects.toThrow(
+      "Invalid storage location authority input.",
+    );
+    await append(1, "inventory.storage-location.archived", { storageLocationId: "location" });
+    expect(await authority.resolveStorageLocationShipFrom(owned)).toBeNull();
+  });
+
   it("bounds the setup read at SQL, scopes by account, and leaves existing unbounded callers unchanged", async () => {
     const query = vi.fn(async (_sql: string, _values?: readonly unknown[]) => ({ rows: [] }));
     await listStorageLocations({ query }, { accountId: "owner", includeArchived: false, limit: 250 });

@@ -422,6 +422,22 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
     ],
   },
   {
+    factId: "ebay-location-creation",
+    reason:
+      "When a seller asks for a new eBay location during setup, Channels sends eBay the storage location's name, postal code and country, and nothing else about it.",
+    evidence: [
+      {
+        ref: `${ebayConnection}/api/setup-location.ts#location-body`,
+        token: "const body = JSON.stringify({",
+        after: 5,
+      },
+      {
+        ref: `${ebayConnection}/api/setup-location.ts#location-address`,
+        token: "/sell/inventory/v1/location/${key}`;",
+      },
+    ],
+  },
+  {
     factId: "cookie-corten-zone",
     reason: "The Corten marketplace asks Corten for the visitor's time zone, which Corten's script keeps in a cookie.",
     evidence: [
@@ -723,6 +739,15 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
         ],
       },
     ],
+  },
+  {
+    factId: "ebay-location-creation",
+    classification: { noticeBoundary: "consumer-notice", factFamily: "connected-seller-account" },
+    inventorySubject: "ebay-location-creation",
+    evidenceRefs: pilotEvidenceRefs("ebay-location-creation"),
+    factualSummary:
+      "When a seller asks Chase Sets to create an eBay inventory location during eBay setup, Channels sends eBay the storage location's name, postal code and country through eBay's Inventory API. The street address and contact details stay in Inventory.",
+    disclosures: [{ sectionId: recipientsSection, requiredTokens: ["ebay", "name", "postalCode", "country"] }],
   },
   {
     factId: "social-provider-google",

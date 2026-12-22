@@ -6,6 +6,7 @@ import { choice, location, policy, setupRead } from "./setup-fixtures";
 import { readSetupSelection, resolveEbaySetupPolicy } from "../read-model/setup-selection";
 import { materialFingerprint, parsePolicyItem } from "../domain/setup-material";
 import type { SetupRead } from "../api/setup-listing";
+import type { SetupWrite } from "../api/setup-location";
 import type { ChannelStorageLocationAuthorityResolver } from "../../connections/domain/contracts";
 import { createChannelConnectionRuntime, loadOwned } from "../../connections/api/runtime";
 import { ebaySetupDeclaration } from "../domain/configuration";
@@ -34,14 +35,16 @@ async function setup() {
       revision: 1,
       status: "active" as const,
     })),
+    shipFrom: vi.fn(async () => ({ name: "Main shelf", postalCode: "78701", country: "US" })),
   };
-  const runtime = (read: SetupRead = setupRead) =>
+  const runtime = (read: SetupRead = setupRead, write?: SetupWrite) =>
     createEbaySellerSetupRuntime({
       db: f.db(),
       eventStore: r.eventStore,
       ebayConnection: r.service,
       storageLocationAuthority: authority,
       read,
+      write,
       now: () => new Date("2026-11-16T00:00:00Z"),
     });
   const snapshot = async () => ({
@@ -139,6 +142,104 @@ describe("ebay-sandbox-setup-selection", () => {
       code: "binding-not-current",
     });
     expect(await s.snapshot()).toEqual(before);
+  });
+});
+describe("eBay location created during setup", () => {
+  const requested = (generation = 0) => ({
+    ...choice(generation),
+    locationPairs: [{ storageLocationId: "storage-1", merchantLocationKey: null }],
+  });
+  // An eBay account whose locations are exactly the ones created on it.
+  function account(answer: (key: string) => boolean = () => true) {
+    const keys = new Set<string>();
+    const read: SetupRead = async (url, token, signal) =>
+      url.includes("/location")
+        ? { total: keys.size, limit: 100, ...(keys.size ? { locations: [...keys].map((key) => location(key)) } : {}) }
+        : setupRead(url, token, signal);
+    const write = vi.fn<SetupWrite>(async (url) => {
+      const key = url.split("/").at(-1)!;
+      if (answer(key)) keys.add(key);
+      return "answered";
+    });
+    return { keys, read, write };
+  }
+  const allow = (connectionId: string) =>
+    f
+      .db()
+      .query("UPDATE channels_ebay_seller_bindings SET capabilities=$2 WHERE current_connection_id=$1", [
+        connectionId,
+        JSON.stringify(["connection", "sellerSetup", "inventoryPublication", "listingCensus"]),
+      ]);
+
+  it("creates it once, activates with it, and finds it again when setup is saved again", async () => {
+    const s = await setup();
+    await allow(s.target.connectionId);
+    const ebay = account();
+    const runtime = s.runtime(ebay.read, ebay.write);
+    expect((await runtime.load(s.target)).canCreateLocations).toBe(true);
+    const first = await runtime.select(s.target, requested(), context());
+    expect(first.status).toBe("active");
+    const [key] = [...ebay.keys];
+    expect(first.selection.locationPairs).toEqual([
+      expect.objectContaining({ storageLocationId: "storage-1", merchantLocationKey: key }),
+    ]);
+    const second = await runtime.select(s.target, requested(1), context());
+    expect(second.selection.locationPairs).toEqual(first.selection.locationPairs);
+    expect(ebay.write).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves nothing while eBay does not show it, and finishes on the next save without a second one", async () => {
+    const s = await setup();
+    await allow(s.target.connectionId);
+    const before = await s.snapshot();
+    const slow = account(() => false);
+    await expect(s.runtime(slow.read, slow.write).select(s.target, requested(), context())).rejects.toMatchObject({
+      code: "location-unconfirmed",
+    });
+    expect(await s.snapshot()).toEqual(before);
+    slow.keys.add(slow.write.mock.calls[0]![0].split("/").at(-1)!);
+    expect((await s.runtime(slow.read, slow.write).select(s.target, requested(), context())).status).toBe("active");
+    expect(slow.write).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends eBay nothing when the choice could not be saved anyway", async () => {
+    const s = await setup();
+    const ebay = account();
+    const runtime = s.runtime(ebay.read, ebay.write);
+    await f
+      .db()
+      .query("UPDATE channels_ebay_seller_bindings SET capabilities=$2 WHERE current_connection_id=$1", [
+        s.target.connectionId,
+        JSON.stringify(["connection", "sellerSetup"]),
+      ]);
+    expect((await runtime.load(s.target)).canCreateLocations).toBe(false);
+    await expect(runtime.select(s.target, requested(), context())).rejects.toMatchObject({
+      code: "location-permission",
+    });
+    await allow(s.target.connectionId);
+    await expect(runtime.select(s.target, requested(4), context())).rejects.toMatchObject({
+      code: "generation-conflict",
+    });
+    const unknownPolicy = {
+      ...requested(),
+      policies: choice().policies.map((item) => ({ ...item, policyId: "gone" })),
+    };
+    await expect(runtime.select(s.target, unknownPolicy, context())).rejects.toMatchObject({
+      code: "invalid-selection",
+    });
+    const unknownLocation = {
+      ...requested(),
+      locationPairs: [...requested().locationPairs, { storageLocationId: "storage-2", merchantLocationKey: "gone" }],
+    };
+    await expect(runtime.select(s.target, unknownLocation, context())).rejects.toMatchObject({
+      code: "invalid-selection",
+    });
+    s.authority.shipFrom = async () => null;
+    await expect(runtime.select(s.target, requested(), context())).rejects.toMatchObject({ code: "location-address" });
+    vi.mocked(s.authority.resolve).mockResolvedValue(null);
+    await expect(runtime.select(s.target, requested(), context())).rejects.toMatchObject({ code: "invalid-selection" });
+    expect(ebay.write).not.toHaveBeenCalled();
+    expect((await s.snapshot()).selection).toBeNull();
   });
 });
 describe("ebay-sandbox-setup-activation", () => {
