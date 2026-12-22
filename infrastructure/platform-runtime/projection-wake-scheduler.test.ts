@@ -380,6 +380,27 @@ describe("delegated projection wakes", () => {
       vi.useRealTimers();
     }
   });
+  it("keeps the poll cadence, without failures, while the host's passes are contended", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = selectedProjection();
+      f.port.run.mockResolvedValue({ kind: "contended" });
+      const onFailure = vi.fn();
+      const pump = startProjectionDispatchPump({
+        dispatch: f.dispatch,
+        workSignalStore: f.store.store,
+        pollIntervalMs: 1000,
+        onFailure,
+      });
+      await vi.advanceTimersByTimeAsync(10_500);
+      await pump.stop();
+      // Counted as failures, only the polls at 0, 1, 3 and 7 s would have run.
+      expect(f.port.run).toHaveBeenCalledTimes(11);
+      expect(onFailure).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("asks for recovery without calling the host while the group needs a reset", async () => {
     const f = selectedProjection();
     f.state.recovery = true;

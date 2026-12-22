@@ -1591,6 +1591,60 @@ describe("Discovery category host admission", () => {
     expect(calls).toEqual([acquire, "release 1", acquire, "release 2", acquire, "release 3"]);
   });
 
+  it("gives every waiting projection its turn in arrival order, none of them contention", async () => {
+    const { calls, port } = leases();
+    const admission = createHostAdmission(port, "worker-a");
+    const order: string[] = [];
+    const finish: (() => void)[] = [];
+    const run = (name: string) =>
+      admittedHostPort(
+        socket(async () => {
+          order.push(name);
+          await new Promise<void>((resolve) => finish.push(resolve));
+          return `${name} ran`;
+        }),
+        admission,
+      ).run("fp", live());
+    const names = ["search", "category", "item", "hold", "field"];
+    const passes = [];
+    for (const name of names) {
+      passes.push(run(name));
+      await vi.waitFor(() => expect(order).toEqual(["search"]));
+    }
+    for (const [i, name] of names.entries()) {
+      await vi.waitFor(() => expect(order).toEqual(names.slice(0, i + 1)));
+      expect(finish).toHaveLength(i + 1);
+      finish[i]!();
+      await expect(passes[i]).resolves.toBe(`${name} ran`);
+    }
+    // One admission at a time throughout.
+    expect(calls).toEqual(names.flatMap((_, i) => [acquire, `release ${i + 1}`]));
+  });
+
+  it("bounds a projection's whole wait, not each turn of it", async () => {
+    vi.useFakeTimers();
+    try {
+      const { port } = leases();
+      const admission = createHostAdmission(port, "worker-a", { turnWaitMs: 100 });
+      const order: string[] = [];
+      const run = (name: string) =>
+        admittedHostPort(
+          socket(async () => {
+            order.push(name);
+            await new Promise<void>((resolve) => setTimeout(resolve, 60));
+            return name;
+          }),
+          admission,
+        ).run("fp", live());
+      const passes = Promise.all([run("search"), run("category"), run("item")]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(passes).resolves.toEqual(["search", "category", { kind: "contended" }]);
+      expect(order).toEqual(["search", "category"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("stops waiting for the other projection's turn when cancelled, without calling the host", async () => {
     const { calls, port } = leases();
     const admission = createHostAdmission(port, "worker-a");
