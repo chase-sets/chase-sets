@@ -11,8 +11,12 @@ import { normalizeCurrencyCode } from "../../../support/runtime-support/common";
 import { walletSpendableBalanceAmount } from "../domain/domain";
 import { createWalletRuntime, type WalletServices } from "./runtime";
 
-/** One label purchase, as Fulfillment names it. Every hold and charge is keyed by its operation. */
+/**
+ * One label purchase, as Fulfillment names it. Every hold and charge is keyed by its operation, which
+ * buys one shipment and so at most one label.
+ */
 type LabelPurchase = Readonly<{
+  context: EventStoreContext;
   sellerAccountId: string;
   operationId: string;
   orderReferences: readonly string[];
@@ -28,13 +32,6 @@ const LABEL_HOLD_TTL_MS = 24 * 60 * 60 * 1000;
 
 const holdId = (purchase: LabelPurchase) => `hold_channel_label_${purchase.operationId}`;
 const entryId = (purchase: LabelPurchase) => `led_channel_label_${purchase.operationId}` as LedgerEntryId;
-
-function contextFor(sellerAccountId: string): EventStoreContext {
-  return {
-    tenantId: "tnt_identity" as never,
-    audit: { performedByUserId: "usr_settlement_system" as never, forAccountId: sellerAccountId as never },
-  };
-}
 
 /**
  * Pays for a seller's channel labels from their wallet's available balance. The full price is held
@@ -65,14 +62,20 @@ export function createChannelLabelFunding(
           placedAt: placedAt.toISOString(),
           expiresAt: new Date(placedAt.getTime() + LABEL_HOLD_TTL_MS).toISOString(),
         },
-        contextFor(purchase.sellerAccountId),
+        purchase.context,
       );
       return held === "closed" ? "unavailable" : held;
     },
     async settle(
       purchase: LabelPurchase,
-      label: Readonly<{ postageAmountCents?: number | null; postageCurrency?: string | null }>,
+      label: Readonly<{
+        providerMode: "test" | "production";
+        postageAmountCents?: number | null;
+        postageCurrency?: string | null;
+      }>,
     ) {
+      // A test label costs nothing, even one finished after the shop began buying real labels.
+      if (label.providerMode === "test") return this.release(purchase);
       await wallets.chargeSpendHold(
         {
           accountId: purchase.sellerAccountId as AccountId,
@@ -84,10 +87,13 @@ export function createChannelLabelFunding(
           description: `Shipping label for order ${purchase.orderReferences.join(", ")}`,
           chargedAt: now().toISOString(),
         },
-        contextFor(purchase.sellerAccountId),
+        purchase.context,
       );
     },
     async release(purchase: LabelPurchase) {
+      // Most purchases that close never held anything, and the seller may not have a wallet yet.
+      const { spendHolds } = await wallets.loadWalletState(purchase.sellerAccountId as AccountId);
+      if (!spendHolds.some((hold) => hold.holdId === holdId(purchase) && hold.status === "active")) return;
       await wallets.releaseSpendHold(
         {
           accountId: purchase.sellerAccountId as AccountId,
@@ -95,7 +101,7 @@ export function createChannelLabelFunding(
           reason: "label-purchase-failed",
           releasedAt: now().toISOString(),
         },
-        contextFor(purchase.sellerAccountId),
+        purchase.context,
       );
     },
   };

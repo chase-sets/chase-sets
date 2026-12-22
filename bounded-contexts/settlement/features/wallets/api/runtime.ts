@@ -513,6 +513,7 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
       return placed.status === "active" ? "held" : "closed";
     },
     async chargeSpendHold({ accountId, ...charge }, context) {
+      await ensureWallet({ accountId, currencyCode: charge.currencyCode, openedAt: charge.chargedAt }, context);
       await commitSpendHoldChange(accountId, { ...charge, type: "ChargeSpendHold" }, context);
     },
     releaseSpendHold: (params, context) => releaseSpendHoldImpl(params, context),
