@@ -984,13 +984,13 @@
       "reason": "This sink appends a TCGplayer sync-run, not the separately enrolled Connection seed append."
     },
     {
-      "file": "bounded-contexts/channels/features/order-fulfillment-observations/api/runtime.ts",
-      "symbol": "interpret > publish",
+      "file": "bounded-contexts/channels/features/order-fulfillment-observations/api/publish.ts",
+      "symbol": "publishOrderFulfillment",
       "sink": "store.appendToStreamInTransaction",
       "ordinal": 1,
       "keys": [],
       "disposition": "excluded",
-      "sourceSymbol": "bounded-contexts/channels/features/order-fulfillment-observations/api/runtime.ts::interpret > publish",
+      "sourceSymbol": "bounded-contexts/channels/features/order-fulfillment-observations/api/publish.ts::publishOrderFulfillment",
       "foldTest": "bounded-contexts/channels/features/connections/api/versioned-connection-authority.test.ts::excludes sibling facts and credentials from the canonical Connection fold",
       "reason": "Fulfillment observation facts do not append canonical Connection events."
     },
