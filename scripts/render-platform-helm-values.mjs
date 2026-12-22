@@ -227,8 +227,14 @@ export const doksWorkerAllocationHostEnv = [
 ];
 
 // Staging also hands Inventory's other registered single-source groups to the host on the same Inventory
-// binding. Their read-only censuses came back clean in staging and production on 2026-12-20.
-// Parents come before the groups whose rows reference them.
+// binding, Identity's single-source groups on a direct Identity binding, Catalog's single-source groups
+// on the Catalog binding the host always has, and Discovery's Google Shopping feed rows (from Catalog into
+// Discovery, both bindings the host always has). Their read-only censuses came back clean in staging and
+// production on 2026-12-20, and Catalog's reference data, dimension, blueprint, component, display template,
+// alias, admin page, catalog item and product measures groups on 2026-12-21. For a census, parents come before
+// the groups whose rows reference them: Inventory's storage locations and items, Catalog's categories, blueprints
+// and components before the admin page groups, and catalog items before product measures. No Identity read model
+// references another group's table.
 export const doksStagingNativeProjectionGroups = [
   "allocation",
   "storage-location",
@@ -240,12 +246,40 @@ export const doksStagingNativeProjectionGroups = [
   "recovered-item",
   "reservation",
   "turnaround",
+  "identity-user",
+  "identity-account",
+  "membership",
+  "invitation",
+  "api-key",
+  "user-preferences",
+  "shipping-address",
+  "consent",
+  "consent-state",
+  "catalog-category",
+  "catalog-field",
+  "scope-mapping",
+  "dismissal",
+  "reference-data",
+  "dimension",
+  "blueprint",
+  "component",
+  "catalog-template",
+  "alias",
+  "admin-category",
+  "admin-component",
+  "admin-blueprint",
+  "catalog-item",
+  "measures",
+  "feed-row",
 ];
-export const doksStagingWorkerNativeGroupsEnv = doksWorkerAllocationHostEnv.map((entry) =>
-  entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
-    ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") }
-    : entry,
-);
+export const doksStagingWorkerNativeGroupsEnv = [
+  ...doksWorkerAllocationHostEnv.map((entry) =>
+    entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
+      ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") }
+      : entry,
+  ),
+  { name: "BOOTSTRAP_DATABASE_URL_IDENTITY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_IDENTITY" },
+];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
 // before the native host gets its own 85 s drain. The grace covers that sequence
