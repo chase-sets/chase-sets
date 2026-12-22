@@ -1,11 +1,11 @@
 {
   "dir": "bounded-contexts/marketplace/features/listings/integrations/moderation/listing-moderation-runner",
   "holds": "Binds Marketplace's listing moderation reaction to the shared runner, which appends its command's event.",
-  "manifest": "0000000000000000000000000000000000000000000000000000000000000000",
+  "manifest": "496f5814694a7b64b18e5879da106abe32267e505f4bac20fd0b0d9c46654a4e",
   "consumers": {
-    "examples/marketplace_listing_moderation_runner_parity.rs": "0000000000000000000000000000000000000000000000000000000000000000",
-    "src/lib.rs": "0000000000000000000000000000000000000000000000000000000000000000",
-    "src/postgres.rs": "0000000000000000000000000000000000000000000000000000000000000000",
-    "src/tests.rs": "0000000000000000000000000000000000000000000000000000000000000000"
+    "examples/marketplace_listing_moderation_runner_parity.rs": "a0c22825348927fafe3fd6d00f4b8b5d59b945e7cfdde0a4cd175c91c4a2f54e",
+    "src/lib.rs": "033a1aae54f17066b6081e7dd5d028f6230d5a5c62e58a1d0bdaec5728ce4f68",
+    "src/postgres.rs": "f418e3cd868d5fe28fafa08721f6ee38f697f4b9f310e31aa8f07afd805e4423",
+    "src/tests.rs": "dfaf72e33e4e185135f369baad3db43f38c11ba527b52510cbc59ecba2277c2a"
   }
 }
