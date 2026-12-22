@@ -743,4 +743,30 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS: string[] = [
+  "empty=applied 0 0",
+  "a=applied 40 28",
+  "b-incumbent=1",
+  "b-native=applied 43 2",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-current=current",
+  "f-after=applied 43 0",
+  "g-steps=reset,completed",
+  "g-after=applied 43 0",
+  "h-held=page refused",
+  "h-free=applied 44 1",
+  "d=applied 67 21",
+  "d-blocked=19",
+  "d-retry=still blocked",
+  "d-retry-incumbent=still-blocked",
+  "d-retry-opening=still blocked",
+  "d-retry-opening-incumbent=still-blocked",
+  "d-repaired=resolved",
+  "d-repaired-incumbent=resolved",
+  "d-retry-none=already resolved",
+  "e-steps=reset,recovery stalled",
+  "e-incumbent=Projection group 'channels.ebay-seller-setup-reconciliation' cannot complete rebuild with blocked streams.",
+  'e-generation=[{"state":"rebuilding","rebuilding":true,"projection_revision":1},{"state":"rebuilding","rebuilding":true,"projection_revision":1}]',
+];
