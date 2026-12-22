@@ -16,13 +16,13 @@ use super::EmptyState;
 use crate::{
     api::{
         AutomaticSales, ChannelConnection, ChannelPublication, ChannelPublicationSummary, EbaySetupList, IngestReceipt,
-        ManualSyncPanel, MappingCandidate, PublicationSettings, SetupLocation, SyncRun,
+        ManualSyncPanel, MappingCandidate, OrderToCheck, PublicationSettings, SetupLocation, SyncRun,
     },
     app::url,
     channels::{
         AutomaticSalesForm, CONNECTOR_EXTENSION_IDS, ChannelsScreen, ConnectForm, ConnectionForm, ConnectionScreen, IngestForm,
-        ListPlace, ManualSaid, ManualSyncForm, PairingPanel, PublicationForm, PublicationPlace, PublicationSaid,
-        PublicationScreen, STATUSES, SalesPanel, actions,
+        ListPlace, ManualSaid, ManualSyncForm, OrderAnswerForm, PairingPanel, PublicationForm, PublicationPlace, PublicationSaid,
+        PublicationScreen, STATUSES, SalesPanel, SalesRefusal, actions,
     },
     ebay::{
         EbayForm, EbayOrderForm, EbayPlace, EbaySalesScreen, EbayScreen, EbayState, MAX_PAIRS, POLICY_TYPES, SetupRefusal,
@@ -257,6 +257,9 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                         </a>
                     </p>
                 </div>
+            }
+            if let Some(panel) = &screen.sales {
+                <OrdersToCheckPanel t={t} p={p} panel={panel} />
             }
             <section class={Section} id="channel-connection" aria-labelledby="channel-status">
                 <h2 id="channel-status" class={PartTitle}>{t.connections_status_title()}</h2>
@@ -494,8 +497,8 @@ pub fn AutomaticSalesPanel<'a>(p: Pilot, panel: &'a SalesPanel) -> impl Patch {
         <section id={AutomaticSalesId} class={Section} aria-labelledby="automatic-sales-title">
             <h2 id="automatic-sales-title" class={PartTitle}>{p.automatic_sales_title()}</h2>
             <div class={Card}>
-                if let Some(error) = &panel.error {
-                    <div class={Banner} data-tone="danger" role="alert"><p>{error}</p></div>
+                if let Some(SalesRefusal::Switch(words)) = &panel.refused {
+                    <div class={Banner} data-tone="danger" role="alert"><p>{words}</p></div>
                 }
                 match &panel.sales {
                     None => { <p class={Muted}>{p.automatic_sales_unavailable()}</p> }
@@ -530,7 +533,7 @@ pub fn AutomaticSalesPanel<'a>(p: Pilot, panel: &'a SalesPanel) -> impl Patch {
                             <p>{p.automatic_sales_how_interval()}</p>
                             <p>{p.automatic_sales_how_off()}</p>
                         </details>
-                        if sales.enabled || sales.open_attention > 0 || sales.open_gaps > 0 {
+                        if sales.enabled || sales.open_gaps > 0 {
                             <SalesReads p={p} sales={sales} />
                         }
                     }
@@ -541,7 +544,7 @@ pub fn AutomaticSalesPanel<'a>(p: Pilot, panel: &'a SalesPanel) -> impl Patch {
 }
 
 /// What the order reads show: a sign-in to finish with its one place to do it, the last read, and
-/// the orders to check on Seller Desk or waiting to record. It never says every order was read.
+/// the orders waiting to record. It never says every order was read.
 #[component(css = ChannelsPage)]
 fn SalesReads<'a>(p: Pilot, sales: &'a AutomaticSales) -> impl Render {
     // Channels names the sign-in page; only an https address is a link.
@@ -576,12 +579,6 @@ fn SalesReads<'a>(p: Pilot, sales: &'a AutomaticSales) -> impl Render {
                     }
                 </dd>
             </div>
-            if sales.open_attention > 0 {
-                <div>
-                    <dt>{p.automatic_sales_to_check()}</dt>
-                    <dd>{p.number(sales.open_attention)}</dd>
-                </div>
-            }
             if sales.open_gaps > 0 {
                 <div>
                     <dt>{p.automatic_sales_waiting()}</dt>
@@ -589,8 +586,103 @@ fn SalesReads<'a>(p: Pilot, sales: &'a AutomaticSales) -> impl Render {
                 </div>
             }
         </dl>
-        if sales.open_attention > 0 {
-            <p class={Row}><a class={(Button, Secondary)} href={url::Desk}>{p.automatic_sales_review()}</a></p>
+    }
+}
+
+/// The orders to check, patched in place when the seller answers one.
+#[derive(Id)]
+pub struct OrdersToCheckId;
+
+/// Why the seller should look at an order, and what to do about it.
+fn check_words(t: ChannelsMsg, p: Pilot, reason: &str) -> &'static str {
+    match reason {
+        "unmapped" => p.orders_to_check_unmapped(),
+        "location" => p.orders_to_check_location(),
+        "unidentified" => p.orders_to_check_unidentified(),
+        "in-check" => t.ebay_sales_in_check(),
+        "cancelled" => t.ebay_sales_cancelled(),
+        "late" => p.orders_to_check_late(),
+        "sale-absent" => p.orders_to_check_sale_absent(),
+        _ => p.orders_to_check_refused(),
+    }
+}
+
+/// A TCGplayer connection's orders whose stock Channels could not settle, latest first
+/// (`TcgplayerAutomaticSalesStatus.toCheck`). Empty while there are none.
+#[component(css = ChannelsPage)]
+pub fn OrdersToCheckPanel<'a>(t: ChannelsMsg, p: Pilot, panel: &'a SalesPanel) -> impl Patch {
+    let failed = matches!(panel.refused, Some(SalesRefusal::Order));
+    let to_check = panel.sales.as_ref().map(|sales| &sales.to_check).filter(|to_check| to_check.count > 0);
+    html! {
+        <div id={OrdersToCheckId}>
+            if failed {
+                <div class={Banner} data-tone="danger" role="alert"><p>{t.ebay_sales_failed()}</p></div>
+            }
+            if let Some(to_check) = to_check {
+                let shown = to_check.orders.len() as u64;
+                <section class={Section} aria-labelledby="orders-to-check-title">
+                    <h2 id="orders-to-check-title" class={PartTitle}>{t.ebay_sales_to_check(to_check.count)}</h2>
+                    if shown < to_check.count { <p class={Muted}>{t.ebay_sales_shown(shown)}</p> }
+                    <ul class={Cards}>
+                        for order in &to_check.orders {
+                            <li class={Card}><OrderCheck t={t} p={p} panel={panel} order={order} /></li>
+                        }
+                    </ul>
+                </section>
+            }
+        </div>
+    }
+}
+
+/// One order to check: its items (a link to their stock), the order, why, and the answers a seller
+/// who may change orders can give.
+#[component(css = ChannelsPage)]
+fn OrderCheck<'a>(t: ChannelsMsg, p: Pilot, panel: &'a SalesPanel, order: &'a OrderToCheck) -> impl Render {
+    let f = OrderAnswerForm::FIELDS;
+    let has = |reason: &str| order.reasons.iter().any(|given| given == reason);
+    let in_check = has("in-check");
+    html! {
+        for item in &order.items {
+            let title = match (&item.title, &item.product_id) {
+                (Some(title), _) => title.clone(),
+                (None, Some(product)) => p.orders_to_check_product(product).to_string(),
+                (None, None) => p.orders_to_check_unknown().to_owned(),
+            };
+            <div>
+                <p class={Strong}>
+                    if let Some(id) = item.inventory_item_id.as_deref().filter(|_| panel.stock) {
+                        <a href={url::StockItem { id, place: Default::default(), check: Default::default() }}>{title}</a>
+                    } else {
+                        {title}
+                    }
+                </p>
+                <p class={Muted}>
+                    if let Some(description) = &item.description { {description} " · " }
+                    {t.ebay_sales_quantity(item.quantity)}
+                </p>
+            </div>
+        }
+        if order.more_items > 0 { <p class={Muted}>{p.orders_to_check_more(p.number(order.more_items))}</p> }
+        <p class={Muted}>
+            {t.ebay_sales_order(&order.order_number)}
+            if let Some(at) = &order.sold_at { " · " {sales_when(p, at)} }
+        </p>
+        for reason in &order.reasons {
+            <p>{check_words(t, p, reason)}</p>
+        }
+        if has("unmapped") && panel.stock {
+            <p><a href={url::SkuReview::default()}>{p.orders_to_check_match()}</a></p>
+        }
+        if panel.manage {
+            <form class={Row} method="post" action={url::ChannelOrdersToCheck { id: &panel.id }} data-patch>
+                <input type="hidden" name={f.order_number} value={&order.order_number}>
+                if in_check {
+                    <button type="submit" class={Button} name={f.outcome} value="record">{t.ebay_sales_record()}</button>
+                }
+                <button type="submit" class={(Button, Secondary)} name={f.outcome} value="handled">
+                    {if in_check { t.ebay_sales_counted() } else { t.ebay_sales_done() }}
+                </button>
+            </form>
         }
     }
 }

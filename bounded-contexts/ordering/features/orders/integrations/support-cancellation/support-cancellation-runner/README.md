@@ -44,8 +44,9 @@ the shared runner's `postgres::append`.
   its own Ordering event store would send one. The host takes that decision
   beside the group's socket as `NATIVE_HOST_SUPPORT_CANCEL_WAKES`. It is not
   attested: it changes when a consumer hears of an event, never what is stored.
-- The append supports no owner predicate, configuration grant or request
-  terminal. Ordering's event store enrols none for this command.
+- The append supports no configuration grant or request terminal, and closes an
+  owner predicate only for a Marketplace listing. Ordering's event store enrols
+  none of them for this command.
 
 ## Evidence and cutover
 

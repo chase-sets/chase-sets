@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/marketplace/features/reviews/integrations/notifications/review-notice-runner",
+  "holds": "Binds Marketplace's review reveal notices to the shared runner's handler, which reads the review and its order's email and upserts the notice's outbox rows.",
+  "manifest": "6b17449c224a7f67697abc9e071ff1f99d3eafdbe5058e379f80cb360c4695c3",
+  "consumers": {
+    "examples/marketplace_review_notice_runner_parity.rs": "7560c6c5f7962aef61d09b997d9c2149f22a05c3d0ff6b4a1471f96f4c1898f3",
+    "src/lib.rs": "3a0e6baa7e82a34e18c013c66a28686a67db61cb3bc786dc7a24dac644363d6f",
+    "src/postgres.rs": "469c084acc3b8c6b966575b20b707d5e3e181eb1bfb748d87f68592cbc6e28de",
+    "src/tests.rs": "69d5241c6d44041cc417f4fc50ee1feef96d017d1bad909897740661e0db2ba1"
+  }
+}

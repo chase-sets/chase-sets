@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/settlement/features/protection-coverage/integrations/coverage-command-runner",
+  "holds": "Binds Settlement's coverage reservation and recovered value commands to the shared runner, which appends to the currency's protection reserve.",
+  "manifest": "6655450acf89486d6c4a4ff8ddb71fc3aaaf2e689823d89dbb462d33ee285e2f",
+  "consumers": {
+    "examples/settlement_coverage_command_runner_parity.rs": "16b111811b70baccbcdab98c57c1b123b628ae62cfaab8ac9364ff703aca29e7",
+    "src/lib.rs": "84ec23a8f6b2a821e2b4dc6b361c00b465fba94ada52497fc3d9acc26d19e971",
+    "src/postgres.rs": "c4c286f29e4d1d2e53647b60e01f1b3f2875a887b86143f02bdf7f6518f71ca2",
+    "src/tests.rs": "a818482c87c0ab6bfbaa0cdfd66e04bf582b03663cd905b4cb0a1ab29f83ad1a"
+  }
+}

@@ -1,0 +1,182 @@
+use super::*;
+
+const MARKETPLACE: &str =
+    include_str!("../../../../../bounded-contexts/marketplace/support/runtime-support/services.ts");
+const CATALOG: &str =
+    include_str!("../../../../../bounded-contexts/catalog/support/authoring-support/services.ts");
+const PRICING: &str =
+    include_str!("../../../../../bounded-contexts/pricing/support/runtime-support/services.ts");
+const REPRICING_ENGINE: &str = include_str!(
+    "../../../../../bounded-contexts/pricing/features/repricing-engine/domain/policy.ts"
+);
+
+fn decided(kinds: &[&'static str]) -> Vec<Decided> {
+    let event = |kind: &&'static str| Decided {
+        kind,
+        payload: json!({}),
+    };
+    kinds.iter().map(event).collect()
+}
+
+#[test]
+fn closes_a_listing_for_the_events_marketplace_enrols() {
+    let listed: Vec<&str> = MARKETPLACE
+        .split_once("const listingPredicateEvents = new Set([")
+        .and_then(|(_, rest)| rest.split_once("]);"))
+        .map(|(listed, _)| listed.split('"').skip(1).step_by(2).collect())
+        .unwrap();
+    assert_eq!(listed, LISTING_EVENTS);
+    assert!(MARKETPLACE.contains(
+        r#"streamId.startsWith("marketplace.listing-") &&
+          events.some((event) => listingPredicateEvents.has(event.eventType))
+            ? [ownerPredicateKey("repricing-listing", streamId.slice("marketplace.listing-".length))]"#
+    ));
+    assert!(MARKETPLACE.contains("consumerPool: pool,"));
+
+    let photos = "marketplace.listing.photos-added";
+    for kind in LISTING_EVENTS {
+        assert_eq!(
+            key("marketplace.listing-lst_\"1", &decided(&[photos, kind])),
+            Ok(Some(
+                r#"predicate:["repricing-listing","lst_\"1"]"#.to_owned()
+            ))
+        );
+        assert_eq!(key("marketplace.review-rev_1", &decided(&[kind])), Ok(None));
+    }
+    assert_eq!(
+        key("marketplace.listing-lst_1", &decided(&[photos])),
+        Ok(None)
+    );
+    assert_eq!(key("marketplace.listing-lst_1", &[]), Ok(None));
+}
+
+#[test]
+fn refuses_the_predicates_it_does_not_port() {
+    for kind in ITEM_EVENTS {
+        assert!(CATALOG.contains(&format!("event.eventType !== \"{kind}\"")));
+        assert_eq!(
+            key("catalog.item-item_1", &decided(&[kind])),
+            Err(Error::State)
+        );
+    }
+    assert!(PRICING.contains("event.payload.policyKey === repricingEnginePolicy.policyKey,"));
+    assert!(REPRICING_ENGINE.contains(&format!("\n  policyKey: \"{ENROLLED_POLICY}\",\n")));
+    for kind in POLICY_EVENTS {
+        assert!(PRICING.contains(&format!("event.eventType === \"{kind}\"")));
+        let policy = |policy: Value| {
+            let payload = json!({ "policyKey": policy });
+            key("platform-policy.document-1", &[Decided { kind, payload }])
+        };
+        assert_eq!(policy(json!(ENROLLED_POLICY)), Err(Error::State));
+        // Another policy's document closes nothing.
+        for other in [json!("commercial-terms.agreement.acc-1"), json!(null)] {
+            assert_eq!(policy(other), Ok(None));
+        }
+    }
+    let revised = decided(&["catalog.catalog-item.metadata-revised"]);
+    assert_eq!(key("catalog.item-item_1", &revised), Ok(None));
+}
+
+/// A stored reservation's input and a terminal binding that owns it.
+fn pair() -> (Value, Value) {
+    let member = json!({
+        "reservationId": "res_1", "operationId": "op_1", "ownerStreamId": "predicate:a",
+        "purpose": "listing", "resourceKey": "predicate:a",
+        "consumer": { "storeId": "store", "incarnation": "one", "requestId": "req_1" },
+        "seal": { "version": 3, "storeIncarnation": "one" },
+        "target": { "listingId": "lst_1", "price": 1.0 }, "commandFingerprint": "print",
+    });
+    let mut other = member.clone();
+    other["reservationId"] = json!("res_2");
+    let binding = json!({
+        "consumerStoreId": "store", "consumerIncarnation": "one", "requestId": "req_1",
+        "commandFingerprint": "print", "target": { "price": 1, "listingId": "lst_1" },
+        "reservations": [other, member],
+        "preparationDeadline": "2026-01-01T00:01:00.000Z",
+    });
+    (member, binding)
+}
+
+#[test]
+fn a_terminal_owns_only_the_reservations_it_binds() {
+    let (reservation, binding) = pair();
+    assert!(owns(&binding, &reservation));
+    // jsonb keeps `3.0`, which JavaScript reads as 3.
+    let mut scaled = binding.clone();
+    scaled["reservations"][1]["seal"]["version"] = json!(3.0);
+    assert!(owns(&scaled, &reservation));
+
+    for (path, value) in [
+        ("/reservationId", json!("res_3")),
+        ("/operationId", json!("op_2")),
+        ("/purpose", json!("stock")),
+        ("/seal/version", json!(4)),
+        ("/target/price", json!(2)),
+    ] {
+        let mut stored = reservation.clone();
+        *stored.pointer_mut(path).unwrap() = value;
+        assert!(!owns(&binding, &stored), "{path}");
+    }
+    let mut extra = binding.clone();
+    extra["reservations"][1]["note"] = json!("x");
+    assert!(!owns(&extra, &reservation));
+}
+
+#[test]
+fn a_binding_the_incumbent_refuses_owns_nothing() {
+    let (reservation, binding) = pair();
+    let long = "x".repeat(TEXT_MAX + 1);
+    for (path, value) in [
+        ("/consumerStoreId", json!("elsewhere")),
+        ("/consumerIncarnation", json!("two")),
+        ("/requestId", json!("")),
+        ("/commandFingerprint", json!(null)),
+        ("/target", json!({ "listingId": "lst_2", "price": 1 })),
+        ("/preparationDeadline", json!("soon")),
+        ("/preparationDeadline", json!(1)),
+        // The other member is invalid, so the whole binding is.
+        ("/reservations/0/operationId", json!(long)),
+        ("/reservations/0/operationId", json!("op\0")),
+        ("/reservations/0/reservationId", json!("res_1")),
+        ("/reservations/0/seal/version", json!(1.5)),
+        ("/reservations/0/seal/version", json!(-1)),
+        ("/reservations/0/seal/storeIncarnation", json!(7)),
+        ("/reservations/0/consumer/requestId", json!("req_2")),
+        ("/reservations/0/target", json!(null)),
+        ("/reservations/0", json!("res_2")),
+        ("/reservations", json!([])),
+        ("/reservations", json!({})),
+    ] {
+        let mut refused = binding.clone();
+        *refused.pointer_mut(path).unwrap() = value.clone();
+        assert!(!owns(&refused, &reservation), "{path} {value}");
+    }
+    let mut absent = binding.clone();
+    absent.as_object_mut().unwrap().remove("target");
+    assert!(!owns(&absent, &reservation));
+}
+
+#[test]
+fn an_exact_preparation_window_is_checked_as_the_incumbent_checks_it() {
+    let (reservation, binding) = pair();
+    let with = |start: Value, end: &str| {
+        let mut exact = binding.clone();
+        exact["preparationNotBefore"] = start;
+        exact["preparationDeadline"] = json!(end);
+        owns(&exact, &reservation)
+    };
+    let end = "2026-01-01T00:01:00.000Z";
+    assert!(with(json!("2026-01-01T00:00:00.000Z"), end));
+    for start in [
+        json!("2025-12-31T23:59:59.999Z"),
+        json!(end),
+        json!("2026-01-01T00:00:00Z"),
+        json!(null),
+    ] {
+        assert!(!with(start.clone(), end), "{start}");
+    }
+    assert!(!with(
+        json!("2026-01-01T00:00:00.000Z"),
+        "2026-01-01T00:01:00Z"
+    ));
+}

@@ -6,7 +6,7 @@ import type {
   ChannelPackageWriteBackPayload,
   ChannelPackageWriteBackRetryQueuedPayload,
 } from "@chase-sets/event-core/public-event-payloads";
-import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import type { AppendToStreamInput, EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   attachChannelPackageLabel,
   createChannelPackage,
@@ -26,6 +26,7 @@ import {
 import type { applyChannelPackageEvent } from "../read-model/package-projection";
 import type { ChannelRecordEntry } from "../read-model/pick-orders";
 import type { PickAccess } from "../read-model/pick-queue";
+import { packageKeyDigest } from "../domain/postage";
 import { mapLimit } from "./postage";
 import type { PostageBatch, PostageBatchPackage } from "./postage-contract";
 
@@ -234,13 +235,22 @@ function leftReason(error: unknown): PackageLeftReason {
   throw error;
 }
 
+/** The purchase of the label a package ships with. */
+export type ShippedLabel = Readonly<{ tenantId: string; sellerAccountId: string; keyDigest: string }>;
+
 /** Packs and ships the packages of a bought label batch. A package is named by its first order. */
 export function createChannelPackages({
   store,
   batch: readBatch,
   records,
+  appendShipped = (_label, inputs) => store.appendToStreams!(inputs),
 }: Readonly<{
   store: EventStore;
+  /**
+   * Records that a package left, only while its label is still bought and nobody asked to void it.
+   * Refuses with `label-required` otherwise.
+   */
+  appendShipped?: (label: ShippedLabel, inputs: readonly AppendToStreamInput[]) => Promise<unknown>;
   batch: (actor: PickAccess, context: EventStoreContext, attempt: string) => Promise<PostageBatch | null>;
   /** These records, the seller's own and in the caller's scope, shipped or not. */
   records: (actor: PickAccess, recordIds: readonly string[]) => Promise<readonly ChannelRecordEntry[]>;
@@ -268,7 +278,12 @@ export function createChannelPackages({
       const history = await readCompleteStream(store, { streamId: channelPackageStream(view.recordId) });
       return {
         package: history.reduce(
-          (pkg, event) => applyPackageEventToDomain(pkg, event as never),
+          (pkg, event) =>
+            // Packing done under another label of this order says nothing about this package.
+            event.eventType === "fulfillment.channel-package.packed" &&
+            (event.payload as ChannelPackagePackedPayload).batchId !== batch.batch
+              ? pkg
+              : applyPackageEventToDomain(pkg, event as never),
           boughtPackage(view, entries, { accountId: actor.accountId, tenantId: context.tenantId }, index),
         ),
         version: history.at(-1)?.streamVersion ?? 0,
@@ -335,7 +350,12 @@ export function createChannelPackages({
         if (loaded?.package.dispatchedAt) return;
         try {
           if (!loaded) return void left.push({ packageId, reason: "changed" });
-          await store.appendToStreams!(shippedStreams(loaded, context, at, input.attempt));
+          const label = {
+            tenantId: loaded.entries[0]!.tenantId,
+            sellerAccountId: actor.accountId,
+            keyDigest: packageKeyDigest(loaded.batchId, packageId),
+          };
+          await appendShipped(label, shippedStreams(loaded, context, at, input.attempt));
         } catch (error) {
           const reason = leftReason(error);
           // Another click may have shipped it a moment ago.

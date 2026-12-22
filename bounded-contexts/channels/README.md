@@ -314,7 +314,11 @@ content; Inventory keys retain connection lineage and the order/product/SKU tupl
 An indexed strict decoder joins the TCGplayer SKU component of active Links before
 target validation. Connector gaps never write reconciliation findings or health.
 Order-scoped Channel Action contributions preserve other order, manual and health
-work. Backdated sales and cancellations stay open without automatic resolution.
+work. Backdated sales and cancellations stay open until the seller answers them.
+The connection page lists each open order with its items and the reason. The seller
+answers per order: `handled` leaves its stock to them, and `record` records a sale
+made while stock was being read. An answered issue does not open again, and an
+order being interpreted takes no answer.
 
 Fulfillment observations use `channel-order-fulfillment-observation/v1` on the
 same connector owner-reader and 90-day payload sweep. The interpreter reuses

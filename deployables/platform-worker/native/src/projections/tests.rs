@@ -827,6 +827,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_marketplace_review_runner::REPLAY.subscription,
             chase_sets_marketplace_review_runner::STREAM_PREFIXES,
         ),
+        // The Marketplace review notices read their own context.
+        (
+            "review-notice",
+            chase_sets_marketplace_review_notice_runner::REPLAY.subscription,
+            chase_sets_marketplace_review_notice_runner::STREAM_PREFIXES,
+        ),
         // The Channels connection group reads its own context.
         (
             "channel-connect",
@@ -1334,6 +1340,18 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&listing_page::MARKETPLACE, listing_page::MARKETPLACE_ORDER),
         ])
     );
+    use chase_sets_pricing_market_trades_runner as trades;
+    assert_eq!(
+        members("market-trades"),
+        expect(&[
+            (&trades::ORDERING, trades::ORDERING_ORDER),
+            (&trades::FULFILLMENT, trades::FULFILLMENT_ORDER),
+            (&trades::IDENTITY, trades::IDENTITY_ORDER),
+            (&trades::PAYMENTS, trades::PAYMENTS_ORDER),
+            (&trades::AUTHENTICITY, trades::AUTHENTICITY_ORDER),
+            (&trades::SETTLEMENT, trades::SETTLEMENT_ORDER),
+        ])
+    );
     // Only the waitlist-email and account-page subscriptions declare stream prefixes.
     for group in shared::MULTI_GROUPS {
         let streams: Vec<_> = group.members.iter().map(|m| m.streams).collect();
@@ -1538,7 +1556,19 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
             .filter(|group| group.reaction)
             .map(|group| group.name)
             .collect::<Vec<_>>(),
-        ["support-cancel"]
+        [
+            "support-cancel",
+            "hold-reaction",
+            "scoring-reaction",
+            "moderate-review",
+            "moderate-listing",
+            "moderate-profile",
+            "evidence-erasure",
+            "founders-window",
+            "founder-number",
+            "case-opening",
+            "case-delivery"
+        ]
     );
     let group = shared::GROUPS.iter().find(|g| g.reaction).unwrap();
     assert_eq!(group.replay.subscription, runner::REPLAY.subscription);
@@ -1597,7 +1627,93 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
     );
 }
 
-/// A host with one of Ordering's signalling projections on, given its contexts.
+/// Each reaction registers its own subscription, and its wake decision is its
+/// target's.
+#[test]
+fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
+    use chase_sets_channel_market_evidence_erasure_runner as erasure;
+    use chase_sets_commercial_terms_founders_window_runner as founders;
+    use chase_sets_customer_feedback_case_reaction_runner as cases;
+    use chase_sets_identity_founder_number_runner as numbers;
+    use chase_sets_identity_profile_redaction_runner as profiles;
+    use chase_sets_marketplace_listing_moderation_runner as listings;
+    use chase_sets_marketplace_review_moderation_runner as moderation;
+    use chase_sets_marketplace_review_support_runner as runner;
+    const OPERATIONS: &str = "PLATFORM_OPERATIONS";
+    for (name, source, target, replay) in [
+        (
+            "hold-reaction",
+            OPERATIONS,
+            "marketplace",
+            &runner::HOLD_REPLAY,
+        ),
+        (
+            "scoring-reaction",
+            OPERATIONS,
+            "marketplace",
+            &runner::SCORING_REPLAY,
+        ),
+        (
+            "moderate-review",
+            OPERATIONS,
+            "marketplace",
+            &moderation::REPLAY,
+        ),
+        (
+            "moderate-listing",
+            OPERATIONS,
+            "marketplace",
+            &listings::REPLAY,
+        ),
+        (
+            "moderate-profile",
+            OPERATIONS,
+            "identity",
+            &profiles::REPLAY,
+        ),
+        ("evidence-erasure", "IDENTITY", "channels", &erasure::REPLAY),
+        (
+            "founders-window",
+            "IDENTITY",
+            "commercial-terms",
+            &founders::REPLAY,
+        ),
+        (
+            "founder-number",
+            "MARKETPLACE",
+            "identity",
+            &numbers::REPLAY,
+        ),
+        (
+            "case-opening",
+            "CUSTOMER_FEEDBACK",
+            "customer-feedback",
+            &cases::OPENING_REPLAY,
+        ),
+        (
+            "case-delivery",
+            "NOTIFICATIONS",
+            "customer-feedback",
+            &cases::DELIVERY_REPLAY,
+        ),
+    ] {
+        let owner = target.to_ascii_uppercase().replace('-', "_");
+        let contexts = &[source, owner.as_str()][..];
+        let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
+        assert_eq!(group.replay.subscription, replay.subscription);
+        assert_eq!(group.replay.checkpoint, replay.checkpoint);
+        assert_eq!(group.replay.lease, replay.lease);
+        assert!(group.streams.is_empty() && !group.indexing && !group.signals);
+        assert_eq!(shared_setting(group, true).unwrap(), "handler=reaction ");
+        let on = signalling_config(name, contexts, Some("on")).unwrap();
+        assert_eq!(on.commit_wakes(), [target]);
+        let off = signalling_config(name, contexts, Some("off")).unwrap();
+        assert!(off.commit_wakes().is_empty());
+        assert!(signalling_config(name, contexts, None).is_none());
+    }
+}
+
+/// A host with one group that appends on, given its contexts.
 fn signalling_config(name: &str, contexts: &[&str], wakes: Option<&str>) -> Option<config::Config> {
     let (socket, decision) = (shared::socket_variable(name), shared::wakes_variable(name));
     config::Config::load(|s| {
@@ -1625,7 +1741,13 @@ fn signalling_config(name: &str, contexts: &[&str], wakes: Option<&str>) -> Opti
 
 #[test]
 fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_more() {
+    use chase_sets_fulfillment_tracking_outcome_runner as outcomes;
+    use chase_sets_inventory_fulfillment_workflow_runner as returns;
+    use chase_sets_marketplace_collections_pause_runner as pauses;
     use chase_sets_ordering_order_page_runner as runner;
+    use chase_sets_settlement_coverage_command_runner as coverage;
+    use chase_sets_settlement_payout_hold_migration_runner as reviews;
+    use chase_sets_settlement_support_hold_facts_runner as holds;
     let signalling: Vec<_> = shared::GROUPS.iter().filter(|g| g.signals).collect();
     let expected = [
         (
@@ -1642,6 +1764,62 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             &["FULFILLMENT", "ORDERING"][..],
             "",
         ),
+        (
+            "hold-facts",
+            &holds::REPLAY,
+            &[][..],
+            &["PLATFORM_OPERATIONS", "SETTLEMENT"][..],
+            "",
+        ),
+        (
+            "balance-pause",
+            &pauses::REPLAY,
+            &[][..],
+            &["SETTLEMENT", "MARKETPLACE"][..],
+            "",
+        ),
+        (
+            "payout-hold",
+            &reviews::REPLAY,
+            &[][..],
+            &["IDENTITY", "SETTLEMENT"][..],
+            "",
+        ),
+        (
+            "shipped-outcome",
+            &outcomes::REPLAY,
+            &[][..],
+            &["CHANNELS", "FULFILLMENT"][..],
+            "",
+        ),
+        (
+            "coverage-reserve",
+            &coverage::RESERVE_REPLAY,
+            &[][..],
+            &["PLATFORM_OPERATIONS", "SETTLEMENT"][..],
+            "",
+        ),
+        (
+            "coverage-recover",
+            &coverage::RECOVER_REPLAY,
+            &[][..],
+            &["INVENTORY", "SETTLEMENT"][..],
+            "",
+        ),
+        (
+            "returned-stock",
+            &returns::RESTOCK_REPLAY,
+            &[][..],
+            &["FULFILLMENT", "INVENTORY"][..],
+            "",
+        ),
+        (
+            "recovered-intake",
+            &returns::INTAKE_REPLAY,
+            &[][..],
+            &["FULFILLMENT", "INVENTORY"][..],
+            "",
+        ),
     ];
     assert_eq!(signalling.len(), expected.len());
     for (group, (name, replay, streams, contexts, attested)) in signalling.into_iter().zip(expected)
@@ -1653,7 +1831,7 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
         assert!(group.appends() && !group.reaction && !group.indexing);
         let on = signalling_config(name, contexts, Some("on")).unwrap();
         assert_eq!(on.shared_socket(name), Some(SUPPORT_CANCEL_SOCKET));
-        assert_eq!(on.commit_wakes(), ["ordering"]);
+        assert_eq!(on.commit_wakes(), [replay.target]);
         let off = signalling_config(name, contexts, Some("off")).unwrap();
         assert!(off.commit_wakes().is_empty());
         for refused in [None, Some(""), Some("true")] {
@@ -1662,27 +1840,31 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
         // The line is any projection's: the worker's test pins the same one.
         let setting = shared_setting(group, true).unwrap();
         assert_eq!(setting, attested);
-        let source = replay.source;
+        let (source, target) = (replay.source, replay.target);
         let binding = on.shared_binding(group).unwrap();
-        let read = if source == "ordering" {
+        let bound = |context: &str| {
+            let name = context.replace('-', "_");
+            format!("{context}={name}_db.{name}.{name}_role@localhost:5433 ")
+        };
+        let read = if source == target {
             String::new()
         } else {
-            "fulfillment=fulfillment_db.fulfillment.fulfillment_role@localhost:5433 ".into()
+            bound(source)
         };
         let mut events = replay.event_types.to_vec();
         events.sort_unstable();
         assert_eq!(
             fingerprint("build-1", group.replay, &setting, &binding).unwrap(),
             format!(
-                "fingerprint v1 build=build-1 source={source} target=ordering \
-                 subscription={}@1 projection={}@1 checkpoint={} lease={} events={} {attested}{read}\
-                 ordering=ordering_db.ordering.ordering_role@localhost:5433 \
+                "fingerprint v1 build=build-1 source={source} target={target} \
+                 subscription={}@1 projection={}@1 checkpoint={} lease={} events={} {attested}{read}{}\
                  control=control_db.control.control_role@localhost:5433\n",
                 replay.subscription,
                 replay.projection,
                 replay.checkpoint,
                 replay.lease,
                 events.join(","),
+                bound(target),
             )
         );
     }

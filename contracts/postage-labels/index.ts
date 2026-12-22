@@ -220,6 +220,15 @@ export type VoidedPostageLabel = Readonly<{
   voidedAt: string;
 }>;
 
+/**
+ * How a label's refund stands. A `submitted` one is still with the carrier, which decides it days
+ * or weeks later; `rejected` means the carrier will not take the label back.
+ */
+export type UspsShipmentRefund = Readonly<{
+  status: "submitted" | "refunded" | "rejected";
+  refundReference: string | null;
+}>;
+
 export type PostageProviderWebhookEvent = Readonly<{
   providerEventId: string;
   providerName: string;
@@ -270,6 +279,11 @@ export interface PostageLabelProvider {
   buyUspsShipment?(request: BuyUspsShipmentRequest): Promise<BoughtPostageLabel>;
   /** The shipment's label if it has one, with or without tracking; null while it has none. */
   retrieveUspsShipment?(request: Readonly<{ providerShipmentId: string }>): Promise<BoughtPostageLabel | null>;
+  /**
+   * Asks the carrier to take a bought label back, or reads how an earlier request stands. A shipment
+   * is asked for once however often this is called. Throws while the answer is not known.
+   */
+  refundUspsShipment?(request: Readonly<{ providerShipmentId: string }>): Promise<UspsShipmentRefund>;
   /**
    * The document of a label this provider sold, as a PDF or image, read from where the provider
    * keeps it. Reading buys nothing. Refuses a location the provider does not serve documents from.

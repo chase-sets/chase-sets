@@ -39,7 +39,7 @@ export type ChannelPackageReadModel = Readonly<{
 
 export type ChannelPackagePage = Pick<
   ChannelPackageReadModel,
-  "version" | "packing" | "dispatchedAt" | "trackingIdentifier" | "members"
+  "batchId" | "version" | "packing" | "dispatchedAt" | "trackingIdentifier" | "members"
 >;
 
 /**
@@ -84,7 +84,9 @@ export function applyChannelPackageEvent(
 ): ChannelPackageReadModel {
   if (event.eventType === "fulfillment.channel-package.packed") {
     const data = event.payload as ChannelPackagePackedPayload;
-    const members = previous?.members ?? membersFromPacked(data);
+    // A voided label's package may be bought again in another batch, with other orders: it starts over.
+    const sameBatch = previous && (previous.batchId === data.batchId || previous.dispatchedAt);
+    const members = sameBatch ? previous.members : membersFromPacked(data);
     return {
       packageId: data.packageId,
       batchId: data.batchId,

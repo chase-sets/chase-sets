@@ -86,7 +86,8 @@ export type OrderLevelOutcome = Readonly<{ state: "sale" | "gap"; reason: Channe
 /**
  * The outcomes an order carries beside its lines.
  * Cancellation needs the seller only when a sale was recorded, because inventory is never reversed
- * here; an admitted record without lines cannot show that nothing was sold, so it still asks. An
+ * here, or when the seller settled the order's stock by hand; an admitted record without lines cannot
+ * show that nothing was sold, so it still asks. An
  * order-history read also refuses a read that differs from the one the order started recording
  * from, or that no longer shows a recorded line, raises attention for lines left inside the
  * snapshot interval, and waits without attention while sales are off.
@@ -99,6 +100,8 @@ export function orderLevelOutcomes(
     recordedLines: number;
     /** Lines of an order that is not cancelled which the cutoff left without a sale. */
     leftLines: number;
+    /** The seller answered that they settled the stock of the lines without a recorded sale. */
+    settledBySeller: boolean;
     /** A line an earlier read recorded or began recording is absent from this read. */
     recordedLineMissing: boolean;
     /** The order started recording from a read whose lines differ from this order-history read. */
@@ -107,7 +110,10 @@ export function orderLevelOutcomes(
   }>,
 ): readonly OrderLevelOutcome[] {
   const outcomes: OrderLevelOutcome[] = [];
-  if (input.cancelled && (input.recordedLines > 0 || (input.absorbed === null && input.lineCount === 0)))
+  if (
+    input.cancelled &&
+    (input.recordedLines > 0 || input.settledBySeller || (input.absorbed === null && input.lineCount === 0))
+  )
     outcomes.push({ state: "sale", reason: "tcgplayer-order-cancelled" });
   if (input.absorbed === null) return outcomes;
   if (!input.cancelled && (input.recordedLineMissing || input.rereadChanged))

@@ -229,6 +229,40 @@ groups! {
     "support-cancel" => chase_sets_ordering_support_cancellation_runner,
         reaction: SupportCancellation,
         streams: &[];
+    "hold-reaction" => chase_sets_marketplace_review_support_runner,
+        group: Hold, replay: HOLD_REPLAY,
+        reaction: ReviewHolds,
+        streams: &[];
+    "scoring-reaction" => chase_sets_marketplace_review_support_runner,
+        group: Scoring, replay: SCORING_REPLAY,
+        reaction: ReviewScoring,
+        streams: &[];
+    "moderate-review" => chase_sets_marketplace_review_moderation_runner,
+        reaction: ReviewModeration,
+        streams: &[];
+    "moderate-listing" => chase_sets_marketplace_listing_moderation_runner,
+        reaction: ListingModeration,
+        streams: &[];
+    "moderate-profile" => chase_sets_identity_profile_redaction_runner,
+        reaction: ProfileRedaction,
+        streams: &[];
+    "evidence-erasure" => chase_sets_channel_market_evidence_erasure_runner,
+        reaction: EvidenceErasure,
+        streams: &[];
+    "founders-window" => chase_sets_commercial_terms_founders_window_runner,
+        reaction: FoundersWindow,
+        streams: &[];
+    "founder-number" => chase_sets_identity_founder_number_runner,
+        reaction: FounderNumber,
+        streams: &[];
+    "case-opening" => chase_sets_customer_feedback_case_reaction_runner,
+        group: Opening, replay: OPENING_REPLAY,
+        reaction: CaseOpening,
+        streams: &[];
+    "case-delivery" => chase_sets_customer_feedback_case_reaction_runner,
+        group: Delivery, replay: DELIVERY_REPLAY,
+        reaction: DeliveryRecording,
+        streams: &[];
     "order-page" => chase_sets_ordering_order_page_runner,
         group: Orders, replay: ORDER_REPLAY,
         signals: Orders,
@@ -236,6 +270,34 @@ groups! {
     "ship-cancel" => chase_sets_ordering_order_page_runner,
         group: Shipments, replay: SHIPMENT_REPLAY,
         signals: Shipments,
+        streams: &[];
+    "hold-facts" => chase_sets_settlement_support_hold_facts_runner,
+        signals: SupportHoldFacts,
+        streams: &[];
+    "balance-pause" => chase_sets_marketplace_collections_pause_runner,
+        signals: CollectionsPause,
+        streams: &[];
+    "payout-hold" => chase_sets_settlement_payout_hold_migration_runner,
+        signals: PayoutHoldMigration,
+        streams: &[];
+    "shipped-outcome" => chase_sets_fulfillment_tracking_outcome_runner,
+        signals: TrackingOutcome,
+        streams: &[];
+    "coverage-reserve" => chase_sets_settlement_coverage_command_runner,
+        group: Reserve, replay: RESERVE_REPLAY,
+        signals: CoverageReserve,
+        streams: &[];
+    "coverage-recover" => chase_sets_settlement_coverage_command_runner,
+        group: Recover, replay: RECOVER_REPLAY,
+        signals: CoverageRecovery,
+        streams: &[];
+    "returned-stock" => chase_sets_inventory_fulfillment_workflow_runner,
+        group: Restock, replay: RESTOCK_REPLAY,
+        signals: ReturnedStock,
+        streams: &[];
+    "recovered-intake" => chase_sets_inventory_fulfillment_workflow_runner,
+        group: Intake, replay: INTAKE_REPLAY,
+        signals: RecoveredIntake,
         streams: &[];
     "economics" => chase_sets_pricing_economics_override_runner,
         streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;
@@ -272,6 +334,8 @@ groups! {
     "auth-user" => chase_sets_auth_identity_user_runner,
         streams: &[];
     "item-facts" => chase_sets_channel_fulfillment_item_facts_runner,
+        streams: &[];
+    "channel-shipped" => chase_sets_channel_tracking_writeback_runner,
         streams: &[];
     "channel-catalog" => chase_sets_channel_publication_facts_runner,
         group: Catalog, replay: CATALOG_REPLAY,
@@ -391,6 +455,8 @@ groups! {
         streams: chase_sets_marketplace_review_hold_runner::STREAM_PREFIXES;
     "review" => chase_sets_marketplace_review_runner,
         streams: chase_sets_marketplace_review_runner::STREAM_PREFIXES;
+    "review-notice" => chase_sets_marketplace_review_notice_runner,
+        streams: chase_sets_marketplace_review_notice_runner::STREAM_PREFIXES;
     "ordering-supply" => chase_sets_ordering_inventory_supply_runner,
         streams: &[];
     "ordering-account" => chase_sets_ordering_account_runner,
@@ -761,6 +827,17 @@ multi_groups! {
         members: [
             (CATALOG, CATALOG_ORDER, &[]),
             (MARKETPLACE, MARKETPLACE_ORDER, &[])
+        ];
+    "market-trades" => chase_sets_pricing_market_trades_runner,
+        sources: [ordering, fulfillment, identity, payments, authenticity, settlement],
+        named: Sources,
+        members: [
+            (ORDERING, ORDERING_ORDER, &[]),
+            (FULFILLMENT, FULFILLMENT_ORDER, &[]),
+            (IDENTITY, IDENTITY_ORDER, &[]),
+            (PAYMENTS, PAYMENTS_ORDER, &[]),
+            (AUTHENTICITY, AUTHENTICITY_ORDER, &[]),
+            (SETTLEMENT, SETTLEMENT_ORDER, &[])
         ];
 }
 

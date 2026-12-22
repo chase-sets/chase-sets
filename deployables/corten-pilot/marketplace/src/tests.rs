@@ -659,6 +659,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // may only see them.
             "sales_switcher" => actor(&["channels.view", "channels.manage", "orders.view", "orders.manage"]),
             "sales_reader" => actor(&["channels.view", "orders.view"]),
+            // As `sales_switcher`, and may open their stock.
+            "sales_stocker" => actor(&["channels.view", "channels.manage", "orders.view", "orders.manage", "inventory.view"]),
             // eBay sales: may change connections and see orders, but not answer them.
             "sales_watcher" => actor(&["channels.view", "channels.manage", "orders.view"]),
             // A buyer at checkout who may see the wallet and saved addresses and save a card; the
@@ -9595,6 +9597,7 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
                 order("ord_open", "pending-payment", Some("payment-pending")),
                 order("ord_packed", "cancelled", Some("already-cancelled")),
             ],
+            _ if offset > 0 => Vec::new(),
             _ => vec![order("ord_sold", "ready-for-fulfillment", Some("fulfillment-started"))],
         };
         let total = if side == "buyer" { 205 } else { 1 };
@@ -9853,6 +9856,13 @@ async fn sales_shows_only_current_inventory_holds_to_channel_viewers_without_hid
     assert!(html.contains("Inventory status is unavailable") && html.contains("Open order"), "{html}");
     let (_, _, html) = pilot.send(get("/account/sales", Some("no_channel"))).await;
     assert!(html.contains("Open order") && !html.contains("TCGplayer inventory"), "{html}");
+    // With no sales here, a seller who sells elsewhere is sent to those orders, not to go shopping.
+    let (_, _, html) = pilot.send(get("/account/sales?offset=50", Some("sync_clear"))).await;
+    let (_, list) = html.split_once(r#"id="order-list""#).unwrap();
+    assert!(text(list).contains("No sales yet") && text(list).contains("Already selling on TCGplayer?"), "{list}");
+    assert!(list.contains(r#"href="/account/sales/history""#) && !list.contains("Browse marketplace"), "{list}");
+    let (_, _, html) = pilot.send(get("/account/sales?offset=50", Some("merchant"))).await;
+    assert!(text(&html).contains("No sales yet") && !text(&html).contains("Already selling on TCGplayer?"), "{html}");
     let (_, _, html) = pilot.send(get("/account/sales", Some("sync_slow"))).await;
     assert!(html.contains("Inventory status is unavailable") && html.contains("Open order"), "{html}");
     let (status, _, _) = pilot.send(get("/account/sales", Some("orders_down"))).await;
@@ -25183,6 +25193,7 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
         | "conn_unknown"
         | "conn_recovery"
         | "conn_sales_on"
+        | "conn_to_check"
         | "conn_sales_wrong"
         | "conn_sales_down"
         | "conn_sales_refused"
@@ -25255,6 +25266,9 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
             if command == "listing-differences" {
                 return Some(listing_differences_api(method, id, body));
             }
+            if command == "orders-to-check" {
+                return Some(order_answer_api(body));
+            }
             if let Some(pairing) = command.strip_prefix("connector-pairing") {
                 return Some(connector_pairing_api(method, id, pairing, body, raced));
             }
@@ -25326,15 +25340,15 @@ fn listing_differences_api(method: &str, id: &str, body: &str) -> Response {
 }
 
 /// A connection's automatic sales, as Channels answers them: `conn_active` and `conn_paused` are
-/// off and never read; `conn_sales_on` is on, read, needs a sign-in and has two orders to check and
-/// one waiting; `conn_sales_wrong` is on with another seller signed in and an address that is not
+/// off and never read; `conn_sales_on` is on, read, needs a sign-in and has one order waiting;
+/// `conn_to_check` is off with `orders_to_check`; `conn_sales_wrong` is on with another seller signed in and an address that is not
 /// https; `conn_sales_down` cannot be read or changed (503); `conn_sales_refused` cannot record
 /// sales (409). A change answers the state it asked for.
 fn automatic_sales_api(method: &str, id: &str, body: &str) -> Response {
     let state = |enabled: bool| {
         json!({ "enabled": enabled, "absorbFrom": if enabled { json!("2026-12-21T15:00:00.000Z") } else { Value::Null },
                 "snapshotCapturedAt": null, "revision": 1, "lastReadAt": null, "signIn": null, "recoveryUrl": null,
-                "openGaps": 0, "openAttention": 0 })
+                "openGaps": 0, "toCheck": { "count": 0, "orders": [] } })
     };
     match (method, id) {
         (_, "conn_sales_down") => refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "unavailable"),
@@ -25348,9 +25362,13 @@ fn automatic_sales_api(method: &str, id: &str, body: &str) -> Response {
             on["lastReadAt"] = json!("2026-12-21T16:30:00.000Z");
             on["signIn"] = json!("sign-in");
             on["recoveryUrl"] = json!("https://seller-portal.example/");
-            on["openAttention"] = json!(2);
             on["openGaps"] = json!(1);
             Json(on).into_response()
+        }
+        ("GET", "conn_to_check") => {
+            let mut off = state(false);
+            off["toCheck"] = orders_to_check(None);
+            Json(off).into_response()
         }
         ("GET", "conn_sales_wrong") => {
             let mut on = state(true);
@@ -25360,6 +25378,35 @@ fn automatic_sales_api(method: &str, id: &str, body: &str) -> Response {
         }
         ("GET", _) => Json(state(false)).into_response(),
         _ => refusal(StatusCode::BAD_REQUEST, "invalid-input", "invalid-input"),
+    }
+}
+
+/// The orders to check but `answered`, 22 in all: T-UNMAPPED has an item named by the seller's export,
+/// one known only by its TCGplayer number and two more, T-CHECK sold during a stock read and is
+/// matched to stock, and T-REST has every other reason and no item.
+fn orders_to_check(answered: Option<&str>) -> Value {
+    let item = |title: Option<&str>, description: Option<&str>, stock: Option<&str>| json!({ "title": title, "description": description, "productId": "8801", "quantity": 2, "inventoryItemId": stock });
+    let orders = [
+        json!({ "orderNumber": "T-UNMAPPED", "soldAt": "2026-12-21T15:30:00.000Z", "reasons": ["unmapped"], "moreItems": 2,
+                "items": [item(Some("Umbreon"), Some("Neo Discovery · 13/75 · Near Mint"), None), item(None, None, None)] }),
+        json!({ "orderNumber": "T-CHECK", "soldAt": "2026-12-21T14:30:00.000Z", "reasons": ["in-check"], "moreItems": 0,
+                "items": [item(Some("Charizard"), None, Some("itm_charizard"))] }),
+        json!({ "orderNumber": "T-REST", "soldAt": null, "items": [], "moreItems": 0,
+                "reasons": ["location", "unidentified", "refused", "cancelled", "late", "sale-absent"] }),
+    ];
+    let left: Vec<_> = orders.into_iter().filter(|order| order["orderNumber"].as_str() != answered).collect();
+    json!({ "count": 22 - usize::from(answered.is_some()), "orders": left })
+}
+
+/// Channels' answer to a seller's answer for an order: 409 for T-BUSY, 503 for T-DOWN, 404 for
+/// T-FOREIGN, else the orders without it.
+fn order_answer_api(body: &str) -> Response {
+    let sent: Value = serde_json::from_str(body).unwrap_or_default();
+    match sent["orderNumber"].as_str() {
+        Some("T-BUSY") => refusal(StatusCode::CONFLICT, "order-busy", "order-busy"),
+        Some("T-DOWN") => refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "unavailable"),
+        Some("T-FOREIGN") => refusal(StatusCode::NOT_FOUND, "connection-not-found", "connection-not-found"),
+        order => Json(json!({ "enabled": false, "openGaps": 0, "toCheck": orders_to_check(order) })).into_response(),
     }
 }
 
@@ -26391,7 +26438,7 @@ async fn automatic_sales_shows_one_switch_with_what_it_does_and_its_order_reads_
     let (_, _, html) = pilot.send(get("/account/channels/conn_active", Some("sales_reader"))).await;
     assert!(text(&html).contains("Record TCGplayer sales automatically") && !html.contains(r#"role="switch""#), "{html}");
 
-    // On: since when, the last read, the sign-in with its one recovery, and the orders to check.
+    // On: since when, the last read, the sign-in with its one recovery, and the orders waiting.
     let (_, _, html) = pilot.send(get("/account/channels/conn_sales_on", Some("sales_switcher"))).await;
     let words = text(&html);
     for expected in [
@@ -26400,9 +26447,7 @@ async fn automatic_sales_shows_one_switch_with_what_it_does_and_its_order_reads_
         "Sign in to TCGplayer in your paired browser",
         "Sales are not recorded until it can read your orders again.",
         "Open TCGplayer",
-        "Orders to check",
         "Orders waiting to record",
-        "Check orders on Seller Desk",
     ] {
         assert!(words.contains(expected), "{expected}: {words}");
     }
@@ -26410,14 +26455,13 @@ async fn automatic_sales_shows_one_switch_with_what_it_does_and_its_order_reads_
     assert!(html.contains(r#"name="enabled" value="false""#) && html.contains(r#"aria-checked="true""#), "{html}");
     assert_eq!(html.matches("data-sales-recovery").count(), 1, "{html}");
     assert!(html.contains(r#"href="https://seller-portal.example/""#), "{html}");
-    assert!(html.contains(r#"href="/account/desk""#), "{html}");
+    assert!(!words.contains("Orders to check"), "nothing to check: {words}");
 
     // Another seller signed in, never read, and an address that is not https is no link.
     let (_, _, html) = pilot.send(get("/account/channels/conn_sales_wrong", Some("sales_switcher"))).await;
     let words = text(&html);
     assert!(words.contains("signed in to a different TCGplayer seller") && words.contains("Not read yet"), "{words}");
-    assert!(!html.contains("data-sales-recovery") && !words.contains("Orders to check"), "{html}");
-    assert!(!words.contains("Check orders on Seller Desk"), "{words}");
+    assert!(!html.contains("data-sales-recovery"), "{html}");
 
     // A failed read says so and the page still answers.
     let (status, _, html) = pilot.send(get("/account/channels/conn_sales_down", Some("sales_switcher"))).await;
@@ -26599,6 +26643,97 @@ async fn answering_a_difference_says_what_happened_in_place_or_once_after_the_re
     let (status, _, html) = pilot.send(post(DIFFERENCES, "channeler", "decision=keep&keys=lost", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(text(&html).contains("be saved. Try again.") && html.contains("Charizard"), "{html}");
+}
+
+const ANSWER_ORDER: &str = "/account/channels/conn_to_check/orders-to-check";
+
+#[tokio::test]
+async fn tcgplayer_orders_to_check_say_what_sold_why_and_what_to_do_about_it() {
+    let pilot = Pilot::new().await;
+    let page = "/account/channels/conn_to_check";
+    let (status, _, html) = pilot.send(get(page, Some("sales_stocker"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for expected in [
+        "Orders to check: 22",
+        "These are the latest 3.",
+        "Umbreon Neo Discovery · 13/75 · Near Mint · Quantity: 2",
+        "TCGplayer product 8801",
+        "More items in this order: 2",
+        "Order T-UNMAPPED · Dec 21, 2026",
+        "tell which item in your stock this was",
+        "This sold while your listings were being checked",
+        "storage location isn’t part of this connection",
+        "TCGplayer didn’t say which item sold",
+        "or the order changed after we did",
+        "This order was canceled after the sale was counted",
+        "We counted this sale long after it was made",
+        "This order shipped, but its sale was never counted",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    // They come before the connection's own state, even while the switch is off.
+    assert!(html.find(r#"id="orders-to-check""#).unwrap() < html.find(r#"id="channel-connection""#).unwrap(), "{html}");
+    // Only a sale made during a stock read can still be taken out of stock here.
+    assert_eq!(html.matches(r#"name="outcome" value="record""#).count(), 1, "{html}");
+    assert_eq!(html.matches(r#"name="outcome" value="handled""#).count(), 3, "{html}");
+    assert_eq!((words.matches("Already counted").count(), words.matches(" Done ").count()), (1, 2), "{words}");
+    // One way to match an item, and matched stock is a link.
+    assert_eq!(html.matches(r#"href="/account/inventory/tcgplayer-listings""#).count(), 1, "{html}");
+    assert!(html.contains(r#"href="/account/inventory/items/itm_charizard""#), "{html}");
+
+    // Who may not open stock gets no link to it, and who may not change orders no answer.
+    let (_, _, html) = pilot.send(get(page, Some("sales_reader"))).await;
+    assert!(text(&html).contains("Orders to check: 22") && !html.contains(r#"name="outcome""#), "{html}");
+    assert!(!html.contains("tcgplayer-listings") && !html.contains("itm_charizard"), "{html}");
+    let (_, _, html) = pilot.send(get(page, Some("channeler"))).await;
+    assert!(!text(&html).contains("Orders to check"), "{html}");
+}
+
+#[tokio::test]
+async fn a_tcgplayer_order_to_check_is_answered_in_place_or_back_at_the_orders() {
+    let pilot = Pilot::new().await;
+    let writes = || -> Vec<(String, String)> {
+        let calls = pilot.stand.calls.lock().unwrap();
+        calls.iter().filter(|c| c.path.ends_with("/orders-to-check")).map(|c| (c.path.clone(), c.body.clone())).collect()
+    };
+    let form = "orderNumber=T-CHECK&outcome=record";
+    let (status, headers, _) = pilot.send(post(ANSWER_ORDER, "sales_switcher", form, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/account/channels/conn_to_check#orders-to-check");
+    assert_eq!(
+        writes(),
+        [(
+            "/api/channels/connections/conn_to_check/orders-to-check".to_owned(),
+            r#"{"orderNumber":"T-CHECK","outcome":"record"}"#.to_owned()
+        )]
+    );
+    let (status, headers, html) = pilot.send(post(ANSWER_ORDER, "sales_switcher", form, true)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(headers.contains_key("corten-patch") && html.contains(r#"id="orders-to-check""#), "{html}");
+    let words = text(&html);
+    assert!(words.contains("Orders to check: 21") && !words.contains("T-CHECK") && words.contains("T-REST"), "{words}");
+
+    // A refusal says so with the orders as they are, in place and on the page.
+    for (order, expected) in [("T-BUSY", StatusCode::UNPROCESSABLE_ENTITY), ("T-DOWN", StatusCode::BAD_GATEWAY)] {
+        for script in [true, false] {
+            let form = format!("orderNumber={order}&outcome=handled");
+            let (status, _, html) = pilot.send(post(ANSWER_ORDER, "sales_switcher", &form, script)).await;
+            assert_eq!(status, expected, "{order}: {html}");
+            let words = text(&html);
+            assert!(words.contains("save that. Try again.") && words.contains("Orders to check: 22"), "{order}: {words}");
+        }
+    }
+    let foreign = "orderNumber=T-FOREIGN&outcome=handled";
+    let (status, _, _) = pilot.send(post(ANSWER_ORDER, "sales_switcher", foreign, true)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // Who may answer: channels.manage and orders.manage, before Channels is asked.
+    let sent = writes().len();
+    for session in ["sales_watcher", "channeler", "sales_reader"] {
+        let (status, _, _) = pilot.send(post(ANSWER_ORDER, session, form, false)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{session}");
+    }
+    assert_eq!(writes().len(), sent);
 }
 
 const PAIR_EXTENSION: &str = "/account/channels/conn_active/extension-pairing";
@@ -29635,6 +29770,19 @@ fn postage_api(action: &str, body: &str) -> Response {
                     .collect();
             Json(json!({"shipped":named.len() - left.len(),"left":left})).into_response()
         }
+        // Package 5 shipped a moment ago; package 6's void is not answered.
+        "void" => {
+            assert_eq!(sent["attempt"], "123e4567-e89b-42d3-a456-426614174666");
+            match sent["recordId"].as_str().expect("the package") {
+                "pkg_5" => (
+                    StatusCode::CONFLICT,
+                    Json(json!({"error":{"code":"not_voidable","message":"This label can no longer be voided.","nextAction":"Go back to the batch to see how the package stands."}})),
+                )
+                    .into_response(),
+                "pkg_6" => StatusCode::BAD_GATEWAY.into_response(),
+                _ => Json(json!({"attempt":sent["attempt"]})).into_response(),
+            }
+        }
         action if action.starts_with("packages/") => {
             assert!(sent["expectedVersion"].is_number());
             assert_eq!(action, "packages/pkg_3/write-back/cfr_57/retry");
@@ -29761,6 +29909,27 @@ fn postage_api(action: &str, body: &str) -> Response {
                 "attempt":"123e4567-e89b-42d3-a456-426614174555","packageCount":9,"labelCount":8,"testLabelCount":1,"labelsReady":false,
                 "omittedCount":0,"packages":packages,
                 "sheets":[{"size":"4x6","mode":"production","count":8,"testCount":0}]
+            }))
+            .into_response()
+        }
+        // Labels a seller can give back, is giving back and gave back.
+        "documents" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174666" => {
+            let slip = |number: u64, more: Value| {
+                let mut package = json!({"number":number,"packageId":format!("pkg_{number}"),"packageVersion":0,"shipTo":null,
+                    "shipFrom":null,"state":"bought","labelUrl":format!("https://labels.test/{number}.pdf"),
+                    "orders":[{"externalOrderReference":format!("SHOP-8{number}"),"lines":[]}]});
+                package.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+                package
+            };
+            Json(json!({
+                "attempt":"123e4567-e89b-42d3-a456-426614174666","packageCount":4,"labelCount":1,"testLabelCount":1,"labelsReady":false,
+                "omittedCount":0,"sheets":[{"size":"4x6","mode":"production","count":2,"testCount":0}],
+                "packages":[
+                    slip(1, json!({"canShip":true,"canVoid":true})),
+                    slip(2, json!({"testLabel":true,"canVoid":true})),
+                    slip(3, json!({"labelUrl":null,"void":"asking","voidNote":"We have not heard back about voiding order SHOP-83's label."})),
+                    slip(4, json!({"state":"not-bought","labelUrl":null,"void":"refunding","voidNote":"Order SHOP-84's label was voided."}))
+                ]
             }))
             .into_response()
         }
@@ -30291,6 +30460,56 @@ async fn a_shipped_batch_says_what_each_channel_knows_and_what_is_left_to_do() {
         let (status, _, page) = pilot.send(post(retry, "shipper", &form(record), false)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{record}: {page}");
     }
+}
+
+#[tokio::test]
+async fn a_label_the_seller_will_not_use_is_given_back_from_its_place_in_the_list() {
+    let pilot = Pilot::new().await;
+    let batch = "123e4567-e89b-42d3-a456-426614174666";
+    let uri = format!("/account/sales/shipments/postage/documents?batch={batch}");
+    let (status, _, page) = pilot.send(get(&uri, Some("shipper"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let list = page.split("<ol").nth(1).and_then(|list| list.split("</ol>").next()).expect("the labels");
+    let row = |number: usize| list.split("<li").nth(number).expect("the package").to_owned();
+    let action = |number: u64| format!(r#"action="/account/sales/shipments/postage/documents/package/pkg_{number}/void""#);
+    // The choice is folded, and says what giving the label back means before it is made.
+    let live = row(1);
+    assert!(live.contains(&action(1)) && live.contains("<details") && !live.contains("<details open"), "{live}");
+    assert_eq!(hidden(&live, "batch"), batch);
+    assert!(text(&live).contains("Its postage goes back to your wallet once USPS approves the refund"), "{live}");
+    let test = row(2);
+    assert!(test.contains(&action(2)) && !text(&test).contains("wallet"), "{test}");
+    // While the carrier has not answered there is no label to open or use, and nothing to press.
+    let asking = row(3);
+    assert!(text(&asking).contains("We have not heard back about voiding order SHOP-83"), "{asking}");
+    assert!(!asking.contains("<form") && !asking.contains("<a ") && !text(&asking).contains("No label yet"), "{asking}");
+    let gone = row(4);
+    assert!(text(&gone).contains("label was voided.") && text(&gone).contains("Buy a new label"), "{gone}");
+    assert!(gone.contains(&format!("/account/sales/shipments/postage?batch={batch}")) && !gone.contains("<form"), "{gone}");
+    let folded = page.split("<details").find(|part| part.contains("https://labels.test/1.pdf")).expect("the packages");
+    assert!(folded.split('>').next().unwrap().contains(" open"), "what became of a label is shown: {folded}");
+
+    let to = |package: &str| format!("/account/sales/shipments/postage/documents/package/{package}/void");
+    let form = format!("batch={batch}");
+    let (status, headers, sent) = pilot.send(post(&to("pkg_1"), "shipper", &form, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{sent}");
+    let (path, anchor) = headers["location"].to_str().unwrap().split_once('#').expect("the package's place");
+    assert_eq!(path, uri);
+    assert!(live.contains(&format!(r#"id="{anchor}""#)), "{anchor}: {live}");
+
+    let (status, _, late) = pilot.send(post(&to("pkg_5"), "shipper", &form, false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{late}");
+    assert!(text(&late).contains("This label can no longer be voided."), "{late}");
+    let (status, _, lost) = pilot.send(post(&to("pkg_6"), "shipper", &form, false)).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{lost}");
+    let (status, _, page) = pilot.send(post(&to("pkg_1"), "shipper", "batch=nope", false)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{page}");
+
+    let (_, _, reader) = pilot.send(get(&uri, Some("tracker"))).await;
+    assert!(text(&reader).contains("label was voided.") && !text(&reader).contains("Buy a new label"), "{reader}");
+    assert!(!reader.contains("/void\""), "{reader}");
+    let (status, _, _) = pilot.send(post(&to("pkg_1"), "tracker", &form, false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

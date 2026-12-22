@@ -7,7 +7,7 @@ import {
   createSourceObservationTelemetry,
   listResolvedProductMeasuresByProductIds,
 } from "@chase-sets/catalog/server";
-import type { ChannelPackagePlanPorts } from "@chase-sets/fulfillment/server";
+import type { ChannelLabelFunding, ChannelPackagePlanPorts } from "@chase-sets/fulfillment/server";
 import {
   bindInventoryDraftListingConsumer,
   createMarketplaceChannelInboundClampCapability,
@@ -54,6 +54,7 @@ import {
   activateMarketplaceLabelPostage,
   createMoneyMovementGateway,
   createSettlementOperationsRecorder,
+  createSettlementChannelLabelFunding,
   createSettlementCheckoutBalanceCreditResolver,
   type MarketplaceLabelPostageActivation,
 } from "@chase-sets/settlement/server";
@@ -352,6 +353,11 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       moneyMovementGateway,
       operationsRecorder: settlementOperationsRecorder,
       postageLabelProvider,
+      ...(pools.settlement
+        ? ({
+            channelLabelFunding: createSettlementChannelLabelFunding(pools.settlement),
+          } satisfies Readonly<{ channelLabelFunding: ChannelLabelFunding }>)
+        : {}),
       ...({
         postagePolicyResolver: () => getActivePolicy(pools.ordering),
         productMeasureResolver: (ids) => listResolvedProductMeasuresByProductIds(pools.catalog, ids),

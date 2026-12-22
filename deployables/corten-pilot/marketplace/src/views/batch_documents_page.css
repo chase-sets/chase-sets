@@ -59,6 +59,17 @@
   justify-content: space-between;
   min-height: 2.75rem;
   border-bottom: 1px solid var(--color-border);
+  scroll-margin-block-start: calc(var(--shell-header-height) + var(--space-3));
+}
+.note,
+.void {
+  flex-basis: 100%;
+}
+.note {
+  padding-block-end: var(--space-2);
+}
+.void form {
+  padding-block: var(--space-3);
 }
 .each summary {
   cursor: pointer;
@@ -66,6 +77,11 @@
   min-height: 2.75rem;
   line-height: 2.75rem;
   font-weight: 600;
+}
+.void summary {
+  color: var(--color-text-secondary);
+  font-size: 0.875rem;
+  font-weight: 400;
 }
 .screen a,
 .screen button,
@@ -208,6 +224,7 @@
 .ship-form .each {
   width: 100%;
 }
+.labels :is(a, button, summary),
 .ship-form button,
 .choice input {
   scroll-margin-block-end: calc(

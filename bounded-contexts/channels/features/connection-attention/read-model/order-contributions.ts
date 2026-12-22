@@ -76,7 +76,8 @@ export async function readOrderAttentionBatch(
 }
 
 // The caller holds the connection interpretation fence. A changed contribution opens a new generation;
-// an identical retry performs no write, and sticky reasons never auto-resolve.
+// an identical retry performs no write, sticky reasons never auto-resolve, and one the seller answered
+// stays closed.
 export async function reconcileOrderAttention(
   db: PgQueryable,
   accountId: string,
@@ -125,6 +126,7 @@ export async function reconcileOrderAttention(
       SET generation=channel_order_attention.generation+1, affected_lines=EXCLUDED.affected_lines,
           opened_at=EXCLUDED.opened_at,resolved_at=NULL
       WHERE (channel_order_attention.resolved_at IS NOT NULL OR channel_order_attention.affected_lines<>EXCLUDED.affected_lines)
+        AND channel_order_attention.answer IS NULL
         AND channel_order_attention.reason
           NOT IN ('backdated-sale','tcgplayer-order-cancelled','tcgplayer-order-in-snapshot-interval')`,
       [accountId, connectionId, orderReference, row.reason, JSON.stringify(lines), now],

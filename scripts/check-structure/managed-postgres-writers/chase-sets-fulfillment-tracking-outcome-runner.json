@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/fulfillment/features/channel-fulfillment/integrations/tracking-outcome-runner",
+  "holds": "Binds Fulfillment's tracking outcome to the shared runner, which appends how telling an order's channel it shipped ended.",
+  "manifest": "7b922f2b632473054298f4365c7a46c3f582ff0506ed5678954af2e7b648b0f6",
+  "consumers": {
+    "examples/fulfillment_tracking_outcome_runner_parity.rs": "e61b966b3f1c64e68aae46b46254fd906906ef1cae605bb7e8a028de36f3a03f",
+    "src/lib.rs": "005b0a7579fc863e3ba9b1a3a208179a2b6496983265938aa89f033105482e5d",
+    "src/postgres.rs": "1070250b5b2ebec4b1d73cbc2156ca0e81043c1cdfae0ca9fc68fb281295513e",
+    "src/tests.rs": "8f4fb640f3f10bd68bae2f4c55c5efe0941384db59960d9dd4a77f9a6a44a401"
+  }
+}

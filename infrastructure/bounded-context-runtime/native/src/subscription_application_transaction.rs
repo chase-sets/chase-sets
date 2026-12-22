@@ -37,6 +37,12 @@ pub trait SubscriptionApplicationTransaction<T> {
     ) -> impl Future<Output = Result<SubscriptionHandlerProgress, Self::Error>>;
     fn commit(&mut self) -> impl Future<Output = Result<(), Self::Error>>;
     fn rollback(&mut self) -> impl Future<Output = Result<(), Self::Error>>;
+
+    /// Whether the rollback just confirmed also cleared what the handler was
+    /// refused for. The event is then applied once more, as one attempt.
+    fn cleared(&mut self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -120,6 +126,28 @@ pub async fn apply_subscription_event<
     T: SubscriptionEvent,
     D: SubscriptionApplicationTransaction<T>,
 >(
+    db: &mut D,
+    key: &str,
+    event: &T,
+    lease: ApplicationLease<'_>,
+    mut lease_active: impl FnMut() -> bool,
+) -> Result<AppliedSubscriptionEvent, ApplySubscriptionEventError<D::Error>> {
+    let first = attempt(db, key, event, lease, &mut lease_active).await;
+    let refused = matches!(
+        first,
+        Err(ApplySubscriptionEventError {
+            cause: ApplySubscriptionEventCause::Handler(_),
+            rollback_failure: None,
+        })
+    );
+    if refused && db.cleared() {
+        attempt(db, key, event, lease, lease_active).await
+    } else {
+        first
+    }
+}
+
+async fn attempt<T: SubscriptionEvent, D: SubscriptionApplicationTransaction<T>>(
     db: &mut D,
     key: &str,
     event: &T,
@@ -259,6 +287,10 @@ mod tests {
         incomplete: bool,
         stale_completion: bool,
         failure: Option<&'static str>,
+        /// How many rollbacks report that they cleared a refusal.
+        clears: usize,
+        /// Whether clearing ends the refusal.
+        clearing_helps: bool,
         lose_lease_in_handler: Option<&'a Cell<bool>>,
         lose_lease_after_poison: Option<&'a Cell<bool>>,
         expected_failure: Option<ApplicationFailureKind>,
@@ -364,6 +396,15 @@ mod tests {
             } else {
                 Ok(())
             }
+        }
+
+        fn cleared(&mut self) -> bool {
+            let cleared = self.clears > 0;
+            self.clears = self.clears.saturating_sub(1);
+            if cleared && self.clearing_helps {
+                self.failure = None;
+            }
+            cleared
         }
     }
 
@@ -551,6 +592,56 @@ mod tests {
         };
         assert!(!db.open);
         result
+    }
+
+    #[test]
+    fn an_event_whose_refusal_the_rollback_cleared_is_applied_once_more() {
+        let refused = ["begin", "insert", "apply", "rollback"];
+        let mut db = Recorder {
+            failure: Some("apply"),
+            clears: 1,
+            clearing_helps: true,
+            ..Default::default()
+        };
+        assert_eq!(run(&mut db), Ok(AppliedSubscriptionEvent::Applied));
+        assert_eq!(db.steps[..4], refused);
+        assert_eq!(
+            db.steps[4..],
+            ["begin", "insert", "apply", "clear", "complete", "commit"]
+        );
+
+        // Never a third time, and not at all when nothing was cleared.
+        for (clears, attempts) in [(5, 2), (0, 1)] {
+            let mut db = Recorder {
+                failure: Some("apply"),
+                clears,
+                ..Default::default()
+            };
+            assert!(matches!(
+                run(&mut db),
+                Err(ApplySubscriptionEventError {
+                    cause: ApplySubscriptionEventCause::Handler("apply"),
+                    rollback_failure: None,
+                })
+            ));
+            assert_eq!(db.steps, refused.repeat(attempts));
+        }
+
+        // Only a refused handler: a lost lease ends the attempt.
+        let active = Cell::new(true);
+        let mut db = Recorder {
+            lose_lease_in_handler: Some(&active),
+            clears: 1,
+            ..Default::default()
+        };
+        assert!(matches!(
+            run(&mut db),
+            Err(ApplySubscriptionEventError {
+                cause: ApplySubscriptionEventCause::LeaseLost,
+                ..
+            })
+        ));
+        assert_eq!(db.steps, refused);
     }
 
     fn record(

@@ -86,8 +86,8 @@ export async function readAppliedListingMembership(
 
 /**
  * Reads each listing whose newest change on Live came from the seller's extension, oldest change first. A listing
- * a file import changed since is left to `readAppliedListingMembership`. Returns null past `maxRows` listings, or
- * when a listing's newest change is not exactly one run member.
+ * a file import changed since is left to `readAppliedListingMembership`, and so is a tie between file imports.
+ * Returns null past `maxRows` listings, or when another run member ties with a listing's extension change.
  */
 export async function readExtensionLiveChanges(
   db: PgQueryable,
@@ -115,7 +115,7 @@ export async function readExtensionLiveChanges(
        WHERE member.member_kind<>'refused' AND run.connection_id=$1
          AND (run.state='applied' OR run.move_attempted_at IS NOT NULL)
      ) SELECT channel_listing_id,external_key,condition_text,target_quantity,target_price_amount_minor,proven_at,members
-       FROM newest WHERE rank=1 AND (basis_kind='connector-readback' OR members>1)
+       FROM newest WHERE rank=1 AND basis_kind='connector-readback'
        ORDER BY sequence,channel_listing_id LIMIT $2`,
     [input.connectionId, input.maxRows + 1],
   );

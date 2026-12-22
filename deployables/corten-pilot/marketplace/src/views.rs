@@ -96,7 +96,7 @@ pub use account_home_page::AccountHomePage;
 pub use account_page::{AccountPage, FeedbackId, ReviewId, account_live_parts};
 pub use address_page::AddressPage;
 pub use agents_page::{AgentConsentPage, AgentPage, AgentsPage};
-pub use batch_documents_page::BatchDocumentsPage;
+pub use batch_documents_page::{BatchDocumentsPage, LabelRowId};
 pub use bulk_cart_sheet::BulkCartSheet;
 pub use bulk_reprice_page::{BulkRepricePage, bulk_reprice_part};
 pub use cart_item::{
@@ -107,7 +107,7 @@ pub(crate) use channels_page::provider_word;
 pub use channels_page::{
     AutomaticSalesId, AutomaticSalesPanel, ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage,
     ChannelsPending, EbayCheckPanel, EbayMatchesPage, EbayPage, EbaySalesId, EbaySalesPanel, ExtensionPairingId,
-    ExtensionPairingPanel,
+    ExtensionPairingPanel, OrdersToCheckId, OrdersToCheckPanel,
 };
 pub use checkout_page::{BuyConfirmationPage, CheckoutPage, CheckoutRecovery};
 pub use checkout_start_page::CheckoutStartPage;

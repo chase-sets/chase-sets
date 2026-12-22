@@ -1,4 +1,6 @@
-use super::{Error, Handler, Session, handler::OnRejection, member::Member, source::Source};
+use super::{
+    Error, Handler, Session, handler::OnRejection, member::Member, predicate, source::Source,
+};
 use crate::{Cascades, Fact, recovery};
 use chase_sets_bounded_context_runtime::*;
 use std::collections::HashSet;
@@ -28,6 +30,11 @@ pub(crate) struct Target<'a> {
     source: Option<&'a Source>,
     /// The write the last rejected fact's handler left for its quarantine.
     on_rejection: Option<OnRejection>,
+    /// The owner predicate the last fact's append could not close, settled once
+    /// that fact has rolled back.
+    unsettled: Option<String>,
+    /// Whether the last rollback settled one, so its fact is applied once more.
+    settled: bool,
 }
 impl<'a> Target<'a> {
     pub(super) async fn new(
@@ -92,6 +99,8 @@ impl<'a> Target<'a> {
             pass_refreshed: 0,
             source: None,
             on_rejection: None,
+            unsettled: None,
+            settled: false,
         })
     }
     /// Lets this target's handlers ask whether a source projection has applied
@@ -246,8 +255,20 @@ impl<'a> Target<'a> {
                     .batch_execute("ROLLBACK")
                     .await
                     .map_err(|_| Error::Drain)?;
-                self.state = State::Idle;
-                Ok(())
+                let unsettled = self.unsettled.take();
+                let settled = match &unsettled {
+                    Some(key) => {
+                        predicate::settle(self.session.db.client(), self.active, key).await
+                    }
+                    None => Ok(()),
+                };
+                self.settled = unsettled.is_some() && settled.is_ok();
+                // A settlement confirms the end of each of its transactions,
+                // unless it reports a drain.
+                if settled != Err(Error::Drain) {
+                    self.state = State::Idle;
+                }
+                settled
             }
         }
     }
@@ -379,6 +400,7 @@ impl<'a> Target<'a> {
         .signalling(self.member.signals);
         let applied = self.member.apply(&mut handler, row).await;
         let refreshed = handler.refreshed();
+        self.unsettled = handler.take_unsettled();
         // A fact that applies clears nothing: the facts before a page's first
         // rejection are applied again, alone, before that rejection is
         // quarantined without calling its handler a second time.
@@ -400,6 +422,9 @@ impl SubscriptionApplicationTransaction<Fact> for Target<'_> {
     }
     async fn rollback(&mut self) -> Result<(), Error> {
         self.undo().await
+    }
+    fn cleared(&mut self) -> bool {
+        std::mem::take(&mut self.settled)
     }
     async fn apply(&mut self, e: &Fact) -> Result<SubscriptionHandlerProgress, Error> {
         self.project(e, true, false)

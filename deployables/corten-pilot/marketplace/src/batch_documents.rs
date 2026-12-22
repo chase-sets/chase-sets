@@ -121,6 +121,15 @@ pub struct Slip {
     /// It has a real label and is not marked shipped.
     #[serde(default)]
     pub can_ship: bool,
+    /// Its label can still be given back to the carrier.
+    #[serde(default)]
+    pub can_void: bool,
+    /// How giving its label back stands, once the seller asked: `asking` until the carrier answers.
+    #[serde(default)]
+    pub void: Option<String>,
+    /// What the seller should know about that, in their words.
+    #[serde(default)]
+    pub void_note: Option<String>,
     #[serde(default)]
     pub tracking_number: Option<String>,
 }
@@ -204,9 +213,12 @@ pub enum Notice {
 #[serde(rename_all = "camelCase")]
 pub struct PackageActionInput {
     pub batch: String,
+    /// For `retry`, as are the rest.
+    #[serde(default)]
     pub expected_version: String,
+    #[serde(default)]
     pub idempotency_key: String,
-    /// The order to tell its channel about again, for `retry`.
+    /// The order to tell its channel about again.
     #[serde(default)]
     pub record: Option<String>,
 }
@@ -317,6 +329,9 @@ pub(crate) async fn package_action(
 ) -> HtmlResult {
     let t: Pilot = req.t();
     let segment = |value: &str| !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if route.action == "void" && segment(&route.package) && attempt_id(&input.batch) {
+        return void(&req, &viewer, &config, &headers, &input.batch, &route.package).await;
+    }
     let valid =
         route.action == "retry" && segment(&route.package) && attempt_id(&input.batch) && attempt_id(&input.idempotency_key);
     let (true, Some(record), Ok(expected_version)) =
@@ -336,6 +351,29 @@ pub(crate) async fn package_action(
             refused(&req, &viewer, if status.as_u16() == 404 { StatusCode::NOT_FOUND } else { StatusCode::CONFLICT }, message)
         }
         Err(()) => refused(&req, &viewer, StatusCode::SERVICE_UNAVAILABLE, t.postage_unavailable()),
+    }
+}
+
+/// Gives a package's bought label back to the carrier, then shows the package as it stands. Asking
+/// again continues the same void, so sending the form twice is safe.
+async fn void(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, batch: &str, package: &str) -> HtmlResult {
+    let t: Pilot = req.t();
+    match call(config, headers, "void", &json!({ "attempt": batch, "recordId": package })).await {
+        Ok((status, _)) if status.is_success() => {
+            req.redirect(&url::PostageDocuments { batch: Some(batch), format: None }.at(views::LabelRowId(package)))
+        }
+        Ok((StatusCode::NOT_FOUND, _)) => refused(req, viewer, StatusCode::NOT_FOUND, t.postage_batch_missing()),
+        Ok((StatusCode::CONFLICT, value)) => {
+            let said = |key: &str| value["error"][key].as_str();
+            let message = match (said("message"), said("nextAction")) {
+                (Some(reason), Some(action)) => {
+                    t.postage_recovery(crate::text::pilot::PostageRecovery { reason, action }).to_string()
+                }
+                _ => t.postage_unavailable().to_owned(),
+            };
+            refused(req, viewer, StatusCode::CONFLICT, &message)
+        }
+        _ => refused(req, viewer, StatusCode::SERVICE_UNAVAILABLE, t.postage_unavailable()),
     }
 }
 

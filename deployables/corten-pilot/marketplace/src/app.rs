@@ -223,7 +223,7 @@ pub mod url {
     pub use categories::Category;
     pub use channels::{
         ChannelAutomaticSales, ChannelConnection, ChannelDifferences, ChannelExtensionPairing, ChannelManualSync,
-        ChannelManualSyncDownload, ChannelPublication, ChannelPublications, Channels,
+        ChannelManualSyncDownload, ChannelOrdersToCheck, ChannelPublication, ChannelPublications, Channels,
     };
     pub use checkout::{BuyCheckout, BuyConfirmation};
     pub use checkout_start::CheckoutStart;
@@ -1451,6 +1451,12 @@ pub mod url {
             pub id: &'a str,
         }
 
+        /// The seller's answer for one of a TCGplayer connection's orders to check.
+        #[route("/account/channels/{id}/orders-to-check", post = crate::channels::answer_order)]
+        pub struct ChannelOrdersToCheck<'a> {
+            pub id: &'a str,
+        }
+
         /// Pair this browser's extension: opens the request its extension finishes; `get` is Check pairing, the panel now.
         #[route("/account/channels/{id}/extension-pairing", get = crate::channels::extension_pairing_state, post = crate::channels::extension_pairing)]
         pub struct ChannelExtensionPairing<'a> {
@@ -1790,8 +1796,9 @@ pub mod url {
             pub format: Option<&'a str>,
         }
 
-        /// Tell a shipped order's channel about it again (`retry`) from the documents page. The host
-        /// forwards the authenticated seller command to Fulfillment, then returns to the documents.
+        /// Tell a shipped order's channel about it again (`retry`), or give a label back to the carrier
+        /// (`void`), from the documents page. The host forwards the authenticated seller command to
+        /// Fulfillment, then returns to the documents.
         #[route(
             "/account/sales/shipments/postage/documents/package/{package}/{action}",
             post = crate::batch_documents::package_action
