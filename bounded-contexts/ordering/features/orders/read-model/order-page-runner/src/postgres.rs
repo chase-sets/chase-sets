@@ -80,12 +80,7 @@ impl ToSql for TextBind<'_> {
     fn accepts(ty: &Type) -> bool {
         matches!(
             *ty,
-            Type::TEXT
-                | Type::NUMERIC
-                | Type::INT4
-                | Type::BOOL
-                | Type::JSONB
-                | Type::TIMESTAMPTZ
+            Type::TEXT | Type::NUMERIC | Type::INT4 | Type::BOOL | Type::JSONB | Type::TIMESTAMPTZ
         )
     }
     fn encode_format(&self, _: &Type) -> Format {
