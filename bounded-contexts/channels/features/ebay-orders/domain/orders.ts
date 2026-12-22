@@ -172,8 +172,8 @@ export function planEbayOrderLine(
     return { ...stored, cancelled, detail, checked: false };
   }
   if (line.cancelled) return stored ? "drop" : null;
-  // eBay may name the SKU only later. Once it did, the line keeps it.
-  const variation = stored?.variation ?? line.variation;
+  // eBay may name the SKU only later, and a later answer that leaves it out changes nothing.
+  const variation = line.variation ?? stored?.variation ?? null;
   if (
     stored &&
     (stored.checked ||

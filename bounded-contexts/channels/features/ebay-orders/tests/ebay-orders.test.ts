@@ -141,6 +141,11 @@ describe("what a read of an order line changes", () => {
     expect(planEbayOrderLine(line, [link], unnamed)).toEqual(stored);
     expect(planEbayOrderLine({ ...line, variation: hash("other") }, [link], unnamed)).toBe("drop");
     // eBay leaving the SKU out again does not undo that.
+    // A different SKU sold other stock, so the sale must not reach the stock it was first placed on.
+    expect(planEbayOrderLine({ ...line, variation: hash("other") }, [link], stored)).toBe("drop");
+    expect(
+      planEbayOrderLine({ ...line, variation: hash("other") }, [link, { ...link, variation: hash("other") }], stored),
+    ).toMatchObject({ state: "pending", variation: hash("other") });
     expect(planEbayOrderLine({ ...line, variation: null }, [link], stored)).toBeNull();
     expect(planEbayOrderLine({ ...line, variation: null, quantity: 2 }, [link], stored)).toEqual({
       ...stored,
