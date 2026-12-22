@@ -1,0 +1,23 @@
+[package]
+name = "chase-sets-marketplace-listing-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = ["chase-sets-projection-runner/native-postgres", "chase-sets-marketplace-offer-runner/native-postgres", "dep:tokio-postgres", "dep:bytes", "dep:tokio", "dep:url"]
+
+[dependencies]
+# Offers that go away or come back re-record the patches of the account's submitted offers.
+chase-sets-marketplace-offer-runner = { path = "../../../offers/read-model/offer-runner" }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner", features = ["measures"] }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+bytes = { version = "1", optional = true }
+tokio-postgres = { version = "0.7", optional = true }
+tokio = { version = "1", features = ["rt", "macros", "time"], optional = true }
+url = { version = "2", optional = true }
+
+[[example]]
+name = "marketplace_listing_runner_parity"
+required-features = ["native-postgres"]
