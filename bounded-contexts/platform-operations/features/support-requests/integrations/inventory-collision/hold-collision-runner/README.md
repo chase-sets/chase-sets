@@ -58,7 +58,9 @@ release decided appends nothing. A request that has closed refuses its release:
 the incumbent's resolve command throws on a closed request, and requests close by
 themselves seven days after their resolution. So a replay quarantines the stream of
 every release whose request has closed, and the rebuild cannot complete while they
-are blocked. The incumbent does the same. Confirm that the group's generation is
+are blocked. The incumbent does the same
+([#13370 Let a hold-collision replay pass over support requests that have already closed](https://github.com/chase-sets/chase-sets/issues/13370)).
+Confirm that the group's generation is
 `active` before cutover, because a missing row starts a replay.
 
 ## Evidence and cutover
