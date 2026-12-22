@@ -4,14 +4,21 @@ import { ChaseRoot } from "@chase-sets/design-system";
 import { RouterLinkAdapter } from "@chase-sets/design-system/react-router";
 import { describe, expect, it } from "vitest";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import type { ChannelPublicationBlockedListing, ChannelPublicationConnectionDetail } from "../domain/contracts";
-import { readChannelPublicationBlockedListings } from "../read-model/queries";
+import type {
+  ChannelCompositionProfile,
+  ChannelPublicationBlockedListing,
+  ChannelPublicationConnectionDetail,
+} from "../domain/contracts";
+import { listChannelPublicationConnections, readChannelPublicationBlockedListings } from "../read-model/queries";
+import { tcgplayerCompositionProfiles } from "../../tcgplayer-csv/domain/profile";
+import { syntheticProfile } from "./test-support";
 import { ChannelPublicationDetailPage } from "../ui/publication-pages";
 
 const connectionId = "connection-tcgplayer";
 const blockedListing: ChannelPublicationBlockedListing = {
   listingId: "listing-one-piece-luffy",
   channelListingId: `${connectionId}:listing-one-piece-luffy`,
+  itemTitle: "Monkey.D.Luffy",
   blockingReasonCodes: ["provider-catalog-item-reference-unlinked"],
 };
 
@@ -28,6 +35,7 @@ describe("channel-publication-blocking-reason-surface", () => {
       {
         listing_id: blockedListing.listingId,
         channel_listing_id: blockedListing.channelListingId,
+        item_title: blockedListing.itemTitle,
         blocking_reason_codes: [...blockedListing.blockingReasonCodes],
         total: 1,
       },
@@ -41,33 +49,58 @@ describe("channel-publication-blocking-reason-surface", () => {
     expect(calls[0]?.values).toEqual([connectionId, 25]);
   });
 
+  it("says whether Chase Sets can update each channel and whether its text settings apply", async () => {
+    const row = { environment: "sandbox", status: "active", settings_state: "missing", review_count: 0 };
+    const db = rowsDb(
+      [],
+      [
+        { ...row, connection_id: "a", provider_key: "tcgplayer" },
+        { ...row, connection_id: "b", provider_key: "ebay" },
+      ],
+    );
+    const [profile] = tcgplayerCompositionProfiles;
+    const read = async (title: ChannelCompositionProfile["title"]) =>
+      (
+        await listChannelPublicationConnections(
+          db,
+          { accountId: "account-1" },
+          { get: ({ providerKey }) => (providerKey === "tcgplayer" ? { ...profile!, title } : null), list: () => [] },
+        )
+      ).map(({ connectionId, syncAvailable, usesListingText }) => [connectionId, syncAvailable, usesListingText]);
+    expect(await read({ mode: "snapshot-preserved", maxLength: 10, snapshotField: "title" })).toEqual([
+      ["a", true, false],
+      ["b", false, false],
+    ]);
+    expect((await read(syntheticProfile.title))[0]).toEqual(["a", true, true]);
+  });
+
   it("renders the reason codes for a deliberately blocked listing", () => {
     const markup = renderDetail(detail([blockedListing], 1));
 
-    expect(markup).toContain("Blocked listings");
+    expect(markup).toContain("Not syncing");
     expect(markup).toContain(blockedListing.listingId);
     expect(markup).toContain(blockedListing.channelListingId);
     expect(markup).toContain("provider-catalog-item-reference-unlinked");
-    expect(markup).not.toContain("No blocked listings");
+    expect(markup).not.toContain("No listings are held back");
   });
 
   it("names a blocked listing whose reasons were not recorded instead of rendering an empty row", () => {
     const markup = renderDetail(detail([{ ...blockedListing, blockingReasonCodes: [] }], 1));
 
-    expect(markup).toContain("reason not recorded");
+    expect(markup).toContain("The reason was not recorded.");
   });
 
   it("says how many blocked listings the page leaves out", () => {
     const markup = renderDetail(detail([blockedListing], 30));
 
-    expect(markup).toContain("Showing the first 1 of 30 blocked listings.");
+    expect(markup).toContain("Showing the first 1 of 30 listings that are not syncing.");
   });
 
   it("does not claim every listing composed when none is blocked", () => {
     const markup = renderDetail(detail([], 0));
 
-    expect(markup).toContain("No blocked listings");
-    expect(markup).toContain("This does not confirm that every listing has been composed.");
+    expect(markup).toContain("No listings are held back");
+    expect(markup).toContain("This does not confirm that every listing has been checked.");
     expect(markup).not.toContain("provider-catalog-item-reference-unlinked");
   });
 });
@@ -92,6 +125,8 @@ function detail(items: readonly ChannelPublicationBlockedListing[], total: numbe
       environment: "sandbox",
       connectionStatus: "active",
       settingsState: "configured",
+      syncAvailable: true,
+      usesListingText: false,
       reviewCount: 0,
     },
     settings: {

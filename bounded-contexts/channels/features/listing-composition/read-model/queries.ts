@@ -32,6 +32,7 @@ import { defaultShippedMessageTemplate } from "../domain/shipped-message";
 export async function listChannelPublicationConnections(
   db: PgQueryable,
   input: Readonly<{ accountId: string }>,
+  profiles?: ChannelCompositionProfileRegistry,
 ): Promise<readonly ChannelPublicationConnectionSummary[]> {
   const result = await db.query<{
     connection_id: string;
@@ -52,21 +53,27 @@ export async function listChannelPublicationConnections(
      ORDER BY connection.connection_id`,
     [input.accountId],
   );
-  return result.rows.map((row) => ({
-    connectionId: row.connection_id,
-    providerKey: row.provider_key,
-    environment: row.environment,
-    connectionStatus: row.status,
-    settingsState: row.settings_state,
-    reviewCount: Number(row.review_count),
-  }));
+  return result.rows.map((row) => {
+    const profile = profiles?.get({ providerKey: row.provider_key, environment: row.environment }) ?? null;
+    return {
+      connectionId: row.connection_id,
+      providerKey: row.provider_key,
+      environment: row.environment,
+      connectionStatus: row.status,
+      settingsState: row.settings_state,
+      syncAvailable: profile !== null,
+      usesListingText: profile?.title.mode === "template" || profile?.description.mode === "template",
+      reviewCount: Number(row.review_count),
+    };
+  });
 }
 
 export async function readChannelPublicationConnection(
   db: PgQueryable,
   input: Readonly<{ accountId: string; connectionId: string; cursor?: string | null; limit?: number }>,
+  profiles?: ChannelCompositionProfileRegistry,
 ): Promise<ChannelPublicationConnectionDetail | null> {
-  const summaries = await listChannelPublicationConnections(db, { accountId: input.accountId });
+  const summaries = await listChannelPublicationConnections(db, { accountId: input.accountId }, profiles);
   const connection = summaries.find((item) => item.connectionId === input.connectionId);
   if (!connection) return null;
   const settings = await readSettings(db, input.connectionId);
@@ -110,19 +117,23 @@ export async function readChannelPublicationBlockedListings(
   const result = await db.query<{
     listing_id: string;
     channel_listing_id: string;
+    item_title: string | null;
     blocking_reason_codes: unknown;
     total: string | number;
   }>(
-    `SELECT listing_id,channel_listing_id,blocking_reason_codes,COUNT(*) OVER () AS total
-     FROM channels_channel_listing_links
-     WHERE connection_id=$1 AND publish_state='blocked'
-     ORDER BY listing_id LIMIT $2`,
+    `SELECT link.listing_id,link.channel_listing_id,listing.item_title,link.blocking_reason_codes,
+            COUNT(*) OVER () AS total
+     FROM channels_channel_listing_links AS link
+     LEFT JOIN channels_listing_publication_facts AS listing ON listing.listing_id=link.listing_id
+     WHERE link.connection_id=$1 AND link.publish_state='blocked'
+     ORDER BY link.listing_id LIMIT $2`,
     [connectionId, blockedListingPageLimit],
   );
   return {
     items: result.rows.map((row) => ({
       listingId: row.listing_id,
       channelListingId: row.channel_listing_id,
+      itemTitle: row.item_title,
       blockingReasonCodes: strings(row.blocking_reason_codes) as readonly ChannelPublicationBlockingReason[],
     })),
     total: Number(result.rows[0]?.total ?? 0),
@@ -564,7 +575,7 @@ async function readSettings(db: PgQueryable, connectionId: string): Promise<Chan
         titlePrefix: row.title_prefix,
         titleSuffix: row.title_suffix,
         descriptionFooter: row.description_footer,
-        categoryAllowlist: strings(row.category_allowlist),
+        categoryAllowlist: row.category_allowlist === null ? null : strings(row.category_allowlist),
         excludedListingIds: strings(row.excluded_listing_ids),
         publishQuantityCap: row.publish_quantity_cap,
         lowStockWithholdUnits: row.low_stock_withhold_units,

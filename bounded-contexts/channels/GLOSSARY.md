@@ -316,6 +316,10 @@ A **Channel Composition Profile** declares which provider-neutral publication dr
 
 **Channel Publication Settings** are the account-owned title, description, category, and listing-exclusion choices for one Channel Connection.
 
+Nothing is published to a connection without them. Starting to sync a channel saves the defaults:
+every category, no limits and no exclusions. `categoryAllowlist: string[] | null` is every category
+when `null` and none when empty.
+
 A **Channel Publish Quantity Cap** on Channel Publication Settings bounds every listing's published quantity on that connection.
 
 A **Channel Low-Stock Withhold** on Channel Publication Settings keeps low-stock listings off that connection.

@@ -597,8 +597,8 @@ export function createChannelListingCompositionRuntime(
       }),
     readChannelListingProviderProductReferences: (input) => readChannelListingProviderProductReferences(deps.db, input),
     readChannelMappingReviewQueue: (input) => readChannelMappingReviewQueue(deps.db, input),
-    listChannelPublicationConnections: (input) => listChannelPublicationConnections(deps.db, input),
-    readChannelPublicationConnection: (input) => readChannelPublicationConnection(deps.db, input),
+    listChannelPublicationConnections: (input) => listChannelPublicationConnections(deps.db, input, deps.profiles),
+    readChannelPublicationConnection: (input) => readChannelPublicationConnection(deps.db, input, deps.profiles),
     projectors: [
       createProjectionHandlerSet({
         projectionName: "channel-marketplace-publication-facts",

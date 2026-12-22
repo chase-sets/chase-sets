@@ -252,7 +252,7 @@ function DetailSections({ detail, disabled }: { detail: ChannelPublicationConnec
               <Textarea
                 label={t("channels.publication.settings.category.allowlist")}
                 name="categoryAllowlist"
-                defaultValue={settings?.categoryAllowlist.join("\n") ?? ""}
+                defaultValue={settings?.categoryAllowlist?.join("\n") ?? ""}
                 rows={4}
               />
               <Textarea
