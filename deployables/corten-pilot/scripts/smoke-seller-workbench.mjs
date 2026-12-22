@@ -30,7 +30,20 @@ async function capture(page, name, theme, forcedColors = "none") {
 async function visit(page, path) {
   const response = await page.goto(path, { waitUntil: "domcontentloaded" });
   assert.equal(response?.status(), 200, path);
+  await recordLoadingEvidence(page, path);
   await page.evaluate(() => document.fonts.ready);
+}
+
+async function recordLoadingEvidence(page, path) {
+  const evidence = await page.evaluate(() => {
+    const [navigation] = performance.getEntriesByType("navigation");
+    return {
+      domContentLoadedMs: navigation?.domContentLoadedEventEnd ?? null,
+      busy: document.querySelector("main")?.getAttribute("aria-busy") ?? null,
+    };
+  });
+  assert(evidence.domContentLoadedMs !== null, `${path} loading evidence has navigation timing`);
+  console.log("Loading evidence:", path, JSON.stringify(evidence));
 }
 
 async function audit(page, region, theme) {
