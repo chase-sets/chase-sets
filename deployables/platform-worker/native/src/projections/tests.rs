@@ -767,6 +767,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_platform_feedback_runner::REPLAY.subscription,
             chase_sets_platform_feedback_runner::STREAM_PREFIXES,
         ),
+        // The Support evidence cleanup locator group reads its own context.
+        (
+            "evidence-locator",
+            chase_sets_support_cleanup_locator_runner::REPLAY.subscription,
+            chase_sets_support_cleanup_locator_runner::STREAM_PREFIXES,
+        ),
         // The Marketplace offer payment authorization group reads its own context.
         (
             "offer-payment",
@@ -1226,6 +1232,47 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&compliance::PAYMENTS, compliance::PAYMENTS_ORDER),
         ])
     );
+    use chase_sets_customer_feedback_csat_outcome_fact_runner as outcome;
+    assert_eq!(
+        members("csat-outcome"),
+        expect(&[
+            (&outcome::AUTH, outcome::AUTH_ORDER),
+            (&outcome::IDENTITY, outcome::IDENTITY_ORDER),
+            (&outcome::DISCOVERY, outcome::DISCOVERY_ORDER),
+            (&outcome::FULFILLMENT, outcome::FULFILLMENT_ORDER),
+            (&outcome::PAYMENTS, outcome::PAYMENTS_ORDER),
+            (&outcome::SETTLEMENT, outcome::SETTLEMENT_ORDER),
+            (
+                &outcome::PLATFORM_OPERATIONS,
+                outcome::PLATFORM_OPERATIONS_ORDER
+            ),
+            (&outcome::MARKETPLACE, outcome::MARKETPLACE_ORDER),
+            (&outcome::INVENTORY, outcome::INVENTORY_ORDER),
+        ])
+    );
+    use chase_sets_public_presence_waitlist_email_runner as waitlist_email;
+    assert_eq!(
+        members("waitlist-email"),
+        expect(&[
+            (&waitlist_email::SIGNUPS, waitlist_email::SIGNUPS_ORDER),
+            (&waitlist_email::ACCOUNTS, waitlist_email::ACCOUNTS_ORDER),
+        ])
+    );
+    // Only that group's subscriptions declare stream prefixes.
+    for group in shared::MULTI_GROUPS {
+        let streams: Vec<_> = group.members.iter().map(|m| m.streams).collect();
+        if group.name == "waitlist-email" {
+            assert_eq!(
+                streams,
+                [
+                    waitlist_email::SIGNUP_STREAM_PREFIXES,
+                    waitlist_email::ACCOUNT_STREAM_PREFIXES
+                ]
+            );
+        } else {
+            assert!(streams.iter().all(|s| s.is_empty()), "{}", group.name);
+        }
+    }
     // Only the market group reads the indexing decision.
     assert_eq!(
         shared::MULTI_GROUPS
