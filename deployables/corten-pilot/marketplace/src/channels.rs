@@ -370,7 +370,7 @@ pub(crate) async fn connect(
     }
 }
 
-fn refusal_status(status: Option<StatusCode>) -> StatusCode {
+pub(crate) fn refusal_status(status: Option<StatusCode>) -> StatusCode {
     if status.is_some_and(|s| s.is_client_error()) { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::BAD_GATEWAY }
 }
 

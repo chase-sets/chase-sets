@@ -27,6 +27,7 @@ describe("ebay-sandbox-oauth-state", () => {
       ...initial,
       "https://api.ebay.com/oauth/api_scope/sell.inventory",
       "https://api.ebay.com/oauth/api_scope/sell.listing.read",
+      "https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly",
     ]);
   });
   it("reads only the user ID from getUser, whatever else eBay says about the account", () => {

@@ -603,6 +603,24 @@ same custom label, eBay product or copy. The scan records moved listing IDs so t
 despite the location eBay created for the move. A move whose outcome is
 uncertain is never repeated automatically; the next check shows what moved.
 
+## eBay Sale Link
+
+An **eBay Sale Link** says that sales of one eBay listing leave one Inventory
+item, and from when. The listing check that confirmed the stock began at
+`countedFrom` and had read eBay's quantities by `salesFrom`: earlier sales are
+already in the confirmed count, later ones are recorded, and one in between is a
+question only the seller can answer. An ended listing keeps its link, because
+the order that ended it may still have to be read.
+
+## eBay Order Line
+
+An **eBay Order Line** is one line of an eBay order that sold a listing with an
+eBay Sale Link. Channels keeps only what the sale needs, never anything about the
+buyer. Inventory records each line once, by the seller binding, order and line,
+so a reconnected account does not count it again. Lines Channels cannot settle
+(`unmapped`, `refused`, `in-check`, or changed after recording) are **orders to
+check** until the seller answers them.
+
 ## eBay Seller Setup Selection
 
 An **eBay Seller Setup Selection** is the current choice of one fulfillment,

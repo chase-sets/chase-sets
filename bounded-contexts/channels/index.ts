@@ -120,6 +120,12 @@ import {
 } from "./features/ebay-connection/read-model/retention-policy";
 import { listingCheckMigrations } from "./features/ebay-connection/read-model/listing-checks";
 import { listingCensusBudgetMigrations } from "./features/ebay-connection/read-model/listing-census-budget";
+import { createEbayOrderRuntime } from "./features/ebay-orders/api/runtime";
+import {
+  ebayOrderRetentionExemptions,
+  ebayOrderRetentionSweeps,
+  ebayOrderSchemaMigrations,
+} from "./features/ebay-orders/read-model/schema";
 import { buildSellerMarketEvidenceErasureReactions } from "./features/connector-feed/integrations/seller-market-evidence-erasure";
 import {
   ebayCredentialRefreshSchemaSql,
@@ -326,6 +332,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...ebaySellerSetupReconciliationMigrations,
     ...listingCheckMigrations,
     ...listingCensusBudgetMigrations,
+    ...ebayOrderSchemaMigrations,
     ...ebayDeletionConsumerSchemaMigrations,
     ...channelListingCompositionSchemaMigrations,
     ...outboundSyncSchemaMigrations,
@@ -347,6 +354,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...sellerMarketEvidenceRetentionSweeps,
     ...fulfillmentObservationRetentionSweeps,
     ...ebayConnectionRetentionSweeps,
+    ...ebayOrderRetentionSweeps,
   ],
   retentionExemptions: [
     ...outboundWriteBackRetentionExemptions,
@@ -355,6 +363,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...connectorInboundRetentionExemptions,
     ...fulfillmentObservationRetentionExemptions,
     ...ebayListingCheckRetention,
+    ...ebayOrderRetentionExemptions,
   ],
   seedProfiles: ["scenario-seed"],
   seed: (pool, services) => seedManualSyncScenario(pool, services),
@@ -583,6 +592,11 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
           resolveChannelStockAllocationBufferPolicy(
             async () => (await resolveChannelPolicy(channelStockAllocationBufferPolicy, db)).value,
           ),
+      }),
+      ebayOrders: createEbayOrderRuntime({
+        db: pool,
+        ebayConnection,
+        channelSaleRecorder: ports.channelSaleRecorder,
       }),
       ebaySellerSetupReconciliation: createEbaySellerSetupReconciliation({
         db: pool,

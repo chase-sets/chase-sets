@@ -7,6 +7,9 @@ export const channelOrderAttentionReasons = [
   "tcgplayer-order-cancelled",
   "tcgplayer-order-in-snapshot-interval",
   "backdated-sale",
+  "ebay-order-recording-refused",
+  "ebay-order-cancelled",
+  "ebay-order-in-check-interval",
 ] as const;
 export type ChannelOrderAttentionReason = (typeof channelOrderAttentionReasons)[number];
 export type ChannelOrderAttention = Readonly<{

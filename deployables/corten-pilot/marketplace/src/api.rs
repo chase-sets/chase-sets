@@ -10747,6 +10747,58 @@ pub struct EbayConnection {
     /// `pending-setup`, `active`, `paused` or `disconnected`.
     pub status: String,
     pub authorization_available: bool,
+    /// What the connection's eBay orders show; `None` without `orders.view`.
+    pub sales: Option<EbaySales>,
+}
+
+/// How far a connection's eBay orders were read and what the seller must check
+/// (`EbaySalesStatus`). Channels decides each; the page only draws them.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EbaySales {
+    /// The seller lets Chase Sets read their eBay orders.
+    pub access: bool,
+    /// The listings on eBay whose stock the seller manages here.
+    pub listings: u64,
+    /// Every order up to this moment was read.
+    pub read_through: Option<String>,
+    /// `access-denied`, `unavailable`, `unreadable` or `too-many-orders` while reads fail.
+    pub problem: Option<String>,
+    pub to_check: EbayOrdersToCheck,
+}
+
+/// The order lines Channels could not settle: how many, and the latest of them.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct EbayOrdersToCheck {
+    pub count: u64,
+    pub orders: Vec<EbayOrderToCheck>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EbayOrderToCheck {
+    pub order_id: String,
+    pub line_item_id: String,
+    pub title: Option<String>,
+    /// The stock the listing sells, when Channels knows it.
+    pub inventory_item_id: Option<String>,
+    pub quantity: Option<u64>,
+    pub sold_at: String,
+    /// `unmapped`, `refused`, `in-check`, `cancelled` or `quantity-changed`.
+    pub reason: String,
+    /// Why Channels could not match an `unmapped` line.
+    pub detail: Option<String>,
+}
+
+/// The seller's answer for one order line (`POST /connections/{id}/orders/checked`).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EbayOrderAnswer<'a> {
+    pub order_id: &'a str,
+    pub line_item_id: &'a str,
+    /// `handled`, or `record` to take a line sold during a listing check out of stock.
+    pub outcome: &'a str,
 }
 
 #[derive(Deserialize)]
@@ -10894,6 +10946,8 @@ pub trait EbayCalls {
     async fn ebay_consent(&self, publication: bool) -> Result<EbayConsent, ApiError>;
     /// The account's eBay connection `id`; `None` when it is not one of the account's.
     async fn ebay_connection(&self, id: &str) -> Result<Option<EbayConnection>, ApiError>;
+    /// Answer one of connection `id`'s orders to check (`orders.manage`): its sales as they are now.
+    async fn answer_ebay_order(&self, id: &str, answer: &EbayOrderAnswer<'_>) -> Result<EbayConnection, ApiError>;
     /// Start consent, again for `connection` or for a new one: eBay's authorization address.
     async fn start_ebay(&self, connection: Option<&str>, publication: bool) -> Result<String, ApiError>;
     /// eBay's answer to consent: the connection it committed.
@@ -10915,6 +10969,11 @@ impl EbayCalls for Caller<'_> {
 
     async fn ebay_connection(&self, id: &str) -> Result<Option<EbayConnection>, ApiError> {
         self.read(&format!("{EBAY}/connections/{}", segment(id)), CHANNELS).await
+    }
+
+    async fn answer_ebay_order(&self, id: &str, answer: &EbayOrderAnswer<'_>) -> Result<EbayConnection, ApiError> {
+        let path = format!("{EBAY}/connections/{}/orders/checked", segment(id));
+        Ok(self.write(self.request(Method::POST, &path, CHANNELS).json(answer)).await?.0)
     }
 
     async fn start_ebay(&self, connection: Option<&str>, publication: bool) -> Result<String, ApiError> {

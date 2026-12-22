@@ -24,7 +24,10 @@ use crate::{
         ListPlace, ManualSaid, ManualSyncForm, PairingPanel, PublicationForm, PublicationPlace, PublicationSaid,
         PublicationScreen, STATUSES, SalesPanel, actions,
     },
-    ebay::{EbayForm, EbayPlace, EbayScreen, EbayState, MAX_PAIRS, POLICY_TYPES, SetupRefusal, SetupScreen, SetupState},
+    ebay::{
+        EbayForm, EbayOrderForm, EbayPlace, EbaySalesScreen, EbayScreen, EbayState, MAX_PAIRS, POLICY_TYPES, SetupRefusal,
+        SetupScreen, SetupState,
+    },
     text::{ChannelsMsg, Pilot, pilot},
 };
 
@@ -896,8 +899,14 @@ fn EbaySetupForm<'a>(t: ChannelsMsg, setup: &'a SetupScreen, connection_id: &'a 
 }
 
 /// eBay's permissions by the last word of their scope, in the order consent explains them.
-const PERMISSIONS: [&str; 5] =
-    ["commerce.identity.readonly", "sell.account.readonly", "sell.inventory", "sell.inventory.readonly", "sell.listing.read"];
+const PERMISSIONS: [&str; 6] = [
+    "commerce.identity.readonly",
+    "sell.account.readonly",
+    "sell.inventory",
+    "sell.inventory.readonly",
+    "sell.listing.read",
+    "sell.fulfillment.readonly",
+];
 
 /// What consent asks for: what each permission allows, the scopes themselves folded (open when one
 /// has no words here), and Continue, or Renew for a live connection.
@@ -920,7 +929,8 @@ fn EbayConsentCard<'a>(t: ChannelsMsg, screen: &'a EbayScreen, here: &'a str) ->
                             "sell.account.readonly" => t.ebay_allows_policies(),
                             "sell.inventory" => t.ebay_allows_inventory(),
                             "sell.inventory.readonly" => t.ebay_allows_inventory_read(),
-                            _ => t.ebay_allows_listings(),
+                            "sell.listing.read" => t.ebay_allows_listings(),
+                            _ => t.ebay_allows_orders(),
                         }}
                     </li>
                 }
@@ -939,11 +949,141 @@ fn EbayConsentCard<'a>(t: ChannelsMsg, screen: &'a EbayScreen, here: &'a str) ->
     }
 }
 
+/// The eBay sales panel, patched in place when the seller answers an order.
+#[derive(Id)]
+pub struct EbaySalesId;
+
+/// What a live connection's eBay orders show (`EbaySalesStatus`): access to renew, or how far the
+/// orders were read, then the orders to check. Empty while there is nothing to say.
+#[component(css = ChannelsPage)]
+pub fn EbaySalesPanel<'a>(t: ChannelsMsg, p: Pilot, panel: Option<&'a EbaySalesScreen>) -> impl Patch {
+    html! {
+        <div id={EbaySalesId}>
+            if let Some(panel) = panel.filter(|panel| panel.shown()) {
+                <section class={Section} aria-labelledby="ebay-sales-title">
+                    <h2 id="ebay-sales-title" class={PartTitle}>{t.ebay_sales_title()}</h2>
+                    if panel.failed {
+                        <div class={Banner} data-tone="danger" role="alert"><p>{t.ebay_sales_failed()}</p></div>
+                    }
+                    if panel.needs_access() {
+                        <EbaySalesAccess t={t} panel={panel} />
+                    } else if panel.reads() {
+                        <EbaySalesRead t={t} p={p} panel={panel} />
+                    }
+                    if panel.sales.to_check.count > 0 {
+                        <EbayOrdersToCheck t={t} p={p} panel={panel} />
+                    }
+                </section>
+            }
+        </div>
+    }
+}
+
+/// Orders eBay will not show until the seller renews access, with the one button that does it.
+#[component(css = ChannelsPage)]
+fn EbaySalesAccess<'a>(t: ChannelsMsg, panel: &'a EbaySalesScreen) -> impl Render {
+    let f = EbayForm::FIELDS;
+    html! {
+        <div class={Banner} data-tone="warning" role="status">
+            <p class={Strong}>{t.ebay_sales_access_title()}</p>
+            <p>{if panel.sales.access { t.ebay_sales_access_refused() } else { t.ebay_sales_access_needed() }}</p>
+            if panel.renewable {
+                <form class={Row} method="post" action={url::EbayConnect { place: EbayPlace::connection(&panel.id) }}>
+                    <input type="hidden" name={f.intent} value="authorize">
+                    <input type="hidden" name={f.connection_id} value={&panel.id}>
+                    <input type="hidden" name={f.publication} value="true">
+                    <button type="submit" class={Button}>{t.ebay_reauthorize()}</button>
+                </form>
+            }
+        </div>
+    }
+}
+
+/// How far the orders were read, and that reads are failing while they are.
+#[component(css = ChannelsPage)]
+fn EbaySalesRead<'a>(t: ChannelsMsg, p: Pilot, panel: &'a EbaySalesScreen) -> impl Render {
+    html! {
+        <p class={Muted}>{t.ebay_sales_explain()}</p>
+        <dl class={Facts}>
+            <div>
+                <dt>{t.ebay_sales_read_through()}</dt>
+                <dd>
+                    match &panel.sales.read_through {
+                        Some(at) => { {sales_when(p, at)} }
+                        None => { {t.ebay_sales_not_read()} }
+                    }
+                </dd>
+            </div>
+        </dl>
+        if panel.sales.problem.is_some() { <p role="status">{t.ebay_sales_problem()}</p> }
+    }
+}
+
+/// Why the seller should look at an order line, and what to do about it.
+fn order_words(t: ChannelsMsg, order: &crate::api::EbayOrderToCheck) -> &'static str {
+    match (order.reason.as_str(), order.detail.as_deref()) {
+        ("cancelled", _) => t.ebay_sales_cancelled(),
+        ("quantity-changed", _) => t.ebay_sales_quantity_changed(),
+        ("in-check", _) => t.ebay_sales_in_check(),
+        ("unmapped", Some("storage-location-not-bound")) => t.ebay_sales_unmapped_location(),
+        ("unmapped", _) => t.ebay_sales_unmapped(),
+        _ => t.ebay_sales_refused(),
+    }
+}
+
+/// The orders to check, latest first: the item (a link to its stock), the order, why, and the
+/// answers a seller who may change orders can give.
+#[component(css = ChannelsPage)]
+fn EbayOrdersToCheck<'a>(t: ChannelsMsg, p: Pilot, panel: &'a EbaySalesScreen) -> impl Render {
+    let f = EbayOrderForm::FIELDS;
+    let to_check = &panel.sales.to_check;
+    let shown = to_check.orders.len() as u64;
+    html! {
+        <h3 class={Strong}>{t.ebay_sales_to_check(to_check.count)}</h3>
+        if shown < to_check.count { <p class={Muted}>{t.ebay_sales_shown(shown)}</p> }
+        <ul class={Cards}>
+            for order in &to_check.orders {
+                let title = order.title.as_deref().unwrap_or(t.ebay_sales_untitled());
+                <li class={Card}>
+                    <p class={Strong}>
+                        if let Some(item) = order.inventory_item_id.as_deref() {
+                            <a href={url::StockItem { id: item, place: Default::default(), check: Default::default() }}>
+                                {title}
+                            </a>
+                        } else {
+                            {title}
+                        }
+                    </p>
+                    <p class={Muted}>
+                        {t.ebay_sales_order(&order.order_id)} " · " {sales_when(p, &order.sold_at)}
+                        if let Some(quantity) = order.quantity { " · " {t.ebay_sales_quantity(quantity)} }
+                    </p>
+                    <p>{order_words(t, order)}</p>
+                    if panel.manage {
+                        <form class={Row} method="post" action={url::EbayOrders { id: &panel.id }} data-patch>
+                            <input type="hidden" name={f.order_id} value={&order.order_id}>
+                            <input type="hidden" name={f.line_item_id} value={&order.line_item_id}>
+                            if order.reason == "in-check" {
+                                <button type="submit" class={Button} name={f.outcome} value="record">
+                                    {t.ebay_sales_record()}
+                                </button>
+                            }
+                            <button type="submit" class={(Button, Secondary)} name={f.outcome} value="handled">
+                                {if order.reason == "in-check" { t.ebay_sales_counted() } else { t.ebay_sales_done() }}
+                            </button>
+                        </form>
+                    }
+                </li>
+            }
+        </ul>
+    }
+}
+
 /// Connect eBay (`EbayConnectionJourney`): where the journey is, what consent asks for with
 /// Continue (Renew for a live connection) where eBay is configured, Disconnect for a live
 /// connection, and Back to channels.
 #[component(css = ChannelsPage)]
-pub fn EbayPage<'a>(t: ChannelsMsg, screen: &'a EbayScreen, place: &'a EbayPlace) -> impl Render {
+pub fn EbayPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a EbayScreen, place: &'a EbayPlace) -> impl Render {
     let here = url::EbayConnect { place: place.clone() }.href();
     let live = screen.live();
     let state = ebay_state_word(t, screen.state);
@@ -962,6 +1102,7 @@ pub fn EbayPage<'a>(t: ChannelsMsg, screen: &'a EbayScreen, place: &'a EbayPlace
                     </p>
                 }
             </header>
+            <EbaySalesPanel t={t} p={p} panel={screen.sales.as_ref()} />
             if let (Some(setup), Some(id)) = (&screen.setup, screen.connection_id.as_deref()) {
                 <EbaySetupPart t={t} setup={setup} connection_id={id} here={&here} test_account={screen.test_account} />
             }
