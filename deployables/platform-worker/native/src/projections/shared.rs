@@ -712,6 +712,12 @@ multi_groups! {
             (PAYMENTS, PAYMENTS_ORDER, &[]),
             (SETTLEMENT, SETTLEMENT_ORDER, &[])
         ];
+    "listing-page" => chase_sets_marketplace_listing_runner,
+        sources: [catalog, marketplace],
+        members: [
+            (CATALOG, CATALOG_ORDER, &[]),
+            (MARKETPLACE, MARKETPLACE_ORDER, &[])
+        ];
 }
 
 /// The environment variable that carries a group's indexing decision, `on` or

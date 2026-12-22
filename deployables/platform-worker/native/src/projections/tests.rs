@@ -1308,6 +1308,14 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&settle_risk::SETTLEMENT, settle_risk::SETTLEMENT_ORDER),
         ])
     );
+    use chase_sets_marketplace_listing_runner as listing_page;
+    assert_eq!(
+        members("listing-page"),
+        expect(&[
+            (&listing_page::CATALOG, listing_page::CATALOG_ORDER),
+            (&listing_page::MARKETPLACE, listing_page::MARKETPLACE_ORDER),
+        ])
+    );
     // Only the waitlist-email and account-page subscriptions declare stream prefixes.
     for group in shared::MULTI_GROUPS {
         let streams: Vec<_> = group.members.iter().map(|m| m.streams).collect();
