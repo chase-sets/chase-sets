@@ -203,13 +203,6 @@
       "observed": "ignore"
     },
     {
-      "workflowFile": ".github/workflows/platform-merge-queue-posture.yml",
-      "outPath": "artifacts/release-health/merge-queue-posture.json",
-      "uploadPath": "artifacts/release-health/merge-queue-posture.json",
-      "kind": "missing-file-behavior",
-      "observed": "ignore"
-    },
-    {
       "workflowFile": ".github/workflows/platform-postgres-growth-evidence.yml",
       "outPath": "artifacts/release-health/postgres-growth-evidence.json",
       "uploadPath": "artifacts/release-health/postgres-growth-evidence.json",
