@@ -44,8 +44,8 @@ the reads and the append are the shared runner's `target_stream` and
 
 - A decision or item stream that moves between the read and the append is
   transient: the page rolls back, nothing is quarantined, and the same pass
-  applies the fact again over the moved stream. The incumbent decides again up to
-  eight times on the spot and then quarantines the source stream.
+  applies the fact again over the moved stream. The incumbent quarantines the
+  source stream on the first such race.
 - A shipment's id, order, account or time, or an intake's facility or station,
   that is not text stalls its group. The incumbent turns one into text. An intake
   without a facility or station stalls too, where the incumbent writes
@@ -87,8 +87,9 @@ ledgers, the checkpoints and the quarantine through:
 creates no item twice, but it decides every return over the reservations that are
 confirmed by then. One that was confirmed after its order came back gets a
 decision the seller must answer. It also quarantines the intake of every item
-whose source was corrected since, which stops the rebuild from completing. Before
-a cutover, a rebuild or a restored checkpoint, count the stored
+whose source was corrected since, and a return whose order reserved a different
+quantity of the item after its decision was opened. Either stops the rebuild from
+completing. Before a cutover, a rebuild or a restored checkpoint, count the stored
 `inventory.recovered-item.source-corrected.v1` facts. A missing generation row
 starts a replay, so confirm both groups' are `active` first.
 
