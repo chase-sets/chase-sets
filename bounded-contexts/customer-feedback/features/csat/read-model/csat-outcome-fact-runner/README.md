@@ -59,8 +59,9 @@ needs a handback to pass:
   whatever `Date.parse` accepts and skips the rest.
 
 The census before wiring should look for all three in the stored events of the
-nine sources. A stalled fact that the incumbent applied stalls a later replay
-again, because the replay reads it before it reaches the stored key.
+nine sources. One stored value of these is enough to stall every native rebuild
+at its member: the rebuild starts from the first event and needs a handback
+too.
 
 ## Evidence and cutover
 
@@ -77,7 +78,8 @@ the ledger and quarantine through:
 - the handlers' and PostgreSQL's refusals and blocked streams of an early, a
   middle and the last member
 - recovery: a lost marker, an operator rebuild, a truncate a foreign key
-  refuses, member retries and a reset with blocked streams
+  refuses, member retries, and a native rebuild that stalls on a stored array
+  with blocked streams and is taken over by the incumbent
 
 A pass over nine sources holds eleven sessions, so wiring the group needs that
 headroom in the staging connection envelope. Nothing reads the table yet: a

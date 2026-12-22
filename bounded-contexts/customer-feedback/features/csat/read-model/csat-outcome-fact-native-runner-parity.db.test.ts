@@ -446,11 +446,9 @@ it.skipIf(!config)(
         for (let i = 0; i < 6 && !settled(steps.at(-1) ?? ""); i++) steps.push(await probe({ step: "recover" }));
         return steps.join(",");
       };
-      const incumbentSync = async () => {
+      const incumbentSync = async (db = inc, c = otherControl) => {
         let settled = "completed";
-        await leased(otherControl, "outcome-incumbent", (ctx) =>
-          syncProjectionGroup(incumbent(inc, sources), ctx),
-        ).catch((error: unknown) => {
+        await leased(c, "outcome-incumbent", (ctx) => syncProjectionGroup(incumbent(db, sources), ctx)).catch((error: unknown) => {
           settled = error instanceof Error ? error.message : "rejected";
         });
         return settled;
@@ -677,16 +675,29 @@ it.skipIf(!config)(
         await parity();
         console.info("r: member retries match the incumbent's");
 
-        // A lost marker with a blocked first member: both truncate and replay it, and neither completes the rebuild.
+        // A lost marker with a blocked first member: both truncate and replay the group, and neither completes the
+        // rebuild. The native replay goes on past the blocked stream, then meets Settlement's stored array again and
+        // stalls there, so the incumbent takes the rebuild over.
         for (const db of [native, inc])
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [keyOf("auth")]);
         note("e-steps", await recoverUntilSettled(probe));
+        const replayed = new Set((await facts(native)).map((row) => row.source_context));
+        expect([...replayed].sort()).toEqual([
+          "auth",
+          "checkout",
+          "discovery",
+          "fulfillment",
+          "identity",
+          "settlement",
+        ]);
+        expect(await factRow("settlement:payout.completed:po_back")).toBeDefined();
+        note("e-handback", await incumbentSync(native, control));
         note("e-incumbent", await incumbentSync());
         const stalledGeneration = { state: "rebuilding", rebuilding: true, projection_revision: 1 };
         expect(await generation(native)).toEqual(stalledGeneration);
         expect(await generation(inc)).toEqual(stalledGeneration);
         await parity();
-        console.info("e: a reset with blocked streams leaves both rebuilds unfinished");
+        console.info("e: a stalled native rebuild is finished by the incumbent, as far as blocked streams allow");
       });
       console.info("receipts", JSON.stringify(receipts));
       expect(receipts).toEqual(RECEIPTS);

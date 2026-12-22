@@ -54,7 +54,7 @@ as do PostgreSQL's rejections. Any other time the evaluated subset does not
 recognise, including other forms `Date.parse` reads as NaN (such as a 60th
 second) and resumed deadlines past year 9999, stalls the pass as described
 below rather than quarantining. The plan is `plan` in `src/lib.rs`, the decision and clock in
-`src/eligibility.rs`, the time forms in `src/time.rs` and the writes in
+`src/eligibility.rs`, the time forms in the shared runner's `time` module and the writes in
 `src/postgres.rs`.
 
 The groups' resets are replay-only, as `context.json` declares. Every group

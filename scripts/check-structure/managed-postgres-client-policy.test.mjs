@@ -481,6 +481,7 @@ describe("managed Postgres Rust client recognition", () => {
     "src/lib.rs",
     "src/recovery.rs",
     "src/js.rs",
+    "src/time.rs",
     "src/measures.rs",
     "src/pass.rs",
     "src/postgres.rs",
