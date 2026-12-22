@@ -40,7 +40,8 @@ export async function readListingDifferences(
     incomplete: boolean;
     other_count: number;
   }>(
-    `SELECT connection.provider_key,run.updated_at AS compared_at,COALESCE((run.counts->>'sourceUnavailable')::int>0,false) AS incomplete,
+    `SELECT connection.provider_key,run.updated_at AS compared_at,
+       COALESCE(run.state IN ('running','bounded-unknown') OR (run.counts->>'sourceUnavailable')::int>0,false) AS incomplete,
        (SELECT count(*)::int FROM jsonb_array_elements(run.drift_generation->'members') AS member
         WHERE ${openDifferenceMemberSql} AND member->>'kind'='structural') AS other_count
      FROM channel_connections AS connection

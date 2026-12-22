@@ -822,7 +822,7 @@ export function createChannelReconciliationRuntime(
         connection,
         claim,
         "bounded-unknown",
-        { ...counts, sourceUnavailable: counts.sourceUnavailable + 1 },
+        counts,
         false,
         policy.cadenceMs,
         startedAt,
