@@ -6,7 +6,7 @@ const settings: ChannelPublicationSettings = {
   titlePrefix: "",
   titleSuffix: "",
   descriptionFooter: "",
-  categoryAllowlist: [],
+  categoryAllowlist: null,
   excludedListingIds: [],
   publishQuantityCap: null,
   lowStockWithholdUnits: null,

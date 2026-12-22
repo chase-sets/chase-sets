@@ -10589,7 +10589,18 @@ pub struct ChannelPublicationSummary {
     pub connection_status: String,
     /// `configured` or `missing`.
     pub settings_state: String,
+    /// Whether Chase Sets can update this channel; no from a Channels that does not say.
+    pub sync_available: bool,
+    /// Whether the channel shows the listing's own title or description.
+    pub uses_listing_text: bool,
     pub review_count: u64,
+}
+
+impl ChannelPublicationSummary {
+    /// Chase Sets can keep this channel up to date and the seller has not started it.
+    pub fn sync_waits(&self) -> bool {
+        self.sync_available && self.settings_state != "configured"
+    }
 }
 
 #[derive(Deserialize)]
@@ -10637,7 +10648,8 @@ pub struct PublicationSettings {
     pub title_prefix: String,
     pub title_suffix: String,
     pub description_footer: String,
-    pub category_allowlist: Vec<String>,
+    /// `None` is every category; an empty list is none.
+    pub category_allowlist: Option<Vec<String>>,
     pub excluded_listing_ids: Vec<String>,
     pub publish_quantity_cap: Option<i64>,
     pub low_stock_withhold_units: Option<i64>,
@@ -10686,6 +10698,7 @@ pub struct BlockedListings {
 pub struct BlockedChannelListing {
     pub listing_id: String,
     pub channel_listing_id: String,
+    pub item_title: Option<String>,
     pub blocking_reason_codes: Vec<String>,
 }
 

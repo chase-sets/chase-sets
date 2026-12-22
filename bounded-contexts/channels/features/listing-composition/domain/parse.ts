@@ -208,7 +208,7 @@ function validateSettings(value: unknown): void {
   text(settings.titlePrefix, 1_000, true);
   text(settings.titleSuffix, 1_000, true);
   text(settings.descriptionFooter, 5_000, true);
-  stringArray(settings.categoryAllowlist, 1_000, 128);
+  if (settings.categoryAllowlist !== null) stringArray(settings.categoryAllowlist, 1_000, 128);
   stringArray(settings.excludedListingIds, 1_000, 128);
   if (settings.publishQuantityCap !== null) {
     safeInteger(settings.publishQuantityCap);

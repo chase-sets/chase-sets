@@ -47,7 +47,13 @@ export function composeChannelListingPublication(
   }
   if (listing.offer.publishableQuantity.kind === "low-stock-withheld") listingReasons.push("low-stock-withheld");
   if (settings.excludedListingIds.includes(listing.listingId)) listingReasons.push("listing-excluded");
-  if (listing.identity.categoryIds.some((categoryId) => !settings.categoryAllowlist.includes(categoryId))) {
+  const allowedCategories = settings.categoryAllowlist;
+  // An empty list allows nothing, not even a listing whose category is not known.
+  if (
+    allowedCategories &&
+    (allowedCategories.length === 0 ||
+      listing.identity.categoryIds.some((categoryId) => !allowedCategories.includes(categoryId)))
+  ) {
     listingReasons.push("category-not-allowed");
   }
   if (input.connection.publicationScopeState.kind === "stale") listingReasons.push("provider-scope-not-current");
