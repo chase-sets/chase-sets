@@ -25,14 +25,15 @@ sends an eBay shipment.
   the incumbent's advisory lock for the order, looks for a message already
   queued or sent, then renders the seller's saved template or the default.
   A disabled or broken template, or a missing tracking page, sends none.
-- An eBay retry keeps the lines and shipping day of the package's first row.
+- An eBay retry keeps the lines and shipping day of the order's first row in
+  the package.
 - Both inserts are `ON CONFLICT (operation_id) DO NOTHING`, and the id comes
   from the kind, connection and try, so a repeated fact changes nothing.
 
 What the incumbent throws on quarantines the stream here too: a part that is
 missing, empty, not text or over 512 UTF-16 units, a tracking page outside
-EasyPost's own host, orders or packed lines that are no list, and anything the
-tables refuse. The plan is `plan` in `src/lib.rs`; the reads and writes run in
+EasyPost's own host, orders or packed lines that cannot be iterated, a null
+order or packed line, and anything the tables refuse. The plan is `plan` in `src/lib.rs`; the reads and writes run in
 `src/postgres.rs`.
 
 The group's reset is replay-only, as `context.json` declares: the rows hold
@@ -45,10 +46,12 @@ removed row again, here as in the incumbent.
 
 - A payload that is not an object stalls the group without writing, as the
   incumbent's page read refuses it itself.
-- An array or object as the seller's account, the time or one of an eBay
-  order's ids, an array, object or text as a packed quantity, and an array as
-  a line id stall the group without writing. The incumbent would pass them on as JavaScript
-  coerces them. Fulfillment's contract types none of them so.
+- An array or object as the seller's account, the time, an eBay order's
+  tracking number or one of its ids, an array, object or text as a packed
+  quantity, and an array as a line id stall the group without writing. The
+  incumbent would pass them on as JavaScript coerces them, or quarantine the
+  package if a later order in it throws. Fulfillment's contract types none of
+  them so.
 - An eBay line id is read with `serde_json`, which refuses a few texts that
   `JSON.parse` accepts, such as an unpaired surrogate escape or a number too
   large for a double. Such a line counts as unnamed. The ids Channels writes
