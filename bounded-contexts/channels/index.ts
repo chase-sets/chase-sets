@@ -648,6 +648,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         resolveConnectorPolicy: async () =>
           decodeConnectorPolicy((await policies.resolvePolicy(connectorTransportPolicy)).value),
         ...(ports.liveExportShadowImports ? { shadowImport: ports.liveExportShadowImports } : {}),
+        ...(ports.channelSkuReads ? { noteListed: ports.channelSkuReads.noteListed } : {}),
       }),
       tcgplayerCsv,
       manualSync,
