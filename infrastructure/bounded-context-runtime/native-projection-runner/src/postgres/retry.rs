@@ -1,4 +1,10 @@
-use super::{Endpoints, Error, Projection, Session, lease::fenced, source::Source, target::Target};
+use super::{
+    Endpoints, Error, Projection, Session,
+    lease::fenced,
+    member::{Boxed, Member},
+    source::Source,
+    target::Target,
+};
 use crate::{Fact, pass::classify};
 use chase_sets_bounded_context_runtime::{
     ApplicationLease, BlockedStreamRetry, RetryBlockedStreamError, retry_blocked_stream,
@@ -37,26 +43,33 @@ pub async fn retry_fenced<P: Projection>(
     owner: &str,
     stream: &str,
 ) -> Result<Option<Retried>, Error> {
-    let config = P::REPLAY;
     if stream.is_empty() || stream.len() > STREAM_ID_LIMIT {
         return Err(Error::Identity);
     }
-    fenced(
-        config,
+    retry(Member::of(&projection), endpoints, owner, stream).await
+}
+
+fn retry<'a>(
+    member: Member<'a>,
+    endpoints: Endpoints<'a>,
+    owner: &'a str,
+    stream: &'a str,
+) -> Boxed<'a, Option<Retried>> {
+    Box::pin(fenced(
+        member.replay,
         endpoints,
         owner,
         async move |source, session, active, owner_id, token| {
-            retry_on(projection, source, session, active, owner_id, token, stream).await
+            retry_on(member, source, session, active, owner_id, token, stream).await
         },
-    )
-    .await
+    ))
 }
 
 /// The retry itself, on sessions already opened under the group lease: one
 /// subscription's projection and its own source. A group's retry runs the
 /// member whose checkpoint names the blocked stream's projection key.
-pub(super) async fn retry_on<P: Projection>(
-    projection: P,
+pub(super) async fn retry_on(
+    member: Member<'_>,
     source: &Source,
     session: Session,
     active: &dyn Fn() -> bool,
@@ -64,11 +77,11 @@ pub(super) async fn retry_on<P: Projection>(
     token: i64,
     stream: &str,
 ) -> WorkerLeaseWork<Result<Retried, Error>> {
-    let config = P::REPLAY;
+    let config = member.replay;
     if stream.is_empty() || stream.len() > STREAM_ID_LIMIT {
         return WorkerLeaseWork::Drained(Err(Error::Identity));
     }
-    let mut target = match open(session, active, projection).await {
+    let mut target = match open(session, active, member).await {
         Ok(t) => t.with_source(source),
         Err(e) => return WorkerLeaseWork::Drained(Err(e)),
     };
@@ -94,7 +107,7 @@ pub(super) async fn retry_on<P: Projection>(
             async |from, limit| source.stream(stream, from, limit).await,
             |e: &Fact| {
                 let kind = e.kind.as_str();
-                config.event_types.contains(&kind) && !P::UNHANDLED.contains(&kind)
+                config.event_types.contains(&kind) && !member.unhandled.contains(&kind)
             },
             |err| classify(&config, err),
             // Stop between events at half the pass deadline, as recovery does.
@@ -118,12 +131,12 @@ pub(super) async fn retry_on<P: Projection>(
     }
 }
 
-async fn open<'a, P: Projection>(
+async fn open<'a>(
     session: Session,
     active: &'a dyn Fn() -> bool,
-    projection: P,
-) -> Result<Target<'a, P>, Error> {
-    let config = P::REPLAY;
+    member: Member<'a>,
+) -> Result<Target<'a>, Error> {
+    let config = member.replay;
     let revision = i32::try_from(config.revision).map_err(|_| Error::Identity)?;
     if !active() {
         return Err(Error::Lease);
@@ -143,9 +156,9 @@ async fn open<'a, P: Projection>(
         .transpose()
         .map_err(|_| Error::Generation)?;
     match rebuilding {
-        None => Target::new(session, active, projection).await,
-        Some((Some(generation), Some(started_at))) if P::RESET.is_some() => {
-            Target::rebuilding(session, active, projection, generation, started_at).await
+        None => Target::new(session, active, member).await,
+        Some((Some(generation), Some(started_at))) if member.reset.is_some() => {
+            Target::rebuilding(session, active, member, generation, started_at).await
         }
         Some(_) => Err(Error::Generation),
     }

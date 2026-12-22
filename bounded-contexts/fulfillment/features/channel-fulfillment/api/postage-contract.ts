@@ -194,6 +194,8 @@ export type UnfinishedPostageBatch = Readonly<{
   packageCount: number;
   boughtCount: number;
   checkingCount: number;
+  /** Bought packages, from the last two weeks, that are not marked shipped. */
+  toShipCount: number;
   /** Its orders' references, in batch order. */
   orders: readonly string[];
 }>;
@@ -208,6 +210,17 @@ export type DocumentAddress = Readonly<{
   country: string;
 }>;
 
+/** How marking a shipped order on its channel stands. */
+export type SlipOrderChannel = Readonly<{
+  recordId: string;
+  providerKey: string;
+  /**
+   * `refused` can be tried again, and `reconnect` once the seller reconnects the channel. Nobody saw
+   * how `check` ended. The seller marks a `manual` order shipped on the channel.
+   */
+  state: "sending" | "sent" | "refused" | "reconnect" | "check" | "manual";
+}>;
+
 /** One package's slip: where it goes and, for each order it holds, that order's lines. No prices. */
 export type PackageSlip = Readonly<{
   /** The package's place in the batch, from 1. Labels and slips print in this order. */
@@ -218,6 +231,8 @@ export type PackageSlip = Readonly<{
   orders: readonly Readonly<{
     externalOrderReference: string;
     lines: readonly Readonly<{ itemTitle: string; quantity: number }>[];
+    /** Only once the package shipped. */
+    channel?: SlipOrderChannel;
   }>[];
   state: PackageState;
   labelUrl?: string;
@@ -229,6 +244,9 @@ export type PackageSlip = Readonly<{
   packageVersion?: number;
   packingState?: "awaiting-packing" | "packing" | "packed";
   shipped?: boolean;
+  /** It has a real label and is not marked shipped yet. */
+  canShip?: true;
+  trackingNumber?: string;
 }>;
 
 /**
@@ -263,6 +281,8 @@ export type PostageDocuments = Readonly<{
   labelsReady: boolean;
   /** Packages whose orders can no longer be read, so they have no slip here. */
   omittedCount: number;
+  /** Shipped orders here whose channel still needs the seller to mark them shipped. */
+  toMarkShippedCount: number;
   packages: readonly PackageSlip[];
   /** The bought labels as one PDF per size and provider mode, in package order; empty groups are left out. */
   sheets: readonly LabelSheetSummary[];

@@ -274,6 +274,7 @@ function validChannelsCandidate(
       select: vi.fn<NonNullable<ChannelsServices["ebaySellerSetup"]>["select"]>(),
     } satisfies ChannelsServices["ebaySellerSetup"],
     ebayOrders: {
+      sendDueShipments: vi.fn<ChannelsServices["ebayOrders"]["sendDueShipments"]>(),
       readDueOrders: vi.fn<ChannelsServices["ebayOrders"]["readDueOrders"]>(),
       salesStatus: vi.fn<ChannelsServices["ebayOrders"]["salesStatus"]>(),
       answerOrder: vi.fn<ChannelsServices["ebayOrders"]["answerOrder"]>(),

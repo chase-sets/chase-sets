@@ -8,12 +8,15 @@
 //! generation once no member's stream is blocked.
 use super::{
     Endpoint, Error, Handler, Retried,
-    group::{GroupRebuild, GroupRetry, MemberPass, Members, valid},
+    group::{
+        GroupRebuild, GroupRetry, MemberPass, Members, replay_round, retry_member, settle, valid,
+    },
     lease::fenced_sources,
+    member::{Boxed, Member},
     recovery::{Request, prepare},
     retry::STREAM_ID_LIMIT,
 };
-use crate::recovery::Step;
+use crate::{Replay, recovery::Step};
 use chase_sets_platform_runtime::WorkerLeaseWork;
 use std::time::{Duration, Instant};
 
@@ -89,8 +92,33 @@ pub async fn recover_group_fenced<M: Members>(
     {
         return Err(Error::Identity);
     }
-    let config = M::REPLAYS[0];
-    fenced_sources(
+    let members = members.members();
+    recover(
+        &members,
+        M::REPLAYS,
+        sources,
+        target,
+        control,
+        owner,
+        request,
+    )
+    .await
+}
+
+fn recover<'a>(
+    members: &'a [Member<'a>],
+    replays: &'static [Replay],
+    sources: &'a [Endpoint<'a>],
+    target: Endpoint<'a>,
+    control: Endpoint<'a>,
+    owner: &'a str,
+    request: Request,
+) -> Boxed<'a, Option<GroupRecovered>> {
+    let Some(&first) = members.first() else {
+        return Box::pin(async { Err(Error::Identity) });
+    };
+    let config = first.replay;
+    Box::pin(fenced_sources(
         config,
         sources,
         target,
@@ -104,9 +132,9 @@ pub async fn recover_group_fenced<M: Members>(
                     step,
                 }))
             };
-            let reset = async |handler: &mut Handler<'_>| members.reset_group(handler).await;
+            let reset = async |handler: &mut Handler<'_>| first.reset(handler).await;
             let (step, started_at) =
-                match prepare(M::REPLAYS, &session, active, token, request, reset).await {
+                match prepare(replays, &session, active, token, request, reset).await {
                     Ok(prepared) => prepared,
                     Err(Error::Drain) => {
                         return WorkerLeaseWork::DrainUnconfirmed(Err(Error::Drain));
@@ -141,14 +169,14 @@ pub async fn recover_group_fenced<M: Members>(
                         started_at: &started_at,
                     };
                     let began = Instant::now();
-                    let round = match members.replay_round(rebuild(session)).await {
+                    let round = match replay_round(members, rebuild(session)).await {
                         (Ok(round), _) => round,
                         (Err(e), drained) => return Err((e, drained)),
                     };
                     longest = longest.max(began.elapsed());
                     accumulate(&mut totals, round.members);
                     if round.idle {
-                        return match members.settle(rebuild(round.session)).await {
+                        return match settle(members, rebuild(round.session)).await {
                             (Ok(()), _) => Ok(GroupRecovery::Completed { members: totals }),
                             (Err(e), drained) => Err((e, drained)),
                         };
@@ -166,8 +194,7 @@ pub async fn recover_group_fenced<M: Members>(
                 _ => WorkerLeaseWork::DrainUnconfirmed(Err(Error::Drain)),
             }
         },
-    )
-    .await
+    ))
 }
 
 /// An operator's retry of one blocked stream of the member whose checkpoint is
@@ -193,27 +220,38 @@ pub async fn retry_group_fenced<M: Members>(
     {
         return Err(Error::Identity);
     }
-    fenced_sources(
-        M::REPLAYS[0],
+    let members = members.members();
+    retry(&members, index, sources, target, control, owner, stream).await
+}
+
+fn retry<'a>(
+    members: &'a [Member<'a>],
+    index: usize,
+    sources: &'a [Endpoint<'a>],
+    target: Endpoint<'a>,
+    control: Endpoint<'a>,
+    owner: &'a str,
+    stream: &'a str,
+) -> Boxed<'a, Option<Retried>> {
+    let Some(first) = members.first() else {
+        return Box::pin(async { Err(Error::Identity) });
+    };
+    Box::pin(fenced_sources(
+        first.replay,
         sources,
         target,
         control,
         owner,
         async move |sources, session, active, owner_id, token| {
-            members
-                .retry_member(
-                    index,
-                    GroupRetry {
-                        sources,
-                        session,
-                        active,
-                        owner: owner_id,
-                        token,
-                        stream,
-                    },
-                )
-                .await
+            let retry = GroupRetry {
+                sources,
+                session,
+                active,
+                owner: owner_id,
+                token,
+                stream,
+            };
+            retry_member(members, index, retry).await
         },
-    )
-    .await
+    ))
 }

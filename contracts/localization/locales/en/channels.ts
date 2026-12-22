@@ -20,7 +20,8 @@ export const channelsEnglishTranslations = {
   "channels.ebay.allows.inventoryRead": "Read your eBay inventory",
   "channels.ebay.allows.inventory": "Read and update your eBay inventory and listings",
   "channels.ebay.allows.listings": "See all your active listings, so nothing is listed twice",
-  "channels.ebay.allows.orders": "See your eBay orders, so an item sold there leaves your stock here",
+  "channels.ebay.allows.orders":
+    "See your eBay orders, so an item sold there leaves your stock here, and mark them shipped",
   "channels.ebay.permissions": "Exact eBay permissions",
   "channels.ebay.staysPaused": "Renewing access doesn’t resume a paused connection.",
   "channels.ebay.connect": "Continue to eBay",

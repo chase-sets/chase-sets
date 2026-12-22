@@ -40,7 +40,7 @@ import {
   type NotBoughtReason,
 } from "../domain/postage";
 import type { ChannelRecordEntry } from "../read-model/pick-orders";
-import type { ChannelPackageReadModel } from "../read-model/package-projection";
+import type { ChannelPackagePage } from "../read-model/package-projection";
 import type { PickAccess } from "../read-model/pick-queue";
 import { t } from "../ui/localization/translator";
 import {
@@ -66,6 +66,7 @@ import type {
   PostagePackageView,
   PostagePreview,
   LabelSheetSummary,
+  SlipOrderChannel,
   UnfinishedPostageBatch,
 } from "./postage-contract";
 
@@ -105,12 +106,13 @@ type Deps = Readonly<{
   /** Reads the addresses a channel keeps. Without it, those orders get no label here. */
   shipTo?: ChannelAddressPort["channelShipToResolver"];
   /**
-   * The ids of the seller's confirmed batches in this tenant that still have a package whose
-   * purchase is not closed, newest first. Closed batches are left out before the limit applies.
+   * The seller's confirmed batches in this tenant that still have a package whose purchase is not
+   * closed, or bought packages not yet marked shipped, newest first. The rest are left out before
+   * the limit applies.
    */
   unfinishedBatches?: (
     input: Readonly<{ tenantId: string; accountId: string; limit: number }>,
-  ) => Promise<readonly string[]>;
+  ) => Promise<readonly Readonly<{ id: string; toShipCount: number }>[]>;
   queue?: PostageQueue;
   /**
    * Plans one package for orders that share it, as each order's own package is planned, or null
@@ -123,9 +125,7 @@ type Deps = Readonly<{
     recordIds: readonly string[],
     includeDispatched?: boolean,
   ) => Promise<readonly ChannelRecordEntry[]>;
-  packageState?: (
-    packageIds: readonly string[],
-  ) => Promise<ReadonlyMap<string, Pick<ChannelPackageReadModel, "version" | "packing" | "dispatchedAt">>>;
+  packageState?: (packageIds: readonly string[]) => Promise<ReadonlyMap<string, ChannelPackagePage>>;
   now?: () => Date;
   /** How long one request keeps starting purchases before it answers with progress. */
   budgetMs?: number;
@@ -349,7 +349,7 @@ const unfinishedBatchLimit = 5;
 const unfinishedCandidateLimit = 20;
 
 /** Runs `run` over the items, at most `limit` at once. Once `stopped` says so, no new item starts. */
-async function mapLimit<T, R>(
+export async function mapLimit<T, R>(
   items: readonly T[],
   limit: number,
   run: (item: T) => Promise<R>,
@@ -546,6 +546,24 @@ function printed(
 ): DocumentAddress {
   const { name, line1, line2, city, state, postalCode, country } = address;
   return { name, line1, ...(line2 ? { line2 } : {}), city, state, postalCode, country };
+}
+
+/** How marking one order shipped on its channel stands, once its package has shipped. */
+function onChannel(
+  record: Pick<ChannelFulfillmentRecordSnapshot, "channelFulfillmentRecordId" | "providerKey">,
+  page: ChannelPackagePage | undefined,
+): { channel?: SlipOrderChannel } {
+  const recordId = record.channelFulfillmentRecordId;
+  const last = page?.members.find((member) => member.recordId === recordId)?.writeBacks.at(-1);
+  if (!page?.dispatchedAt || !last) return {};
+  const refusals: Readonly<Record<string, SlipOrderChannel["state"]>> = {
+    "permission-needed": "reconnect",
+    // The connection that sold it is gone, and connecting again makes a new one.
+    "not-connected": "manual",
+  };
+  const states = { pending: "sending", applied: "sent", "not-sent": "manual", unknown: "check" } as const;
+  const state = last.state === "rejected" ? (refusals[last.reason ?? ""] ?? "refused") : states[last.state];
+  return { channel: { recordId, providerKey: record.providerKey, state } };
 }
 
 /**
@@ -1447,16 +1465,16 @@ export function createChannelPostage(deps: Deps) {
     };
   }
 
-  /** The seller's batches that still need them: some labels not bought yet, or being checked. */
+  /** The seller's batches that still need them: labels to buy or check, or packages to mark shipped. */
   async function unfinished(access: PickAccess, context: EventStoreContext): Promise<UnfinishedPostageBatch[]> {
     if (!deps.unfinishedBatches) return [];
-    const ids = await deps.unfinishedBatches({
+    const batches = await deps.unfinishedBatches({
       tenantId: context.tenantId,
       accountId: access.accountId,
       limit: unfinishedCandidateLimit,
     });
     const found: UnfinishedPostageBatch[] = [];
-    for (const id of ids) {
+    for (const { id, toShipCount } of batches) {
       if (found.length >= unfinishedBatchLimit) break;
       // A batch that cannot be read whole is stopped: it is not offered to continue, and it does not
       // keep the seller's other batches from being listed.
@@ -1466,12 +1484,13 @@ export function createChannelPostage(deps: Deps) {
       });
       if (!frozen || frozen === "foreign") continue;
       const state = await progress(frozen, access);
-      if (state.done && !state.checkingCount) continue;
+      if (state.done && !state.checkingCount && !toShipCount) continue;
       found.push({
         attempt: frozen.attempt,
         packageCount: state.packageCount,
         boughtCount: state.boughtCount,
         checkingCount: state.checkingCount,
+        toShipCount,
         orders: frozen.packages.flatMap((pkg) => pkg.orders.map((order) => order.externalOrderReference)),
       });
     }
@@ -1637,13 +1656,14 @@ export function createChannelPostage(deps: Deps) {
       const byId = new Map(entries.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
       const packageStates = deps.packageState
         ? await deps.packageState(frozen.packages.map((pkg) => pkg.recordId))
-        : new Map<string, Pick<ChannelPackageReadModel, "version" | "packing" | "dispatchedAt">>();
+        : new Map<string, ChannelPackagePage>();
       const slips = await mapLimit([...frozen.packages.entries()], concurrency * 2, async ([index, pkg]) => {
         const members = pkg.orders.map((order) => byId.get(order.recordId));
         if (members.some((member) => !member)) return null;
         const records = members.map((member) => member!.record);
         const lead = records[0]!;
         const bought = state.packages[index]!;
+        const page = packageStates.get(pkg.recordId);
         const test = bought.labelUrl !== undefined && purchases.get(pkg.recordId)?.provider_mode !== "production";
         const slip: PackageSlip = {
           number: index + 1,
@@ -1652,15 +1672,20 @@ export function createChannelPostage(deps: Deps) {
           orders: records.map((record) => ({
             externalOrderReference: record.externalOrderReference,
             lines: record.lines.map(({ itemTitle, quantity }) => ({ itemTitle, quantity })),
+            ...onChannel(record, page),
           })),
           state: bought.state,
           ...(bought.labelUrl ? { labelUrl: bought.labelUrl } : {}),
           ...(test ? { testLabel: true } : {}),
           labelSize: labelSheetSize(pkg.mailpiece),
           packageId: pkg.recordId,
-          packageVersion: packageStates.get(pkg.recordId)?.version ?? 0,
-          packingState: packageStates.get(pkg.recordId)?.packing ?? "awaiting-packing",
-          shipped: Boolean(packageStates.get(pkg.recordId)?.dispatchedAt),
+          packageVersion: page?.version ?? 0,
+          packingState: page?.packing ?? "awaiting-packing",
+          shipped: Boolean(page?.dispatchedAt),
+          ...(bought.state === "bought" && bought.providerMode === "production" && !page?.dispatchedAt
+            ? { canShip: true }
+            : {}),
+          ...(page?.trackingIdentifier ? { trackingNumber: page.trackingIdentifier } : {}),
         };
         return slip;
       });
@@ -1705,6 +1730,9 @@ export function createChannelPostage(deps: Deps) {
         testLabelCount: packages.filter((slip) => slip.testLabel).length,
         labelsReady: !omittedCount && labelCount === packages.length,
         omittedCount,
+        toMarkShippedCount: packages
+          .flatMap((slip) => slip.orders)
+          .filter(({ channel }) => channel && channel.state !== "sending" && channel.state !== "sent").length,
         packages,
         sheets,
       };

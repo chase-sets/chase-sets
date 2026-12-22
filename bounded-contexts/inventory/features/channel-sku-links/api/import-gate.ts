@@ -75,7 +75,8 @@ function channelSkuImportGateOf<Reference extends ChannelSkuImportReference>(
       return {
         kind: "held",
         reference,
-        reason: link.state === "matching" ? "matching" : channelSkuHeldReason(link.reason, fallback),
+        // Nothing is being read for a matching SKU the Catalog cannot name, so it is not in the catalog.
+        reason: link.state === "matching" && link.readable ? "matching" : channelSkuHeldReason(link.reason, fallback),
       };
     }
     // Two of the row's SKUs matched to different products prove neither.

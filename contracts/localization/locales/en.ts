@@ -3823,7 +3823,7 @@ export const englishTranslations = {
   "channels.ebay.allows.inventory": "Read and update your eBay inventory and listings",
   "channels.ebay.allows.inventoryRead": "Read your eBay inventory",
   "channels.ebay.allows.listings": "See all your active listings, so nothing is listed twice",
-  "channels.ebay.allows.orders": "See your eBay orders, so an item sold there leaves your stock here",
+  "channels.ebay.allows.orders": "See your eBay orders, so an item sold there leaves your stock here, and mark them shipped",
   "channels.ebay.allows.policies": "Read your shipping, payment and return policies",
   "channels.ebay.awaiting": "Complete consent on eBay. You will return here when you finish.",
   "channels.ebay.back": "Back to channels",

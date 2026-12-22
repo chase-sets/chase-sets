@@ -66,6 +66,18 @@ async function inspectPhone(page, problems, label) {
   check(small.length === 0, `${label}: every control is at least 40 px tall (${small.join(", ") || "all"})`);
 }
 
+async function recordLoadingEvidence(page, label) {
+  const evidence = await page.evaluate(() => {
+    const [navigation] = performance.getEntriesByType("navigation");
+    return {
+      domContentLoadedMs: navigation?.domContentLoadedEventEnd ?? null,
+      busy: document.querySelector("main")?.getAttribute("aria-busy") ?? null,
+    };
+  });
+  check(evidence.domContentLoadedMs !== null, `${label}: loading evidence has navigation timing`);
+  console.log("Loading evidence:", label, JSON.stringify(evidence));
+}
+
 const terminal = (status) => ["resolved", "closed", "cancelled"].includes(status);
 
 /** Who acts next, as the API's participantPolicy says. */
@@ -104,6 +116,7 @@ for (const javaScriptEnabled of [true, false]) {
     const role =
       request.buyer_account_id === account ? "buyer" : request.seller_account_id === account ? "seller" : null;
     const answer = await page.goto(`${base}/account/support/${id}`);
+    await recordLoadingEvidence(page, `${label}: ${id}`);
     if (!role) {
       check(
         answer?.status() === 404,
@@ -154,6 +167,7 @@ for (const javaScriptEnabled of [true, false]) {
   }
   const seenBefore = problems.length;
   const missing = await page.goto(`${base}/account/support/sup_does_not_exist`);
+  await recordLoadingEvidence(page, `${label}: missing`);
   check(missing?.status() === 404, `${label}: a case that does not exist is Not found (${missing?.status()})`);
   // The browser logs that page's own 404 as an error; anything else it logs still counts.
   const logged = [

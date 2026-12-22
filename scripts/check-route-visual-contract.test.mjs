@@ -52,6 +52,7 @@ describe("route visual contract", () => {
       readFileSync(path.resolve("packages/design-system/ROUTE_VISUAL_CONTRACT.json"), "utf8"),
     );
     for (const route of contract.routes) {
+      expect(route.stateEvidence.loading).toContain("recordLoadingEvidence");
       expect(route.stateEvidence.ready.length).toBeGreaterThan(0);
       for (const [state, markers] of Object.entries(route.stateEvidence)) {
         expect(["loading", "ready", "empty", "error"]).toContain(state);

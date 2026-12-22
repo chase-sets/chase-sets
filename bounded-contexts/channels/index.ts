@@ -191,6 +191,7 @@ import { createOutboundSyncRuntime } from "./features/outbound-sync/api/runtime"
 import { outboundOperationBudgetPolicy } from "./features/outbound-sync/domain/policy";
 import { createChannelListingPublicationOutcomeRecorder } from "./features/outbound-sync/integrations/listing-composition";
 import { outboundSyncSchemaMigrations, outboundSyncSchemaSql } from "./features/outbound-sync/read-model/schema";
+import { reportTrackingWriteBack } from "./features/outbound-sync/api/report-tracking-writeback";
 import { buildTrackingWriteBackProjectionHandlers } from "./features/outbound-sync/read-model/tracking-writeback-projection";
 import { outboundWriteBackRetentionExemptions } from "./features/outbound-sync/read-model/retention-policy";
 import { createTcgplayerCsvRuntime } from "./features/tcgplayer-csv/api/runtime";
@@ -480,37 +481,19 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
               : outcome.kind === "rejected"
                 ? outcome.reason
                 : outcome.reason;
-          await eventStore.appendToStreamInTransaction(db, {
-            streamId: `channels.tracking-writeback-${operation.operationId}`,
-            expectedVersion: "no_stream",
-            wakeSourceContextName: "channels",
-            context: {
-              tenantId: operation.tenantId as EventStoreContext["tenantId"],
-              audit: {
-                performedByUserId: "usr_channels_worker",
-                forAccountId: operation.sellerAccountId as EventStoreContext["audit"]["forAccountId"],
-              },
-            },
-            events: [
-              {
-                eventType: "channels.tracking-writeback.reported",
-                payload: {
-                  operationId: operation.operationId,
-                  connectionId: operation.connectionId,
-                  sellerAccountId: operation.sellerAccountId,
-                  packageId: operation.packageId,
-                  recordId: operation.recordId,
-                  externalOrderReference: operation.externalOrderReference,
-                  labelReference: operation.payload.labelReference,
-                  attemptKey: operation.payload.attemptKey,
-                  kind:
-                    operation.operationKind === "tcgplayer-ship-without-tracking" ? "shipped-no-tracking" : "tracking",
-                  state,
-                  ...(reason ? { reason } : {}),
-                  occurredAt: at,
-                },
-              },
-            ],
+          await reportTrackingWriteBack(eventStore, db, operation.tenantId, {
+            operationId: operation.operationId,
+            connectionId: operation.connectionId,
+            sellerAccountId: operation.sellerAccountId,
+            packageId: operation.packageId,
+            recordId: operation.recordId,
+            externalOrderReference: operation.externalOrderReference,
+            labelReference: operation.payload.labelReference,
+            attemptKey: operation.payload.attemptKey,
+            kind: operation.operationKind === "tcgplayer-ship-without-tracking" ? "shipped-no-tracking" : "tracking",
+            state,
+            ...(reason ? { reason } : {}),
+            occurredAt: at,
           });
         },
         claimedReservationRunSettlement: createTcgplayerClaimedReservationRunSettlementPort(eventStore),

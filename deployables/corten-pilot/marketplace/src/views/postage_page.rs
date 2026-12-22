@@ -225,7 +225,16 @@ fn Choose<'a>(t: Pilot, input: &'a PostageInput, choice: &'a Choice, can_buy: bo
                         if batch.checking_count > 0 {
                             <span class={Badge}>{t.postage_checking_count(batch.checking_count)}</span>
                         }
-                        <a href={url::Postage{batch:Some(&batch.attempt)}}>{t.postage_open_batch()}</a>
+                        <div class={Tools}>
+                            if can_buy && batch.to_ship_count > 0 {
+                                <a
+                                    href={url::PostageDocuments{batch:Some(&batch.attempt),format:None}.at(super::batch_documents_page::ShipPackagesId)}
+                                >
+                                    {t.postage_to_ship(batch.to_ship_count)}
+                                </a>
+                            }
+                            <a href={url::Postage{batch:Some(&batch.attempt)}}>{t.postage_open_batch()}</a>
+                        </div>
                     </div>
                 }
             </section>

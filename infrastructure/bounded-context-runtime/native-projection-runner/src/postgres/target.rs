@@ -1,4 +1,4 @@
-use super::{Error, Handler, Projection, Session, handler::OnRejection, source::Source};
+use super::{Error, Handler, Session, handler::OnRejection, member::Member, source::Source};
 use crate::{Cascades, Fact, recovery};
 use chase_sets_bounded_context_runtime::*;
 use std::collections::HashSet;
@@ -11,9 +11,9 @@ enum State {
     Open,
     Uncertain,
 }
-pub(crate) struct Target<'a, P> {
+pub(crate) struct Target<'a> {
     session: Session,
-    projection: P,
+    member: Member<'a>,
     generation_sql: String,
     begin_sql: String,
     deadline: Option<Instant>,
@@ -29,35 +29,29 @@ pub(crate) struct Target<'a, P> {
     /// The write the last rejected fact's handler left for its quarantine.
     on_rejection: Option<OnRejection>,
 }
-impl<'a, P: Projection> Target<'a, P> {
+impl<'a> Target<'a> {
     pub(super) async fn new(
         session: Session,
         active: &'a dyn Fn() -> bool,
-        projection: P,
+        member: Member<'a>,
     ) -> Result<Self, Error> {
-        let generation_sql = P::REPLAY.generation_sql().ok_or(Error::Identity)?;
-        Self::open(session, active, projection, generation_sql, None).await
+        let generation_sql = member.replay.generation_sql().ok_or(Error::Identity)?;
+        Self::open(session, active, member, generation_sql, None).await
     }
     /// A target fenced on this revision's unfinished rebuild, `generation`
     /// started at `started_at`, instead of the active one.
     pub(super) async fn rebuilding(
         session: Session,
         active: &'a dyn Fn() -> bool,
-        projection: P,
+        member: Member<'a>,
         generation: i64,
         started_at: String,
     ) -> Result<Self, Error> {
-        let generation_sql = P::REPLAY
+        let generation_sql = member
+            .replay
             .rebuilding_generation_sql()
             .ok_or(Error::Identity)?;
-        let target = Self::open(
-            session,
-            active,
-            projection,
-            generation_sql,
-            Some(started_at),
-        )
-        .await?;
+        let target = Self::open(session, active, member, generation_sql, Some(started_at)).await?;
         if target.generation != generation {
             return Err(Error::Generation);
         }
@@ -66,28 +60,30 @@ impl<'a, P: Projection> Target<'a, P> {
     async fn open(
         session: Session,
         active: &'a dyn Fn() -> bool,
-        projection: P,
+        member: Member<'a>,
         generation_sql: String,
         started_at: Option<String>,
     ) -> Result<Self, Error> {
         // The incumbent applies a reaction's events one to a transaction, with
         // no cascades: each ledger row holds one event's own positions.
-        if P::REACTION
-            && (P::REPLAY.checkpoint_stride.get() != 1
-                || !matches!(P::REPLAY.cascades, Cascades::Disabled))
+        if member.reaction
+            && (member.replay.checkpoint_stride.get() != 1
+                || !matches!(member.replay.cascades, Cascades::Disabled))
         {
             return Err(Error::Identity);
         }
         // An incomplete cascade would run its event's command again.
-        if P::SIGNALS && (P::REACTION || !matches!(P::REPLAY.cascades, Cascades::Disabled)) {
+        if member.signals
+            && (member.reaction || !matches!(member.replay.cascades, Cascades::Disabled))
+        {
             return Err(Error::Identity);
         }
         let generation = Self::generation(&session, &generation_sql, started_at.as_deref()).await?;
         Ok(Self {
             session,
-            projection,
+            member,
             generation_sql,
-            begin_sql: P::REPLAY.begin_sql(),
+            begin_sql: member.replay.begin_sql(),
             deadline: None,
             state: State::Idle,
             generation,
@@ -117,6 +113,9 @@ impl<'a, P: Projection> Target<'a, P> {
             .filter(|g| *g > 0)
             .ok_or(Error::Generation)
     }
+    pub(crate) fn member(&self) -> Member<'a> {
+        self.member
+    }
     pub fn drained(&self) -> bool {
         self.state == State::Idle
     }
@@ -138,7 +137,7 @@ impl<'a, P: Projection> Target<'a, P> {
         self.session
             .db
             .client()
-            .query_one(recovery::BLOCKED, &[&P::REPLAY.checkpoint])
+            .query_one(recovery::BLOCKED, &[&self.member.replay.checkpoint])
             .await
             .map_err(|_| Error::Database)?
             .try_get(0)
@@ -187,7 +186,9 @@ impl<'a, P: Projection> Target<'a, P> {
             return Err(Error::State);
         }
         self.state = State::Uncertain;
-        self.deadline = P::REPLAY
+        self.deadline = self
+            .member
+            .replay
             .transaction_seconds
             .map(|seconds| Instant::now() + Duration::from_secs(seconds.get().into()));
         self.session
@@ -207,7 +208,7 @@ impl<'a, P: Projection> Target<'a, P> {
         {
             return Err(Error::Generation);
         }
-        if load_checkpoint_recovery_state(P::REPLAY.checkpoint, async |s, k| {
+        if load_checkpoint_recovery_state(self.member.replay.checkpoint, async |s, k| {
             self.recovery(s, k).await
         })
         .await
@@ -255,10 +256,10 @@ impl<'a, P: Projection> Target<'a, P> {
     /// group's subscriptions (`checkpoints`, this target's among them): refused
     /// while any of their streams is blocked, as the incumbent's rebuild is.
     pub(super) async fn settle_rebuild(&mut self, checkpoints: &[&str]) -> Result<(), Error> {
-        let config = P::REPLAY;
+        let config = self.member.replay;
         let revision = i32::try_from(config.revision).map_err(|_| Error::Identity)?;
         let started_at = self.started_at.clone().ok_or(Error::State)?;
-        let complete = P::RESET.ok_or(Error::Identity)?.complete_sql();
+        let complete = self.member.reset.ok_or(Error::Identity)?.complete_sql();
         if !checkpoints.contains(&config.checkpoint) {
             return Err(Error::Identity);
         }
@@ -359,7 +360,7 @@ impl<'a, P: Projection> Target<'a, P> {
         if self.state != State::Open {
             return Err(Error::State);
         }
-        let allowance = match P::REPLAY.cascades {
+        let allowance = match self.member.replay.cascades {
             _ if shared_page => 0,
             Cascades::Bounded { budget } => budget.get().saturating_sub(self.pass_refreshed),
             _ => 0,
@@ -369,14 +370,14 @@ impl<'a, P: Projection> Target<'a, P> {
             self.active,
             self.deadline,
             &row.id,
-            &P::REPLAY,
+            &self.member.replay,
             bounded,
         )
         .with_allowance(allowance)
         .with_source(self.source.map(|s| (s, row)))
-        .reacting(P::REACTION)
-        .signalling(P::SIGNALS);
-        let applied = self.projection.apply(&mut handler, row).await;
+        .reacting(self.member.reaction)
+        .signalling(self.member.signals);
+        let applied = self.member.apply(&mut handler, row).await;
         let refreshed = handler.refreshed();
         // A fact that applies clears nothing: the facts before a page's first
         // rejection are applied again, alone, before that rejection is
@@ -389,7 +390,7 @@ impl<'a, P: Projection> Target<'a, P> {
         result
     }
 }
-impl<P: Projection> SubscriptionApplicationTransaction<Fact> for Target<'_, P> {
+impl SubscriptionApplicationTransaction<Fact> for Target<'_> {
     type Error = Error;
     async fn begin(&mut self) -> Result<(), Error> {
         self.start().await
@@ -488,7 +489,7 @@ impl<P: Projection> SubscriptionApplicationTransaction<Fact> for Target<'_, P> {
         })
     }
 }
-impl<P: Projection> SubscriptionStreamTarget<Fact> for Target<'_, P> {
+impl SubscriptionStreamTarget<Fact> for Target<'_> {
     async fn read_blocked_stream(
         &mut self,
         s: &'static str,
@@ -527,7 +528,7 @@ impl<P: Projection> SubscriptionStreamTarget<Fact> for Target<'_, P> {
         self.write(s, &[&k, &id, &pos, &version]).await
     }
 }
-impl<P: Projection> SubscriptionStreamRetryTarget<Fact> for Target<'_, P> {
+impl SubscriptionStreamRetryTarget<Fact> for Target<'_> {
     async fn applied_events(
         &mut self,
         s: &'static str,
@@ -572,7 +573,7 @@ impl<P: Projection> SubscriptionStreamRetryTarget<Fact> for Target<'_, P> {
         r
     }
 }
-impl<P: Projection> SubscriptionBatchTarget<Fact> for Target<'_, P> {
+impl SubscriptionBatchTarget<Fact> for Target<'_> {
     async fn blocked_streams(
         &mut self,
         s: &'static str,
@@ -614,7 +615,7 @@ impl<P: Projection> SubscriptionBatchTarget<Fact> for Target<'_, P> {
         self.project(e, bounded, shared_page).await
     }
 }
-impl<P: Projection> SubscriptionPoisonTarget<Fact> for Target<'_, P> {
+impl SubscriptionPoisonTarget<Fact> for Target<'_> {
     async fn upsert_poison_event(
         &mut self,
         s: &'static str,
@@ -653,7 +654,7 @@ impl<P: Projection> SubscriptionPoisonTarget<Fact> for Target<'_, P> {
         self.write(s, &[&k, &id, &pos, &ver]).await
     }
 }
-impl<P: Projection> SubscriptionPageTarget<Fact> for Target<'_, P> {
+impl SubscriptionPageTarget<Fact> for Target<'_> {
     async fn write_checkpoint(&mut self, op: CheckpointOperation<'_>) -> Result<u64, Error> {
         let s = op.statement();
         match op {
@@ -685,8 +686,8 @@ impl<P: Projection> SubscriptionPageTarget<Fact> for Target<'_, P> {
         event: &str,
     ) -> Result<Option<f64>, Error> {
         self.guard()?;
-        if matches!(P::REPLAY.cascades, Cascades::Disabled)
-            && P::REPLAY.checkpoint_stride.get() != 1
+        if matches!(self.member.replay.cascades, Cascades::Disabled)
+            && self.member.replay.checkpoint_stride.get() != 1
         {
             return Err(Error::State);
         }

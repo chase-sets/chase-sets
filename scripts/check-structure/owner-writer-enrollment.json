@@ -995,6 +995,17 @@
       "reason": "Fulfillment observation facts do not append canonical Connection events."
     },
     {
+      "file": "bounded-contexts/channels/features/outbound-sync/api/report-tracking-writeback.ts",
+      "symbol": "reportTrackingWriteBack",
+      "sink": "eventStore.appendToStreamInTransaction",
+      "ordinal": 1,
+      "keys": [],
+      "disposition": "excluded",
+      "sourceSymbol": "bounded-contexts/channels/features/outbound-sync/api/report-tracking-writeback.ts::reportTrackingWriteBack",
+      "foldTest": "bounded-contexts/channels/features/connections/api/versioned-connection-authority.test.ts::excludes sibling facts and credentials from the canonical Connection fold",
+      "reason": "Tracking write-back results do not append canonical Connection events."
+    },
+    {
       "file": "bounded-contexts/channels/features/outbound-sync/ui/operation-log-navigation.ts",
       "symbol": "pageHref",
       "sink": "query.append",

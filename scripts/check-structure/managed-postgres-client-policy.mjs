@@ -261,10 +261,10 @@ const projectionRunner = {
       "59ad24e552945f692ba38aad575d8851043b94449e282a4c2e8e768d33e749f2",
   },
   consumers: {
-    "src/postgres/recovery.rs": "a771a2fcf04a7fc967302b84dffef77a53225c781b2ad09d1f3c67b1f5fd8568",
-    "src/postgres/retry.rs": "195965d9a0af458a458f4ea68d3c4beb87b7ee7932175c85adf839ef9bdf8d63",
-    "src/pass.rs": "6447d309c740fa7b4c71fe02ca7b698b405611177fd630a7a9239a45f5fa4264",
-    "src/postgres.rs": "08831f2204111ad62b53b047d987a209e6b85b16f9a5adc3ac20ddf27808565d",
+    "src/postgres/recovery.rs": "35f39e3beb554bf3fc09312056c136dcf6983c7d5718270de13b84a3d322481a",
+    "src/postgres/retry.rs": "9039639cfbf79b680c96260b566994b995a7662a97d38a536e457dee211a6b98",
+    "src/pass.rs": "8f9e6d7a35536e5be5d72229637e89cbf70eb9bd7ad1f205426d90f0c2dbb8fc",
+    "src/postgres.rs": "b969e4844b79de6aa9826524f4d539f6aa71ad3fa259048a2b5e7ba1c7ad8886",
     // Census only: copies a group's reference tables from a read-only source into the target.
     "src/postgres/reference.rs": "0316bfe7ff1db614f28c4f4817d1292627c5c448dbb584d96d2022a694918d93",
     "src/postgres/row.rs": "f69e4ffc24f9bd412e7b0ef05548bb7cf227fcfc4c393927f91dea8f6af00ea2",
@@ -272,12 +272,14 @@ const projectionRunner = {
     "src/postgres/measures.rs": "cfbb4870c477e639bc22452a2042080c614ff66208d30d24a5331c2eebe28d13",
     "src/postgres/realtime.rs": "9d4f56cc830f38fa2f2822738b3870a42afa1b307395896f88ba49e7d9443e97",
     "src/postgres/source.rs": "070a19d56d6aa1298a91d42164b74e9707055a48d66c145b00b1cd81c1af6ea0",
-    "src/postgres/target.rs": "47c32e8205bdd2741b916ca5328376ea1be9f714408a35d06ffb569c222a983c",
-    "src/postgres/lease.rs": "0e10b6e4c33066d44a4c76f2e49da8e2804eab46bcc07c99900fd8429a20557e",
+    // A projection's constants and handlers without its type.
+    "src/postgres/member.rs": "55e63e60129f6e3b5956d48bf1765e68b145bbab64f9ba702534ccd6e12fa60f",
+    "src/postgres/target.rs": "58d933128ddfd920818e1a320b6cc892e6189ad1fb956f30f1cff754eead749f",
+    "src/postgres/lease.rs": "4c1617deccfe400938e8138d6a4a5ec6019305bff57e91c60e792750722ebfac",
     // Runs a group's member subscriptions under its one lease.
-    "src/postgres/group.rs": "1f965af16042c76396f91eac29ed6a1c93b6ad6d51925a0232ceb88679fd684f",
+    "src/postgres/group.rs": "2ba89ea8d6e02896d4a696f4bd50cd20e60f807660d87eec22e1fcae26647f53",
     // Recovers and retries a group's member subscriptions under its one lease.
-    "src/postgres/group_recovery.rs": "38e245506faaf28deb7625a1e344334e89305a039ad86da8141f509941acb9e8",
+    "src/postgres/group_recovery.rs": "32cdff18b2eff419b26eccd19892ea157e965da48dc0f9d61621643f8662e26f",
     // A reaction's read of one target stream and its append to it.
     "src/postgres/append.rs": "f048276dc65fe138f95725c755ae32def77b306d4ca51ba3281d089a4770cd8e",
     "src/postgres/handler.rs": "25c6151c472913fd19ca2be39ad912fe22b4c4168258f36892f0020201ed26c5",

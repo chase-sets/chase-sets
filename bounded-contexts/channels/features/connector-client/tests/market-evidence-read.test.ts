@@ -382,7 +382,6 @@ describe("buyer messaging access claim", () => {
         );
       },
     });
-    await coordinator.coordinate({ ...f.input, reason: "boot" });
     expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({ needsHistoryAccess: true });
     expect(await requests.at(-1)!.json()).toMatchObject({ buyerMessages: "required" });
   });
@@ -445,14 +444,12 @@ describe("paired market evidence reads", () => {
         return json({ results: [{ totalResults: 2, results: [ask("private-seller-key", 3), ask("rival", 4)] }] });
       },
     });
-    await coordinator.coordinate({ ...f.input, reason: "boot" });
     expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({ needsHistoryAccess: true });
-    expect(requests).toHaveLength(2);
-    expect(await requests[0]!.json()).not.toHaveProperty("marketEvidence");
-    expect(await requests[1]!.json()).toMatchObject({ marketEvidence: "required" });
+    expect(requests).toHaveLength(1);
+    expect(await requests[0]!.json()).toMatchObject({ marketEvidence: "required" });
     access = "granted";
     expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({ outcome: "ok" });
-    expect(requests.slice(2).map((input) => new URL(input.url).pathname)).toEqual([
+    expect(requests.slice(1).map((input) => new URL(input.url).pathname)).toEqual([
       expect.stringMatching(/\/claim$/),
       "/account/auth-detail",
       "/v2/product/101/latestsales",
