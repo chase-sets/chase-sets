@@ -741,7 +741,13 @@ it.skipIf(!config)(
         await parity();
         console.info("r: member retries match the incumbent's");
 
-        // A lost marker with blocked streams: both reset and replay, and neither completes the rebuild.
+        // A lost marker with blocked streams: both reset and replay, and neither completes the rebuild. The array that
+        // stalls this runner on replay too (d) is made a plain order id first, so the blocked streams are what refuse it.
+        const corrected = await sources.authenticity.query(
+          `UPDATE event_store_events SET payload=jsonb_set(payload,'{orderId}','"ord_13"')
+            WHERE stream_id='authenticity.case-case_d' AND jsonb_typeof(payload->'orderId')='array'`,
+        );
+        expect(corrected.rowCount).toBe(1);
         await both("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [keyOf("ordering")]);
         note("h-steps", await recoverUntilSettled(probe));
         note("h-incumbent", await incumbentSync());
@@ -751,7 +757,45 @@ it.skipIf(!config)(
         console.info("h: a reset with blocked streams leaves both rebuilds unfinished");
       });
       console.info("receipts", JSON.stringify(receipts));
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0:0:0 0:0:0 0:0:0 0:0:0 0:0:0 0:0:0",
+        "a=applied 22:22:0 1006:6:0 2002:2:0 3005:5:0 4005:5:0 5002:2:0",
+        "k-again=applied 23:1:0 1006:0:0 2002:0:0 3005:0:0 4005:0:0 5004:2:0",
+        "k-other=applied 24:1:0 1006:0:0 2002:0:0 3005:0:0 4005:0:0 5005:1:0",
+        "k-cleared=applied 24:0:0 1006:0:0 2002:0:0 3005:0:0 4005:0:0 5006:1:0",
+        "l-covered=applied 24:0:0 1006:0:0 2002:0:0 3005:0:0 4005:0:0 5007:1:0",
+        "l-applied=applied 24:0:0 1006:0:0 2002:0:0 3005:0:0 4005:0:0 5008:1:0",
+        "u-hold=applied 24:0:0 1006:0:0 2002:0:0 3005:0:0 4005:0:0 5009:1:0",
+        "u-order=applied 26:2:0 1006:0:0 2002:0:0 3005:0:0 4005:0:0 5009:0:0",
+        "b-incumbent=6",
+        "b-native=applied 28:1:0 1008:1:0 2004:1:0 3007:1:0 4007:1:0 5011:1:0",
+        "f-steps=reset,completed 28:28:0 1008:8:0 2004:4:0 3007:7:0 4007:7:0 5011:11:0",
+        "f-incumbent=completed",
+        "f-current=current",
+        "f-after=applied 28:0:0 1008:0:0 2004:0:0 3007:0:0 4007:0:0 5011:0:0",
+        "g-steps=reset,completed 28:28:0 1008:8:0 2004:4:0 3007:7:0 4007:7:0 5011:11:0",
+        "g-after=applied 28:0:0 1008:0:0 2004:0:0 3007:0:0 4007:0:0 5011:0:0",
+        "c=applied 29:1:0 1008:0:0 2004:0:0 3007:0:0 4007:0:0 5016:5:3",
+        "d-stall=page refused",
+        "d-incumbent=1",
+        "d-resume=applied 29:0:0 1008:0:0 2004:0:0 3008:0:0 4009:1:0 5016:0:3",
+        "e-authenticity=applied 29:0:0 1008:0:0 2004:0:0 3008:0:0 4011:2:1",
+        "e-payments=applied 29:0:0 1008:0:0 2004:0:0 3012:4:3",
+        "e-identity=applied 29:0:0 1008:0:0 2006:2:1",
+        "e-fulfillment=applied 29:0:0 1011:3:3",
+        "e-ordering=applied 34:5:4",
+        "e-blocked=case-case_e:1 shipment-shp_1:0 shipment-shp_e1:0 shipment-shp_e2:0 user-usr_e:0 order-ord_13:0 order-ord_14:1 order-ord_15:0 order-ord_2:0 payment-pay_e1:0 payment-pay_e2:0 payment-pay_e3:0 account-linkage-c:1 account-linkage-d:0 payout-review-hold-acc_blank:0",
+        "r-ordering=still blocked",
+        "r-fulfillment=still blocked",
+        "r-identity=still blocked",
+        "r-payments=still blocked",
+        "r-authenticity=still blocked",
+        "r-settlement=still blocked",
+        "r-none=already resolved",
+        "r-foreign=retry refused",
+        "h-steps=reset,recovery stalled",
+        "h-incumbent=Projection group 'pricing.pricing-market-trades-projection' cannot complete rebuild with blocked streams.",
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
