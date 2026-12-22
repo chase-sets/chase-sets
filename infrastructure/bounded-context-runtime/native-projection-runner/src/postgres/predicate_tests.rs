@@ -126,6 +126,7 @@ fn a_binding_the_incumbent_refuses_owns_nothing() {
         ("/preparationDeadline", json!(1)),
         // The other member is invalid, so the whole binding is.
         ("/reservations/0/operationId", json!(long)),
+        ("/reservations/0/operationId", json!("op\0")),
         ("/reservations/0/reservationId", json!("res_1")),
         ("/reservations/0/seal/version", json!(1.5)),
         ("/reservations/0/seal/version", json!(-1)),

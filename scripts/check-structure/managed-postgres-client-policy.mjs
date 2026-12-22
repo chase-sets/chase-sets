@@ -281,7 +281,7 @@ const projectionRunner = {
     // A reaction's read of one target stream and its append to it.
     "src/postgres/append.rs": "2f23eadb77896d18daded53c7d3011a82ff9c6d67a48d3d86820c42e7816d505",
     // Reads and settles the reservation an append to a listing must respect.
-    "src/postgres/predicate.rs": "971bda6dde88be52c1331ba9cf456d59e3f43894a55b54081464ef5f7043c7a7",
+    "src/postgres/predicate.rs": "a05f514b66ababcce95bc2eb74ecdbe979529d315f7e1e70ca1c21bbf5164b8e",
     "src/postgres/handler.rs": "3a233ad88a662863b938a8f7f11d1faeac491bf049b3c65fc2cc87cc146be187",
   },
 };
