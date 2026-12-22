@@ -58,7 +58,7 @@
     {
       "workflowFile": ".github/workflows/platform-merge-group-failure-signatures.yml",
       "outPath": "artifacts/release-health/delivery-failure-signatures.json",
-      "uploadPath": "artifacts/release-health/delivery-failure-signatures.*"
+      "uploadPath": "artifacts/release-health/delivery-failure-signatures.json"
     },
     {
       "workflowFile": ".github/workflows/platform-merge-queue-posture.yml",
@@ -187,20 +187,6 @@
       "uploadPath": "artifacts/merge-gate",
       "kind": "missing-file-behavior",
       "observed": "warn"
-    },
-    {
-      "workflowFile": ".github/workflows/platform-merge-group-failure-signatures.yml",
-      "outPath": "artifacts/release-health/delivery-failure-signatures.json",
-      "uploadPath": "artifacts/release-health/delivery-failure-signatures.*",
-      "kind": "directory-masks-missing-payload",
-      "observed": true
-    },
-    {
-      "workflowFile": ".github/workflows/platform-merge-group-failure-signatures.yml",
-      "outPath": "artifacts/release-health/delivery-failure-signatures.json",
-      "uploadPath": "artifacts/release-health/delivery-failure-signatures.*",
-      "kind": "missing-file-behavior",
-      "observed": "ignore"
     },
     {
       "workflowFile": ".github/workflows/platform-staging-reset.yml",

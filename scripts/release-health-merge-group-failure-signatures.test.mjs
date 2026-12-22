@@ -1506,6 +1506,19 @@ describe("workflow contracts", () => {
     expect(workflow.jobs.evaluate.permissions.issues).toBe("write");
   });
 
+  it("requires one canonical delivery failure signature receipt", async () => {
+    const workflow = await readFile(
+      new URL("../.github/workflows/platform-merge-group-failure-signatures.yml", import.meta.url),
+      "utf8",
+    );
+    expect(workflow).toContain("Validate canonical delivery failure signature artifact");
+    expect(workflow).toContain('test -s \"$record\"');
+    expect(workflow).toContain('record?.schemaVersion !== \"merge-group-failure-signatures/v1\"');
+    expect(workflow).toContain("path: artifacts/release-health/delivery-failure-signatures.json");
+    expect(workflow).toContain("if-no-files-found: error");
+    expect(workflow).not.toContain("delivery-failure-signatures.*");
+  });
+
   it("runs event detection and guards merge-group and release mutation lanes", async () => {
     const platformPr = await readFile(new URL("../.github/workflows/platform-pr.yml", import.meta.url), "utf8");
     const production = await readFile(new URL("../.github/workflows/platform-production.yml", import.meta.url), "utf8");
