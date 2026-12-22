@@ -55,7 +55,11 @@ are heartbeat-only. Window controls cannot reserve work; a blocked attempt
 renews the heartbeat. One durable row per connection serializes executors
 across profiles and pairing replacement. A missing grant leaves the operation
 prepared. A confirmed receipt starts at least ten seconds of cooldown, or one
-minute for uncertain outcomes. If the worker crashes before completion, the
+minute for uncertain outcomes. Order history and card reads hold the same
+window, one read at a time and in turn. An answered read reopens it at once and
+the connector asks for the next about a second later; one that was not answered
+keeps it closed for ten seconds or longer. The connector's request budget spaces
+requests to each TCGplayer host either way. If the worker crashes before completion, the
 window holds through lease expiry plus at least a minute. Order rereads during
 recovery need a new window. The stricter staged and per-pull request pacing
 still applies within a dispatch. The provider-free canary needs no window.

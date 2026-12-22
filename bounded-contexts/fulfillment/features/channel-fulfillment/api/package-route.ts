@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { ResolvedActor } from "@chase-sets/auth-context";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { FulfillmentApiEnv } from "../../../api";
+import { maxPostageOrders } from "./postage-contract";
 
 type Service = Readonly<{
   pack: (
@@ -15,10 +16,10 @@ type Service = Readonly<{
       counts?: Readonly<Record<string, number>>;
     }>,
   ) => Promise<unknown>;
-  dispatch: (
+  ship: (
     actor: ResolvedActor,
     context: EventStoreContext,
-    input: Readonly<{ packageId: string; attempt: string; expectedVersion: number; idempotencyKey: string }>,
+    input: Readonly<{ attempt: string; packageIds: readonly string[] }>,
   ) => Promise<unknown>;
   retryTracking?: (
     actor: ResolvedActor,
@@ -47,6 +48,15 @@ function attempt(value: unknown): value is string {
 
 function idempotency(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
+}
+
+function packageIds(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.length <= maxPostageOrders &&
+    value.every((id) => typeof id === "string" && id.length > 0 && id.length <= 200)
+  );
 }
 
 export function createChannelPackageRoutes(service: Service | undefined) {
@@ -92,32 +102,15 @@ export function createChannelPackageRoutes(service: Service | undefined) {
     }
   });
 
-  app.post("/:packageId/dispatch", async (c) => {
+  app.post("/ship", async (c) => {
     const actor = c.get("actor")!;
     if (!actor.permissions.includes("fulfillment.manage"))
       return c.json({ error: { code: "authorization_forbidden" } }, 403);
     const context = c.get("context");
     const body = await c.req.json().catch(() => null);
-    if (
-      !context ||
-      !requestBody(body) ||
-      !attempt(body.attempt) ||
-      !expectedVersion(body.expectedVersion) ||
-      !idempotency(body.idempotencyKey)
-    )
+    if (!context || !requestBody(body) || !attempt(body.attempt) || !packageIds(body.packageIds))
       return c.json({ error: { code: "validation_failed" } }, 400);
-    try {
-      return c.json(
-        await service!.dispatch(actor, context, {
-          packageId: c.req.param("packageId"),
-          attempt: body.attempt,
-          expectedVersion: body.expectedVersion,
-          idempotencyKey: body.idempotencyKey,
-        }),
-      );
-    } catch (error) {
-      return c.json({ error: { code: error instanceof Error ? error.message : "package_dispatch_failed" } }, 409);
-    }
+    return c.json(await service!.ship(actor, context, { attempt: body.attempt, packageIds: body.packageIds }));
   });
 
   app.post("/:packageId/write-back/:recordId/retry", async (c) => {
