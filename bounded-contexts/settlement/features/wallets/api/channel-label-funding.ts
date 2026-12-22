@@ -119,7 +119,7 @@ export function createChannelLabelFunding(
           amount: centsToMoneyAmount(label.postageAmountCents ?? purchase.amountCents),
           currencyCode: normalizeCurrencyCode(label.postageCurrency ?? purchase.currency),
           reason: "channel-label-purchased",
-          description: ledgerDescription(purchase.orderReferences),
+          description: ledgerDescription("Shipping label", purchase.orderReferences),
           chargedAt: now().toISOString(),
         },
         purchase.context,
@@ -160,7 +160,7 @@ export function createChannelLabelFunding(
             amount: charge.amount,
             currencyCode: charge.currencyCode,
             fundsStatus: "available",
-            description: `Refunded shipping label for order ${purchase.orderReferences.join(", ")}`,
+            description: ledgerDescription("Refunded shipping label", purchase.orderReferences),
             postedAt: now().toISOString(),
           },
           purchase.context,
@@ -173,9 +173,9 @@ export function createChannelLabelFunding(
   };
 }
 
-/** What the seller reads beside this charge in their wallet. */
-function ledgerDescription(orderReferences: readonly string[]): string {
-  return `Shipping label for order ${orderReferences.join(", ")}`;
+/** What the seller reads beside this entry in their wallet. */
+function ledgerDescription(what: string, orderReferences: readonly string[]): string {
+  return `${what} for order ${orderReferences.join(", ")}`;
 }
 
 /** The seller-wallet funding Fulfillment buys channel labels with, over Settlement's own wallet streams. */
