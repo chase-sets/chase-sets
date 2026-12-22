@@ -1002,6 +1002,7 @@ describe("Discovery category host configuration", () => {
       "hold-reaction",
       "scoring-reaction",
       "moderate-review",
+      "moderate-listing",
       "order-page",
       "ship-cancel",
       "listing-supply",

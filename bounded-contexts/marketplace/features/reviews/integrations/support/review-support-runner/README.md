@@ -56,8 +56,9 @@ the shared runner's `postgres::append`.
   beside each group's socket as `NATIVE_HOST_HOLD_REACTION_WAKES` and
   `NATIVE_HOST_SCORING_REACTION_WAKES`. It is not attested: it changes when a
   consumer hears of an event, never what is stored.
-- The append supports no owner predicate, configuration grant or request
-  terminal. Marketplace's event store enrols none for these commands.
+- The append supports no configuration grant or request terminal, and closes an
+  owner predicate only for a listing. Marketplace's event store enrols none of
+  them for these commands.
 
 ## Evidence and cutover
 

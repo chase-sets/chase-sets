@@ -111,6 +111,7 @@ pub async fn truncate_owned_tables(
 mod group;
 mod group_recovery;
 mod lease;
+mod predicate;
 #[cfg(feature = "measures")]
 pub mod measures;
 pub mod realtime;
@@ -144,6 +145,8 @@ pub enum Error {
     State,
     Handler,
     TransactionBudget,
+    /// An append's owner predicate still waits on an open reservation.
+    Unsettled,
     Database,
     Cursor,
     Drain,

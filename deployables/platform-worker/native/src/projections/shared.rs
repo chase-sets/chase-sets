@@ -240,6 +240,9 @@ groups! {
     "moderate-review" => chase_sets_marketplace_review_moderation_runner,
         reaction: ReviewModeration,
         streams: &[];
+    "moderate-listing" => chase_sets_marketplace_listing_moderation_runner,
+        reaction: ListingModeration,
+        streams: &[];
     "order-page" => chase_sets_ordering_order_page_runner,
         group: Orders, replay: ORDER_REPLAY,
         signals: Orders,

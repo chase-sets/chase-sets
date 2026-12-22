@@ -1542,7 +1542,8 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
             "support-cancel",
             "hold-reaction",
             "scoring-reaction",
-            "moderate-review"
+            "moderate-review",
+            "moderate-listing"
         ]
     );
     let group = shared::GROUPS.iter().find(|g| g.reaction).unwrap();
@@ -1605,7 +1606,8 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
 /// Each of Marketplace's reactions registers its own subscription, and its wake
 /// decision is Marketplace's.
 #[test]
-fn the_review_reactions_select_their_own_subscriptions() {
+fn marketplaces_reactions_select_their_own_subscriptions() {
+    use chase_sets_marketplace_listing_moderation_runner as listings;
     use chase_sets_marketplace_review_moderation_runner as moderation;
     use chase_sets_marketplace_review_support_runner as runner;
     let contexts = &["PLATFORM_OPERATIONS", "MARKETPLACE"][..];
@@ -1613,6 +1615,7 @@ fn the_review_reactions_select_their_own_subscriptions() {
         ("hold-reaction", &runner::HOLD_REPLAY),
         ("scoring-reaction", &runner::SCORING_REPLAY),
         ("moderate-review", &moderation::REPLAY),
+        ("moderate-listing", &listings::REPLAY),
     ] {
         let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
         assert_eq!(group.replay.subscription, replay.subscription);

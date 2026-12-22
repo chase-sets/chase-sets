@@ -1,7 +1,8 @@
 //! `contracts/event-core/public-event-payloads/platform-operations.ts`: the
-//! closed reader of an operator's recorded moderation action, which every
-//! consumer of the fact calls first. A refusal is a throw in the incumbent, so
-//! it quarantines the stream on both sides.
+//! closed readers of an operator's recorded moderation action and of a Listing
+//! Removal Directive, which every consumer of either fact calls first. A
+//! refusal is a throw in the incumbent, so it quarantines the stream on both
+//! sides.
 use serde_json::{Map, Value};
 
 /// Why a record was not read.
@@ -32,6 +33,15 @@ pub struct Action {
     pub note: Option<String>,
     pub operator: Option<String>,
     pub recorded_at: String,
+}
+
+/// An operator's directive to remove a listing from sale. Its operator is read
+/// and not kept: no consumer uses it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemovalDirective {
+    pub action_id: String,
+    pub listing_id: String,
+    pub directed_at: String,
 }
 
 fn refuse(refused: bool) -> Result<(), Unread> {
@@ -183,6 +193,31 @@ pub fn action_recorded(data: &Map<String, Value>) -> Result<Action, Unread> {
     })
 }
 
+/// `parsePlatformOperationsListingRemovalDirectedPayload`.
+pub fn listing_removal_directed(data: &Map<String, Value>) -> Result<RemovalDirective, Unread> {
+    const KEYS: [&str; 4] = ["actionId", "listingId", "operatorUserId", "directedAt"];
+    refuse(data.len() != KEYS.len() || KEYS.iter().any(|key| !data.contains_key(*key)))?;
+    let id = |key: &str, prefix: &str| {
+        data[key]
+            .as_str()
+            .filter(|text| strict_ulid(text, prefix))
+            .ok_or(Unread::Refused)
+    };
+    let action_id = id("actionId", "rca")?;
+    let listing_id = id("listingId", "lst")?;
+    if !data["operatorUserId"].is_null() {
+        id("operatorUserId", "usr")?;
+    }
+    // Last, so that a time this port does not evaluate hides no refusal.
+    let directed_at = data["directedAt"].as_str().ok_or(Unread::Refused)?;
+    instant(directed_at)?;
+    Ok(RemovalDirective {
+        action_id: action_id.to_owned(),
+        listing_id: listing_id.to_owned(),
+        directed_at: directed_at.to_owned(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -287,6 +322,66 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_removal_directive_is_closed_and_strict() {
+        const LST: &str = "lst_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let directive = |extra: Value| {
+            let mut data = json!({
+                "actionId": RCA,
+                "listingId": LST,
+                "operatorUserId": "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                "directedAt": "2026-12-01T00:00:00+05:30",
+            });
+            for (key, value) in extra.as_object().unwrap() {
+                data[key] = value.clone();
+            }
+            listing_removal_directed(data.as_object().unwrap())
+        };
+        for read in [json!({}), json!({"operatorUserId": null})] {
+            assert_eq!(
+                directive(read),
+                Ok(RemovalDirective {
+                    action_id: RCA.into(),
+                    listing_id: LST.into(),
+                    directed_at: "2026-12-01T00:00:00+05:30".into(),
+                })
+            );
+        }
+        for refused in [
+            json!({"extra": null}),
+            json!({"actionId": LST}),
+            json!({"actionId": null}),
+            json!({"listingId": "lst_1"}),
+            json!({"listingId": 1}),
+            json!({"operatorUserId": "usr_1"}),
+            json!({"operatorUserId": ""}),
+            json!({"operatorUserId": 1}),
+            json!({"directedAt": null}),
+            json!({"directedAt": "2026-12-01"}),
+            json!({"directedAt": "2026-02-30T00:00:00Z"}),
+            // A refusal comes before a time that is not evaluated.
+            json!({"directedAt": "0999-12-31T00:00:00Z", "listingId": "lst_1"}),
+        ] {
+            assert_eq!(directive(refused.clone()), Err(Unread::Refused), "{refused}");
+        }
+        assert_eq!(
+            directive(json!({"directedAt": "0999-12-31T00:00:00Z"})),
+            Err(Unread::Time)
+        );
+        for key in ["actionId", "listingId", "operatorUserId", "directedAt"] {
+            let mut missing = json!({
+                "actionId": RCA, "listingId": LST, "operatorUserId": null,
+                "directedAt": "2026-12-01T00:00:00Z",
+            });
+            missing.as_object_mut().unwrap().remove(key);
+            assert_eq!(
+                listing_removal_directed(missing.as_object().unwrap()),
+                Err(Unread::Refused),
+                "{key}"
+            );
+        }
+    }
+
     /// The contract text this port follows, by FNV-1a hash.
     #[test]
     fn the_reader_is_the_contracts() {
@@ -298,6 +393,14 @@ mod tests {
                 "export const platformOperationsReportedContentActionsByTargetType",
                 "export type PlatformOperationsListingRemovalDirectedPayload",
                 0x2cc6_6c35_2d5b_b199_u64,
+            ),
+            (
+                include_str!(
+                    "../../../../contracts/event-core/public-event-payloads/platform-operations.ts"
+                ),
+                "export type PlatformOperationsListingRemovalDirectedPayload",
+                "export type PlatformOperationsRiskAlertActionRecordedPayload",
+                0x9e13_fe6f_a8f1_5b23,
             ),
             (
                 include_str!("../../../../contracts/primitives/typed-ids.ts"),

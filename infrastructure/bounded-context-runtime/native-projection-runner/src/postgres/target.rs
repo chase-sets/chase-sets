@@ -1,4 +1,6 @@
-use super::{Error, Handler, Projection, Session, handler::OnRejection, source::Source};
+use super::{
+    Error, Handler, Projection, Session, handler::OnRejection, predicate, source::Source,
+};
 use crate::{Cascades, Fact, recovery};
 use chase_sets_bounded_context_runtime::*;
 use std::collections::HashSet;
@@ -28,6 +30,9 @@ pub(crate) struct Target<'a, P> {
     source: Option<&'a Source>,
     /// The write the last rejected fact's handler left for its quarantine.
     on_rejection: Option<OnRejection>,
+    /// The owner predicate the last fact's append could not close, settled once
+    /// that fact has rolled back.
+    unsettled: Option<String>,
 }
 impl<'a, P: Projection> Target<'a, P> {
     pub(super) async fn new(
@@ -96,6 +101,7 @@ impl<'a, P: Projection> Target<'a, P> {
             pass_refreshed: 0,
             source: None,
             on_rejection: None,
+            unsettled: None,
         })
     }
     /// Lets this target's handlers ask whether a source projection has applied
@@ -245,8 +251,18 @@ impl<'a, P: Projection> Target<'a, P> {
                     .batch_execute("ROLLBACK")
                     .await
                     .map_err(|_| Error::Drain)?;
-                self.state = State::Idle;
-                Ok(())
+                let settled = match self.unsettled.take() {
+                    Some(key) => {
+                        predicate::settle(self.session.db.client(), self.active, &key).await
+                    }
+                    None => Ok(()),
+                };
+                // A settlement confirms the end of each of its transactions,
+                // unless it reports a drain.
+                if settled != Err(Error::Drain) {
+                    self.state = State::Idle;
+                }
+                settled
             }
         }
     }
@@ -378,6 +394,7 @@ impl<'a, P: Projection> Target<'a, P> {
         .signalling(P::SIGNALS);
         let applied = self.projection.apply(&mut handler, row).await;
         let refreshed = handler.refreshed();
+        self.unsettled = handler.take_unsettled();
         // A fact that applies clears nothing: the facts before a page's first
         // rejection are applied again, alone, before that rejection is
         // quarantined without calling its handler a second time.

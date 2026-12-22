@@ -171,6 +171,8 @@ pub struct Handler<'a> {
     /// Whether a projection's handler may append.
     signals: bool,
     on_rejection: Option<OnRejection>,
+    /// The owner predicate an append could not close.
+    unsettled: Option<String>,
 }
 
 fn rejection(error: tokio_postgres::Error) -> Error {
@@ -238,6 +240,7 @@ impl<'a> Handler<'a> {
             appended: None,
             signals: false,
             on_rejection: None,
+            unsettled: None,
         }
     }
 
@@ -348,6 +351,15 @@ impl<'a> Handler<'a> {
 
     pub(super) fn take_on_rejection(&mut self) -> Option<OnRejection> {
         self.on_rejection.take()
+    }
+
+    /// Keeps the predicate the group must settle once this fact rolls back.
+    pub(super) fn leave_unsettled(&mut self, key: &str) {
+        self.unsettled = Some(key.to_owned());
+    }
+
+    pub(super) fn take_unsettled(&mut self) -> Option<String> {
+        self.unsettled.take()
     }
 
     pub fn remaining(&self) -> Option<u32> {

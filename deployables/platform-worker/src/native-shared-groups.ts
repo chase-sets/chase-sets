@@ -244,6 +244,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "platform-operations",
     reaction: true,
   }),
+  // A reaction: an operator's directive to remove a reported listing appends the listing's own event.
+  "moderate-listing": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-listing-moderation-reaction",
+    sourceContextName: "platform-operations",
+    reaction: true,
+  }),
   // Both signal: the end of an Open Order appends its seller's capacity crossing.
   "order-page": Object.freeze({
     targetContextName: "ordering",
