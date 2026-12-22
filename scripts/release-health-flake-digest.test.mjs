@@ -48,7 +48,7 @@ describe("release health flake digest", () => {
   it("publishes Playwright JSON reports and uploads them from every E2E matrix job", async () => {
     const config = await readFile(new URL("../playwright.config.ts", import.meta.url), "utf8");
     const workflow = await readFile(new URL("../.github/workflows/platform-pr.yml", import.meta.url), "utf8");
-    expect(config).toContain('["json", { outputFile: "artifacts/playwright-flake/report.json" }]');
+    expect(config).toContain("retryTelemetryReporterPath");
     expect(workflow).toContain("name: Upload Playwright flake report");
     expect(workflow).toContain("always() && !cancelled() && steps.e2e-producer.outcome != 'skipped'");
     expect(workflow).toContain("path: artifacts/playwright-flake/report.json");
@@ -57,21 +57,17 @@ describe("release health flake digest", () => {
   it("summarizes passed-on-retry and failed Playwright specs from nested JSON suites", () => {
     const specs = summarizePlaywrightReports([
       {
-        suites: [
+        schemaVersion: "playwright-flake/v1",
+        tests: [
           {
-            title: "admin",
-            specs: [
-              {
-                title: "opens settings",
-                file: "admin.spec.ts",
-                tests: [{ results: [{ status: "passed", retry: 1 }] }],
-              },
-              {
-                title: "saves settings",
-                file: "admin.spec.ts",
-                tests: [{ results: [{ status: "failed", retry: 0 }] }],
-              },
-            ],
+            file: "admin.spec.ts",
+            titlePath: ["admin", "opens settings"],
+            results: [{ status: "passed", retry: 1 }],
+          },
+          {
+            file: "admin.spec.ts",
+            titlePath: ["admin", "saves settings"],
+            results: [{ status: "failed", retry: 0 }],
           },
         ],
       },

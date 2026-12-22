@@ -90,6 +90,7 @@ export async function collectReleaseHealthFlakeDigest(options) {
     signatureFlakes: signatureSource.values,
     currentPlaywrightReports: playwrightCurrent.values,
     previousPlaywrightReports: playwrightPrevious.values,
+    playwrightSpecTelemetry: { current: playwrightCurrent.authority, previous: playwrightPrevious.authority },
     collection: {
       status: reasons.length === 0 ? "complete" : "unknown",
       reasons,
@@ -161,6 +162,7 @@ export function buildFlakeDigest(input) {
     signatureFlakeCount: (input.signatureFlakes ?? []).length,
     deliverySignatureFlakes: input.signatureFlakes ?? [],
     topFlakySpecs: mergePlaywrightSpecWindows(currentPlaywright, previousPlaywright),
+    playwrightSpecTelemetry: input.playwrightSpecTelemetry ?? null,
     issueTitle: CANONICAL_ISSUE_TITLE,
   };
   const markdown = renderFlakeDigestMarkdown(digest);
@@ -192,25 +194,19 @@ export function summarizeWorkflowRuns(runs) {
 export function summarizePlaywrightReports(reports) {
   const specs = new Map();
   for (const report of reports ?? []) {
-    const visit = (node, parents = []) => {
-      if (!node || typeof node !== "object") return;
-      const title = typeof node.title === "string" ? node.title : "";
-      const nextParents = title ? [...parents, title] : parents;
-      const tests = Array.isArray(node.tests) ? node.tests : [];
-      if (tests.length > 0) {
-        const name = [node.file, ...nextParents].filter(Boolean).join(" ");
-        const results = tests.flatMap((test) => (Array.isArray(test?.results) ? test.results : []));
-        const entry = specs.get(name) ?? { name, passedOnRetryCount: 0, failedJobCount: 0 };
-        if (results.some((result) => result?.status === "passed" && Number(result.retry) > 0))
-          entry.passedOnRetryCount += 1;
-        if (results.some((result) => ["failed", "timedOut", "interrupted"].includes(result?.status)))
-          entry.failedJobCount += 1;
-        specs.set(name, entry);
-      }
-      for (const child of node.suites ?? []) visit(child, nextParents);
-      for (const child of node.specs ?? []) visit(child, nextParents);
-    };
-    for (const suite of report?.suites ?? []) visit(suite);
+    if (report?.schemaVersion !== "playwright-flake/v1" || !Array.isArray(report.tests)) continue;
+    for (const test of report?.tests ?? []) {
+      if (!test || typeof test.file !== "string" || !Array.isArray(test.titlePath) || !Array.isArray(test.results))
+        continue;
+      const name = [test.file, ...test.titlePath].filter(Boolean).join(" ");
+      const entry = specs.get(name) ?? { name, passedOnRetryCount: 0, failedJobCount: 0 };
+      const passed = test.results.some((result) => result?.status === "passed");
+      if (test.results.some((result) => result?.status === "passed" && Number(result.retry) > 0))
+        entry.passedOnRetryCount += 1;
+      if (!passed && test.results.some((result) => ["failed", "timedOut", "interrupted"].includes(result?.status)))
+        entry.failedJobCount += 1;
+      specs.set(name, entry);
+    }
   }
   return [...specs.values()];
 }
@@ -275,6 +271,13 @@ export function renderFlakeDigestMarkdown(digest) {
       lines.push(`| ${escapeMarkdownCell(spec.name)} | ${spec.passedOnRetryCount} | ${spec.failedJobCount} |`);
     }
     lines.push("");
+  }
+  if (digest.playwrightSpecTelemetry) {
+    const telemetry = digest.playwrightSpecTelemetry.current ?? {};
+    lines.push(
+      `Playwright spec telemetry: ${telemetry.reportCount ?? 0} reports, ${telemetry.missingReports ?? 0} missing, ${telemetry.invalidReports ?? 0} invalid.`,
+      "",
+    );
   }
   if (digest.topFlakyJobs.length === 0) {
     lines.push("Clean: no retried workflow runs in the current or previous window.");
@@ -411,20 +414,43 @@ async function fetchPlaywrightReportsForWindow(options, window) {
       authority: { window, status: "partial", reason: "workflow-runs-incomplete" },
     };
   const reports = [];
-  const e2eRuns = runs.values.filter((run) => /^E2E Tests \(/u.test(String(run?.name ?? "")));
+  const e2eRuns = runs.values.filter((run) => run?.name === "Platform PR");
   let missingReports = 0;
   let invalidReports = 0;
   for (const run of e2eRuns) {
+    const jobsResult = await fetchJsonResponse(
+      options,
+      new URL(`${API_BASE_URL}/repos/${options.repository}/actions/runs/${run.id}/jobs?per_page=100`),
+      "playwright-jobs",
+    );
+    if (jobsResult.status !== "complete" || !Array.isArray(jobsResult.payload?.jobs)) {
+      invalidReports += 1;
+      continue;
+    }
+    const e2eJobs = jobsResult.payload.jobs.filter(
+      (job) => job?.conclusion !== "skipped" && /^E2E Tests \(.+\)$/u.test(String(job?.name ?? "")),
+    );
     const listing = await fetchJsonResponse(
       options,
       new URL(`${API_BASE_URL}/repos/${options.repository}/actions/runs/${run.id}/artifacts?per_page=100`),
       "playwright-artifacts",
     );
-    if (listing.status !== "complete") continue;
-    let found = false;
-    for (const artifact of listing.payload?.artifacts ?? []) {
-      if (!String(artifact?.name ?? "").startsWith(`playwright-flake-${run.id}-`)) continue;
-      found = true;
+    if (listing.status !== "complete" || !Array.isArray(listing.payload?.artifacts)) {
+      invalidReports += 1;
+      continue;
+    }
+    const expectedPrefix = `playwright-flake-${run.id}-${run.run_attempt}-`;
+    const artifacts = listing.payload.artifacts.filter((artifact) =>
+      String(artifact?.name ?? "").startsWith(expectedPrefix),
+    );
+    if (Number.isInteger(listing.payload.total_count) && listing.payload.total_count > 100) {
+      invalidReports += 1;
+      continue;
+    }
+    if (artifacts.length !== e2eJobs.length) {
+      missingReports += Math.abs(e2eJobs.length - artifacts.length);
+    }
+    for (const artifact of artifacts) {
       if (
         artifact.expired ||
         !Number.isSafeInteger(artifact.id) ||
@@ -458,7 +484,6 @@ async function fetchPlaywrightReportsForWindow(options, window) {
         invalidReports += 1;
       }
     }
-    if (!found) missingReports += 1;
   }
   return {
     status: "complete",
