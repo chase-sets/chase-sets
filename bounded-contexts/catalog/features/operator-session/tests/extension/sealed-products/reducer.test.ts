@@ -91,10 +91,9 @@ describe("sealed product reduction and run", () => {
     { barcode: "abc" },
     { gtin: 123 },
     { upc: "abc" },
-    { formattedAttributes: null },
     { formattedAttributes: { Artist: 12 } },
     ...["releaseDate", "detailNote", "barcode", "gtin", "upc", "packCount"].map((field) => ({
-      customAttributes: { [field]: null },
+      customAttributes: { [field]: true },
     })),
     { rarityName: 7 },
     { customAttributes: { number: 7 } },

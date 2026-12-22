@@ -576,13 +576,7 @@
     {
       "projectionName": "tcgplayer-csv-projection",
       "sourceContextNames": ["channels"],
-      "ownedTables": [
-        "channel_export_schema_pins",
-        "channel_inventory_snapshots",
-        "channel_inventory_snapshot_rows",
-        "channel_sync_runs",
-        "channel_sync_run_rows"
-      ],
+      "ownedTables": ["channel_sync_runs", "channel_sync_run_rows"],
       "requiredDuringBootstrap": true,
       "resetStrategy": "truncate-owned-tables"
     },
@@ -591,7 +585,7 @@
       "sourceContextNames": ["fulfillment"],
       "ownedTables": ["channel_tracking_writeback_operations"],
       "requiredDuringBootstrap": true,
-      "resetStrategy": "truncate-owned-tables"
+      "resetStrategy": "replay-only"
     }
   ],
   "apiDeployables": ["platform-api"],
