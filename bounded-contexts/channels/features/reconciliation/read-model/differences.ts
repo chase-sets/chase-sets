@@ -33,7 +33,7 @@ export async function readListingDifferences(
      FROM channel_connections AS connection
      LEFT JOIN channel_reconciliation_state AS run
        ON run.connection_id=connection.connection_id AND run.account_id=connection.account_id AND run.generation>0
-     WHERE connection.account_id=$1 AND connection.connection_id=$2`,
+     WHERE connection.account_id=$1 AND connection.connection_id=$2 AND connection.status<>'disconnected'`,
     [input.accountId, input.connectionId],
   );
   const connection = source.rows[0];

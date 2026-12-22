@@ -276,9 +276,12 @@ pub struct ConnectionScreen {
     /// The connection is active and keeping it in sync has not been started, for a seller who may
     /// start it.
     pub sync_waits: bool,
+    /// How many listings and sales on an active or paused TCGplayer connection need a look
+    /// (`listing_differences`); 0 when that read failed.
+    pub differences: u64,
 }
 
-fn noindex() -> impl Render {
+pub(crate) fn noindex() -> impl Render {
     html! { <meta name="robots" content="noindex"> }
 }
 
@@ -448,6 +451,18 @@ async fn render_connection_with(
     // A refused change on a connection that no longer shows the switch says so above it all.
     let (error, sales_error) = if shows_sales { (error, sales_error) } else { (error.or(sales_error), None) };
     let sales = async { if shows_sales { Some(caller.automatic_sales(id).await) } else { None } };
+    let differences = async {
+        if !is_sales_connection(&connection) {
+            return 0;
+        }
+        match caller.listing_differences(id).await {
+            Ok(found) => found.total + found.other_count,
+            Err(read) => {
+                tracing::warn!("a connection's listing differences read failed: {read}");
+                0
+            }
+        }
+    };
     let shows_pairing = manage && is_sales_connection(&connection);
     let pairing = async { if shows_pairing { Some(caller.connector_pairing(id).await) } else { None } };
     let sync_waits = async {
@@ -480,8 +495,8 @@ async fn render_connection_with(
             }
         }
     };
-    let (manual, coverage, sales, pairing, locations, sync_waits) =
-        tokio::join!(caller.manual_sync(id), coverage, sales, pairing, locations, sync_waits);
+    let (manual, coverage, sales, pairing, locations, sync_waits, differences) =
+        tokio::join!(caller.manual_sync(id), coverage, sales, pairing, locations, sync_waits, differences);
     let manual = manual.map_err(|read| tracing::warn!("a connection's manual sync read failed: {read}")).ok();
     let sales = sales.map(|read| SalesPanel {
         id: id.to_owned(),
@@ -497,7 +512,8 @@ async fn render_connection_with(
         error: None,
         hand_off: false,
     });
-    let screen = ConnectionScreen { connection, manage, locations, error, manual, coverage, said, sales, pairing, sync_waits };
+    let screen =
+        ConnectionScreen { connection, manage, locations, error, manual, coverage, said, sales, pairing, sync_waits, differences };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.connections_connection_meta_title()} head={noindex()}>
             <views::ChannelConnectionPage t={t} p={req.t()} screen={&screen} />

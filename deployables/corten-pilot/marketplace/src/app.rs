@@ -222,8 +222,8 @@ pub mod url {
     pub use cart::{Cart, CartCheckout, CartLock, CartQuantity, CartRemove, DeliveredCart};
     pub use categories::Category;
     pub use channels::{
-        ChannelAutomaticSales, ChannelConnection, ChannelExtensionPairing, ChannelManualSync, ChannelManualSyncDownload,
-        ChannelPublication, ChannelPublications, Channels,
+        ChannelAutomaticSales, ChannelConnection, ChannelDifferences, ChannelExtensionPairing, ChannelManualSync,
+        ChannelManualSyncDownload, ChannelPublication, ChannelPublications, Channels,
     };
     pub use checkout::{BuyCheckout, BuyConfirmation};
     pub use checkout_start::CheckoutStart;
@@ -1441,6 +1441,13 @@ pub mod url {
         /// A TCGplayer connection's automatic-sales switch: on or off.
         #[route("/account/channels/{id}/automatic-sales", post = crate::channels::automatic_sales)]
         pub struct ChannelAutomaticSales<'a> {
+            pub id: &'a str,
+        }
+
+        /// A connection's listings that differ on the channel; the seller's answers post to it (see
+        /// `listing_differences`).
+        #[route("/account/channels/{id}/differences", get = crate::listing_differences::page, post = crate::listing_differences::settle)]
+        pub struct ChannelDifferences<'a> {
             pub id: &'a str,
         }
 
