@@ -1489,7 +1489,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
- "sha2",
+ "sha2 0.11.3",
  "tokio",
  "url",
 ]
@@ -2023,10 +2023,10 @@ dependencies = [
  "chase-sets-marketplace-collections-pause-runner",
  "chase-sets-marketplace-listing-moderation-runner",
  "chase-sets-marketplace-listing-runner",
+ "chase-sets-marketplace-managed-offer-request-runner",
  "chase-sets-marketplace-managed-offer-runner",
  "chase-sets-marketplace-offer-payment-authorization-runner",
  "chase-sets-marketplace-offer-policy-runner",
- "chase-sets-marketplace-managed-offer-request-runner",
  "chase-sets-marketplace-offer-runner",
  "chase-sets-marketplace-review-account-runner",
  "chase-sets-marketplace-review-hold-runner",
