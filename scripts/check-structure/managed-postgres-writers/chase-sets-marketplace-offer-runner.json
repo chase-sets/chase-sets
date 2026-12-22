@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/marketplace/features/offers/read-model/offer-runner",
+  "holds": "The Marketplace offer runner holds the offer page, seller control and decline upserts, the offer and Match reads its realtime patches come from and the truncating reset, and reads the shared Fact.",
+  "manifest": "177e9df87ab20f335041c7403b8441eb243edad8bbeab34c4d913e9f13a574b7",
+  "consumers": {
+    "examples/marketplace_offer_runner_parity.rs": "b961cb52b0a521f6b028f7fcfc6e3216064117c59ee07168721d875c1264134d",
+    "src/lib.rs": "4f9686e1b8a30a002a52254a15900e7f318918c790d5b78a65c8464a4fc7e5f5",
+    "src/matches.rs": "9fd5675ad146fa9c82f3547aeabcbe7665dac80fe8df7fe92c38a4cadcb0a632",
+    "src/postgres.rs": "fd047174781313f9ff6069167a9c8baafff38a01743c0a4efaa2eeb1df013648",
+    "src/tests.rs": "87f615093131cbdb5801040788606c3e358d88ccc3a46f54435fbc4926940e89"
+  }
+}

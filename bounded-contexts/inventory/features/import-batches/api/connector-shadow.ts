@@ -32,6 +32,8 @@ export type InventoryConnectorShadowReceipt = Readonly<{
   batchId: string;
   /** queued: validating or validated; superseded: a newer export already replaced it; refused: Inventory could not read it. */
   outcome: "queued" | "superseded" | "refused";
+  /** Why Inventory could not read it. */
+  refusal?: string;
 }>;
 
 type CreateIdentity = Readonly<{
@@ -132,6 +134,7 @@ export async function ingestConnectorLiveSnapshot(
   await lockConnectorShadows(deps.db, marker);
   await recordConnectorShadow(deps.db, marker);
   let outcome: InventoryConnectorShadowReceipt["outcome"] = "queued";
+  let refusal: string | undefined;
   // The locked read of the marker just written decides: only the connection's current shadow gets a batch.
   if (await supersedeConnectorShadows(deps.db, marker)) {
     outcome = "superseded";
@@ -155,10 +158,11 @@ export async function ingestConnectorLiveSnapshot(
       if (!(error instanceof InventoryDomainError)) throw error;
       await noteConnectorShadowRefusal(deps.db, marker, error.message);
       outcome = "refused";
+      refusal = error.message;
     }
   }
   await removeSupersededConnectorShadows(deps.db, marker);
-  return { batchId: identity.batchId, outcome };
+  return { batchId: identity.batchId, outcome, ...(refusal === undefined ? {} : { refusal }) };
 }
 
 function readConnectorLiveSnapshot(input: InventoryConnectorLiveSnapshot): InventoryConnectorLiveSnapshot {

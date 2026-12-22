@@ -150,14 +150,19 @@ function object(value: unknown, keys: readonly string[]): Record<string, unknown
   return result;
 }
 
+/**
+ * Text that looks like a link, a file path or a credential. Trading cards are named "Token: Yami
+ * Yugi", so a word after "token:" or "secret:" and a space is a name unless it is long and unbroken.
+ */
+const unsafeText =
+  /(?:\b(?:https?|file|s3):\/\/|\b[A-Za-z]:[\\/]|\\\\|\b(?:password|authorization|credential)\s*[:=]|\b(?:secret|token)\s*(?:=|:(?!\s)|:\s+[^\s]{24,}))/i;
+
 function safeText(value: unknown): string {
   if (
     typeof value !== "string" ||
     value.length > 1_024 ||
     /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFD]/u.test(value) ||
-    /(?:\b(?:https?|file|s3):\/\/|\b[A-Za-z]:[\\/]|\\\\|\b(?:password|authorization|credential|secret|token)\s*[:=])/i.test(
-      value,
-    )
+    unsafeText.test(value)
   )
     invalid();
   return value.trim();

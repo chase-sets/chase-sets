@@ -131,6 +131,27 @@ describe("reconcileProductionCatalogCompletion", () => {
     expect(report.blockers.map((blocker) => blocker.code)).toContain("unresolved-merge-candidate");
   });
 
+  it("does not wait for a set reference, which can never become a product", () => {
+    const manifest = completeManifest();
+    const report = reconcile({
+      ...manifest,
+      mergeCandidates: [
+        ...manifest.mergeCandidates,
+        {
+          candidateId: "cand-set",
+          scopeRecordId: "scope-1",
+          status: "has-conflicts",
+          blockingConflictCount: 1,
+          duplicatePreventionBlocked: false,
+          referenceOnly: true,
+        },
+      ],
+    });
+    expect(report.result).toBe("complete");
+    expect(report.blockers).toEqual([]);
+    expect(report.mergeCandidates).toMatchObject({ total: 2, disposed: 1, referenceOnly: 1, unresolved: 0 });
+  });
+
   it("fails on blocking merge conflicts and duplicate-prevention blocks", () => {
     const manifest = completeManifest();
     const report = reconcile({
