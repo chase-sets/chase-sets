@@ -10,6 +10,7 @@ const roots = ["bounded-contexts", "contracts", "deployables", "infrastructure",
 const dbFiles = [
   "features/notification-center/integrations/source-events/cancellation-delivery.db.test.ts",
   "features/notification-center/integrations/source-events/outbox-replay-guard.db.test.ts",
+  "features/notification-center/integrations/source-events/notification-source-facts-native-runner-parity.db.test.ts",
 ];
 
 function trackedFiles() {

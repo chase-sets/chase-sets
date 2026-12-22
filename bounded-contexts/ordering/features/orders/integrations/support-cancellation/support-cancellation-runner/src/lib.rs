@@ -5,10 +5,12 @@
 //! decided as `evolveOrderingOrder` and `decideOrderingOrder` do, and the
 //! event it decides is appended. See the README for what it does not cover.
 use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
-use serde_json::{Map, Value};
+use order::Order;
+use serde_json::Value;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
+pub mod order;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 #[cfg(test)]
@@ -85,15 +87,10 @@ pub fn command(row: &Fact) -> Result<Option<Cancel>, Stop> {
     if resolution.get("resolutionType").and_then(Value::as_str) != Some("cancel-order") {
         return Ok(None);
     }
-    let order = match data.get("orderId") {
-        None => "undefined".to_owned(),
-        Some(Value::String(id)) => id.clone(),
-        Some(Value::Array(_) | Value::Object(_)) => return Err(Stop::OrderId),
-        Some(scalar) => js::stringify(scalar),
-    };
+    let stream = order::stream(data).ok_or(Stop::OrderId)?;
     let seller = data.get("flowType").and_then(Value::as_str) == Some("seller-cannot-fulfill");
     Ok(Some(Cancel {
-        stream: format!("ordering.order-{order}"),
+        stream,
         at: resolution.get("resolvedAt").cloned(),
         reason: if seller {
             "seller-cannot-fulfill"
@@ -103,141 +100,10 @@ pub fn command(row: &Fact) -> Result<Option<Cancel>, Stop> {
     }))
 }
 
-/// The members of `OrderingOrderState` the command reads. An absent member is
-/// JavaScript's undefined, which `JSON.stringify` leaves out.
-#[derive(Default)]
-struct Order {
-    /// Whether `orderId` is anything but null.
-    known: bool,
-    id: Option<Value>,
-    buyer: Option<Value>,
-    destination: Option<Value>,
-    requests: Vec<Map<String, Value>>,
-    status: Option<&'static str>,
-}
-
-/// `===` between two stored values: an array or object equals only itself.
-fn same(left: Option<&Value>, right: Option<&Value>) -> bool {
-    match (left, right) {
-        (None, None) => true,
-        (Some(Value::Number(a)), Some(Value::Number(b))) => a.as_f64() == b.as_f64(),
-        (Some(Value::Array(_) | Value::Object(_)), _) => false,
-        (Some(a), Some(b)) => a == b,
-        _ => false,
-    }
-}
-
-/// Sets a member, or removes it for undefined.
-fn put(fields: &mut Map<String, Value>, key: &str, value: Option<&Value>) {
-    match value {
-        Some(value) => fields.insert(key.to_owned(), value.clone()),
-        None => fields.remove(key),
-    };
-}
-
-impl Order {
-    /// `evolveOrderingOrder`. `None` is a throw, including for a type the
-    /// aggregate does not know.
-    fn evolve(&mut self, event: &Fact) -> Option<()> {
-        // The incumbent's stream read throws on a payload that is not an object,
-        // whatever its type, before it folds anything.
-        let data = event.payload.as_object()?;
-        match event.kind.as_str() {
-            "ordering.order.created" => {
-                let id = data.get("orderId");
-                *self = Self {
-                    known: !id.is_some_and(Value::is_null),
-                    id: id.cloned(),
-                    buyer: data.get("buyerAccountId").cloned(),
-                    destination: data.get("shippingDestinationSnapshot").cloned(),
-                    requests: data
-                        .get("reservationRequests")?
-                        .as_array()?
-                        .iter()
-                        .map(requested)
-                        .collect::<Option<_>>()?,
-                    status: Some("pending-reservation"),
-                };
-            }
-            "ordering.order.line-item-amounts-published" => {}
-            "ordering.order.reservation-confirmed" => {
-                self.settle(data, "confirmed", "holdId", data.get("holdId"));
-            }
-            "ordering.order.reservation-rejected" => {
-                self.settle(data, "rejected", "rejectionReason", data.get("reason"));
-            }
-            "ordering.order.reservation-released" => {
-                self.settle(data, "released", "releasedAt", data.get("releasedAt"));
-            }
-            "ordering.order.pending-payment-recorded" => self.status = Some("pending-payment"),
-            "ordering.order.ready-for-fulfillment-recorded" => {
-                self.status = Some("ready-for-fulfillment");
-            }
-            CANCELLED => self.status = Some("cancelled"),
-            _ => return None,
-        }
-        Some(())
-    }
-
-    /// Gives every request the fact names its next status and one more member.
-    fn settle(
-        &mut self,
-        data: &Map<String, Value>,
-        status: &str,
-        key: &str,
-        value: Option<&Value>,
-    ) {
-        const ID: &str = "reservationRequestId";
-        for request in &mut self.requests {
-            if same(request.get(ID), data.get(ID)) {
-                put(request, key, value);
-                put(request, "status", Some(&status.into()));
-            }
-        }
-    }
-}
-
-/// A created order's reservation request. A null one throws.
-fn requested(stored: &Value) -> Option<Map<String, Value>> {
-    if stored.is_null() {
-        return None;
-    }
-    let mut request = Map::new();
-    for key in [
-        "reservationRequestId",
-        "inventoryItemId",
-        "sellerAccountId",
-        "quantity",
-    ] {
-        put(&mut request, key, stored.get(key));
-    }
-    let hold = stored.get("holdId").unwrap_or(&Value::Null);
-    put(&mut request, "holdId", Some(hold));
-    put(&mut request, "status", Some(&"pending".into()));
-    put(&mut request, "rejectionReason", Some(&Value::Null));
-    put(&mut request, "releasedAt", Some(&Value::Null));
-    Some(request)
-}
-
-/// `state.shippingDestinationSnapshot?.email?.trim() || null`. `None` is a
-/// throw: an email that is not text has no `trim`.
-fn buyer_email(destination: Option<&Value>) -> Option<Value> {
-    Some(match destination.and_then(|stored| stored.get("email")) {
-        None | Some(Value::Null) => Value::Null,
-        Some(email) => match js::trim(email.as_str()?) {
-            "" => Value::Null,
-            email => email.into(),
-        },
-    })
-}
-
 /// The payload of the `ordering.order.cancelled` event `CancelOrder` decides
 /// for an order's complete history, or `None` for an order already cancelled.
 pub fn decide(history: &[Fact], cancel: &Cancel) -> Result<Option<Value>, Stop> {
-    let mut order = Order::default();
-    for event in history {
-        order.evolve(event).ok_or(Stop::Poison)?;
-    }
+    let order = Order::fold(history).ok_or(Stop::Poison)?;
     if !order.known {
         return Err(Stop::Poison);
     }
@@ -245,31 +111,8 @@ pub fn decide(history: &[Fact], cancel: &Cancel) -> Result<Option<Value>, Stop> 
         return Ok(None);
     }
     // Every other status an order has once created can be cancelled.
-    cancelled(&order, cancel).map(Some).ok_or(Stop::Poison)
-}
-
-fn cancelled(order: &Order, cancel: &Cancel) -> Option<Value> {
-    let at = js::trim(cancel.at.as_ref()?.as_str()?);
-    if at.is_empty() {
-        return None;
-    }
-    let mut data = Map::new();
-    put(&mut data, "orderId", order.id.as_ref());
-    put(&mut data, "cancelledAt", Some(&at.into()));
-    put(&mut data, "reason", Some(&cancel.reason.into()));
-    let email = buyer_email(order.destination.as_ref())?;
-    put(&mut data, "buyerEmail", Some(&email));
-    put(&mut data, "buyerAccountId", order.buyer.as_ref());
-    put(
-        &mut data,
-        "statusBeforeCancellation",
-        Some(&order.status?.into()),
-    );
-    let requests = order.requests.iter().cloned().map(Value::Object).collect();
-    put(
-        &mut data,
-        "reservationRequests",
-        Some(&Value::Array(requests)),
-    );
-    Some(Value::Object(data))
+    let at = cancel.at.as_ref().and_then(Value::as_str).map(js::trim);
+    let at = at.filter(|at| !at.is_empty()).ok_or(Stop::Poison)?;
+    let payload = order.cancelled(at, cancel.reason, &order.requests);
+    payload.map(Some).ok_or(Stop::Poison)
 }
