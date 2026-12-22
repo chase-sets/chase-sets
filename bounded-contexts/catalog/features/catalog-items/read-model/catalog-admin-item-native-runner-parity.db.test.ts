@@ -912,8 +912,9 @@ it.skipIf(!config)(
         // one with no language (NULL in a page), a status change and a
         // blueprint under other stream families, a language that cannot be
         // normalized, a change to an item never created, and a reference
-        // whose relationships hold null. Each quarantines its stream while
-        // i_d keeps moving.
+        // whose relationships hold null. A change to i_d, whose creation names
+        // a blank id, does not match its history either. Each quarantines its
+        // stream while i_b keeps moving.
         await create("q1", { title: null });
         await change("q1", "published");
         await change("q1", "tags-set", { tags: [] });
@@ -927,10 +928,12 @@ it.skipIf(!config)(
         await create("q6");
         await setField("q6", "fld_set", { referenceId: "ref_bad" });
         await change("q6", "tags-set", { tags: ["deferred"] });
-        await change("i_d", "tags-set", { tags: ["moving"] });
+        await change("i_d", "tags-set", { tags: ["blank"] });
+        await change("i_b", "tags-set", { tags: ["moving"] });
         await sources();
         await both("q");
-        expect(await stored("detail", "i_d")).toMatchObject({ tags: '["moving"]' });
+        expect(await stored("detail", "i_b")).toMatchObject({ tags: '["moving"]' });
+        expect(await stored("detail", "i_d")).toMatchObject({ tags: "[]" });
         note(
           "q-blocked",
           JSON.stringify((await quarantineDetail(native)).blocked.map((b) => [b.stream_id, b.deferred_event_count])),
