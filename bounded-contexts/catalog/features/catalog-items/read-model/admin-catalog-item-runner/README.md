@@ -102,7 +102,8 @@ outbox and topic heads, the checkpoint, ledger and quarantine. The scenarios
 cover an item's lifecycle, pages ahead of the item projection, the transient
 wait and its resume, each dependents lookup alone, aliases, template changes,
 sub-millisecond times, handback in both directions, truncating replay,
-operator rebuild, throws and rejections with retries that fail and succeed,
+operator rebuild, a refresh of 1,100 items whose aliases are reached in a
+different order, unlinked references, repeated option dimensions, throws and rejections with retries that fail and succeed,
 the stalls applied on handback, and a replay over stalled facts.
 
 Before wiring, census the stored facts for the stalling shapes above, confirm
