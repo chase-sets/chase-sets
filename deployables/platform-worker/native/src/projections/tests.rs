@@ -1742,6 +1742,7 @@ fn signalling_config(name: &str, contexts: &[&str], wakes: Option<&str>) -> Opti
 #[test]
 fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_more() {
     use chase_sets_ordering_order_page_runner as runner;
+    use chase_sets_settlement_support_hold_facts_runner as holds;
     let signalling: Vec<_> = shared::GROUPS.iter().filter(|g| g.signals).collect();
     let expected = [
         (
@@ -1758,6 +1759,13 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             &["FULFILLMENT", "ORDERING"][..],
             "",
         ),
+        (
+            "hold-facts",
+            &holds::REPLAY,
+            &[][..],
+            &["PLATFORM_OPERATIONS", "SETTLEMENT"][..],
+            "",
+        ),
     ];
     assert_eq!(signalling.len(), expected.len());
     for (group, (name, replay, streams, contexts, attested)) in signalling.into_iter().zip(expected)
@@ -1769,7 +1777,7 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
         assert!(group.appends() && !group.reaction && !group.indexing);
         let on = signalling_config(name, contexts, Some("on")).unwrap();
         assert_eq!(on.shared_socket(name), Some(SUPPORT_CANCEL_SOCKET));
-        assert_eq!(on.commit_wakes(), ["ordering"]);
+        assert_eq!(on.commit_wakes(), [replay.target]);
         let off = signalling_config(name, contexts, Some("off")).unwrap();
         assert!(off.commit_wakes().is_empty());
         for refused in [None, Some(""), Some("true")] {
@@ -1778,27 +1786,31 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
         // The line is any projection's: the worker's test pins the same one.
         let setting = shared_setting(group, true).unwrap();
         assert_eq!(setting, attested);
-        let source = replay.source;
+        let (source, target) = (replay.source, replay.target);
         let binding = on.shared_binding(group).unwrap();
-        let read = if source == "ordering" {
+        let bound = |context: &str| {
+            let name = context.replace('-', "_");
+            format!("{context}={name}_db.{name}.{name}_role@localhost:5433 ")
+        };
+        let read = if source == target {
             String::new()
         } else {
-            "fulfillment=fulfillment_db.fulfillment.fulfillment_role@localhost:5433 ".into()
+            bound(source)
         };
         let mut events = replay.event_types.to_vec();
         events.sort_unstable();
         assert_eq!(
             fingerprint("build-1", group.replay, &setting, &binding).unwrap(),
             format!(
-                "fingerprint v1 build=build-1 source={source} target=ordering \
-                 subscription={}@1 projection={}@1 checkpoint={} lease={} events={} {attested}{read}\
-                 ordering=ordering_db.ordering.ordering_role@localhost:5433 \
+                "fingerprint v1 build=build-1 source={source} target={target} \
+                 subscription={}@1 projection={}@1 checkpoint={} lease={} events={} {attested}{read}{}\
                  control=control_db.control.control_role@localhost:5433\n",
                 replay.subscription,
                 replay.projection,
                 replay.checkpoint,
                 replay.lease,
                 events.join(","),
+                bound(target),
             )
         );
     }

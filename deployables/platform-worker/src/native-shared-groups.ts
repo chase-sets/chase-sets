@@ -302,6 +302,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "fulfillment",
     signals: true,
   }),
+  // Signals: each step of a support case appends a fact about its hold.
+  "hold-facts": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-support-hold-lifecycle-projection",
+    sourceContextName: "platform-operations",
+    signals: true,
+  }),
   economics: Object.freeze({
     targetContextName: "pricing",
     projectionName: "pricing-economics-overrides-projection",

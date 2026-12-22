@@ -526,6 +526,9 @@ infrastructure/**/target
 !bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-risk-runner/**/*.rs
 !bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-risk-runner/**/Cargo.toml
 !bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-risk-runner/**/Cargo.lock
+!bounded-contexts/settlement/features/wallets/integrations/support-hold-lifecycle/support-hold-facts-runner/**/*.rs
+!bounded-contexts/settlement/features/wallets/integrations/support-hold-lifecycle/support-hold-facts-runner/**/Cargo.toml
+!bounded-contexts/settlement/features/wallets/integrations/support-hold-lifecycle/support-hold-facts-runner/**/Cargo.lock
 !bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-runner/**/*.rs
 !bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-runner/**/Cargo.toml
 !bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-runner/**/Cargo.lock
@@ -723,6 +726,7 @@ bounded-contexts/settlement/features/protection-coverage/read-model/coverage-run
 bounded-contexts/settlement/features/payouts/integrations/transactional-email/payout-email-runner/**/target
 bounded-contexts/settlement/features/payouts/read-model/payout-runner/**/target
 bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-risk-runner/**/target
+bounded-contexts/settlement/features/wallets/integrations/support-hold-lifecycle/support-hold-facts-runner/**/target
 bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-runner/**/target
 infrastructure/bounded-context-runtime/native/**/target
 infrastructure/bounded-context-runtime/native-projection-runner/**/target

@@ -986,17 +986,18 @@ describe("Discovery category host configuration", () => {
         "control=control_db.control.control_role@localhost:5433\n",
     );
   });
-  it("binds Ordering's projections that signal, whose hosts are given the wake decision and whose lines attest nothing more", () => {
-    const graph = JSON.parse(
-      readFileSync(
-        new URL("../../../bounded-contexts/ordering/tests/worker-graph.contract.json", import.meta.url),
-        "utf8",
-      ),
-    ) as {
-      runners: Array<
-        Record<string, unknown> & { projectionName?: string; eventTypes: string[]; streamPrefixes: string[] | string }
-      >;
-    };
+  it("binds the projections that signal, whose hosts are given the wake decision and whose lines attest nothing more", () => {
+    const graph = (context: string) =>
+      JSON.parse(
+        readFileSync(
+          new URL(`../../../bounded-contexts/${context}/tests/worker-graph.contract.json`, import.meta.url),
+          "utf8",
+        ),
+      ) as {
+        runners: Array<
+          Record<string, unknown> & { projectionName?: string; eventTypes: string[]; streamPrefixes: string[] | string }
+        >;
+      };
     const names = Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[];
     expect(names.filter(sharedGroupAppends)).toEqual([
       "support-cancel",
@@ -1012,25 +1013,30 @@ describe("Discovery category host configuration", () => {
       "case-delivery",
       "order-page",
       "ship-cancel",
+      "hold-facts",
       "listing-supply",
     ]);
+    const identifier = (name: string) => name.replaceAll("-", "_");
     const named = (name: string) => ({
-      database: name + "_db",
-      schema: name,
-      role: name + "_role",
+      database: identifier(name) + "_db",
+      schema: identifier(name),
+      role: identifier(name) + "_role",
       server: "localhost:5433",
     });
+    const bound = (name: string) =>
+      `${name}=${identifier(name)}_db.${identifier(name)}.${identifier(name)}_role@localhost:5433 `;
     for (const [name, variable, streams] of [
       ["order-page", "NATIVE_HOST_ORDER_PAGE", "streams=ordering. "],
       ["ship-cancel", "NATIVE_HOST_SHIP_CANCEL", ""],
+      ["hold-facts", "NATIVE_HOST_HOLD_FACTS", ""],
     ] as const) {
-      const { projectionName, sourceContextName } = NATIVE_SHARED_GROUPS[name];
-      const runners = graph.runners.filter((r) => r.projectionName === projectionName);
+      const { projectionName, sourceContextName, targetContextName } = NATIVE_SHARED_GROUPS[name];
+      const runners = graph(targetContextName).runners.filter((r) => r.projectionName === projectionName);
       expect(runners).toHaveLength(1);
       const runner = runners[0]!;
       expect(runner.handlerKind).toBe("projection");
       const b: ProjectionBinding = Object.freeze({
-        targetContextName: "ordering",
+        targetContextName,
         projectionName,
         projectionRevision: 1,
         subscriptionName: runner.subscriptionName as string,
@@ -1043,7 +1049,10 @@ describe("Discovery category host configuration", () => {
       });
       expect(sharedGroupBinding([categoryGroup(), projectionGroup(b)], name)).toEqual(b);
       const contexts = Object.fromEntries(
-        [sourceContextName, "ordering"].map((c) => [c, url(`cs_production_${c}`, `chase_sets_production_${c}`)]),
+        [sourceContextName, targetContextName].map((c) => [
+          c,
+          url(`cs_production_${identifier(c)}`, `chase_sets_production_${identifier(c)}`),
+        ]),
       );
       const targets = categoryHostTargets({ ...urls, ...contexts }, false, [name]);
       const asked: string[] = [];
@@ -1064,12 +1073,9 @@ describe("Discovery category host configuration", () => {
         [variable + "_WAKES"]: "on",
       });
       expect(environment(false)[variable + "_WAKES"]).toBe("off");
-      expect(asked).toEqual(["ordering", "ordering"]);
+      expect(asked).toEqual([targetContextName, targetContextName]);
       expect(() => environment()).toThrow("refused");
-      const read =
-        sourceContextName === "ordering"
-          ? ""
-          : "fulfillment=fulfillment_db.fulfillment.fulfillment_role@localhost:5433 ";
+      const read = sourceContextName === targetContextName ? "" : bound(sourceContextName);
       // Byte for byte the line the native host attests for these bindings (its signalling test).
       expect(
         categoryHostFingerprint({
@@ -1079,15 +1085,15 @@ describe("Discovery category host configuration", () => {
             catalog: named("catalog"),
             discovery: named("discovery"),
             control: named("control"),
-            fulfillment: named("fulfillment"),
-            ordering: named("ordering"),
+            [sourceContextName]: named(sourceContextName),
+            [targetContextName]: named(targetContextName),
           },
         }),
       ).toBe(
-        `fingerprint v1 build=build-1 source=${sourceContextName} target=ordering ` +
+        `fingerprint v1 build=build-1 source=${sourceContextName} target=${targetContextName} ` +
           `subscription=${b.subscriptionName}@1 projection=${projectionName}@1 checkpoint=${b.checkpointKey} ` +
-          `lease=projection-group:ordering.${projectionName} events=${[...b.eventTypes].sort().join(",")} ${streams}${read}` +
-          "ordering=ordering_db.ordering.ordering_role@localhost:5433 " +
+          `lease=projection-group:${targetContextName}.${projectionName} events=${[...b.eventTypes].sort().join(",")} ${streams}${read}` +
+          bound(targetContextName) +
           "control=control_db.control.control_role@localhost:5433\n",
       );
     }
