@@ -1,8 +1,8 @@
 //! One subscription's projection without its type. Everything past the generic
 //! entry points takes a `Member`, so the drain, the ledger, recovery and retry
 //! are compiled once, here, instead of once per projection and verb in the
-//! host that serves them all; only a projection's own handler is compiled per
-//! projection.
+//! host that serves them all; only a projection's own handler and the thin entry
+//! points are compiled per projection.
 use super::{Error, Handler, Projection};
 use crate::{Fact, Replay, recovery::Reset};
 use std::{future::Future, pin::Pin};
