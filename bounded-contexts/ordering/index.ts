@@ -398,22 +398,24 @@ const baseModule = defineBoundedContextModule<OrderingServices, PgTransactionalP
 
                 const orderIds = data.orderIds ?? [];
                 const readyOrderIds = await filterCancelledOrderIds(services.db, orderIds);
-                const dispatchResults = await Promise.allSettled(
-                  readyOrderIds.map((orderId) =>
-                    services.orders.commandHandler({
+                // One order at a time: the handler's queries share this reaction's
+                // connection, where each append is a savepoint. Two open at once end
+                // each other, and the whole capture is refused.
+                const dispatchFailures: { orderId: string; reason: unknown }[] = [];
+                for (const orderId of readyOrderIds) {
+                  try {
+                    await services.orders.commandHandler({
                       streamId: `ordering.order-${orderId}`,
                       command: {
                         type: "MarkReadyForFulfillment",
                         readyForFulfillmentAt: data.capturedAt,
                       },
                       context: subscriptionEventContext(event),
-                    }),
-                  ),
-                );
-                const dispatchFailures = dispatchResults.flatMap((result, index) =>
-                  result.status === "rejected" ? [{ orderId: readyOrderIds[index], reason: result.reason }] : [],
-                );
-
+                    });
+                  } catch (reason) {
+                    dispatchFailures.push({ orderId, reason });
+                  }
+                }
                 if (dispatchFailures.length > 0) {
                   throw createPaymentCaptureDispatchError(dispatchFailures, readyOrderIds.length);
                 }
