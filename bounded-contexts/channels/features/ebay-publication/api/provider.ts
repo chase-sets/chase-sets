@@ -132,12 +132,15 @@ export async function changeEbayOffer(
   });
   // eBay answers for each part, and a refused part does not make the whole answer an error.
   const parts = Array.isArray(answer.responses) ? answer.responses.map(record) : [];
-  if (!parts.length) throw new EbayPublicationRefusal("provider-unavailable");
+  if (!parts.length)
+    throw new EbayPublicationRefusal(answer.errors ? refusal(400, answer.errors) : "provider-unavailable");
   const refused = parts.find(({ statusCode }) => statusCode !== 200 && statusCode !== 204);
   if (refused) throw new EbayPublicationRefusal(refusal(Number(refused.statusCode), refused.errors));
 }
 
 /** Ends the listing. eBay lists it again under a new number. */
 export async function endEbayOffer(transport: typeof fetch, grant: EbayGrant, offerId: string): Promise<void> {
-  await call(transport, grant, `offer/${encodeURIComponent(offerId)}/withdraw`, "POST");
+  const answer = await call(transport, grant, `offer/${encodeURIComponent(offerId)}/withdraw`, "POST");
+  // eBay leaves the listing number out when the listing did not end.
+  if (!text(answer.listingId)) throw new EbayPublicationRefusal("provider-unavailable");
 }

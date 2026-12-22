@@ -143,6 +143,32 @@ describe("eBay's sold count against the orders read", () => {
     expect(await recordEbaySoldCount(s.db, s.listing, 8)).toEqual({ unread: 0, known: true });
   });
 
+  it("starts over from eBay's count when a listing is managed again", async () => {
+    const s = await shop();
+    await s.line("earlier", "recorded", { sold_at: ago(3_600_000) });
+    expect(await recordEbaySoldCount(s.db, s.listing, 5)).toEqual({ unread: 0, known: true });
+    await s.db.query("UPDATE channels_ebay_sale_links SET ended_at=now()");
+    const { connectionId, accountId, externalListingId, listingId } = s.listing;
+    await startEbayListingSales(
+      s.db,
+      {
+        connectionId,
+        accountId,
+        externalListingId,
+        variation,
+        listingId,
+        inventoryItemId: "item-a",
+        countedFrom: ago(60_000),
+        salesFrom: ago(60_000),
+        soldBefore: 5,
+      },
+      new Date().toISOString(),
+    );
+    // The earlier sale is part of the new starting count, so it is not subtracted a second time.
+    expect(await recordEbaySoldCount(s.db, s.listing, 5)).toEqual({ unread: 0, known: true });
+    expect(await recordEbaySoldCount(s.db, s.listing, 6)).toEqual({ unread: 1, known: true });
+  });
+
   it("knows only listings the seller still manages", async () => {
     const s = await shop();
     expect(s.listing).toMatchObject({ externalListingId: "123", externalOfferId: "900", variation });

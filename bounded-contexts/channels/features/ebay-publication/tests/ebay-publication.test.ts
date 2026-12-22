@@ -96,6 +96,23 @@ describe("eBay price and quantity", () => {
     expect(store.recordEbaySoldCount.mock.invocationCallOrder[0]).toBeLessThan(resolve.mock.invocationCallOrder[0]!);
   });
 
+  it("takes back a unit that sold while its quantity was being changed", async () => {
+    const { ebay, update } = shop();
+    store.recordEbaySoldCount.mockImplementation(async (_db, _listing, sold: number) => ({
+      unread: sold,
+      known: true,
+    }));
+    ebay.sellBeforeChanges(1);
+    expect(await update(5)).toEqual(succeeded);
+    expect(ebay.offer).toMatchObject({ quantity: 4, sold: 1 });
+    expect(ebay.changes()).toHaveLength(2);
+    ebay.sellBeforeChanges(9);
+    expect(await update(9)).toEqual(rejected("provider-unavailable"));
+    ebay.sellBeforeChanges(0);
+    expect(await update(9)).toEqual(succeeded);
+    expect(ebay.offer).toMatchObject({ quantity: 5, sold: 4 });
+  });
+
   it("repeats an attempt that did not clearly finish without changing the listing twice", async () => {
     const { ebay, update } = shop();
     ebay.fail("change", "unreachable");
@@ -130,6 +147,8 @@ describe("eBay price and quantity", () => {
     const { ebay, update } = shop();
     ebay.fail("change", { status: 207, body: { responses: [{ statusCode: 400, errors: [{ errorId: 25002 }] }] } });
     expect(await update(4)).toEqual(rejected("validation"));
+    ebay.fail("change", { status: 207, body: { errors: [{ errorId: 25002 }] } });
+    expect(await update(4)).toEqual(rejected("validation"));
     ebay.fail("change", { status: 200, body: {} });
     expect(await update(4)).toEqual(rejected("provider-unavailable"));
   });
@@ -144,6 +163,8 @@ describe("eBay price and quantity", () => {
     ]) {
       const { ebay, update, delist } = shop(fakeEbay(changes));
       expect(await update(4)).toEqual(rejected("conflict"));
+      expect(await delist()).toEqual(rejected("conflict"));
+      ebay.set({ quantity: 0 });
       expect(await delist()).toEqual(rejected("conflict"));
       expect(ebay.changes()).toEqual([]);
     }
@@ -169,6 +190,9 @@ describe("eBay price and quantity", () => {
   it("ends a listing eBay does not let stay at zero, and accepts one that is already gone", async () => {
     const { ebay, delist } = shop();
     ebay.fail("change", { status: 400, body: { errors: [{ errorId: 25002 }] } });
+    ebay.fail("end", { status: 200, body: { warnings: [{ errorId: 25402 }] } });
+    expect(await delist()).toEqual(rejected("provider-unavailable"));
+    ebay.fail("end", null);
     expect(await delist()).toEqual(succeeded);
     expect(ebay.offer.status).toBe("UNPUBLISHED");
     expect(await delist()).toEqual(succeeded);

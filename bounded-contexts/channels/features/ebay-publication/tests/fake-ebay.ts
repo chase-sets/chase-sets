@@ -28,6 +28,7 @@ export function fakeEbay(changes: Partial<Offer> = {}) {
     ...changes,
   };
   const failures = new Map<"read" | "change" | "end", Failure>();
+  let soldBeforeChanges = 0;
   const calls: Readonly<{ path: string; body: unknown }>[] = [];
   const answer = (kind: "read" | "change" | "end", success: () => Response) => {
     const failure = failures.get(kind);
@@ -65,6 +66,10 @@ export function fakeEbay(changes: Partial<Offer> = {}) {
     if (url.pathname !== "/sell/inventory/v1/bulk_update_price_quantity") throw new Error("Unexpected eBay call.");
     return answer("change", () => {
       const change = body.requests[0].offers[0];
+      if (soldBeforeChanges > 0) {
+        soldBeforeChanges -= 1;
+        offer = { ...offer, quantity: offer.quantity - 1, sold: (offer.sold ?? 0) + 1 };
+      }
       offer = {
         ...offer,
         quantity: change.availableQuantity ?? offer.quantity,
@@ -85,6 +90,10 @@ export function fakeEbay(changes: Partial<Offer> = {}) {
     /** A buyer takes one: eBay lowers its own quantity at once. */
     sell(quantity = 1) {
       offer = { ...offer, quantity: offer.quantity - quantity, sold: (offer.sold ?? 0) + quantity };
+    },
+    /** A buyer takes one just before each of the next changes arrives. */
+    sellBeforeChanges(times: number) {
+      soldBeforeChanges = times;
     },
     fail(kind: "read" | "change" | "end", failure: Failure | null) {
       if (failure) failures.set(kind, failure);

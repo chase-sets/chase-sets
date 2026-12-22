@@ -20,6 +20,9 @@ import { changeEbayOffer, EbayPublicationRefusal, endEbayOffer, readEbayOffer, t
 
 type Target = Readonly<{ connectionId: string; channelListingId: string }>;
 
+/** How often one attempt sets a quantity while the listing keeps selling. */
+const maximumRounds = 3;
+
 /** Keeps the price and quantity of the eBay listings a seller manages here the same as in Chase Sets. */
 export function createEbayPublicationRuntime(deps: {
   db: PgTransactionalPool;
@@ -59,7 +62,8 @@ export function createEbayPublicationRuntime(deps: {
 
   /** Stock that can be offered on eBay without selling a unit twice. */
   async function quantityFor(listing: ManagedEbayListing, offer: LiveEbayOffer, wanted: number) {
-    // Orders first: one recorded in between is then held back once too often, never too seldom.
+    // Orders first, so one recorded in between is held back once too often. One recorded just before
+    // may still be missing from the stock count; its stock change then sends the listing again.
     const sales = await recordEbaySoldCount(deps.db, listing, offer.sold);
     if (!sales) throw new EbayPublicationRefusal("not-found");
     const stock = await deps.listingComposition.resolveChannelPublishableQuantity(listing);
@@ -98,22 +102,29 @@ export function createEbayPublicationRuntime(deps: {
             publishListing: async () => ({ kind: "rejected", code: "validation" }),
             updatePriceQuantity: (input) =>
               change(input, async (listing, grant) => {
-                const offer = await readEbayOffer(transport, grant, listing.externalOfferId);
-                if (!offer.live) throw new EbayPublicationRefusal("not-found");
-                assertSameListing(listing, offer);
-                const quantity = await quantityFor(listing, offer, input.quantity);
-                const samePrice =
-                  offer.price?.currency === input.price.currency && offer.price.amountMinor === input.price.amountMinor;
-                if (samePrice && quantity === offer.available) return;
-                await changeEbayOffer(
-                  transport,
-                  grant,
-                  { sku: offer.sku, offerId: listing.externalOfferId },
-                  {
-                    ...(quantity === offer.available ? {} : { quantity }),
-                    ...(samePrice ? {} : { price: input.price }),
-                  },
-                );
+                let seen = await readEbayOffer(transport, grant, listing.externalOfferId);
+                for (let round = 1; round <= maximumRounds; round += 1) {
+                  const offer = seen;
+                  if (!offer.live) throw new EbayPublicationRefusal("not-found");
+                  assertSameListing(listing, offer);
+                  const quantity = await quantityFor(listing, offer, input.quantity);
+                  const samePrice =
+                    offer.price?.currency === input.price.currency &&
+                    offer.price.amountMinor === input.price.amountMinor;
+                  const sameQuantity = quantity === offer.available;
+                  if (samePrice && sameQuantity) return;
+                  await changeEbayOffer(
+                    transport,
+                    grant,
+                    { sku: offer.sku, offerId: listing.externalOfferId },
+                    { ...(sameQuantity ? {} : { quantity }), ...(samePrice ? {} : { price: input.price }) },
+                  );
+                  if (sameQuantity) return;
+                  // A unit sold between the reading and the change was just offered again.
+                  seen = await readEbayOffer(transport, grant, listing.externalOfferId);
+                  if (seen.sold === offer.sold) return;
+                }
+                throw new EbayPublicationRefusal("provider-unavailable");
               }),
             delistListing: (input) =>
               change(input, async (listing, grant) => {
@@ -122,8 +133,9 @@ export function createEbayPublicationRuntime(deps: {
                   throw error;
                 };
                 const offer = await readEbayOffer(transport, grant, listing.externalOfferId).catch(gone);
-                if (!offer?.live || offer.available === 0) return;
+                if (!offer?.live) return;
                 assertSameListing(listing, offer);
+                if (offer.available === 0) return;
                 try {
                   // At zero the listing keeps its number, watchers and reviews until stock returns.
                   await changeEbayOffer(
