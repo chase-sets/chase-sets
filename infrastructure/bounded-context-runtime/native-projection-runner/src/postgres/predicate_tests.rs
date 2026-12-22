@@ -6,6 +6,9 @@ const CATALOG: &str =
     include_str!("../../../../../bounded-contexts/catalog/support/authoring-support/services.ts");
 const PRICING: &str =
     include_str!("../../../../../bounded-contexts/pricing/support/runtime-support/services.ts");
+const REPRICING_ENGINE: &str = include_str!(
+    "../../../../../bounded-contexts/pricing/features/repricing-engine/domain/policy.ts"
+);
 
 fn decided(kinds: &[&'static str]) -> Vec<Decided> {
     let event = |kind: &&'static str| Decided {
@@ -56,12 +59,19 @@ fn refuses_the_predicates_it_does_not_port() {
             Err(Error::State)
         );
     }
+    assert!(PRICING.contains("event.payload.policyKey === repricingEnginePolicy.policyKey,"));
+    assert!(REPRICING_ENGINE.contains(&format!("\n  policyKey: \"{ENROLLED_POLICY}\",\n")));
     for kind in POLICY_EVENTS {
         assert!(PRICING.contains(&format!("event.eventType === \"{kind}\"")));
-        assert_eq!(
-            key("platform-policy.document-1", &decided(&[kind])),
-            Err(Error::State)
-        );
+        let policy = |policy: Value| {
+            let payload = json!({ "policyKey": policy });
+            key("platform-policy.document-1", &[Decided { kind, payload }])
+        };
+        assert_eq!(policy(json!(ENROLLED_POLICY)), Err(Error::State));
+        // Another policy's document closes nothing.
+        for other in [json!("commercial-terms.agreement.acc-1"), json!(null)] {
+            assert_eq!(policy(other), Ok(None));
+        }
     }
     let revised = decided(&["catalog.catalog-item.metadata-revised"]);
     assert_eq!(key("catalog.item-item_1", &revised), Ok(None));

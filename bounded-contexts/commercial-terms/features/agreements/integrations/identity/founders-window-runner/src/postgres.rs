@@ -88,8 +88,7 @@ async fn finds(
     values: &[Option<&str>],
 ) -> Result<bool, Error> {
     let statement = handler.prepare(sql).await?;
-    if statement.params().len() != values.len()
-        || !statement.params().iter().all(TextBind::accepts)
+    if statement.params().len() != values.len() || !statement.params().iter().all(TextBind::accepts)
     {
         return Err(Error::State);
     }

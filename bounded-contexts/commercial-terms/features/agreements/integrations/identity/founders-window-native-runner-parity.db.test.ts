@@ -160,7 +160,9 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
 // native side can hold a read-only source role.
 function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
   const services = commercialTermsModule.createServices(createProjectionAwarePool(target));
-  const matches = commercialTermsModule.buildSubscriptions!(services).filter((s) => s.projectionName === projectionName);
+  const matches = commercialTermsModule.buildSubscriptions!(services).filter(
+    (s) => s.projectionName === projectionName,
+  );
   expect(matches).toHaveLength(1);
   const subscription = matches[0]!;
   expect(subscription).toMatchObject({
@@ -562,14 +564,18 @@ it.skipIf(!config)(
           recorded("cag_off", "inactive", from, null),
         ]);
         await opened("a");
-        await opened("B2x", {}, {
-          trace: {
-            traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
-            spanId: "00f067aa0ba902b7",
-            parentSpanId: "b7ad6b7169203331",
-            traceState: "vendor=1",
+        await opened(
+          "B2x",
+          {},
+          {
+            trace: {
+              traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
+              spanId: "00f067aa0ba902b7",
+              parentSpanId: "b7ad6b7169203331",
+              traceState: "vendor=1",
+            },
           },
-        });
+        );
         await opened("c");
         await opened("d");
         await opened("e", { foundersWindowEndsAt: null });
@@ -670,7 +676,7 @@ it.skipIf(!config)(
           db.query(
             `WITH moved AS (UPDATE event_store_streams SET current_version=current_version+1 WHERE stream_id=$1 RETURNING current_version)
               INSERT INTO event_store_events (event_id,stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,payload,occurred_at,recorded_at,performed_by_user_id,for_account_id)
-              SELECT 'evt_01ARYZ6S410000000000000000',$1,moved.current_version,'tnt_other','commercial-terms','commercial-terms.policy-window',$2,$3::jsonb,h.updated_at,h.updated_at,'usr_other','acc_other' FROM moved,event_store_streams h WHERE h.stream_id=$1`,
+              SELECT 'evt_01ARYZ6S410000000000000000',$1,moved.current_version,'tnt_other','commercial-terms','commercial-terms.policy-window-commercial-terms.agreement.acc',$2,$3::jsonb,h.updated_at,h.updated_at,'usr_other','acc_other' FROM moved,event_store_streams h WHERE h.stream_id=$1`,
             [
               windows("j"),
               "commercial-terms.policy-window.recorded",

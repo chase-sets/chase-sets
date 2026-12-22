@@ -154,9 +154,8 @@ fn the_statements_and_the_document_are_the_incumbents() {
     let once = |text: &str, pinned: &str| assert_eq!(text.matches(pinned).count(), 1, "{pinned}");
     let agreements = include_str!("../../../../read-model/queries.ts");
     once(agreements, &format!("`{ACCOUNT_SQL}`,\n    [accountId],"));
-    let policies = include_str!(
-        "../../../../../../../../infrastructure/platform-policy/queries.ts"
-    );
+    let policies =
+        include_str!("../../../../../../../../infrastructure/platform-policy/queries.ts");
     once(
         policies,
         &format!(

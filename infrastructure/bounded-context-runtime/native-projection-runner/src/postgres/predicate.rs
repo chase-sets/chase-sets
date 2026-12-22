@@ -42,6 +42,9 @@ const POLICY_EVENTS: [&str; 2] = [
     "platform-policy.document.created",
     "platform-policy.document.revised",
 ];
+/// `repricingEnginePolicy.policyKey`, the one policy Pricing enrols. Every
+/// context keeps its own policies in these events.
+const ENROLLED_POLICY: &str = "pricing.repricing-engine";
 
 /// `boundStep`, for the rest of the open transaction.
 const BOUND: &str =
@@ -73,7 +76,10 @@ const WINDOW_MS: i64 = 60_000;
 /// The predicate an append closes, if its event store enrols one for it.
 pub(super) fn key(stream: &str, events: &[Decided]) -> Result<Option<String>, Error> {
     let writes = |kinds: &[&str]| events.iter().any(|event| kinds.contains(&event.kind));
-    if (stream.starts_with(ITEM_STREAM) && writes(&ITEM_EVENTS)) || writes(&POLICY_EVENTS) {
+    let policy = events.iter().any(|event| {
+        POLICY_EVENTS.contains(&event.kind) && event.payload["policyKey"] == ENROLLED_POLICY
+    });
+    if (stream.starts_with(ITEM_STREAM) && writes(&ITEM_EVENTS)) || policy {
         return Err(Error::State);
     }
     Ok(stream

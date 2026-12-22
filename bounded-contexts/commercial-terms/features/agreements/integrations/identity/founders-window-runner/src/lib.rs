@@ -248,9 +248,7 @@ impl Command {
         // `decideCommercialTermsPolicyWindow` over each document's last record.
         let mut documents: Vec<(&str, &Value)> = Vec::new();
         for event in windows {
-            let id = event.payload["documentId"]
-                .as_str()
-                .ok_or(Stop::Unported)?;
+            let id = event.payload["documentId"].as_str().ok_or(Stop::Unported)?;
             match documents.iter_mut().find(|(known, _)| *known == id) {
                 Some(known) => known.1 = &event.payload,
                 None => documents.push((id, &event.payload)),
