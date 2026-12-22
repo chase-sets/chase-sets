@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { channelProviderRegistry } from "../features/publication-port/api/registry";
 import {
   channelsServicesMembers,
   isChannelsServices,
@@ -125,6 +126,8 @@ function validCandidate() {
     ebayConnection: { callback: vi.fn() },
     ebaySellerSetup: { load: vi.fn(), select: vi.fn(), listingMatches: vi.fn(), processListingCheck: vi.fn() },
     ebayOrders: { readDueOrders: vi.fn(), salesStatus: vi.fn(), answerOrder: vi.fn() },
+    ebayPublication: { descriptors: [], resumeListings: vi.fn() },
+    providerRegistry: channelProviderRegistry,
     ebaySellerSetupReconciliation: { sweep: vi.fn(), readEligibility: vi.fn() },
     ebayAccountDeletion: { config: null },
     ebayAccountDeletionReceipts: {
