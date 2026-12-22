@@ -402,7 +402,10 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
           }
         : {}),
       ...(pools.inventory
-        ? { readInventoryCutoverHold: createInventoryCutoverAuthorityForPool(pools.inventory).readOutboundHold }
+        ? {
+            readInventoryCutoverHold: createInventoryCutoverAuthorityForPool(pools.inventory, pools.channels)
+              .readOutboundHold,
+          }
         : {}),
       storageLocationAuthority: createStorageLocationAuthorityBinding(pools.inventory),
       // The Inventory draft consumer reads an imported item's grading here before it creates the draft Listing.

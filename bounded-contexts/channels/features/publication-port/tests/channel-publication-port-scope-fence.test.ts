@@ -84,6 +84,29 @@ describe("channel-publication-port-scope-fence", () => {
         purpose:
           "Supply the shared parsed Channels credential keyring; absent configuration leaves custody unavailable.",
       },
+      {
+        portName: "channelSkuReads",
+        providedBy: "inventory",
+        purpose:
+          "Open Inventory's channel SKU links from each Live export, hand due SKUs to the paired connector and record what it read; absent, connectors are never asked to read SKUs.",
+      },
+      {
+        portName: "liveExportShadowImports",
+        providedBy: "inventory",
+        purpose:
+          "Check each automatic TCGplayer Live export as an Inventory import that is never applied; absent, exports persist as snapshots only.",
+      },
+      {
+        portName: "readInventoryCutoverHold",
+        providedBy: "inventory",
+        purpose:
+          "Hold outbound channel work while an account's switch to Chase Sets waits for the Live export that verifies it.",
+      },
+      {
+        portName: "readyToShipCanaryOwnerUserId",
+        providedBy: "platform-api",
+        purpose: "Name the one owner who may arm the ready-to-ship canary; unset keeps it closed.",
+      },
     ]);
     expect(manifest.allowedSupportDirectories).toEqual(["request-support", "runtime-support", "seed-support"]);
     expect(manifest.publicExports).toEqual([
