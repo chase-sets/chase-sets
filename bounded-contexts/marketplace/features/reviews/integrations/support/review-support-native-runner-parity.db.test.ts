@@ -652,6 +652,7 @@ it.skipIf(!config)(
         await opened("sup_e", "ord_e", day(9));
         const before = await Promise.all(groupNames.map((group) => token(control, group)));
         note("b-incumbent", String(await ts(native, control)));
+        await ts();
         for (const [i, group] of groupNames.entries()) {
           expect(BigInt((await token(control, group))!)).toBeGreaterThan(BigInt(before[i]!));
           expect(await checkpoint(native, group)).toMatchObject({ owner: "marketplace-review-support-incumbent" });
