@@ -997,12 +997,7 @@ describe("Discovery category host configuration", () => {
       >;
     };
     const names = Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[];
-    expect(names.filter(sharedGroupAppends)).toEqual([
-      "support-cancel",
-      "order-page",
-      "ship-cancel",
-      "listing-supply",
-    ]);
+    expect(names.filter(sharedGroupAppends)).toEqual(["support-cancel", "order-page", "ship-cancel", "listing-supply"]);
     const named = (name: string) => ({
       database: name + "_db",
       schema: name,

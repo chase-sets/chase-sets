@@ -761,7 +761,11 @@ it.skipIf(!config)(
 
         // Product Measures: a resolved item, a listing of it whose product has
         // none, a two-part publication completed, and a part left staged.
-        await listing("lst_6", "created", created("lst_6", { productId: "prd_gone", productMeasureSnapshot: { a: 1 } }));
+        await listing(
+          "lst_6",
+          "created",
+          created("lst_6", { productId: "prd_gone", productMeasureSnapshot: { a: 1 } }),
+        );
         await measures("cat_a", "resolved", {
           catalogItemId: "cat_a",
           products: [measure("cat_a", "prd_1", { unitWeightOunces: 1e21 }), measure("cat_a", "prd_9")],
