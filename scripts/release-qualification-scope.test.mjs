@@ -1052,9 +1052,9 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
       // browser seed left with that deployable. The worker's channels-reconciliation-runners.ts sale recorder
       // moved into the Channels worker-jobs owner, which the reconciliation registry entry now names. The
       // fifteen Catalog import-to-promotion React UI modules, fourteen persistent and one ruled, left with
-      // admin-web.
-      discovered: 161,
-      persistentCount: 157,
+      // admin-web. The native eBay setup reconciliation runner added its six source and manifest files.
+      discovered: 167,
+      persistentCount: 163,
       ruledCount: 4,
     });
   });
