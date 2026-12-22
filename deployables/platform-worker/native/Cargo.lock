@@ -1723,6 +1723,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "chase-sets-public-doc-review-runner",
  "chase-sets-public-presence-waitlist-runner",
+ "chase-sets-reported-content-runner",
  "chase-sets-risk-alert-runner",
  "chase-sets-settlement-payout-email-runner",
  "chase-sets-settlement-payout-readiness-runner",
@@ -1924,6 +1925,18 @@ dependencies = [
  "bytes",
  "chase-sets-projection-runner",
  "chrono",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-reported-content-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
  "serde_json",
  "tokio",
  "tokio-postgres",
