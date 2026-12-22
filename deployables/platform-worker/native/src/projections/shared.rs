@@ -479,11 +479,14 @@ pub struct Sources<'a> {
 /// A retry names the member whose stream it retries. A group that reads the
 /// worker's marketplace indexing decision (`CHASE_SETS_MARKETPLACE_INDEXING`)
 /// is served only with that decision, which it attests; every entry point takes
-/// it, and the others ignore it.
+/// it, and the others ignore it. So is a group a member of which signals: it is
+/// served only with the worker's wake decision (`wakes_variable`), and attests
+/// nothing more.
 pub struct MultiGroup {
     pub name: &'static str,
     pub members: &'static [Member],
     pub indexing: bool,
+    pub signals: bool,
     pub verbs: [&'static str; 4],
     pub run: for<'a> fn(&'a Sources<'a>, &'a str, bool) -> Boxed<'a, GroupApplied>,
     pub recover: for<'a> fn(&'a Sources<'a>, &'a str, bool, Request) -> Boxed<'a, GroupRecovered>,
@@ -559,7 +562,7 @@ macro_rules! group_call {
 }
 
 macro_rules! multi_groups {
-    ($($name:literal => $runner:ident, sources: [$($source:ident),+], $(named: $named:ident,)? $(indexing: $ty:ident,)? members: [$(($replay:ident, $order:ident, $streams:expr)),+];)*) => {
+    ($($name:literal => $runner:ident, sources: [$($source:ident),+], $(named: $named:ident,)? $(indexing: $ty:ident,)? $(signals: $signals:ident,)? members: [$(($replay:ident, $order:ident, $streams:expr)),+];)*) => {
         pub const MULTI_GROUPS: &[MultiGroup] = &[$({
             use $runner as runner;
             #[inline(never)]
@@ -578,6 +581,7 @@ macro_rules! multi_groups {
                 Box::pin(group_call!(runner, retry_group_fenced, [$($source),+], s, owner, indexing, [$($named)?], [$($ty)?], checkpoint, stream))
             }
             const INDEXING: &[&str] = &[$(stringify!($ty))?];
+            const SIGNALS: &[bool] = &[$(<runner::postgres::$signals as Projection>::SIGNALS)?];
             MultiGroup {
                 name: $name,
                 members: &[$(Member {
@@ -586,6 +590,7 @@ macro_rules! multi_groups {
                     streams: $streams,
                 }),+],
                 indexing: !INDEXING.is_empty(),
+                signals: matches!(SIGNALS, [true]),
                 verbs: [
                     concat!($name, ".run"),
                     concat!($name, ".recover"),
@@ -601,7 +606,8 @@ macro_rules! multi_groups {
 }
 
 // The same naming rule as GROUPS, and no name in both registries. Each member is
-// one of the runner's subscriptions, in the order its runner replays them.
+// one of the runner's subscriptions, in the order its runner replays them. A
+// group that signals names the member's type whose `SIGNALS` says so.
 multi_groups! {
     "affected-line" => chase_sets_support_affected_line_amount_runner,
         sources: [ordering, payments],
@@ -732,6 +738,10 @@ multi_groups! {
             (IDENTITY, IDENTITY_ORDER, &[]),
             (MARKETPLACE, MARKETPLACE_ORDER, chase_sets_marketplace_account_page_runner::MARKETPLACE_STREAM_PREFIXES)
         ];
+    "listing-supply" => chase_sets_ordering_marketplace_supply_runner,
+        sources: [marketplace, catalog],
+        signals: Listings,
+        members: [(MARKETPLACE, MARKETPLACE_ORDER, &[]), (CATALOG, CATALOG_ORDER, &[])];
 }
 
 /// The environment variable that carries a group's indexing decision, `on` or

@@ -80,7 +80,12 @@ impl ToSql for TextBind<'_> {
     fn accepts(ty: &Type) -> bool {
         matches!(
             *ty,
-            Type::TEXT | Type::NUMERIC | Type::INT4 | Type::JSONB | Type::TIMESTAMPTZ
+            Type::TEXT
+                | Type::NUMERIC
+                | Type::INT4
+                | Type::BOOL
+                | Type::JSONB
+                | Type::TIMESTAMPTZ
         )
     }
     fn encode_format(&self, _: &Type) -> Format {
@@ -100,7 +105,7 @@ impl ToSql for TextBind<'_> {
 
 /// A throw in the incumbent quarantines the stream on both sides. A fact it
 /// refuses to read, or a bind this port does not build, stalls the group.
-fn stopped(stop: Stop) -> Error {
+pub fn stopped(stop: Stop) -> Error {
     match stop {
         Stop::Poison => Error::Handler,
         Stop::Data | Stop::Coercion(_) => Error::State,
@@ -142,8 +147,8 @@ async fn apply(handler: &mut Handler<'_>, group: Group, row: &Fact) -> Result<()
     }
 }
 
-/// `releaseSellerOrderCapacityClaim`, then `reconcileAndSignalSellerCapacity`
-/// for the seller whose claim it released.
+/// `releaseSellerOrderCapacityClaim`, then the signal of the seller whose claim
+/// it released.
 async fn end_open_order(
     handler: &mut Handler<'_>,
     release: &Release,
@@ -153,12 +158,19 @@ async fn end_open_order(
         return Ok(());
     };
     let released = run(handler, &statement).await?;
-    let Some(seller) = first::<String>(&released)?.filter(|seller| !seller.is_empty()) else {
-        return Ok(());
-    };
+    match first::<String>(&released)?.filter(|seller| !seller.is_empty()) {
+        Some(seller) => reconcile_capacity(handler, &seller).await,
+        None => Ok(()),
+    }
+}
+
+/// `reconcileAndSignalSellerCapacity` with no governed source: the seller's
+/// capacity row locked, its open claims counted, and the crossing appended when
+/// its signal does not already say so.
+pub async fn reconcile_capacity(handler: &mut Handler<'_>, seller: &str) -> Result<(), Error> {
     let seller_bind = |sql| Statement {
         sql,
-        values: vec![Some(seller.clone())],
+        values: vec![Some(seller.to_owned())],
     };
     run(handler, &seller_bind(SEED_CAPACITY_SQL)).await?;
     let cap: Option<i32> = first(&run(handler, &seller_bind(LOCK_CAPACITY_SQL)).await?)?;
@@ -169,9 +181,9 @@ async fn end_open_order(
             open.unwrap_or(0) >= cap
         }
     };
-    let stream = signal_stream(&seller);
+    let stream = signal_stream(seller);
     let history = handler.target_stream(&stream).await?;
-    let Some((kind, payload)) = signal(&history, &seller, at_capacity).map_err(stopped)? else {
+    let Some((kind, payload)) = signal(&history, seller, at_capacity).map_err(stopped)? else {
         return Ok(());
     };
     let loaded = history.last().map_or(0, |event| event.version);
@@ -191,7 +203,7 @@ where
 }
 
 /// Runs the planned statement in the pass's transaction.
-async fn run(handler: &mut Handler<'_>, planned: &Statement) -> Result<Vec<Row>, Error> {
+pub async fn run(handler: &mut Handler<'_>, planned: &Statement) -> Result<Vec<Row>, Error> {
     let stmt = handler.prepare(planned.sql).await?;
     if stmt.params().len() != planned.values.len() || !stmt.params().iter().all(TextBind::accepts) {
         return Err(Error::State);
@@ -227,12 +239,13 @@ mod tests {
             Type::TEXT,
             Type::NUMERIC,
             Type::INT4,
+            Type::BOOL,
             Type::JSONB,
             Type::TIMESTAMPTZ,
         ] {
             assert!(TextBind::accepts(&ty));
         }
-        for ty in [Type::BOOL, Type::INT8, Type::JSON, Type::TEXT_ARRAY] {
+        for ty in [Type::INT8, Type::JSON, Type::TEXT_ARRAY] {
             assert!(!TextBind::accepts(&ty));
         }
     }

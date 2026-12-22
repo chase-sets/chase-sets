@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/ordering/features/orders/integrations/supply/marketplace-supply-runner",
+  "holds": "Binds Ordering's Marketplace supply inputs to the shared runner, which appends the seller's capacity signal.",
+  "manifest": "57b7f5cb97e083a3491359c7f1288728b6710e9d117cc03272688e91a512439b",
+  "consumers": {
+    "examples/ordering_marketplace_supply_runner_parity.rs": "6d71d863b8418b72bf85ce6d2f61e0350b6e2e5955044ac1ce7d03b3bcc53097",
+    "src/lib.rs": "bd2791c7c8baf33bc1aaf4d96df7e0e092db6d2e6b1c07c3fcd953c10fa371e9",
+    "src/postgres.rs": "35d9309a06be069286e23690d6c34ebb598d1cd287129f78b62dd0ed8154759f",
+    "src/tests.rs": "e61eb670e54e33552df0c128cbc4e79f1e64d7eb76df1e262fe99d9e7d01b45b"
+  }
+}

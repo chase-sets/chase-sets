@@ -344,6 +344,9 @@ infrastructure/**/target
 !bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner/**/*.rs
 !bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner/**/Cargo.toml
 !bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner/**/Cargo.lock
+!bounded-contexts/ordering/features/orders/integrations/supply/marketplace-supply-runner/**/*.rs
+!bounded-contexts/ordering/features/orders/integrations/supply/marketplace-supply-runner/**/Cargo.toml
+!bounded-contexts/ordering/features/orders/integrations/supply/marketplace-supply-runner/**/Cargo.lock
 !bounded-contexts/ordering/features/orders/integrations/transactional-email/order-email-runner/**/*.rs
 !bounded-contexts/ordering/features/orders/integrations/transactional-email/order-email-runner/**/Cargo.toml
 !bounded-contexts/ordering/features/orders/integrations/transactional-email/order-email-runner/**/Cargo.lock
@@ -615,6 +618,7 @@ bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-
 bounded-contexts/ordering/features/orders/integrations/reputation/review-opportunity-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/money-timeline/money-timeline-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner/**/target
+bounded-contexts/ordering/features/orders/integrations/supply/marketplace-supply-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/transactional-email/order-email-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/support-cancellation/support-cancellation-runner/**/target
 bounded-contexts/ordering/features/orders/read-model/order-page-runner/**/target

@@ -11,9 +11,10 @@
  * `cascadeBudget`, which its worker subscription's chunk size must equal; a
  * multi-source group declares each cascading member's budget in
  * `memberCascadeBudgets`, by the source that member reads. A single-source group
- * that is a reaction declares `reaction`, and a projection whose handlers also
- * append events to its target declares `signals`; the host of either also takes
- * the worker's decision whether those appends notify the wake relay.
+ * that is a reaction declares `reaction`, and a group of any arity whose
+ * handlers also append events to its target declares `signals`; the host of
+ * either also takes the worker's decision whether those appends notify the wake
+ * relay.
  */
 export const NATIVE_SHARED_GROUPS = Object.freeze({
   allocation: Object.freeze({
@@ -849,6 +850,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "marketplace",
     projectionName: "marketplace-identity-account-projection",
     sourceContextNames: Object.freeze(["identity", "marketplace"] as const),
+  }),
+  // Signals: a seller's new Open Order cap appends their capacity crossing.
+  "listing-supply": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-marketplace-supply-input-projection",
+    sourceContextNames: Object.freeze(["marketplace", "catalog"] as const),
+    signals: true,
   }),
 } as const);
 

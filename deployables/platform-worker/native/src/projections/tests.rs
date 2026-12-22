@@ -1298,6 +1298,17 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&account_page::MARKETPLACE, account_page::MARKETPLACE_ORDER),
         ])
     );
+    use chase_sets_ordering_marketplace_supply_runner as listing_supply;
+    assert_eq!(
+        members("listing-supply"),
+        expect(&[
+            (
+                &listing_supply::MARKETPLACE,
+                listing_supply::MARKETPLACE_ORDER
+            ),
+            (&listing_supply::CATALOG, listing_supply::CATALOG_ORDER),
+        ])
+    );
     // Only these two groups' subscriptions declare stream prefixes.
     for group in shared::MULTI_GROUPS {
         let streams: Vec<_> = group.members.iter().map(|m| m.streams).collect();
@@ -1650,6 +1661,37 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             )
         );
     }
+}
+
+/// A multi-source group that signals takes the same decision, whichever member
+/// signals, and no other multi-source group takes one.
+#[test]
+fn a_multi_source_group_that_signals_comes_with_its_wake_decision() {
+    let signalling: Vec<_> = shared::MULTI_GROUPS
+        .iter()
+        .filter(|g| g.signals)
+        .map(|g| (g.name, g.members[0].replay.target, g.indexing))
+        .collect();
+    assert_eq!(signalling, [("listing-supply", "ordering", false)]);
+    let contexts = &["MARKETPLACE", "ORDERING"][..];
+    let on = signalling_config("listing-supply", contexts, Some("on")).unwrap();
+    assert_eq!(
+        on.multi
+            .iter()
+            .map(|m| (m.group.name, m.wakes))
+            .collect::<Vec<_>>(),
+        [("listing-supply", true)]
+    );
+    assert_eq!(on.commit_wakes(), ["ordering"]);
+    let off = signalling_config("listing-supply", contexts, Some("off")).unwrap();
+    assert!(off.commit_wakes().is_empty());
+    for refused in [None, Some(""), Some("true")] {
+        assert!(signalling_config("listing-supply", contexts, refused).is_none());
+    }
+    let accounts = &["IDENTITY", "MARKETPLACE"][..];
+    let plain = signalling_config("account-page", accounts, None).unwrap();
+    assert!(plain.commit_wakes().is_empty());
+    assert!(signalling_config("account-page", accounts, Some("on")).is_none());
 }
 
 /// The registered support affected-line-amount group, which reads Ordering and

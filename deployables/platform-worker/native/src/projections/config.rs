@@ -59,11 +59,13 @@ pub struct Shared {
 /// A registered multi-source group the worker configured, and its private
 /// socket. The host then holds the bindings of every member's source and of
 /// the group's target. A group that reads the marketplace indexing decision
-/// comes with it; any other is `false` and attests none.
+/// comes with it; any other is `false` and attests none. So does one that
+/// signals, with whether its appends notify the wake relay.
 pub struct Multi {
     pub group: &'static MultiGroup,
     pub socket: String,
     pub indexing: bool,
+    pub wakes: bool,
 }
 
 pub struct Config {
@@ -248,11 +250,14 @@ impl Config {
         for group in MULTI_GROUPS {
             let socket = get(&shared::socket_variable(group.name));
             let indexing = get(&shared::indexing_variable(group.name));
+            let wakes = get(&shared::wakes_variable(group.name));
+            let wakes = decision(socket.clone(), wakes, group.signals).ok()?;
             if let Some((socket, indexing)) = decision(socket, indexing, group.indexing).ok()? {
                 multi.push(Multi {
                     group,
                     socket,
                     indexing,
+                    wakes: wakes.is_some_and(|(_, on)| on),
                 });
             }
         }
@@ -398,10 +403,22 @@ impl Config {
     /// The contexts a selected group appends to whose appends notify the wake
     /// relay, each once.
     pub fn commit_wakes(&self) -> Vec<String> {
+        let shared = self
+            .shared
+            .iter()
+            .filter(|s| s.wakes)
+            .map(|s| s.group.replay);
+        // A multi-source group's members share its target.
+        let multi = self
+            .multi
+            .iter()
+            .filter(|m| m.wakes)
+            .filter_map(|m| m.group.members.first())
+            .map(|m| m.replay);
         let mut contexts: Vec<String> = Vec::new();
-        for s in self.shared.iter().filter(|s| s.wakes) {
-            if !contexts.iter().any(|c| c == s.group.replay.target) {
-                contexts.push(s.group.replay.target.to_owned());
+        for replay in shared.chain(multi) {
+            if !contexts.iter().any(|c| c == replay.target) {
+                contexts.push(replay.target.to_owned());
             }
         }
         contexts

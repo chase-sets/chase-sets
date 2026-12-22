@@ -997,7 +997,12 @@ describe("Discovery category host configuration", () => {
       >;
     };
     const names = Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[];
-    expect(names.filter(sharedGroupAppends)).toEqual(["support-cancel", "order-page", "ship-cancel"]);
+    expect(names.filter(sharedGroupAppends)).toEqual([
+      "support-cancel",
+      "order-page",
+      "ship-cancel",
+      "listing-supply",
+    ]);
     const named = (name: string) => ({
       database: name + "_db",
       schema: name,
@@ -1076,6 +1081,33 @@ describe("Discovery category host configuration", () => {
       );
     }
   });
+  it("gives a multi-source group that signals the wake decision of its target's appends", () => {
+    const contexts = Object.fromEntries(
+      ["marketplace", "ordering"].map((c) => [c, url(`cs_production_${c}`, `chase_sets_production_${c}`)]),
+    );
+    const targets = categoryHostTargets({ ...urls, ...contexts }, false, ["listing-supply"]);
+    const asked: string[] = [];
+    const environment = (wakes?: boolean) =>
+      categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        targets,
+        {},
+        undefined,
+        undefined,
+        undefined,
+        { "listing-supply": "/tmp/x/group-0.sock" },
+        undefined,
+        wakes === undefined ? undefined : (contextName) => (asked.push(contextName), wakes),
+      );
+    expect(environment(true)).toMatchObject({
+      NATIVE_HOST_LISTING_SUPPLY_SOCKET: "/tmp/x/group-0.sock",
+      NATIVE_HOST_LISTING_SUPPLY_WAKES: "on",
+    });
+    expect(environment(false).NATIVE_HOST_LISTING_SUPPLY_WAKES).toBe("off");
+    expect(asked).toEqual(["ordering", "ordering"]);
+    expect(() => environment()).toThrow("refused");
+  });
+
   it("binds the allocation dispatcher to the allocation group the Inventory worker graph declares", () => {
     const graph = JSON.parse(
       readFileSync(

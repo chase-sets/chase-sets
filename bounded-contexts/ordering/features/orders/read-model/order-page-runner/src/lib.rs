@@ -488,7 +488,7 @@ pub enum Stop {
 
 /// node-postgres's `prepareValue` for a payload member: undefined and null
 /// bind NULL, a string as itself, a number or boolean through `String`.
-fn bind(value: Option<&Value>, name: &'static str) -> Result<Option<String>, Stop> {
+pub fn bind(value: Option<&Value>, name: &'static str) -> Result<Option<String>, Stop> {
     Ok(match value {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) => Some(s.clone()),
