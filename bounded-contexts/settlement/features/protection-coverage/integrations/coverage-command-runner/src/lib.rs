@@ -104,8 +104,9 @@ pub enum Stop {
     Data,
     /// The incumbent's handler or command throws, which quarantines the stream.
     Poison,
-    /// A value this port does not evaluate: a time outside the ISO forms or not
-    /// text, or a reserve event whose id is not text.
+    /// A value this port does not evaluate: a request's time outside the ISO
+    /// forms, a recovered value without a time in text, or a reserve event whose
+    /// id is not text.
     Shape,
 }
 
@@ -358,9 +359,14 @@ impl<'a> Reserve<'a> {
             "policyVersion": text(&data["policyVersion"])?,
             "evidenceReferences": evidence,
             "causationId": row.id,
-            // The incumbent keeps this text as it is and stamps a missing one
-            // itself, which this port leaves to it.
-            "occurredAt": moment(data["recordedAt"].as_str().ok_or(Stop::Shape)?)?,
+            "occurredAt": match data["recordedAt"].as_str() {
+                // The incumbent stamps its own time, which this port leaves to it.
+                None => return Err(Stop::Shape),
+                Some(at) if time::parse(at) == Parsed::NaN => return Err(Stop::Poison),
+                // Kept as it is. An operator may have written it in another form,
+                // which Inventory's command put through `Date.parse` first.
+                Some(at) => at,
+            },
         });
         Ok(Some(Decision {
             kind: RECOVERY_POSTED,

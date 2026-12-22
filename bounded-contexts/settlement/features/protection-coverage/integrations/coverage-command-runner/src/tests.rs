@@ -528,10 +528,13 @@ fn a_value_that_fits_no_settled_coverage_is_poison() {
     ] {
         assert_eq!(recovery(&history, bad.clone()), Err(Stop::Poison), "{bad}");
     }
-    for unread in [json!(null), json!(5), json!("Dec 1 2026")] {
+    for unread in [json!(null), json!(5)] {
         let members = json!({ "recordedAt": unread });
         assert_eq!(recovery(&history, members), Err(Stop::Shape));
     }
+    let written = json!({ "recordedAt": "Dec 1 2026" });
+    let payload = recovery(&history, written).unwrap().unwrap();
+    assert_eq!(payload["occurredAt"], "Dec 1 2026");
 }
 
 #[test]

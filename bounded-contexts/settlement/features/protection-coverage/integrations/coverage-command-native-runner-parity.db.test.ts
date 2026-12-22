@@ -698,7 +698,6 @@ it.skipIf(!config)(
         await row("a1", "expired", "cov_before", "2026-11-01T00:00:00Z");
         const spent = (await events(native)).length;
         await reported("v1", "a1", {
-          recoveryId: "rec_v1 ",
           recoveredItemId: " rcv_v1 ",
           evidenceReferences: [" photo ", "", "receipt", "photo"],
           currencyCode: "USD",
@@ -924,7 +923,7 @@ it.skipIf(!config)(
         await parity();
         console.info("j: an append commits only with its ledger row");
 
-        // A time this port does not evaluate stops the native groups and
+        // A time this port does not evaluate, or lacks, stops the native groups and
         // quarantines nothing. Once the fact holds one it does, both go on.
         const settled = await events(native);
         await asked("t1", "900.00", { occurredAt: "3 December 2026" });
@@ -989,7 +988,7 @@ it.skipIf(!config)(
         await reported("p2", "p2");
         await reported("p3", "a1", { recoveryId: "rec_v2", costAmount: "5.01" });
         await reported("p4", "a1", { evidenceReferences: [" "] });
-        await reported("k2", "a1", { grossAmount: "0.50", costAmount: "0" });
+        await reported("k2", "a1", { grossAmount: "0.50", costAmount: "0", recordedAt: "3 December 2026" });
         note("d", await pass());
         await ts();
         await parity();
