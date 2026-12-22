@@ -51,7 +51,7 @@ Check for such reviews before an operator's rebuild.
   one.
 - The commit notification for the wake relay is sent only when the worker says
   its own Marketplace event store would send one. The host takes that decision
-  beside the group's socket as `NATIVE_HOST_REVIEW_MODERATION_WAKES`. It is not
+  beside the group's socket as `NATIVE_HOST_MODERATE_REVIEW_WAKES`. It is not
   attested: it changes when a consumer hears of an event, never what is stored.
 - The append supports no owner predicate, configuration grant or request
   terminal. Marketplace's event store enrols none for these commands.
