@@ -140,56 +140,46 @@ fn the_rules_are_the_incumbent_text() {
             include_str!("../../../../../index.ts"),
             "\"fulfillment.inventory-fulfillment-restock-workflow\"",
             "seed: seedInventoryDatabase",
-            0,
+            0x661c_64e5_9a72_d082,
         ),
-        (restock, "", "", 0),
+        (restock, "", "", 0x02c1_33e9_355a_4fae),
         (
             runtime,
             "export function restockDecisionId(",
             "    recordDecision: async",
-            0,
+            0x5cb4_cc24_601c_5b58,
         ),
         (
             include_str!("../../../read-model/projection.ts"),
             "export function buildInventoryFulfillmentSourceProjectionHandlers(",
             "",
-            0,
+            0x28af_7683_af45_cff6,
         ),
         (
             include_str!("../../../read-model/queries.ts"),
             "export async function getFulfillmentShipmentSource(",
             "",
-            0,
+            0x3a16_8b45_32ee_a779,
         ),
-        (
-            recovered,
-            "function required(",
-            "function assertActive(",
-            0,
-        ),
+        (recovered, "function required(", "function assertActive(", 0xb4a2_6515_07f8_79ba),
         (
             recovered,
             "    case \"CreateRecoveredItem\": {",
             "    case \"IdentifyRecoveredItem\":",
-            0,
+            0xb108_402e_de5c_a088,
         ),
-        (
-            recovered,
-            "export const evolveRecoveredItem",
-            "",
-            0,
-        ),
+        (recovered, "export const evolveRecoveredItem", "", 0x5080_a149_8475_17de),
         (
             include_str!("../../../../recovered-items/api/runtime.ts"),
             "export function recoveredItemIdForReturnShipment(",
             "    execute: async",
-            0,
+            0xcc56_f72d_f16a_cae5,
         ),
         (
             common,
             "export function assert(",
             "export function ensureNonNegativeInteger(",
-            0,
+            0x8119_08a2_d72e_f1a1,
         ),
     ];
     let changed: Vec<_> = pins
@@ -217,7 +207,10 @@ fn the_ids_are_the_incumbents() {
     // printf 'ord_1:itm_1' | sha256sum, and of rsh_1.
     assert_eq!(reservation(1).decision(), "rstk_059bfd815c748b57126905a9");
     let row = intake_with(json!({}), json!({}));
-    assert_eq!(intake(&row).unwrap().unwrap().item(), "rcv_ad5b2af2ce3c2ff00a603087");
+    assert_eq!(
+        intake(&row).unwrap().unwrap().item(),
+        "rcv_ad5b2af2ce3c2ff00a603087"
+    );
 }
 
 #[test]
@@ -226,13 +219,7 @@ fn a_created_shipment_binds_what_the_incumbent_does() {
     let data = json!({ "shipmentId": "shp_1", "orderId": " ord_1", "sellerAccountId": "acc_1", "createdAt": AT });
     assert_eq!(
         created(&row(data)).unwrap().unwrap(),
-        [
-            Some("shp_1"),
-            Some(" ord_1"),
-            None,
-            Some("acc_1"),
-            Some(AT)
-        ]
+        [Some("shp_1"), Some(" ord_1"), None, Some("acc_1"), Some(AT)]
     );
     let number = row(json!({ "shipmentId": 5 }));
     assert_eq!(created(&number), Err(Stop::Shape));
@@ -266,7 +253,12 @@ fn a_return_marks_each_reservation_pending_once() {
     assert_eq!(marked.payload, expected);
 
     // The same stock again, whatever the return says and even once decided.
-    let pending = || fact(PENDING, merged(expected.clone(), json!({ "quantity": 2.0 })));
+    let pending = || {
+        fact(
+            PENDING,
+            merged(expected.clone(), json!({ "quantity": 2.0 })),
+        )
+    };
     let again = returned_as(json!({ "shipmentId": "shp_2" }));
     assert_eq!(reservation(2).mark(&[pending()], &again), Ok(None));
     let decided = [pending(), fact(RECORDED, json!({}))];
@@ -280,7 +272,8 @@ fn a_return_the_incumbent_throws_on_quarantines() {
         assert_eq!(mark, Err(Stop::Poison));
     };
     let kept = |members| {
-        let base = json!({ "accountId": "acc_1", "orderId": "ord_1", "itemId": "itm_1", "quantity": 1 });
+        let base =
+            json!({ "accountId": "acc_1", "orderId": "ord_1", "itemId": "itm_1", "quantity": 1 });
         fact(PENDING, merged(base, members))
     };
     assert_eq!(
@@ -292,7 +285,11 @@ fn a_return_the_incumbent_throws_on_quarantines() {
         refused(1, &[kept(json!({ other: "other" }))], json!({}));
     }
     refused(1, &[fact(RECORDED, json!({}))], json!({}));
-    refused(1, &[fact("inventory.restock-decision.other", json!({}))], json!({}));
+    refused(
+        1,
+        &[fact("inventory.restock-decision.other", json!({}))],
+        json!({}),
+    );
     refused(1, &[], json!({ "returnedAt": null }));
     refused(1, &[], json!({ "reason": 5 }));
 }
@@ -353,7 +350,10 @@ fn an_intake_reads_its_lists_as_the_handler_does() {
         let row = intake_with(json!({ "discrepancies": discrepancies }), json!({}));
         create(&row, &[]).map(|created| {
             let created = created.unwrap();
-            (created["hasDiscrepancy"] == true, created["observedItemReference"].clone())
+            (
+                created["hasDiscrepancy"] == true,
+                created["observedItemReference"].clone(),
+            )
         })
     };
     assert_eq!(seen(json!([])), Ok((false, Value::Null)));
@@ -378,7 +378,7 @@ fn an_intake_the_incumbent_throws_on_quarantines_and_an_unread_one_stalls() {
         json!({ "evidence": [{ "attachmentId": " " }] }),
         json!({ "discrepancies": {} }),
         json!({ "custodyIdentifier": " " }),
-        json!({ "receivedAt": "soon" }),
+        json!({ "receivedAt": "2026-13-01T10:00:00Z" }),
         json!({ "receivedAt": null }),
         json!({ "facilityId": 5, "custodyIdentifier": " " }),
     ] {
@@ -401,7 +401,9 @@ fn an_intake_the_incumbent_throws_on_quarantines_and_an_unread_one_stalls() {
     // An item that exists is compared before the rest of the intake is read.
     let first = fact(
         ITEM_CREATED,
-        create(&intake_with(json!({}), json!({})), &[]).unwrap().unwrap(),
+        create(&intake_with(json!({}), json!({})), &[])
+            .unwrap()
+            .unwrap(),
     );
     let blank = intake_with(json!({ "evidence": [], "receivedAt": null }), json!({}));
     assert_eq!(create(&blank, &[first]), Ok(None));

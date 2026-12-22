@@ -209,7 +209,13 @@ pub fn intake(row: &Fact) -> Result<Option<Intake<'_>>, Stop> {
     };
     let list = |name: &str| data["intake"][name].as_array().ok_or(Stop::Poison);
     // Reading a member of null throws; any other value just lacks it.
-    let present = |entry: &Value| if entry.is_null() { Err(Stop::Poison) } else { Ok(()) };
+    let present = |entry: &Value| {
+        if entry.is_null() {
+            Err(Stop::Poison)
+        } else {
+            Ok(())
+        }
+    };
     let mut evidence = Vec::new();
     for attachment in list("evidence")? {
         present(attachment)?;
@@ -315,7 +321,10 @@ impl Intake<'_> {
 /// The first 24 digits of `createHash("sha256").update(text).digest("hex")`.
 fn digest(text: &str) -> String {
     let bytes = Sha256::digest(text);
-    bytes[..12].iter().map(|byte| format!("{byte:02x}")).collect()
+    bytes[..12]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// A bind node-postgres sends as it is. A missing one is NULL.
