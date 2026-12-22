@@ -327,7 +327,12 @@ fn the_statements_and_readers_are_the_incumbents() {
     ));
     assert_eq!(handlers.matches(".query").count(), 3);
     let sections = [
-        (handlers, "const IDENTITY_SOURCES = [", None, (11443, 0x1324_26d9_1160_4d69)),
+        (
+            handlers,
+            "const IDENTITY_SOURCES = [",
+            None,
+            (11443, 0x1324_26d9_1160_4d69),
+        ),
         (
             include_str!(
                 "../../../../../../../contracts/event-core/public-event-payloads/identity.ts"

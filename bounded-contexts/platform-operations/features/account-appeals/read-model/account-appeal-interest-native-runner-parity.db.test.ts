@@ -616,7 +616,9 @@ it.skipIf(!config)(
 
         // A lost marker with blocked streams: both reset and replay, keep every conflict marker, and neither completes
         // the rebuild.
+        // Without the stalled removal, which would stop the native replay again.
         const kept = await registry(native);
+        await sources.marketplace.query("DELETE FROM event_store_events WHERE stream_id=$1", [listingStream(40)]);
         for (const db of [native, inc])
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [keys[0]]);
         note("h-steps", await recoverUntilSettled(probe));
