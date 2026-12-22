@@ -85,4 +85,12 @@ export const businessLiteralAllowlist = [
     owner: "channels",
     ref: "#9324",
   },
+  {
+    file: "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/pick-orders.ts",
+    pattern: "interval '14 days'",
+    reason:
+      "How far back the label page looks for batches bought but not marked shipped. It only bounds a reminder's search: no label, record or shipment changes when it passes, and the batch stays open from its own page.",
+    owner: "fulfillment",
+    ref: "#7799",
+  },
 ];
