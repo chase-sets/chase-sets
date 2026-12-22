@@ -11,9 +11,11 @@ const COMMON: &str = include_str!("../../../../domain/common.ts");
 const RESPONSIBILITY: &str = include_str!("../../../../domain/responsibility.ts");
 const CATALOG: &str = include_str!("../../../../domain/flow-catalog.ts");
 const DEADLINES: &str = include_str!("../../../../domain/support-deadline-policy.ts");
-const RESOLVER: &str = include_str!("../../../../../../../../infrastructure/platform-policy/resolver.ts");
+const RESOLVER: &str =
+    include_str!("../../../../../../../../infrastructure/platform-policy/resolver.ts");
 const MONEY: &str = include_str!("../../../../../../../../contracts/primitives/money.ts");
-const LINE_AMOUNTS: &str = include_str!("../../../../../../../../contracts/primitives/affected-line-item-amount.ts");
+const LINE_AMOUNTS: &str =
+    include_str!("../../../../../../../../contracts/primitives/affected-line-item-amount.ts");
 const TYPED_IDS: &str = include_str!("../../../../../../../../contracts/primitives/typed-ids.ts");
 
 /// `deterministicSupportId` of `inventory.reservation.released:res_1`, from Node.
@@ -127,7 +129,10 @@ fn the_replay_matches_the_worker_graph_contract_and_the_context() {
     assert_eq!(s["subscriptionVersion"], json!(REPLAY.version));
     assert_eq!(s["checkpointKey"], json!(REPLAY.checkpoint));
     assert_eq!(s["errorPolicy"], json!("strict-per-stream"));
-    assert_eq!(s["checkpointBatchSize"], json!(REPLAY.checkpoint_stride.get()));
+    assert_eq!(
+        s["checkpointBatchSize"],
+        json!(REPLAY.checkpoint_stride.get())
+    );
     assert!(matches!(REPLAY.cascades, Cascades::Disabled));
     for unset in [
         "projectionCascadeChunkSize",
@@ -165,32 +170,157 @@ fn the_replay_matches_the_worker_graph_contract_and_the_context() {
 fn the_rules_are_the_incumbent_text() {
     let pins = [
         (REACTION, "", "", 0x2c53_dbd8_ae12_7647),
-        (RUNTIME, "function normalizeOrderId(", "export type SupportRequestServices", 0xe2c8_4d21_6e72_9420),
-        (RUNTIME, "  const { commandHandler: aggregateCommandHandler }", "  const references =", 0x920f_e37d_0423_bc78),
-        (RUNTIME, "  const commandHandler: SupportRequestServices[\"commandHandler\"]", "  async function resolvePlatformRemedyPolicy(", 0x5fb5_bcc3_2c82_91f6),
-        (RUNTIME, "async function getOrderSource(", "function assertParticipantRole(", 0x96bf_2844_f3ec_71b4),
-        (RUNTIME, "function selectAffectedLineItems(", "async function requireAccountSupportRequest(", 0x2e66_1f03_b5fa_8fbf),
-        (RUNTIME, "    openAutomatedSellerCannotFulfillRequest: async", "      return { supportRequestId, version: result.version };", 0xd4cb_63aa_af41_aa45),
-        (DOMAIN, "function addHours(", "function appendAutomaticRemedyEvents(", 0xaa16_604d_b206_819b),
-        (DOMAIN, "function statusForOpenedRequest(", "function addSellerConditionAttestationChecklist(", 0x5ef0_db1f_2c03_8880),
-        (DOMAIN, "function isRefundReleaseResolution(", "function normalizeResponse(", 0x8d71_4c5c_0ff6_a795),
-        (DOMAIN, "function resolutionsMatch(", "    case \"RecordSupportResponse\": {", 0xb0b9_ee66_4e57_e578),
-        (DOMAIN, "    case \"ResolveSupportRequest\": {", "    case \"ProposeSupportRemedy\": {", 0x6d58_9bbb_74d6_6914),
-        (DOMAIN, "export const evolveSupportRequest:", "", 0x9a4b_0f0c_79d4_f9c8),
-        (COMMON, "export function assert(", "export function assertSupportEvidenceReferences(", 0xbe04_7d0b_4da9_9a9c),
-        (DEADLINES, "export const MIN_SUPPORT_DEADLINE_HOURS", "function withCompiledOpenWindows(", 0x1d26_40c7_5aeb_ae0b),
-        (DEADLINES, "export function resolveSupportFlowDeadlineHours(", "", 0xae61_7143_15ad_a8a3),
+        (
+            RUNTIME,
+            "function normalizeOrderId(",
+            "export type SupportRequestServices",
+            0xe2c8_4d21_6e72_9420,
+        ),
+        (
+            RUNTIME,
+            "  const { commandHandler: aggregateCommandHandler }",
+            "  const references =",
+            0x920f_e37d_0423_bc78,
+        ),
+        (
+            RUNTIME,
+            "  const commandHandler: SupportRequestServices[\"commandHandler\"]",
+            "  async function resolvePlatformRemedyPolicy(",
+            0x5fb5_bcc3_2c82_91f6,
+        ),
+        (
+            RUNTIME,
+            "async function getOrderSource(",
+            "function assertParticipantRole(",
+            0x96bf_2844_f3ec_71b4,
+        ),
+        (
+            RUNTIME,
+            "function selectAffectedLineItems(",
+            "async function requireAccountSupportRequest(",
+            0x2e66_1f03_b5fa_8fbf,
+        ),
+        (
+            RUNTIME,
+            "    openAutomatedSellerCannotFulfillRequest: async",
+            "      return { supportRequestId, version: result.version };",
+            0xd4cb_63aa_af41_aa45,
+        ),
+        (
+            DOMAIN,
+            "function addHours(",
+            "function appendAutomaticRemedyEvents(",
+            0xaa16_604d_b206_819b,
+        ),
+        (
+            DOMAIN,
+            "function statusForOpenedRequest(",
+            "function addSellerConditionAttestationChecklist(",
+            0x5ef0_db1f_2c03_8880,
+        ),
+        (
+            DOMAIN,
+            "function isRefundReleaseResolution(",
+            "function normalizeResponse(",
+            0x8d71_4c5c_0ff6_a795,
+        ),
+        (
+            DOMAIN,
+            "function resolutionsMatch(",
+            "    case \"RecordSupportResponse\": {",
+            0xb0b9_ee66_4e57_e578,
+        ),
+        (
+            DOMAIN,
+            "    case \"ResolveSupportRequest\": {",
+            "    case \"ProposeSupportRemedy\": {",
+            0x6d58_9bbb_74d6_6914,
+        ),
+        (
+            DOMAIN,
+            "export const evolveSupportRequest:",
+            "",
+            0x9a4b_0f0c_79d4_f9c8,
+        ),
+        (
+            COMMON,
+            "export function assert(",
+            "export function assertSupportEvidenceReferences(",
+            0xbe04_7d0b_4da9_9a9c,
+        ),
+        (
+            DEADLINES,
+            "export const MIN_SUPPORT_DEADLINE_HOURS",
+            "function withCompiledOpenWindows(",
+            0x1d26_40c7_5aeb_ae0b,
+        ),
+        (
+            DEADLINES,
+            "export function resolveSupportFlowDeadlineHours(",
+            "",
+            0xae61_7143_15ad_a8a3,
+        ),
         (LINE_AMOUNTS, "", "", 0x8493_2e59_322d_6fc1),
-        (TYPED_IDS, "export function parseTypedId<", "/**\n * Parses a canonical typed ULID", 0x2227_ea39_b690_e4d7),
-        (RESPONSIBILITY, "export function getSupportResponsibilityReasonDefinitions(", "export function acceptedOfferResponsibilityFact(", 0x7550_c8dd_0d26_1df8),
-        (RESPONSIBILITY, "export function normalizeSupportResolutionForReplay(", "", 0x8650_52f7_bdcc_df5b),
-        (CATALOG, "    flowType: \"seller-cannot-fulfill\",", "    defaultResolution:", 0xea34_5f5e_8efe_c00c),
-        (CATALOG, "export function createChecklist(", "export function includesEvidenceType(", 0x1b47_f1c8_9356_ce56),
-        (RESOLVER, "  async function resolvePolicy<Value>(", "export function createFreshPolicyWindowSource", 0xcbbe_67ed_5a2a_93eb),
-        (RESOLVER, "export function pickEffectiveCandidate<", "", 0x1811_7bf3_7274_a71d),
-        (MONEY, "export const MONEY_AMOUNT_MAX_CENTS", "function toIntegerBigInt(", 0x23d1_9bf3_0f49_8811),
-        (MONEY, "export function centsToMoneyAmount(", "export function centsToSignedMoneyAmount(", 0x1ec0_14e9_042d_8e27),
-        (MONEY, "export function sumMoneyAmounts(", "export function sumSignedMoneyAmounts(", 0x19ec_c87c_5ebe_5dfc),
+        (
+            TYPED_IDS,
+            "export function parseTypedId<",
+            "/**\n * Parses a canonical typed ULID",
+            0x2227_ea39_b690_e4d7,
+        ),
+        (
+            RESPONSIBILITY,
+            "export function getSupportResponsibilityReasonDefinitions(",
+            "export function acceptedOfferResponsibilityFact(",
+            0x7550_c8dd_0d26_1df8,
+        ),
+        (
+            RESPONSIBILITY,
+            "export function normalizeSupportResolutionForReplay(",
+            "",
+            0x8650_52f7_bdcc_df5b,
+        ),
+        (
+            CATALOG,
+            "    flowType: \"seller-cannot-fulfill\",",
+            "    defaultResolution:",
+            0xea34_5f5e_8efe_c00c,
+        ),
+        (
+            CATALOG,
+            "export function createChecklist(",
+            "export function includesEvidenceType(",
+            0x1b47_f1c8_9356_ce56,
+        ),
+        (
+            RESOLVER,
+            "  async function resolvePolicy<Value>(",
+            "export function createFreshPolicyWindowSource",
+            0xcbbe_67ed_5a2a_93eb,
+        ),
+        (
+            RESOLVER,
+            "export function pickEffectiveCandidate<",
+            "",
+            0x1811_7bf3_7274_a71d,
+        ),
+        (
+            MONEY,
+            "export const MONEY_AMOUNT_MAX_CENTS",
+            "function toIntegerBigInt(",
+            0x23d1_9bf3_0f49_8811,
+        ),
+        (
+            MONEY,
+            "export function centsToMoneyAmount(",
+            "export function centsToSignedMoneyAmount(",
+            0x1ec0_14e9_042d_8e27,
+        ),
+        (
+            MONEY,
+            "export function sumMoneyAmounts(",
+            "export function sumSignedMoneyAmounts(",
+            0x19ec_c87c_5ebe_5dfc,
+        ),
     ];
     let changed: Vec<_> = pins
         .iter()
@@ -214,7 +344,10 @@ fn the_rules_are_the_incumbent_text() {
 
 #[test]
 fn the_flows_are_the_catalog() {
-    let catalog = CATALOG.split_once("export const supportFlowCatalog = [").unwrap().1;
+    let catalog = CATALOG
+        .split_once("export const supportFlowCatalog = [")
+        .unwrap()
+        .1;
     let catalog = catalog.split_once("] as const satisfies").unwrap().0;
     let entries: Vec<_> = catalog.split("    flowType: \"").skip(1).collect();
     assert_eq!(entries.len(), FLOWS.len());
@@ -224,7 +357,12 @@ fn the_flows_are_the_catalog() {
             let rest = entry.split_once(&format!("\n    {name}: ")).unwrap().1;
             rest.split_once(',').unwrap().0
         };
-        assert_eq!(flow.responds, set("sellerResponseHours") != "null", "{}", flow.name);
+        assert_eq!(
+            flow.responds,
+            set("sellerResponseHours") != "null",
+            "{}",
+            flow.name
+        );
         let window = match set("postDeliveryOpenWindowDays") {
             "null" => None,
             "ITEM_PROBLEM_OPEN_WINDOW_DAYS" => Some(30),
@@ -340,10 +478,20 @@ fn a_repeated_release_only_adds_what_its_case_lacks() {
     assert_eq!(kinds, [EVIDENCE_SUBMITTED, RESOLVED]);
     // The order's page and the hours in force do not matter to a case that holds
     // them already. Who sold it to whom, and when it was released, do.
-    let moved = Order { total: "none".into(), lines: json!({}), ..order() };
+    let moved = Order {
+        total: "none".into(),
+        lines: json!({}),
+        ..order()
+    };
     assert_eq!(react(displaced(json!({})), &moved, &all), Ok(vec![]));
-    let bought = Order { buyer: "acc_other".into(), ..order() };
-    assert_eq!(react(displaced(json!({})), &bought, &all), Err(Stop::Poison));
+    let bought = Order {
+        buyer: "acc_other".into(),
+        ..order()
+    };
+    assert_eq!(
+        react(displaced(json!({})), &bought, &all),
+        Err(Stop::Poison)
+    );
     let later = displaced(json!({ "releasedAt": "2026-12-01T00:00:00Z" }));
     assert_eq!(react(later, &order(), &all), Err(Stop::Poison));
     let held = displaced(json!({ "holdId": "hld_2" }));
@@ -354,7 +502,8 @@ fn a_repeated_release_only_adds_what_its_case_lacks() {
 fn a_case_that_moved_on_is_refused_or_kept() {
     let all = first();
     let event = |name: &str, payload: Value| {
-        let kind: &'static str = Box::leak(format!("support.support-request.{name}").into_boxed_str());
+        let kind: &'static str =
+            Box::leak(format!("support.support-request.{name}").into_boxed_str());
         (kind, payload)
     };
     // The attestation of a case that is over is accepted only if it holds it.
@@ -409,21 +558,40 @@ fn a_case_that_moved_on_is_refused_or_kept() {
         event("offer-declined", json!({ "status": "waiting-on-buyer" })),
         event("offer-accepted", json!({})),
     ];
-    assert_eq!(after(&history).unwrap()[0].1["status"], json!("waiting-on-buyer"));
+    assert_eq!(
+        after(&history).unwrap()[0].1["status"],
+        json!("waiting-on-buyer")
+    );
 }
 
 #[test]
 fn only_a_hold_collision_is_read() {
     let skipped = |kind: &str, data: Value| release(&fact(kind, data)).map(|found| found.is_none());
-    for reason in [json!("order-cancelled"), json!(null), json!(["hold-collision"])] {
+    for reason in [
+        json!("order-cancelled"),
+        json!(null),
+        json!(["hold-collision"]),
+    ] {
         let data = json!({ "releaseReason": reason, "orderId": 5 });
         assert_eq!(skipped(RELEASED, data), Ok(true));
     }
     assert_eq!(skipped(RELEASED, json!({})), Ok(true));
-    assert_eq!(skipped("inventory.reservation.confirmed", json!([])), Ok(true));
+    assert_eq!(
+        skipped("inventory.reservation.confirmed", json!([])),
+        Ok(true)
+    );
     assert_eq!(skipped(RELEASED, json!([])), Err(Stop::Data));
-    for id in [json!(null), json!(5), json!("  "), json!("sup_1"), json!("ORD_1")] {
-        assert_eq!(skipped(RELEASED, displaced(json!({ "orderId": id }))), Err(Stop::Poison));
+    for id in [
+        json!(null),
+        json!(5),
+        json!("  "),
+        json!("sup_1"),
+        json!("ORD_1"),
+    ] {
+        assert_eq!(
+            skipped(RELEASED, displaced(json!({ "orderId": id }))),
+            Err(Stop::Poison)
+        );
     }
 }
 
@@ -443,25 +611,49 @@ fn a_release_that_cannot_be_acted_on_is_refused() {
         ("reservationRequestId", json!(5)),
         ("holdId", json!(null)),
     ] {
-        assert_eq!(refused(json!({ name: value })), Stop::Shape, "{name} {value}");
+        assert_eq!(
+            refused(json!({ name: value })),
+            Stop::Shape,
+            "{name} {value}"
+        );
     }
     let at = "2026-12-01T02:00:00+02:00";
     let offset = react(displaced(json!({ "releasedAt": at })), &order(), &[]).unwrap();
     assert_eq!(offset[0].1["openedAt"], json!(at));
-    assert_eq!(offset[0].1["supportReviewDueAt"], json!("2026-12-01T12:00:00.000Z"));
+    assert_eq!(
+        offset[0].1["supportReviewDueAt"],
+        json!("2026-12-01T12:00:00.000Z")
+    );
 }
 
 #[test]
 fn the_order_page_is_normalized_as_the_incumbent_does() {
     let opened = |order: Order| react(displaced(json!({})), &order, &[]);
     let delivered = Some("2026-11-01 10:00:00.5+00".to_owned());
-    let shown = opened(Order { delivered: delivered.clone(), ..order() }).unwrap();
+    let shown = opened(Order {
+        delivered: delivered.clone(),
+        ..order()
+    })
+    .unwrap();
     assert_eq!(shown[0].1["deliveredAt"], json!(delivered));
-    let infinite = Order { delivered: Some("infinity".into()), ..order() };
+    let infinite = Order {
+        delivered: Some("infinity".into()),
+        ..order()
+    };
     assert_eq!(opened(infinite), Err(Stop::Poison));
-    assert_eq!(opened(Order { total: "-1.00".into(), ..order() }), Err(Stop::Poison));
+    assert_eq!(
+        opened(Order {
+            total: "-1.00".into(),
+            ..order()
+        }),
+        Err(Stop::Poison)
+    );
 
-    let bare = opened(Order { lines: json!([]), ..order() }).unwrap();
+    let bare = opened(Order {
+        lines: json!([]),
+        ..order()
+    })
+    .unwrap();
     let kinds: Vec<_> = bare.iter().map(|(kind, _)| *kind).collect();
     assert_eq!(kinds, [OPENED, EVIDENCE_SUBMITTED, RESOLVED]);
     let line = |id: &str, amount: &str, currency: &str| json!({ "lineId": id, "amount": amount, "currencyCode": currency });
@@ -474,7 +666,14 @@ fn the_order_page_is_normalized_as_the_incumbent_does() {
         json!([line("a", "1.00", "usd"), line("b", "2.00", "eur")]),
         json!([line("a", "9999999999.99", "usd"), line("b", "0.01", "usd")]),
     ] {
-        assert_eq!(opened(Order { lines: lines.clone(), ..order() }), Err(Stop::Poison), "{lines}");
+        assert_eq!(
+            opened(Order {
+                lines: lines.clone(),
+                ..order()
+            }),
+            Err(Stop::Poison),
+            "{lines}"
+        );
     }
 }
 
@@ -502,8 +701,14 @@ fn a_return_context_line_is_normalized_as_the_incumbent_does() {
         let line = with(base.clone(), json!({ "quantity": quantity }));
         assert_eq!(read(line).unwrap()["quantity"], stored, "{quantity}");
     }
-    assert_eq!(read(without(base.clone(), "quantity")).unwrap()["quantity"], json!(null));
-    assert_eq!(read(with(base.clone(), json!({ "quantity": "2" }))), Err(Stop::Shape));
+    assert_eq!(
+        read(without(base.clone(), "quantity")).unwrap()["quantity"],
+        json!(null)
+    );
+    assert_eq!(
+        read(with(base.clone(), json!({ "quantity": "2" }))),
+        Err(Stop::Shape)
+    );
     let card = json!({ "gradingCompany": " PSA ", "grade": "10", "certificationNumber": " 12 " });
     let graded = read(with(base.clone(), json!({ "gradedCard": card }))).unwrap();
     assert_eq!(
@@ -527,16 +732,26 @@ fn a_return_context_line_is_normalized_as_the_incumbent_does() {
 #[test]
 fn a_stream_folds_as_the_incumbent_does() {
     let all = first();
-    let read = |kind: &str, payload: Value| fold(&[fact(OPENED, all[0].1.clone()), fact(kind, payload)]);
+    let read =
+        |kind: &str, payload: Value| fold(&[fact(OPENED, all[0].1.clone()), fact(kind, payload)]);
     assert_eq!(fold(&[]), Ok(None));
     // Nothing before the opening opens the case or outlives it.
-    assert_eq!(fold(&[fact(EVIDENCE_SUBMITTED, all[2].1.clone())]), Ok(None));
+    assert_eq!(
+        fold(&[fact(EVIDENCE_SUBMITTED, all[2].1.clone())]),
+        Ok(None)
+    );
     let restarted = [2, 0].map(|at| fact(all[at].0, all[at].1.clone()));
     assert_eq!(fold(&restarted), fold(&restarted[1..]));
-    assert_eq!(read("support.support-request.reopened", json!({})), Err(Stop::Poison));
+    assert_eq!(
+        read("support.support-request.reopened", json!({})),
+        Err(Stop::Poison)
+    );
     assert_eq!(read(QUIET[0], json!([])), Err(Stop::Poison));
     assert_eq!(read(RESOLVED, json!({})), Err(Stop::Shape));
-    assert_eq!(read(EVIDENCE_SUBMITTED, json!({ "evidence": null })), Err(Stop::Shape));
+    assert_eq!(
+        read(EVIDENCE_SUBMITTED, json!({ "evidence": null })),
+        Err(Stop::Shape)
+    );
     assert_eq!(fold(&[fact(OPENED, json!({}))]), Err(Stop::Shape));
 }
 
@@ -545,7 +760,11 @@ fn document(flow: &str, extra: Value) -> Value {
     let mut value: Value = FLOWS
         .iter()
         .map(|flow| {
-            let response = if flow.responds { json!(48) } else { json!(null) };
+            let response = if flow.responds {
+                json!(48)
+            } else {
+                json!(null)
+            };
             let hours = json!({ "sellerResponseHours": response, "supportReviewHours": 24 });
             (flow.name.to_owned(), hours)
         })
@@ -566,11 +785,23 @@ fn in_force(value: Value) -> Outcome {
 #[test]
 fn the_policy_in_force_sets_the_review_hours() {
     assert_eq!(resolve(&[], 5), Outcome::Hours(12));
-    let hours = |hours: Value| in_force(document(policy::FLOW, json!({ "supportReviewHours": hours })));
+    let hours = |hours: Value| {
+        in_force(document(
+            policy::FLOW,
+            json!({ "supportReviewHours": hours }),
+        ))
+    };
     for (value, read) in [(json!(4), 4), (json!(336), 336), (json!(24.0), 24)] {
         assert_eq!(hours(value), Outcome::Hours(read));
     }
-    for refused in [json!(3), json!(337), json!(4.5), json!(null), json!(true), json!({})] {
+    for refused in [
+        json!(3),
+        json!(337),
+        json!(4.5),
+        json!(null),
+        json!(true),
+        json!({}),
+    ] {
         assert_eq!(hours(refused.clone()), Outcome::Throw, "{refused}");
     }
     for unread in [json!("24"), json!([24])] {
@@ -587,13 +818,28 @@ fn a_policy_with_any_refused_flow_is_refused_whole() {
         let launch = document(flow.name, json!({}));
         assert_eq!(in_force(without(launch, flow.name)), Outcome::Throw);
         let read = |extra: Value| in_force(document(flow.name, extra));
-        let answers = |given: bool| if given { Outcome::Hours(24) } else { Outcome::Throw };
-        assert_eq!(read(json!({ "sellerResponseHours": 48 })), answers(flow.responds));
-        assert_eq!(read(json!({ "sellerResponseHours": null })), answers(!flow.responds));
+        let answers = |given: bool| {
+            if given {
+                Outcome::Hours(24)
+            } else {
+                Outcome::Throw
+            }
+        };
+        assert_eq!(
+            read(json!({ "sellerResponseHours": 48 })),
+            answers(flow.responds)
+        );
+        assert_eq!(
+            read(json!({ "sellerResponseHours": null })),
+            answers(!flow.responds)
+        );
         // The window the value once held is the catalog's or refused.
         for days in [json!(null), json!(30), json!(31), json!("30")] {
             let kept = days == flow.window.map_or(json!(null), |days| json!(days));
-            assert_eq!(read(json!({ "postDeliveryOpenWindowDays": days })), answers(kept));
+            assert_eq!(
+                read(json!({ "postDeliveryOpenWindowDays": days })),
+                answers(kept)
+            );
         }
     }
 }
@@ -609,9 +855,18 @@ fn the_latest_document_whose_window_covers_now_is_in_force() {
     let ended = || candidate(11, Some(3), Some(Some(5)));
     let current = || candidate(13, Some(5), Some(Some(6)));
     let older = || candidate(14, Some(1), Some(None));
-    assert_eq!(resolve(&[to_come(), ended(), current(), older()], 5), Outcome::Hours(13));
-    assert_eq!(resolve(&[to_come(), ended()], 5), Outcome::Hours(LAUNCH_REVIEW_HOURS));
-    for unread in [candidate(10, None, Some(None)), candidate(10, Some(0), None)] {
+    assert_eq!(
+        resolve(&[to_come(), ended(), current(), older()], 5),
+        Outcome::Hours(13)
+    );
+    assert_eq!(
+        resolve(&[to_come(), ended()], 5),
+        Outcome::Hours(LAUNCH_REVIEW_HOURS)
+    );
+    for unread in [
+        candidate(10, None, Some(None)),
+        candidate(10, Some(0), None),
+    ] {
         assert_eq!(resolve(&[unread, current()], 5), Outcome::Unknown);
     }
 }

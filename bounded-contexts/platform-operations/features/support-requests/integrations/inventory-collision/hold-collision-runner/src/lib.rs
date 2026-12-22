@@ -233,7 +233,12 @@ impl<'a> Release<'a> {
     /// The case this release is about. Its ids are the release's own, so a
     /// repeated release finds it.
     pub fn collision(&self, order: &'a Order, review_hours: i64) -> Result<Collision<'a>, Stop> {
-        let text = |name: &str| self.data.get(name).and_then(Value::as_str).ok_or(Stop::Shape);
+        let text = |name: &str| {
+            self.data
+                .get(name)
+                .and_then(Value::as_str)
+                .ok_or(Stop::Shape)
+        };
         let reservation = text("reservationRequestId")?;
         let hold = text("holdId")?;
         let reference = format!("{RELEASED}:{reservation}");
@@ -283,7 +288,9 @@ impl Collision<'_> {
 
     /// `OpenSupportRequest`.
     fn open(&self, case: Option<&Case>) -> Result<Vec<Decision>, Stop> {
-        let Order { id, buyer, seller, .. } = self.order;
+        let Order {
+            id, buyer, seller, ..
+        } = self.order;
         let mut opened = json!({
             "supportRequestId": self.request,
             "orderId": id,
@@ -295,7 +302,9 @@ impl Collision<'_> {
         });
         if let Some(case) = case {
             let named = opened.as_object().into_iter().flatten();
-            let same = named.into_iter().all(|(name, value)| case.opened.get(name) == Some(value))
+            let same = named
+                .into_iter()
+                .all(|(name, value)| case.opened.get(name) == Some(value))
                 && case.opened.get("openedAt") == self.released;
             return if same { Ok(vec![]) } else { Err(Stop::Poison) };
         }
@@ -364,7 +373,10 @@ impl Collision<'_> {
             let same = given.all(|(name, value)| held.get(name) == Some(value));
             return if same { Ok(vec![]) } else { Err(Stop::Poison) };
         }
-        if ["resolved", "closed", "cancelled"].iter().any(|status| case.is(status)) {
+        if ["resolved", "closed", "cancelled"]
+            .iter()
+            .any(|status| case.is(status))
+        {
             return Err(Stop::Poison);
         }
         let checklist = case.satisfied(at)?;
@@ -556,7 +568,11 @@ impl Case {
             }
             sum += cents(line.get("amount"))?;
         }
-        if sum <= MAX_CENTS { Ok(()) } else { Err(Stop::Poison) }
+        if sum <= MAX_CENTS {
+            Ok(())
+        } else {
+            Err(Stop::Poison)
+        }
     }
 }
 

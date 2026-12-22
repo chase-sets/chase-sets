@@ -415,7 +415,10 @@ it.skipIf(!config)(
       // The support request a reservation's release opens.
       const request = (label: string) =>
         "support.support-request-sup_" +
-        createHash("sha256").update("inventory.reservation.released:" + label).digest("hex").slice(0, 26);
+        createHash("sha256")
+          .update("inventory.reservation.released:" + label)
+          .digest("hex")
+          .slice(0, 26);
       const appendFact = async (label: string, type: string, payload: JsonObject, extra?: object) => {
         await inventory.appendToStream({
           streamId: reservation(label),
@@ -835,7 +838,7 @@ it.skipIf(!config)(
         note("t-stalled", await probe());
         expect((await quarantineDetail(native)).poison).toEqual([]);
         await source.query(
-          "UPDATE event_store_events SET payload=payload||'{\"releasedAt\":\"2026-12-02T10:00:00Z\"}' WHERE stream_id=$1",
+          'UPDATE event_store_events SET payload=payload||\'{"releasedAt":"2026-12-02T10:00:00Z"}\' WHERE stream_id=$1',
           [reservation("t")],
         );
         note("t-corrected", await probe());

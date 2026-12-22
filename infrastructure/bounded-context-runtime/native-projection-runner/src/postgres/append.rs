@@ -499,6 +499,9 @@ mod tests {
             })
         );
         let long = "t".repeat(WAKE_LIMIT);
-        assert_eq!(wake("a", "a.thing-1", &long, "now", &events, &[7, 8, 9]), None);
+        assert_eq!(
+            wake("a", "a.thing-1", &long, "now", &events, &[7, 8, 9]),
+            None
+        );
     }
 }
