@@ -303,6 +303,7 @@ fn status(t: Pilot, status: &str) -> &'static str {
     match status {
         "needs-you" => t.sku_review_status_needs_you(),
         "matching" => t.sku_review_status_matching(),
+        "none-linked" => t.sku_review_status_none_linked(),
         "all-set" => t.sku_review_status_all_set(),
         _ => t.sku_review_status_nothing(),
     }

@@ -10061,7 +10061,7 @@ pub struct ChannelSkuForm {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelSkuReview {
-    /// `nothing-yet`, `matching`, `needs-you` or `all-set`.
+    /// `nothing-yet`, `matching`, `needs-you`, `none-linked` or `all-set`.
     pub status: String,
     pub counts: ChannelSkuCounts,
     pub form: ChannelSkuForm,

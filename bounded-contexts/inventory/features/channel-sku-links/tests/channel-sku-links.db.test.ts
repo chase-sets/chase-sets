@@ -208,8 +208,9 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
 
     expect(await service.hasEnrichmentWork({ accountId: "acc_seller" })).toBe(false);
     expect(await claim()).toEqual([]);
+    // Nothing needs the seller, but nothing is linked either, so it is not reported as done.
     expect(await service.readReview({ accountId: "acc_seller" })).toMatchObject({
-      status: "all-set",
+      status: "none-linked",
       counts: { matched: 0, needsYou: 0, awaitingForm: 0, excluded: 2, matching: 0 },
     });
     const held = await service.readReviewItems({ accountId: "acc_seller", group: "excluded" });
@@ -230,6 +231,158 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     expect((await claim()).map(({ skuId, productId }) => ({ skuId, productId }))).toEqual([
       { skuId: "7001001", productId: "610001" },
     ]);
+  });
+
+  describe("listings that resemble a Catalog card whose SKUs the Catalog does not reference", () => {
+    const claim = () => links().claimProductReadWork({ accountId: "acc_seller", limit: 20, leaseSeconds: 120 });
+    const addCard = async (
+      card: Readonly<{ id: string; title: string; subtitle: string; number: string | null; productId: string }>,
+    ) => {
+      await pools.inventory.query(
+        `INSERT INTO inventory_catalog_items
+           (catalog_item_id, language_code, title, subtitle, status, product_schema, card_number)
+         VALUES ($1, 'en', $2, $3, 'active', $4::jsonb, $5)`,
+        [card.id, card.title, card.subtitle, JSON.stringify(schema), card.number],
+      );
+      await pools.inventory.query(
+        `INSERT INTO inventory_catalog_external_catalog_item_references (provider_key, external_key, catalog_item_id)
+         VALUES ('tcgplayer', $1, $2)`,
+        [`product:${card.productId}`, card.id],
+      );
+    };
+    const list = (skuIds: readonly string[], overrides: Partial<ChannelSkuListing> = {}) =>
+      links().noteListedSkus({
+        accountId: "acc_seller",
+        connectionId: "conn_1",
+        listings: skuIds.map((skuId) => ({
+          skuId,
+          listing: { ...listing("Weedle (2)"), setName: "SM - Team Up", number: "2/181", ...overrides },
+        })),
+      });
+    const answer = (
+      work: Awaited<ReturnType<typeof claim>>,
+      outcomeFor: (
+        skuId: string,
+      ) => Parameters<ReturnType<typeof links>["recordEnrichment"]>[0]["results"][number]["outcome"],
+    ) =>
+      links().recordEnrichment({
+        accountId: "acc_seller",
+        results: work.map(({ skuId, evidenceDigest, claim }) => ({
+          skuId,
+          evidenceDigest,
+          claim,
+          outcome: outcomeFor(skuId),
+        })),
+      });
+
+    it("reads the card of the listing's own set first and links what its product lists", async () => {
+      await addCard({
+        id: "cat_other",
+        title: "Weedle 2",
+        subtitle: "Crown Zenith Common",
+        number: "2",
+        productId: "1",
+      });
+      await addCard({
+        id: "cat_weedle",
+        title: "Weedle 2",
+        subtitle: "Team Up Common",
+        number: "002",
+        productId: "620001",
+      });
+      await list(["7001001", "7001002"]);
+      expect(await links().hasEnrichmentWork({ accountId: "acc_seller" })).toBe(true);
+      expect((await links().readReview({ accountId: "acc_seller" })).status).toBe("matching");
+
+      const work = await claim();
+      expect(work.map(({ skuId, productId }) => ({ skuId, productId }))).toEqual([
+        { skuId: "7001001", productId: "620001" },
+        { skuId: "7001002", productId: "620001" },
+      ]);
+      expect(
+        await answer(work, (skuId) => ({ kind: "observed", facts: facts(skuId, { productId: "620001" }) })),
+      ).toMatchObject({ matched: 2 });
+      expect(
+        (await links().readMatchedProducts({ accountId: "acc_seller", skuIds: ["7001001"] })).map(
+          (match) => match.catalogItemId,
+        ),
+      ).toEqual(["cat_weedle"]);
+    });
+
+    it("never links a card whose product does not list the SKU, and tries the next one at once", async () => {
+      await addCard({
+        id: "cat_wrong",
+        title: "Weedle 2",
+        subtitle: "Crown Zenith Common",
+        number: "2",
+        productId: "1",
+      });
+      await addCard({ id: "cat_right", title: "Weedle 2", subtitle: "Guardians Rising", number: "2", productId: "22" });
+      await list(["7001001"]);
+
+      const first = await claim();
+      expect(first.map((work) => work.productId)).toEqual(["1"]);
+      expect(await answer(first, () => ({ kind: "sku-absent" }))).toMatchObject({ retrying: 1, excluded: 0 });
+      // A repeated delivery of that answer changes nothing.
+      expect(await answer(first, () => ({ kind: "sku-absent" }))).toMatchObject({ retrying: 0, stale: 1 });
+
+      const second = await claim();
+      expect(second.map((work) => work.productId)).toEqual(["22"]);
+      expect(await answer(second, () => ({ kind: "sku-absent" }))).toMatchObject({ retrying: 1 });
+
+      // Every card it resembles is refused: held out, with nothing left to read.
+      expect(await claim()).toEqual([]);
+      expect(await links().hasEnrichmentWork({ accountId: "acc_seller" })).toBe(false);
+      expect(await links().readReview({ accountId: "acc_seller" })).toMatchObject({
+        status: "none-linked",
+        counts: { matched: 0, excluded: 1, matching: 0 },
+      });
+
+      // Catalog adds the real card: due again by itself.
+      await addCard({ id: "cat_new", title: "Weedle 2", subtitle: "Team Up Common", number: "2", productId: "333" });
+      expect((await claim()).map((work) => work.productId)).toEqual(["333"]);
+    });
+
+    it("keeps the same card after an incomplete read, and starts over when the listing changes", async () => {
+      await addCard({ id: "cat_one", title: "Weedle 2", subtitle: "Team Up Common", number: "2", productId: "1" });
+      await list(["7001001"]);
+      expect(await answer(await claim(), () => ({ kind: "incomplete" }))).toMatchObject({ retrying: 1 });
+      expect(await claim()).toEqual([]);
+      clock += 61_000;
+      const retried = await claim();
+      expect(retried.map((work) => work.productId)).toEqual(["1"]);
+      await answer(retried, () => ({ kind: "sku-absent" }));
+      expect(await claim()).toEqual([]);
+      await list(["7001001"], { condition: "Lightly Played" });
+      expect((await claim()).map((work) => work.productId)).toEqual(["1"]);
+    });
+
+    it("ignores drafts, other numbers and cards that name no TCGplayer product", async () => {
+      await addCard({ id: "cat_draft", title: "Weedle 2", subtitle: "Team Up", number: "2", productId: "1" });
+      await pools.inventory.query(
+        "UPDATE inventory_catalog_items SET status = 'draft' WHERE catalog_item_id = 'cat_draft'",
+      );
+      await addCard({ id: "cat_number", title: "Weedle 12", subtitle: "Team Up", number: "12", productId: "2" });
+      await addCard({ id: "cat_unnamed", title: "Weedle 2", subtitle: "Team Up", number: "2", productId: "3" });
+      await pools.inventory.query(
+        "DELETE FROM inventory_catalog_external_catalog_item_references WHERE external_key = 'product:3'",
+      );
+      await list(["7001001"]);
+      expect(await claim()).toEqual([]);
+      expect((await links().readReview({ accountId: "acc_seller" })).status).toBe("none-linked");
+    });
+
+    it.each([
+      ["Weedle (2)", "2/181", "Weedle 2", "002"],
+      ["Litten - SM02 (General Mills Promo)", "SM02", "Litten", "SM02"],
+      ["Flabébé", "083/182", "Flabebe 83", "83"],
+      ["Monkey.D.Luffy (003)", "OP01-003", "Monkey.D.Luffy OP01-003", "OP01-003"],
+      ["The First Chapter - Booster Box", "", "The First Chapter Booster Box Sealed Product", null],
+    ])("finds %s numbered %s as the Catalog's %s", async (productName, number, title, cardNumber) => {
+      await addCard({ id: "cat_card", title, subtitle: "Any set", number: cardNumber, productId: "77" });
+      await list(["7001001"], { productName, number });
+      expect((await claim()).map((work) => work.productId)).toEqual(["77"]);
+    });
   });
 
   it("never lets an older export reopen links a newer one already opened", async () => {
