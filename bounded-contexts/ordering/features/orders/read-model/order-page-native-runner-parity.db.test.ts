@@ -988,8 +988,8 @@ it.skipIf(!config)(
         expect((await quarantineDetail(native)).poison).toEqual([]);
         note("i-again", await probe("orders"));
         await move(inc);
-        // The refused append spent a position, which the incumbent did not.
-        await inc.query("SELECT nextval('event_store_events_global_position_seq')");
+        // Its second pass settles past its own signal, as the native one did.
+        await ts("orders");
         await ts("orders");
         await parity();
         expect((await signalsSoFar()).slice(-3)).toEqual([
