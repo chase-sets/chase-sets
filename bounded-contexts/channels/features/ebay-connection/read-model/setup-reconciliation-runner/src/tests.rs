@@ -181,7 +181,9 @@ fn the_rules_are_the_incumbents() {
     }
     assert_eq!(
         projection
-            .matches("if (envelope.streamId !== `channels.connection-${data.connectionId}`) return;")
+            .matches(
+                "if (envelope.streamId !== `channels.connection-${data.connectionId}`) return;"
+            )
             .count(),
         2
     );

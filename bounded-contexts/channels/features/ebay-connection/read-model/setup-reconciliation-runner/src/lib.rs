@@ -196,9 +196,9 @@ fn closed(data: &Map<String, Value>, keys: &[&str]) -> Option<()> {
 
 /// The selection's `id`: 1 to 256 UTF-16 code units without a C0 control.
 fn id<'a>(data: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
-    data.get(name)?.as_str().filter(|text| {
-        (1..=256).contains(&js::length(text)) && !text.chars().any(|c| c < '\u{20}')
-    })
+    data.get(name)?
+        .as_str()
+        .filter(|text| (1..=256).contains(&js::length(text)) && !text.chars().any(|c| c < '\u{20}'))
 }
 
 /// `/^v1:[a-f0-9]{64}$/`

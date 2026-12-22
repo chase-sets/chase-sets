@@ -61,7 +61,8 @@ pub const FIRST_ACTIVATION: &str = r#"SELECT occurred_at FROM event_store_events
       WHERE stream_id=$1 AND event_type='channels.connection.activated' ORDER BY stream_version LIMIT 1"#;
 pub const DISCONNECT: &str = r#"INSERT INTO channels_ebay_setup_lifecycle (connection_id,disconnected) VALUES ($1,true)
             ON CONFLICT (connection_id) DO UPDATE SET disconnected=true WHERE NOT channels_ebay_setup_lifecycle.disconnected"#;
-pub const OPEN: &str = "INSERT INTO channels_ebay_setup_lifecycle (connection_id) VALUES ($1) ON CONFLICT DO NOTHING";
+pub const OPEN: &str =
+    "INSERT INTO channels_ebay_setup_lifecycle (connection_id) VALUES ($1) ON CONFLICT DO NOTHING";
 pub const RETIRE: &str = r#"UPDATE channels_ebay_setup_cycles SET retired=true,due_at=NULL,lease_id=NULL,lease_until=NULL
       WHERE connection_id=$1 AND NOT retired"#;
 pub const GENERATION: &str = "SELECT setup_generation FROM channels_ebay_setup_cycles WHERE connection_id=$1 ORDER BY setup_generation DESC LIMIT 1";
@@ -310,9 +311,7 @@ mod tests {
             (connection, &[HEAD, OPENED, LATEST, FIRST_ACTIVATION][..]),
             (
                 projection,
-                &[
-                    DISCONNECT, OPEN, RETIRE, GENERATION, CYCLE, ACTIVATE, ARM,
-                ][..],
+                &[DISCONNECT, OPEN, RETIRE, GENERATION, CYCLE, ACTIVATE, ARM][..],
             ),
         ] {
             let source = source.replace("\r\n", "\n");

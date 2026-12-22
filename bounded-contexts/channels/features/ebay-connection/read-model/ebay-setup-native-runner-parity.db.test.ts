@@ -26,10 +26,12 @@ import {
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import type { IsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { module as channels } from "../../../index";
+import { ebaySellerSetupReconciliationMigrations } from "./setup-reconciliation-schema";
 
 const name = "channels_ebay_setup_runner_parity";
 const identity = "ebay-seller-setup-reconciliation";
@@ -139,6 +141,8 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // store. Here that is the source schema's, so both sides read one history.
   for (const target of [native, inc]) {
     await target.query(composeModuleSchemaSql(channels));
+    for (const statement of ebaySellerSetupReconciliationMigrations.flatMap((migration) => migration.statements))
+      await target.query(statement);
     await target.query(`DROP TABLE event_store_events, event_store_streams CASCADE;
       CREATE VIEW event_store_events AS SELECT * FROM channel_ebay_setup_events.event_store_events;
       CREATE VIEW event_store_streams AS SELECT * FROM channel_ebay_setup_events.event_store_streams`);
@@ -374,7 +378,7 @@ it.skipIf(!config)(
             tenantId: "tnt_ebay_setup_fixture",
             audit: { performedByUserId: "usr_audit", forAccountId: account },
           } as EventStoreContext,
-          events: [{ eventType, payload: payload as JsonObject, occurredAt }],
+          events: [{ eventType, payload: payload as JsonObject, occurredAt: occurredAt as IsoUtcTimestamp }],
         });
       };
       type Options = { occurredAt?: string; account?: string };
