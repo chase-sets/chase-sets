@@ -1,5 +1,7 @@
 use super::{
-    Applied, Endpoint, Endpoints, Error, Projection, Receipt, Session, source::Source,
+    Applied, Endpoint, Endpoints, Error, Projection, Receipt, Session,
+    member::{Boxed, Member},
+    source::Source,
     target::Target,
 };
 use crate::{Replay, pass::pass};
@@ -90,13 +92,21 @@ pub async fn run_fenced<P: Projection>(
     endpoints: Endpoints<'_>,
     owner: &str,
 ) -> Result<Option<Applied>, Error> {
-    let config = P::REPLAY;
-    fenced(
+    run(Member::of(&projection), endpoints, owner).await
+}
+
+fn run<'a>(
+    member: Member<'a>,
+    endpoints: Endpoints<'a>,
+    owner: &'a str,
+) -> Boxed<'a, Option<Applied>> {
+    let config = member.replay;
+    Box::pin(fenced(
         config,
         endpoints,
         owner,
         async move |source, target, active, owner_id, token| {
-            let mut target = match Target::new(target, active, projection).await {
+            let mut target = match Target::new(target, active, member).await {
                 Ok(t) => t.with_source(source),
                 Err(e) => return WorkerLeaseWork::Drained(Err(e)),
             };
@@ -126,8 +136,7 @@ pub async fn run_fenced<P: Projection>(
                 _ => WorkerLeaseWork::DrainUnconfirmed(Err(Error::Drain)),
             }
         },
-    )
-    .await
+    ))
 }
 
 /// Opens the three sessions and runs `work` while this owner holds the group

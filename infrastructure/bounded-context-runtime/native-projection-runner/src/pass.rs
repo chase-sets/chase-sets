@@ -1,6 +1,6 @@
 use crate::{
     Cascades, Fact, Replay,
-    postgres::{Error, Projection, Receipt, source::Source, target::Target},
+    postgres::{Error, Receipt, source::Source, target::Target},
 };
 use chase_sets_bounded_context_runtime::*;
 use chase_sets_event_core_postgres_read_model::EventPageStatement;
@@ -12,14 +12,15 @@ mod tests;
 
 /// The receipt, and whether the pass found the subscription caught up (an
 /// empty page up to the source head) rather than applying events.
-pub(crate) async fn pass<P: Projection>(
+pub(crate) async fn pass(
     s: &Source,
-    t: &mut Target<'_, P>,
+    t: &mut Target<'_>,
     owner: &str,
     token: i64,
     active: &(impl Fn() -> bool + ?Sized),
 ) -> Result<(Receipt, bool), Error> {
-    let config = P::REPLAY;
+    let member = t.member();
+    let config = member.replay;
     let lease = SubscriptionCheckpointLease {
         projection: config.projection,
         source_context: config.source,
@@ -28,13 +29,13 @@ pub(crate) async fn pass<P: Projection>(
         fencing_token: token,
     };
     replay(
-        (config, P::STREAM_PREFIXES, P::UNHANDLED),
+        (config, member.stream_prefixes, member.unhandled),
         t,
         lease,
         active,
         async |target, sql, key| target.recovery(sql, key).await,
         async |sql, k, table| s.head(sql, k, table).await,
-        async |stmt| s.page(stmt, &config, P::STREAM_PREFIXES).await,
+        async |stmt| s.page(stmt, &config, member.stream_prefixes).await,
     )
     .await
 }

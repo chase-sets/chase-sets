@@ -1,4 +1,9 @@
-use super::{Endpoints, Error, Handler, Projection, Session, lease::fenced, target::Target};
+use super::{
+    Endpoints, Error, Handler, Projection, Session,
+    lease::fenced,
+    member::{Boxed, Member},
+    target::Target,
+};
 use crate::{
     pass::pass,
     recovery::{self, Generation, GroupState, Step},
@@ -52,11 +57,20 @@ pub async fn recover_fenced<P: Projection>(
     owner: &str,
     request: Request,
 ) -> Result<Option<Recovered>, Error> {
-    let config = P::REPLAY;
     if P::RESET.is_none() {
         return Err(Error::Identity);
     }
-    fenced(
+    recover(Member::of(&projection), endpoints, owner, request).await
+}
+
+fn recover<'a>(
+    member: Member<'a>,
+    endpoints: Endpoints<'a>,
+    owner: &'a str,
+    request: Request,
+) -> Boxed<'a, Option<Recovered>> {
+    let config = member.replay;
+    Box::pin(fenced(
         config,
         endpoints,
         owner,
@@ -68,7 +82,7 @@ pub async fn recover_fenced<P: Projection>(
                     step,
                 }))
             };
-            let reset = async |handler: &mut Handler<'_>| projection.reset(handler).await;
+            let reset = async |handler: &mut Handler<'_>| member.reset(handler).await;
             let (step, started_at) =
                 match prepare(&[config], &session, active, token, request, reset).await {
                     Ok(prepared) => prepared,
@@ -87,7 +101,7 @@ pub async fn recover_fenced<P: Projection>(
                 return WorkerLeaseWork::Drained(Err(Error::Generation));
             };
             let mut target =
-                match Target::rebuilding(session, active, projection, generation, started_at).await
+                match Target::rebuilding(session, active, member, generation, started_at).await
                 {
                     Ok(t) => t.with_source(source),
                     Err(e) => return WorkerLeaseWork::Drained(Err(e)),
@@ -134,8 +148,7 @@ pub async fn recover_fenced<P: Projection>(
                 _ => WorkerLeaseWork::DrainUnconfirmed(Err(Error::Drain)),
             }
         },
-    )
-    .await
+    ))
 }
 
 /// Reads the locked generation row, revision and each subscription's recovery
