@@ -196,13 +196,12 @@ fn named(destination_type: &str) -> Value {
 
 /// The member a TypeScript path reads from the payload.
 fn at<'a>(payload: &'a Value, path: &str) -> &'a Value {
-    let path = path
-        .replace("data.", "")
-        .replace("destination.", "destinationSnapshot.");
-    let path = if path == "destination" {
-        "destinationSnapshot".to_owned()
-    } else {
-        path
+    let path = path.strip_prefix("data.").unwrap_or(path);
+    let path = match path.strip_prefix("destination") {
+        Some(rest) if rest.is_empty() || rest.starts_with('.') => {
+            format!("destinationSnapshot{rest}")
+        }
+        _ => path.to_owned(),
     };
     path.split('.').fold(payload, |value, name| {
         value
