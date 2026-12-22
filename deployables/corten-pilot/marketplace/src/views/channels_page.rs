@@ -1365,7 +1365,7 @@ pub fn ChannelsPending<'a>(t: ChannelsMsg, p: Pilot, words: &'a str, refresh: &'
 
 /// Whether Chase Sets keeps a connection's listings up to date.
 fn sync_word(t: ChannelsMsg, connection: &ChannelPublicationSummary) -> &'static str {
-    if connection.sync_available == Some(false) {
+    if !connection.sync_available {
         t.publication_state_unavailable()
     } else if connection.sync_waits() {
         t.publication_state_off()
@@ -1375,7 +1375,7 @@ fn sync_word(t: ChannelsMsg, connection: &ChannelPublicationSummary) -> &'static
 }
 
 fn sync_tone(connection: &ChannelPublicationSummary) -> &'static str {
-    if connection.sync_available == Some(false) {
+    if !connection.sync_available {
         "neutral"
     } else if connection.sync_waits() {
         "warning"
@@ -1494,7 +1494,7 @@ pub fn ChannelPublicationPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Publicat
                     </div>
                 }
                 Some(detail) => {
-                    if detail.connection.sync_available == Some(false) {
+                    if !detail.connection.sync_available {
                         let channel = provider_word(t, &detail.connection.provider_key);
                         <div class={Banner} role="status">
                             <p class={Strong}>{t.publication_unavailable_title(channel)}</p>

@@ -10589,8 +10589,8 @@ pub struct ChannelPublicationSummary {
     pub connection_status: String,
     /// `configured` or `missing`.
     pub settings_state: String,
-    /// Whether Chase Sets can update this channel; `None` from a Channels that does not say.
-    pub sync_available: Option<bool>,
+    /// Whether Chase Sets can update this channel; no from a Channels that does not say.
+    pub sync_available: bool,
     /// Whether the channel shows the listing's own title or description.
     pub uses_listing_text: bool,
     pub review_count: u64,
@@ -10599,7 +10599,7 @@ pub struct ChannelPublicationSummary {
 impl ChannelPublicationSummary {
     /// Chase Sets can keep this channel up to date and the seller has not started it.
     pub fn sync_waits(&self) -> bool {
-        self.sync_available != Some(false) && self.settings_state != "configured"
+        self.sync_available && self.settings_state != "configured"
     }
 }
 

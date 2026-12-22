@@ -504,11 +504,12 @@ describe("clamp-paused-listing-composes-seller-intent", () => {
   ];
 
   it("allows every category without a list, and none with an empty one", () => {
-    const compose = (categoryAllowlist: string[] | null) => {
+    const compose = (categoryAllowlist: string[] | null, categoryIds?: string[]) => {
       const parsed = parseChannelListingCompositionInput(
         mutateInput((input) => {
           if (input.settings.kind !== "configured") throw new Error("expected settings");
           input.settings.settings.categoryAllowlist = categoryAllowlist;
+          if (categoryIds && input.listing.kind === "present") input.listing.identity.categoryIds = categoryIds;
         }),
       );
       if (parsed.kind !== "valid") throw new Error(parsed.programmingError);
@@ -516,6 +517,10 @@ describe("clamp-paused-listing-composes-seller-intent", () => {
     };
     expect(compose(null)).toMatchObject({ kind: "publishable", intent: "publish" });
     expect(compose([])).toEqual({ kind: "blocked", reasons: ["category-not-allowed"] });
+    expect(compose([], [])).toMatchObject({
+      kind: "blocked",
+      reasons: expect.arrayContaining(["category-not-allowed"]),
+    });
   });
 
   it("accepts any bounded pause reason text and rejects a missing, non-text or unbounded one", () => {
