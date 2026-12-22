@@ -42,6 +42,8 @@ Workers run projection consumers separately from bulk jobs, dispatchers, and sch
 
 `WORKER_MAX_CONCURRENT_RUNNERS` remains the fallback for compatibility.
 
+Bulk job lanes finish one unit of a job per pass and share their slots in turn. After a pass that found work, the `jobs` and `inventory-jobs` groups give every other lane its turn without waiting for `WORKER_POLL_INTERVAL_MS`, so a long job is not held to one unit per poll interval for each idle lane. A group with no work still starts one pass per free slot each poll.
+
 Projection subscriptions push event-type and stream-prefix filters into Postgres reads. This keeps each consumer independent while avoiding full source-log scans for every projection. When a filtered subscription has no matching tail left, it advances its checkpoint to the captured source head so irrelevant source events do not create permanent lag.
 
 Global catch-up uses an advisory reader/writer fence. Append transactions take the shared side immediately before assigning `bigserial` positions and hold it through commit, so unrelated streams can still append concurrently. `readAll` and source-head capture take the exclusive side long enough to read the sequence's last allocated value, then bound their work to that horizon. Once the exclusive lock is granted, every lower allocation is either committed or permanently abandoned by rollback; later appends receive higher positions. The `event_store_events_global_position_seq` sequence must remain `CACHE 1`, which boot schema enforces, because a larger cache could issue a future position below a captured `last_value`. A bare `MAX(global_position)` or an unfenced `global_position > checkpoint` query is not a safe checkpoint horizon.

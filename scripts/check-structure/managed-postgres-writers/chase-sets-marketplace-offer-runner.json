@@ -5,8 +5,8 @@
   "consumers": {
     "examples/marketplace_offer_runner_parity.rs": "b961cb52b0a521f6b028f7fcfc6e3216064117c59ee07168721d875c1264134d",
     "src/lib.rs": "4f9686e1b8a30a002a52254a15900e7f318918c790d5b78a65c8464a4fc7e5f5",
-    "src/matches.rs": "9fd5675ad146fa9c82f3547aeabcbe7665dac80fe8df7fe92c38a4cadcb0a632",
-    "src/postgres.rs": "fd047174781313f9ff6069167a9c8baafff38a01743c0a4efaa2eeb1df013648",
-    "src/tests.rs": "87f615093131cbdb5801040788606c3e358d88ccc3a46f54435fbc4926940e89"
+    "src/matches.rs": "e3e0a2251608b61f48872641d2f0feb001139646b502e7844760bb68396cc3a0",
+    "src/postgres.rs": "dfcc4112913d964876910e8c1299967065c5a2e9d0ebe7e0e9f9827ba5cc8802",
+    "src/tests.rs": "10b3db4584d5a48c337c90fe53f31daf3d04fe5c5b7c720bed9cd7483de6a279"
   }
 }
