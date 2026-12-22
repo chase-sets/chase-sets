@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/channels/features/connections/read-model/connection-runner",
+  "holds": "the Channels connection page table",
+  "manifest": "726c1bb5bc9eebf1e73920a61eba768cf6113d41f1ede8fdf4f13001b65c46b8",
+  "consumers": {
+    "examples/channels_connection_runner_parity.rs": "1d2c2a5455d1ca53c71763dd9d8ae02158f2f5b9b6acd4e4865ea334b6a410ed",
+    "src/lib.rs": "af9a169beb7fa21fef6ce968b8121c2b7d0cbe142e58ddbff013684b2d99d912",
+    "src/postgres.rs": "eb37b02d14a6a7ff11637c1e5ba1ef5bd6f87b7e4dc7dafb8be6e39a6b456112",
+    "src/tests.rs": "edb21948db71fa65ab4a1b511cb64467b33b4bb8a8992022978ab710024beac0"
+  }
+}

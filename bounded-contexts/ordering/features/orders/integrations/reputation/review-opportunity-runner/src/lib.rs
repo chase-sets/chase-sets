@@ -114,9 +114,8 @@ pub const SOURCES_SQL: &str = r#"INSERT INTO ordering_order_review_opportunity_s
 pub mod postgres;
 #[cfg(test)]
 mod tests;
-pub mod time;
 
-use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
+use chase_sets_projection_runner::{Cascades, Fact, Replay, js, time};
 use serde_json::{Map, Value};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;

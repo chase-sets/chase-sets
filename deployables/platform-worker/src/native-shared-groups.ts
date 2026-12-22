@@ -188,6 +188,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "identity-shipping-address-projection",
     sourceContextName: "identity",
   }),
+  "founder-claim": Object.freeze({
+    targetContextName: "identity",
+    projectionName: "identity-founders-cohort-projection",
+    sourceContextName: "identity",
+  }),
   "postage-policy": Object.freeze({
     targetContextName: "ordering",
     projectionName: "ordering-postage-policy-projection",
@@ -196,6 +201,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
   "fraud-alert": Object.freeze({
     targetContextName: "payments",
     projectionName: "payments-fraud-alert-projection",
+    sourceContextName: "payments",
+  }),
+  "payment-page": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "payments-payment-projection",
     sourceContextName: "payments",
   }),
   "order-email": Object.freeze({
@@ -226,6 +236,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
   "repricing-policy": Object.freeze({
     targetContextName: "pricing",
     projectionName: "pricing-repricing-policy-projection",
+    sourceContextName: "pricing",
+  }),
+  recommendation: Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "pricing-recommendation-projection",
     sourceContextName: "pricing",
   }),
   waitlist: Object.freeze({
@@ -282,6 +297,26 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "channels",
     projectionName: "channel-fulfillment-item-facts",
     sourceContextName: "inventory",
+  }),
+  "channel-catalog": Object.freeze({
+    targetContextName: "channels",
+    projectionName: "channel-catalog-publication-facts",
+    sourceContextName: "catalog",
+  }),
+  "channel-stock": Object.freeze({
+    targetContextName: "channels",
+    projectionName: "channel-inventory-publication-facts",
+    sourceContextName: "inventory",
+  }),
+  "channel-listing": Object.freeze({
+    targetContextName: "channels",
+    projectionName: "channel-marketplace-publication-facts",
+    sourceContextName: "marketplace",
+  }),
+  "channel-connect": Object.freeze({
+    targetContextName: "channels",
+    projectionName: "channel-connection-projection",
+    sourceContextName: "channels",
   }),
   "checkout-supply": Object.freeze({
     targetContextName: "checkout",
@@ -341,6 +376,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
   "shipment-email": Object.freeze({
     targetContextName: "fulfillment",
     projectionName: "fulfillment-shipment-transactional-email-projection",
+    sourceContextName: "fulfillment",
+  }),
+  "channel-record": Object.freeze({
+    targetContextName: "fulfillment",
+    projectionName: "fulfillment-channel-record-projection",
     sourceContextName: "fulfillment",
   }),
   "inv-catalog": Object.freeze({
@@ -465,9 +505,19 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "marketplace-offer-policy-projection",
     sourceContextName: "marketplace",
   }),
+  "managed-offer": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-managed-offer-projection",
+    sourceContextName: "marketplace",
+  }),
   "review-hold": Object.freeze({
     targetContextName: "marketplace",
     projectionName: "marketplace-review-hold-projection",
+    sourceContextName: "marketplace",
+  }),
+  review: Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-review-projection",
     sourceContextName: "marketplace",
   }),
   "ordering-supply": Object.freeze({
@@ -636,6 +686,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "customer-feedback-csat-analytics-projection",
     sourceContextName: "customer-feedback",
   }),
+  "evidence-cleanup": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "support-evidence-cleanup-locator-projection",
+    sourceContextName: "platform-operations",
+  }),
   "affected-line": Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "support-affected-line-amount-projection",
@@ -706,6 +761,36 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "ordering",
     projectionName: "ordering-order-money-timeline-projection",
     sourceContextNames: Object.freeze(["payments", "platform-operations", "settlement"] as const),
+  }),
+  "risk-alert": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "risk-alert-queue-projection",
+    sourceContextNames: Object.freeze(["identity", "marketplace", "payments", "platform-operations"] as const),
+  }),
+  "reported-content": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "reported-content-queue-projection",
+    sourceContextNames: Object.freeze(["identity", "marketplace", "platform-operations"] as const),
+  }),
+  "compliance-sales": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "seller-compliance-sales-projection",
+    sourceContextNames: Object.freeze(["ordering", "payments"] as const),
+  }),
+  "csat-outcome": Object.freeze({
+    targetContextName: "customer-feedback",
+    projectionName: "customer-feedback-csat-outcome-fact-projection",
+    sourceContextNames: Object.freeze([
+      "auth",
+      "identity",
+      "discovery",
+      "fulfillment",
+      "payments",
+      "settlement",
+      "platform-operations",
+      "marketplace",
+      "inventory",
+    ] as const),
   }),
 } as const);
 

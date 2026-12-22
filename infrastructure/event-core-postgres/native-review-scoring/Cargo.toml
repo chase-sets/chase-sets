@@ -1,0 +1,10 @@
+[package]
+name = "chase-sets-review-scoring-facts"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+# Source facts are built in the contract's key order, as the tests pin.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
