@@ -978,7 +978,41 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        "a=applied 9 8",
+        "a-outputs=[1,0,0,1,0,0,1,1]",
+        "b-incumbent=1",
+        "b-native=applied 11 1",
+        "b-again=applied 12 1",
+        "w=applied 15 3",
+        "r=applied 18 3",
+        "r-again=applied 18 0",
+        "r-pending=page refused",
+        "r-settled=applied 19 1",
+        "r-settled-again=applied 19 0",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 19 0",
+        "g-steps=reset,completed",
+        "g-after=applied 19 0",
+        "t-stalled=page refused",
+        "t-corrected=applied 20 1",
+        "d=applied 30 10",
+        'd-blocked=[["1Q",1],["2Q",0],["3Q",0],["4Q",0],["5Q",0],["6Q",0],["7Q",0],["8Q",0]]',
+        "d-retry=still blocked",
+        "d-retry-incumbent=still-blocked",
+        "d-retry-none=already resolved",
+        "d-late-1Q=resolved",
+        "d-late-incumbent-1Q=resolved",
+        "d-late-2Q=resolved",
+        "d-late-incumbent-2Q=resolved",
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'marketplace.marketplace-listing-moderation-reaction' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       listener.release();
       await closeMultiContextTestPools(pools);
