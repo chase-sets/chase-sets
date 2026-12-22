@@ -1,11 +1,11 @@
 {
   "dir": "bounded-contexts/catalog/features/product-measures/read-model/measure-resolution-runner",
   "holds": "Binds Catalog's Product Measure resolution reaction to the shared runner's handler, which reads an item's row, its Blueprint, the measure profiles and the item's publication stream, and appends the publication its fact calls for.",
-  "manifest": "0000000000000000000000000000000000000000000000000000000000000000",
+  "manifest": "67c37bbdd21c98449fa32e69050d2c79235765987dc1fa1e9942b8863c1f0636",
   "consumers": {
-    "examples/catalog_measure_resolution_runner_parity.rs": "0000000000000000000000000000000000000000000000000000000000000000",
-    "src/lib.rs": "0000000000000000000000000000000000000000000000000000000000000000",
-    "src/postgres.rs": "0000000000000000000000000000000000000000000000000000000000000000",
-    "src/tests.rs": "0000000000000000000000000000000000000000000000000000000000000000"
+    "examples/catalog_measure_resolution_runner_parity.rs": "642bc04195c065726b4dbf2db145a0c1a76139430990653188350f83d0d404bf",
+    "src/lib.rs": "868142b1268d09d0caf4ae550e81a0b2621384166bc619664e7214a3c804c71f",
+    "src/postgres.rs": "74e5fa9feea70d52ebded671c57fc0525e00ca72cd08f0cf7cc7d7a96375f8ae",
+    "src/tests.rs": "3b95637687b5b19d3943ab9585b990f773e9cb8092d66e181fd392d5106c2e50"
   }
 }
