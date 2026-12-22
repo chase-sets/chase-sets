@@ -316,8 +316,8 @@ const categoryHost = {
     "src/bin/discovery-projections.rs": "15819cfaecded0860f689e8e9adf003b39b1f0a6863880391a02aa13fe534a1d",
     "src/projections/config.rs": "8c10b43bd0bd612bb970419f7f32568b734777357e24d101407aeca84858784b",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "6e8f5c3d18f3fc36f64b1efaec904400b8e26e89c2e86ed0b93437ec9f672f35",
-    "src/projections/tests.rs": "3bddb95c708cfbb846b8c9a548c3ea0f86ad2ada759a97ebeb8a547e03ca6f5a",
+    "src/projections/shared.rs": "2483f3a0e39a971df3a1d938e1417a3f7f83b335d2b1e54c39a1fc06f6f395dd",
+    "src/projections/tests.rs": "f794b9220656911ea24689061ead7442996828d091457a3dd1832beb61d33a58",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "771815de5d6a182a5df97cc7f57026d347dc3e913b8a2b8050f06445b147bee0",
   },
