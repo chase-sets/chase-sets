@@ -92,6 +92,7 @@ mod lease;
 #[cfg(feature = "measures")]
 pub mod measures;
 mod member;
+mod predicate;
 pub mod realtime;
 mod recovery;
 mod reference;
@@ -121,6 +122,8 @@ pub enum Error {
     State,
     Handler,
     TransactionBudget,
+    /// An append's owner predicate still waits on an open reservation.
+    Unsettled,
     Database,
     Cursor,
     Drain,

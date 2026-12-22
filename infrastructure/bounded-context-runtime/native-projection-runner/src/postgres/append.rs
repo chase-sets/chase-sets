@@ -5,15 +5,19 @@
 //! pool runs them in a savepoint of it, so the events, the ledger row and the
 //! checkpoint commit or roll back together.
 //!
-//! Not here: owner predicates, configuration grants and request terminals. A
-//! context whose event store enrols any of those needs them added before a
-//! reaction appends to it.
+//! An append to a listing first closes its owner predicate, as Marketplace's
+//! event store does (see `predicate`).
+//!
+//! Not here: the owner predicates of the Catalog and Pricing event stores,
+//! configuration grants and request terminals. A command that uses one needs it
+//! added before a reaction dispatches that command.
 use super::{
     Error, Handler,
     handler::{STREAM_PAGE, next_version},
+    predicate,
     source::{Audit, STREAM, fact},
 };
-use crate::{Fact, js, time};
+use crate::{Fact, Stamped, js, time};
 use serde_json::{Value, json};
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -31,10 +35,11 @@ const ENSURE_HEAD: &str = "INSERT INTO event_store_streams (stream_id, current_v
 const LOCK_HEAD: &str =
     "SELECT current_version FROM event_store_streams WHERE stream_id = $1 FOR UPDATE";
 const SHARE_APPEND: &str = "SELECT pg_advisory_xact_lock_shared($1::bigint)";
-/// 122 random bits per event from the server's strong source; an id uses 80.
+/// 122 random bits per id from the server's strong source; an id uses 80.
 const RANDOM: &str = "SELECT gen_random_uuid()::text FROM generate_series(1, $1::int4)";
-const INSERT: &str = "INSERT INTO event_store_events (event_id, stream_id, stream_version, tenant_id, stream_context_name, stream_category, event_type, payload, metadata, occurred_at, recorded_at, performed_by_user_id, for_account_id, trace_id, span_id, parent_span_id, trace_state) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text::jsonb, '{}'::jsonb, $9::text::timestamptz, $9::text::timestamptz, $10, $11, $12, $13, $14, $15) RETURNING global_position";
+const INSERT: &str = "INSERT INTO event_store_events (event_id, stream_id, stream_version, tenant_id, stream_context_name, stream_category, event_type, payload, metadata, occurred_at, recorded_at, performed_by_user_id, for_account_id, trace_id, span_id, parent_span_id, trace_state) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text::jsonb, $17::text::jsonb, COALESCE($16::text, $9::text)::timestamptz, $9::text::timestamptz, $10, $11, $12, $13, $14, $15) RETURNING global_position";
 const MOVE_HEAD: &str = "UPDATE event_store_streams SET current_version = $2, updated_at = $3::text::timestamptz WHERE stream_id = $1";
+const STAMPED: &str = "SELECT event_type, for_account_id, metadata FROM event_store_events WHERE stream_id = $1 AND starts_with(event_id, $2) ORDER BY stream_version";
 const NOTIFY: &str = "SELECT pg_notify('platform_event_store_commits', $1)";
 
 static COMMIT_WAKES: OnceLock<Vec<String>> = OnceLock::new();
@@ -54,6 +59,21 @@ pub fn commit_wakes(contexts: Vec<String>) -> bool {
 pub struct Decided {
     pub kind: &'static str,
     pub payload: Value,
+}
+
+/// What a command stamps on the events of one attempt, so a repeated attempt
+/// finds them: each is stored as `<prefix>:<index>` with this metadata.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Attempt {
+    pub prefix: String,
+    pub metadata: Value,
+}
+
+/// How `store` records the events of one append.
+#[derive(Default)]
+struct Stamp<'a> {
+    occurred: Option<&'a str>,
+    attempt: Option<&'a Attempt>,
 }
 
 /// The `EventStoreContext` a handler gives its command: the applied fact's
@@ -91,12 +111,51 @@ impl Handler<'_> {
         }
     }
 
+    /// The events of a target stream that an attempt stamped: those whose ids
+    /// are its prefix and an index. `history` is the whole stream as
+    /// `target_stream` read it, so a stream with none is not read again.
+    pub async fn stamped(
+        &self,
+        stream: &str,
+        history: &[Fact],
+        prefix: &str,
+    ) -> Result<Vec<Stamped>, Error> {
+        let prefix = format!("{prefix}:");
+        if !history.iter().any(|event| event.id.starts_with(&prefix)) {
+            return Ok(Vec::new());
+        }
+        self.rows(STAMPED, &[&stream, &prefix])
+            .await?
+            .iter()
+            .map(|row| {
+                Ok(Stamped {
+                    kind: row.try_get(0).map_err(|_| Error::State)?,
+                    account: row.try_get(1).map_err(|_| Error::State)?,
+                    metadata: row.try_get(2).map_err(|_| Error::State)?,
+                })
+            })
+            .collect()
+    }
+
+    /// `createId(prefix)`, for an id a command makes for what it decides.
+    pub async fn mint(&self, prefix: &str) -> Result<String, Error> {
+        let rows = self.rows(RANDOM, &[&1_i32]).await?;
+        let [row] = rows.as_slice() else {
+            return Err(Error::State);
+        };
+        let random = row.try_get(0).map_err(|_| Error::State)?;
+        id(prefix, clock()?, random).ok_or(Error::State)
+    }
+
     /// The incumbent's `appendToStream` with the version the command loaded
     /// (0 for a stream with no events). Deciding nothing appends nothing.
     ///
     /// A stream that moved since it was loaded is transient here, so the group
     /// reads it again and decides again. The incumbent quarantines the source
     /// stream on that race instead.
+    ///
+    /// A listing an open repricing request reserved is `Error::Unsettled`: the
+    /// group rolls back, settles the reservation and applies the fact again.
     ///
     /// Only a reaction, whose ledger row records the positions, or a projection
     /// that signals may append.
@@ -105,6 +164,54 @@ impl Handler<'_> {
         context: &Context,
         stream: &str,
         loaded: i64,
+        events: &[Decided],
+    ) -> Result<(), Error> {
+        self.store(context, stream, loaded, Stamp::default(), events)
+            .await
+    }
+
+    /// `append` for events whose record names when they happened: the
+    /// incumbent's `occurredAt`, bound as the text it is. None is the time they
+    /// are recorded. A text PostgreSQL does not read as a time is transient, as
+    /// the incumbent's store makes every append it cannot store.
+    pub async fn append_at(
+        &mut self,
+        context: &Context,
+        stream: &str,
+        loaded: i64,
+        occurred: Option<&str>,
+        events: &[Decided],
+    ) -> Result<(), Error> {
+        let stamp = Stamp {
+            occurred,
+            attempt: None,
+        };
+        self.store(context, stream, loaded, stamp, events).await
+    }
+
+    /// `append` for the events of an attempt, which carry its ids and metadata.
+    /// The caller has read that the stream holds none of them.
+    pub async fn append_attempt(
+        &mut self,
+        context: &Context,
+        stream: &str,
+        loaded: i64,
+        attempt: &Attempt,
+        events: &[Decided],
+    ) -> Result<(), Error> {
+        let stamp = Stamp {
+            occurred: None,
+            attempt: Some(attempt),
+        };
+        self.store(context, stream, loaded, stamp, events).await
+    }
+
+    async fn store(
+        &mut self,
+        context: &Context,
+        stream: &str,
+        loaded: i64,
+        Stamp { occurred, attempt }: Stamp<'_>,
         events: &[Decided],
     ) -> Result<(), Error> {
         if !self.may_append() || loaded < 0 {
@@ -117,13 +224,12 @@ impl Handler<'_> {
         if payloads.iter().any(|payload| payload.len() > PAYLOAD_LIMIT) {
             return Err(Error::Handler);
         }
-        let ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .ok()
-            .and_then(|since| i64::try_from(since.as_millis()).ok())
-            .ok_or(Error::State)?;
+        let ms = clock()?;
         let now = time::iso(ms).ok_or(Error::State)?;
 
+        if let Some(key) = predicate::key(stream, events)? {
+            self.enrol(&key).await?;
+        }
         self.run(ENSURE_HEAD, &[&stream, &now]).await?;
         let heads = self.rows(LOCK_HEAD, &[&stream]).await?;
         let [head] = heads.as_slice() else {
@@ -139,9 +245,14 @@ impl Handler<'_> {
         }
         let ids = randoms
             .iter()
-            .map(|row| event_id(ms, row.try_get(0).ok()?))
+            .enumerate()
+            .map(|(index, row)| match attempt {
+                Some(attempt) => Some(format!("{}:{index}", attempt.prefix)),
+                None => id("evt", ms, row.try_get(0).ok()?),
+            })
             .collect::<Option<Vec<_>>>()
             .ok_or(Error::State)?;
+        let metadata = attempt.map_or_else(|| "{}".into(), |a| js::stringify(&a.metadata));
 
         self.rows(SHARE_APPEND, &[&APPEND_LOCK]).await?;
         let insert = self.prepare(INSERT).await?;
@@ -169,9 +280,15 @@ impl Handler<'_> {
                         &context.span_id,
                         &context.parent_span_id,
                         &context.trace_state,
+                        &occurred,
+                        &metadata,
                     ],
                 )
-                .await?;
+                .await
+                .map_err(|error| match error {
+                    Error::Handler if occurred.is_some() => Error::Database,
+                    error => error,
+                })?;
             let [row] = rows.as_slice() else {
                 return Err(Error::State);
             };
@@ -194,12 +311,16 @@ impl Handler<'_> {
         Ok(())
     }
 
-    async fn run(&self, sql: &'static str, params: &[&(dyn ToSql + Sync)]) -> Result<u64, Error> {
+    pub(super) async fn run(
+        &self,
+        sql: &'static str,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<u64, Error> {
         let statement = self.prepare(sql).await?;
         self.execute(&statement, params).await
     }
 
-    async fn rows(
+    pub(super) async fn rows(
         &self,
         sql: &'static str,
         params: &[&(dyn ToSql + Sync)],
@@ -207,6 +328,19 @@ impl Handler<'_> {
         let statement = self.prepare(sql).await?;
         self.query(&statement, params).await
     }
+}
+
+/// `new Date().toISOString()`, for a time a command stamps on what it decides.
+pub fn now() -> Result<String, Error> {
+    time::iso(clock()?).ok_or(Error::State)
+}
+
+fn clock() -> Result<i64, Error> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|since| i64::try_from(since.as_millis()).ok())
+        .ok_or(Error::State)
 }
 
 /// `streamContextName`: the text before the first dot, unless that is empty.
@@ -225,9 +359,8 @@ fn category(stream: &str) -> &str {
     }
 }
 
-/// `createId("evt")`: a ULID of the append's millisecond and 80 random bits.
-/// Those are a version 4 UUID's first 48 and last 32, all of them random.
-fn event_id(ms: i64, uuid: &str) -> Option<String> {
+/// `createId(prefix)`: a ULID of the millisecond and 80 random bits. Those are a version 4 UUID's first 48 and last 32, all of them random.
+fn id(prefix: &str, ms: i64, uuid: &str) -> Option<String> {
     const DIGITS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     let hex: String = uuid.chars().filter(|c| *c != '-').collect();
     if hex.len() != 32 || !hex.is_ascii() {
@@ -240,7 +373,7 @@ fn event_id(ms: i64, uuid: &str) -> Option<String> {
         .rev()
         .map(|place| char::from(DIGITS[((value >> (place * 5)) & 31) as usize]))
         .collect::<String>();
-    Some(format!("evt_{text}"))
+    Some(format!("{prefix}_{text}"))
 }
 
 /// The commit notification the relay reads, or None where the incumbent drops
@@ -297,8 +430,8 @@ mod tests {
 
     /// The first ten characters are `ulid`'s own encoding of the time.
     #[test]
-    fn an_event_id_is_a_ulid_of_the_time_and_the_random_bits() {
-        let id = |ms, uuid: &str| event_id(ms, uuid);
+    fn an_id_is_a_ulid_of_the_time_and_the_random_bits() {
+        let id = |ms, uuid: &str| super::id("evt", ms, uuid);
         assert_eq!(
             id(1_469_918_176_385, "00000000-0000-4000-8000-000000000000").as_deref(),
             Some("evt_01ARYZ6S410000000000000000")
@@ -306,6 +439,10 @@ mod tests {
         assert_eq!(
             id(1_469_918_176_385, "ffffffff-ffff-4fff-bfff-ffffffffffff").as_deref(),
             Some("evt_01ARYZ6S41ZZZZZZZZZZZZZZZZ")
+        );
+        assert_eq!(
+            super::id("lea", 0, "00000000-0000-4000-8000-000000000001").as_deref(),
+            Some("lea_00000000000000000000000001")
         );
         // The version and variant digits, and the bits between the two kept
         // runs, are left out.
