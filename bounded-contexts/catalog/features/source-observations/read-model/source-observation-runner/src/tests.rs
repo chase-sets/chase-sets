@@ -253,10 +253,7 @@ fn expanded(source: &str) -> String {
         let body = body.split("return `").nth(1).unwrap();
         // The body holds `${prefix}` alone.
         let body = body.split("`;").next().unwrap().replace("${prefix}", "");
-        source = source.replace(
-            &format!("${{sourceObservation{name}Expression()}}"),
-            &body,
-        );
+        source = source.replace(&format!("${{sourceObservation{name}Expression()}}"), &body);
     }
     words(&source)
 }
@@ -306,7 +303,10 @@ fn the_statements_are_the_incumbent_text() {
     for chunk in [PAYLOAD_CHUNK_SQL, EVIDENCE_CHUNK_SQL] {
         let returned = "RETURNING record_event_type, record_data::text, encoded_chunks::text";
         assert!(chunk.ends_with(returned));
-        once(&projection, &quoted(&chunk.replace("::text", "")).replace("($5)", "($5::text)"));
+        once(
+            &projection,
+            &quoted(&chunk.replace("::text", "")).replace("($5)", "($5::text)"),
+        );
     }
     for half in HALVES {
         once(&projection, &format!("\"{}\"", half.delete_sql()));
@@ -414,7 +414,10 @@ fn an_observation_without_its_source_profile_is_refused() {
         assert_eq!(observed("recorded", row), Err(Stop::Poison), "{change}");
     }
     let row = with(record(), json!({ "externalKey": ["x"] }));
-    assert_eq!(observed("recorded", row), Err(Stop::Unported("externalKey")));
+    assert_eq!(
+        observed("recorded", row),
+        Err(Stop::Unported("externalKey"))
+    );
 }
 
 #[test]
@@ -435,7 +438,10 @@ fn a_ygojson_set_takes_its_own_id_when_it_has_none() {
         assert_eq!(bound(&kept), kept);
     }
     let null = json!({ "providerKey": "ygojson", "normalized": null });
-    assert_eq!(observed("recorded", with(record(), null)), Err(Stop::Poison));
+    assert_eq!(
+        observed("recorded", with(record(), null)),
+        Err(Stop::Poison)
+    );
     let other = scoped("recorded", with(record(), json!({ "normalized": set })));
     assert!(!other.values[12].as_ref().unwrap().contains("setId"));
 }

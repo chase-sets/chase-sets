@@ -227,12 +227,18 @@ impl Candidate<'_> {
 
     fn stale(&self, reason: Bind, at: Bind) -> Result<Statement, Stop> {
         let (updated_at, version) = (self.updated_at(), self.version());
-        Statement::new(STALE_SQL, [self.id.clone(), reason, at, updated_at, version])
+        Statement::new(
+            STALE_SQL,
+            [self.id.clone(), reason, at, updated_at, version],
+        )
     }
 
     fn review(&self, status: &str, reason: Bind) -> Result<Statement, Stop> {
         let status = Ok(Some(status.to_owned()));
         let (updated_at, version) = (self.updated_at(), self.version());
-        Statement::new(REVIEW_SQL, [self.id.clone(), status, reason, updated_at, version])
+        Statement::new(
+            REVIEW_SQL,
+            [self.id.clone(), status, reason, updated_at, version],
+        )
     }
 }

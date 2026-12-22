@@ -202,13 +202,14 @@ macro_rules! observation {
 /// For a changed fact.
 pub const OBSERVATION_SQL: &str = observation!("");
 /// For recorded and refreshed facts.
-pub const OBSERVATION_AND_PROMOTION_SQL: &str =
-    observation!("promoted_catalog_item_id = EXCLUDED.promoted_catalog_item_id,
+pub const OBSERVATION_AND_PROMOTION_SQL: &str = observation!(
+    "promoted_catalog_item_id = EXCLUDED.promoted_catalog_item_id,
            promoted_reference_record_id = EXCLUDED.promoted_reference_record_id,
            promoted_at = EXCLUDED.promoted_at,
            promotion_profile_key = EXCLUDED.promotion_profile_key,
            promotion_profile_version = EXCLUDED.promotion_profile_version,
-           promotion_plan_fingerprint = EXCLUDED.promotion_plan_fingerprint,");
+           promotion_plan_fingerprint = EXCLUDED.promotion_plan_fingerprint,"
+);
 
 pub const PROMOTED_SQL: &str = "UPDATE catalog_source_observations
              SET status = 'promoted',
