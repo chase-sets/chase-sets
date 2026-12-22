@@ -1772,15 +1772,19 @@ pub mod url {
         }
 
         /// A label batch's labels and packing slips in package order, to print (`batch` names it,
-        /// `format` is the slips' paper).
-        #[route("/account/sales/shipments/postage/documents", get = crate::batch_documents::page)]
+        /// `format` is the slips' paper), and to mark its packages shipped.
+        #[route(
+            "/account/sales/shipments/postage/documents",
+            get = crate::batch_documents::page,
+            post = crate::batch_documents::ship
+        )]
         pub struct PostageDocuments<'a> {
             pub batch: Option<&'a str>,
             pub format: Option<&'a str>,
         }
 
-        /// Pack or dispatch one bought package from the documents page. The host forwards the
-        /// authenticated seller command to Fulfillment, then returns to the batch documents.
+        /// Tell a shipped order's channel about it again (`retry`) from the documents page. The host
+        /// forwards the authenticated seller command to Fulfillment, then returns to the documents.
         #[route(
             "/account/sales/shipments/postage/documents/package/{package}/{action}",
             post = crate::batch_documents::package_action

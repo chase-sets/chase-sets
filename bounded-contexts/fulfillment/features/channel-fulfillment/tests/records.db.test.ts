@@ -296,8 +296,10 @@ describe("Channel Fulfillment Record committed authority", () => {
         providerMode: "test",
         request: { batch, subjectId: recordId },
       });
-    const list = (limit: number) =>
-      unfinishedPostageBatches(pool, { tenantId: seller.tenantId, accountId: accepted.accountId, limit });
+    const list = async (limit: number) =>
+      (await unfinishedPostageBatches(pool, { tenantId: seller.tenantId, accountId: accepted.accountId, limit })).map(
+        (batch) => batch.id,
+      );
     await confirm("open");
     await confirm("closed");
     // The newer batch's only purchase is closed, so a limit of one still finds the older open one.
@@ -319,6 +321,67 @@ describe("Channel Fulfillment Record committed authority", () => {
     expect(
       await unfinishedPostageBatches(pool, { tenantId: worker.tenantId, accountId: accepted.accountId, limit: 5 }),
     ).toEqual([]);
+  });
+
+  it("lists a bought batch until its packages ship, and only for real labels from the last two weeks", async () => {
+    const { observationHandlers } = fulfillment.createServices(pool, ports()).channelFulfillment;
+    const type = "channels.order-fulfillment-observation.accepted";
+    const worker = {
+      tenantId: "tnt_channels_worker",
+      audit: { performedByUserId: "usr_worker", forAccountId: accepted.accountId },
+    };
+    await observationHandlers[type]!(buildTransportEvent(type, accepted, worker));
+    const recordId = channelFulfillmentRecordId(accepted);
+    const seller = {
+      tenantId: "tnt_identity",
+      audit: { performedByUserId: "usr_1", forAccountId: accepted.accountId },
+    };
+    const store = createPostgresEventStore({ pool });
+    const append = (streamId: string, eventType: string, payload: object, expectedVersion: "no_stream" | number) =>
+      store.appendToStream({
+        streamId,
+        expectedVersion,
+        wakeSourceContextName: "fulfillment",
+        context: seller as never,
+        events: [{ eventType, payload } as never],
+      });
+    await append(
+      "fulfillment.channel-postage-batch-real",
+      "fulfillment.channel-postage-batch.confirmed",
+      { batch: "real", packages: [{ recordId }] },
+      "no_stream",
+    );
+    const { operation } = await reservePostageOperation(pool, {
+      tenantId: worker.tenantId,
+      sellerAccountId: accepted.accountId,
+      subjectKind: "channel-fulfillment-record",
+      subjectId: recordId,
+      keyDigest: "key-real",
+      requestHash: "hash-real",
+      targetKey: `purchase:${recordId}:real`,
+      operationKind: "purchase-usps-label",
+      providerName: "synthetic",
+      providerMode: "test",
+      request: { batch: "real", subjectId: recordId },
+    });
+    const purchase = (mode: "test" | "production", age: string) =>
+      pool.query(
+        `UPDATE fulfillment_postage_label_operations
+         SET status='effect-applied', provider_mode=$2, updated_at=now() - $3::interval WHERE operation_id=$1`,
+        [operation.operation_id, mode, age],
+      );
+    const list = () =>
+      unfinishedPostageBatches(pool, { tenantId: seller.tenantId, accountId: accepted.accountId, limit: 5 });
+    await purchase("test", "1 hour");
+    expect(await list()).toEqual([]);
+    await purchase("production", "15 days");
+    expect(await list()).toEqual([]);
+    await purchase("production", "13 days");
+    expect(await list()).toEqual([{ id: "real", toShipCount: 1 }]);
+    await append(`fulfillment.channel-package-${recordId}`, "fulfillment.channel-package.packed", {}, "no_stream");
+    expect(await list()).toEqual([{ id: "real", toShipCount: 1 }]);
+    await append(`fulfillment.channel-package-${recordId}`, "fulfillment.channel-package.dispatched", {}, 1);
+    expect(await list()).toEqual([]);
   });
 
   it("keeps a package on its batch's documents after it ships", async () => {
@@ -457,8 +520,10 @@ describe("Channel Fulfillment Record committed authority", () => {
         completedAt: new Date().toISOString(),
       });
     };
-    const list = () =>
-      unfinishedPostageBatches(pool, { tenantId: seller.tenantId, accountId: accepted.accountId, limit: 5 });
+    const list = async () =>
+      (
+        await unfinishedPostageBatches(pool, { tenantId: seller.tenantId, accountId: accepted.accountId, limit: 5 })
+      ).map((batch) => batch.id);
     // The first part's package is closed, but the later part's has not started.
     await close(first);
     expect(await list()).toEqual(["parted"]);

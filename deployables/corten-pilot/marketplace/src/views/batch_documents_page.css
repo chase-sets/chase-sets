@@ -184,6 +184,43 @@
   gap: var(--space-2);
   flex-basis: 100%;
 }
+.warning {
+  display: grid;
+  gap: var(--space-2);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  background: var(--color-warning-soft);
+}
+.warning ul {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding-inline-start: 1.25rem;
+}
+.ship {
+  scroll-margin-block-start: calc(var(--shell-header-height) + var(--space-3));
+}
+.ship-form {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+}
+.ship-form .each {
+  width: 100%;
+}
+.ship-form button,
+.choice input {
+  scroll-margin-block-end: calc(
+    var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px) + var(--space-3)
+  );
+}
+.choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 2.75rem;
+  border-bottom: 1px solid var(--color-border);
+}
 .footer {
   margin: 0;
   color: var(--color-text-secondary);
@@ -204,7 +241,8 @@
 @media screen and (max-width: 44rem) {
   .actions,
   .chooser,
-  .chooser > * {
+  .chooser > *,
+  .ship-form button {
     width: 100%;
   }
   .sheets[data-format] .sheet {

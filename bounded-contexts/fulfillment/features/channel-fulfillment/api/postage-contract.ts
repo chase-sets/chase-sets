@@ -194,6 +194,8 @@ export type UnfinishedPostageBatch = Readonly<{
   packageCount: number;
   boughtCount: number;
   checkingCount: number;
+  /** Bought packages, from the last two weeks, that are not marked shipped. */
+  toShipCount: number;
   /** Its orders' references, in batch order. */
   orders: readonly string[];
 }>;
@@ -242,6 +244,8 @@ export type PackageSlip = Readonly<{
   packageVersion?: number;
   packingState?: "awaiting-packing" | "packing" | "packed";
   shipped?: boolean;
+  /** It has a real label and is not marked shipped yet. */
+  canShip?: true;
   trackingNumber?: string;
 }>;
 
