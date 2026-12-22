@@ -57,7 +57,7 @@ export function buildChannelsApi(
     "/connections",
     channelConnectionRoutes(services.connections, {
       ...options,
-      ebaySandboxEnabled: services.ebayConnection?.enabled === true,
+      ebayEnvironment: services.ebayConnection?.environment ?? null,
     }),
   );
   app.route("/connections", createConnectionAttentionRoutes(services.connectionAttention));

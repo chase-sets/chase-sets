@@ -26,10 +26,9 @@ or reveal returned, when it is not empty; or each distinct subject a scoring
 disposition or hold update returned, in returned order. Clearing default ship-from addresses stamps the server clock,
 as the incumbent does.
 
-Seller slugs and review scoring facts reuse copies of Discovery's slug backend
-(`src/slug.rs`, with its golden vectors) and the Discovery market runner's
-scoring normalization (`src/scoring.rs`). Moving both onto a shared crate is
-a later change.
+Seller slugs use a copy of Discovery's slug backend (`src/slug.rs`, with its
+golden vectors). Review scoring facts are normalized by the shared
+`infrastructure/event-core-postgres/native-review-scoring` crate.
 
 ## Differences from the incumbent
 

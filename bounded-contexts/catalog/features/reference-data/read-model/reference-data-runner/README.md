@@ -103,5 +103,6 @@ representative catalog replay in
 `features/source-observations/api/seeding/representative-catalog-replay.ts`),
 and the reference type
 reconcile retries its blocked streams through the TypeScript runner
-(`features/reference-data/api/seed.ts`). Wiring must leave both to the host,
-as the runbook describes for the Discovery category group's seed drains.
+(`features/reference-data/api/seed.ts`). Both run under the group lease, so a
+host that serves this group accepts them, as the projection operations runbook
+describes for the staging handoff of Catalog's groups.

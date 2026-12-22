@@ -305,15 +305,15 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "492d313c8388b8b76329e2c8e3d20022487357f19c74fc8a0f3465f2b7d97d80",
+  manifest: "efdf85da075fd534d22d3c7c621bc7dad0e6e97252ffe08d5beb2936ce0ad117",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "ef4e8ff9f5e96217a61051ef8f09bc10504a1f355612648671076e806f098c81",
     "src/bin/discovery-projections.rs": "1037353afa5a280d66f4517445d51b38c17c36206ea04c0b6f501189b8d4a27c",
     "src/projections/config.rs": "d8223300605091f1a1fc2f22794c7c3ff3dd979a31b5ffa62393a8da936f5d4f",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "8b4fb20e234d999616f12848b2261a66058ca2b5d707910fec1f57c34cc6b3a5",
-    "src/projections/tests.rs": "0c5bc0b744484be4e0254ec826e6f0c6b3426ffe98fbaa8858c7957cc0c80571",
+    "src/projections/shared.rs": "68e429ad4d50af704ea4168a9b3ee655ad980cef35d47a27c8f75f568b7105a6",
+    "src/projections/tests.rs": "99ef9cb47bda184a982a9308362deb00b99b3a0cb5934b5da3338faedb2c875c",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "771815de5d6a182a5df97cc7f57026d347dc3e913b8a2b8050f06445b147bee0",
   },
@@ -549,20 +549,25 @@ const marketplaceCatalogWriter = {
 // runner; its listings refresh feed rows through the bound feed row writer.
 const marketWriter = {
   dir: "bounded-contexts/discovery/support/market-support/market-projection-runner",
-  manifest: "88d7b2d46f717427e86320fed0b6cc65d18f1c7947ec4ea74aba9265b17a0ce1",
+  manifest: "c4da37189e442becde8191daba7018354bf7f343139ccc122333e416be736285",
   statements: {
     "src/postgres/marketplace/sql.rs": "6a2787616c9e45321c78422741397b214ca32882396e135014777964e54faa3b",
     "../../runtime-support/slug-backend/Cargo.toml": "acde3879ec2ec03b201d4c3503e8104b671d829e1bb23eb24ae7f6c818cefd78",
     "../../runtime-support/slug-backend/src/lib.rs": "37f6b757c1cc962751f0ea54cfa59984f3a8ab70536da29ef6e37072aaf7cf19",
+    // Shared with Checkout's seller accounts runner and Marketplace's review runner: before
+    // repinning a change here, rerun all three runners' parity tests.
+    "../../../../../infrastructure/event-core-postgres/native-review-scoring/Cargo.toml":
+      "aa14d981eb33be396c55ee92dc07329be8389eb1db50ba1a729a36c5e9aa3218",
+    "../../../../../infrastructure/event-core-postgres/native-review-scoring/src/lib.rs":
+      "aaa767dcf9af1692733681e8f586c05b7a03387a38980f9afda2797d5c6cd6e1",
   },
   consumers: {
     "examples/market_projection_runner_parity.rs": "b5f7862e4a8461c0e073afeae0662c8613dcdc1b779968ea14ef3f7366927536",
     // The read-only decode census plans facts and opens no session.
     "examples/market_decode_census.rs": "421b275730a1bb4ab04ebc4ee1b9cb3cb0f19f6ceb451f48d577afdbf1ffd7f2",
-    "src/lib.rs": "7a34919c8c8a11c73e44cee744312f28d5574cc0622c07278a9da92a3ff9e96d",
+    "src/lib.rs": "7c587baf2bc82f1c01b9e0b6afa48fbc3df63d73e77c6967d1fa2dc66aa0c5d0",
     "src/decode.rs": "9e738ef80ba7c73751e8e40c2f61be7d3ea50ce9c3941504b01467fb91186726",
     "src/listing_json.rs": "0c7ebcc8cdd585ed8593326e4267d27584b8fa6e2ed18400552070b26ddd1a1b",
-    "src/scoring.rs": "c87ace787b262ca65d9a422f50aac2acc30589b1dba624c9be1df18b6f14b87c",
     "src/tests.rs": "2af438668194bdb133961e68d4ee797bf16a8537ee4f947a6ce54b50d7bbc538",
     "src/postgres.rs": "2f93c9307d577f266971ff7972057e2dddab0488e67665ff7b61d1b96607e88c",
     "src/postgres/bind.rs": "9af356d306141f98bc903fd0e6bec7825d74901d3dc20380f9b632329cf52d0e",

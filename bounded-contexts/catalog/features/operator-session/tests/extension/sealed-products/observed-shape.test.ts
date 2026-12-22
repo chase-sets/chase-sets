@@ -38,7 +38,7 @@ const observedPage = (summaries = [observedSummary(1, true)]) => ({
     },
   ],
 });
-// The detail shape is not yet observed; the same three fields may be absent or null.
+// A sealed Lorcana detail returned a null customAttributes.gtin on 2026-12-22.
 const rarityVariants = [
   ["absent", undefined],
   ["null", null],
@@ -78,6 +78,16 @@ describe("observed sealed shape", () => {
     expect(details.map((entry) => (entry as { productId: number }).productId)).toEqual([2]);
   });
 
+  it("collects a search page whose products lack every custom attribute", async () => {
+    const summary = {
+      ...observedSummary(1, true),
+      customAttributes: { number: null, releaseDate: null, cardType: null },
+    };
+    const { receipt, details } = await collect(observedPage([summary]));
+    expect(receipt.verdict).toBe("complete");
+    expect(details).toHaveLength(1);
+  });
+
   it.each(rarityVariants)("posts a detail with %s rarity as not provided, never guessed", async (_name, rarity) => {
     const { details } = await collect(observedPage(), (id) => observedDetail(id, rarity));
     const posts = reduceSealedProducts(details, selection(), observedAt);
@@ -88,6 +98,26 @@ describe("observed sealed shape", () => {
     expect(posted.customAttributes).toEqual({ releaseDate: detail().customAttributes.releaseDate });
     expect(posted.productId).toBe(1);
     expect(posted.skus).toEqual(detail().skus);
+  });
+
+  it("posts every attribute the provider returns as null as not provided", async () => {
+    const attributes = ["number", "releaseDate", "cardType", "detailNote", "barcode", "gtin", "upc", "packCount"];
+    const nulls = (keys: readonly string[]) => Object.fromEntries(keys.map((key) => [key, null]));
+    const body = {
+      ...detail(),
+      ...nulls(["rarityName", "barcode", "gtin", "upc", "formattedAttributes"]),
+      customAttributes: nulls(attributes),
+    };
+    const reduce = (change: object) =>
+      reduceSealedProducts([{ productId: body.productId, body: { ...body, ...change } }], selection(), observedAt);
+    const posts = reduce({});
+    expect(posts).toHaveLength(1);
+    expect(parseTcgplayerSealedProductObservationPost(posts![0]).ok).toBe(true);
+    expect(posts![0]!.products[0]!.customAttributes).toEqual({});
+    expect(JSON.stringify(posts)).not.toContain("null");
+    expect(reduce({ formattedAttributes: { Artist: null } })![0]!.products[0]!.formattedAttributes).toEqual({});
+    const supplied = { barcode: "0123456789012", gtin: "0123456789012", upc: "012345678901", packCount: 24 };
+    expect(reduce({ customAttributes: supplied })![0]!.products[0]!.customAttributes).toEqual(supplied);
   });
 
   it("normalizes the posted Magic product without a rarity, number or card type", async () => {
@@ -178,8 +208,8 @@ describe("malformed sealed responses stay rejected", () => {
       "results[].results[].customAttributes.cardType",
     ],
     [
-      "a null release date",
-      withSummary({ customAttributes: { number: null, releaseDate: null, cardType: null } }),
+      "a numeric release date",
+      withSummary({ customAttributes: { number: null, releaseDate: 20260101, cardType: null } }),
       "results[].results[].customAttributes.releaseDate",
     ],
     ["a missing errors envelope", { results: observedPage().results }, "errors"],
@@ -219,7 +249,8 @@ describe("malformed sealed responses stay rejected", () => {
       withDetail({ customAttributes: { cardType: [] } }),
       "products[].customAttributes.cardType",
     ],
-    ["a null release date", withDetail({ customAttributes: { releaseDate: null } }), "customAttributes.releaseDate"],
+    ["a numeric barcode", withDetail({ customAttributes: { gtin: 7 } }), "customAttributes.gtin"],
+    ["an empty barcode", withDetail({ customAttributes: { gtin: "" } }), "products[].customAttributes.gtin"],
     ["a provider error", withDetail({ errors: ["synthetic"] }), null],
   ])("posts nothing for %s", async (_name, body, path) => {
     const shapes: string[][] = [];
@@ -228,6 +259,41 @@ describe("malformed sealed responses stay rejected", () => {
     );
     expect(posts).toBeNull();
     expect(shapes).toEqual(path === null ? [] : [expect.arrayContaining([path])]);
+  });
+
+  it("names each distinct problem in the set once, in the order the products came", () => {
+    const entry = (productId: number, change: Record<string, unknown> = {}) => ({
+      productId,
+      body: { ...observedDetail(productId, null), ...change },
+    });
+    const shapes: unknown[] = [];
+    const entries = [
+      entry(1, { customAttributes: { gtin: 7 } }),
+      entry(2, { errors: ["synthetic"] }),
+      entry(3, { customAttributes: { gtin: 8 } }),
+      entry(4, { setName: "another set" }),
+      entry(5, { rarityName: "a".repeat(257) }),
+    ];
+    expect(reduceSealedProducts(entries, selection(), observedAt, (shape) => shapes.push(shape))).toBeNull();
+    expect(shapes).toEqual([
+      [
+        { stage: "detail", path: "customAttributes.gtin", issue: "invalid_type", received: "number" },
+        { stage: "detail-identity", path: "setName", issue: "invalid_value", received: "string" },
+        { stage: "post", path: "products[].rarityName", issue: "too_big", received: "string" },
+      ],
+    ]);
+  });
+
+  it("caps the problems one answer names at eight", () => {
+    const { productId: _id, ...missing } = observedDetail(1, null);
+    const shapes: unknown[][] = [];
+    const entries = [
+      { productId: 1, body: { skus: missing.skus } },
+      { productId: 2, body: { ...observedDetail(2, null), rarityName: 7 } },
+    ];
+    expect(reduceSealedProducts(entries, selection(), observedAt, (shape) => shapes.push([...shape]))).toBeNull();
+    expect(shapes).toHaveLength(1);
+    expect(shapes[0]).toHaveLength(8);
   });
 
   it("keeps the shared post grammar free of null and empty values", () => {

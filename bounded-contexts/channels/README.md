@@ -148,7 +148,9 @@ composes a claimed outbound reservation into one Staged Import Batch and ingests
 Live or Staged exports without making a provider call. Reconciliation compares
 complete inline channel observations with expected Link state, retains seller
 drift decisions, records missed external sales through Inventory, and applies
-outbound-only health and operator holds.
+outbound-only health and operator holds. For TCGplayer it compares the listings
+Chase Sets manages with the latest Live export and leaves the seller's other
+rows alone, so the size of the seller's store does not limit it.
 
 The [Order Pull Scalability Worksheet](./docs/order-pull-scalability.md) records
 the governed allocation envelope and conditional intake/follow-up estimates.
@@ -191,6 +193,13 @@ composition never invoke this helper; it is not a production entrypoint.
 - The public-key-backed TCGplayer connector extension identity and callback URI
 - Connector Pairing, connection-scoped operation authority, and safe connector request audit
 - Channel Operation Feed claim/report and membership-independent write-only inbound admission
+
+A projection rebuild keeps rows that commands write and no event carries. Tracking
+write-back operations hold their claim and outcome, so `channel-tracking-writeback`
+resets `replay-only`: a replay adds missing operations and leaves existing ones alone,
+and a finished write-back is never offered to a connector again. Imported inventory
+snapshots and the staged header pin are left out of `tcgplayer-csv-projection`'s
+`ownedTables` for the same reason.
 
 ## Connector Transport
 
@@ -480,6 +489,8 @@ queue, production key provisioning, or deletion policy is supplied here.
    but production reconciliation reads `systemPaused`, set only for `failing`.
 10. Claimed reconciliation reads persisted snapshots through #7034; it never
     invokes a claimed provider. An incomplete source never proves absence.
+    Its drift health says only whether the Live evidence is usable. A listing
+    difference stays visible as attention without pausing the connection.
 11. Seller, health, and operator holds block outbound provider work only;
     eligible active/paused inline reconciliation still acquires bounded sales
     through the existing recorder. Its held completion is non-clean, retains
@@ -491,6 +502,10 @@ queue, production key provisioning, or deletion policy is supplied here.
     guarantee recovery after unavailable authority or an outage beyond lookback.
     Independent account-scoped Inventory recording and effects on other
     connections remain admitted; claimed local snapshot processing is unchanged.
+    A TCGplayer health or Inventory cutover hold still admits the Live export,
+    because newer Live evidence is what releases it, and a health hold also
+    admits the order pull. Listing and tracking writes stay held. An operator
+    stop or seller pause holds these reads too.
 
 ## Connection Health
 

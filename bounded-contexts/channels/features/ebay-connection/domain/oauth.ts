@@ -59,10 +59,14 @@ function text(value: unknown, maximum: number): asserts value is string {
   )
     throw new EbayConnectionError("invalid-provider-response");
 }
+// eBay describes the seller in more detail than Chase Sets needs, and in more detail for some
+// accounts than others. Only the stable user ID is read; the rest is dropped here, never kept.
 export function parseIdentity(value: unknown): string {
-  closed(value, ["accountType", "registrationMarketplaceId", "userId", "username"]);
-  for (const key of ["accountType", "registrationMarketplaceId", "userId", "username"]) text(value[key], 1024);
-  return value.userId as string;
+  if (!value || typeof value !== "object" || Array.isArray(value) || !Object.hasOwn(value, "userId"))
+    throw new EbayConnectionError("invalid-provider-response");
+  const userId: unknown = Reflect.get(value, "userId");
+  text(userId, 1024);
+  return userId;
 }
 export function parseTokenResponse(value: unknown, issuedAt: string): ChannelOAuthTokenSet {
   closed(value, ["access_token", "expires_in", "refresh_token", "refresh_token_expires_in", "token_type"]);

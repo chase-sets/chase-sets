@@ -30,7 +30,6 @@ export async function lockSetupConnection(db: PgQueryable, connectionId: string)
     event.type !== "channels.connection.connected" ||
     event.data.connectionId !== connectionId ||
     event.data.providerKey !== "ebay" ||
-    event.data.environment !== "sandbox" ||
     event.data.accountId !== opened.for_account_id
   )
     return null;

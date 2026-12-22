@@ -215,6 +215,9 @@ inline sale acquisition for eligible active or paused connections. Independently
 verified inbound sale recording remains available; neither path clears a seller
 pause. Sale-only reconciliation is partial observation, never clean or healthy
 authority. Unknown health is not itself the reconciliation system-pause predicate.
+For TCGplayer, an open `drift` reason means the Live evidence is missing, stale or
+unreadable, and a newer usable Live export closes it. Listing differences are
+Channel Drift attention and never pause the connection by themselves.
 
 ## Channel Action
 
@@ -511,7 +514,7 @@ A **Channel Inbound Clamp** is the Marketplace-owned, revision-fenced pause of e
 
 ## Channel Drift
 
-**Channel Drift** is a divergence between a Channel Listing Link's expected material state and qualified channel-reported state. Inline comparison uses complete channel-state authority. Claimed Live comparison uses present-row source authority: a current, uniquely identified USD row from one bound snapshot, fully read within local bounds, with authoritative applied membership. Provider census remains unverified; local row counts, quantity sums and all-applied presence never establish it. An absent applied claimed row is `source-unavailable`, even at expected zero, not structural or inferred zero. Present unlinked rows retain structural attention. Revisionless rows never authorize automatic repair. Exact accepted observed/full-expected pairs can remain in-sync, but clean still requires the full expected set applied, present and in-sync, current capture, independently complete sales authority and no unresolved findings.
+**Channel Drift** is a divergence between a Channel Listing Link's expected material state and qualified channel-reported state. Inline comparison uses complete channel-state authority. Claimed Live comparison uses present-row source authority: a current, uniquely identified USD row from one bound snapshot, fully read within local bounds, with authoritative applied membership. Provider census remains unverified; local row counts, quantity sums and all-applied presence never establish it. An absent applied claimed row is `source-unavailable`, even at expected zero, not structural or inferred zero. A present row that Chase Sets applied but no longer links retains structural attention until its quantity is zero; a row Chase Sets never applied is the seller's own listing, not drift. Revisionless rows never authorize automatic repair. Exact accepted observed/full-expected pairs can remain in-sync, but clean still requires the full expected set applied, present and in-sync, current capture, independently complete sales authority and no unresolved findings. A seller's own TCGplayer price edit stays visible as drift until the seller decides or a later Chase Sets change replaces it; quantity writes are still checked against the Live basis before they leave.
 
 ## Channel Drift Decision
 
@@ -531,7 +534,7 @@ A **Missed-Sale Gap** is a returned external sale line whose exact external Chan
 
 ## Channel Outbound Hold
 
-A **Channel Outbound Hold** is the outbound-only admission result composed from seller pause, failing Channel Health, and the operator kill switch. Eligible inline reconciliation continues bounded sale acquisition and verified recording while suppressing its own channel-state reads and repair/repush work. Independently verified inbound sale recording remains admitted.
+A **Channel Outbound Hold** is the outbound-only admission result composed from seller pause, failing Channel Health, an Inventory cutover, and the operator kill switch. A health or cutover hold still admits the TCGplayer Live export, whose newer evidence releases it, and a health hold also admits the TCGplayer order pull; neither admits a write. Eligible inline reconciliation continues bounded sale acquisition and verified recording while suppressing its own channel-state reads and repair/repush work. Independently verified inbound sale recording remains admitted.
 
 ## `channels.receipt.lookup`
 
@@ -558,8 +561,8 @@ is unchanged; incomplete scans keep publication paused.
 ## `ebay-listing-scan`
 
 An **eBay Listing Scan** records which stock an existing Inventory API offer
-reserves or leaves unresolved for one seller binding, Sandbox connection and
-setup generation. A complete scan releases unrelated stock for normal publication
+reserves or leaves unresolved for one seller binding, connection and setup
+generation. A complete scan releases unrelated stock for normal publication
 only when its eBay Listing Census is also complete. Only the seller's management
 confirmation installs a publication identity. A complete rescan ends links to
 absent offers without implying a sale.
@@ -600,7 +603,7 @@ uncertain is never repeated automatically; the next check shows what moved.
 
 An **eBay Seller Setup Selection** is the current choice of one fulfillment,
 payment and return policy and one or more Chase storage location / eBay inventory
-location pairs for a Sandbox connection. `SelectEbaySellerSetup` replaces the
+location pairs for one connection. `SelectEbaySellerSetup` replaces the
 whole selection with a generation-fenced command and activates through the
 connection setup guard. Reselection on an active connection replaces its bindings.
 Paused connections must be resumed before reselection; disconnect is terminal.
@@ -615,10 +618,10 @@ Recurring observation consumes that baseline; it never creates one retroactively
 
 ## eBay Seller Setup Eligibility
 
-`ChannelSellerSetupEligibility/v1` records whether a bounded Sandbox observation
+`ChannelSellerSetupEligibility/v1` records whether a bounded eBay observation
 proved that the current selection's policies and locations still match their
 selection-time material. `current` is eligible; `attention-required` and
 `unknown` are not. This fact is an input to Channel Publication Eligibility,
 not a transport gate or a seller lifecycle change. The scheduled worker needs
-separate host admission for the exact Sandbox account and Connection; OAuth
+separate host admission for the exact eBay account and Connection; OAuth
 configuration alone does not admit it.

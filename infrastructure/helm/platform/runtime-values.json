@@ -265,7 +265,7 @@
       "podLabels": {}
     }
   },
-  "stagingApiEnv": [
+  "stagingEbayEnv": [
     {
       "name": "EBAY_APPLICATION_CLIENT_ID",
       "secret": true,
@@ -280,7 +280,9 @@
       "name": "EBAY_OAUTH_RUNAME",
       "secret": true,
       "secretKey": "EBAY_SANDBOX_RUNAME"
-    },
+    }
+  ],
+  "stagingApiEnv": [
     {
       "name": "EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON",
       "secret": true,
@@ -1831,6 +1833,10 @@
         {
           "name": "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE",
           "value": ""
+        },
+        {
+          "name": "CHASE_SETS_MARKETPLACE_INDEXING",
+          "value": "false"
         },
         {
           "name": "CHASE_SETS_RUNTIME_PROFILE",

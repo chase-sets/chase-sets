@@ -1380,7 +1380,6 @@ describe("managed Postgres Rust client recognition", () => {
     "src/lib.rs",
     "src/decode.rs",
     "src/listing_json.rs",
-    "src/scoring.rs",
     "src/tests.rs",
     "src/postgres.rs",
     "src/postgres/bind.rs",
@@ -1392,6 +1391,8 @@ describe("managed Postgres Rust client recognition", () => {
     "src/postgres/marketplace.rs",
     "src/postgres/marketplace/sql.rs",
     "src/postgres/ordering.rs",
+    "../../../../../infrastructure/event-core-postgres/native-review-scoring/Cargo.toml",
+    "../../../../../infrastructure/event-core-postgres/native-review-scoring/src/lib.rs",
   ];
   function marketWriterFiles() {
     const files = feedRowWriterFiles();
@@ -1425,6 +1426,7 @@ describe("managed Postgres Rust client recognition", () => {
     ["src/postgres/catalog.rs", "WHERE listing.catalog_catalog_item_id = $1", "WHERE true"],
     ["src/postgres/marketplace/sql.rs", "discovery_market_account_reviews", "discovery_market_accounts"],
     ["src/lib.rs", "pub const REVISION: u32 = 2;", "pub const REVISION: u32 = 3;"],
+    ["../../../../../infrastructure/event-core-postgres/native-review-scoring/src/lib.rs", "fn ", "fn  "],
     [
       "../../../../../infrastructure/bounded-context-runtime/native-projection-runner/src/measures.rs",
       "|| !digest",
@@ -2212,7 +2214,6 @@ describe("managed Postgres Rust client recognition", () => {
       "examples/seller_accounts_runner_parity.rs",
       "src/lib.rs",
       "src/postgres.rs",
-      "src/scoring.rs",
       "src/slug.rs",
       "src/tests.rs",
     ]) {
@@ -2249,7 +2250,6 @@ describe("managed Postgres Rust client recognition", () => {
       "Err(Stop::Poison(_)) => return Err(Error::Handler),",
       "Err(Stop::Poison(_)) => return Ok(()),",
     ],
-    ["src/scoring.rs", "fn ", "fn  "],
     ["src/slug.rs", "fn ", "fn  "],
   ])(
     "refuses the unchanged Checkout seller accounts writer manifest after changing %s: %s",

@@ -50,7 +50,6 @@ export function createEbayListingMatches(deps: {
       !binding ||
       binding.current_connection_id !== target.connectionId ||
       binding.account_id !== target.accountId ||
-      binding.environment !== "sandbox" ||
       binding.credential_reference !== rowId ||
       !binding.subject_fingerprint
     )
@@ -152,7 +151,7 @@ export function createEbayListingMatches(deps: {
           context.audit.forAccountId !== target.accountId
         )
           throw new EbaySetupError("generation-conflict");
-        return { ...state, token: material.accessToken };
+        return { ...state, grant: { environment: envelope.environment, accessToken: material.accessToken } };
       });
       const skus: Record<string, string> = {};
       const signal = AbortSignal.timeout(Math.min(60000, job.remainingMs));
@@ -161,7 +160,7 @@ export function createEbayListingMatches(deps: {
         latest = checkpoint;
         await saveProgress(deps.db, job, checkpoint);
       };
-      const offers = await discoverEbayOffers(deps.read ?? readEbaySetupJson, before.token, signal, {
+      const offers = await discoverEbayOffers(deps.read ?? readEbaySetupJson, before.grant, signal, {
         resume: latest,
         save,
         prior: before.head?.payload.assigned ?? [],
@@ -176,7 +175,7 @@ export function createEbayListingMatches(deps: {
         try {
           return {
             status: "complete",
-            listings: await discoverLegacyListings(deps.post ?? postEbayJson, before.token, signal, {
+            listings: await discoverLegacyListings(deps.post ?? postEbayJson, before.grant, signal, {
               resume: latest?.legacy,
               save: (legacy) => save({ ...latest!, legacy }),
               spend: async () => reservation !== null && (await spendListingCensusCall(deps.db, reservation)),
@@ -266,7 +265,7 @@ export function createEbayListingMatches(deps: {
       // A provider write: never inside a transaction and never repeated here.
       const outcome = await migrateEbayListings(
         deps.post ?? postEbayJson,
-        before.token,
+        before.grant,
         pending.adopt,
         AbortSignal.timeout(30000),
       );

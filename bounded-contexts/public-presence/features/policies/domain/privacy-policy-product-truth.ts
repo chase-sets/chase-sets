@@ -409,7 +409,7 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
       },
       {
         ref: `${ebayConnection}/api/legacy-discovery.ts#listing-search`,
-        token: 'export const listingSearchUrl = "https://graphqlapi.sandbox.ebay.com/graphql";',
+        token: "ebayHosts(environment).listings + listingSearchPath;",
       },
       { ref: `${ebayConnection}/api/legacy-discovery.ts#listing-fields`, token: "const listingFields = `", after: 22 },
       { ref: `${ebayConnection}/api/legacy-discovery.ts#sku-hash`, token: "variation: sku && hash(sku)," },

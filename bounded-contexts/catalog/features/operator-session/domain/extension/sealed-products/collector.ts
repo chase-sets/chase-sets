@@ -62,13 +62,13 @@ const summary = z.object({
   setId: id,
   setName: z.string(),
   setUrlName: z.string(),
-  // Sealed search results omit rarity and send a null number and card type.
+  // Sealed search results omit rarity and send null for a custom attribute a product lacks.
   rarityName: z.string().optional(),
   sealed: z.boolean(),
   productStatusId: id,
   customAttributes: z.object({
     number: z.string().nullish(),
-    releaseDate: z.string().optional(),
+    releaseDate: z.string().nullish(),
     cardType: z.array(z.string()).nullish(),
   }),
 });

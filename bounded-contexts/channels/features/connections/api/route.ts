@@ -2,14 +2,16 @@ import { Hono } from "hono";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { loadDeploymentEnvironment, type DeploymentEnvironment } from "@chase-sets/platform-runtime/config-schema";
 import type { ChannelsApiEnv } from "../../../api";
-import { ChannelConnectionError, type ChannelConnectionServices } from "../domain/contracts";
+import { ChannelConnectionError, type ChannelConnectionServices, type ChannelEnvironment } from "../domain/contracts";
 import { assertClosedRecord, assertProviderKey, assertStorageLocationIds } from "../domain/validation";
 import { closePublicChannelConnection, toPublicChannelConnection } from "../read-model/queries";
 import { listConnectableChannelProviders } from "./providers";
+import { mapDeploymentEnvironment } from "./runtime";
 
 export type ChannelConnectionRouteOptions = Readonly<{
   deploymentEnvironment?: DeploymentEnvironment;
-  ebaySandboxEnabled?: boolean;
+  /** The environment this deployment connects eBay accounts in, or null when it cannot. */
+  ebayEnvironment?: ChannelEnvironment | null;
 }>;
 
 export function channelConnectionRoutes(
@@ -83,8 +85,8 @@ export function channelConnectionRoutes(
       return c.json({
         items: [
           ...items,
-          ...(options.ebaySandboxEnabled && deploymentEnvironment !== "production"
-            ? [{ providerKey: "ebay", environment: "sandbox" }]
+          ...(options.ebayEnvironment && options.ebayEnvironment === mapDeploymentEnvironment(deploymentEnvironment)
+            ? [{ providerKey: "ebay", environment: options.ebayEnvironment }]
             : []),
         ],
       });

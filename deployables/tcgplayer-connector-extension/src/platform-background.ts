@@ -41,14 +41,19 @@ const composed = composeConnectorBackground({
   },
 });
 const { background, scheduler, keepAlive } = composed;
+const catalogProviderHosts = new Map([
+  ["https://mp-search-api.tcgplayer.com", "mp-search-api"],
+  ["https://mpapi.tcgplayer.com", "mpapi"],
+  ["https://infinite-api.tcgplayer.com", "infinite-api"],
+  ["https://mpgateway.tcgplayer.com", "mpgateway"],
+]);
+// Catalog polls and answers go straight to the paired admin host; TCGplayer reads share the seller work's throttle.
 const connectorRequest = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const request = new Request(input, init);
-  const url = new URL(request.url);
-  const host = url.hostname.split(".").length > 2 ? url.hostname.split(".")[0]! : null;
-  const providerHost = host !== null || url.hostname.split(".").length === 2;
-  if (!providerHost) return fetch(input, init);
-  if (!host || !(["mp-search-api", "mpapi", "infinite-api", "mpgateway"] as readonly string[]).includes(host))
-    throw new Error("platform-tcgplayer-host-refused");
+  const { origin } = new URL(request.url);
+  if (platformAdminOrigins.has(origin)) return fetch(input, init);
+  const host = catalogProviderHosts.get(origin);
+  if (!host) throw new Error("platform-tcgplayer-host-refused");
   const signal = request.signal;
   return scheduler.run(
     "platform",

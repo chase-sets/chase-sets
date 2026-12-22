@@ -17,6 +17,7 @@ import {
   type LegacyProgress,
 } from "../domain/legacy-listings";
 import { matchEbayListings, parseMatchCommand, type EbayOffer, type Scan, type Stock } from "../domain/listing-matches";
+import { grant } from "./setup-fixtures";
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const signal = () => AbortSignal.timeout(5000);
@@ -80,7 +81,9 @@ describe("listing census of listings made outside the Inventory API", () => {
   it("walks fixed-address cursor pages, keeps the seller's SKU private and resumes from the saved cursor", async () => {
     const saved: LegacyProgress[] = [];
     const post = poster([page([graphListing("1"), graphListing("2")], 3, "c1"), page([graphListing("3")], 3, null)]);
-    const listings = await discoverLegacyListings(post, "token", signal(), { save: async (p) => void saved.push(p) });
+    const listings = await discoverLegacyListings(post, grant("token"), signal(), {
+      save: async (p) => void saved.push(p),
+    });
     expect(listings.map((l) => l.listingId)).toEqual(["1", "2", "3"]);
     expect(listings[0]).toEqual({
       listingId: "1",
@@ -102,8 +105,8 @@ describe("listing census of listings made outside the Inventory API", () => {
     });
     expect(JSON.stringify(listings)).not.toContain("item-1");
     expect(post.mock.calls.map(([url, token]) => [url, token])).toEqual([
-      [listingSearchUrl, "token"],
-      [listingSearchUrl, "token"],
+      [listingSearchUrl(grant()), "token"],
+      [listingSearchUrl(grant()), "token"],
     ]);
     expect(post.mock.calls[0]![2]).toEqual({
       query: activeListingsQuery,
@@ -118,14 +121,14 @@ describe("listing census of listings made outside the Inventory API", () => {
     ]);
     const resumed = poster([page([graphListing("3")], 3, null)]);
     expect(
-      (await discoverLegacyListings(resumed, "token", signal(), { resume: saved[0], save: async () => {} })).map(
+      (await discoverLegacyListings(resumed, grant("token"), signal(), { resume: saved[0], save: async () => {} })).map(
         (l) => l.listingId,
       ),
     ).toEqual(["1", "2", "3"]);
     expect(resumed).toHaveBeenCalledOnce();
     const done = poster([]);
     expect(
-      await discoverLegacyListings(done, "token", signal(), { resume: saved[1], save: async () => {} }),
+      await discoverLegacyListings(done, grant("token"), signal(), { resume: saved[1], save: async () => {} }),
     ).toHaveLength(3);
     expect(done).not.toHaveBeenCalled();
   });
@@ -139,7 +142,7 @@ describe("listing census of listings made outside the Inventory API", () => {
         },
       },
     };
-    expect(await discoverLegacyListings(poster([empty]), "t", signal())).toEqual([]);
+    expect(await discoverLegacyListings(poster([empty]), grant("t"), signal())).toEqual([]);
   });
 
   it("retries a census that could hide a listing", async () => {
@@ -154,14 +157,14 @@ describe("listing census of listings made outside the Inventory API", () => {
       [{ status: 429, body: {} }],
     ];
     for (const pages of cases)
-      await expect(discoverLegacyListings(poster(pages), "t", signal()), JSON.stringify(pages)).rejects.toThrow(
+      await expect(discoverLegacyListings(poster(pages), grant("t"), signal()), JSON.stringify(pages)).rejects.toThrow(
         "incomplete",
       );
     // An exact repeat on a later page collapses to one listing.
     expect(
       await discoverLegacyListings(
         poster([page([graphListing("1")], 2, "c1"), page([graphListing("1"), graphListing("2")], 2, null)]),
-        "t",
+        grant(),
         signal(),
       ),
     ).toHaveLength(2);
@@ -181,7 +184,10 @@ describe("listing census of listings made outside the Inventory API", () => {
     };
     const resume: LegacyProgress = { cursor: "c1", page: 1, total: 2, done: false, listings: [] };
     await expect(
-      discoverLegacyListings(poster([expired]), "t", signal(), { resume, save: async (p) => void saved.push(p) }),
+      discoverLegacyListings(poster([expired]), grant("t"), signal(), {
+        resume,
+        save: async (p) => void saved.push(p),
+      }),
     ).rejects.toThrow("incomplete");
     expect(saved).toEqual([{ cursor: null, page: 0, total: null, done: false, listings: [] }]);
   });
@@ -237,7 +243,7 @@ describe("listing census of listings made outside the Inventory API", () => {
     const label = graphListing("label", { items: [{ ...graphListing("label").listing.items[0], sku: null }] });
     const listings = await discoverLegacyListings(
       poster([page([slab, partial, auction, variations, label], 5, null)]),
-      "t",
+      grant(),
       signal(),
     );
     const byId = new Map(listings.map((l) => [l.listingId, l]));
@@ -315,7 +321,7 @@ describe("listing census of listings made outside the Inventory API", () => {
     ];
     for (const answer of cases) {
       const post = poster([answer as { status: number; body: unknown }]);
-      await expect(discoverLegacyListings(post, "t", signal()), JSON.stringify(answer)).rejects.toThrow(
+      await expect(discoverLegacyListings(post, grant("t"), signal()), JSON.stringify(answer)).rejects.toThrow(
         "legacy-unreadable",
       );
       expect(post).toHaveBeenCalledOnce();
@@ -341,7 +347,7 @@ describe("listing census of listings made outside the Inventory API", () => {
         },
       ],
     });
-    const [read] = await discoverLegacyListings(poster([page([listing], 1, null)]), "t", signal());
+    const [read] = await discoverLegacyListings(poster([page([listing], 1, null)]), grant("t"), signal());
     expect(read).toMatchObject({
       title: "Line one",
       items: [{ variation: null, product: null, quantity: null, priceUsd: "7.5", certificate: null, graded: "none" }],
@@ -352,7 +358,7 @@ describe("listing census of listings made outside the Inventory API", () => {
     const post = poster([page([graphListing("1")], 2, "c1")]);
     let left = 1;
     await expect(
-      discoverLegacyListings(post, "t", signal(), { save: async () => {}, spend: async () => left-- > 0 }),
+      discoverLegacyListings(post, grant("t"), signal(), { save: async () => {}, spend: async () => left-- > 0 }),
     ).rejects.toThrow("census-deferred");
     expect(post).toHaveBeenCalledOnce();
   });
@@ -367,14 +373,14 @@ describe("listing census of listings made outside the Inventory API", () => {
       }),
     );
     try {
-      await postEbayJson(listingSearchUrl, "t", {}, signal());
-      await postEbayJson(migrateUrl, "t", {}, signal());
+      await postEbayJson(listingSearchUrl(grant()), "t", {}, signal());
+      await postEbayJson(migrateUrl(grant()), "t", {}, signal());
     } finally {
       vi.unstubAllGlobals();
     }
     expect(fetches.map(({ url, headers }) => [url, headers["X-EBAY-C-MARKETPLACE-ID"]])).toEqual([
-      [listingSearchUrl, "EBAY_US"],
-      [migrateUrl, undefined],
+      [listingSearchUrl(grant()), "EBAY_US"],
+      [migrateUrl(grant()), undefined],
     ]);
   });
 });
@@ -420,13 +426,13 @@ describe("moving a listing into the Inventory API", () => {
       { status: 207, body: { responses: [moved("1"), refused("2"), moved("3"), moved("4"), moved("5")] } },
       { status: 200, body: { responses: [moved("6"), moved("7")] } },
     ]);
-    expect(await migrateEbayListings(post, "token", ids, signal())).toEqual({
+    expect(await migrateEbayListings(post, grant("token"), ids, signal())).toEqual({
       moved: ["1", "3", "4", "5", "6", "7"],
       refused: [{ listingId: "2", errorId: 25002 }],
     });
     expect(post.mock.calls.map(([url, , body]) => [url, body])).toEqual([
-      [migrateUrl, { requests: ids.slice(0, 5).map((listingId) => ({ listingId })) }],
-      [migrateUrl, { requests: [{ listingId: "6" }, { listingId: "7" }] }],
+      [migrateUrl(grant()), { requests: ids.slice(0, 5).map((listingId) => ({ listingId })) }],
+      [migrateUrl(grant()), { requests: [{ listingId: "6" }, { listingId: "7" }] }],
     ]);
   });
 
@@ -434,7 +440,7 @@ describe("moving a listing into the Inventory API", () => {
     expect(
       await migrateEbayListings(
         poster([{ status: 400, body: { errors: [{ errorId: 25001 }] } }]),
-        "t",
+        grant(),
         ["1", "2"],
         signal(),
       ),
@@ -445,7 +451,7 @@ describe("moving a listing into the Inventory API", () => {
         { listingId: "2", errorId: 25001 },
       ],
     });
-    expect(await migrateEbayListings(poster([{ status: 429, body: {} }]), "t", ids, signal())).toEqual({
+    expect(await migrateEbayListings(poster([{ status: 429, body: {} }]), grant("t"), ids, signal())).toEqual({
       moved: [],
       refused: ids.map((listingId) => ({ listingId, errorId: null })),
     });
@@ -457,13 +463,13 @@ describe("moving a listing into the Inventory API", () => {
       { status: 200, body: { responses: [moved("1"), { ...moved("2"), inventoryItems: [{ sku: "x" }] }] } },
       { status: 207, body: { responses: [moved("1"), { listingId: "2", statusCode: 500 }] } },
     ])
-      await expect(migrateEbayListings(poster([answer]), "t", ["1", "2"], signal())).rejects.toThrow(
+      await expect(migrateEbayListings(poster([answer]), grant("t"), ["1", "2"], signal())).rejects.toThrow(
         "adoption-uncertain",
       );
     const failing = vi.fn<EbayPost>(async () => {
       throw new Error("socket closed");
     });
-    await expect(migrateEbayListings(failing, "t", ["1"], signal())).rejects.toThrow("adoption-uncertain");
+    await expect(migrateEbayListings(failing, grant("t"), ["1"], signal())).rejects.toThrow("adoption-uncertain");
     expect(failing).toHaveBeenCalledOnce();
   });
 });
