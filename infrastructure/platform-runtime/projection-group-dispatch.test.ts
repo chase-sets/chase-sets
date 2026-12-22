@@ -154,9 +154,41 @@ describe("multi-source group socket", () => {
     } finally {
       connect.mockRestore();
     }
-    // A group has two to eight members.
-    for (const members of [1, 9])
+    // A group has two to nine members, as the native runner takes.
+    for (const members of [1, 10])
       expect(() => createGroupProjectionSocket("/p.sock", "affected-line", members)).toThrow();
+  });
+
+  it("reads the longest reply of a group of nine", async () => {
+    const position = "9223372036854775807";
+    const owner = `native-${"n".repeat(16)}-${"a".repeat(32)}`;
+    const read = async (reply: string, call: (port: GroupProjectionPort) => Promise<unknown>) => {
+      const peer = new Duplex({ allowHalfOpen: true, read() {}, write: (_chunk, _encoding, done) => done() });
+      const connect = vi.spyOn(net, "createConnection").mockReturnValue(peer as net.Socket);
+      try {
+        const result = call(createGroupProjectionSocket("/private/fixture.sock", "n".repeat(16), 9));
+        peer.push(reply);
+        peer.push(null);
+        return await result;
+      } finally {
+        connect.mockRestore();
+      }
+    };
+    const checkpoint = BigInt(position);
+    const nine = <T>(value: T) => Array.from({ length: 9 }, () => value);
+    expect(
+      await read(`applied ${owner} ${position} 9${` ${position} 100`.repeat(9)}\n`, (port) => port.run(HOST_LINE, signal())),
+    ).toMatchObject({ kind: "applied", members: nine({ checkpoint, processed: 100 }) });
+    expect(
+      await read(`recovery ${owner} ${position} replayed 9${` ${position} 999999999`.repeat(9)}\n`, (port) =>
+        port.recover(HOST_LINE, signal()),
+      ),
+    ).toMatchObject({ step: "replayed", members: nine({ checkpoint, processed: 999_999_999 }) });
+    expect(
+      await read(`recovery ${owner} ${position} completed 9${` ${position}`.repeat(9)}\n`, (port) =>
+        port.recover(HOST_LINE, signal()),
+      ),
+    ).toMatchObject({ step: "completed", members: nine({ checkpoint }) });
   });
 });
 
@@ -196,6 +228,39 @@ describe("multi-source group dispatch", () => {
       "platform-operations": database("platform-operations"),
     } as HostDatabases,
   };
+
+  it("attests a group that is a reaction as one, and dispatches it only when the worker's group is one too", () => {
+    const f = fixture();
+    const reaction: GroupBinding = { ...binding, handlerKind: "reaction" };
+    const fingerprint = groupHostFingerprint({ ...host, binding: reaction });
+    expect(fingerprint).toBe(
+      f.fingerprint.replace(" events=payments.fixture-happened ", " events=payments.fixture-happened handler=reaction "),
+    );
+    const make = (b: GroupBinding, group: "projection" | "reaction", runners: readonly ("projection" | "reaction")[]) =>
+      createGroupProjectionDispatch({
+        projectionGroups: [
+          {
+            ...f.group,
+            handlerKind: group,
+            subscriptionRunners: f.group.subscriptionRunners.map((runner, i) => ({ ...runner, handlerKind: runners[i] })),
+          } as ContextProjectionGroup,
+        ],
+        binding: b,
+        port: f.port,
+        publish: f.publish,
+        host,
+      });
+    expect(make(reaction, "reaction", ["reaction", "reaction"]).fingerprint).toBe(fingerprint);
+    expect(make(binding, "projection", ["projection", "projection"]).fingerprint).toBe(f.fingerprint);
+    for (const [b, group, runners] of [
+      [reaction, "projection", ["reaction", "reaction"]],
+      [reaction, "reaction", ["reaction", "projection"]],
+      [reaction, "projection", ["projection", "projection"]],
+      [binding, "reaction", ["reaction", "reaction"]],
+      [binding, "projection", ["projection", "reaction"]],
+    ] as const)
+      expect(() => make(b, group, runners)).toThrow("handback");
+  });
 
   // The binding whose second member cascades by `budget`.
   const cascading = (budget: number): GroupBinding => ({

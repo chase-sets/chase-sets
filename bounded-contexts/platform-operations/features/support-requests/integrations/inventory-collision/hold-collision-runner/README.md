@@ -6,8 +6,9 @@ step or an operator's blocked-stream retry of the
 Operations, revision 1) on the shared runner's `run_fenced`, `recover_fenced` and
 `retry_fenced`. It has one subscription, `inventory.reservation.released`, with
 checkpoint `support-inventory-hold-collision:inventory:v1` and lease
-`projection-group:platform-operations.support-inventory-hold-collision`. This
-crate has no worker selection, grant, readiness, session or serving change.
+`projection-group:platform-operations.support-inventory-hold-collision`. The
+native host registers the group as `collision-case`, off unless a worker selects
+it. This crate has no grant, readiness, session or serving change.
 
 Inventory releases an order's reservation with the reason `hold-collision` when a
 seller honored an offline sale of the same stock. For each such release this

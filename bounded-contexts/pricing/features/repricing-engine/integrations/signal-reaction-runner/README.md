@@ -10,8 +10,9 @@ order 32), both under the group lease
 `projection-group:pricing.pricing-repricing-evaluation-reaction` on the shared
 runner's `run_group_fenced`, `recover_group_fenced` and `retry_group_fenced`. Its
 settings are checked against the worker graph and `context.json`, and the
-incumbent's sources are pinned by length and hash. This crate has no worker
-selection, grant, readiness, wake, session or serving change.
+incumbent's sources are pinned by length and hash. The native host registers the
+group as `repricing-signal`, off unless a worker selects it. This crate has no
+grant, readiness, wake, session or serving change.
 
 Each fact applies in a transaction of its own and queues at most one durable
 `repricing-evaluation` job, `repricing-evaluation:<event id>`:
@@ -99,5 +100,4 @@ checkpoints, the ledger and the quarantine through:
 
 Cutover still needs the runbook's readiness fingerprint and handback rehearsal, a
 census of stored facts for the stalling shapes above, and a check that no stream
-is blocked. The host cannot register this group until its registry covers a
-reaction that reads several sources.
+is blocked.

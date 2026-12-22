@@ -49,6 +49,8 @@ export type GroupBinding = Readonly<{
   targetContextName: string;
   projectionName: string;
   projectionRevision: number;
+  /** `reaction` when every member's handlers append to the target, which the host attests; absent means a projection. */
+  handlerKind?: "projection" | "reaction";
   members: readonly ProjectionBinding[];
 }>;
 

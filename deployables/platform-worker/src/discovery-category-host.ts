@@ -228,8 +228,9 @@ export function sharedGroupBinding(
  * The binding of a registered group that reads several sources: one member per
  * subscription, in the worker's subscription order, which must name the
  * registered sources in the host's binding order. Each member is bound as a
- * single-source group's one subscription is, and cascades only by the budget the
- * registry entry declares for its source, which its chunk size must equal.
+ * single-source group's one subscription is, cascades only by the budget the
+ * registry entry declares for its source, which its chunk size must equal, and is
+ * a reaction exactly when the entry says the group is.
  */
 export function sharedGroupMultiBinding(
   projectionGroups: readonly ContextProjectionGroup[],
@@ -237,6 +238,7 @@ export function sharedGroupMultiBinding(
 ): GroupBinding {
   const registered = NATIVE_SHARED_GROUPS[name];
   const sources = sharedGroupSources(name);
+  const reacts = sharedGroupReacts(name);
   const found = projectionGroups.filter(
     (group) =>
       group.targetContextName === registered.targetContextName && group.projectionName === registered.projectionName,
@@ -255,6 +257,7 @@ export function sharedGroupMultiBinding(
         subscription.targetContextName === registered.targetContextName &&
         subscription.projectionName === registered.projectionName &&
         subscription.projectionCascadeChunkSize === sharedGroupMemberCascadeBudget(name, sources[i]!) &&
+        subscription.handlerKind === (reacts ? "reaction" : "projection") &&
         !!subscription.eventTypes?.length,
     )
   )
@@ -263,6 +266,7 @@ export function sharedGroupMultiBinding(
     targetContextName: registered.targetContextName,
     projectionName: registered.projectionName,
     projectionRevision: group.projectionRevision,
+    ...(reacts ? { handlerKind: "reaction" as const } : {}),
     members: Object.freeze(
       runners.map((subscription) =>
         Object.freeze({

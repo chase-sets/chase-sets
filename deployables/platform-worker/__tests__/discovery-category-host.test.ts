@@ -628,6 +628,156 @@ describe("Discovery category host configuration", () => {
       expect(() => sharedGroupMultiBinding(groups, "affected-line")).toThrow("binding refused");
   });
 
+  it("binds a reaction that reads several sources, whose line attests that it is one as the host's test pins", () => {
+    type Group = Record<string, unknown> & { handlerKind?: string; subscriptionRunners: { handlerKind: string }[] };
+    const members = multiSourceMembers("repricing-signal");
+    const group = (kinds: readonly ("projection" | "reaction")[], kind: "projection" | "reaction" = "reaction") => {
+      const subscriptions = members.map(
+        (b, i) => (projectionGroup({ ...b, handlerKind: kinds[i]! }) as Group).subscriptionRunners[0]!,
+      );
+      return {
+        ...(projectionGroup(members[0]!) as Group),
+        handlerKind: kind,
+        sourceContextNames: members.map((b) => b.sourceContextName),
+        subscriptionRunners: subscriptions,
+      } as Group;
+    };
+    const reaction = group(["reaction", "reaction"]);
+    const binding = sharedGroupMultiBinding([categoryGroup(), reaction as never], "repricing-signal");
+    expect(binding).toEqual({
+      targetContextName: "pricing",
+      projectionName: "pricing-repricing-evaluation-reaction",
+      projectionRevision: 1,
+      handlerKind: "reaction",
+      members,
+    });
+    // A member that is a projection is refused, and so is a reaction in a group registered as a projection.
+    for (const kinds of [
+      ["projection", "projection"],
+      ["reaction", "projection"],
+      ["projection", "reaction"],
+    ] as const)
+      expect(() => sharedGroupMultiBinding([group(kinds) as never], "repricing-signal")).toThrow("binding refused");
+    const lines = multiSourceMembers("affected-line");
+    const lineGroup = (handlerKind: "projection" | "reaction") =>
+      ({
+        ...(projectionGroup(lines[0]!) as Group),
+        sourceContextNames: lines.map((b) => b.sourceContextName),
+        subscriptionRunners: lines.map((b) => (projectionGroup({ ...b, handlerKind }) as Group).subscriptionRunners[0]),
+      }) as never;
+    expect(sharedGroupMultiBinding([lineGroup("projection")], "affected-line")).not.toHaveProperty("handlerKind");
+    expect(() => sharedGroupMultiBinding([lineGroup("reaction")], "affected-line")).toThrow("binding refused");
+
+    // Byte for byte the line the native host attests for these bindings.
+    const rust = readFileSync(new URL("../native/src/projections/tests.rs", import.meta.url), "utf8");
+    const pinned = /"(fingerprint v1 build=build-1 target=pricing [^"]*)\\n"/u.exec(rust);
+    const database = (name: string) => ({
+      database: `${name}_db`,
+      schema: name,
+      role: `${name}_role`,
+      server: "localhost:5433",
+    });
+    const databases = {
+      discovery: database("discovery"),
+      control: database("control"),
+      marketplace: database("marketplace"),
+      pricing: database("pricing"),
+    };
+    expect(groupHostFingerprint({ build: "build-1", binding, databases })).toBe(
+      pinned![1]!.replace(/\\\n\s*/gu, "") + "\n",
+    );
+    // The kind is the group's; a member that names one is refused.
+    expect(() =>
+      groupHostFingerprint({
+        build: "build-1",
+        binding: { ...binding, members: members.map((b) => ({ ...b, handlerKind: "reaction" as const })) },
+        databases,
+      }),
+    ).toThrow();
+
+    // Its host is given the wake decision of the target it appends to.
+    const contexts = Object.fromEntries(
+      ["marketplace", "pricing"].map((c) => [c, url(`cs_production_${c}`, `chase_sets_production_${c}`)]),
+    );
+    const targets = categoryHostTargets({ ...urls, ...contexts }, false, ["repricing-signal"]);
+    const asked: string[] = [];
+    const environment = (wakes?: boolean) =>
+      categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        targets,
+        {},
+        undefined,
+        undefined,
+        undefined,
+        { "repricing-signal": "/tmp/x/group-0.sock" },
+        undefined,
+        wakes === undefined ? undefined : (contextName) => (asked.push(contextName), wakes),
+      );
+    expect(environment(true)).toMatchObject({
+      NATIVE_HOST_REPRICING_SIGNAL_SOCKET: "/tmp/x/group-0.sock",
+      NATIVE_HOST_REPRICING_SIGNAL_WAKES: "on",
+    });
+    expect(environment(false).NATIVE_HOST_REPRICING_SIGNAL_WAKES).toBe("off");
+    expect(asked).toEqual(["pricing", "pricing"]);
+    expect(() => environment()).toThrow("refused");
+
+    const dispatch = (candidate: Group) =>
+      createSharedGroupDispatch("repricing-signal", {
+        projectionGroups: [candidate as never],
+        host: { build, shared: { "repricing-signal": { socket: "/tmp/x/group-0.sock" } }, databases } as never,
+        control: { query: async () => ({ rows: [] }) } as never,
+        admission: { pass: async () => ({ admitted: false as const }) },
+      });
+    expect(dispatch(reaction).fingerprint).toContain(" events=pricing.market-price.estimated handler=reaction ");
+    // The group must be a reaction too, not its subscriptions alone.
+    expect(() => dispatch(group(["reaction", "reaction"], "projection"))).toThrow("handback");
+  });
+
+  it("dispatches every registered multi-source group within the socket's line and member limits", () => {
+    // The longest server a deployment names today (staging's private host and port, 76 bytes).
+    const database = (context: string) => {
+      const name = context.replaceAll("-", "_");
+      return {
+        database: `chase_sets_staging_${name}`,
+        schema: "public",
+        role: `cs_staging_${name}`,
+        server: `${"h".repeat(70)}:25060`,
+      };
+    };
+    const names = (Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[]).filter(isMultiSourceGroup);
+    expect(names).toContain("csat-outcome");
+    for (const name of names) {
+      const members = multiSourceMembers(name);
+      const handlerKind = sharedGroupReacts(name) ? ("reaction" as const) : ("projection" as const);
+      type Group = Record<string, unknown> & { subscriptionRunners: unknown[] };
+      const group = {
+        ...(projectionGroup(members[0]!) as Group),
+        handlerKind,
+        sourceContextNames: members.map((b) => b.sourceContextName),
+        subscriptionRunners: members.map(
+          (b) => (projectionGroup({ ...b, handlerKind }) as Group).subscriptionRunners[0],
+        ),
+      };
+      const contexts = ["discovery", "control", NATIVE_SHARED_GROUPS[name].targetContextName, ...sharedGroupSources(name)];
+      const dispatch = createSharedGroupDispatch(name, {
+        projectionGroups: [group as never],
+        host: {
+          build,
+          shared: {
+            [name]: {
+              socket: "/tmp/x/group-0.sock",
+              ...(sharedGroupReadsIndexing(name) ? { setting: "indexing=off" as const } : {}),
+            },
+          },
+          databases: Object.fromEntries(contexts.map((context) => [context, database(context)])),
+        } as never,
+        control: { query: async () => ({ rows: [] }) } as never,
+        admission: { pass: async () => ({ admitted: false as const }) },
+      });
+      expect(dispatch.fingerprint.length, name).toBeLessThanOrEqual(4096);
+    }
+  });
+
   it("gives the market group's host the worker's indexing decision, which its line attests as the host's test pins", () => {
     const graph = JSON.parse(
       readFileSync(
@@ -1014,6 +1164,7 @@ describe("Discovery category host configuration", () => {
       "reserve-outcome",
       "payment-capture",
       "offer-work",
+      "collision-case",
       "order-page",
       "ship-cancel",
       "hold-facts",
@@ -1025,6 +1176,7 @@ describe("Discovery category host configuration", () => {
       "returned-stock",
       "recovered-intake",
       "listing-supply",
+      "repricing-signal",
     ]);
     const identifier = (name: string) => name.replaceAll("-", "_");
     const named = (name: string) => ({
@@ -3443,6 +3595,39 @@ describe("Discovery category host supervisor", () => {
 /** A live group that satisfies the dispatcher's binding check, built from the binding itself. */
 function categoryGroup() {
   return projectionGroup(DISCOVERY_CATEGORY_PROJECTION_BINDING);
+}
+
+/** A registered multi-source group's members, as its context's worker graph declares them, in run order. */
+function multiSourceMembers(name: NativeSharedGroupName): ProjectionBinding[] {
+  const { targetContextName, projectionName } = NATIVE_SHARED_GROUPS[name];
+  const graph = JSON.parse(
+    readFileSync(
+      new URL(`../../../bounded-contexts/${targetContextName}/tests/worker-graph.contract.json`, import.meta.url),
+      "utf8",
+    ),
+  ) as { runners: Array<Record<string, unknown> & { eventTypes: string[]; streamPrefixes: string[] | string }> };
+  return graph.runners
+    .filter((r) => r.projectionName === projectionName && r.targetContextName === targetContextName)
+    .sort(
+      (a, b) =>
+        (a.order as number) - (b.order as number) ||
+        (a.sourceContextName as string).localeCompare(b.sourceContextName as string),
+    )
+    .map((runner) => ({
+      targetContextName,
+      projectionName,
+      projectionRevision: 1,
+      subscriptionName: runner.subscriptionName as string,
+      sourceContextName: runner.sourceContextName as string,
+      subscriptionVersion: runner.subscriptionVersion as number,
+      checkpointKey: runner.checkpointKey as string,
+      order: runner.order as number,
+      ...(runner.projectionCascadeChunkSize === "<undefined>"
+        ? {}
+        : { cascadeBudget: runner.projectionCascadeChunkSize as number }),
+      eventTypes: runner.eventTypes,
+      ...(Array.isArray(runner.streamPrefixes) ? { streamPrefixes: runner.streamPrefixes } : {}),
+    }));
 }
 
 function projectionGroup(b: typeof DISCOVERY_CATEGORY_PROJECTION_BINDING) {
