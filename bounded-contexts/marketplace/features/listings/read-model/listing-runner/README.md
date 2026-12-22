@@ -52,9 +52,10 @@ in `src/lib.rs` and `edit` in `src/photos.rs`.
   blocked streams, as the incumbent's retry on that subscription does.
 - A payload that is not an object, or an array or object member bound directly,
   stalls the group without writing rather than quarantining its stream. The
-  incumbent's page read refuses the first itself. It applies the others, the
-  object as `JSON.stringify` in its jsonb key order, which this port does not
-  reproduce, so the group needs a handback to pass them.
+  incumbent applies the first where the handler reads no payload (`published`)
+  and otherwise throws or binds NULL. It applies the others, the object as
+  `JSON.stringify` in its jsonb key order, which this port does not reproduce,
+  so the group needs a handback to pass them.
 - A stored photo that is not an object, matched by a photo edit, stalls the
   group. The incumbent spreads it into an object (a string into its
   characters).
