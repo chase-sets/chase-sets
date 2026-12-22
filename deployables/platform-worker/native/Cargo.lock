@@ -1630,6 +1630,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-notification-source-facts-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "chrono",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-ordering-account-runner"
 version = "0.1.0"
 dependencies = [
@@ -2011,6 +2024,7 @@ dependencies = [
  "chase-sets-marketplace-review-source-runner",
  "chase-sets-marketplace-review-support-runner",
  "chase-sets-marketplace-seller-metrics-runner",
+ "chase-sets-notification-source-facts-runner",
  "chase-sets-ordering-account-runner",
  "chase-sets-ordering-inventory-supply-runner",
  "chase-sets-ordering-marketplace-supply-runner",

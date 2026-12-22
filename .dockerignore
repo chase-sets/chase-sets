@@ -380,6 +380,9 @@ infrastructure/**/target
 !bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/*.rs
 !bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/Cargo.lock
+!bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner/**/*.rs
+!bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner/**/Cargo.toml
+!bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner/**/Cargo.lock
 !bounded-contexts/ordering/features/orders/integrations/reputation/review-opportunity-runner/**/*.rs
 !bounded-contexts/ordering/features/orders/integrations/reputation/review-opportunity-runner/**/Cargo.toml
 !bounded-contexts/ordering/features/orders/integrations/reputation/review-opportunity-runner/**/Cargo.lock
@@ -699,6 +702,7 @@ bounded-contexts/marketplace/features/reviews/integrations/support/review-suppor
 bounded-contexts/marketplace/features/reviews/read-model/review-hold-runner/**/target
 bounded-contexts/marketplace/features/reviews/read-model/review-runner/**/target
 bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/target
+bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/reputation/review-opportunity-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/money-timeline/money-timeline-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner/**/target

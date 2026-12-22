@@ -847,6 +847,22 @@ multi_groups! {
             (AUTHENTICITY, AUTHENTICITY_ORDER, &[]),
             (SETTLEMENT, SETTLEMENT_ORDER, &[])
         ];
+    "notice-facts" => chase_sets_notification_source_facts_runner,
+        sources: [
+            ordering, fulfillment, inventory, settlement, marketplace, customer_feedback,
+            platform_operations, pricing
+        ],
+        named: Sources,
+        members: [
+            (ORDERING, ORDERING_ORDER, &[]),
+            (FULFILLMENT, FULFILLMENT_ORDER, &[]),
+            (INVENTORY, INVENTORY_ORDER, &[]),
+            (SETTLEMENT, SETTLEMENT_ORDER, &[]),
+            (MARKETPLACE, MARKETPLACE_ORDER, &[]),
+            (CUSTOMER_FEEDBACK, CUSTOMER_FEEDBACK_ORDER, &[]),
+            (PLATFORM_OPERATIONS, PLATFORM_OPERATIONS_ORDER, &[]),
+            (PRICING, PRICING_ORDER, &[])
+        ];
 }
 
 /// The environment variable that carries a group's indexing decision, `on` or
