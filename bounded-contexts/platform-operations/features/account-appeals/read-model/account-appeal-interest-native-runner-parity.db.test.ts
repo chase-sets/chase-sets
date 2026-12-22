@@ -148,8 +148,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
       `GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO ${roles[i]!}`,
     );
   }
-  for (const target of [native, inc])
-    await target.query(composeModuleSchemaSql({ schemaSql: accountAppealSchemaSql }));
+  for (const target of [native, inc]) await target.query(composeModuleSchemaSql({ schemaSql: accountAppealSchemaSql }));
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
   // A pass inserts, reads and marks the registry's rows; replay-only recovery truncates nothing.
   await native.query(`GRANT SELECT,INSERT,UPDATE ON platform_operations_account_appealable_actions TO appeal_target_writer;
@@ -351,8 +350,7 @@ it.skipIf(!config)(
       };
       const AT = "2026-12-05T12:00:00.000Z";
       // Canonical ULIDs that differ in their last two characters.
-      const id = (prefix: string, n: number) =>
-        `${prefix}_01ARZ3NDEKTSV4RRFFQ69G5F${String(n).padStart(2, "0")}`;
+      const id = (prefix: string, n: number) => `${prefix}_01ARZ3NDEKTSV4RRFFQ69G5F${String(n).padStart(2, "0")}`;
       const owner = (n: number) => id("acc", n);
       const accountStream = (account: string) => "identity.account-" + account;
       const enforce = (
@@ -380,7 +378,12 @@ it.skipIf(!config)(
         occurredAt: AT,
         ...more,
       });
-      const operatorUnlist = (listing: number, action: number, more: JsonObject = {}, stream = listingStream(listing)) =>
+      const operatorUnlist = (
+        listing: number,
+        action: number,
+        more: JsonObject = {},
+        stream = listingStream(listing),
+      ) =>
         append("marketplace", stream, "marketplace.listing.operator-unlisted", {
           listingEnforcement: record("operator-unlist", id("rca", action), action, more),
         });

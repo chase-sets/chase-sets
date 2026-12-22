@@ -225,7 +225,8 @@ pub fn action(fact: &Fact) -> Result<Option<Action>, Stop> {
     }
     let data = fact.payload.as_object().ok_or(Stop::Data)?;
     let claim = if account {
-        account_claim(data, kind, &fact.stream)?.map(|(id, owner)| (id.to_owned(), owner.to_owned()))
+        account_claim(data, kind, &fact.stream)?
+            .map(|(id, owner)| (id.to_owned(), owner.to_owned()))
     } else {
         let claim = listing_claim(data, kind)?;
         let listing = fact.stream.strip_prefix(LISTING_STREAM_PREFIX);

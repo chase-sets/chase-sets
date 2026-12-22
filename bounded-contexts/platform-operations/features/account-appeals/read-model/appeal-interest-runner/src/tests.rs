@@ -96,7 +96,10 @@ fn an_account_enforcement_names_its_action_and_the_streams_account() {
 
 #[test]
 fn a_listing_removal_names_its_action_and_the_record_s_account() {
-    for (kind, payload) in [(OPERATOR_UNLISTED, operator()), (AUTO_UNLISTED, automatic())] {
+    for (kind, payload) in [
+        (OPERATOR_UNLISTED, operator()),
+        (AUTO_UNLISTED, automatic()),
+    ] {
         assert_eq!(
             listing(kind, payload),
             Ok(Some(Action {
@@ -133,7 +136,11 @@ fn every_reason_is_accepted_only_by_its_own_facts() {
             } else {
                 &REASONS
             };
-            assert_eq!(accepted(kind, reason), own.contains(&reason), "{kind} {reason}");
+            assert_eq!(
+                accepted(kind, reason),
+                own.contains(&reason),
+                "{kind} {reason}"
+            );
         }
         assert!(!accepted(kind, "other"), "{kind}");
     }
@@ -143,7 +150,10 @@ fn every_reason_is_accepted_only_by_its_own_facts() {
 fn a_malformed_account_enforcement_quarantines_the_stream() {
     for kind in ACCOUNTS_EVENT_TYPES {
         let record = |key: &str, value: Option<Value>| {
-            account(kind, json!({ "enforcement": with(enforcement(kind), key, value) }))
+            account(
+                kind,
+                json!({ "enforcement": with(enforcement(kind), key, value) }),
+            )
         };
         for key in ["version", "enforcementActionId", "reason", "reference"] {
             assert_eq!(record(key, None), Err(Stop::Poison), "{kind} {key}");
@@ -161,12 +171,25 @@ fn a_malformed_account_enforcement_quarantines_the_stream() {
             ("reference", json!([])),
             ("reference", json!({})),
             ("reference", json!({ "kind": "support-request" })),
-            ("reference", json!({ "kind": "other", "supportRequestId": SUP })),
-            ("reference", json!({ "kind": "support-request", "supportRequestId": "sup_1" })),
-            ("reference", json!({ "kind": "support-request", "supportRequestId": SUP, "x": 1 })),
+            (
+                "reference",
+                json!({ "kind": "other", "supportRequestId": SUP }),
+            ),
+            (
+                "reference",
+                json!({ "kind": "support-request", "supportRequestId": "sup_1" }),
+            ),
+            (
+                "reference",
+                json!({ "kind": "support-request", "supportRequestId": SUP, "x": 1 }),
+            ),
             ("extra", json!(null)),
         ] {
-            assert_eq!(record(key, Some(value.clone())), Err(Stop::Poison), "{kind} {key} {value}");
+            assert_eq!(
+                record(key, Some(value.clone())),
+                Err(Stop::Poison),
+                "{kind} {key} {value}"
+            );
         }
         // The version is read as a JavaScript number, and a full reference is accepted.
         let reference = json!({ "kind": "support-request", "supportRequestId": SUP });
@@ -178,7 +201,11 @@ fn a_malformed_account_enforcement_quarantines_the_stream() {
             json!({ "reason": "policy-violation" }),
             json!({ "enforcement": enforcement(kind), "extra": null }),
         ] {
-            assert_eq!(account(kind, payload.clone()), Err(Stop::Poison), "{kind} {payload}");
+            assert_eq!(
+                account(kind, payload.clone()),
+                Err(Stop::Poison),
+                "{kind} {payload}"
+            );
         }
     }
 }
@@ -186,10 +213,17 @@ fn a_malformed_account_enforcement_quarantines_the_stream() {
 #[test]
 fn an_action_must_be_attributed_completely() {
     let suspended = |stream: &str, version: i64| {
-        stored(SUSPENDED, stream, version, json!({ "enforcement": enforcement(SUSPENDED) }))
+        stored(
+            SUSPENDED,
+            stream,
+            version,
+            json!({ "enforcement": enforcement(SUSPENDED) }),
+        )
     };
     // A seeded account is a valid owner.
-    let seeded = suspended("identity.account-acc_seed_dormant", 1).unwrap().unwrap();
+    let seeded = suspended("identity.account-acc_seed_dormant", 1)
+        .unwrap()
+        .unwrap();
     assert_eq!(seeded.owner, "acc_seed_dormant");
     for stream in [
         "identity.account-",
@@ -206,9 +240,16 @@ fn an_action_must_be_attributed_completely() {
         assert_eq!(suspended(&whole, version), Err(Stop::Poison), "{version}");
     }
     assert!(suspended(&whole, MAX_SAFE_INTEGER).is_ok());
-    for (kind, payload) in [(OPERATOR_UNLISTED, operator()), (AUTO_UNLISTED, automatic())] {
+    for (kind, payload) in [
+        (OPERATOR_UNLISTED, operator()),
+        (AUTO_UNLISTED, automatic()),
+    ] {
         for stream in ["marketplace.listing-", "marketplace.offer-lst_1"] {
-            assert_eq!(stored(kind, stream, 1, payload.clone()), Err(Stop::Poison), "{stream}");
+            assert_eq!(
+                stored(kind, stream, 1, payload.clone()),
+                Err(Stop::Poison),
+                "{stream}"
+            );
         }
         for owner in ["usr_1", "acc_"] {
             let mut other = payload.clone();
@@ -238,7 +279,11 @@ fn a_time_outside_the_ported_years_stalls() {
 fn other_types_are_unread_and_a_payload_that_is_no_object_stalls() {
     assert_eq!(account("identity.account.created", json!(1)), Ok(None));
     for payload in [json!(null), json!([]), json!("x")] {
-        assert_eq!(account(SUSPENDED, payload.clone()), Err(Stop::Data), "{payload}");
+        assert_eq!(
+            account(SUSPENDED, payload.clone()),
+            Err(Stop::Data),
+            "{payload}"
+        );
         assert_eq!(listing(AUTO_UNLISTED, payload), Err(Stop::Data));
     }
 }
@@ -277,17 +322,19 @@ fn the_statements_and_readers_are_the_incumbents() {
     }
     // The incumbent's marker writes the first tuple whole, because its page may
     // have rolled that back; a pass here has already committed it.
-    assert!(handlers.contains("ON CONFLICT (appealable_action_id) DO UPDATE SET conflict_state = 'conflicted'"));
+    assert!(handlers.contains(
+        "ON CONFLICT (appealable_action_id) DO UPDATE SET conflict_state = 'conflicted'"
+    ));
     assert_eq!(handlers.matches(".query").count(), 3);
     let sections = [
-        (handlers, "const IDENTITY_SOURCES = [", None, (0, 0)),
+        (handlers, "const IDENTITY_SOURCES = [", None, (11443, 0x1324_26d9_1160_4d69)),
         (
             include_str!(
                 "../../../../../../../contracts/event-core/public-event-payloads/identity.ts"
             ),
             "export const accountEnforcementReasonCodes = [",
             Some("export type AccountEnforcementReversalReasonCode"),
-            (0, 0),
+            (539, 0x0dd6_ea30_ca52_8d4b),
         ),
         (
             include_str!(
@@ -301,7 +348,7 @@ fn the_statements_and_readers_are_the_incumbents() {
             include_str!("../../../../../../../contracts/primitives/typed-ids.ts"),
             "export function parseTypedId",
             Some("export type EventId"),
-            (0, 0),
+            (1007, 0x245c_6d08_cc98_70df),
         ),
     ];
     for (source, from, to, expected) in sections {
