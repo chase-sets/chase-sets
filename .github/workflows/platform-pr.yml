@@ -1183,7 +1183,7 @@ jobs:
         with:
           name: playwright-flake-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
           path: artifacts/playwright-flake/report.json
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 14
 
       - name: Prepare sanitized operator extension evidence

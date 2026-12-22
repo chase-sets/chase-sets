@@ -560,7 +560,7 @@ describe("shared E2E setup regression and enforcement", () => {
       if: "${{ always() && !cancelled() && steps.e2e-producer.outcome != 'skipped' }}",
       with: expect.objectContaining({
         path: "artifacts/playwright-flake/report.json",
-        "if-no-files-found": "ignore",
+        "if-no-files-found": "error",
       }),
     });
 
