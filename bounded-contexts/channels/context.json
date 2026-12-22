@@ -182,6 +182,7 @@
   "slices": [
     "ebay-connection",
     "ebay-orders",
+    "ebay-publication",
     "ebay-account-deletion",
     "connector-feed",
     "connections",
@@ -1313,6 +1314,11 @@
       "classification": "slice",
       "purpose": "The ebay-orders slice reads each eBay seller's orders, records managed listings' sales through Inventory once, and keeps the few lines the seller must check. It never keeps buyer data.",
       "expectedConsumers": ["Channels module composition, eBay connection routes and platform worker"]
+    },
+    "ebay-publication": {
+      "classification": "slice",
+      "purpose": "The ebay-publication slice sends price and quantity changes to the eBay listings a seller manages in Chase Sets, and holds back stock eBay sold before its order was read.",
+      "expectedConsumers": ["Channels module composition and platform worker"]
     },
     "ebay-account-deletion": {
       "classification": "slice",

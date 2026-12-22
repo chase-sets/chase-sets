@@ -182,7 +182,7 @@ describe("tcgplayer-bootstrap-manifest-and-replay", () => {
     const contextRoot = path.resolve(import.meta.dirname, "../../..");
     const compositionRoot = readFileSync(path.join(contextRoot, "index.ts"), "utf8");
     for (const required of [
-      "createChannelCompositionProfileRegistry(tcgplayerCompositionProfiles)",
+      "...tcgplayerCompositionProfiles",
       "claimedReservationRunSettlement: createTcgplayerClaimedReservationRunSettlementPort(eventStore)",
       "createTcgplayerCsvRuntime({",
       "transactionalEventStore: eventStore",

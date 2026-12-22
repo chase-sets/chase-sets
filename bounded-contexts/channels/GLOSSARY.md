@@ -609,6 +609,16 @@ already in the confirmed count, later ones are recorded, and one in between is a
 question only the seller can answer. An ended listing keeps its link, because
 the order that ended it may still have to be read.
 
+## eBay Sold Count
+
+An **eBay Sold Count** is how many units eBay says a listing has sold. eBay lowers
+its own quantity the moment something sells, before Channels has read the order.
+Each time Channels changes a listing it compares that count with the order lines
+read so far. Units no recorded or handled order explains are **unread sales**:
+Chase Sets' stock still includes them, so Channels offers that many fewer and
+compares again later. A difference no order ever explains is accepted after seven
+days. If eBay stops reporting the count, Channels only lowers the quantity.
+
 ## eBay Order Line
 
 An **eBay Order Line** is one line of an eBay order that sold a listing with an

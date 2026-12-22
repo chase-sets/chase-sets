@@ -303,6 +303,7 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
     JSON.stringify([
       "ebay-connection",
       "ebay-orders",
+      "ebay-publication",
       "ebay-account-deletion",
       "connector-feed",
       "connections",
@@ -452,6 +453,7 @@ describe("channels-context-foundation", () => {
       slices: [
         "ebay-connection",
         "ebay-orders",
+        "ebay-publication",
         "ebay-account-deletion",
         "connector-feed",
         "connections",

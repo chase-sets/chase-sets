@@ -21,7 +21,7 @@ export function resolveConnectionExecutionAdmission(
 
 export function assertAdditionalOutboundHold(value: unknown): asserts value is Readonly<{
   held: boolean;
-  sources: readonly ("health" | "operator-kill")[];
+  sources: readonly ("health" | "operator-kill" | "cutover")[];
 }> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new OutboundSyncError("invalid-input");
   const record = value as Record<string, unknown>;
@@ -29,7 +29,7 @@ export function assertAdditionalOutboundHold(value: unknown): asserts value is R
     Object.keys(record).some((key) => key !== "held" && key !== "sources") ||
     typeof record.held !== "boolean" ||
     !Array.isArray(record.sources) ||
-    record.sources.some((source) => source !== "health" && source !== "operator-kill") ||
+    record.sources.some((source) => source !== "health" && source !== "operator-kill" && source !== "cutover") ||
     new Set(record.sources).size !== record.sources.length ||
     record.held !== record.sources.length > 0
   ) {

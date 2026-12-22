@@ -114,6 +114,22 @@ describe("existing eBay listing matches", () => {
     expect(next.screen).toMatchObject({ linked: 1, pending: 0, held: false, rows: [{ status: "managed" }] });
     expect(next.scan.assigned).toEqual(approved.scan.assigned);
   });
+  it("keeps a managed listing that sold out until its stock returns, but never matches a new one", () => {
+    const approved = manage(match([offer], [item]).scan);
+    const empty: EbayOffer = { ...offer, quantity: 0, supported: false, sold: 1, soldOut: true };
+    const soldOut = scan([empty], [{ ...item, quantity: 0 }], approved.scan);
+    expect(soldOut.ended).toEqual([]);
+    expect(soldOut.scan.assigned).toEqual(approved.scan.assigned);
+    expect(scan([{ ...offer, sold: 1 }], [item], soldOut.scan).scan.assigned).toEqual(approved.scan.assigned);
+    // The same listing with something else wrong is no longer one Chase Sets can keep current.
+    expect(scan([{ ...empty, soldOut: false }], [item], approved.scan).screen.rows[0]?.status).not.toBe("managed");
+    expect(scan([empty], [item]).screen).toMatchObject({ linked: 0, pending: 0 });
+  });
+  it("does not ask the seller again because something sold", () => {
+    const first = match([{ ...offer, sold: 3 }], [item]);
+    expect(first.screen.proof).toBe(match([offer], [item]).screen.proof);
+    expect(scan([{ ...offer, sold: 4 }], [item], first.scan).screen.proof).toBe(first.screen.proof);
+  });
   it("refuses an older tab's approval even when a second tab already scanned the new price", () => {
     const first = match([offer], [item]);
     const changed = [{ ...offer, priceUsd: "19.00" }];
@@ -360,6 +376,34 @@ const items = { total: 1, inventoryItems: [inventory] },
   offers = { total: 1, offers: [published] };
 
 describe("Sandbox inventory and offer observations", () => {
+  it("reads how many units sold, and tells a listing without stock from one with a problem", async () => {
+    const read = async (listing: object, changes: object = {}) =>
+      (
+        await discover(items, {
+          total: 1,
+          offers: [{ ...published, ...changes, listing: { ...published.listing, ...listing } }],
+        })
+      )[0];
+    expect(await read({ soldQuantity: 4 })).toMatchObject({ sold: 4, soldOut: false, supported: true });
+    expect(await read({})).toMatchObject({ sold: null });
+    expect(await read({ soldQuantity: "4" })).toMatchObject({ sold: null });
+    for (const listingStatus of ["ACTIVE", "OUT_OF_STOCK"])
+      expect(await read({ listingStatus }, { availableQuantity: 0 })).toMatchObject({
+        soldOut: true,
+        supported: false,
+      });
+    for (const [listing, changes] of [
+      [{ listingStatus: "ENDED" }, {}],
+      [{ listingOnHold: true }, {}],
+      [{}, { format: "AUCTION" }],
+      [{}, { marketplaceId: "EBAY_GB" }],
+      [{}, { status: "UNPUBLISHED" }],
+    ])
+      expect(await read(listing!, { availableQuantity: 0, ...changes })).toMatchObject({
+        soldOut: false,
+        supported: false,
+      });
+  });
   it("rejects a changing total or a short, empty or overlapping page even with a next link", async () => {
     const full = Array.from({ length: 100 }, (_, i) => ({ sku: String(i) }));
     for (const [first, last] of [
@@ -554,7 +598,9 @@ describe("Sandbox inventory and offer observations", () => {
       "https://api.sandbox.ebay.com/sell/inventory/v1/inventory_item?limit=100&offset=0",
       "https://api.sandbox.ebay.com/sell/inventory/v1/offer?sku=a+%2F%2B%23&limit=100&offset=0",
     ]);
-    expect(result).toEqual([{ ...offer, variation: expect.stringMatching(/^[a-f0-9]{64}$/u) }]);
+    expect(result).toEqual([
+      { ...offer, variation: expect.stringMatching(/^[a-f0-9]{64}$/u), sold: null, soldOut: false },
+    ]);
     expect(JSON.stringify(result)).not.toContain(inventory.sku);
     expect(JSON.stringify(result)).not.toContain("synthetic-token");
   });

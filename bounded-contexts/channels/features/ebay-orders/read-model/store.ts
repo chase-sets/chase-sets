@@ -43,6 +43,8 @@ export async function startEbayListingSales(
       inventoryItemId: string;
       countedFrom: Date;
       salesFrom: Date;
+      /** What eBay said this listing had sold before. */
+      soldBefore: number;
     }>,
   now: string,
 ) {
@@ -55,12 +57,21 @@ export async function startEbayListingSales(
   const identity = [link.connectionId, link.externalListingId, link.variation];
   await db.query(
     `INSERT INTO channels_ebay_sale_links
-     (connection_id,external_listing_id,variation,account_id,listing_id,inventory_item_id,counted_from,sales_from)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+     (connection_id,external_listing_id,variation,account_id,listing_id,inventory_item_id,counted_from,sales_from,sold_base)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
      ON CONFLICT(connection_id,external_listing_id,variation) DO UPDATE SET account_id=EXCLUDED.account_id,
      listing_id=EXCLUDED.listing_id,inventory_item_id=EXCLUDED.inventory_item_id,counted_from=EXCLUDED.counted_from,
-     sales_from=EXCLUDED.sales_from,ended_at=NULL`,
-    [...identity, link.accountId, link.listingId, link.inventoryItemId, link.countedFrom, link.salesFrom],
+     sales_from=EXCLUDED.sales_from,sold_base=EXCLUDED.sold_base,sold_from=NULL,unexplained=NULL,unexplained_since=NULL,
+     check_due_at=NULL,ended_at=NULL`,
+    [
+      ...identity,
+      link.accountId,
+      link.listingId,
+      link.inventoryItemId,
+      link.countedFrom,
+      link.salesFrom,
+      link.soldBefore,
+    ],
   );
   // The seller just confirmed a count that already includes older sales nobody recorded.
   const settled = await db.query<{ order_id: string }>(
@@ -319,8 +330,24 @@ export async function moveEbayOrderLine(
     [job.connectionId, line.orderId, line.lineItemId, state, detail],
   );
   if (!rows.length) return false;
+  if (state === "recorded") await checkStockSoon(db, job.connectionId, line);
   await reconcileOrders(db, job, [line.orderId], job.now.toISOString());
   return true;
+}
+
+/** A sale that was held back is dealt with. The stock change it caused gets a moment to arrive first. */
+async function checkStockSoon(
+  db: PgQueryable,
+  connectionId: string,
+  line: Readonly<{ orderId: string; lineItemId: string }>,
+) {
+  await db.query(
+    `UPDATE channels_ebay_sale_links link SET check_due_at=now()+interval '2 minutes'
+     FROM channels_ebay_order_lines line WHERE line.connection_id=$1 AND line.order_id=$2 AND line.line_item_id=$3
+       AND link.connection_id=line.connection_id AND link.external_listing_id=line.external_listing_id
+       AND link.check_due_at>now()+interval '2 minutes'`,
+    [connectionId, line.orderId, line.lineItemId],
+  );
 }
 
 export type EbaySalesStatus = Readonly<{
@@ -422,6 +449,7 @@ export async function answerEbayOrderLine(
     identity,
   );
   if (!rows.length) return;
+  if (answer.outcome === "handled") await checkStockSoon(db, target.connectionId, answer);
   if (answer.outcome === "record")
     await db.query("UPDATE channels_ebay_order_reads SET due_at=least(due_at,now()) WHERE connection_id=$1", [
       target.connectionId,

@@ -61,6 +61,7 @@ async function seller(orders: Order[], transport: typeof fetch = ebay(orders)) {
       inventoryItemId: "item-a",
       countedFrom: minutesAgo(120),
       salesFrom: minutesAgo(60),
+      soldBefore: 0,
     },
     new Date().toISOString(),
   );

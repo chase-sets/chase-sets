@@ -213,6 +213,7 @@ export async function readExpectedReconciliationListings(
   }
 }
 
+// eBay listings are compared one by one whenever something is sent to them.
 export async function listDueReconciliationConnectionIds(
   db: PgQueryable,
   input: Readonly<{ now: string; limit: number }>,
@@ -221,7 +222,8 @@ export async function listDueReconciliationConnectionIds(
     `SELECT connection.connection_id
      FROM channel_connections AS connection
      LEFT JOIN channel_reconciliation_state AS run ON run.connection_id=connection.connection_id
-     WHERE connection.status IN ('active','paused') AND (run.connection_id IS NULL OR run.next_due_at <= $1)
+     WHERE connection.status IN ('active','paused') AND connection.provider_key<>'ebay'
+       AND (run.connection_id IS NULL OR run.next_due_at <= $1)
      ORDER BY COALESCE(run.next_due_at,'-infinity'::timestamptz),connection.connection_id LIMIT $2`,
     [input.now, input.limit],
   );

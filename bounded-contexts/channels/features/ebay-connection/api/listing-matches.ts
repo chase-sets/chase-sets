@@ -247,7 +247,13 @@ export function createEbayListingMatches(deps: {
           await record(link, false);
           await startEbayListingSales(
             db,
-            { ...link, accountId: target.accountId, countedFrom: job.startedAt, salesFrom: quantitiesReadBy },
+            {
+              ...link,
+              accountId: target.accountId,
+              countedFrom: job.startedAt,
+              salesFrom: quantitiesReadBy,
+              soldBefore: offers.find((offer) => offer.offerId === link.externalOfferId)?.sold ?? 0,
+            },
             quantitiesReadBy.toISOString(),
           );
         }

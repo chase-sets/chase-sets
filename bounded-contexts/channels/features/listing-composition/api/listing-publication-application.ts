@@ -45,6 +45,9 @@ export function createChannelListingPublicationApplication(deps: ChannelListingP
     const buffer = await deps.resolveChannelStockAllocationBufferPolicy(db);
     const facts = await readChannelListingCompositionFacts(db, input, deps.profiles, buffer);
     if (!facts) return { kind: "refused", code: "unknown-link" };
+    // eBay listings are the seller's own until they are linked, so there is nothing to change or explain.
+    if (facts.connection.providerKey === "ebay" && state.externalListingId === null)
+      return { kind: "unchanged", channelListingId };
     const profile = deps.profiles.get({
       providerKey: facts.connection.providerKey,
       environment: facts.connection.environment,

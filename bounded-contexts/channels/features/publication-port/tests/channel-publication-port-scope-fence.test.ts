@@ -13,6 +13,7 @@ describe("channel-publication-port-scope-fence", () => {
     expect(manifest.slices).toEqual([
       "ebay-connection",
       "ebay-orders",
+      "ebay-publication",
       "ebay-account-deletion",
       "connector-feed",
       "connections",

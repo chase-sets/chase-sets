@@ -180,6 +180,15 @@ export async function discoverEbayOffers(
           const amount = text(price.value, 24);
           const quantity = Number.isSafeInteger(offer.availableQuantity) ? Number(offer.availableQuantity) : null;
           const priceUsd = price.currency === "USD" && amount && /^\d+(?:\.\d{1,2})?$/u.test(amount) ? amount : null;
+          const sold = listing.soldQuantity;
+          const sellable =
+            offer.status === "PUBLISHED" &&
+            listing.listingOnHold !== true &&
+            offer.format === "FIXED_PRICE" &&
+            offer.marketplaceId === "EBAY_US" &&
+            (offer.lotSize === undefined || offer.lotSize === 1) &&
+            condition.complete &&
+            Boolean(priceUsd);
           return [
             {
               listingId,
@@ -192,15 +201,14 @@ export async function discoverEbayOffers(
               priceUsd,
               condition: condition.conditionKey,
               certificate: condition.certificate,
+              sold: Number.isSafeInteger(sold) && Number(sold) >= 0 ? Number(sold) : null,
+              soldOut:
+                sellable &&
+                quantity === 0 &&
+                (listing.listingStatus === "ACTIVE" || listing.listingStatus === "OUT_OF_STOCK"),
               supported:
-                offer.status === "PUBLISHED" &&
+                sellable &&
                 listing.listingStatus === "ACTIVE" &&
-                listing.listingOnHold !== true &&
-                offer.format === "FIXED_PRICE" &&
-                offer.marketplaceId === "EBAY_US" &&
-                (offer.lotSize === undefined || offer.lotSize === 1) &&
-                condition.complete &&
-                Boolean(priceUsd) &&
                 quantity !== null &&
                 quantity > 0 &&
                 (!condition.certificate || quantity === 1),

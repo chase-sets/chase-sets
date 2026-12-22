@@ -70,9 +70,12 @@ const productionChannelProviderDescriptors: readonly ChannelProviderDescriptor[]
   ...tcgplayerProviderDescriptors,
 ]);
 
-export const channelProviderRegistry: ChannelProviderRegistry = createChannelProviderRegistry(
-  productionChannelProviderDescriptors,
-);
+/** The channels every deployment has, and the ones this deployment is configured for. */
+export const channelProviderRegistryWith = (
+  additional: readonly ChannelProviderDescriptor[],
+): ChannelProviderRegistry => createChannelProviderRegistry([...productionChannelProviderDescriptors, ...additional]);
+
+export const channelProviderRegistry: ChannelProviderRegistry = channelProviderRegistryWith([]);
 
 function resolvePublication(value: unknown, label: string): ResolvedChannelPublication {
   assertClosedRecord(

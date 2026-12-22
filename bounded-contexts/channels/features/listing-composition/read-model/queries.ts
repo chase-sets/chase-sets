@@ -126,6 +126,8 @@ export async function readChannelPublicationBlockedListings(
      FROM channels_channel_listing_links AS link
      LEFT JOIN channels_listing_publication_facts AS listing ON listing.listing_id=link.listing_id
      WHERE link.connection_id=$1 AND link.publish_state='blocked'
+       AND (link.external_listing_id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM channel_connections connection
+         WHERE connection.connection_id=link.connection_id AND connection.provider_key='ebay'))
      ORDER BY link.listing_id LIMIT $2`,
     [connectionId, blockedListingPageLimit],
   );

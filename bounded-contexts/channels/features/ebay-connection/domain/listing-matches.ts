@@ -22,6 +22,10 @@ export type EbayOffer = Readonly<{
   quantity: number | null;
   priceUsd: string | null;
   supported: boolean;
+  /** Units eBay has sold from this listing so far, when it says. */
+  sold?: number | null;
+  /** Nothing is wrong with the listing except that it has no stock left. */
+  soldOut?: boolean;
 }>;
 
 export type ListingCheckpoint = {
@@ -124,12 +128,15 @@ export function parseMatchCommand(body: unknown): Command {
 // on the listing stream only after the seller approves the management preview.
 export function matchEbayListings(
   scope: MatchScope,
-  offers: readonly EbayOffer[],
+  observed: readonly EbayOffer[],
   stock: readonly Stock[],
   previous: Scan | null,
   command: Command,
   census: LegacyCensus,
 ) {
+  // Selling changes these on its own, so they never undo what the seller reviewed or dismissed.
+  const offers = observed.map(({ sold: _sold, soldOut: _soldOut, ...offer }): EbayOffer => offer);
+  const soldOut = new Set(observed.filter((offer) => offer.soldOut).map((offer) => offer.offerId));
   const prior = previous?.bindingId === scope.bindingId ? previous : null;
   const sameConnection = prior?.connectionId === scope.connectionId && prior.setupGeneration === scope.setupGeneration;
   const active = (prior?.assigned ?? []).filter((link) =>
@@ -252,7 +259,7 @@ export function matchEbayListings(
     if (
       scope.writable &&
       !duplicate &&
-      offer.supported &&
+      (offer.supported || soldOut.has(offer.offerId)) &&
       previousLink?.managed &&
       previousLink.connectionId === scope.connectionId &&
       previousLink.externalOfferId === offer.offerId &&

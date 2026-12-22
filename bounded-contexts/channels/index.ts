@@ -180,7 +180,9 @@ import {
 } from "./features/listing-composition/read-model/facts-projection";
 import { buildChannelListingStateProjectionHandlers } from "./features/listing-composition/read-model/state-projection";
 import { buildTcgplayerCsvProjectionHandlers } from "./features/tcgplayer-csv/read-model/projection";
-import { channelProviderRegistry } from "./features/publication-port/api/registry";
+import { channelProviderRegistry, channelProviderRegistryWith } from "./features/publication-port/api/registry";
+import { createEbayPublicationRuntime } from "./features/ebay-publication/api/runtime";
+import { ebayCompositionProfiles, ebayOutboundBudgets } from "./features/ebay-publication/domain/profile";
 import { createPolicyCache } from "@chase-sets/platform-policy/cache";
 import type { PolicyDefinition } from "@chase-sets/platform-policy/define-policy";
 import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
@@ -438,7 +440,10 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         storageLocationAuthority,
       },
     );
-    const compositionProfiles = createChannelCompositionProfileRegistry(tcgplayerCompositionProfiles);
+    const compositionProfiles = createChannelCompositionProfileRegistry([
+      ...tcgplayerCompositionProfiles,
+      ...ebayCompositionProfiles,
+    ]);
     // A caller holding a Channels transaction passes it: a second checkout would wait on a size-1 pool.
     const readChannelHealthHold: (connectionId: string, transaction?: PgQueryable) => Promise<boolean> =
       ports.readChannelHealthHold ??
@@ -462,6 +467,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     const outboundSync = createOutboundSyncRuntime(
       {
         db: pool,
+        compiledProviderBudgets: ebayOutboundBudgets,
         resolveBudgetPolicy: async () => (await policies.resolvePolicy(outboundOperationBudgetPolicy)).value,
         recordOutcome: createChannelListingPublicationOutcomeRecorder(listingComposition),
         recordTrackingWriteBackOutcome: async (db, operation, report, at) => {
@@ -545,6 +551,12 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         assertDelistDirective: assertChannelListingDelistDirective,
       },
     );
+    const ebayPublication = createEbayPublicationRuntime({
+      db: pool,
+      ebayConnection,
+      listingComposition,
+      outboundSync,
+    });
     const reconciliation = createChannelReconciliationRuntime({
       db: pool,
       eventStore,
@@ -597,6 +609,8 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         ebayConnection,
         channelSaleRecorder: ports.channelSaleRecorder,
       }),
+      ebayPublication,
+      providerRegistry: channelProviderRegistryWith(ebayPublication.descriptors),
       ebaySellerSetupReconciliation: createEbaySellerSetupReconciliation({
         db: pool,
         eventStore,
