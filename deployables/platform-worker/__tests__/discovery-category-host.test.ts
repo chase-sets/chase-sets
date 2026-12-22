@@ -402,6 +402,7 @@ describe("Discovery category host configuration", () => {
       "ordering",
       "payments",
       "platform-operations",
+      "fulfillment",
       "pricing",
       "public-presence",
       "settlement",
@@ -409,7 +410,6 @@ describe("Discovery category host configuration", () => {
       "channels",
       "marketplace",
       "commercial-terms",
-      "fulfillment",
       "customer-feedback",
     ]);
     expect(loadDiscoveryCategoryHostUrls({ BOOTSTRAP_DATABASE_URL_INVENTORY: ` ${inventory} ` }).inventory).toBe(
@@ -1070,7 +1070,7 @@ describe("Discovery category host configuration", () => {
       ).toBe(
         `fingerprint v1 build=build-1 source=${sourceContextName} target=ordering ` +
           `subscription=${b.subscriptionName}@1 projection=${projectionName}@1 checkpoint=${b.checkpointKey} ` +
-          `lease=projection-group:ordering.${projectionName} events=${b.eventTypes.join(",")} ${streams}${read}` +
+          `lease=projection-group:ordering.${projectionName} events=${[...b.eventTypes].sort().join(",")} ${streams}${read}` +
           "ordering=ordering_db.ordering.ordering_role@localhost:5433 " +
           "control=control_db.control.control_role@localhost:5433\n",
       );
