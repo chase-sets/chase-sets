@@ -7,6 +7,7 @@ import { createEbaySellerSetupRuntime } from "../../ebay-connection/api/setup-ru
 import { context, fixture, owner } from "../../ebay-connection/tests/db-support";
 import { choice, setupRead } from "../../ebay-connection/tests/setup-fixtures";
 import { readOrderAttention } from "../../connection-attention/read-model/order-contributions";
+import { buildChannelConnectionFactsProjectionHandlers } from "../../listing-composition/read-model/facts-projection";
 import {
   listHeldChannelPickOrders,
   listReadyChannelPickOrders,
@@ -58,9 +59,9 @@ async function seller(orders: Order[], transport: typeof fetch = ebay(orders)) {
       }),
     },
   }).select(target, choice(0), context());
-  const connected = buildChannelConnectionProjectionHandlers(db);
+  const projections = [buildChannelConnectionProjectionHandlers(db), buildChannelConnectionFactsProjectionHandlers(db)];
   for (const event of await r.eventStore.readStream({ streamId: `channels.connection-${connectionId}` }))
-    await connected[event.eventType]?.(toTransportEvent(event));
+    for (const handlers of projections) await handlers[event.eventType]?.(toTransportEvent(event));
   const link = { ...target, externalListingId: "123", variation };
   await startEbayListingSales(
     db,
