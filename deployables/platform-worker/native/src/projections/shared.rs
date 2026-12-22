@@ -279,6 +279,8 @@ groups! {
         streams: chase_sets_fulfillment_shipment_email_runner::STREAM_PREFIXES;
     "channel-record" => chase_sets_fulfillment_channel_record_runner,
         streams: chase_sets_fulfillment_channel_record_runner::STREAM_PREFIXES;
+    "shipment-page" => chase_sets_fulfillment_shipment_page_runner,
+        streams: chase_sets_fulfillment_shipment_page_runner::STREAM_PREFIXES;
     "inv-catalog" => chase_sets_inventory_catalog_item_runner,
         streams: &[];
     "cart-catalog" => chase_sets_checkout_catalog_item_runner,
@@ -345,6 +347,8 @@ groups! {
         streams: chase_sets_marketplace_offer_policy_runner::STREAM_PREFIXES;
     "managed-offer" => chase_sets_marketplace_managed_offer_runner,
         streams: chase_sets_marketplace_managed_offer_runner::STREAM_PREFIXES;
+    "offer" => chase_sets_marketplace_offer_runner,
+        streams: chase_sets_marketplace_offer_runner::STREAM_PREFIXES;
     "review-hold" => chase_sets_marketplace_review_hold_runner,
         streams: chase_sets_marketplace_review_hold_runner::STREAM_PREFIXES;
     "review" => chase_sets_marketplace_review_runner,
