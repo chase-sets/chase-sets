@@ -1,11 +1,11 @@
 {
   "dir": "bounded-contexts/commercial-terms/features/agreements/integrations/identity/founders-window-runner",
   "holds": "Binds Commercial Terms' founders window to the shared runner's handler, which runs its statements and appends its events.",
-  "manifest": "0000000000000000000000000000000000000000000000000000000000000000",
+  "manifest": "f19cda3d382ec7210a1f98736498ad6d27b46595a16464e753980a4a5eac47d1",
   "consumers": {
-    "examples/commercial_terms_founders_window_runner_parity.rs": "0000000000000000000000000000000000000000000000000000000000000000",
-    "src/lib.rs": "0000000000000000000000000000000000000000000000000000000000000000",
-    "src/postgres.rs": "0000000000000000000000000000000000000000000000000000000000000000",
-    "src/tests.rs": "0000000000000000000000000000000000000000000000000000000000000000"
+    "examples/commercial_terms_founders_window_runner_parity.rs": "c687306c012af30de23153aea6c6d699e6b6f7586276244d0ee9c074c17a94d0",
+    "src/lib.rs": "5aef2728e3718bb6d3c17b102782ebbd55179f67de3dacca2a0256394a66e07d",
+    "src/postgres.rs": "60cb029f91052670ed38c379bb5260a5513a8cd0e9da4c5bd0eac723554f8ec4",
+    "src/tests.rs": "3e9d1e71c5be131a9a09c73b57adafa02890aeb9acc0cd0f6a6630942604bd15"
   }
 }

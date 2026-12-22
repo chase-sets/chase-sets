@@ -832,7 +832,38 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        "a=applied 7 6",
+        "a-outputs=[2,2,0,2,2,0]",
+        "b-incumbent=1",
+        "b-native=applied 10 2",
+        "w=applied 13 3",
+        'w-correlations=["commercial-terms.policy-window-commercial-terms.agreement.acc-h@1","commercial-terms.agreement-cag_fnd_h@1","0af7651916cd43dd8448eb211c80319c","0af7651916cd43dd8448eb211c80319c"]',
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 13 0",
+        "g-steps=reset,completed",
+        "g-after=applied 13 0",
+        "i-raced=applied 14 1",
+        "i-again=applied 14 0",
+        "j-refused=page refused",
+        "j-again=applied 15 1",
+        "p-waiting=page refused",
+        "p-written=applied 16 1",
+        "d=applied 27 11",
+        'd-blocked=[["identity.account-acc_q1",1],["identity.account-acc_q2",0],["identity.account-acc_q3",0],["identity.account-acc_q4",0],["identity.account-acc_q5",0],["identity.account-acc_q6",0],["identity.account-acc_q7",0],["identity.account-acc_q8",0],["identity.account-org_q9",0]]',
+        "d-retry=still blocked",
+        "d-retry-incumbent=still-blocked",
+        "d-retry-none=already resolved",
+        "d-late=resolved",
+        "d-late-incumbent=resolved",
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'commercial-terms.commercial-terms-founders-window-reaction' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       listener.release();
       await closeMultiContextTestPools(pools);

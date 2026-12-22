@@ -281,7 +281,7 @@ const projectionRunner = {
     // A reaction's read of one target stream and its append to it.
     "src/postgres/append.rs": "2f23eadb77896d18daded53c7d3011a82ff9c6d67a48d3d86820c42e7816d505",
     // Reads and settles the reservation an append to a listing must respect.
-    "src/postgres/predicate.rs": "a05f514b66ababcce95bc2eb74ecdbe979529d315f7e1e70ca1c21bbf5164b8e",
+    "src/postgres/predicate.rs": "5e792e02d643422e68b851f034c27ed22c0aada7704a83e7c14dcda6372e52b8",
     "src/postgres/handler.rs": "3a233ad88a662863b938a8f7f11d1faeac491bf049b3c65fc2cc87cc146be187",
   },
 };
@@ -311,15 +311,15 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "5460bdcacde2cf9d88b8ecc837f45d76acd0a60f5d6a6ceb6b55213903fea33c",
+  manifest: "c814761f1ee5b726645e2a318a67b3beb9a6d8ee6ef3e6d7af3d1083e3206a8f",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "ef4e8ff9f5e96217a61051ef8f09bc10504a1f355612648671076e806f098c81",
     "src/bin/discovery-projections.rs": "15819cfaecded0860f689e8e9adf003b39b1f0a6863880391a02aa13fe534a1d",
     "src/projections/config.rs": "8c10b43bd0bd612bb970419f7f32568b734777357e24d101407aeca84858784b",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "8f084ac93e47087c9ca4d47b1b5546bfd86966b6ee18569882130db64bad779b",
-    "src/projections/tests.rs": "7ed0f588e57e9a7e0a88a252be721e6afe8fd7f5d3014a8446cbc5a5df8be066",
+    "src/projections/shared.rs": "e7c8a4fc2a45b5453aa547e1053ff89625b08309169b32c446ddf09db2efcb87",
+    "src/projections/tests.rs": "6dd32506b71cdf105faec4d7f1c922fc5f656ec5938e8b073752562d19fab4b5",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "b6b4d95aa4d349c32ee784b7e68ce4527d59f72b434a5b0f0a89f33da49eaf16",
   },
