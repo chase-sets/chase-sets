@@ -128,7 +128,10 @@ pub fn plan(row: &Fact) -> Result<Option<Planned<'_>>, Stop> {
     }
     let of = |name: &str| row.payload.get(name);
     let write = |sql, names: &[&str]| -> Result<_, Stop> {
-        let values = names.iter().map(|name| bind(of(name))).collect::<Result<_, _>>()?;
+        let values = names
+            .iter()
+            .map(|name| bind(of(name)))
+            .collect::<Result<_, _>>()?;
         Ok(Some(Planned::Write(Statement { sql, values })))
     };
     let effect = |kind, trigger, key, at, reason| {

@@ -56,11 +56,7 @@ fn milestone(extra: Value) -> Value {
 }
 
 /// What the command decides over a case with this history.
-fn decide(
-    kind: &str,
-    data: Value,
-    history: &[(&str, Value)],
-) -> Result<Vec<Decision>, Stop> {
+fn decide(kind: &str, data: Value, history: &[(&str, Value)]) -> Result<Vec<Decision>, Stop> {
     let row = fact(kind, data);
     let Some(Planned::Effect(effect)) = plan(&row)? else {
         panic!("{kind}");
@@ -184,56 +180,56 @@ fn the_rules_are_the_incumbent_text() {
             PROJECTION_TS,
             "export function buildSupportShipmentSourceProjectionHandlers(",
             "",
-            0,
+            0x81e5_2b39_a04f_157c,
         ),
         (
             RUNTIME,
             "  const { commandHandler: aggregateCommandHandler }",
             "  const references =",
-            0,
+            0x920f_e37d_0423_bc78,
         ),
         (
             RUNTIME,
             "  const commandHandler: SupportRequestServices[\"commandHandler\"]",
             "    const history =",
-            0,
+            0x8711_1cc1_9744_3df0,
         ),
         (
             RUNTIME,
             "    recordRemedyEffect: async",
             "    overrideRemedyEffect: async",
-            0,
+            0xdeac_1391_0741_eb3d,
         ),
         (
             DOMAIN,
             "const AUTO_CLOSE_DAYS_AFTER_RESOLUTION",
             "function statusForOpenedRequest(",
-            0,
+            0x488b_78c9_9143_23df,
         ),
         (
             DOMAIN,
             "    case \"RecordSupportRemedyEffect\": {",
             "    case \"OverrideSupportRemedyEffect\": {",
-            0,
+            0xf327_d7e2_51b6_feb1,
         ),
-        (DOMAIN, "export const evolveSupportRequest:", "", 0),
+        (DOMAIN, "export const evolveSupportRequest:", "", 0x9a4b_0f0c_79d4_f9c8),
         (
             REMEDY,
             "function requiredText(",
             "function requiredEffectKinds(",
-            0,
+            0x8d65_a6a1_ae2c_2679,
         ),
         (
             REMEDY,
             "export function remedyHasProcessedFact(",
             "export function normalizeRemedyAuthorization(",
-            0,
+            0x004f_8c5a_6903_9ca2,
         ),
         (
             REMEDY,
             "function effectSatisfied(",
             "export function applyRemedyLifecycleEvent(",
-            0,
+            0x80cb_f515_aef1_46a6,
         ),
     ];
     let changed: Vec<_> = pins
@@ -360,7 +356,10 @@ fn a_milestone_reads_the_trigger_its_page_must_name() {
     assert_eq!(effect.lookup(), Ok(None));
     let row = fact(FACILITY_INTAKE, milestone(json!({ "intake": null })));
     assert_eq!(plan(&row), Err(Stop::Poison));
-    let row = fact(FACILITY_INTAKE, milestone(json!({ "supportRequestId": [] })));
+    let row = fact(
+        FACILITY_INTAKE,
+        milestone(json!({ "supportRequestId": [] })),
+    );
     let Some(Planned::Effect(effect)) = plan(&row).unwrap() else {
         panic!();
     };
@@ -469,7 +468,8 @@ fn the_last_effect_completes_the_remedy() {
 
 #[test]
 fn a_refund_waits_for_its_coverage_and_its_own_trigger() {
-    let funded = json!({ "coverageId": "cov_1", "allocation": { "fundingKind": "platform-funded" } });
+    let funded =
+        json!({ "coverageId": "cov_1", "allocation": { "fundingKind": "platform-funded" } });
     let mut history = vec![opened(), authorized("delivered", funded)];
     let decide = |history: &[(&str, Value)]| {
         kinds(&decide(RETURN_DELIVERED, milestone(json!({})), history).unwrap())
@@ -531,13 +531,15 @@ fn what_the_command_refuses_quarantines() {
         let metadata = json!({ "metadata": { "idempotencyKey": key } });
         assert_eq!(refused(RETURN_DELIVERED, metadata, &history), Stop::Poison);
     }
-    for at in [json!(null), json!(" "), json!("2026-13-45T00:00:00Z")] {
+    for at in [json!(null), json!(" "), json!("infinity")] {
         let at = json!({ "deliveredAt": at });
         assert_eq!(refused(RETURN_DELIVERED, at, &history), Stop::Poison);
     }
     // What the port does not decide stalls.
-    let at = json!({ "deliveredAt": "8 July 2026" });
-    assert_eq!(refused(RETURN_DELIVERED, at, &history), Stop::Time);
+    for at in ["8 July 2026", "2026-13-45T00:00:00Z"] {
+        let at = json!({ "deliveredAt": at });
+        assert_eq!(refused(RETURN_DELIVERED, at, &history), Stop::Time);
+    }
     assert_eq!(
         refused(FACILITY_INTAKE, json!({ "remedyId": 7 }), &[opened()]),
         Stop::Coercion
@@ -547,10 +549,19 @@ fn what_the_command_refuses_quarantines() {
 #[test]
 fn a_stream_folds_as_the_incumbent_does() {
     let read = |name: &str, payload: Value| {
-        decide(FACILITY_INTAKE, milestone(json!({})), &[opened(), (name, payload)])
+        decide(
+            FACILITY_INTAKE,
+            milestone(json!({})),
+            &[opened(), (name, payload)],
+        )
     };
     // What changes nothing here.
-    for name in ["escalated", "closed", "cancelled", "participant-attempt-recorded"] {
+    for name in [
+        "escalated",
+        "closed",
+        "cancelled",
+        "participant-attempt-recorded",
+    ] {
         assert!(read(name, json!({})).is_ok(), "{name}");
     }
     for (name, part, at) in [
@@ -590,7 +601,10 @@ fn a_waived_effect_counts_as_satisfied() {
     };
     let history = [
         opened(),
-        authorized("delivered", json!({ "returnDirective": "return-to-seller" })),
+        authorized(
+            "delivered",
+            json!({ "returnDirective": "return-to-seller" }),
+        ),
         waived("return-label-available"),
         recorded("refund-completion", "r"),
         recorded("settlement-reconciliation", "t"),

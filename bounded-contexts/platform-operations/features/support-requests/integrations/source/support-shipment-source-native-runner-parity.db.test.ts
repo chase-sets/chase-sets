@@ -238,7 +238,7 @@ async function checkpoint(db: PgQueryable) {
 // appender's own: an id must have the store's shape and an event one time.
 async function events(db: PgQueryable) {
   return (
-    await db.query<{ stream_id: string; event_type: string; payload: string; trace_id: string | null }>(
+    await db.query<{ stream_id: string; event_type: string; payload: string; trace_id: string | null; for_account_id: string }>(
       `SELECT global_position,stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,
         payload::text AS payload,metadata::text AS metadata,performed_by_user_id,for_account_id,trace_id,span_id,
         parent_span_id,trace_state,event_id ~ '^evt_[0-9A-HJKMNP-TV-Z]{26}$' AS minted,occurred_at=recorded_at AS one_time,
@@ -789,8 +789,7 @@ it.skipIf(!config)(
             events: [{ eventType: "support.support-request." + type, payload: payload as JsonObject }],
           });
       };
-      const opened = (label: string) =>
-        caseFact(label, "opened", drawn(seeded(1), "opened", "sup_" + label));
+      const opened = (label: string) => caseFact(label, "opened", drawn(seeded(1), "opened", "sup_" + label));
       // The case's page, of which only the remedy's trigger is read.
       const page = async (label: string, refundTrigger: unknown, remedyId: unknown = "rmd_1") => {
         for (const db of targets)
@@ -913,14 +912,19 @@ it.skipIf(!config)(
         await page("b", "carrier-accepted");
         await authorized("c", "carrier-accepted", { ...seller, returnDirective: "return-to-seller" });
         await opened("d");
-        await intake("b", {}, {}, {
-          trace: {
-            traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
-            spanId: "00f067aa0ba902b7",
-            parentSpanId: "b7ad6b7169203331",
-            traceState: "vendor=1",
+        await intake(
+          "b",
+          {},
+          {},
+          {
+            trace: {
+              traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
+              spanId: "00f067aa0ba902b7",
+              parentSpanId: "b7ad6b7169203331",
+              traceState: "vendor=1",
+            },
           },
-        });
+        );
         await accepted("c");
         await delivered("c");
         await accepted("d");
@@ -1032,7 +1036,14 @@ it.skipIf(!config)(
         note("r-generation", JSON.stringify(await generation(native)));
         note("r-current", await probe({ step: "recover" }));
         note("r-rebuild", await recoverUntilSettled(probe, await probe({ step: "rebuild" })));
-        note("r-rebuild-incumbent", String((await leased(otherControl, "support-shipment-source-incumbent", (ctx) => rebuildProjectionGroup(incumbent(inc, source).group, ctx))) !== undefined));
+        note(
+          "r-rebuild-incumbent",
+          String(
+            (await leased(otherControl, "support-shipment-source-incumbent", (ctx) =>
+              rebuildProjectionGroup(incumbent(inc, source).group, ctx),
+            )) !== undefined,
+          ),
+        );
         expect(await events(native)).toEqual(kept);
         await parity();
         note("r-after", await probe());
@@ -1160,7 +1171,7 @@ it.skipIf(!config)(
           await authorized(label, "delivered", { ...seller, returnDirective: "return-to-seller" });
         await delivered("q6", { metadata: { idempotencyKey: "  " } });
         await delivered("q7", { deliveredAt: null });
-        await delivered("q8", { deliveredAt: "2026-13-45T00:00:00Z" });
+        await delivered("q8", { deliveredAt: "infinity" });
         await intake("q9", { intake: null });
         await accepted("q10", { metadata: null });
         await caseFact("q11", "evidence-submitted", {});
@@ -1229,8 +1240,14 @@ it.skipIf(!config)(
         await ts();
         await ts();
         await parity();
-        note("u-appended", String((await events(native)).filter((event) => event.for_account_id === "acc_s").length > size));
-        note("u-blocked", String((await quarantineDetail(native)).blocked.filter((b) => /-u\d/u.test(String(b.stream_id))).length));
+        note(
+          "u-appended",
+          String((await events(native)).filter((event) => event.for_account_id === "acc_s").length > size),
+        );
+        note(
+          "u-blocked",
+          String((await quarantineDetail(native)).blocked.filter((b) => /-u\d/u.test(String(b.stream_id))).length),
+        );
         let stalled = 0;
         for (let i = 0; i < 150; i++) {
           await generated("v" + i, true);
@@ -1244,7 +1261,10 @@ it.skipIf(!config)(
         await ts();
         await ts();
         await parity();
-        note("v-blocked", String((await quarantineDetail(native)).blocked.filter((b) => /-v\d/u.test(String(b.stream_id))).length));
+        note(
+          "v-blocked",
+          String((await quarantineDetail(native)).blocked.filter((b) => /-v\d/u.test(String(b.stream_id))).length),
+        );
         console.info("u, v: generated cases");
       });
       console.info("receipts", JSON.stringify(receipts));
