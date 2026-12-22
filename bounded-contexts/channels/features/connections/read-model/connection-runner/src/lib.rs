@@ -128,6 +128,75 @@ pub fn plan(row: &Fact) -> Result<Option<Statement>, Stop> {
     decode(kind, data, row).ok_or(Stop::Poison).map(Some)
 }
 
+/// A connected fact as `channelConnectionEventCodec` reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Connected<'a> {
+    pub connection: &'a str,
+    pub account: &'a str,
+    pub provider: &'a str,
+    pub environment: &'a str,
+    pub created_at: &'a str,
+}
+
+/// The codec over a connected fact's data. `None` is a throw.
+pub fn connected(data: &Map<String, Value>) -> Option<Connected<'_>> {
+    closed(
+        data,
+        &[
+            "connectionId",
+            "accountId",
+            "providerKey",
+            "environment",
+            "createdAt",
+        ],
+    )?;
+    Some(Connected {
+        connection: opaque_id(data, "connectionId")?,
+        account: opaque_id(data, "accountId")?,
+        provider: data
+            .get("providerKey")?
+            .as_str()
+            .filter(|v| provider_key(v))?,
+        environment: data
+            .get("environment")?
+            .as_str()
+            .filter(|v| matches!(*v, "sandbox" | "production"))?,
+        created_at: data.get("createdAt")?.as_str().filter(|v| instant(v))?,
+    })
+}
+
+/// An activated fact as `channelConnectionEventCodec` reads it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Activated<'a> {
+    pub connection: &'a str,
+    pub reference: Option<&'a str>,
+    pub bindings: &'a Value,
+}
+
+/// The codec over an activated fact's data. `None` is a throw.
+pub fn activated(data: &Map<String, Value>) -> Option<Activated<'_>> {
+    closed(data, &["connectionId", "credentialReference", "bindings"])?;
+    let reference = match data.get("credentialReference")? {
+        Value::Null => None,
+        Value::String(reference) if credential_reference(reference) => Some(reference.as_str()),
+        _ => return None,
+    };
+    let bindings = data.get("bindings")?;
+    bindings_shape(bindings.as_array()?)?;
+    Some(Activated {
+        connection: opaque_id(data, "connectionId")?,
+        reference,
+        bindings,
+    })
+}
+
+/// The codec over a paused, resumed or disconnected fact's data: its
+/// connection. `None` is a throw.
+pub fn connection_only(data: &Map<String, Value>) -> Option<&str> {
+    closed(data, &["connectionId"])?;
+    opaque_id(data, "connectionId")
+}
+
 /// `decodeChannelConnectionEvent` and the handler's binds. `None` is a throw.
 fn decode(kind: &str, data: &Map<String, Value>, row: &Fact) -> Option<Statement> {
     let recorded = || Some(row.recorded_at.clone());
@@ -135,60 +204,35 @@ fn decode(kind: &str, data: &Map<String, Value>, row: &Fact) -> Option<Statement
     let text = |value: &str| Some(value.to_owned());
     let (sql, values) = match kind {
         CONNECTED => {
-            closed(
-                data,
-                &[
-                    "connectionId",
-                    "accountId",
-                    "providerKey",
-                    "environment",
-                    "createdAt",
-                ],
-            )?;
-            let environment = data
-                .get("environment")?
-                .as_str()
-                .filter(|v| matches!(*v, "sandbox" | "production"))?;
+            let fact = connected(data)?;
             (
                 CONNECTED_SQL,
                 vec![
-                    text(opaque_id(data, "connectionId")?),
-                    text(opaque_id(data, "accountId")?),
-                    text(
-                        data.get("providerKey")?
-                            .as_str()
-                            .filter(|v| provider_key(v))?,
-                    ),
-                    text(environment),
-                    text(data.get("createdAt")?.as_str().filter(|v| instant(v))?),
+                    text(fact.connection),
+                    text(fact.account),
+                    text(fact.provider),
+                    text(fact.environment),
+                    text(fact.created_at),
                     recorded(),
                     version(),
                 ],
             )
         }
         ACTIVATED => {
-            closed(data, &["connectionId", "credentialReference", "bindings"])?;
-            let reference = match data.get("credentialReference")? {
-                Value::Null => None,
-                Value::String(reference) if credential_reference(reference) => text(reference),
-                _ => return None,
-            };
-            let bindings = data.get("bindings")?;
-            bindings_shape(bindings.as_array()?)?;
+            let fact = activated(data)?;
             (
                 ACTIVATED_SQL,
                 vec![
-                    text(opaque_id(data, "connectionId")?),
-                    reference,
-                    Some(js::stringify(bindings)),
+                    text(fact.connection),
+                    fact.reference.and_then(text),
+                    Some(js::stringify(fact.bindings)),
                     recorded(),
                     version(),
                 ],
             )
         }
         _ => {
-            closed(data, &["connectionId"])?;
-            let id = text(opaque_id(data, "connectionId")?);
+            let id = text(connection_only(data)?);
             match kind {
                 PAUSED => (STATUS_SQL, vec![id, text("paused"), recorded(), version()]),
                 RESUMED => (STATUS_SQL, vec![id, text("active"), recorded(), version()]),
