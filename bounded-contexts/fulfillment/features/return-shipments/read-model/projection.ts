@@ -28,12 +28,13 @@ function milestoneJson(status: string, occurredAt: string, detail: string | null
 
 /**
  * Projects the ReturnShipment stream into two separate read models. The
- * `requested` handler seeds both rows with an idempotent upsert that restarts
- * the lists and count later facts add to (a rebuild keeps the rows, so replaying
- * over them would otherwise add every entry again); later milestone handlers advance status,
- * stamp the matching timestamp, and append to the operator custody timeline. The
- * customer projection never receives the ship-from address, facility postal
- * address, facility id/version, operational routing, or cost allocation.
+ * `requested` handler seeds both rows with an idempotent upsert, restarting the
+ * lists and the count that later facts add to: a rebuild keeps the rows, so
+ * replaying over them would otherwise add every entry again. Later milestone
+ * handlers advance status, stamp the matching timestamp, and append to the
+ * operator custody timeline. The customer projection never receives the
+ * ship-from address, facility postal address, facility id/version, operational
+ * routing, or cost allocation.
  */
 export function buildFulfillmentReturnShipmentProjectionHandlers(db: PgQueryable): ProjectorHandlerMap {
   async function advanceStatus(

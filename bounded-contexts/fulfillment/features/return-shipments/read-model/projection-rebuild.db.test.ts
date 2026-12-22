@@ -13,6 +13,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
+import { createProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
@@ -127,30 +128,40 @@ describeDb("a rebuild of the return shipment pages", () => {
     });
   }
 
-  // The declared subscription and group, over the real handlers and event store.
+  // The group as the worker builds it: the context's own stream, read by its own handlers.
   function group() {
-    const declared = fulfillmentModule.eventSubscriptions?.find((s) => s.projectionName === projectionName);
-    if (!declared) throw new Error(`Missing Fulfillment subscription ${projectionName}.`);
     const target = createProjectionAwarePool(pool);
+    const handlerSet = createProjectionHandlerSet({
+      projectionName,
+      handlers: buildFulfillmentReturnShipmentProjectionHandlers(target),
+    });
+    const projectionGroups = fulfillmentModule
+      .buildProjectionGroups()
+      .filter((candidate) => candidate.projectionName === projectionName);
     const [resolved] = resolveModuleProjectionGroups(
       [
         {
           contextName: "fulfillment",
-          pool,
+          pool: target,
           services: {},
-          projectionHandlerSets: [],
-          module: {
-            ...fulfillmentModule,
-            eventSubscriptions: [declared],
-            projectionGroups: fulfillmentModule.projectionGroups?.filter((g) => g.projectionName === projectionName),
-          },
+          projectionHandlerSets: [handlerSet],
+          module: { ...fulfillmentModule, eventSubscriptions: [], buildProjectionGroups: () => projectionGroups },
         },
       ] as never,
       [
-        createSubscriptionRunner("fulfillment", pool, pool, {
-          ...declared,
-          handlers: buildFulfillmentReturnShipmentProjectionHandlers(target),
-        } as never),
+        createSubscriptionRunner("fulfillment", target, pool, {
+          subscriptionName: `fulfillment.${projectionName}`,
+          handlerKind: "projection",
+          sourceContextName: "fulfillment",
+          projectionName,
+          subscriptionVersion: 1,
+          handlers: handlerSet.handlers,
+          inlineApply: false,
+          eventTypes: handlerSet.eventTypes,
+          streamPrefixes: ["fulfillment."],
+          errorPolicy: handlerSet.errorPolicy,
+          order: 0,
+        }),
       ],
     );
     if (!resolved) throw new Error(`Missing Fulfillment projection group ${projectionName}.`);
