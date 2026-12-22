@@ -61,12 +61,12 @@ const migrationIds = [
 
 // Fixed Settlement lifecycle evidence at abb4857e, plus the Settlement hold projection wiring in index.ts and the
 // unlogged projection migration without the dropped velocity source table, and the policy document stream version
-// column with its ledger, which index.ts spreads last.
+// column with its ledger, which index.ts spreads last, and the review count correction in the payment source ledger.
 // Full source pins include imports, exports, every executable member and opaque expressions.
 const composedSources = {
   "bounded-contexts/settlement/index.ts": "c5c8f0fec3c66f4c69372e88b89eb49af2f1eef54e6a046c63d07bd54b41fcf1",
   "bounded-contexts/settlement/support/runtime-support/schema.ts":
-    "2274e4327827a68c647aa383821fe93b6157dadfceba961918ebbe3fe88ca7be",
+    "18c130fef5594f4e1d8b908de4c940ebb73ab10d549c56a4a9f6d11f547de76b",
   "bounded-contexts/settlement/support/runtime-support/unlogged-projection-migrations.ts":
     "56108e18c26ef81dd582536493c83cdbec04befc41751cddb08e88d64f9f155b",
   "bounded-contexts/settlement/support/runtime-support/retention-policy.ts":
@@ -76,7 +76,7 @@ const composedSources = {
   "bounded-contexts/settlement/features/wallets/read-model/wallet-adjustment-schema.ts":
     "824578ded8157062918cab45d3d456f61f819ec6337df52979ce647f6311eb7d",
   "bounded-contexts/settlement/features/wallets/integrations/payment-source/payment-source-schema.ts":
-    "98c6672ec7b1a1449b4941a65a8005e3af207b265049d8b79f74ae763a4bd9ad",
+    "38f956adde1cf48300ab7ff810448f151c0274a3907ae738de6b7a316f27e677",
   "bounded-contexts/settlement/features/wallets/integrations/support-source/support-source-schema.ts":
     "c7f5fcccfc261efb1d802cd3a9921e3810e89c00d1d86b828b6bc813e96b62a3",
   "bounded-contexts/settlement/features/wallets/integrations/fulfillment-source/fulfillment-source-schema.ts":
