@@ -1,16 +1,18 @@
-//! The owner predicate Marketplace's event store closes before it writes a
-//! listing. An exact repricing request reserves the listing it decided on, and
-//! a write that changes the listing must first settle that reservation: the
-//! request either committed already or never will.
+//! The owner predicates a write must close first: the one Marketplace's event
+//! store closes before it writes a listing, and any a handler names for a write
+//! of its own (`Handler::predicate_write`). An exact repricing request reserves
+//! what it decided on, and a write that changes it must first settle that
+//! reservation: the request either committed already or never will.
 //!
 //! The incumbent's `withOwnerPredicateWrite` rolls the write back, settles, and
-//! writes once more. Here the fact rolls back, `settle` runs on the group's own
-//! target session, and the fact is applied again (see `Error::Unsettled`).
+//! writes once more. Here the fact rolls back, `settle` runs on the pass's own
+//! sessions, and the fact is applied again (see `Error::Unsettled`).
 //!
 //! A request's terminal is looked for in the target's own database, as
-//! Marketplace's `consumerPool` is its own pool. The predicates the Catalog and
-//! Pricing event stores enrol are not ported: an append that needs one is
-//! refused.
+//! Marketplace's `consumerPool` is its own pool, unless the projection says its
+//! source holds them (`Projection::SOURCE_TERMINALS`). The predicates the
+//! Catalog and Pricing event stores enrol are not ported: an append that needs
+//! one is refused.
 use super::{Error, Handler, append::Decided};
 use crate::{
     js,
@@ -18,7 +20,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::collections::HashSet;
-use tokio_postgres::{Client, Row};
+use tokio_postgres::{Client, Row, Statement, types::ToSql};
 
 const LISTING_STREAM: &str = "marketplace.listing-";
 /// `listingPredicateEvents`.
@@ -85,10 +87,13 @@ pub(super) fn key(stream: &str, events: &[Decided]) -> Result<Option<String>, Er
     Ok(stream
         .strip_prefix(LISTING_STREAM)
         .filter(|_| writes(&LISTING_EVENTS))
-        .map(|listing| {
-            let parts = json!(["repricing-listing", listing]);
-            format!("predicate:{}", js::stringify(&parts))
-        }))
+        .map(|listing| named("repricing-listing", &[listing])))
+}
+
+/// `ownerPredicateKey`.
+fn named(kind: &str, parts: &[&str]) -> String {
+    let parts: Vec<&str> = std::iter::once(kind).chain(parts.iter().copied()).collect();
+    format!("predicate:{}", js::stringify(&json!(parts)))
 }
 
 impl Handler<'_> {
@@ -105,6 +110,27 @@ impl Handler<'_> {
         self.leave_unsettled(key);
         Err(Error::Unsettled)
     }
+
+    /// The incumbent's `withOwnerPredicateWrite` around one statement a handler
+    /// makes to its own table: the lock of the predicate `kind` over `parts`,
+    /// the statement, and, only if it changed a row, the enrolment. Returns the
+    /// rows changed. A predicate an open request reserved is
+    /// `Error::Unsettled`, as for an append.
+    pub async fn predicate_write(
+        &mut self,
+        kind: &str,
+        parts: &[&str],
+        statement: &Statement,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<u64, Error> {
+        let key = named(kind, parts);
+        self.rows(OWNER_LOCK, &[&key]).await?;
+        let changed = self.execute(statement, params).await?;
+        if changed > 0 {
+            self.enrol(&key).await?;
+        }
+        Ok(changed)
+    }
 }
 
 /// `settleOriginalTerminals` after the write that needed it has rolled back.
@@ -113,19 +139,23 @@ impl Handler<'_> {
 /// is aborted if it has none yet. A reservation whose request cannot be read
 /// or matched stays open and blocking, as in the incumbent.
 ///
+/// `client` holds the predicate and its reservations, `terminals` the requests:
+/// one session for both, or the target's and the source's.
+///
 /// Each step is a transaction of its own and never holds the predicate's lock
 /// while it takes a request's. Any error but `Drain` leaves no transaction open.
 pub(super) async fn settle(
     client: &Client,
+    terminals: &Client,
     active: &dyn Fn() -> bool,
     key: &str,
 ) -> Result<(), Error> {
     begin(client, active).await?;
     let closed = close(client, key).await;
     for reservation in end(client, closed).await? {
-        begin(client, active).await?;
-        let outcome = finalise(client, &reservation).await;
-        let outcome = match end(client, outcome).await {
+        begin(terminals, active).await?;
+        let outcome = finalise(terminals, &reservation).await;
+        let outcome = match end(terminals, outcome).await {
             Ok(Some(outcome)) => outcome,
             Err(Error::Drain) => return Err(Error::Drain),
             Ok(None) | Err(_) => continue,
