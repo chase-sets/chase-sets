@@ -269,7 +269,9 @@ fn each_link_is_its_owners_one_route() {
         assert_eq!(&route["linkParameters"]["query"], query, "{path}");
         // Only the admin host prefixes a route, with its section.
         assert_eq!(
-            route["section"].as_str().map(|section| format!("/{section}/{path}")),
+            route["section"]
+                .as_str()
+                .map(|section| format!("/{section}/{path}")),
             (path == "customer-feedback/attention").then(|| ATTENTION_PAGE.to_owned())
         );
     }

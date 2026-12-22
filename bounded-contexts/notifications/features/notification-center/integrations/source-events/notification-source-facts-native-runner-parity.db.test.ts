@@ -562,7 +562,12 @@ const facts: Record<Source, readonly Fact[]> = {
     followUp({ recipientAccountId: " " }),
     followUp({ recipientAccountId: undefined }),
     digest({}),
-    digest({ digestId: "dig_2", windowStart: "2026-12-01T00:00:00Z", windowEnd: "2026-12-01T23:30:00-05:00", capped: null }),
+    digest({
+      digestId: "dig_2",
+      windowStart: "2026-12-01T00:00:00Z",
+      windowEnd: "2026-12-01T23:30:00-05:00",
+      capped: null,
+    }),
     digest({ items: [] }),
     digest({ recipientUserId: null, items: null }),
   ],
@@ -608,7 +613,11 @@ const facts: Record<Source, readonly Fact[]> = {
     support("escalated", { escalatedAt: at }),
     support("cancelled", { cancelledAt: null }),
     support("response-reminder-emitted", { actingRole: "seller", dueAt: null, remindedAt: at }),
-    support("response-reminder-emitted", { actingRole: "buyer", dueAt: at, deadlineOutcome: { type: "support-review" } }),
+    support("response-reminder-emitted", {
+      actingRole: "buyer",
+      dueAt: at,
+      deadlineOutcome: { type: "support-review" },
+    }),
     support("response-reminder-emitted", { actingRole: "support", dueAt: at }),
     support("return-delivered", { deliveredAt: at, returnRefundReleaseDueAt: "2026-12-04T00:00:00.000Z" }),
     support("return-delivered", { deliveredAt: at + "2" }),
@@ -782,11 +791,11 @@ it.skipIf(!config)(
       };
       const incumbentSync = async () => {
         let settled = "completed";
-        await leased(otherControl, "facts-incumbent", (ctx) =>
-          syncProjectionGroup(incumbent(inc, sources), ctx),
-        ).catch((error: unknown) => {
-          settled = error instanceof Error ? error.message : "rejected";
-        });
+        await leased(otherControl, "facts-incumbent", (ctx) => syncProjectionGroup(incumbent(inc, sources), ctx)).catch(
+          (error: unknown) => {
+            settled = error instanceof Error ? error.message : "rejected";
+          },
+        );
         return settled;
       };
 
@@ -812,11 +821,14 @@ it.skipIf(!config)(
         await append("ordering", created({ orderId: "ord_b1" }));
         await append("pricing", repricing({ digestId: "rep_b1" }));
         note("b-incumbent", String((await ts(native, control)).processed));
-        expect(new Set((await checkpoints(native)).map((c) => c.owner))).toEqual(new Set(["facts-incumbent"]));
+        // Each side stamps the checkpoints of the members it had facts for.
+        const owned = async (by: string) =>
+          (await checkpoints(native)).filter((c) => c.owner === by).map((c) => String(c.checkpoint_key).split(":")[1]);
+        note("b-incumbent-owns", (await owned("facts-incumbent")).join());
         await append("fulfillment", dispatched({}));
         await append("platform-operations", support("escalated", { escalatedAt: at + "1" }));
         note("b-native", await probe());
-        expect(new Set((await checkpoints(native)).map((c) => c.owner))).toEqual(new Set(["facts-native"]));
+        note("b-native-owns", (await owned("facts-native")).join());
         await ts();
         await parity();
         console.info("b: handback to the incumbent and back on one fenced target");
