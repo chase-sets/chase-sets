@@ -431,7 +431,9 @@ it.skipIf(!config)(
         [inc, otherControl],
         [native, control],
       ] as const)
-        await leased(c, "repricing-evaluation-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
+        await leased(c, "repricing-evaluation-setup", (ctx) =>
+          rebuildProjectionGroup(incumbent(db, source).group, ctx),
+        );
       async function parity() {
         expect(await rows(native)).toEqual(await rows(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
@@ -535,8 +537,7 @@ it.skipIf(!config)(
         note("h", await probe());
         await ts();
         await parity();
-        for (const listing of ["lst_1", "lst_3"])
-          note("h-" + listing, JSON.stringify(await outcome(native, listing)));
+        for (const listing of ["lst_1", "lst_3"]) note("h-" + listing, JSON.stringify(await outcome(native, listing)));
         console.info("h: late and new evaluations over compacted facts");
 
         // A lost recovery marker makes the native step replay over the kept
@@ -673,10 +674,8 @@ it.skipIf(!config)(
         note("e-incumbent", incumbentRebuild);
         note("e-generation", JSON.stringify(await generation(native)));
         expect(await generation(native)).toEqual(await generation(inc));
-        const stopped = await rows(native);
-        const replayed = await rows(inc);
-        expect(stopped.pricing_repricing_policy_evaluations).toEqual(replayed.pricing_repricing_policy_evaluations);
-        expect(stopped.pricing_repricing_listing_outcomes).toEqual(replayed.pricing_repricing_listing_outcomes);
+        expect(await rows(native)).toEqual(await rows(inc));
+        expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
         console.info("e: replay with blocked streams settles the same on both");
       });
       console.info("receipts", JSON.stringify(receipts));
