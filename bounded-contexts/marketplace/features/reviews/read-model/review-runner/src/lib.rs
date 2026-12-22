@@ -124,9 +124,8 @@ pub fn plan(row: &Fact) -> Result<Option<Plan>, Stop> {
         return Ok(None);
     }
     let data: &Map<String, Value> = row.payload.as_object().ok_or(Stop::Data)?;
-    let member = |name: &'static str| {
-        hold::bind(data.get(name), name).map_err(|_| Stop::Unrendered(name))
-    };
+    let member =
+        |name: &'static str| hold::bind(data.get(name), name).map_err(|_| Stop::Unrendered(name));
     // `String(event.globalPosition)`.
     let position = Some(row.position.to_string());
     let plan = |sql, values, then| Plan {
@@ -219,12 +218,7 @@ pub fn plan(row: &Fact) -> Result<Option<Plan>, Stop> {
             let at = member("revealedAt")?;
             plan(
                 sql::REVEALED_SQL,
-                vec![
-                    member("reviewId")?,
-                    at.clone(),
-                    member("reason")?,
-                    position,
-                ],
+                vec![member("reviewId")?, at.clone(), member("reason")?, position],
                 Then::RefreshReturned { at },
             )
         }

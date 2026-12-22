@@ -4,8 +4,8 @@ The opt-in `native-postgres` feature runs one leased pass of
 `marketplace-review-projection` (source and target Marketplace, subscription
 `marketplace.marketplace-review-projection` version 1, revision 2, checkpoint
 `marketplace-review-projection:marketplace:v1`), its leased truncating recovery
-and the operator's blocked-stream retry. The worker's native host does not
-serve it yet.
+and the operator's blocked-stream retry. The host serves it as the `review`
+group, off unless the worker lists it.
 
 The shared runner owns the sessions, lease, transaction, application ledger
 and quarantine. The tests pin `projection.ts` and `scoring-projection.ts`
