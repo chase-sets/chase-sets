@@ -281,6 +281,8 @@ groups! {
         streams: chase_sets_fulfillment_channel_record_runner::STREAM_PREFIXES;
     "shipment-page" => chase_sets_fulfillment_shipment_page_runner,
         streams: chase_sets_fulfillment_shipment_page_runner::STREAM_PREFIXES;
+    "return-shipment" => chase_sets_fulfillment_return_shipment_runner,
+        streams: chase_sets_fulfillment_return_shipment_runner::STREAM_PREFIXES;
     "inv-catalog" => chase_sets_inventory_catalog_item_runner,
         streams: &[];
     "cart-catalog" => chase_sets_checkout_catalog_item_runner,

@@ -7,7 +7,9 @@
  * stalled on a shape the port does not build, or quarantined streams. The
  * deployed environment is only read: the binary makes every source session
  * read-only for its whole life before opening any. Only counts keyed by
- * projection name leave the run; no URL, payload or identifier is written.
+ * projection name leave the run; no URL, payload or identifier is written. That
+ * includes the disposable server's own log, which the workflow prints when the
+ * job ends: a constraint failure there would quote the stored fact's row.
  *
  * Run from a workflow job that exports the source contexts' direct URLs
  * (`DATABASE_URL_<CONTEXT>`) and the managed CA (`PGSSLROOTCERT`), with a
@@ -203,8 +205,17 @@ async function createOwnedDatabase(admin: PgTransactionalPool, name: string) {
   if (existing.rows[0]?.taken) throw new Error("The disposable PostgreSQL is not fresh.");
   const password = randomBytes(32).toString("hex");
   await admin.query(`CREATE ROLE ${name} LOGIN PASSWORD '${password}'`);
+  // PostgreSQL quotes the failing row and statement in its log; no session of this role may write one.
+  await admin.query(`ALTER ROLE ${name} SET log_min_messages = 'panic'`);
   await admin.query(`CREATE DATABASE ${name} OWNER ${name}`);
   return password;
+}
+
+/** Refuses to read any stored fact unless a fresh session of the role keeps its errors out of the server log. */
+async function requireQuietSessions(url: URL) {
+  const shown = await withClient(url, (db) => db.query<{ log_min_messages: string }>("SHOW log_min_messages"));
+  if (shown.rows[0]?.log_min_messages !== "panic")
+    throw new Error("The disposable PostgreSQL would log the facts it refuses.");
 }
 
 /** The census role's own login on the disposable server, to its database of the same name. */
@@ -303,6 +314,7 @@ export async function runNativeGroupCensus(options: CensusOptions) {
     }));
     const target = loginUrl(admin, TARGET_ROLE, passwords.target);
     const control = loginUrl(admin, CONTROL_ROLE, passwords.control);
+    for (const url of [target, control]) await requireQuietSessions(url);
     // Extensions the target schema names need the server's superuser; the rest belongs to the census role.
     const schema = composeModuleSchemaSql(entry.module);
     const extensions = [...schema.matchAll(/CREATE EXTENSION IF NOT EXISTS ([a-z_]+)/gu)].map((m) => m[1]!);

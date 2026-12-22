@@ -205,6 +205,17 @@ it.skipIf(!config)(
         });
         expect(review.poison).toHaveLength(1);
         expect(JSON.stringify(review)).not.toContain("inv_c");
+        // The server log is public once the job ends, and that refused row would be quoted in it.
+        expect(
+          await query(
+            admin,
+            "SELECT rolname::text AS role, rolconfig::text[] AS settings FROM pg_roles WHERE rolname=ANY($1::text[]) ORDER BY 1",
+            [CENSUS],
+          ),
+        ).toEqual([
+          { role: "native_census_control", settings: ["log_min_messages=panic"] },
+          { role: "native_census_target", settings: ["log_min_messages=panic"] },
+        ]);
       } finally {
         await proxy.close();
       }

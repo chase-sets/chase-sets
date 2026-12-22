@@ -218,6 +218,9 @@ infrastructure/**/target
 !bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner/**/*.rs
 !bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner/**/Cargo.toml
 !bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner/**/Cargo.lock
+!bounded-contexts/fulfillment/features/return-shipments/read-model/return-shipment-runner/**/*.rs
+!bounded-contexts/fulfillment/features/return-shipments/read-model/return-shipment-runner/**/Cargo.toml
+!bounded-contexts/fulfillment/features/return-shipments/read-model/return-shipment-runner/**/Cargo.lock
 !bounded-contexts/fulfillment/features/shipments/read-model/shipment-page-runner/**/*.rs
 !bounded-contexts/fulfillment/features/shipments/read-model/shipment-page-runner/**/Cargo.toml
 !bounded-contexts/fulfillment/features/shipments/read-model/shipment-page-runner/**/Cargo.lock
@@ -558,6 +561,7 @@ bounded-contexts/discovery/support/market-support/offer-standing-native/**/targe
 bounded-contexts/discovery/support/market-support/offer-standing-runner/**/target
 bounded-contexts/discovery/support/runtime-support/slug-backend/**/target
 bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner/**/target
+bounded-contexts/fulfillment/features/return-shipments/read-model/return-shipment-runner/**/target
 bounded-contexts/fulfillment/features/shipments/read-model/shipment-page-runner/**/target
 bounded-contexts/fulfillment/features/shipments/integrations/source/account-runner/**/target
 bounded-contexts/fulfillment/features/shipments/integrations/transactional-email/shipment-email-runner/**/target
