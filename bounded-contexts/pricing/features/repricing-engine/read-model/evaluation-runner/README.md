@@ -36,7 +36,10 @@ The binds are the text node-postgres sends:
   run, as in the incumbent.
 
 The plan is `plan` in `src/lib.rs`; the writes run in `src/postgres.rs`,
-checked for their placeholder counts and types.
+checked for their placeholder counts and types. A statement may take the
+incumbent's 30 seconds, not the 5 the other runners allow: the recompute reads
+every retained fact of each listing, and it can wait behind the compaction's
+row locks.
 
 The group's reset is replay-only, as `context.json` declares. The daily
 repricing digest compacts old facts into the outcome row and stays in
