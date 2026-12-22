@@ -281,6 +281,11 @@ state. A route is not visually adopted by listing its path alone.
 
 Use `packages/design-system/src/` as the canonical component inventory. Avoid maintaining hand-written component lists that can drift from exports.
 
+Marketplace Corten views that have completed semantic paint migration are
+ratcheted by `check:corten-paint-drift`; the six core inventory, imports,
+packing, pricing, channels, and search views may not reintroduce raw color
+literals.
+
 ## Motion
 
 - Use `Reveal` and `ViewTransition` for consumer-authored motion.
