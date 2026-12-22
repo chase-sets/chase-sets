@@ -135,24 +135,22 @@ fn params(sql: &str) -> Option<&'static [Type]> {
         LIST_UPSERT_SQL => &LIST_PARAMS,
         DETAIL_UPSERT_SQL => &DETAIL_PARAMS,
         PERSIST_IDENTITIES_SQL => &IDENTITY_PARAMS,
-        ENQUEUE_SQL => &const {
-            [
-                Type::TEXT_ARRAY,
-                Type::TEXT,
-                Type::TEXT,
-                Type::TEXT,
-                Type::TIMESTAMPTZ,
-            ]
-        },
-        ALL_ITEMS_SQL | TEMPLATES_SQL => &[],
-        REMOVE_LIST_PAGE_SQL | REMOVE_DETAIL_PAGE_SQL | BY_BLUEPRINT_SQL => {
-            &const { [Type::TEXT] }
+        ENQUEUE_SQL => {
+            &const {
+                [
+                    Type::TEXT_ARRAY,
+                    Type::TEXT,
+                    Type::TEXT,
+                    Type::TEXT,
+                    Type::TIMESTAMPTZ,
+                ]
+            }
         }
+        ALL_ITEMS_SQL | TEMPLATES_SQL => &[],
+        REMOVE_LIST_PAGE_SQL | REMOVE_DETAIL_PAGE_SQL | BY_BLUEPRINT_SQL => &const { [Type::TEXT] },
         BY_FIELD_SQL | BY_CATEGORY_SQL => &const { [Type::JSONB] },
         ITEM_HISTORY_SQL => &const { [Type::TEXT, Type::INT8] },
-        ITEM_ALIASES_SQL | REFERENCE_ALIASES_SQL => {
-            &const { [Type::TEXT_ARRAY, Type::TEXT_ARRAY] }
-        }
+        ITEM_ALIASES_SQL | REFERENCE_ALIASES_SQL => &const { [Type::TEXT_ARRAY, Type::TEXT_ARRAY] },
         PAGE_VERSIONS_SQL
         | DELETE_LIST_PAGES_SQL
         | DELETE_DETAIL_PAGES_SQL
@@ -631,7 +629,8 @@ impl Shared {
         let direct = unique(direct.iter().map(String::as_str));
         let mut aliases = HashMap::new();
         for chunk in direct.chunks(CHUNK) {
-            aliases.extend(display_aliases(handler, REFERENCE_ALIASES_SQL, chunk, collation).await?);
+            aliases
+                .extend(display_aliases(handler, REFERENCE_ALIASES_SQL, chunk, collation).await?);
         }
         Ok(Self {
             templates,

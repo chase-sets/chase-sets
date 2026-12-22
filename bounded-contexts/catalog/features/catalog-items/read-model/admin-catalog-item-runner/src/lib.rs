@@ -89,7 +89,8 @@ pub const OWNED_TABLES: &[&str] = &[
     "catalog_admin_catalog_item_list_pages",
     "catalog_admin_catalog_item_detail_pages",
 ];
-pub const TRUNCATE: &str = "TRUNCATE TABLE catalog_admin_catalog_item_list_pages, catalog_admin_catalog_item_detail_pages";
+pub const TRUNCATE: &str =
+    "TRUNCATE TABLE catalog_admin_catalog_item_list_pages, catalog_admin_catalog_item_detail_pages";
 /// The prefixes `extractIdFromStreamId` requires of each kind's streams.
 pub const ITEM_STREAM_PREFIX: &str = "catalog.item-";
 pub const BLUEPRINT_STREAM_PREFIX: &str = "catalog.blueprint-";
@@ -177,7 +178,10 @@ pub enum Action {
     Aliases(String),
     /// Refresh the item's pages from its stream's history, queueing its
     /// recompute first unless the fact cannot change its identity.
-    Item { id: String, enqueue: bool },
+    Item {
+        id: String,
+        enqueue: bool,
+    },
     /// Delete a removed draft's pages.
     Removed(String),
     /// Queue every item's recompute.

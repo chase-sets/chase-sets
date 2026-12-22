@@ -95,8 +95,11 @@ fn record(events: &[ReferenceEvent]) -> Result<Record, Stop> {
     let mut status = "draft";
     for (version, event) in (1..).zip(events) {
         let change = event.kind.strip_prefix("catalog.reference-record.");
-        let named =
-            event.payload.get("referenceRecordId").and_then(Value::as_str) == Some(&event.record);
+        let named = event
+            .payload
+            .get("referenceRecordId")
+            .and_then(Value::as_str)
+            == Some(&event.record);
         let legal = event.version == version
             && match change {
                 Some("created") => content.is_none() && named,
@@ -714,8 +717,10 @@ fn collapse(value: &str) -> String {
 /// keys in number order, then the rest as jsonb orders them, by byte length
 /// and then bytes.
 fn members(map: &Map<String, Value>) -> Vec<(&str, &Value)> {
-    let mut members: Vec<(&str, &Value)> =
-        map.iter().map(|(key, value)| (key.as_str(), value)).collect();
+    let mut members: Vec<(&str, &Value)> = map
+        .iter()
+        .map(|(key, value)| (key.as_str(), value))
+        .collect();
     members.sort_by(|left, right| {
         indexes_first(left.0, right.0).unwrap_or_else(|| {
             (left.0.len(), left.0.as_bytes()).cmp(&(right.0.len(), right.0.as_bytes()))
@@ -757,9 +762,8 @@ fn canonical(value: &Value, collation: Collation, out: &mut String) {
             let mut members = members(map);
             members.sort_by(|left, right| collation.compare(left.0, right.0));
             // The rebuilt object lists its array-index keys first again.
-            members.sort_by(|left, right| {
-                indexes_first(left.0, right.0).unwrap_or(Ordering::Equal)
-            });
+            members
+                .sort_by(|left, right| indexes_first(left.0, right.0).unwrap_or(Ordering::Equal));
             out.push('{');
             for (at, (key, entry)) in members.into_iter().enumerate() {
                 if at > 0 {
@@ -845,13 +849,17 @@ fn snapshot(
         ),
         (
             "templateTargetId",
-            Some(nullable(template.and_then(|template| template.2.as_deref()))),
+            Some(nullable(
+                template.and_then(|template| template.2.as_deref()),
+            )),
         ),
         ("resolverVersion", Some(RESOLVER_VERSION.to_string())),
         ("resolutionStatus", Some(text(identity.status))),
         (
             "missingTokens",
-            Some(list(identity.missing.iter().map(|token| text(token)).collect())),
+            Some(list(
+                identity.missing.iter().map(|token| text(token)).collect(),
+            )),
         ),
         ("resolverInputs", Some(inputs)),
         ("displayAlias", Some(alias)),

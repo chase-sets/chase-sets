@@ -1,0 +1,1042 @@
+{
+  "fields": [
+    {
+      "field_id": "fld_name",
+      "key": "card-name"
+    },
+    {
+      "field_id": "fld_number",
+      "key": "card-number"
+    },
+    {
+      "field_id": "fld_set",
+      "key": "expansion"
+    },
+    {
+      "field_id": "fld_rarity",
+      "key": "rarity"
+    },
+    {
+      "field_id": "fld_other",
+      "key": "other"
+    },
+    {
+      "field_id": "fld_odd",
+      "key": "a.b"
+    },
+    {
+      "field_id": "fld_marker",
+      "key": "marker"
+    },
+    {
+      "field_id": "fld_twin",
+      "key": "twin"
+    }
+  ],
+  "references": [
+    {
+      "reference_record_id": "ref_base",
+      "stream_version": 1,
+      "reference_event": {
+        "type": "catalog.reference-record.created",
+        "data": {
+          "referenceRecordId": "ref_base",
+          "typeKey": "expansion",
+          "key": "base-set",
+          "name": {
+            "defaultLocale": "en",
+            "values": {
+              "en": "Base Set"
+            }
+          },
+          "description": "",
+          "attributes": {
+            "printed-card-count": 102,
+            "a.b": " dotted ",
+            "blank": " ",
+            "nested": {
+              "x": 1
+            }
+          },
+          "relationships": [
+            {
+              "relationshipType": "series",
+              "referenceId": "ref_series"
+            },
+            {
+              "relationshipType": "missing",
+              "referenceId": "ref_none"
+            },
+            {
+              "relationshipType": "twin",
+              "referenceId": "ref_twin"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "reference_record_id": "ref_none_twin",
+      "stream_version": 1,
+      "reference_event": {
+        "type": "catalog.reference-record.created",
+        "data": {
+          "referenceRecordId": "ref_none_twin",
+          "typeKey": "expansion",
+          "key": "twin-b",
+          "name": {
+            "defaultLocale": "en",
+            "values": {
+              "en": "Twin B"
+            }
+          },
+          "description": "",
+          "attributes": {},
+          "relationships": []
+        }
+      }
+    },
+    {
+      "reference_record_id": "ref_series",
+      "stream_version": 1,
+      "reference_event": {
+        "type": "catalog.reference-record.created",
+        "data": {
+          "referenceRecordId": "ref_series",
+          "typeKey": "series",
+          "key": "original",
+          "name": {
+            "defaultLocale": "ja",
+            "values": {
+              "ja": "旧裏"
+            }
+          },
+          "description": "",
+          "attributes": {},
+          "relationships": [
+            {
+              "relationshipType": "game",
+              "referenceId": "ref_game"
+            },
+            {
+              "relationshipType": "parent",
+              "referenceId": "ref_base"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "reference_record_id": "ref_game",
+      "stream_version": 1,
+      "reference_event": {
+        "type": "catalog.reference-record.created",
+        "data": {
+          "referenceRecordId": "ref_game",
+          "typeKey": "game",
+          "key": "pokemon",
+          "name": {
+            "defaultLocale": "en",
+            "values": {
+              "en": "Old name"
+            }
+          },
+          "description": "",
+          "attributes": {},
+          "relationships": []
+        }
+      }
+    },
+    {
+      "reference_record_id": "ref_game",
+      "stream_version": 2,
+      "reference_event": {
+        "type": "catalog.reference-record.published",
+        "data": {}
+      }
+    },
+    {
+      "reference_record_id": "ref_game",
+      "stream_version": 3,
+      "reference_event": {
+        "type": "catalog.reference-record.revised",
+        "data": {
+          "typeKey": "game",
+          "key": "pokemon-tcg",
+          "name": {
+            "defaultLocale": "en",
+            "values": {
+              "en": "Pokémon TCG"
+            }
+          },
+          "description": {
+            "defaultLocale": "en",
+            "values": {
+              "en": ""
+            }
+          },
+          "attributes": {
+            "maker": "Creatures",
+            "live": true
+          },
+          "relationships": [
+            {
+              "relationshipType": "region",
+              "referenceId": "ref_region"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "reference_record_id": "ref_game",
+      "stream_version": 4,
+      "reference_event": {
+        "type": "catalog.reference-record.deprecated",
+        "data": {}
+      }
+    },
+    {
+      "reference_record_id": "ref_game",
+      "stream_version": 5,
+      "reference_event": {
+        "type": "catalog.reference-record.archived",
+        "data": {}
+      }
+    },
+    {
+      "reference_record_id": "ref_region",
+      "stream_version": 1,
+      "reference_event": {
+        "type": "catalog.reference-record.created",
+        "data": {
+          "referenceRecordId": "ref_region",
+          "typeKey": "region",
+          "key": "jp",
+          "name": {
+            "defaultLocale": "en",
+            "values": {
+              "en": "Japan"
+            }
+          },
+          "description": "",
+          "attributes": {},
+          "relationships": [
+            {
+              "relationshipType": "next",
+              "referenceId": "ref_deep4"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "reference_record_id": "ref_deep4",
+      "stream_version": 1,
+      "reference_event": {
+        "type": "catalog.reference-record.created",
+        "data": {
+          "referenceRecordId": "ref_deep4",
+          "typeKey": "deep",
+          "key": "four",
+          "name": {
+            "defaultLocale": "en",
+            "values": {
+              "en": "Depth four"
+            }
+          },
+          "description": "",
+          "attributes": {},
+          "relationships": [
+            {
+              "relationshipType": "next",
+              "referenceId": "ref_deep5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "reference_record_id": "ref_deep5",
+      "stream_version": 1,
+      "reference_event": {
+        "type": "catalog.reference-record.created",
+        "data": {
+          "referenceRecordId": "ref_deep5",
+          "typeKey": "deeper",
+          "key": "five",
+          "name": {
+            "defaultLocale": "en",
+            "values": {
+              "en": "Depth five"
+            }
+          },
+          "description": "",
+          "attributes": {},
+          "relationships": []
+        }
+      }
+    },
+    {
+      "reference_record_id": "ref_twin",
+      "stream_version": 1,
+      "reference_event": {
+        "type": "catalog.reference-record.created",
+        "data": {
+          "referenceRecordId": "ref_twin",
+          "typeKey": "expansion",
+          "key": "twin",
+          "name": {
+            "defaultLocale": "en",
+            "values": {
+              "en": "Twin"
+            }
+          },
+          "description": "",
+          "attributes": {},
+          "relationships": [
+            {
+              "relationshipType": "series",
+              "referenceId": "ref_series"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "templates": [
+    {
+      "key": "fallback",
+      "target_kind": "global",
+      "target_id": null,
+      "priority": -5,
+      "title_template": "{item.title} {reference.nope}",
+      "subtitle_template": "{item.subtitle}",
+      "required_field_keys": [
+        "other"
+      ]
+    },
+    {
+      "key": "blueprint-default",
+      "target_kind": "blueprint",
+      "target_id": "bp_card",
+      "priority": 10,
+      "title_template": "{field.card-name} {field.card-number}[/{reference.expansion.attributes.printed-card-count}]",
+      "subtitle_template": " {reference.series.relationship.game.name} : {reference.series} ,{field.rarity}[ ({field.nope})]",
+      "required_field_keys": [
+        "card-name",
+        "card-number",
+        "expansion"
+      ]
+    },
+    {
+      "key": "blueprint-missing",
+      "target_kind": "blueprint",
+      "target_id": "bp_missing",
+      "priority": 10,
+      "title_template": "{item.title}",
+      "subtitle_template": null,
+      "required_field_keys": [
+        "zeta",
+        "Éclair",
+        "alpha",
+        "alpha",
+        "eclair"
+      ]
+    },
+    {
+      "key": "blueprint-worse",
+      "target_kind": "blueprint",
+      "target_id": "bp_missing",
+      "priority": 9,
+      "title_template": "{item.title}",
+      "subtitle_template": null,
+      "required_field_keys": [
+        "unused"
+      ]
+    },
+    {
+      "key": "category",
+      "target_kind": "category",
+      "target_id": "cat_b",
+      "priority": 0,
+      "title_template": "[{field.card-name}] {nope} { reference.expansion.key } {}[]",
+      "subtitle_template": "/ : {field.a.b} ,,",
+      "required_field_keys": []
+    },
+    {
+      "key": "a-category",
+      "target_kind": "category",
+      "target_id": "cat_c",
+      "priority": 3,
+      "title_template": "A {item.title}",
+      "subtitle_template": null,
+      "required_field_keys": []
+    },
+    {
+      "key": "B-category",
+      "target_kind": "category",
+      "target_id": "cat_c",
+      "priority": 3,
+      "title_template": "B {item.title}",
+      "subtitle_template": null,
+      "required_field_keys": []
+    },
+    {
+      "key": "record-shallow",
+      "target_kind": "reference-record",
+      "target_id": "ref_series",
+      "priority": 999,
+      "title_template": "shallow {reference.deep} {reference.region.name} {reference.deeper}",
+      "subtitle_template": null,
+      "required_field_keys": [
+        "marker"
+      ]
+    },
+    {
+      "key": "record-direct",
+      "target_kind": "reference-record",
+      "target_id": "ref_twin",
+      "priority": 0,
+      "title_template": "{reference.expansion.name}|{reference.expansion.relationship.series.relationship.game.attributes.live}|{reference.expansion.relationship.series.relationship.parent}",
+      "subtitle_template": null,
+      "required_field_keys": [
+        "twin"
+      ]
+    },
+    {
+      "key": "item",
+      "target_kind": "catalog-item",
+      "target_id": "i_item",
+      "priority": 0,
+      "title_template": "[{field.card-name}/{field.card-number}]",
+      "subtitle_template": "{field.rarity}",
+      "required_field_keys": []
+    },
+    {
+      "key": "unknown-kind",
+      "target_kind": "planet",
+      "target_id": null,
+      "priority": 9000000,
+      "title_template": "{item.title}",
+      "subtitle_template": null,
+      "required_field_keys": []
+    }
+  ],
+  "itemAliases": [
+    {
+      "alias_language_code": "en",
+      "alias_type": "official-equivalent",
+      "confidence": "high",
+      "review_status": "accepted",
+      "normalized_alias_text": "cacnea",
+      "catalog_item_id": "i_alias",
+      "alias_text": " Cacnea "
+    },
+    {
+      "alias_language_code": "en",
+      "alias_type": "name-equivalent",
+      "confidence": "exact",
+      "review_status": "accepted",
+      "normalized_alias_text": "exact",
+      "catalog_item_id": "i_alias",
+      "alias_text": "Exact"
+    },
+    {
+      "alias_language_code": "en",
+      "alias_type": "romanization",
+      "confidence": "exact",
+      "review_status": "accepted",
+      "normalized_alias_text": "roman",
+      "catalog_item_id": "i_alias",
+      "alias_text": "Roman"
+    },
+    {
+      "alias_language_code": "en",
+      "alias_type": "name-equivalent",
+      "confidence": "exact",
+      "review_status": "accepted",
+      "normalized_alias_text": "unused",
+      "catalog_item_id": "i_alias_ja",
+      "alias_text": "Unused"
+    },
+    {
+      "alias_language_code": "en",
+      "alias_type": "name-equivalent",
+      "confidence": "manual",
+      "review_status": "accepted",
+      "normalized_alias_text": "éclair",
+      "catalog_item_id": "i_order",
+      "alias_text": "éclair"
+    },
+    {
+      "alias_language_code": "en",
+      "alias_type": "name-equivalent",
+      "confidence": "manual",
+      "review_status": "accepted",
+      "normalized_alias_text": "zed",
+      "catalog_item_id": "i_order",
+      "alias_text": "Zed"
+    },
+    {
+      "alias_language_code": " EN-us ",
+      "alias_type": "name-equivalent",
+      "confidence": "manual",
+      "review_status": "accepted",
+      "normalized_alias_text": "eclair",
+      "catalog_item_id": "i_order",
+      "alias_text": "Eclair"
+    },
+    {
+      "alias_language_code": "en",
+      "alias_type": "name-equivalent",
+      "confidence": "generated",
+      "review_status": "accepted",
+      "normalized_alias_text": "guess",
+      "catalog_item_id": "i_order",
+      "alias_text": "Guess"
+    },
+    {
+      "alias_language_code": "fr",
+      "alias_type": "name-equivalent",
+      "confidence": "exact",
+      "review_status": "accepted",
+      "normalized_alias_text": "autre",
+      "catalog_item_id": "i_order",
+      "alias_text": "Autre"
+    }
+  ],
+  "referenceAliases": [
+    {
+      "alias_language_code": "en",
+      "alias_type": "series-equivalent",
+      "confidence": "manual",
+      "review_status": "accepted",
+      "normalized_alias_text": "original series",
+      "reference_record_id": "ref_series",
+      "alias_text": "Original Series"
+    },
+    {
+      "alias_language_code": "en",
+      "alias_type": "set-equivalent",
+      "confidence": "exact",
+      "review_status": "accepted",
+      "normalized_alias_text": "base set",
+      "reference_record_id": "ref_base",
+      "alias_text": "Base Set"
+    }
+  ],
+  "items": [
+    {
+      "catalog_item_id": "i_none",
+      "language_code": "en",
+      "title": "  Bare  ",
+      "subtitle": "  spare ",
+      "blueprint_id": "bp_unknown",
+      "field_values": [],
+      "category_ids": []
+    },
+    {
+      "catalog_item_id": "i_card",
+      "language_code": "en",
+      "title": "Title i_card",
+      "subtitle": null,
+      "blueprint_id": "bp_card",
+      "field_values": [
+        {
+          "fieldId": "fld_name",
+          "value": {
+            "defaultLocale": "en",
+            "values": {
+              "en": " Charizard "
+            }
+          }
+        },
+        {
+          "fieldId": "fld_number",
+          "value": 4
+        },
+        {
+          "fieldId": "fld_set",
+          "value": {
+            "referenceId": "ref_base"
+          }
+        },
+        {
+          "fieldId": "fld_rarity",
+          "value": "Rare  Holo"
+        }
+      ],
+      "category_ids": []
+    },
+    {
+      "catalog_item_id": "i_card_snake",
+      "language_code": " EN-GB ",
+      "title": "Title i_card_snake",
+      "subtitle": null,
+      "blueprint_id": "bp_card",
+      "field_values": [
+        {
+          "fieldId": "fld_name",
+          "value": {
+            "values": {
+              "9": "nine",
+              "10": null,
+              "aa": "x",
+              "b": "y"
+            }
+          }
+        },
+        {
+          "fieldId": "fld_number",
+          "value": false
+        },
+        {
+          "fieldId": "fld_set",
+          "value": {
+            "reference_record_id": "ref_base",
+            "referenceId": null
+          }
+        },
+        {
+          "fieldId": "fld_other",
+          "value": {
+            "referenceId": "ref_series"
+          }
+        }
+      ],
+      "category_ids": []
+    },
+    {
+      "catalog_item_id": "i_missing",
+      "language_code": "en",
+      "title": "Title i_missing",
+      "subtitle": null,
+      "blueprint_id": "bp_missing",
+      "field_values": [
+        {
+          "fieldId": "zeta",
+          "value": "  "
+        },
+        {
+          "fieldId": "alpha"
+        }
+      ],
+      "category_ids": []
+    },
+    {
+      "catalog_item_id": "i_category",
+      "language_code": "en",
+      "title": "Title i_category",
+      "subtitle": null,
+      "blueprint_id": null,
+      "field_values": [
+        {
+          "fieldId": "fld_odd",
+          "value": "dots"
+        },
+        {
+          "fieldId": "fld_set",
+          "value": {
+            "referenceId": "ref_absent"
+          }
+        }
+      ],
+      "category_ids": [
+        "cat_z",
+        "Cat_a",
+        "cat_b",
+        5
+      ]
+    },
+    {
+      "catalog_item_id": "i_tie",
+      "language_code": "en",
+      "title": "Title i_tie",
+      "subtitle": null,
+      "blueprint_id": null,
+      "field_values": [],
+      "category_ids": [
+        "cat_c"
+      ]
+    },
+    {
+      "catalog_item_id": "i_deep",
+      "language_code": "en",
+      "title": "Title i_deep",
+      "subtitle": null,
+      "blueprint_id": null,
+      "field_values": [
+        {
+          "fieldId": "fld_marker",
+          "value": "x"
+        },
+        {
+          "fieldId": "fld_set",
+          "value": {
+            "referenceId": "ref_base"
+          }
+        }
+      ],
+      "category_ids": []
+    },
+    {
+      "catalog_item_id": "i_shallow",
+      "language_code": "en",
+      "title": "Title i_shallow",
+      "subtitle": null,
+      "blueprint_id": null,
+      "field_values": [
+        {
+          "fieldId": "fld_marker",
+          "value": "x"
+        },
+        {
+          "fieldId": "fld_set",
+          "value": {
+            "referenceId": "ref_base"
+          }
+        },
+        {
+          "fieldId": "fld_other",
+          "value": {
+            "referenceId": "ref_series"
+          }
+        }
+      ],
+      "category_ids": []
+    },
+    {
+      "catalog_item_id": "i_twin",
+      "language_code": "en",
+      "title": "Title i_twin",
+      "subtitle": null,
+      "blueprint_id": null,
+      "field_values": [
+        {
+          "fieldId": "fld_twin",
+          "value": true
+        },
+        {
+          "fieldId": "fld_set",
+          "value": {
+            "referenceId": "ref_twin"
+          }
+        },
+        {
+          "fieldId": "fld_other",
+          "value": {
+            "referenceId": "ref_none_twin"
+          }
+        }
+      ],
+      "category_ids": []
+    },
+    {
+      "catalog_item_id": "i_item",
+      "language_code": "en",
+      "title": "Title i_item",
+      "subtitle": null,
+      "blueprint_id": "bp_card",
+      "field_values": [
+        {
+          "fieldId": "fld_rarity",
+          "value": [
+            "list"
+          ]
+        }
+      ],
+      "category_ids": []
+    },
+    {
+      "catalog_item_id": "i_alias",
+      "language_code": "en",
+      "title": "サボネア",
+      "subtitle": null,
+      "blueprint_id": null,
+      "field_values": [],
+      "category_ids": []
+    },
+    {
+      "catalog_item_id": "i_alias_ja",
+      "language_code": "ja",
+      "title": "サボネア",
+      "subtitle": "sub",
+      "blueprint_id": null,
+      "field_values": [
+        {
+          "fieldId": "fld_other",
+          "value": "set"
+        }
+      ],
+      "category_ids": []
+    },
+    {
+      "catalog_item_id": "i_order",
+      "language_code": "en-US",
+      "title": "Title i_order",
+      "subtitle": null,
+      "blueprint_id": null,
+      "field_values": [],
+      "category_ids": []
+    },
+    {
+      "catalog_item_id": "i_hash",
+      "language_code": "en",
+      "title": "Title i_hash",
+      "subtitle": "Quote \" and \\ and  ",
+      "blueprint_id": null,
+      "field_values": [
+        {
+          "fieldId": "z",
+          "value": {
+            "9": [
+              {
+                "b": 1,
+                "B": 2,
+                "a": {
+                  "2": 2,
+                  "02": 1
+                }
+              }
+            ],
+            "10": 1,
+            "é": 1.5e+21,
+            "ez": -0.1,
+            "e": null,
+            "4294967295": 0
+          }
+        },
+        {
+          "fieldId": "Z",
+          "value": 1e-7
+        },
+        {
+          "fieldId": "a-b",
+          "value": null
+        },
+        {
+          "fieldId": "ab",
+          "value": ""
+        },
+        {
+          "fieldId": "a b"
+        }
+      ],
+      "category_ids": [
+        "b",
+        "B",
+        "a",
+        "10",
+        "9"
+      ]
+    }
+  ],
+  "expected": [
+    {
+      "catalogItemId": "i_none",
+      "languageCode": "en",
+      "title": "  Bare  ",
+      "subtitle": "spare",
+      "templateKey": null,
+      "templateTargetKind": null,
+      "templateTargetId": null,
+      "resolverVersion": 3,
+      "resolutionStatus": "degraded",
+      "missingTokens": [
+        "other"
+      ],
+      "hash": "a0f02a42fbd5938dc2a40f03e5e5eefe6b5fa26803119e18b12693c9e6d1ba7a"
+    },
+    {
+      "catalogItemId": "i_card",
+      "languageCode": "en",
+      "title": "Charizard 4",
+      "subtitle": "Pokémon TCG: Original Series (旧裏), Rare Holo ()",
+      "templateKey": "blueprint-default",
+      "templateTargetKind": "blueprint",
+      "templateTargetId": "bp_card",
+      "resolverVersion": 3,
+      "resolutionStatus": "resolved",
+      "missingTokens": [],
+      "hash": "b5352b883de76e0c1e544534cdbb16e81cd8752ec4e68dee906117dc915b72de"
+    },
+    {
+      "catalogItemId": "i_card_snake",
+      "languageCode": "en-gb",
+      "title": "nine false",
+      "subtitle": "Pokémon TCG: Original Series (旧裏), ()",
+      "templateKey": "blueprint-default",
+      "templateTargetKind": "blueprint",
+      "templateTargetId": "bp_card",
+      "resolverVersion": 3,
+      "resolutionStatus": "resolved",
+      "missingTokens": [],
+      "hash": "71ca85ded919e56db454aa8109d959d1b0ffe9d215f06a117ee4f0ecc468cd42"
+    },
+    {
+      "catalogItemId": "i_missing",
+      "languageCode": "en",
+      "title": "Title i_missing",
+      "subtitle": null,
+      "templateKey": null,
+      "templateTargetKind": null,
+      "templateTargetId": null,
+      "resolverVersion": 3,
+      "resolutionStatus": "degraded",
+      "missingTokens": [
+        "alpha",
+        "eclair",
+        "Éclair",
+        "zeta"
+      ],
+      "hash": "6e1dd91ab863d32df0fbc216fa1ae786b94847f203062d1df72adde1842f71e2"
+    },
+    {
+      "catalogItemId": "i_category",
+      "languageCode": "en",
+      "title": "{}[]",
+      "subtitle": "dots,",
+      "templateKey": "category",
+      "templateTargetKind": "category",
+      "templateTargetId": "cat_b",
+      "resolverVersion": 3,
+      "resolutionStatus": "degraded",
+      "missingTokens": [
+        "nope",
+        "reference.expansion.key"
+      ],
+      "hash": "1c353b861e1c231ec5bf5b300fd97469398844ab71871f984f89c62e46078037"
+    },
+    {
+      "catalogItemId": "i_tie",
+      "languageCode": "en",
+      "title": "A Title i_tie",
+      "subtitle": null,
+      "templateKey": "a-category",
+      "templateTargetKind": "category",
+      "templateTargetId": "cat_c",
+      "resolverVersion": 3,
+      "resolutionStatus": "resolved",
+      "missingTokens": [],
+      "hash": "a9781f671ef16508469e4dcb00f24bc716335f15a7a62b9a099d4736267ced5f"
+    },
+    {
+      "catalogItemId": "i_deep",
+      "languageCode": "en",
+      "title": "shallow Depth four Japan",
+      "subtitle": null,
+      "templateKey": "record-shallow",
+      "templateTargetKind": "reference-record",
+      "templateTargetId": "ref_series",
+      "resolverVersion": 3,
+      "resolutionStatus": "degraded",
+      "missingTokens": [
+        "reference.deeper"
+      ],
+      "hash": "13e8afd4c1dbf9e46166a647abe3c4fb7314102b90ddc03fa9d3636c4e4643d3"
+    },
+    {
+      "catalogItemId": "i_shallow",
+      "languageCode": "en",
+      "title": "shallow Depth four Japan Depth five",
+      "subtitle": null,
+      "templateKey": "record-shallow",
+      "templateTargetKind": "reference-record",
+      "templateTargetId": "ref_series",
+      "resolverVersion": 3,
+      "resolutionStatus": "resolved",
+      "missingTokens": [],
+      "hash": "a003939221643edd88a3eabd11a974faa3615446410c7fbcb57ff98f4b047e7a"
+    },
+    {
+      "catalogItemId": "i_twin",
+      "languageCode": "en",
+      "title": "Base Set||",
+      "subtitle": null,
+      "templateKey": "record-direct",
+      "templateTargetKind": "reference-record",
+      "templateTargetId": "ref_twin",
+      "resolverVersion": 3,
+      "resolutionStatus": "degraded",
+      "missingTokens": [
+        "reference.expansion.relationship.series.relationship.game.attributes.live",
+        "reference.expansion.relationship.series.relationship.parent"
+      ],
+      "hash": "52d3063cccf3fe4cb18e1d58b5638bbb3419a0905edd60fadb468d4f500e358b"
+    },
+    {
+      "catalogItemId": "i_item",
+      "languageCode": "en",
+      "title": "Title i_item",
+      "subtitle": null,
+      "templateKey": "item",
+      "templateTargetKind": "catalog-item",
+      "templateTargetId": "i_item",
+      "resolverVersion": 3,
+      "resolutionStatus": "resolved",
+      "missingTokens": [],
+      "hash": "76fc4a9951ff544186c2ca7ed1c36fdddabe7d297be69d0ed6f3e36fb2b80b4b"
+    },
+    {
+      "catalogItemId": "i_alias",
+      "languageCode": "en",
+      "title": "Cacnea (サボネア)",
+      "subtitle": null,
+      "templateKey": null,
+      "templateTargetKind": null,
+      "templateTargetId": null,
+      "resolverVersion": 3,
+      "resolutionStatus": "degraded",
+      "missingTokens": [
+        "other"
+      ],
+      "hash": "a5e0b5bc63be433ed029a5b9f34d0f73e898d0bb86d77c4abd5e01fe7d70bca4"
+    },
+    {
+      "catalogItemId": "i_alias_ja",
+      "languageCode": "ja",
+      "title": "サボネア",
+      "subtitle": "sub",
+      "templateKey": "fallback",
+      "templateTargetKind": "global",
+      "templateTargetId": null,
+      "resolverVersion": 3,
+      "resolutionStatus": "degraded",
+      "missingTokens": [
+        "reference.nope"
+      ],
+      "hash": "8ee5c108384a268b036f9a41c6f6806834c2b6b881c00f3de6691da9bddf1fd3"
+    },
+    {
+      "catalogItemId": "i_order",
+      "languageCode": "en-us",
+      "title": "Eclair (Title i_order)",
+      "subtitle": null,
+      "templateKey": null,
+      "templateTargetKind": null,
+      "templateTargetId": null,
+      "resolverVersion": 3,
+      "resolutionStatus": "degraded",
+      "missingTokens": [
+        "other"
+      ],
+      "hash": "38e5155641e7c2873ba1e9711474d058334079fd01f7dfcf889209dc61d37fba"
+    },
+    {
+      "catalogItemId": "i_hash",
+      "languageCode": "en",
+      "title": "Title i_hash",
+      "subtitle": "Quote \" and \\ and",
+      "templateKey": null,
+      "templateTargetKind": null,
+      "templateTargetId": null,
+      "resolverVersion": 3,
+      "resolutionStatus": "degraded",
+      "missingTokens": [
+        "other"
+      ],
+      "hash": "c7b9f63f918482e6ce9cd08bc33fa13facdf785af408d80058bd7712015f5dd4"
+    }
+  ]
+}

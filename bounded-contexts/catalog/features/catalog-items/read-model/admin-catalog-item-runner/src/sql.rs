@@ -30,13 +30,17 @@ pub const PAGE_VERSIONS_SQL: &str = r#"
     WHERE catalog_item_id = ANY($1)
   "#;
 /// The pages of items with no row.
-pub const DELETE_LIST_PAGES_SQL: &str = r#"DELETE FROM catalog_admin_catalog_item_list_pages WHERE catalog_item_id = ANY($1)"#;
+pub const DELETE_LIST_PAGES_SQL: &str =
+    r#"DELETE FROM catalog_admin_catalog_item_list_pages WHERE catalog_item_id = ANY($1)"#;
 /// See `DELETE_LIST_PAGES_SQL`.
-pub const DELETE_DETAIL_PAGES_SQL: &str = r#"DELETE FROM catalog_admin_catalog_item_detail_pages WHERE catalog_item_id = ANY($1)"#;
+pub const DELETE_DETAIL_PAGES_SQL: &str =
+    r#"DELETE FROM catalog_admin_catalog_item_detail_pages WHERE catalog_item_id = ANY($1)"#;
 /// A removed draft's pages.
-pub const REMOVE_LIST_PAGE_SQL: &str = r#"DELETE FROM catalog_admin_catalog_item_list_pages WHERE catalog_item_id = $1"#;
+pub const REMOVE_LIST_PAGE_SQL: &str =
+    r#"DELETE FROM catalog_admin_catalog_item_list_pages WHERE catalog_item_id = $1"#;
 /// See `REMOVE_LIST_PAGE_SQL`.
-pub const REMOVE_DETAIL_PAGE_SQL: &str = r#"DELETE FROM catalog_admin_catalog_item_detail_pages WHERE catalog_item_id = $1"#;
+pub const REMOVE_DETAIL_PAGE_SQL: &str =
+    r#"DELETE FROM catalog_admin_catalog_item_detail_pages WHERE catalog_item_id = $1"#;
 /// `upsertCatalogAdminCatalogItemListPages`.
 pub const LIST_UPSERT_SQL: &str = r#"INSERT INTO catalog_admin_catalog_item_list_pages (
       catalog_item_id,
@@ -249,11 +253,14 @@ pub const DETAIL_UPSERT_SQL: &str = r#"INSERT INTO catalog_admin_catalog_item_de
       source_stream_version = EXCLUDED.source_stream_version
     WHERE catalog_admin_catalog_item_detail_pages.source_stream_version <= EXCLUDED.source_stream_version"#;
 /// `findCatalogItemIdsByField`.
-pub const BY_FIELD_SQL: &str = r#"SELECT catalog_item_id FROM catalog_items WHERE field_values @> $1::jsonb"#;
+pub const BY_FIELD_SQL: &str =
+    r#"SELECT catalog_item_id FROM catalog_items WHERE field_values @> $1::jsonb"#;
 /// `findCatalogItemIdsByBlueprint`.
-pub const BY_BLUEPRINT_SQL: &str = r#"SELECT catalog_item_id FROM catalog_items WHERE blueprint_id = $1"#;
+pub const BY_BLUEPRINT_SQL: &str =
+    r#"SELECT catalog_item_id FROM catalog_items WHERE blueprint_id = $1"#;
 /// `findCatalogItemIdsByCategory`.
-pub const BY_CATEGORY_SQL: &str = r#"SELECT catalog_item_id FROM catalog_items WHERE category_ids @> $1::jsonb"#;
+pub const BY_CATEGORY_SQL: &str =
+    r#"SELECT catalog_item_id FROM catalog_items WHERE category_ids @> $1::jsonb"#;
 /// `findCatalogItemIdsByReferenceRecords`.
 pub const BY_REFERENCES_SQL: &str = r#"WITH reference_frontier AS (
        SELECT reference_record_id, ordinal
@@ -315,7 +322,8 @@ pub const ENQUEUE_SQL: &str = r#"INSERT INTO catalog_item_display_identity_recom
        updated_at = now(),
        completed_at = NULL"#;
 /// `enqueueAllCatalogItemDisplayIdentityRecomputeWork`'s items.
-pub const ALL_ITEMS_SQL: &str = r#"SELECT catalog_item_id FROM catalog_items ORDER BY catalog_item_id ASC"#;
+pub const ALL_ITEMS_SQL: &str =
+    r#"SELECT catalog_item_id FROM catalog_items ORDER BY catalog_item_id ASC"#;
 /// `persistDisplayIdentities`.
 pub const PERSIST_IDENTITIES_SQL: &str = r#"INSERT INTO catalog_item_display_identities (
        catalog_item_id,
@@ -430,14 +438,12 @@ FROM catalog_external_catalog_item_references
 WHERE catalog_item_id = ANY($1)
 ORDER BY catalog_item_id ASC, provider_key ASC, external_key ASC"#;
 /// `loadCatalogItemSourceHistory`.
-pub const ITEM_HISTORY_SQL: &str =
-    r#"SELECT event_id::text, event_type, payload::text, stream_version::bigint
+pub const ITEM_HISTORY_SQL: &str = r#"SELECT event_id::text, event_type, payload::text, stream_version::bigint
 FROM event_store_events
 WHERE stream_id = $1 AND stream_version <= $2::bigint
 ORDER BY stream_version ASC"#;
 /// The admin pages' `loadReferenceRecordRows`: the projected records.
-pub const PAGE_REFERENCES_SQL: &str =
-    r#"SELECT reference_record_id, type_key, key, name, attributes::text, relationships::text, status
+pub const PAGE_REFERENCES_SQL: &str = r#"SELECT reference_record_id, type_key, key, name, attributes::text, relationships::text, status
 FROM catalog_reference_records
 WHERE reference_record_id = ANY($1)"#;
 /// The display identity's `loadReferenceRecordRows`: the records' events.

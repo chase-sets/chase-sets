@@ -188,9 +188,9 @@ pub fn detail(
     let name = |names: &HashMap<String, String>, id: &str| {
         names.get(id).cloned().unwrap_or_else(|| id.to_owned())
     };
-    let blueprint = item.blueprint.named().map(
-        |id| js::stringify(&json!({ "blueprintId": id, "name": name(&names.blueprints, id) })),
-    );
+    let blueprint = item.blueprint.named().map(|id| {
+        js::stringify(&json!({ "blueprintId": id, "name": name(&names.blueprints, id) }))
+    });
     let fields = item.fields.iter().map(|entry| {
         let value = entry.value.as_ref();
         let held = reference_id(value).and_then(|id| records.get(id));
