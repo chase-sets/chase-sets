@@ -253,7 +253,13 @@ async function checkpoint(db: PgQueryable, group: GroupName) {
 // appender's own: an id must have the store's shape and an event one time.
 async function events(db: PgQueryable) {
   return (
-    await db.query<{ stream_id: string; event_type: string; payload: string; trace_id: string | null }>(
+    await db.query<{
+      global_position: string;
+      stream_id: string;
+      event_type: string;
+      payload: string;
+      trace_id: string | null;
+    }>(
       `SELECT global_position,stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,
         payload::text AS payload,metadata::text AS metadata,performed_by_user_id,for_account_id,trace_id,span_id,
         parent_span_id,trace_state,event_id ~ '^evt_[0-9A-HJKMNP-TV-Z]{26}$' AS minted,occurred_at=recorded_at AS one_time,
