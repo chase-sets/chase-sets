@@ -456,6 +456,8 @@ describeDb("channel package lifecycle (hosted DB)", () => {
         shipping();
         await vi.waitFor(
           async () => {
+            // A transaction keeps the activity it read first.
+            await db.query("SELECT pg_stat_clear_snapshot()");
             const { rows } = await db.query(
               "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'",
             );
