@@ -253,6 +253,8 @@ groups! {
         streams: &[];
     "channel-connect" => chase_sets_channels_connection_runner,
         streams: chase_sets_channels_connection_runner::STREAM_PREFIXES;
+    "sync-run" => chase_sets_channels_sync_run_runner,
+        streams: chase_sets_channels_sync_run_runner::STREAM_PREFIXES;
     "checkout-supply" => chase_sets_checkout_inventory_supply_runner,
         streams: &[];
     "checkout-offer" => chase_sets_checkout_offer_standing_runner,
@@ -281,6 +283,8 @@ groups! {
         streams: chase_sets_fulfillment_channel_record_runner::STREAM_PREFIXES;
     "shipment-page" => chase_sets_fulfillment_shipment_page_runner,
         streams: chase_sets_fulfillment_shipment_page_runner::STREAM_PREFIXES;
+    "return-shipment" => chase_sets_fulfillment_return_shipment_runner,
+        streams: chase_sets_fulfillment_return_shipment_runner::STREAM_PREFIXES;
     "inv-catalog" => chase_sets_inventory_catalog_item_runner,
         streams: &[];
     "cart-catalog" => chase_sets_checkout_catalog_item_runner,
@@ -656,6 +660,13 @@ multi_groups! {
             (MARKETPLACE, MARKETPLACE_ORDER, &[]),
             (OPERATORS, OPERATORS_ORDER, &[])
         ];
+    "appeal-interest" => chase_sets_account_appeal_interest_runner,
+        sources: [identity, marketplace],
+        named: Sources,
+        members: [
+            (ACCOUNTS, ACCOUNTS_ORDER, &[]),
+            (LISTINGS, LISTINGS_ORDER, &[])
+        ];
     "compliance-sales" => chase_sets_seller_compliance_sales_runner,
         sources: [ordering, payments],
         named: Sources,
@@ -685,6 +696,12 @@ multi_groups! {
         members: [
             (SIGNUPS, SIGNUPS_ORDER, chase_sets_public_presence_waitlist_email_runner::SIGNUP_STREAM_PREFIXES),
             (ACCOUNTS, ACCOUNTS_ORDER, chase_sets_public_presence_waitlist_email_runner::ACCOUNT_STREAM_PREFIXES)
+        ];
+    "account-page" => chase_sets_marketplace_account_page_runner,
+        sources: [identity, marketplace],
+        members: [
+            (IDENTITY, IDENTITY_ORDER, &[]),
+            (MARKETPLACE, MARKETPLACE_ORDER, chase_sets_marketplace_account_page_runner::MARKETPLACE_STREAM_PREFIXES)
         ];
 }
 

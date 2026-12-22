@@ -110,6 +110,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-account-appeal-interest-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chase-sets-reported-content-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-account-appeal-runner"
 version = "0.1.0"
 dependencies = [
@@ -457,6 +469,19 @@ dependencies = [
  "bytes",
  "chase-sets-projection-runner",
  "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-channels-sync-run-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
  "url",
@@ -964,6 +989,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-fulfillment-return-shipment-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-fulfillment-shipment-email-runner"
 version = "0.1.0"
 dependencies = [
@@ -1281,6 +1318,20 @@ dependencies = [
  "rustls",
  "tokio-postgres",
  "tokio-postgres-rustls",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-marketplace-account-page-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-marketplace-offer-runner",
+ "chase-sets-projection-runner",
+ "chase-sets-review-scoring-facts",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
  "url",
 ]
 
@@ -1631,6 +1682,7 @@ dependencies = [
 name = "chase-sets-platform-worker"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-account-appeal-interest-runner",
  "chase-sets-account-appeal-runner",
  "chase-sets-auth-identity-account-capability-runner",
  "chase-sets-auth-identity-account-runner",
@@ -1660,6 +1712,7 @@ dependencies = [
  "chase-sets-channel-fulfillment-item-facts-runner",
  "chase-sets-channel-publication-facts-runner",
  "chase-sets-channels-connection-runner",
+ "chase-sets-channels-sync-run-runner",
  "chase-sets-checkout-cart-runner",
  "chase-sets-checkout-catalog-item-runner",
  "chase-sets-checkout-inventory-supply-runner",
@@ -1695,6 +1748,7 @@ dependencies = [
  "chase-sets-event-core-postgres-read-model",
  "chase-sets-fulfillment-account-runner",
  "chase-sets-fulfillment-channel-record-runner",
+ "chase-sets-fulfillment-return-shipment-runner",
  "chase-sets-fulfillment-shipment-email-runner",
  "chase-sets-fulfillment-shipment-page-runner",
  "chase-sets-identity-account-runner",
@@ -1719,6 +1773,7 @@ dependencies = [
  "chase-sets-inventory-storage-location-runner",
  "chase-sets-inventory-turnaround-publication-runner",
  "chase-sets-inventory-turnaround-runner",
+ "chase-sets-marketplace-account-page-runner",
  "chase-sets-marketplace-catalog-item-runner",
  "chase-sets-marketplace-managed-offer-runner",
  "chase-sets-marketplace-offer-payment-authorization-runner",

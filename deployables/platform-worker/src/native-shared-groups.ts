@@ -318,6 +318,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "channel-connection-projection",
     sourceContextName: "channels",
   }),
+  "sync-run": Object.freeze({
+    targetContextName: "channels",
+    projectionName: "tcgplayer-csv-projection",
+    sourceContextName: "channels",
+  }),
   "checkout-supply": Object.freeze({
     targetContextName: "checkout",
     projectionName: "checkout-inventory-supply-projection",
@@ -386,6 +391,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
   "shipment-page": Object.freeze({
     targetContextName: "fulfillment",
     projectionName: "fulfillment-shipment-projection",
+    sourceContextName: "fulfillment",
+  }),
+  "return-shipment": Object.freeze({
+    targetContextName: "fulfillment",
+    projectionName: "fulfillment-return-shipment-projection",
     sourceContextName: "fulfillment",
   }),
   "inv-catalog": Object.freeze({
@@ -782,6 +792,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "reported-content-queue-projection",
     sourceContextNames: Object.freeze(["identity", "marketplace", "platform-operations"] as const),
   }),
+  "appeal-interest": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "account-appeal-interest-projection",
+    sourceContextNames: Object.freeze(["identity", "marketplace"] as const),
+  }),
   "compliance-sales": Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "seller-compliance-sales-projection",
@@ -806,6 +821,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "public-presence",
     projectionName: "public-presence-waitlist-transactional-email-projection",
     sourceContextNames: Object.freeze(["public-presence", "identity"] as const),
+  }),
+  "account-page": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-identity-account-projection",
+    sourceContextNames: Object.freeze(["identity", "marketplace"] as const),
   }),
 } as const);
 
