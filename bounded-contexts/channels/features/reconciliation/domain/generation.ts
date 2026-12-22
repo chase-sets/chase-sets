@@ -166,6 +166,23 @@ export function retainDriftGeneration(
   };
 }
 
+/** Open listing differences kept for the seller at once. The rest are counted and take their turn as these close. */
+const OPEN_LISTING_DIFFERENCES_KEPT = 5_000;
+
+/** Decides which open listing differences a run keeps: those the seller already has first, then new ones while they fit. */
+export function openListingDifferenceKeeper(
+  previous: RetainedDriftGeneration | null,
+  limit = OPEN_LISTING_DIFFERENCES_KEPT,
+): (identity: string) => boolean {
+  const kept = new Set(
+    previous?.members
+      .filter((member) => member.identity.startsWith("listing:") && member.settlement === "open")
+      .map((member) => member.identity),
+  );
+  let room = limit - kept.size;
+  return (identity) => kept.has(identity) || room-- > 0;
+}
+
 function generationFingerprint(generation: number, members: readonly DriftGenerationMember[]): string {
   return createHash("sha256")
     .update(

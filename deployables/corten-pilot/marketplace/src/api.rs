@@ -10553,6 +10553,8 @@ pub struct ListingDifferences {
     pub total: u64,
     /// Listings and sales on the channel that match nothing here, which no answer settles.
     pub other_count: u64,
+    /// The newest comparison could not cover every listing.
+    pub incomplete: bool,
     pub rows: Vec<ListingDifference>,
 }
 

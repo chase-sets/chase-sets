@@ -34,8 +34,13 @@ export async function readListingDifferences(
   db: PgQueryable,
   input: Readonly<{ accountId: string; connectionId: string }>,
 ): Promise<ListingDifferences | null> {
-  const source = await db.query<{ provider_key: string; compared_at: Date | string | null; other_count: number }>(
-    `SELECT connection.provider_key,run.updated_at AS compared_at,
+  const source = await db.query<{
+    provider_key: string;
+    compared_at: Date | string | null;
+    incomplete: boolean;
+    other_count: number;
+  }>(
+    `SELECT connection.provider_key,run.updated_at AS compared_at,COALESCE((run.counts->>'sourceUnavailable')::int>0,false) AS incomplete,
        (SELECT count(*)::int FROM jsonb_array_elements(run.drift_generation->'members') AS member
         WHERE ${openDifferenceMemberSql} AND member->>'kind'='structural') AS other_count
      FROM channel_connections AS connection
@@ -77,6 +82,7 @@ export async function readListingDifferences(
     comparedAt: connection.compared_at === null ? null : new Date(connection.compared_at).toISOString(),
     total: listings.rows[0]?.total ?? 0,
     otherCount: connection.other_count,
+    incomplete: connection.incomplete,
     rows: listings.rows.map(
       (row): ListingDifference => ({
         key: listingDifferenceKey({

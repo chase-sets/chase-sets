@@ -189,6 +189,8 @@ export type ListingDifferences = Readonly<{
   total: number;
   /** Open differences the seller cannot settle by choosing whose values to keep. */
   otherCount: number;
+  /** The newest run could not compare every listing Chase Sets manages here. */
+  incomplete: boolean;
   rows: readonly ListingDifference[];
 }>;
 
