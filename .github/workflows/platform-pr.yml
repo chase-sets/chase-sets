@@ -1181,7 +1181,7 @@ jobs:
         if: ${{ always() && !cancelled() && steps.e2e-producer.outcome != 'skipped' }}
         run: node scripts/ensure-playwright-flake-report.mjs
 
-      - name: Upload Playwright flake report artifact
+      - name: Upload Playwright flake report
         if: ${{ always() && !cancelled() && steps.e2e-producer.outcome != 'skipped' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
