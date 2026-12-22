@@ -19,7 +19,7 @@ import {
   type FeedbackCaseOpenReason,
 } from "../domain";
 import { buildFeedbackCaseProjectionHandlers } from "../read-model/projection";
-import { getFeedbackCaseStreamId, getFeedbackCaseStreamIdByInvitationId } from "../read-model/queries";
+import { getFeedbackCaseStreamId } from "../read-model/queries";
 import { getSubmittedCsatResponseForCase } from "../integrations/csat/submitted-response-source";
 import { buildFeedbackAttentionProjectionHandlers } from "../../attention/read-model/projection";
 
@@ -126,8 +126,11 @@ export function createFeedbackCaseRuntime(deps: FeedbackCaseRuntimeDeps) {
       }>,
       context: EventStoreContext,
     ) => {
-      const streamId = await getFeedbackCaseStreamIdByInvitationId(deps.db, input.invitationId);
-      if (!streamId) return null;
+      // Read from the case's own stream: its page may not have been projected
+      // when the redaction is applied, and a skipped redaction is never retried.
+      const streamId = feedbackCaseStreamId(input.invitationId);
+      const loaded = await repository.load(streamId);
+      if (!loaded.state.feedbackCase) return null;
       const result = await commandHandler({
         streamId,
         context,

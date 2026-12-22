@@ -159,9 +159,9 @@ describeDb("connector Live export shadow batches (issue 12490 criterion 4)", () 
       ["rejected", "tcgplayer_listing_review"],
     ]);
     expect(detail!.held_count).toBe(1);
-    // The seller's message stays as it was.
+    // This catalog does not name the SKU, so the seller is told that rather than asked to wait.
     expect(detail!.rows[0]!.validation_errors[0]).toBe(
-      "We're still matching this TCGplayer listing to the catalog. Check the import again in a few minutes.",
+      "This item isn't in the Chase Sets catalog yet, so it isn't stocked.",
     );
     // An older release that resolves the row leaves the stored code in place; the read no longer counts it.
     await pools.inventory.query(

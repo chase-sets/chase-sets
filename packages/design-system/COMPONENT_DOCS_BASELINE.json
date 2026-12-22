@@ -181,6 +181,7 @@
     "PageSection",
     "PageStepper",
     "PageTransition",
+    "RouterMotionBoundary",
     "Pagination",
     "PasswordInput",
     "PaymentRecoveryPanel",

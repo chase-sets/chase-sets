@@ -29,13 +29,32 @@ describe("route visual contract", () => {
     expect(contract.evidence.routeCoverage.support).toEqual([
       "deployables/corten-pilot/scripts/smoke-market-support.mjs",
     ]);
+    expect(contract.evidence.scriptRequirements).toMatchObject({
+      "deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs": expect.arrayContaining([
+        "page.screenshot",
+        "forcedColors",
+        "reducedMotion",
+      ]),
+      "deployables/corten-pilot/scripts/smoke-seller-workbench.mjs": expect.arrayContaining([
+        "page.screenshot",
+        "forcedColors",
+        "reducedMotion",
+      ]),
+      "deployables/corten-pilot/scripts/smoke-market-support.mjs": expect.arrayContaining([
+        "page.screenshot",
+        "forcedColors",
+        "reducedMotion",
+      ]),
+    });
   });
 
   it("requires executable visual evidence hooks", () => {
     const contract = JSON.parse(
       readFileSync(path.resolve("packages/design-system/ROUTE_VISUAL_CONTRACT.json"), "utf8"),
     );
-    expect(contract.evidence.scriptRequirements).toEqual(["screenshot", "forced-colors", "reduced-motion"]);
+    for (const markers of Object.values(contract.evidence.scriptRequirements)) {
+      expect(markers).toEqual(expect.arrayContaining(["page.screenshot", "forcedColors", "reducedMotion"]));
+    }
   });
 
   it("requires every route to declare its rendered interaction assertions", () => {
