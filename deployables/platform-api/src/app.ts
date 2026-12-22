@@ -87,6 +87,7 @@ import {
   createInventoryHoldCleanupAuthorityForPool,
   createInventoryItemGradedCardAuthority,
   createInventoryCurrentItemAuthority,
+  createInventoryCutoverAuthorityForPool,
 } from "@chase-sets/inventory/server";
 import {
   createOrderingInventoryCleanupAuthorityCapability,
@@ -578,6 +579,7 @@ export function createPlatformApiHost(
             inventoryCurrentItemAuthority: {
               resolve: createInventoryCurrentItemAuthority(inventoryPool).resolveInventoryCurrentItem,
             },
+            readInventoryCutoverHold: createInventoryCutoverAuthorityForPool(inventoryPool).readOutboundHold,
           }
         : {}),
       inventorySavedListImportBatchCreator,

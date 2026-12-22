@@ -1,7 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { withPgTransaction, type PgQueryable } from "@chase-sets/event-core-postgres";
 import { parseGlobalPosition } from "@chase-sets/event-core/storage";
-import { assertAdditionalOutboundHold, resolveConnectionExecutionAdmission } from "../domain/admission";
+import {
+  assertAdditionalOutboundHold,
+  readsAdmittedUnderHold,
+  resolveConnectionExecutionAdmission,
+} from "../domain/admission";
 import {
   OutboundSyncError,
   connectionWideStagedHolds,
@@ -472,13 +476,18 @@ async function reserveClaimedOutboundOperations(
     db,
   );
   assertAdditionalOutboundHold(additionalHold);
-  if (additionalHold.held) return null;
+  // A held connection still claims the reads that let it recover; everything else below is a write.
+  const { held } = additionalHold;
+  const reads = readsAdmittedUnderHold(additionalHold);
+  const claimsLiveExport = reads.liveExport && Boolean(capabilities?.includes("tcgplayer-live-export"));
+  const claimsOrderPull = reads.orderPull && Boolean(capabilities?.includes("tcgplayer-order-pull"));
+  if (held && !claimsLiveExport && !claimsOrderPull) return null;
   const reservationId = `cor_${randomUUID()}`;
   const reservedAt = now();
   const expiresAtMs = Date.parse(reservedAt) + input.leaseMs;
   if (input.maxLeaseExpiresAtMs !== undefined && expiresAtMs >= input.maxLeaseExpiresAtMs) return null;
   const leaseExpiresAt = new Date(expiresAtMs).toISOString();
-  if (canaryGrantId) {
+  if (canaryGrantId && !held) {
     const canary = await reserveReadyToShipCanary(db, {
       connectionId: input.connectionId,
       claimant: input.claimant,
@@ -497,12 +506,13 @@ async function reserveClaimedOutboundOperations(
     reservedAt,
     leaseExpiresAt,
   };
-  if (capabilities && capabilities.includes("tcgplayer-live-export")) {
+  if (claimsLiveExport) {
     const live = await reserveLiveExport(db, { ...reservation, attemptId: `coa_${randomUUID()}` });
     if (live) return { ...reservation, operations: [live] };
   }
   const writeBackKinds = ["tcgplayer-tracking-writeback", "tcgplayer-ship-without-tracking"] as const;
-  const admittedWriteBackKinds = capabilities ? writeBackKinds.filter((kind) => capabilities.includes(kind)) : [];
+  const admittedWriteBackKinds =
+    capabilities && !held ? writeBackKinds.filter((kind) => capabilities.includes(kind)) : [];
   if (admittedWriteBackKinds.length) {
     const writeBack = await reserveTrackingWriteBack(db, {
       ...reservation,
@@ -511,9 +521,11 @@ async function reserveClaimedOutboundOperations(
     });
     if (writeBack) return { ...reservation, operations: [writeBack] };
   }
-  const listingKinds = capabilities
-    ? outboundOperationKinds.filter((kind) => capabilities.includes(kind))
-    : outboundOperationKinds;
+  const listingKinds = held
+    ? []
+    : capabilities
+      ? outboundOperationKinds.filter((kind) => capabilities.includes(kind))
+      : outboundOperationKinds;
   const selected = listingKinds.length
     ? await db.query<OperationRow>(
         `SELECT ${operationColumns.replaceAll(/\b([a-z][a-z0-9_]*)\b/g, "operation.$1")}
@@ -560,7 +572,7 @@ async function reserveClaimedOutboundOperations(
         ],
       )
     : { rows: [] };
-  if (capabilities?.includes("tcgplayer-order-pull")) {
+  if (claimsOrderPull) {
     const pull = await reserveOrderPull(db, dependencies, {
       ...reservation,
       attemptId: `coa_${randomUUID()}`,

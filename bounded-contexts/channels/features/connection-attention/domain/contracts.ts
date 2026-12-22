@@ -60,7 +60,8 @@ export type ChannelConnectionAttention = Readonly<{
   health: readonly ChannelHealthReasonGeneration[];
   manual: ManualAttentionContribution | null;
   orders?: ChannelOrderAttentionPage;
-  drift?: Readonly<{ affectedListingCount: number; hasMore: 0 | 1 }>;
+  /** `observedAt` marks differences that need attention on their own, without an open health reason. */
+  drift?: Readonly<{ affectedListingCount: number; hasMore: 0 | 1; observedAt?: string }>;
   /** The read always sets it; `null` when the connection has no connector work of any kind. */
   connector?: ConnectorAttentionContribution | null;
 }>;
