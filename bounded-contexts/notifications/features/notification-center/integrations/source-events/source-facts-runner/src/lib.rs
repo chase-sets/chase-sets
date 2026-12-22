@@ -1,8 +1,9 @@
 //! The leased Notifications source-facts group: the commerce, support,
 //! customer-feedback and repricing facts of eight other contexts into
 //! Notifications' outbox, each subscription under the group's one lease, with
-//! the group's replay-only recovery and the operator's blocked-stream retry of
-//! any member. No bootstrap, wake, readiness or serving change. Each fact
+//! the group's recovery, which keeps every row, and the operator's
+//! blocked-stream retry of any member. No bootstrap, wake, readiness or serving
+//! change. Each fact
 //! becomes the outbox rows of the incumbent `buildNotifications*ProjectionHandlers`;
 //! an opened support case is also stored for its later facts to route by. See
 //! the README for what it does not cover.
