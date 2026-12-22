@@ -512,13 +512,24 @@ it.skipIf(!config)(
         await leased(c, "identity-founder-number-setup", (ctx) =>
           rebuildProjectionGroup(incumbent(db, source).group, ctx),
         );
+      // The target's events, and those each applied act appended, by their
+      // place in the store. An append that rolls back leaves a gap in the
+      // positions, and the two sides roll back at different steps.
+      const placed = async (db: PgQueryable) => {
+        const appended = await events(db);
+        const places = new Map(appended.map((event, place) => [event.global_position, place]));
+        return {
+          events: appended.map((event, place) => ({ ...event, global_position: place })),
+          outputs: (await outputs(db)).map((positions) => positions?.map((position) => places.get(position) ?? "none")),
+        };
+      };
       async function parity() {
-        const appended = await events(native);
-        expect(appended).toEqual(await events(inc));
-        for (const event of appended) expect(event).toMatchObject({ minted: true, one_time: true });
+        const appended = await placed(native);
+        expect(appended).toEqual(await placed(inc));
+        expect(appended.outputs.flat()).not.toContain("none");
+        for (const event of appended.events) expect(event).toMatchObject({ minted: true, one_time: true });
         expect(await heads(native)).toEqual(await heads(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
-        expect(await outputs(native)).toEqual(await outputs(inc));
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
         expect((await checkpoint(native))?.pos).toEqual((await checkpoint(inc))?.pos);
         expect(await counts(native)).toEqual(await counts(inc));
