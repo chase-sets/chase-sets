@@ -1225,24 +1225,44 @@ it.skipIf(!config)(
         // or quarantines, the incumbent does too; what it stalls on is counted
         // and taken away.
         const random = seeded(20261222);
-        const facts = [intake, accepted, delivered];
+        const facts = [
+          [intake, "facility-intake"],
+          [accepted, "carrier-accepted"],
+          [delivered, "delivered"],
+        ] as const;
         const generated = async (label: string, broken: boolean) => {
           const { next, pick } = random;
           if (next() < 0.95) await opened(label);
           const id = "sup_" + label;
           const total = 2 + Math.floor(next() * 12);
           const damaged = broken ? Math.floor(next() * total) : -1;
+          const [fact, trigger] = pick(facts);
+          // Most cases authorize, somewhere in their history, a remedy that
+          // waits for the fact to come, so that some of them release a refund.
+          const waits = next() < 0.7 ? Math.floor(next() * total) : -1;
           for (let i = 0; i < total; i++) {
-            const type = next() < 0.25 ? pick(caseTypes) : pick(remedyTypes);
-            const payload = drawn(random, type, id);
+            const type = i === waits ? "remedy-authorized.v1" : next() < 0.25 ? pick(caseTypes) : pick(remedyTypes);
+            const payload: Facts =
+              i === waits
+                ? {
+                    ...terms(id, {
+                      ...pick([{}, seller, seller]),
+                      returnDirective: pick(["no-return", "return-to-seller", "return-to-platform"]),
+                      refundTrigger: trigger,
+                    }),
+                  }
+                : drawn(random, type, id);
             await caseFact(label, type, i === damaged ? malformed(random, payload) : payload);
           }
-          await page(label, pick(["carrier-accepted", "delivered"]), pick(["rmd_1", "rmd_1", "rmd_2"]));
+          await page(
+            label,
+            waits < 0 ? pick(["carrier-accepted", "delivered"]) : trigger,
+            pick(["rmd_1", "rmd_1", "rmd_1", "rmd_2"]),
+          );
           const change = {
             remedyId: pick(["rmd_1", "rmd_1", "rmd_1", "rmd_2"]),
             metadata: { idempotencyKey: pick(["k1", "k2", "new", "newer"]) },
           };
-          const fact = pick(facts);
           if (fact === intake) await intake(label, change, change.metadata);
           else await fact(label, change);
         };
