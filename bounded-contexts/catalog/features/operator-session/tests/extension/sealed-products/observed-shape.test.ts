@@ -78,6 +78,16 @@ describe("observed sealed shape", () => {
     expect(details.map((entry) => (entry as { productId: number }).productId)).toEqual([2]);
   });
 
+  it("collects a search page whose products lack every custom attribute", async () => {
+    const summary = {
+      ...observedSummary(1, true),
+      customAttributes: { number: null, releaseDate: null, cardType: null },
+    };
+    const { receipt, details } = await collect(observedPage([summary]));
+    expect(receipt.verdict).toBe("complete");
+    expect(details).toHaveLength(1);
+  });
+
   it.each(rarityVariants)("posts a detail with %s rarity as not provided, never guessed", async (_name, rarity) => {
     const { details } = await collect(observedPage(), (id) => observedDetail(id, rarity));
     const posts = reduceSealedProducts(details, selection(), observedAt);
@@ -198,8 +208,8 @@ describe("malformed sealed responses stay rejected", () => {
       "results[].results[].customAttributes.cardType",
     ],
     [
-      "a null release date",
-      withSummary({ customAttributes: { number: null, releaseDate: null, cardType: null } }),
+      "a numeric release date",
+      withSummary({ customAttributes: { number: null, releaseDate: 20260101, cardType: null } }),
       "results[].results[].customAttributes.releaseDate",
     ],
     ["a missing errors envelope", { results: observedPage().results }, "errors"],
