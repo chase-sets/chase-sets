@@ -218,6 +218,9 @@ infrastructure/**/target
 !bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner/**/*.rs
 !bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner/**/Cargo.toml
 !bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner/**/Cargo.lock
+!bounded-contexts/fulfillment/features/shipments/read-model/shipment-page-runner/**/*.rs
+!bounded-contexts/fulfillment/features/shipments/read-model/shipment-page-runner/**/Cargo.toml
+!bounded-contexts/fulfillment/features/shipments/read-model/shipment-page-runner/**/Cargo.lock
 !bounded-contexts/fulfillment/features/shipments/integrations/source/account-runner/**/*.rs
 !bounded-contexts/fulfillment/features/shipments/integrations/source/account-runner/**/Cargo.toml
 !bounded-contexts/fulfillment/features/shipments/integrations/source/account-runner/**/Cargo.lock
@@ -305,6 +308,9 @@ infrastructure/**/target
 !bounded-contexts/marketplace/features/offers/read-model/managed-offer-runner/**/*.rs
 !bounded-contexts/marketplace/features/offers/read-model/managed-offer-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/offers/read-model/managed-offer-runner/**/Cargo.lock
+!bounded-contexts/marketplace/features/offers/read-model/offer-runner/**/*.rs
+!bounded-contexts/marketplace/features/offers/read-model/offer-runner/**/Cargo.toml
+!bounded-contexts/marketplace/features/offers/read-model/offer-runner/**/Cargo.lock
 !bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/*.rs
 !bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/Cargo.lock
@@ -549,6 +555,7 @@ bounded-contexts/discovery/support/market-support/offer-standing-native/**/targe
 bounded-contexts/discovery/support/market-support/offer-standing-runner/**/target
 bounded-contexts/discovery/support/runtime-support/slug-backend/**/target
 bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner/**/target
+bounded-contexts/fulfillment/features/shipments/read-model/shipment-page-runner/**/target
 bounded-contexts/fulfillment/features/shipments/integrations/source/account-runner/**/target
 bounded-contexts/fulfillment/features/shipments/integrations/transactional-email/shipment-email-runner/**/target
 bounded-contexts/identity/features/accounts/read-model/account-runner/**/target
@@ -578,6 +585,7 @@ bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-
 bounded-contexts/marketplace/features/offer-payment-authorization/read-model/offer-payment-authorization-runner/**/target
 bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runner/**/target
 bounded-contexts/marketplace/features/offers/read-model/managed-offer-runner/**/target
+bounded-contexts/marketplace/features/offers/read-model/offer-runner/**/target
 bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/target
 bounded-contexts/marketplace/features/reviews/integrations/source/review-source-runner/**/target
 bounded-contexts/marketplace/features/reviews/read-model/review-hold-runner/**/target
