@@ -31,6 +31,7 @@ import {
   saveProgress,
 } from "../read-model/listing-checks";
 import { spendListingCensusCall } from "../read-model/listing-census-budget";
+import { endEbayListingSales, startEbayListingSales } from "../../ebay-orders/read-model/store";
 import { discoverEbayOffers } from "./listing-discovery";
 import { discoverLegacyListings, migrateEbayListings, postEbayJson, type EbayPost } from "./legacy-discovery";
 import { readEbaySetupJson, type SetupRead } from "./setup-listing";
@@ -167,6 +168,8 @@ export function createEbayListingMatches(deps: {
         previousSkus: job.skus,
         skus,
       });
+      // eBay's quantities were read before this moment, so orders from here on are not in them.
+      const quantitiesReadBy = new Date();
       // The census resumes only with the inventory census it was saved beside.
       // Each request spends one call of the reservation taken when the check started.
       const reservation = job.censusReservation;
@@ -236,8 +239,18 @@ export function createEbayListingMatches(deps: {
             ],
           });
         };
-        for (const { managed: _, ...link } of ended) await record(link, true);
-        for (const link of approved) await record(link, false);
+        for (const { managed: _, ...link } of ended) {
+          await record(link, true);
+          await endEbayListingSales(db, link);
+        }
+        for (const link of approved) {
+          await record(link, false);
+          await startEbayListingSales(
+            db,
+            { ...link, accountId: target.accountId, countedFrom: job.startedAt, salesFrom: quantitiesReadBy },
+            quantitiesReadBy.toISOString(),
+          );
+        }
         const committed = (payload?: Scan) => JSON.stringify([payload?.proof, payload?.legacy, payload?.adopted ?? []]);
         const changed = committed(head?.payload) !== committed(scan);
         if (changed)

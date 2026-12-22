@@ -511,7 +511,7 @@ export function transportDatabase(
       await pools.channels.query(
         `INSERT INTO channels_connection_publication_settings
         (connection_id,title_prefix,title_suffix,description_footer,category_allowlist,excluded_listing_ids,updated_at,last_stream_version)
-        VALUES ($1,'','','','[]','[]',now(),1) ON CONFLICT DO NOTHING`,
+        VALUES ($1,'','','','null','[]',now(),1) ON CONFLICT DO NOTHING`,
         [target.connectionId],
       );
       const placeholder = "chase-sets:snapshot-preserved:tcgplayer";

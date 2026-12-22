@@ -1,0 +1,253 @@
+import { createHash } from "node:crypto";
+import { centsToMoneyAmount, tryMoneyToCents } from "@chase-sets/primitives/money";
+import type { ChannelEnvironment } from "../../connections/domain/contracts";
+import type { ChannelSaleLineV1 } from "../../publication-port/domain/contracts";
+import type { ChannelExternalSaleUnmappableReason } from "../../reconciliation/read-model/sale-target";
+
+const minute = 60_000;
+const day = 24 * 60 * minute;
+export const ebayOrderReading = {
+  pollMs: 5 * minute,
+  // Each read repeats the last day, so an order eBay listed late is still seen.
+  overlapMs: day,
+  windowMs: 2 * day,
+  // Once a day the last month is read again to notice cancellations.
+  recheckMs: day,
+  recheckBackMs: 30 * day,
+  pageSize: 200,
+  maximumPages: 50,
+  maximumPageBytes: 8 * 1024 * 1024,
+} as const;
+
+export type EbayOrderReadProblem = "access-denied" | "unavailable" | "unreadable" | "too-many-orders";
+export class EbayOrderReadError extends Error {
+  constructor(readonly problem: EbayOrderReadProblem) {
+    super(problem);
+    this.name = "EbayOrderReadError";
+  }
+}
+
+/** One order line, without anything about the buyer. */
+export type EbayOrderLine = Readonly<{
+  orderId: string;
+  lineItemId: string;
+  listingId: string;
+  /** The hashed SKU that identifies a managed offer; null when eBay names no SKU. */
+  variation: string | null;
+  quantity: number | null;
+  /** What the buyer paid for one unit, or null when eBay's amount cannot be read as US dollars. */
+  unitPriceAmount: string | null;
+  soldAt: string;
+  cancelled: boolean;
+}>;
+export type EbayOrderPage = Readonly<{ total: number; orderIds: readonly string[]; lines: readonly EbayOrderLine[] }>;
+
+function record(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new EbayOrderReadError("unreadable");
+  return value as Record<string, unknown>;
+}
+function identifier(value: unknown): string {
+  if (typeof value !== "string" || !/^[\x21-\x7e]{1,128}$/u.test(value)) throw new EbayOrderReadError("unreadable");
+  return value;
+}
+function list(value: unknown): unknown[] {
+  if (!Array.isArray(value)) throw new EbayOrderReadError("unreadable");
+  return value;
+}
+// The largest count a stored line can hold; anything above is not a real order.
+const maximumLineQuantity = 2_147_483_647;
+function unitPrice(line: Record<string, unknown>, quantity: number | null): string | null {
+  // eBay states a line's price for all its units, and the discounted price only when there is one.
+  const cost = line.discountedLineItemCost ?? line.lineItemCost;
+  if (quantity === null || !cost || typeof cost !== "object") return null;
+  const { value, currency } = cost as Record<string, unknown>;
+  const total = currency === "USD" && typeof value === "string" ? tryMoneyToCents(value) : null;
+  if (total === null) return null;
+  const units = BigInt(quantity);
+  return centsToMoneyAmount((total * 2n + units) / (units * 2n));
+}
+
+// Identities and times must be readable or the whole read fails and is retried: a skipped order
+// would leave stock too high without anyone knowing. An unreadable count or price stays on its line.
+export function parseEbayOrderPage(value: unknown): EbayOrderPage {
+  const page = record(value);
+  if (typeof page.total !== "number" || !Number.isSafeInteger(page.total) || page.total < 0)
+    throw new EbayOrderReadError("unreadable");
+  // eBay leaves an empty list out of its answer instead of sending [].
+  const orders = page.orders === undefined && page.total === 0 ? [] : list(page.orders);
+  const orderIds: string[] = [];
+  const lines = orders.flatMap((item) => {
+    const order = record(item);
+    const orderId = identifier(order.orderId);
+    orderIds.push(orderId);
+    const created = typeof order.creationDate === "string" ? Date.parse(order.creationDate) : Number.NaN;
+    if (!Number.isFinite(created)) throw new EbayOrderReadError("unreadable");
+    // Any other state counts the sale: too little stock is safer than selling something twice.
+    const cancelled = order.cancelStatus ? record(order.cancelStatus).cancelState === "CANCELED" : false;
+    return list(order.lineItems).map((entry): EbayOrderLine => {
+      const line = record(entry);
+      const quantity =
+        typeof line.quantity === "number" &&
+        Number.isInteger(line.quantity) &&
+        line.quantity > 0 &&
+        line.quantity <= maximumLineQuantity
+          ? line.quantity
+          : null;
+      return {
+        orderId,
+        lineItemId: identifier(line.lineItemId),
+        listingId: identifier(line.legacyItemId),
+        variation:
+          typeof line.sku === "string" && line.sku.length ? createHash("sha256").update(line.sku).digest("hex") : null,
+        quantity,
+        unitPriceAmount: unitPrice(line, quantity),
+        soldAt: new Date(created).toISOString(),
+        cancelled,
+      };
+    });
+  });
+  return { total: page.total, orderIds, lines };
+}
+
+/**
+ * An eBay listing whose stock the seller manages here, with the times that say which sales the
+ * confirmed stock count already includes. The check that confirmed it began at `countedFrom` and
+ * had read eBay's quantities by `salesFrom`. A sale in between may or may not be in that count.
+ */
+export type EbaySaleLink = Readonly<{
+  listingId: string;
+  variation: string;
+  countedFrom: string;
+  salesFrom: string;
+}>;
+
+export type EbayOrderLineState = "pending" | "recording" | "recorded" | "unmapped" | "refused" | "in-check";
+export type EbayOrderLineDetail =
+  | ChannelExternalSaleUnmappableReason
+  | "sku-missing"
+  | "amount-unreadable"
+  | "inventory-refused"
+  | "quantity-changed";
+export type StoredEbayOrderLine = Readonly<{
+  state: EbayOrderLineState;
+  detail: EbayOrderLineDetail | null;
+  variation: string | null;
+  quantity: number | null;
+  unitPriceAmount: string | null;
+  cancelled: boolean;
+  /** The seller said they dealt with it. */
+  checked: boolean;
+}>;
+
+function classify(
+  line: EbayOrderLine,
+  links: readonly EbaySaleLink[],
+): Pick<StoredEbayOrderLine, "state" | "detail"> | null {
+  const link = links.find(
+    (candidate) =>
+      candidate.listingId === line.listingId && (line.variation === null || candidate.variation === line.variation),
+  );
+  // Not stock the seller manages here, or already in the count the seller confirmed.
+  if (!link || line.soldAt < link.countedFrom) return null;
+  if (line.variation === null) return { state: "unmapped", detail: "sku-missing" };
+  if (line.soldAt < link.salesFrom) return { state: "in-check", detail: null };
+  if (line.quantity === null || line.unitPriceAmount === null) return { state: "refused", detail: "amount-unreadable" };
+  return { state: "pending", detail: null };
+}
+
+/**
+ * What a read of one order line changes. `null` leaves everything as it is; `"drop"` forgets a line
+ * that was cancelled before its sale reached Inventory, or that turns out to have sold other stock. Once recording starts, the stored facts are
+ * the ones Inventory was given, so a later difference asks the seller instead of rewriting them.
+ */
+export function planEbayOrderLine(
+  line: EbayOrderLine,
+  links: readonly EbaySaleLink[],
+  stored: StoredEbayOrderLine | null,
+): StoredEbayOrderLine | "drop" | null {
+  if (stored?.state === "recording" || stored?.state === "recorded") {
+    const cancelled = stored.cancelled || line.cancelled;
+    const detail = line.quantity !== null && line.quantity !== stored.quantity ? "quantity-changed" : stored.detail;
+    if (cancelled === stored.cancelled && detail === stored.detail) return null;
+    return { ...stored, cancelled, detail, checked: false };
+  }
+  if (line.cancelled) return stored ? "drop" : null;
+  // eBay may name the SKU only later, and a later answer that leaves it out changes nothing.
+  const variation = line.variation ?? stored?.variation ?? null;
+  if (
+    stored &&
+    (stored.checked ||
+      (stored.variation === variation &&
+        stored.quantity === line.quantity &&
+        stored.unitPriceAmount === line.unitPriceAmount))
+  )
+    return null;
+  const plan = classify({ ...line, variation }, links);
+  // The SKU may show that the line sold stock the seller does not manage here.
+  if (!plan) return stored ? "drop" : null;
+  const { quantity, unitPriceAmount } = line;
+  return { ...plan, variation, quantity, unitPriceAmount, cancelled: false, checked: false };
+}
+
+export type EbayOrderProgress = Readonly<{
+  /** The earliest time any managed listing's sales count from. */
+  countedFrom: Date;
+  readThrough: Date | null;
+  /** Where the current monthly re-read continues; null between re-reads. */
+  recheckThrough: Date | null;
+  recheckStartedAt: Date | null;
+}>;
+export type EbayOrderWindow = Readonly<{ kind: "new" | "recheck"; from: Date; to: Date }>;
+
+/** The next stretch of orders to read, or null when nothing is due yet. */
+export function nextEbayOrderWindow(progress: EbayOrderProgress, now: Date): EbayOrderWindow | null {
+  const { overlapMs, pollMs, recheckBackMs, recheckMs, windowMs } = ebayOrderReading;
+  const at = now.getTime();
+  const counted = progress.countedFrom.getTime();
+  const through = progress.readThrough?.getTime() ?? null;
+  if (through === null || at - through >= pollMs) {
+    const from = through === null ? counted : Math.max(through - overlapMs, counted);
+    return from < at ? { kind: "new", from: new Date(from), to: new Date(Math.min(at, from + windowMs)) } : null;
+  }
+  const due = progress.recheckStartedAt === null || at - progress.recheckStartedAt.getTime() >= recheckMs;
+  const from = progress.recheckThrough?.getTime() ?? (due ? Math.max(at - recheckBackMs, counted) : null);
+  const stop = through - overlapMs;
+  return from !== null && from < stop
+    ? { kind: "recheck", from: new Date(from), to: new Date(Math.min(stop, from + windowMs)) }
+    : null;
+}
+
+/** Progress after every order in a window was read. */
+export function afterEbayOrderWindow(
+  progress: EbayOrderProgress,
+  window: EbayOrderWindow,
+  now: Date,
+): EbayOrderProgress {
+  if (window.kind === "new") return { ...progress, readThrough: window.to };
+  const done = window.to.getTime() >= progress.readThrough!.getTime() - ebayOrderReading.overlapMs;
+  return {
+    ...progress,
+    recheckThrough: done ? null : window.to,
+    recheckStartedAt: progress.recheckThrough === null ? now : progress.recheckStartedAt,
+  };
+}
+
+/** Waits longer after each failure in a row: 1, 2, 4 and so on, up to 60 minutes. */
+export const ebayOrderRetryMs = (failures: number) => Math.min(60, 2 ** Math.min(failures - 1, 6)) * minute;
+
+/**
+ * The seller binding outlives a reconnect, so an order read again through a new connection is the
+ * same sale to Inventory.
+ */
+export function ebayOrderSaleKey(
+  environment: ChannelEnvironment,
+  bindingId: string,
+  line: Pick<EbayOrderLine, "orderId" | "lineItemId">,
+): ChannelSaleLineV1["saleKey"] {
+  return {
+    version: "v1",
+    providerKey: "ebay",
+    sellerEnvironmentLineage: JSON.stringify(["ebay-seller/v1", environment, bindingId]),
+    orderLineIdentity: JSON.stringify(["ebay-order-line/v1", line.orderId, line.lineItemId]),
+  };
+}

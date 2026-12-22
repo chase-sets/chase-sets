@@ -191,6 +191,7 @@ const pilotMarketplace = "deployables/corten-pilot/marketplace/src";
 // Channels' eBay seller connection is not a browser surface, so no inventory
 // family derives it; its reads are evidenced here the same way.
 const ebayConnection = "bounded-contexts/channels/features/ebay-connection";
+const ebayOrders = "bounded-contexts/channels/features/ebay-orders";
 const pilotAdmin = "deployables/corten-pilot/admin/src";
 // The TypeScript inventory still derives Identity's writer. The Rust writers for
 // the same subject supplement those mandatory refs; they do not replace them.
@@ -405,7 +406,7 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
     evidence: [
       {
         ref: `${ebayConnection}/domain/oauth.ts#listing-scope`,
-        token: '...(publication ? ["sell.inventory", "sell.listing.read"] : []),',
+        token: '...(publication ? ["sell.inventory", "sell.listing.read", "sell.fulfillment.readonly"] : []),',
       },
       {
         ref: `${ebayConnection}/api/legacy-discovery.ts#listing-search`,
@@ -434,6 +435,37 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
       {
         ref: `${ebayConnection}/api/setup-location.ts#location-address`,
         token: "/sell/inventory/v1/location/${key}`;",
+      },
+    ],
+  },
+  {
+    factId: "ebay-order-lines",
+    reason:
+      "With the order scope a seller grants, Channels reads the connected account's eBay orders, takes only the order line facts its parser returns, and stores a line only when it sold a listing the seller manages in Chase Sets.",
+    evidence: [
+      {
+        ref: `${ebayConnection}/domain/oauth.ts#order-scope`,
+        token: '...(publication ? ["sell.inventory", "sell.listing.read", "sell.fulfillment.readonly"] : []),',
+      },
+      { ref: `${ebayOrders}/api/provider.ts#order-read`, token: "/sell/fulfillment/v1/order`);", after: 5 },
+      { ref: `${ebayOrders}/domain/orders.ts#order-line`, token: "export type EbayOrderLine = Readonly<{", after: 12 },
+      {
+        ref: `${ebayOrders}/domain/orders.ts#order-sku-hash`,
+        token: 'createHash("sha256").update(line.sku).digest("hex")',
+      },
+      {
+        ref: `${ebayOrders}/read-model/store.ts#managed-lines`,
+        token: "observed.filter((line) => managed.has(line.listingId))",
+      },
+      {
+        ref: `${ebayOrders}/read-model/schema.ts#order-lines`,
+        token: "CREATE TABLE IF NOT EXISTS channels_ebay_order_lines (",
+        after: 6,
+      },
+      {
+        ref: `${ebayOrders}/read-model/schema.ts#order-retention`,
+        token: 'name: "settled-ebay-order-lines",',
+        after: 7,
       },
     ],
   },
@@ -748,6 +780,15 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     factualSummary:
       "When a seller asks Chase Sets to create an eBay inventory location during eBay setup, Channels sends eBay the storage location's name, postal code and country through eBay's Inventory API. The street address and contact details stay in Inventory.",
     disclosures: [{ sectionId: recipientsSection, requiredTokens: ["ebay", "name", "postalCode", "country"] }],
+  },
+  {
+    factId: "ebay-order-lines",
+    classification: { noticeBoundary: "consumer-notice", factFamily: "connected-seller-account" },
+    inventorySubject: "ebay-order-lines",
+    evidenceRefs: pilotEvidenceRefs("ebay-order-lines"),
+    factualSummary:
+      "When a seller connects an eBay account with the order scope, Channels reads the orders on it through eBay's Fulfillment API from when the seller first manages a listing in Chase Sets. eBay's answer also holds buyer details, which Channels neither takes from the answer nor stores. For a line that sold a listing the seller manages in Chase Sets it keeps the order ID, line item ID, listing ID, a SHA-256 hash of the custom label (SKU), quantity, unit price, sale time and whether the order was canceled. A settled line is deleted 180 days after the sale, one the seller still has to check stays until they do, and disconnecting deletes them all. A sale recorded in Inventory stays there.",
+    disclosures: [{ sectionId: sourcesSection, requiredTokens: ["ebay", "order", "quantity", "buyer", "sku", "hash"] }],
   },
   {
     factId: "social-provider-google",

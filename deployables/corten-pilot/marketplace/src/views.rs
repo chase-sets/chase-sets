@@ -104,7 +104,8 @@ pub use cart_item::{
 };
 pub use channels_page::{
     AutomaticSalesId, AutomaticSalesPanel, ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage,
-    ChannelsPending, EbayCheckPanel, EbayMatchesPage, EbayPage, ExtensionPairingId, ExtensionPairingPanel,
+    ChannelsPending, EbayCheckPanel, EbayMatchesPage, EbayPage, EbaySalesId, EbaySalesPanel, ExtensionPairingId,
+    ExtensionPairingPanel,
 };
 pub use checkout_page::{BuyConfirmationPage, CheckoutPage, CheckoutRecovery};
 pub use checkout_start_page::CheckoutStartPage;

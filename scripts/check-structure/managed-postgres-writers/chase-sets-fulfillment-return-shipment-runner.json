@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/fulfillment/features/return-shipments/read-model/return-shipment-runner",
+  "holds": "The Fulfillment return shipment runner holds the customer, operator and unidentified package page writes, and reads the shared Fact.",
+  "manifest": "0793e4f2a5614269e6897d920817caf04e35bfd8daf74eaf38e521404f6442bf",
+  "consumers": {
+    "examples/fulfillment_return_shipment_runner_parity.rs": "91a99fd3b35988ffa26ecca38043afa0abaabaa6c31b45ffa53179bb6cd6295d",
+    "src/lib.rs": "e961937902c316820a36a92ba582e6e1252fb729c0e86076c683ad87d0fcaccd",
+    "src/postgres.rs": "160bd849348b78b990c0515a0b437d7953c352d634d7c4fa54696ee7d61af48a",
+    "src/tests.rs": "57676bccec5ae46f8ca76abac60a47b0cb5a73071f5bde0b5e38591403cc7949"
+  }
+}

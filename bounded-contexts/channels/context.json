@@ -112,6 +112,21 @@
       "lockScope": "job:channels-tcgplayer-orders"
     },
     {
+      "id": "channels-ebay-orders",
+      "schedule": {
+        "kind": "interval",
+        "intervalMs": 60000
+      },
+      "runnerExport": "createChannelsScheduledReconciliationRunners",
+      "group": "scheduled",
+      "order": 200,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:channels-ebay-orders"
+    },
+    {
       "id": "channels-live-export-snapshots",
       "schedule": {
         "kind": "interval",
@@ -166,6 +181,7 @@
   "apiBasePath": "/api/channels",
   "slices": [
     "ebay-connection",
+    "ebay-orders",
     "ebay-account-deletion",
     "connector-feed",
     "connections",
@@ -921,6 +937,20 @@
       }
     },
     {
+      "id": "channels.ebay-order-checked",
+      "owner": "channels",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": ["api-route:bounded-contexts/channels/features/ebay-connection/api/route.ts:POST /connections/:id/orders/checked"],
+      "visibleDestination": {
+        "description": "The seller receives the remaining eBay orders to check. Stock changes only when the worker records a sale the seller asked for."
+      },
+      "proof": {
+        "authoritativeResponse": "The answer commits before the same connection's sales status is read back. Repeating an answer, or answering a line Chase Sets already settled, changes nothing.",
+        "tests": ["bounded-contexts/channels/features/ebay-orders/tests/ebay-orders.db.test.ts"]
+      }
+    },
+    {
       "id": "channels.ebay-legacy-listing-move",
       "owner": "channels",
       "risk": "critical",
@@ -1293,6 +1323,11 @@
         "Channels module composition",
         "Account channels routes"
       ]
+    },
+    "ebay-orders": {
+      "classification": "slice",
+      "purpose": "The ebay-orders slice reads each eBay seller's orders, records managed listings' sales through Inventory once, and keeps the few lines the seller must check. It never keeps buyer data.",
+      "expectedConsumers": ["Channels module composition, eBay connection routes and platform worker"]
     },
     "ebay-account-deletion": {
       "classification": "slice",

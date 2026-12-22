@@ -319,6 +319,10 @@ A **Channel Composition Profile** declares which provider-neutral publication dr
 
 **Channel Publication Settings** are the account-owned title, description, category, and listing-exclusion choices for one Channel Connection.
 
+Nothing is published to a connection without them. Starting to sync a channel saves the defaults:
+every category, no limits and no exclusions. `categoryAllowlist: string[] | null` is every category
+when `null` and none when empty.
+
 A **Channel Publish Quantity Cap** on Channel Publication Settings bounds every listing's published quantity on that connection.
 
 A **Channel Low-Stock Withhold** on Channel Publication Settings keeps low-stock listings off that connection.
@@ -598,6 +602,24 @@ stock in the listed quantity and grade and no other live eBay listing carries th
 same custom label, eBay product or copy. The scan records moved listing IDs so their offers can link
 despite the location eBay created for the move. A move whose outcome is
 uncertain is never repeated automatically; the next check shows what moved.
+
+## eBay Sale Link
+
+An **eBay Sale Link** says that sales of one eBay listing leave one Inventory
+item, and from when. The listing check that confirmed the stock began at
+`countedFrom` and had read eBay's quantities by `salesFrom`: earlier sales are
+already in the confirmed count, later ones are recorded, and one in between is a
+question only the seller can answer. An ended listing keeps its link, because
+the order that ended it may still have to be read.
+
+## eBay Order Line
+
+An **eBay Order Line** is one line of an eBay order that sold a listing with an
+eBay Sale Link. Channels keeps only what the sale needs, never anything about the
+buyer. Inventory records each line once, by the seller binding, order and line,
+so a reconnected account does not count it again. Lines Channels cannot settle
+(`unmapped`, `refused`, `in-check`, or changed after recording) are **orders to
+check** until the seller answers them.
 
 ## eBay Seller Setup Selection
 

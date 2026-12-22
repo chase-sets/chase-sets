@@ -20,12 +20,45 @@ export const channelsEnglishTranslations = {
   "channels.ebay.allows.inventoryRead": "Read your eBay inventory",
   "channels.ebay.allows.inventory": "Read and update your eBay inventory and listings",
   "channels.ebay.allows.listings": "See all your active listings, so nothing is listed twice",
+  "channels.ebay.allows.orders": "See your eBay orders, so an item sold there leaves your stock here",
   "channels.ebay.permissions": "Exact eBay permissions",
   "channels.ebay.staysPaused": "Renewing access doesn’t resume a paused connection.",
   "channels.ebay.connect": "Continue to eBay",
   "channels.ebay.reauthorize": "Renew eBay access",
   "channels.ebay.disconnect": "Disconnect",
   "channels.ebay.back": "Back to channels",
+  "channels.ebay.sales.title": "eBay sales",
+  "channels.ebay.sales.explain":
+    "When a listing you manage with Chase Sets sells on eBay, the item leaves your stock here.",
+  "channels.ebay.sales.accessTitle": "Renew eBay access to count your sales",
+  "channels.ebay.sales.accessNeeded":
+    "Chase Sets can’t see your eBay orders yet, so an item that sells there stays in stock here.",
+  "channels.ebay.sales.accessRefused":
+    "eBay stopped sharing your orders with Chase Sets. Until you renew access, an item that sells there stays in stock here.",
+  "channels.ebay.sales.readThrough": "Orders checked up to",
+  "channels.ebay.sales.notRead": "Not checked yet",
+  "channels.ebay.sales.problem": "We couldn’t read your latest eBay orders. We’ll keep trying.",
+  "channels.ebay.sales.toCheck": "Orders to check: {count}",
+  "channels.ebay.sales.shown": "These are the latest {count}. More appear as you finish them.",
+  "channels.ebay.sales.untitled": "eBay listing",
+  "channels.ebay.sales.order": "Order {number}",
+  "channels.ebay.sales.quantity": "Quantity: {count}",
+  "channels.ebay.sales.cancelled":
+    "This order was canceled after the sale was counted. If you still have the item, add it back to your stock.",
+  "channels.ebay.sales.quantityChanged":
+    "eBay changed the quantity after the sale was counted. Check that your stock is right.",
+  "channels.ebay.sales.inCheck":
+    "This sold while your listings were being checked, so your stock may not include it yet.",
+  "channels.ebay.sales.unmappedLocation":
+    "This item’s storage location isn’t in your eBay setup. Add it there and we’ll count the sale, or change the quantity yourself and choose Done.",
+  "channels.ebay.sales.unmapped":
+    "We couldn’t tell which item in your stock this was. Change the quantity yourself, then choose Done.",
+  "channels.ebay.sales.refused":
+    "We couldn’t take this sale out of your stock. Change the quantity yourself, then choose Done.",
+  "channels.ebay.sales.done": "Done",
+  "channels.ebay.sales.record": "Take it out of stock",
+  "channels.ebay.sales.counted": "Already counted",
+  "channels.ebay.sales.failed": "We couldn’t save that. Try again.",
   "channels.ebay.matches.open": "Check for existing eBay listings",
   "channels.ebay.matches.checking": "Checking your eBay listings",
   "channels.ebay.matches.starting": "Getting your inventory from eBay…",
@@ -179,6 +212,10 @@ export const channelsEnglishTranslations = {
   "channels.attention.orderCancelled": "This order was canceled on TCGplayer. Inventory has not been reversed.",
   "channels.attention.orderInSnapshotInterval":
     "This order was sold around your last TCGplayer stock read, so its sale was not recorded automatically. Check each item's quantity.",
+  "channels.attention.ebayOrderCancelled":
+    "This order was canceled on eBay after its sale was recorded. Put the item back in stock if you still have it.",
+  "channels.attention.ebayOrderInCheckInterval":
+    "This eBay order came in while your listings were being checked, so its sale was not recorded automatically. Check the item's quantity.",
   "channels.attention.orderBackdated": "This sale was recorded after the expected reporting window.",
   "channels.attention.ordersCount": "Order issues needing attention: {orderCount}.",
   "channels.attention.ordersOverflow": "Order issues needing attention: more than {orderCount}.",

@@ -797,6 +797,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_marketplace_managed_offer_runner::REPLAY.subscription,
             chase_sets_marketplace_managed_offer_runner::STREAM_PREFIXES,
         ),
+        // The Marketplace offer group reads its own context.
+        (
+            "offer",
+            chase_sets_marketplace_offer_runner::REPLAY.subscription,
+            chase_sets_marketplace_offer_runner::STREAM_PREFIXES,
+        ),
         // The Pricing recommendation group reads its own context.
         (
             "recommendation",
@@ -827,11 +833,29 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_channels_connection_runner::REPLAY.subscription,
             chase_sets_channels_connection_runner::STREAM_PREFIXES,
         ),
+        // The Channels TCGplayer sync runs read their own context.
+        (
+            "sync-run",
+            chase_sets_channels_sync_run_runner::REPLAY.subscription,
+            chase_sets_channels_sync_run_runner::STREAM_PREFIXES,
+        ),
         // The Fulfillment channel record group reads its own context.
         (
             "channel-record",
             chase_sets_fulfillment_channel_record_runner::REPLAY.subscription,
             chase_sets_fulfillment_channel_record_runner::STREAM_PREFIXES,
+        ),
+        // The Fulfillment shipment pages read their own context.
+        (
+            "shipment-page",
+            chase_sets_fulfillment_shipment_page_runner::REPLAY.subscription,
+            chase_sets_fulfillment_shipment_page_runner::STREAM_PREFIXES,
+        ),
+        // The Fulfillment return shipment pages read their own context.
+        (
+            "return-shipment",
+            chase_sets_fulfillment_return_shipment_runner::REPLAY.subscription,
+            chase_sets_fulfillment_return_shipment_runner::STREAM_PREFIXES,
         ),
         // The Customer Feedback case group reads its own context.
         (
@@ -1224,6 +1248,14 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
         ])
     );
     assert_eq!(reported::OPERATORS.source, "platform-operations");
+    use chase_sets_account_appeal_interest_runner as appeals;
+    assert_eq!(
+        members("appeal-interest"),
+        expect(&[
+            (&appeals::ACCOUNTS, appeals::ACCOUNTS_ORDER),
+            (&appeals::LISTINGS, appeals::LISTINGS_ORDER),
+        ])
+    );
     use chase_sets_seller_compliance_sales_runner as compliance;
     assert_eq!(
         members("compliance-sales"),
@@ -1258,7 +1290,15 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&waitlist_email::ACCOUNTS, waitlist_email::ACCOUNTS_ORDER),
         ])
     );
-    // Only that group's subscriptions declare stream prefixes.
+    use chase_sets_marketplace_account_page_runner as account_page;
+    assert_eq!(
+        members("account-page"),
+        expect(&[
+            (&account_page::IDENTITY, account_page::IDENTITY_ORDER),
+            (&account_page::MARKETPLACE, account_page::MARKETPLACE_ORDER),
+        ])
+    );
+    // Only these two groups' subscriptions declare stream prefixes.
     for group in shared::MULTI_GROUPS {
         let streams: Vec<_> = group.members.iter().map(|m| m.streams).collect();
         if group.name == "waitlist-email" {
@@ -1268,6 +1308,11 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
                     waitlist_email::SIGNUP_STREAM_PREFIXES,
                     waitlist_email::ACCOUNT_STREAM_PREFIXES
                 ]
+            );
+        } else if group.name == "account-page" {
+            assert_eq!(
+                streams,
+                [&[][..], account_page::MARKETPLACE_STREAM_PREFIXES]
             );
         } else {
             assert!(streams.iter().all(|s| s.is_empty()), "{}", group.name);

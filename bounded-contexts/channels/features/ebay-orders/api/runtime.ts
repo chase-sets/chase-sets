@@ -1,0 +1,148 @@
+import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { EbaySetupError } from "../../ebay-connection/domain/setup-material";
+import { EbayConnectionError } from "../../ebay-connection/domain/oauth";
+import type { EbayConnectionServices } from "../../ebay-connection/api/runtime";
+import { recordMappedChannelSale } from "../../reconciliation/api/sale-recorder";
+import type { ChannelReconciliationRuntimeDependencies } from "../../reconciliation/domain/contracts";
+import { resolveInventoryItemSaleTarget } from "../../reconciliation/read-model/sale-target";
+import { afterEbayOrderWindow, EbayOrderReadError, ebayOrderSaleKey, nextEbayOrderWindow } from "../domain/orders";
+import {
+  answerEbayOrderLine,
+  claimEbayOrderRead,
+  failEbayOrderRead,
+  finishEbayOrderRead,
+  moveEbayOrderLine,
+  readEbaySalesStatus,
+  readUnrecordedEbaySales,
+  saveEbayOrderLines,
+  type EbayOrderReadJob,
+  type EbayOrderSale,
+} from "../read-model/store";
+import { readEbayOrders } from "./provider";
+
+type Target = Readonly<{ accountId: string; connectionId: string }>;
+// One pass stays inside its schedule, and one window stays inside the claim on it.
+const passMs = 45_000;
+const windowMs = 90_000;
+
+export function createEbayOrderRuntime(deps: {
+  db: PgTransactionalPool;
+  ebayConnection: Pick<EbayConnectionServices, "environment" | "withSellerSetupCredential">;
+  channelSaleRecorder: ChannelReconciliationRuntimeDependencies["channelSaleRecorder"];
+  transport?: typeof fetch;
+}) {
+  // The accepted order facts are stored before Inventory hears about the sale, and Inventory keeps one
+  // sale per key, so a stop at any point is finished by the next pass without counting it twice.
+  async function record(job: EbayOrderReadJob, sale: EbayOrderSale) {
+    const target = await resolveInventoryItemSaleTarget(deps.db, {
+      accountId: job.accountId,
+      connectionId: job.connectionId,
+      inventoryItemId: sale.inventoryItemId,
+    });
+    if (target.kind === "unmappable") {
+      if (sale.state !== "unmapped" || sale.detail !== target.reason)
+        await withPgTransaction(deps.db, (db) => moveEbayOrderLine(db, job, sale, "unmapped", target.reason));
+      return;
+    }
+    // The seller may have dealt with it in the meantime.
+    if (!(await withPgTransaction(deps.db, (db) => moveEbayOrderLine(db, job, sale, "recording", null)))) return;
+    const outcome = await recordMappedChannelSale(deps.channelSaleRecorder, {
+      accountId: job.accountId,
+      inventoryItemId: target.inventoryItemId,
+      storageLocationId: target.storageLocationId,
+      saleKey: ebayOrderSaleKey(job.environment, job.bindingId, sale),
+      requestedQuantity: sale.quantity,
+      unitPriceAmount: sale.unitPriceAmount,
+      currencyCode: "USD",
+      soldAt: sale.soldAt,
+      connectionAuditReference: job.connectionId,
+    });
+    await withPgTransaction(deps.db, (db) =>
+      "status" in outcome
+        ? moveEbayOrderLine(db, job, sale, "recorded", null)
+        : moveEbayOrderLine(db, job, sale, "refused", "inventory-refused"),
+    );
+  }
+
+  /** Records what is outstanding. One sale that fails never holds back the others. */
+  async function recordSales(job: EbayOrderReadJob, failures: unknown[]) {
+    for (const sale of await readUnrecordedEbaySales(deps.db, job.connectionId))
+      await record(job, sale).catch((error: unknown) => failures.push(error));
+  }
+
+  async function readWindow(job: EbayOrderReadJob, window: NonNullable<ReturnType<typeof nextEbayOrderWindow>>) {
+    const grant = await deps.ebayConnection
+      .withSellerSetupCredential(job, async (_db, envelope, material) => ({
+        environment: envelope.environment,
+        accessToken: material.accessToken,
+      }))
+      .catch((error: unknown) => {
+        // The grant is being renewed or was just replaced. Connection health owns telling the seller.
+        if (error instanceof EbaySetupError || error instanceof EbayConnectionError)
+          throw new EbayOrderReadError("unavailable");
+        throw error;
+      });
+    return readEbayOrders(deps.transport ?? globalThis.fetch, grant, window, AbortSignal.timeout(windowMs));
+  }
+
+  async function processRead(job: EbayOrderReadJob, failures: unknown[]) {
+    const window = nextEbayOrderWindow(job.progress, job.now);
+    let progress = job.progress;
+    if (window) {
+      try {
+        const lines = await readWindow(job, window);
+        await withPgTransaction(deps.db, (db) => saveEbayOrderLines(db, job, lines));
+        progress = afterEbayOrderWindow(progress, window, job.now);
+      } catch (error) {
+        if (!(error instanceof EbayOrderReadError)) throw error;
+        // Sales already read are still recorded while eBay cannot be read.
+        await recordSales(job, failures);
+        await failEbayOrderRead(deps.db, job, error.problem);
+        return;
+      }
+    }
+    await recordSales(job, failures);
+    await finishEbayOrderRead(deps.db, job, progress);
+  }
+
+  return {
+    async readDueOrders() {
+      const { environment } = deps.ebayConnection;
+      if (!environment) return 0;
+      const stop = Date.now() + passMs;
+      const failures: unknown[] = [];
+      let processed = 0;
+      while (Date.now() < stop) {
+        const job = await claimEbayOrderRead(deps.db, environment);
+        if (!job) break;
+        processed += 1;
+        await processRead(job, failures).catch((error: unknown) => failures.push(error));
+      }
+      // Every seller had their turn; now the job's own health reports the failure.
+      if (failures.length) throw failures[0];
+      return processed;
+    },
+    salesStatus: (target: Target) => readEbaySalesStatus(deps.db, target),
+    async answerOrder(target: Target, value: unknown, now = new Date().toISOString()) {
+      const answer = parseAnswer(value);
+      await withPgTransaction(deps.db, (db) => answerEbayOrderLine(db, target, answer, now));
+      return readEbaySalesStatus(deps.db, target);
+    },
+  };
+}
+export type EbayOrderServices = ReturnType<typeof createEbayOrderRuntime>;
+
+function parseAnswer(value: unknown) {
+  if (value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 3) {
+    const { orderId, lineItemId, outcome } = value as Record<string, unknown>;
+    if (
+      typeof orderId === "string" &&
+      typeof lineItemId === "string" &&
+      orderId.length <= 128 &&
+      lineItemId.length <= 128 &&
+      (outcome === "handled" || outcome === "record")
+    )
+      return { orderId, lineItemId, outcome } as const;
+  }
+  throw new EbayConnectionError("invalid-request");
+}

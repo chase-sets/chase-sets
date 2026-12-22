@@ -1,8 +1,8 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { ChannelAttentionError } from "../domain/contracts";
-import type { ChannelExternalSaleUnmappableReason } from "../../reconciliation/read-model/sale-target";
+import { ebayOrderCheckReasonSql } from "../../ebay-orders/read-model/check-reason";
 import type { ChannelOrderAttentionPage, ChannelOrderAttentionReason } from "../domain/order-contribution";
-type AffectedLines = readonly Readonly<{ identity: string; detail: ChannelExternalSaleUnmappableReason | null }>[];
+type AffectedLines = readonly Readonly<{ identity: string; detail: string | null }>[];
 
 export async function readOrderAttention(
   db: PgQueryable,
@@ -104,6 +104,12 @@ export async function reconcileOrderAttention(
       UNION ALL
       SELECT 'tcgplayer-order-recording-refused',provider_event_id,NULL::jsonb FROM channel_fulfillment_observations
       WHERE connection_id=$1 AND order_reference=$2 AND state='refused' AND reason='accepted-content-changed'
+      UNION ALL
+      SELECT CASE ${ebayOrderCheckReasonSql("line")} WHEN 'unmapped' THEN 'channel-order-unmapped'
+          WHEN 'cancelled' THEN 'ebay-order-cancelled' WHEN 'in-check' THEN 'ebay-order-in-check-interval'
+          ELSE 'ebay-order-recording-refused' END,line.line_item_id,to_jsonb(line.detail)
+      FROM channels_ebay_order_lines line
+      WHERE line.connection_id=$1 AND line.order_id=$2 AND ${ebayOrderCheckReasonSql("line")} IS NOT NULL
     ) contributions GROUP BY reason`,
     [connectionId, orderReference],
   );

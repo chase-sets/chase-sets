@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { discoverLegacyListings, migrateEbayListings, type EbayPost } from "../api/legacy-discovery";
 import { discoverEbayOffers } from "../api/listing-discovery";
 import { readSetupLists, selectedLocationUrl, type SetupRead } from "../api/setup-listing";
+import { readEbayOrders } from "../../ebay-orders/api/provider";
 import { grant, setupRead } from "./setup-fixtures";
 
 const real = grant("synthetic-token", "production");
@@ -26,6 +27,12 @@ describe("a real eBay account's token goes only to eBay Production", () => {
     await expect(discoverEbayOffers(read, real, signal())).resolves.toEqual([]);
     expect(read).toHaveBeenCalledTimes(2);
     expect(origins(read.mock.calls.map(([url]) => url))).toEqual(["https://api.ebay.com"]);
+  });
+  it("reads orders there", async () => {
+    const transport = vi.fn<typeof fetch>(async () => Response.json({ total: 0 }));
+    const window = { from: new Date("2026-12-01T00:00:00Z"), to: new Date("2026-12-02T00:00:00Z") };
+    await expect(readEbayOrders(transport, real, window, signal())).resolves.toEqual([]);
+    expect(origins(transport.mock.calls.map(([url]) => String(url)))).toEqual(["https://api.ebay.com"]);
   });
   it("counts and moves older listings there", async () => {
     const post = vi.fn<EbayPost>(async () => ({ status: 429, body: {} }));

@@ -28,7 +28,8 @@ export type ChannelPublicationSettings = Readonly<{
   titlePrefix: string;
   titleSuffix: string;
   descriptionFooter: string;
-  categoryAllowlist: readonly string[];
+  /** `null` allows every category; an empty list allows none. */
+  categoryAllowlist: readonly string[] | null;
   excludedListingIds: readonly string[];
   publishQuantityCap: number | null;
   lowStockWithholdUnits: number | null;
@@ -344,12 +345,17 @@ export type ChannelPublicationConnectionSummary = Readonly<{
   environment: ChannelEnvironment;
   connectionStatus: ChannelConnectionStatus;
   settingsState: "missing" | "configured";
+  /** Chase Sets can update this channel: a Channel Composition Profile is registered for it. */
+  syncAvailable: boolean;
+  /** The channel shows the listing's own title or description, so the text settings apply. */
+  usesListingText: boolean;
   reviewCount: number;
 }>;
 
 export type ChannelPublicationBlockedListing = Readonly<{
   listingId: string;
   channelListingId: string;
+  itemTitle: string | null;
   blockingReasonCodes: readonly ChannelPublicationBlockingReason[];
 }>;
 

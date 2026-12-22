@@ -230,7 +230,7 @@ pub mod url {
     pub use consents::Consents;
     pub use desk::Desk;
     pub use desk_offers::DeskOffers;
-    pub use ebay::{EbayConnect, EbayMatches};
+    pub use ebay::{EbayConnect, EbayMatches, EbayOrders};
     pub use guest_claims::GuestClaim;
     pub use guest_payments::{GuestPayment, GuestPaymentStatus};
     pub use home::{FakeCdnAsset, Home, Sitemap, SitemapPage, SocialSignIn};
@@ -1482,6 +1482,12 @@ pub mod url {
             pub id: &'a str,
             #[route(query)]
             pub place: crate::ebay_matches::Place,
+        }
+
+        /// The seller's answer for one of a connection's orders to check.
+        #[route("/account/channels/ebay/{id}/orders", post = crate::ebay::answer_order, no_store)]
+        pub struct EbayOrders<'a> {
+            pub id: &'a str,
         }
     }
 
