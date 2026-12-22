@@ -1,4 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { closeMultiContextTestPools } from "@chase-sets/bounded-context-runtime/test-support";
+import { createPgPool } from "@chase-sets/event-core-postgres";
 import { fixture, context, owner } from "./db-support";
 import { createEbaySellerSetupRuntime } from "../api/setup-runtime";
 import { ebaySellerSetupSchemaSql } from "../read-model/schema";
@@ -206,11 +208,17 @@ describe("eBay location created during setup", () => {
     const s = await setup();
     await allow(s.target.connectionId);
     const ebay = account();
+    // A connection of its own: asking through the pool under test would wait on the transaction it looks for.
+    const url = new URL(process.env.TEST_DATABASE_URL!);
+    url.pathname = `/${(await f.db().query<{ name: string }>("SELECT current_database() AS name")).rows[0]!.name}`;
+    const observer = createPgPool(url.toString(), { max: 1, connectionTimeoutMillis: 10_000 });
     const open = async () =>
       (
-        await f.db().query<{
+        await observer.query<{
           open: number;
-        }>("SELECT count(*)::int AS open FROM pg_stat_activity WHERE datname=current_database() AND state='idle in transaction'")
+        }>(
+          "SELECT count(*)::int AS open FROM pg_stat_activity WHERE datname=current_database() AND state='idle in transaction'",
+        )
       ).rows[0]!.open;
     const during: Record<"read" | "write", number[]> = { read: [], write: [] };
     const read: SetupRead = async (...input) => {
@@ -221,7 +229,11 @@ describe("eBay location created during setup", () => {
       during.write.push(await open());
       return ebay.write(...input);
     };
-    expect((await s.runtime(read, write).select(s.target, requested(), context())).status).toBe("active");
+    try {
+      expect((await s.runtime(read, write).select(s.target, requested(), context())).status).toBe("active");
+    } finally {
+      await closeMultiContextTestPools({ channels: observer });
+    }
     expect(during.write).toEqual([0]);
     // Only the save itself reads eBay inside its transaction.
     expect(during.read).toEqual([0, expect.any(Number)]);
