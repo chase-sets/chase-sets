@@ -6,6 +6,6 @@
     "examples/ordering_marketplace_supply_runner_parity.rs": "6d71d863b8418b72bf85ce6d2f61e0350b6e2e5955044ac1ce7d03b3bcc53097",
     "src/lib.rs": "bd2791c7c8baf33bc1aaf4d96df7e0e092db6d2e6b1c07c3fcd953c10fa371e9",
     "src/postgres.rs": "35d9309a06be069286e23690d6c34ebb598d1cd287129f78b62dd0ed8154759f",
-    "src/tests.rs": "e61eb670e54e33552df0c128cbc4e79f1e64d7eb76df1e262fe99d9e7d01b45b"
+    "src/tests.rs": "09c732e9601252ab7685945c6644eb1c4fe1a8044facc98429a9b1f2703b6ce5"
   }
 }

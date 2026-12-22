@@ -1030,7 +1030,53 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each member's receipt is checkpoint:processed:blocked, Marketplace then Catalog.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0:0:0 0:0:0",
+        "a=applied 21:20:0 0:0:0",
+        'a-listings=["lst_1 paused available 11.00 3 7 5 {\\"b\\": 1, \\"certificationNumber\\": \\"123\\"}","lst_2 active available 4.00 2 0 4 -","lst_3 withdrawn available 3.00 1 5 - []"]',
+        "b=applied 27:6:0 0:0:0",
+        'b-listings=["lst_1 paused available 11.00 3 7 5 {\\"b\\": 1, \\"certificationNumber\\": \\"123\\"}","lst_2 active available 4.00 2 0 4 -","lst_3 withdrawn unavailable 3.00 1 5 - []","lst_4 draft unavailable 12.50 1 3 - -","lst_5 draft available 6.00 2 3 - -"]',
+        // Eight caps, five crossings.
+        "c=applied 35:8:0 0:0:0",
+        "d=applied 36:1:0 1005:5:0",
+        'd-listings=["lst_1 paused available 11.00 3 7 5 {\\"b\\": 1, \\"certificationNumber\\": \\"123\\"} v1","lst_2 active available 4.00 2 0 4 - v1","lst_3 withdrawn unavailable 3.00 1 5 - [] v1","lst_4 draft unavailable 12.50 1 3 - - v1","lst_5 draft available 6.00 2 3 - - v1","lst_6 draft available 12.50 1 3 - -"]',
+        "h-incumbent=3",
+        "h-native=applied 40:2:0 1007:1:0",
+        "w=applied 42:2:0 1007:0:0",
+        // Both replays set every cap again in turn and signal what it crosses.
+        "f-steps=reset,completed 42:41:0 1007:7:0",
+        "f-incumbent=completed",
+        "f-signals=8",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 42:0:0 1007:0:0",
+        "g-steps=reset,completed 42:41:0 1007:7:0",
+        "g-after=applied 42:0:0 1007:0:0",
+        "i-raced=applied 43:1:0 1007:0:0",
+        "i-again=applied 43:0:0 1007:0:0",
+        "j-refused=page refused",
+        "j-again=applied 44:1:0 1007:0:0",
+        "o-object=page refused",
+        "o-object-incumbent=1",
+        "o-resume=applied 45:0:0 1007:0:0",
+        // The Catalog quarantine halts nothing before it; a Marketplace one halts Catalog.
+        "m=applied 46:1:0 1009:2:1",
+        "m-resume=applied 46:0:0 1009:0:1",
+        "q=applied 59:13:11",
+        "q-resume=applied 59:0:11",
+        'q-blocked=[["measures-cat_c",0],["lst_2",0],["lst_3",0],["lst_q1",1],["lst_q2",0],["lst_q3",0],["lst_q4",0],["lst_q5",0],["order-capacity- ",0],["order-capacity-5",0],["order-capacity-acc_odd",0],["order-capacity-null",0]]',
+        "r-retry=still blocked",
+        "r-retry-incumbent=still-blocked",
+        "r-retry=still blocked",
+        "r-retry-incumbent=still-blocked",
+        "r-retry-none=already resolved",
+        "r-retry-foreign=retry refused",
+        "r-late=resolved",
+        "r-late-incumbent=resolved",
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'ordering.ordering-marketplace-supply-input-projection' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       listener.release();
       await closeMultiContextTestPools(pools);

@@ -384,7 +384,7 @@ fn a_created_listing_binds_every_member() {
                 s(r#"{"certificationNumber":"1"}"#),
                 s("Shelf"),
                 s("ship"),
-                s(r#"{"name":"A","line2":null}"#),
+                s(r#"{"line2":null,"name":"A"}"#),
                 s("4.50"),
                 s("USD"),
                 s("4"),
