@@ -284,7 +284,7 @@ export function createSourceObservationMergeCandidateRuntime({
 
     // A stream that already continues a re-keyed identity keeps it, before any terminal replay check.
     completeGenerated = continueEstablishedCandidateStreams(
-      continueDecidedUnnamedCandidates(completeGenerated, loaded),
+      continueUnnamedCandidates(completeGenerated, loaded),
       loaded,
       incomingScopeIds,
     );
@@ -901,12 +901,12 @@ export class CatalogMergeCandidateRekeyRefusal extends Error {
 type LoadedCandidateStates = ReadonlyMap<string, Readonly<{ state: CatalogMergeCandidateState; version: number }>>;
 
 /**
- * A sealed product promoted or rejected before its name was part of its identity keeps that identity,
- * so a later import with newer provider facts is still a replay of the decision and not a re-key that
- * would refuse the whole scope. A candidate whose members now belong to several products is left to
- * the re-key rules.
+ * A sealed product recorded before its name was part of its identity keeps that identity while its
+ * candidate still holds one product. Later imports then refresh it or replay its decision as before,
+ * whatever its review status, and are not a re-key that could refuse the whole scope. A candidate
+ * whose members now belong to several products is left to the re-key rules.
  */
-function continueDecidedUnnamedCandidates(
+function continueUnnamedCandidates(
   batch: CatalogMergeCandidateMatchBatch,
   loaded: LoadedCandidateStates,
 ): CatalogMergeCandidateMatchBatch {
@@ -915,22 +915,27 @@ function continueDecidedUnnamedCandidates(
       candidate.snapshot.membership.map((member) => [member.observationId, candidate.candidateId] as const),
     ),
   );
+  const heldByFingerprint = new Map<string, string[]>();
+  for (const { state } of loaded.values()) {
+    if (state.snapshot) {
+      const { identityFingerprint, membership } = state.snapshot;
+      const held = heldByFingerprint.get(identityFingerprint) ?? [];
+      heldByFingerprint.set(identityFingerprint, [...held, ...membership.map((member) => member.observationId)]);
+    }
+  }
   const candidates = batch.candidates.map((candidate) => {
     const identityFingerprint = unnamedCatalogMergeCandidateFingerprint(candidate.snapshot.identity);
-    const candidateId = catalogMergeCandidateIdForFingerprint(identityFingerprint);
-    const decided = loaded.get(candidateId)?.state;
-    if (
-      candidate.snapshot.identityFingerprint === identityFingerprint ||
-      (decided?.status !== "promoted" && decided?.status !== "rejected") ||
-      decided.snapshot?.identityFingerprint !== identityFingerprint
-    ) {
+    if (candidate.snapshot.identityFingerprint === identityFingerprint) {
       return candidate;
     }
-    const decidedMembers = new Set(decided.snapshot.membership.map((member) => member.observationId));
-    const sameProduct =
-      candidate.snapshot.membership.every((member) => decidedMembers.has(member.observationId)) &&
-      [...decidedMembers].every((id) => (ownerByMember.get(id) ?? candidate.candidateId) === candidate.candidateId);
-    return sameProduct ? { candidateId, snapshot: { ...candidate.snapshot, identityFingerprint } } : candidate;
+    const held = heldByFingerprint.get(identityFingerprint) ?? [];
+    const owners = new Set(held.flatMap((observationId) => ownerByMember.get(observationId) ?? []));
+    return owners.size === 1 && owners.has(candidate.candidateId)
+      ? {
+          candidateId: catalogMergeCandidateIdForFingerprint(identityFingerprint),
+          snapshot: { ...candidate.snapshot, identityFingerprint },
+        }
+      : candidate;
   });
   return { ...batch, candidates: candidates.sort((left, right) => left.candidateId.localeCompare(right.candidateId)) };
 }

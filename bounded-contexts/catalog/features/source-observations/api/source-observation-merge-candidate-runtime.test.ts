@@ -1956,6 +1956,82 @@ describe("sealed products recorded before their name was part of the merge ident
     expect(result.candidates.map((candidate) => candidate.candidateId)).toEqual([promotedId]);
     expect(streamSnapshot(harness)).toEqual(before);
   });
+
+  const review = { reason: "Reviewed product.", actor: { userId: "usr_reviewer", accountId: "acc_catalog" } };
+  const decisions = {
+    deferred: () => ({
+      type: "DeferCatalogMergeCandidate" as const,
+      ...review,
+      deferredAt: "2026-12-16T00:00:00.000Z",
+    }),
+    edited: (snapshot: CatalogMergeCandidateReviewSnapshot) => ({
+      type: "UpdateCatalogMergeCandidate" as const,
+      ...review,
+      snapshot,
+      updatedAt: "2026-12-16T00:00:00.000Z",
+    }),
+    rejected: () => ({
+      type: "IgnoreCatalogMergeCandidate" as const,
+      ...review,
+      ignoredAt: "2026-12-16T00:00:00.000Z",
+    }),
+  };
+
+  it.each(["deferred", "edited", "rejected"] as const)(
+    "keeps a %s product in its first candidate when its provider facts change and a second product arrives",
+    async (decision) => {
+      const [first, second] = sealed;
+      const harness = createPersistenceHarness([first!]);
+      const runtime = createSourceObservationMergeCandidateRuntime({
+        deps: harness.deps,
+        profileVersions: staticCatalogProviderIntegrationProfileVersions,
+      });
+      await recordSourceObservation(harness, first!);
+      const reviewedId = await seedUnnamedCandidate(harness, [first!]);
+      await appendCandidateDecision(
+        harness,
+        catalogMergeCandidateStreamId(reviewedId),
+        decisions[decision](harness.states()[0]!.snapshot!),
+      );
+      harness.project();
+
+      const changed = {
+        ...first!,
+        sync_run_id: "job_sync_2",
+        source_record_hash: "obs_sealed_1-hash-2",
+        normalized: { ...first!.normalized, releaseDate: "2023-06-09" },
+      };
+      await recordSourceObservation(harness, changed);
+      harness.rows.splice(0, harness.rows.length, changed, second!);
+      await runtime.persistCatalogMergeCandidatesFromObservations([changed, second!], context, {
+        preserveTerminalProviderReplays: true,
+      });
+
+      const states = harness.states();
+      expect(states).toHaveLength(2);
+      expect(states.find((state) => state.id === reviewedId)!.snapshot!.membership).toMatchObject([
+        { observationId: first!.observation_id },
+      ]);
+      expectNoDuplicateMembers(harness);
+    },
+  );
+
+  it("refuses to divide one review decision between several products", async () => {
+    const harness = createPersistenceHarness(sealed);
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    const deferredId = await seedUnnamedCandidate(harness, sealed);
+    await appendCandidateDecision(harness, catalogMergeCandidateStreamId(deferredId), decisions.deferred());
+    harness.project();
+    const before = streamSnapshot(harness);
+
+    await expect(
+      runtime.persistCatalogMergeCandidatesFromObservations(sealed, context, { preserveTerminalProviderReplays: true }),
+    ).rejects.toMatchObject({ code: "reviewed-candidate-rekeyed", candidateId: deferredId });
+    expect(streamSnapshot(harness)).toEqual(before);
+  });
 });
 
 describe("YGOPRODeck per-print re-key against reviewed whole-set candidates (#12660)", () => {
