@@ -13,7 +13,7 @@ import {
   type ProjectorHandlerMap,
 } from "@chase-sets/event-core/projector";
 import type { TransportEvent } from "@chase-sets/event-core/transport";
-import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   parseStrictTypedUlid,
   parseTypedId,
@@ -453,11 +453,12 @@ function changedAttribution(stored: RegistryRow, action: AppealableEnforcementAc
 
 /**
  * The first tuple for an id wins and is never rewritten. A redelivery with a different tuple marks
- * the row conflicted through the autocommit `pool`, outside the projection transaction, so the
- * marker survives the rollback that the corruption error below causes.
+ * the row conflicted outside the projection transaction, so the marker survives the rollback that the
+ * corruption error below causes. The worker's `pool` routes queries into that transaction while it is
+ * open, so the marker waits until it has ended.
  */
 async function recordAppealableAction(
-  pool: PgQueryable,
+  pool: PgTransactionalPool,
   projectionDb: PgQueryable,
   action: AppealableEnforcementAction,
 ): Promise<void> {
@@ -490,12 +491,18 @@ async function recordAppealableAction(
   const changed = changedAttribution(row, action);
   if (changed.length === 0) return;
 
-  await pool.query(
-    `UPDATE platform_operations_account_appealable_actions
-     SET conflict_state = 'conflicted'
-     WHERE appealable_action_id = $1`,
-    [action.appealableActionId],
-  );
+  // The whole first tuple, because the fact that wrote it rolls back too when both arrive in one page.
+  const markConflicted = async () => {
+    await (pool.independentConnectionPool ?? pool).query(
+      `INSERT INTO platform_operations_account_appealable_actions
+         (appealable_action_id, owner_account_id, source, source_stream_id, source_stream_version, conflict_state)
+       VALUES ($1, $2, $3, $4, $5, 'conflicted')
+       ON CONFLICT (appealable_action_id) DO UPDATE SET conflict_state = 'conflicted'`,
+      [row.appealable_action_id, row.owner_account_id, row.source, row.source_stream_id, row.source_stream_version],
+    );
+  };
+  const deferred = pool.deferUntilBackendReleased?.(`appealable-action:${row.appealable_action_id}`, markConflicted);
+  if (!deferred) await markConflicted();
   throw new Error(
     `Appealable action ${action.appealableActionId} was redelivered with a changed ${changed.join(", ")}; ` +
       "its registry row is marked conflicted.",
@@ -504,7 +511,7 @@ async function recordAppealableAction(
 
 /** Handlers for one source context's subscription to the registry interest projection. */
 export function buildAccountAppealInterestProjectionHandlers(
-  db: PgQueryable,
+  db: PgTransactionalPool,
   sourceContextName: "identity" | "marketplace",
 ): ProjectorHandlerMap {
   const project: ProjectorHandler = async (event, context) => {
