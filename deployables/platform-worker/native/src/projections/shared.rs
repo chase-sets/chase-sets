@@ -650,7 +650,7 @@ multi_groups! {
             (MARKETPLACE, MARKETPLACE_ORDER, &[]),
             (OPERATORS, OPERATORS_ORDER, &[])
         ];
-    "seller-compliance-sales" => chase_sets_seller_compliance_sales_runner,
+    "compliance-sales" => chase_sets_seller_compliance_sales_runner,
         sources: [ordering, payments],
         named: Sources,
         members: [

@@ -767,7 +767,7 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "reported-content-queue-projection",
     sourceContextNames: Object.freeze(["identity", "marketplace", "platform-operations"] as const),
   }),
-  "seller-compliance-sales": Object.freeze({
+  "compliance-sales": Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "seller-compliance-sales-projection",
     sourceContextNames: Object.freeze(["ordering", "payments"] as const),

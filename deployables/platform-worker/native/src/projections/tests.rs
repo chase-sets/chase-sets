@@ -1220,7 +1220,7 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
     assert_eq!(reported::OPERATORS.source, "platform-operations");
     use chase_sets_seller_compliance_sales_runner as compliance;
     assert_eq!(
-        members("seller-compliance-sales"),
+        members("compliance-sales"),
         expect(&[
             (&compliance::ORDERS, compliance::ORDERS_ORDER),
             (&compliance::PAYMENTS, compliance::PAYMENTS_ORDER),
