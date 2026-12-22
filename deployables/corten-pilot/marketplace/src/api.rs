@@ -10541,6 +10541,52 @@ pub struct OrderToCheckItem {
     pub inventory_item_id: Option<String>,
 }
 
+/// A connection's listings whose price or quantity on the channel is not Chase Sets' own, as the last
+/// comparison found them (Channels' `ListingDifferences`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ListingDifferences {
+    pub provider_key: String,
+    /// When the listings were last compared; `None` before the first time.
+    pub compared_at: Option<String>,
+    /// How many differ in all; `rows` holds at most the first fifty.
+    pub total: u64,
+    /// Listings and sales on the channel that match nothing here, which no answer settles.
+    pub other_count: u64,
+    pub rows: Vec<ListingDifference>,
+}
+
+/// One listing that differs, with both sides' values.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ListingDifference {
+    /// Names the exact difference shown, so an answer never applies to a newer one.
+    pub key: String,
+    pub title: Option<String>,
+    pub detail: Option<String>,
+    pub currency: String,
+    pub on_channel: ListingSide,
+    pub in_chase_sets: ListingSide,
+    /// The channel has fewer for sale, so a sale there may not be recorded here yet.
+    pub maybe_sold: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct ListingSide {
+    pub price: String,
+    pub quantity: u64,
+}
+
+/// What an answer did: `changed` differences were no longer as the seller saw them, so nothing was
+/// done to them.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct SettledDifferences {
+    pub settled: u64,
+    pub changed: u64,
+}
+
 /// A connection's browser-extension pairing (`ConnectorPairingDetail`), read only by a seller with
 /// `channels.manage`. Channels decides the state; the page only draws it.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -11054,6 +11100,11 @@ pub trait ChannelCalls {
     async fn automatic_sales(&self, id: &str) -> Result<AutomaticSales, ApiError>;
     /// Turn automatic sales on or off (`orders.manage`): the committed switch, read again.
     async fn set_automatic_sales(&self, id: &str, enabled: bool) -> Result<AutomaticSales, ApiError>;
+    async fn listing_differences(&self, id: &str) -> Result<ListingDifferences, ApiError>;
+    /// Answer the differences `keys` names (`channels.manage`): `restore` sends Chase Sets' values,
+    /// `keep` leaves the channel's.
+    async fn settle_listing_differences(&self, id: &str, decision: &str, keys: &[String])
+    -> Result<SettledDifferences, ApiError>;
     /// The seller's answer for one order to check (`orders.manage`): `handled`, or `record` to take
     /// a sale made while stock was being read out of stock. The switch's state, read again.
     async fn answer_order(&self, id: &str, order_number: &str, outcome: &str) -> Result<AutomaticSales, ApiError>;
@@ -11131,6 +11182,21 @@ impl ChannelCalls for Caller<'_> {
     async fn set_automatic_sales(&self, id: &str, enabled: bool) -> Result<AutomaticSales, ApiError> {
         let body = serde_json::json!({ "enabled": enabled });
         let path = format!("{CHANNEL_CONNECTIONS}/{}/automatic-sales", segment(id));
+        Ok(self.write(self.request(Method::POST, &path, CHANNELS).json(&body)).await?.0)
+    }
+
+    async fn listing_differences(&self, id: &str) -> Result<ListingDifferences, ApiError> {
+        self.read(&format!("{CHANNEL_CONNECTIONS}/{}/listing-differences", segment(id)), CHANNELS).await
+    }
+
+    async fn settle_listing_differences(
+        &self,
+        id: &str,
+        decision: &str,
+        keys: &[String],
+    ) -> Result<SettledDifferences, ApiError> {
+        let body = serde_json::json!({ "decision": decision, "keys": keys });
+        let path = format!("{CHANNEL_CONNECTIONS}/{}/listing-differences", segment(id));
         Ok(self.write(self.request(Method::POST, &path, CHANNELS).json(&body)).await?.0)
     }
 

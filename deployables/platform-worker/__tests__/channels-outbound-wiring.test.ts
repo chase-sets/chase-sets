@@ -334,6 +334,8 @@ function validChannelsCandidate(
       readChannelDriftDecision: vi.fn(),
       acceptChannelDrift: vi.fn(),
       repushChannelListing: vi.fn(),
+      readListingDifferences: vi.fn(),
+      settleListingDifferences: vi.fn(),
     },
     tcgplayerCsv: {},
     tcgplayerOrders: { interpretConnection: vi.fn(), interpretDueConnections: vi.fn() },

@@ -10,7 +10,10 @@ import {
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import { classifyChannelDrift } from "../domain/classification";
 import { APPLIED_MEMBERSHIP_UNAVAILABLE, ChannelDriftError } from "../domain/contracts";
+import { LISTING_DIFFERENCES_PAGE_SIZE, listingDifferenceKey, parseListingDifferenceKey } from "../domain/differences";
+import type { ComparedValues, ListingDifferenceIdentity } from "../domain/differences";
 import { readChannelDriftDetail } from "../read-model/detail";
+import { readListingDifferences } from "../read-model/differences";
 import type {
   AcceptChannelDrift,
   AcceptedChannelDrift,
@@ -23,6 +26,8 @@ import type {
   ChannelReconciliationRuntimeDependencies,
   ChannelReconciliationServices,
   RepushChannelListing,
+  SettledListingDifferences,
+  SettleListingDifferences,
 } from "../domain/contracts";
 import { mapChannelDriftToHealthObservation } from "../domain/health";
 import {
@@ -56,6 +61,7 @@ import type {
   ChannelStateFetchResult,
   ChannelStateLineV1,
 } from "../../publication-port/domain/contracts";
+import { OutboundSyncError } from "../../outbound-sync/domain/contracts";
 import type { OutboundOperationRecord, OutboundOperationStatusRecord } from "../../outbound-sync/domain/contracts";
 import { deriveOutboundRepushOperationId } from "../../outbound-sync/api/store";
 import { payloadDigest } from "../../outbound-sync/api/payload-digest";
@@ -819,6 +825,8 @@ export function createChannelReconciliationRuntime(
     },
     acceptChannelDrift: (input, context) => decideDrift(dependencies, "accept", input, context, now()),
     repushChannelListing: (input, context) => decideDrift(dependencies, "repush", input, context, now()),
+    readListingDifferences: (input) => readListingDifferences(dependencies.db, input),
+    settleListingDifferences: (input, context) => settleListingDifferences(dependencies, input, context, now()),
     readChannelDriftDecision: (input) => readChannelDriftDecision(dependencies.db, input),
     readChannelDriftDetail: (input) => readChannelDriftDetail(dependencies.db, input),
     readChannelDriftAttentionContribution: (input) => readChannelDriftAttentionContribution(dependencies.db, input),
@@ -1124,12 +1132,88 @@ async function finishRun(
   return { connectionId: connection.connectionId, generation: claim.generation, state, counts, clean };
 }
 
+/** Another change to the listing is already waiting to be sent, so this request was not queued. */
+class RepushNotQueuedError extends Error {
+  constructor() {
+    super("Channel Drift repush could not enqueue its matching operation.");
+  }
+}
+
+/**
+ * Answers each difference on its own, so one that moved on never blocks the rest. The operation identity comes from
+ * the difference itself: sending the same answer again settles nothing twice.
+ */
+async function settleListingDifferences(
+  dependencies: ChannelReconciliationRuntimeDependencies,
+  input: SettleListingDifferences,
+  context: EventStoreContext,
+  occurredAt: string,
+): Promise<SettledListingDifferences> {
+  if (
+    (input.decision !== "keep" && input.decision !== "restore") ||
+    input.keys.length < 1 ||
+    input.keys.length > LISTING_DIFFERENCES_PAGE_SIZE ||
+    new Set(input.keys).size !== input.keys.length
+  )
+    throw new ChannelDriftError("invalid-command");
+  const differences = input.keys.map(parseListingDifferenceKey);
+  const connection = await readReconciliationConnection(dependencies.db, input.connectionId);
+  if (
+    !connection ||
+    connection.accountId !== String(context.audit.forAccountId) ||
+    connection.status === "disconnected"
+  )
+    throw new ChannelDriftError("not-found");
+  let settled = 0;
+  let changed = 0;
+  for (const difference of differences) {
+    const command = {
+      connectionId: input.connectionId,
+      channelListingId: difference.channelListingId,
+      expectedDecisionRevision: difference.decisionRevision,
+      operationId: `difference-${digest(JSON.stringify([input.decision, input.connectionId, listingDifferenceKey(difference)]))}`,
+    };
+    try {
+      if (input.decision === "keep")
+        await decideDrift(
+          dependencies,
+          "accept",
+          {
+            ...command,
+            observedFingerprint: difference.observedFingerprint,
+            expectedMaterialFingerprint: difference.expectedMaterialFingerprint,
+          },
+          context,
+          occurredAt,
+          difference,
+        );
+      else await decideDrift(dependencies, "repush", command, context, occurredAt, difference);
+      settled += 1;
+    } catch (error) {
+      if (!movedOn(error)) throw error;
+      changed += 1;
+    }
+  }
+  return { settled, changed };
+}
+
+function movedOn(error: unknown): boolean {
+  return (
+    error instanceof RepushNotQueuedError ||
+    (error instanceof OutboundSyncError && error.code === "stale-fence") ||
+    (error instanceof ChannelDriftError &&
+      ["stale-decision", "stale-fingerprints", "ineligible", "not-found"].includes(error.code))
+  );
+}
+
 async function decideDrift(
   dependencies: ChannelReconciliationRuntimeDependencies,
   kind: "accept" | "repush",
   input: AcceptChannelDrift | RepushChannelListing,
   context: EventStoreContext,
   occurredAt: string,
+  /** The difference the seller saw. It must still be the one between the channel and what Chase Sets wants now. */
+  seen?: Pick<ListingDifferenceIdentity, "observedFingerprint" | "expectedMaterialFingerprint">,
 ): Promise<ChannelDriftDecision> {
   assertDecisionInput(input, kind);
   const owner = await readReconciliationConnection(dependencies.db, input.connectionId);
@@ -1143,7 +1227,8 @@ async function decideDrift(
   const commandFingerprint = digest(JSON.stringify({ kind, ...input }));
   return withPgTransaction(dependencies.db, async (db) => {
     const connection = await readReconciliationConnection(db, input.connectionId);
-    if (!connection || connection.accountId !== owner.accountId) throw new ChannelDriftError("not-found");
+    if (!connection || connection.accountId !== owner.accountId || connection.status === "disconnected")
+      throw new ChannelDriftError("not-found");
     assertAccountContext(connection, context);
     await readChannelDriftDecision(db, ownedInput);
     const generation = await db.query<{ drift_generation: unknown }>(
@@ -1200,7 +1285,7 @@ async function decideDrift(
           context,
           occurredAt,
         );
-        if (!enqueued) throw new Error("Channel Drift repush could not enqueue its matching operation.");
+        if (!enqueued) throw new RepushNotQueuedError();
       }
       return readChannelDriftDecision(db, ownedInput);
     }
@@ -1214,15 +1299,21 @@ async function decideDrift(
     ) {
       throw new ChannelDriftError("ineligible");
     }
-    if (kind === "accept") {
-      const accept = input as AcceptChannelDrift;
-      if (
-        item.rows[0].observed_fingerprint !== accept.observedFingerprint ||
-        item.rows[0].expected_material_fingerprint !== accept.expectedMaterialFingerprint
-      ) {
-        throw new ChannelDriftError("stale-fingerprints");
-      }
+    if (seen) {
+      const wanted = await db.query(
+        `SELECT 1 FROM channels_channel_listing_links
+         WHERE connection_id=$1 AND channel_listing_id=$2 AND last_desired_state_hash=$3 FOR SHARE`,
+        [input.connectionId, input.channelListingId, seen.expectedMaterialFingerprint],
+      );
+      if (wanted.rows.length !== 1) throw new ChannelDriftError("stale-fingerprints");
     }
+    const reviewed = kind === "accept" ? (input as AcceptChannelDrift) : seen;
+    if (
+      reviewed &&
+      (item.rows[0].observed_fingerprint !== reviewed.observedFingerprint ||
+        item.rows[0].expected_material_fingerprint !== reviewed.expectedMaterialFingerprint)
+    )
+      throw new ChannelDriftError("stale-fingerprints");
     if (
       !decodeRetainedDriftGeneration(generation.rows[0]?.drift_generation ?? null)?.members.some(
         (member) =>
@@ -1309,7 +1400,7 @@ async function decideDrift(
         context,
         occurredAt,
       );
-      if (!enqueued) throw new Error("Channel Drift repush could not enqueue its matching operation.");
+      if (!enqueued) throw new RepushNotQueuedError();
     }
     return readChannelDriftDecision(db, ownedInput);
   }).catch((error: unknown) => {
@@ -1361,8 +1452,9 @@ async function writeReconciliationItem(
   await db.query(
     `INSERT INTO channel_reconciliation_items
        (connection_id,channel_listing_id,listing_id,run_generation,classification,observed_fingerprint,
-        expected_material_fingerprint,repair_operation_id,repair_succeeded_generation,settled,updated_at,revision)
-     SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,1
+        expected_material_fingerprint,repair_operation_id,repair_succeeded_generation,settled,updated_at,revision,
+        compared_values)
+     SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,1,$12::jsonb
      WHERE EXISTS (SELECT 1 FROM channel_reconciliation_state
        WHERE connection_id=$1 AND generation=$4 AND state='running')
      ON CONFLICT (connection_id,channel_listing_id) DO UPDATE SET listing_id=EXCLUDED.listing_id,
@@ -1377,7 +1469,8 @@ async function writeReconciliationItem(
        expected_material_fingerprint=EXCLUDED.expected_material_fingerprint,
        repair_operation_id=EXCLUDED.repair_operation_id,
        repair_succeeded_generation=EXCLUDED.repair_succeeded_generation,settled=EXCLUDED.settled,
-       updated_at=EXCLUDED.updated_at,revision=channel_reconciliation_items.revision+1
+       updated_at=EXCLUDED.updated_at,revision=channel_reconciliation_items.revision+1,
+       compared_values=EXCLUDED.compared_values
      WHERE channel_reconciliation_items.run_generation < EXCLUDED.run_generation`,
     [
       listing.connectionId,
@@ -1391,6 +1484,12 @@ async function writeReconciliationItem(
       repair.repairSucceededGeneration,
       classification === "in-sync" || classification === "repairable",
       updatedAt,
+      classification === "foreign-edit" && observed.present
+        ? JSON.stringify({
+            observed: { ...observed.price, quantity: observed.quantity },
+            expected: { ...listing.expectedPrice, quantity: listing.expectedQuantity },
+          } satisfies ComparedValues)
+        : null,
     ],
   );
 }
