@@ -733,6 +733,7 @@ function activeConnection() {
     status: "active" as const,
     createdAt: "2026-09-10T11:00:00.000Z",
     allowedActions: ["pause", "disconnect"] as const,
+    storageLocationIds: ["location-tcg"],
   };
 }
 

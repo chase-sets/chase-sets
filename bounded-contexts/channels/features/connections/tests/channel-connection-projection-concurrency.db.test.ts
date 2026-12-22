@@ -11,7 +11,7 @@ import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as channelsModule } from "../../../index";
 import { buildChannelConnectionProjectionHandlers } from "../read-model/projection";
-import { listPublicChannelConnections } from "../read-model/queries";
+import { getPublicChannelConnection, listPublicChannelConnections } from "../read-model/queries";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is required for Channels DB tests in CI.");
@@ -43,6 +43,25 @@ describeDb("channel-connection-projection-concurrency", () => {
       ["connection_stale"],
     );
     expect(row.rows[0]).toEqual({ status: "paused", last_stream_version: "3" });
+  });
+
+  it("tells only the owner which storage locations a connection sells from, until it is disconnected", async () => {
+    const handlers = buildChannelConnectionProjectionHandlers(pools.channels);
+    const read = (accountId: string) =>
+      getPublicChannelConnection(pools.channels, { accountId, connectionId: "connection_stock" });
+    await apply(handlers, connected("connection_stock", 1));
+    expect((await read("acc_owner"))?.storageLocationIds).toEqual([]);
+
+    await apply(handlers, activated("connection_stock", 2, ["location_2", "location_1"]));
+    await apply(handlers, transition("channels.connection.paused", "connection_stock", 3));
+    expect((await read("acc_owner"))?.storageLocationIds).toEqual(["location_2", "location_1"]);
+    const page = await listPublicChannelConnections(pools.channels, { accountId: "acc_owner" });
+    expect(page.items.map((item) => item.storageLocationIds)).toEqual([["location_2", "location_1"]]);
+    expect(await read("acc_foreign")).toBeNull();
+    expect((await listPublicChannelConnections(pools.channels, { accountId: "acc_foreign" })).items).toEqual([]);
+
+    await apply(handlers, transition("channels.connection.disconnected", "connection_stock", 4));
+    expect((await read("acc_owner"))?.storageLocationIds).toEqual([]);
   });
 
   it("drains three pages for default and disconnected history with bound cursors and tied-time ordering", async () => {
@@ -117,13 +136,13 @@ function connected(connectionId: string, streamVersion: number) {
   );
 }
 
-function activated(connectionId: string, streamVersion: number) {
+function activated(connectionId: string, streamVersion: number, locations: readonly string[] = ["location_1"]) {
   return buildTransportEvent(
     "channels.connection.activated",
     {
       connectionId,
       credentialReference: "credential-reference-1",
-      bindings: [{ storageLocationId: "location_1", revision: 1 }],
+      bindings: locations.map((storageLocationId) => ({ storageLocationId, revision: 1 })),
     },
     {
       streamId: `channels.connection-${connectionId}`,

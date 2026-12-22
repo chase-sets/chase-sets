@@ -152,7 +152,11 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
                     Some(page) => {
                         <ul class={Cards} role="list">
                             for connection in &page.items {
-                                <ConnectionCard t={t} connection={connection} />
+                                <ConnectionCard
+                                    t={t}
+                                    connection={connection}
+                                    stock={screen.stock.as_ref().and_then(|stock| stock.words(p, connection))}
+                                />
                             }
                         </ul>
                         if let Some(cursor) = page.next_cursor.as_deref().filter(|c| !c.is_empty()) {
@@ -170,11 +174,14 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
 }
 
 #[component(css = ChannelsPage)]
-fn ConnectionCard<'a>(t: ChannelsMsg, connection: &'a ChannelConnection) -> impl Render {
+fn ConnectionCard<'a>(t: ChannelsMsg, connection: &'a ChannelConnection, stock: Option<String>) -> impl Render {
     html! {
         <li class={Card}>
             <p class={Strong}>{provider_word(t, &connection.provider_key)}</p>
             <Badges t={t} connection={connection} />
+            if let Some(stock) = &stock {
+                <p class={Muted}>{stock}</p>
+            }
             <p class={Row}>
                 if connection.provider_key == "ebay" {
                     <a
@@ -252,6 +259,11 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                 <h2 id="channel-status" class={PartTitle}>{t.connections_status_title()}</h2>
                 <div class={Card}>
                     <Badges t={t} connection={connection} />
+                    if let Some(stock) = screen.stock.as_ref().and_then(|stock| stock.words(p, connection)) {
+                        <p class={Muted}>
+                            {&stock} " " <a href={url::Locations::default()}>{p.channels_stock_manage()}</a>
+                        </p>
+                    }
                     if let Some(coverage) = &screen.coverage {
                         match coverage {
                             Ok(checks) => { <MarketChecks p={p} checks={checks} /> }

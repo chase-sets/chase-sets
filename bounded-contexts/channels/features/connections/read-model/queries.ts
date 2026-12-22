@@ -1,6 +1,7 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import {
   ChannelConnectionError,
+  type ChannelConnectionBinding,
   type ChannelConnectionPage,
   type ChannelConnectionState,
   type ChannelConnectionStatus,
@@ -12,6 +13,7 @@ import {
   assertOpaqueId,
   assertProviderKey,
   assertRfc3339Instant,
+  assertStorageLocationIds,
 } from "../domain/validation";
 import { allowedChannelConnectionActions } from "../domain/domain";
 
@@ -22,9 +24,10 @@ type ChannelConnectionRow = Readonly<{
   environment: "sandbox" | "production";
   status: ChannelConnectionStatus;
   created_at: string;
+  bindings: readonly ChannelConnectionBinding[];
 }>;
 
-const columns = "connection_id, account_id, provider_key, environment, status, created_at";
+const columns = "connection_id, account_id, provider_key, environment, status, created_at, bindings";
 const defaultStatuses = ["pending-setup", "active", "paused"] as const;
 const cursorVersion = "channels-connections/v1" as const;
 
@@ -45,13 +48,14 @@ export function toPublicChannelConnection(state: ChannelConnectionState): Public
     status: state.status,
     createdAt: state.createdAt,
     allowedActions: allowedChannelConnectionActions(state.status),
+    storageLocationIds: state.bindings.map(({ storageLocationId }) => storageLocationId),
   };
 }
 
 export function closePublicChannelConnection(value: PublicChannelConnection): PublicChannelConnection {
   assertClosedRecord(
     value,
-    ["connectionId", "providerKey", "environment", "status", "createdAt", "allowedActions"],
+    ["connectionId", "providerKey", "environment", "status", "createdAt", "allowedActions", "storageLocationIds"],
     "public connection",
   );
   assertOpaqueId(value.connectionId, "connectionId");
@@ -71,6 +75,7 @@ export function closePublicChannelConnection(value: PublicChannelConnection): Pu
   ) {
     throw new ChannelConnectionError("invalid-input", "public connection allowedActions is invalid.");
   }
+  assertStorageLocationIds(value.storageLocationIds);
   return {
     connectionId: value.connectionId,
     providerKey: value.providerKey,
@@ -78,6 +83,7 @@ export function closePublicChannelConnection(value: PublicChannelConnection): Pu
     status: value.status,
     createdAt: value.createdAt,
     allowedActions: expectedActions,
+    storageLocationIds: [...value.storageLocationIds],
   };
 }
 
@@ -191,6 +197,7 @@ function rowToPublic(row: ChannelConnectionRow): PublicChannelConnection {
     status: row.status,
     createdAt: row.created_at,
     allowedActions: allowedChannelConnectionActions(row.status),
+    storageLocationIds: row.bindings.map(({ storageLocationId }) => storageLocationId),
   });
 }
 

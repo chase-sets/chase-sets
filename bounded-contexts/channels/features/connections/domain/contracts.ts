@@ -195,6 +195,8 @@ export type PublicChannelConnection = Readonly<{
   status: ChannelConnectionStatus;
   createdAt: string;
   allowedActions: readonly ("pause" | "resume" | "disconnect")[];
+  /** The storage locations the connection sells from, in the order they were chosen. */
+  storageLocationIds: readonly string[];
 }>;
 
 export type ChannelConnectionPage = Readonly<{
