@@ -24,8 +24,9 @@ quarantine. Each fact does what the incumbent's
 Recording an effect is the domain's `RecordSupportRemedyEffect` command. The
 runner reads the case's stream, folds it and decides what the command decides
 (`src/case.rs`). It appends the effect and, when the remedy then allows it,
-`refund-released.v1` and `remedy-completed.v1`. **A release is what Payments
-refunds the buyer on**, so this group moves money, exactly as the incumbent does.
+`refund-released.v1` and `remedy-completed.v1`. **A release can make
+Payments refund the buyer**, so this group can move money, exactly as the incumbent
+does.
 The remedy, approval and resolution rules are the support request page runner's
 own.
 
@@ -90,8 +91,8 @@ heads, commit wakes, ledger, quarantine and the row count of every table through
 - 150 generated cases, and 150 more with one member of one event damaged; 51 of
   the 300 release a refund and none stalls
 
-The page is read as it is when the fact is applied, so a page projection that lags
-makes a milestone a no-op on either side. The group is `requiredDuringBootstrap`, so
+A carrier or delivery milestone reads the page as it is when the fact is applied, so
+a page projection that lags makes it a no-op on either side. The group is `requiredDuringBootstrap`, so
 the deploy bootstrap's TypeScript drain still writes it under the group lease.
 
 Cutover still needs the runbook's readiness fingerprint and handback rehearsal, a
