@@ -60,7 +60,9 @@ before the round is written. The shared runner does this through
 - A payload that is not an object stalls the member without writing, as the
   incumbent's page read refuses it itself.
 - A request that holds the freeze but has no terminal in Marketplace leaves the
-  fact unapplied without a quarantine, and the next pass tries again.
+  fact unapplied. The incumbent quarantines its stream at once. This runner tries
+  again for a minute and then quarantines it. Either way the stream needs an
+  operator's retry once the request has its terminal.
 - Recovery is the incumbent's `replay-only` rebuild over both subscriptions. It
   runs both members in rounds and settles once neither has a blocked stream.
 

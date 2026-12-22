@@ -823,7 +823,8 @@ it.skipIf(!config)(
           ["r4", "OPEN"],
         ]);
         // R5's request has no terminal, so nobody can say how it ends. The
-        // group waits without a quarantine, and goes on once it has one.
+        // group tries again for a minute before it quarantines the stream, and
+        // goes on if the request has one by then.
         const settledAs = await reserved("R5", "r5");
         await asked("R5", "published");
         note("r-pending", await probe());

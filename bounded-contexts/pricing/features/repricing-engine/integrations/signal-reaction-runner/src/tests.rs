@@ -10,6 +10,12 @@ const POLICY: &str = include_str!("../../../domain/policy.ts");
 const ROUNDS: &str = include_str!("../../../read-model/product-round-state.ts");
 const JOBS: &str =
     include_str!("../../../../../../../infrastructure/platform-runtime/durable-job-store.ts");
+const RESOLVER: &str =
+    include_str!("../../../../../../../infrastructure/platform-policy/resolver.ts");
+const STREAM_ID: &str = include_str!("../../../../../../../contracts/event-core/stream-id.ts");
+const ENROLLMENT: &str = include_str!(
+    "../../../../../../../infrastructure/event-core-postgres/owner-predicate-enrollment.ts"
+);
 
 fn fact(kind: &str, payload: Value) -> Fact {
     Fact {
@@ -181,6 +187,10 @@ fn between<'a>(source: &'a str, from: &str, to: &str) -> &'a str {
     &source[start..start + end]
 }
 
+fn from<'a>(source: &'a str, start: &str) -> &'a str {
+    &source[source.find(start).unwrap_or_else(|| panic!("no {start}"))..]
+}
+
 /// What the incumbent runs, by length and hash. A change to any of these must
 /// be read against this port before its pin moves.
 #[test]
@@ -256,6 +266,32 @@ fn the_incumbent_sources_are_the_ones_ported() {
             ),
             351,
             0x6984_adb5_edd9_2f3b,
+        ),
+        (
+            "resolved policy",
+            between(
+                RESOLVER,
+                "  async function resolvePolicy<Value>(",
+                "export function createFreshPolicyWindowSource",
+            ),
+            933,
+            0xcbbe_67ed_5a2a_93eb,
+        ),
+        (
+            "candidate",
+            from(RESOLVER, "export function pickEffectiveCandidate<"),
+            542,
+            0x1811_7bf3_7274_a71d,
+        ),
+        ("stream id", STREAM_ID, 255, 0x550d_8799_6e62_3ed2),
+        (
+            "predicate write",
+            from(
+                ENROLLMENT,
+                "/** Call before the physical write, using its transaction.",
+            ),
+            2668,
+            0x83d9_ddad_9b68_f64d,
         ),
     ] {
         assert_eq!((text.len(), fnv(text)), (length, hash), "{name}");

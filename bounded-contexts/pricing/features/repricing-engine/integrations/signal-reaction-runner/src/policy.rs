@@ -56,7 +56,8 @@ fn decode(raw: &Value) -> Result<f64, Outcome> {
         return Err(Outcome::Throw);
     };
     let bounded = |name: &str, min: f64, max: f64| bounded(record.get(name), min, max);
-    // Historical revisions have neither breaker field; the launch value's fills in.
+    // Historical revisions have neither breaker field, and the launch value's
+    // is within the bounds. Neither is used here, so the lowest stands in.
     let breaker = |name: &str, min: f64, max: f64| {
         record
             .get(name)
