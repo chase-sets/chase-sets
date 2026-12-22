@@ -210,13 +210,6 @@
       "observed": "ignore"
     },
     {
-      "workflowFile": ".github/workflows/platform-production-restore-point-cleanup.yml",
-      "outPath": "artifacts/release-health/production-db-restore-point-cleanup.json",
-      "uploadPath": "artifacts/release-health/production-db-restore-point-cleanup.json",
-      "kind": "missing-file-behavior",
-      "observed": "ignore"
-    },
-    {
       "workflowFile": ".github/workflows/platform-staging-reset.yml",
       "outPath": "artifacts/staging-refresh-preflight.json",
       "uploadPath": "artifacts/staging-refresh-preflight.json",

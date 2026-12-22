@@ -151,7 +151,7 @@ jobs:
           record="artifacts/release-health/production-db-restore-point-cleanup.json"
           if [ ! -f "$record" ]; then
             echo "No restore-point cleanup record was written." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+            exit 1
           fi
 
           node - "$record" >> "$GITHUB_STEP_SUMMARY" <<'NODE'
@@ -187,7 +187,7 @@ jobs:
         with:
           name: platform-production-restore-point-cleanup-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/release-health/production-db-restore-point-cleanup.json
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 30
 
       - name: Report restore-point cleanup alert
