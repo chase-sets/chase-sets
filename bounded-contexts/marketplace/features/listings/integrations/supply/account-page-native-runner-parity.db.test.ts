@@ -238,9 +238,9 @@ async function rows(db: PgQueryable) {
     ["marketplace_account_reviews", "review_id"],
   ] as const)
     pages.push(
-      ...(await db.query(`SELECT p.${id} || ' ' || to_jsonb(p)::text AS page FROM ${table} p ORDER BY p.${id}`)).rows.map(
-        (row) => String(row.page),
-      ),
+      ...(
+        await db.query(`SELECT p.${id} || ' ' || to_jsonb(p)::text AS page FROM ${table} p ORDER BY p.${id}`)
+      ).rows.map((row) => String(row.page)),
     );
   return pages;
 }

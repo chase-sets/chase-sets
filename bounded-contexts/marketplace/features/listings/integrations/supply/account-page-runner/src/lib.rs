@@ -8,7 +8,7 @@
 //! realtime patches of the buyer's submitted offers. See the README for what
 //! it does not cover.
 use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
