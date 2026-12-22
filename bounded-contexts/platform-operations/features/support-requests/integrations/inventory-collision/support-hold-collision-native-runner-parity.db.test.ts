@@ -557,6 +557,8 @@ it.skipIf(!config)(
         for (const db of targets)
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
       };
+      // The events still quarantined: a retry keeps the ones it settled.
+      const quarantined = async () => (await quarantineDetail(native)).poison.filter((row) => row.state !== "resolved");
       const syncIncumbent = () =>
         leased(otherControl, "support-hold-collision-incumbent", (ctx) =>
           syncProjectionGroup(incumbent(inc, source).group, ctx),
@@ -757,12 +759,16 @@ it.skipIf(!config)(
         await cutBack("a", 1);
         await cutBack("g", 2);
         await cutBack("b", 2);
-        for (const label of ["a", "g", "b"]) await released(label);
+        await released("a");
+        await released("g");
+        await released("b", { releasedAt: "2026-12-02T12:00:00+02:00" });
         note("k", await probe());
         await ts();
         await parity();
         expect(await steps("a")).toEqual(whole.filter((type) => type !== "affected-line-items-recorded"));
         expect(await steps("g")).toEqual(whole);
+        expect(await steps("b")).toEqual(whole.filter((type) => type !== "affected-line-items-recorded"));
+        expect(await quarantined()).toEqual([]);
         console.info("k: partial progress is carried on");
 
         // The request's stream moves between the read and the append. That
@@ -800,7 +806,7 @@ it.skipIf(!config)(
           held.release();
         }
         note("i-raced", await raced);
-        expect((await quarantineDetail(native)).poison).toEqual([]);
+        expect(await quarantined()).toEqual([]);
         note("i-again", await probe());
         await move(inc);
         await ts();
@@ -836,7 +842,7 @@ it.skipIf(!config)(
         await placed("t");
         await released("t", { releasedAt: "2 December 2026" });
         note("t-stalled", await probe());
-        expect((await quarantineDetail(native)).poison).toEqual([]);
+        expect(await quarantined()).toEqual([]);
         await source.query(
           'UPDATE event_store_events SET payload=payload||\'{"releasedAt":"2026-12-02T10:00:00Z"}\' WHERE stream_id=$1',
           [reservation("t")],
