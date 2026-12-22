@@ -387,7 +387,8 @@ impl<'a> Handler<'a> {
                 history.extend(page);
                 if !full {
                     next_version(&history)?;
-                    return Ok(history);
+                    // The measures feature adds a conversion that would leave this open.
+                    return Ok::<_, Error>(history);
                 }
             }
         };
