@@ -32,8 +32,9 @@ payout review hold to that badge (`payout-review-hold-migration.ts`):
   know.
 - What the handler or the command throws quarantines the account's stream on
   both sides: a badge fact on a stream that is no account's, a blank account, a
-  hold whose last fact is kept for another account, or a stored fact whose
-  payload is not an object.
+  hold whose last fact is kept for another account, or a fact on the hold's own
+  stream whose payload is not an object. One on the account's stream is a failed
+  read instead.
 
 The incumbent registers this as a projection whose handler appends, not as a
 reaction. The group therefore signals (`Projection::SIGNALS`) and applies up to
