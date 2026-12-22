@@ -30,7 +30,7 @@ pub(crate) struct Target<'a> {
     source: Option<&'a Source>,
     /// The write the last rejected fact's handler left for its quarantine.
     on_rejection: Option<OnRejection>,
-    /// The owner predicate the last fact's append could not close, settled once
+    /// The owner predicate the last fact's write could not close, settled once
     /// that fact has rolled back.
     unsettled: Option<String>,
     /// Whether the last rollback settled one, so its fact is applied once more.
@@ -257,9 +257,7 @@ impl<'a> Target<'a> {
                     .map_err(|_| Error::Drain)?;
                 let unsettled = self.unsettled.take();
                 let settled = match &unsettled {
-                    Some(key) => {
-                        predicate::settle(self.session.db.client(), self.active, key).await
-                    }
+                    Some(key) => self.settle_predicate(key).await,
                     None => Ok(()),
                 };
                 self.settled = unsettled.is_some() && settled.is_ok();
@@ -271,6 +269,17 @@ impl<'a> Target<'a> {
                 settled
             }
         }
+    }
+    /// Settles a predicate whose write has rolled back, with the terminals on
+    /// the database that holds them (`Projection::SOURCE_TERMINALS`).
+    async fn settle_predicate(&self, key: &str) -> Result<(), Error> {
+        let owner = self.session.db.client();
+        let terminals = if self.member.source_terminals {
+            self.source.ok_or(Error::Source)?.0.db.client()
+        } else {
+            owner
+        };
+        predicate::settle(owner, terminals, self.active, key).await
     }
     /// Completes the rebuild this target is fenced on, in one transaction that
     /// first rechecks the generation and the recovery marker of each of the

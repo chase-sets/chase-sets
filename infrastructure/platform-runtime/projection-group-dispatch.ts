@@ -82,6 +82,7 @@ export function createGroupProjectionDispatch(
   }
   const matches = (candidate: ContextProjectionGroup) =>
     candidate.targetContextName === binding.targetContextName && candidate.projectionName === binding.projectionName;
+  const handlerKind = binding.handlerKind ?? "projection";
   const group = input.projectionGroups.find(matches) ?? refuse();
   const pool = group.targetPool ?? refuse();
   const subscriptions = members.map((member, i) => {
@@ -102,7 +103,7 @@ export function createGroupProjectionDispatch(
     const subscription = subscriptions[i]!;
     return (
       group.subscriptionRunners[i] === subscription &&
-      subscription.handlerKind === "projection" &&
+      subscription.handlerKind === handlerKind &&
       subscription.targetContextName === binding.targetContextName &&
       subscription.projectionName === binding.projectionName &&
       member.targetContextName === binding.targetContextName &&
@@ -136,7 +137,7 @@ export function createGroupProjectionDispatch(
       group.sourceContextNames.length !== members.length ||
       !members.every((member) => group.sourceContextNames.includes(member.sourceContextName)) ||
       group.subscriptionRunners.length !== members.length ||
-      (group.handlerKind ?? "projection") !== "projection" ||
+      (group.handlerKind ?? "projection") !== handlerKind ||
       !members.every((_, i) => memberBound(i))
     )
       refuse();

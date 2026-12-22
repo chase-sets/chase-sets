@@ -225,13 +225,16 @@ export function categoryHostFingerprint(
 export type GroupHostSetting = "indexing=on" | "indexing=off";
 const GROUP_HOST_SETTINGS: readonly string[] = ["indexing=on", "indexing=off"];
 
+/** The most subscriptions the native runner takes in one group. */
+const MEMBER_LIMIT = 9;
+
 /**
  * The exact fingerprint line a multi-source group's host must attest: the build,
  * the group's target, projection, revision and lease, each member in manifest
  * order (its source, subscription, checkpoint, order, events and any stream
- * prefixes), then any group setting the runner's behavior depends on, then the
- * bindings of each source and the target once, in that order, and the control
- * plane.
+ * prefixes), then the handler kind (only a reaction's is named), then any group
+ * setting the runner's behavior depends on, then the bindings of each source and
+ * the target once, in that order, and the control plane.
  */
 export function groupHostFingerprint(
   input: Readonly<{
@@ -245,7 +248,7 @@ export function groupHostFingerprint(
   if (setting !== undefined && !GROUP_HOST_SETTINGS.includes(setting)) throw unavailable();
   const members = binding.members;
   const target = binding.targetContextName;
-  if (!BUILD.test(build) || members.length < 2 || members.length > 8) throw unavailable();
+  if (!BUILD.test(build) || members.length < 2 || members.length > MEMBER_LIMIT) throw unavailable();
   if (!CONTEXT.test(target) || target === "control" || !Object.hasOwn(databases, target)) throw unavailable();
   for (const [i, member] of members.entries()) {
     const source = member.sourceContextName;
@@ -256,6 +259,8 @@ export function groupHostFingerprint(
       member.targetContextName !== target ||
       member.projectionName !== binding.projectionName ||
       member.projectionRevision !== binding.projectionRevision ||
+      // A group is one kind, named on the group.
+      member.handlerKind !== undefined ||
       (member.cascadeBudget !== undefined && !validCascadeBudget(member.cascadeBudget, 1)) ||
       !member.eventTypes.length ||
       !(member.streamPrefixes ?? []).every((prefix) => STREAM_PREFIX.test(prefix)) ||
@@ -295,6 +300,7 @@ export function groupHostFingerprint(
         `events=${[...member.eventTypes].sort().join(",")}`,
         ...(member.streamPrefixes?.length ? [`streams=${member.streamPrefixes.join(",")}`] : []),
       ]),
+      ...(binding.handlerKind === "reaction" ? ["handler=reaction"] : []),
       ...(setting === undefined ? [] : [setting]),
       ...contexts.map(named),
       named("control"),
@@ -438,19 +444,19 @@ function parseRetry(frame: string, projection: HostProjection): RetryReply {
   };
 }
 
-// A multi-source group's pass names how many members ran (at most eight, the
-// runner's limit), then each one's checkpoint and events applied.
+// A multi-source group's pass names how many members ran (at most MEMBER_LIMIT),
+// then each one's checkpoint and events applied.
 const GROUP_APPLIED = (projection: HostProjection) =>
   ownerPattern(
     projection,
-    String.raw`applied OWNER ([1-9]\d{0,18}) ([1-8])((?: (?:0|[1-9]\d{0,18}) (?:0|[1-9]\d{0,2}))+)`,
+    String.raw`applied OWNER ([1-9]\d{0,18}) ([1-9])((?: (?:0|[1-9]\d{0,18}) (?:0|[1-9]\d{0,2}))+)`,
   );
 const GROUP_RECOVERY = (projection: HostProjection) =>
   ownerPattern(
     projection,
-    String.raw`recovery OWNER ([1-9]\d{0,18}) (current|reset|replayed ([1-8])((?: (?:0|[1-9]\d{0,18}) (?:0|[1-9]\d{0,8}))+)|completed ([1-8])((?: (?:0|[1-9]\d{0,18}))+))`,
+    String.raw`recovery OWNER ([1-9]\d{0,18}) (current|reset|replayed ([1-9])((?: (?:0|[1-9]\d{0,18}) (?:0|[1-9]\d{0,8}))+)|completed ([1-9])((?: (?:0|[1-9]\d{0,18}))+))`,
   );
-// "recovery", owner, fence and up to eight members' checkpoints and counts.
+// "recovery", owner, fence and nine members' checkpoints and counts: at most 367 bytes.
 const GROUP_REPLY_LIMIT = 512;
 
 // The numbers after a member count, in `width`-sized receipts.
@@ -568,7 +574,7 @@ export function createGroupProjectionSocket(
   members: number,
   cascadeBudgets: readonly number[] = [],
 ): GroupProjectionPort {
-  if (!Number.isSafeInteger(members) || members < 2 || members > 8) throw unavailable();
+  if (!Number.isSafeInteger(members) || members < 2 || members > MEMBER_LIMIT) throw unavailable();
   if (cascadeBudgets.length !== 0 && cascadeBudgets.length !== members) throw unavailable();
   if (!cascadeBudgets.every((budget) => validCascadeBudget(budget, 0))) throw unavailable();
   const budgets = Object.freeze([...cascadeBudgets]);

@@ -60,7 +60,7 @@ pub struct Shared {
 /// socket. The host then holds the bindings of every member's source and of
 /// the group's target. A group that reads the marketplace indexing decision
 /// comes with it; any other is `false` and attests none. So does one that
-/// signals, with whether its appends notify the wake relay.
+/// appends, with whether its appends notify the wake relay.
 pub struct Multi {
     pub group: &'static MultiGroup,
     pub socket: String,
@@ -251,7 +251,7 @@ impl Config {
             let socket = get(&shared::socket_variable(group.name));
             let indexing = get(&shared::indexing_variable(group.name));
             let wakes = get(&shared::wakes_variable(group.name));
-            let wakes = decision(socket.clone(), wakes, group.signals).ok()?;
+            let wakes = decision(socket.clone(), wakes, group.appends()).ok()?;
             if let Some((socket, indexing)) = decision(socket, indexing, group.indexing).ok()? {
                 multi.push(Multi {
                     group,
