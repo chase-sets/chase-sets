@@ -451,6 +451,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-channel-market-evidence-erasure-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-channel-publication-facts-runner"
 version = "0.1.0"
 dependencies = [
@@ -1799,6 +1811,7 @@ dependencies = [
  "chase-sets-catalog-reference-data-runner",
  "chase-sets-catalog-scope-registry-runner",
  "chase-sets-channel-fulfillment-item-facts-runner",
+ "chase-sets-channel-market-evidence-erasure-runner",
  "chase-sets-channel-publication-facts-runner",
  "chase-sets-channels-connection-runner",
  "chase-sets-channels-sync-run-runner",

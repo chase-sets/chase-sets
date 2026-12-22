@@ -1,11 +1,11 @@
 {
   "dir": "bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner",
   "holds": "Binds Channels' closed account evidence erasure to the shared runner's handler, which runs its statements.",
-  "manifest": "0000000000000000000000000000000000000000000000000000000000000000",
+  "manifest": "5280476a5a2fdeaacf66893c494a93df18019f908745ce97698ef1c4847f4cfc",
   "consumers": {
-    "examples/channel_evidence_erasure_runner_parity.rs": "0000000000000000000000000000000000000000000000000000000000000000",
-    "src/lib.rs": "0000000000000000000000000000000000000000000000000000000000000000",
-    "src/postgres.rs": "0000000000000000000000000000000000000000000000000000000000000000",
-    "src/tests.rs": "0000000000000000000000000000000000000000000000000000000000000000"
+    "examples/channel_evidence_erasure_runner_parity.rs": "e90b9f39a11c9681e44e64d41adb6766020db917176e6dca0479cf4615003a76",
+    "src/lib.rs": "8370beb9deffec5c634bcb6ffd2d4e6eff736453f73a9c4eb0e63a56a52b0731",
+    "src/postgres.rs": "58ed4111fbd2e1a094d78b0760cb3f08a86980993f1eaa215acb9bb8aaa9cfd2",
+    "src/tests.rs": "1fd4aa041e3861fcf5ea9094e240dcc603a73c132ba454b48711ec169a11c458"
   }
 }

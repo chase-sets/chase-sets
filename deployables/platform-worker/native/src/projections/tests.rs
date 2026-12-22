@@ -1640,7 +1640,12 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
             "marketplace",
             &listings::REPLAY,
         ),
-        ("moderate-profile", OPERATIONS, "identity", &profiles::REPLAY),
+        (
+            "moderate-profile",
+            OPERATIONS,
+            "identity",
+            &profiles::REPLAY,
+        ),
         ("evidence-erasure", "IDENTITY", "channels", &erasure::REPLAY),
     ] {
         let owner = target.to_ascii_uppercase();
