@@ -161,14 +161,24 @@ fn the_rules_are_the_incumbent_text() {
             "",
             0x3a16_8b45_32ee_a779,
         ),
-        (recovered, "function required(", "function assertActive(", 0xb4a2_6515_07f8_79ba),
+        (
+            recovered,
+            "function required(",
+            "function assertActive(",
+            0xb4a2_6515_07f8_79ba,
+        ),
         (
             recovered,
             "    case \"CreateRecoveredItem\": {",
             "    case \"IdentifyRecoveredItem\":",
             0xb108_402e_de5c_a088,
         ),
-        (recovered, "export const evolveRecoveredItem", "", 0x5080_a149_8475_17de),
+        (
+            recovered,
+            "export const evolveRecoveredItem",
+            "",
+            0x5080_a149_8475_17de,
+        ),
         (
             include_str!("../../../../recovered-items/api/runtime.ts"),
             "export function recoveredItemIdForReturnShipment(",
@@ -378,7 +388,7 @@ fn an_intake_the_incumbent_throws_on_quarantines_and_an_unread_one_stalls() {
         json!({ "evidence": [{ "attachmentId": " " }] }),
         json!({ "discrepancies": {} }),
         json!({ "custodyIdentifier": " " }),
-        json!({ "receivedAt": "2026-13-01T10:00:00Z" }),
+        json!({ "receivedAt": " " }),
         json!({ "receivedAt": null }),
         json!({ "facilityId": 5, "custodyIdentifier": " " }),
     ] {

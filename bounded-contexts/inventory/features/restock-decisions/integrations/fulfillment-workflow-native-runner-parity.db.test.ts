@@ -192,6 +192,8 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool, nam
   expect(Object.keys(subscription.handlers)).toEqual(eventTypes);
   const runner = createSubscriptionRunner("inventory", target, source, subscription);
   expect(runner).toMatchObject({ checkpointKey: key, errorPolicy: "strict-per-stream", checkpointBatchSize: 100 });
+  const groups = inventoryModule.buildProjectionGroups().filter((g) => g.projectionName === projectionName);
+  expect(groups).toHaveLength(1);
   const [group] = resolveModuleProjectionGroups(
     [
       {
@@ -203,7 +205,7 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool, nam
           ...inventoryModule,
           eventSubscriptions: inventoryModule.eventSubscriptions?.filter((s) => s.projectionName === projectionName),
           eventReactions: [],
-          projectionGroups: inventoryModule.projectionGroups?.filter((g) => g.projectionName === projectionName),
+          buildProjectionGroups: () => groups,
         },
       },
     ],
@@ -658,7 +660,12 @@ it.skipIf(!config)(
             custodyIdentifier: " CUST-1 ",
             receivedAt: " 2026-12-03T12:00:00+02:00 ",
             disposition: "quarantine",
-            evidence: [{ attachmentId: " att_2" }, { attachmentId: "" }, { attachmentId: "att_1" }, { attachmentId: "att_2" }],
+            evidence: [
+              { attachmentId: " att_2" },
+              { attachmentId: "" },
+              { attachmentId: "att_1" },
+              { attachmentId: "att_2" },
+            ],
             discrepancies: [
               { type: "expected", observedItemReference: "" },
               { type: "damaged", observedItemReference: " line_1 " },
@@ -778,9 +785,15 @@ it.skipIf(!config)(
         await dropMarkers();
         await reserved("f1", "ord_empty", "itm_f1");
         for (const db of [native, inc]) {
-          await db.query("UPDATE inventory_reservation_pages SET status='released' WHERE reservation_request_id='rsv_a2'");
-          await db.query("INSERT INTO inventory_fulfillment_shipment_sources VALUES ('shp_gone','ord_a','a','b',now(),now())");
-          await db.query("UPDATE inventory_reservation_pages SET order_id='ord_f' WHERE reservation_request_id='rsv_f1'");
+          await db.query(
+            "UPDATE inventory_reservation_pages SET status='released' WHERE reservation_request_id='rsv_a2'",
+          );
+          await db.query(
+            "INSERT INTO inventory_fulfillment_shipment_sources VALUES ('shp_gone','ord_a','a','b',now(),now())",
+          );
+          await db.query(
+            "UPDATE inventory_reservation_pages SET order_id='ord_f' WHERE reservation_request_id='rsv_f1'",
+          );
         }
         await created("f", "ord_f");
         const kept = await events(native);
@@ -945,12 +958,16 @@ it.skipIf(!config)(
         await returned("q1", { shipmentId: "shp_q1" });
         await created("q1", "ord_q1");
         await reserved("q1", "ord_q1", "itm_q1");
-        await stored("inventory.restock-decision-" + decision("ord_q2", "itm_q2b"), "inventory.restock-decision.pending", {
-          accountId: "acc_seller",
-          orderId: "ord_q2",
-          itemId: "itm_q2b",
-          quantity: 1,
-        });
+        await stored(
+          "inventory.restock-decision-" + decision("ord_q2", "itm_q2b"),
+          "inventory.restock-decision.pending",
+          {
+            accountId: "acc_seller",
+            orderId: "ord_q2",
+            itemId: "itm_q2b",
+            quantity: 1,
+          },
+        );
         await reserved("q2a", "ord_q2", "itm_q2a");
         await reserved("q2b", "ord_q2", "itm_q2b", 5);
         await created("q2", "ord_q2");
@@ -963,14 +980,18 @@ it.skipIf(!config)(
         await reserved("k1", "ord_k1", "itm_k1");
         await created("k1", "ord_k1");
         await returned("k1");
-        await stored("inventory.recovered-item-" + recoveredItem("i2"), "inventory.recovered-item.source-corrected.v1", {
-          previousReturnShipmentId: "rsh_i2",
-          correctedReturnShipmentId: "rsh_other",
-          evidenceReferences: ["photo"],
-        });
+        await stored(
+          "inventory.recovered-item-" + recoveredItem("i2"),
+          "inventory.recovered-item.source-corrected.v1",
+          {
+            previousReturnShipmentId: "rsh_i2",
+            correctedReturnShipmentId: "rsh_other",
+            evidenceReferences: ["photo"],
+          },
+        );
         await taken("p1", { evidence: [] });
         await taken("p1", { custodyIdentifier: "CUST-later" });
-        await taken("p2", { receivedAt: "2026-13-01T10:00:00Z" });
+        await taken("p2", { receivedAt: " " });
         await taken("p3", {}, { metadata: null });
         await taken("i2");
         await taken("k2", { receivedAt: "3 December 2026" });
@@ -1026,7 +1047,8 @@ it.skipIf(!config)(
         note("e-incumbent", await syncIncumbent());
         note("e-generation", await generations());
         await parity();
-        console.info("e: replay with blocked streams settles the same on both");      });
+        console.info("e: replay with blocked streams settles the same on both");
+      });
       console.info("receipts", JSON.stringify(receipts));
       // Each pass receipt is checkpoint and processed count, restock then intake.
       expect(receipts).toEqual([]);

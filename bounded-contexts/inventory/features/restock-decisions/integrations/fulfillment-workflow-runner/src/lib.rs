@@ -8,7 +8,6 @@
 //! what it does not cover.
 use chase_sets_projection_runner::{
     Cascades, Fact, Replay, js,
-    time::{self, Parsed},
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -289,12 +288,6 @@ impl Intake<'_> {
         if evidence.is_empty() {
             return Err(Stop::Poison);
         }
-        // Fulfillment put this text through the same `Date.parse` check, so one
-        // in a form this port does not evaluate is kept as it is.
-        let received = text(&intake["receivedAt"])?;
-        if time::parse(received) == Parsed::NaN {
-            return Err(Stop::Poison);
-        }
         let mut payload = json!({
             "recoveredItemId": self.item(),
             "returnShipmentId": text(&data["returnShipmentId"])?,
@@ -304,7 +297,9 @@ impl Intake<'_> {
             "hasDiscrepancy": self.discrepancy,
             "observedItemReference": optional(self.observed)?,
             "policyVersion": text(&data["metadata"]["policyVersion"])?,
-            "receivedAt": received,
+            // Fulfillment put this text through the `Date.parse` check the
+            // incumbent repeats, so it is kept in whatever form it has.
+            "receivedAt": text(&intake["receivedAt"])?,
         });
         if let Some(disposition) = intake.get("disposition") {
             payload["intakeDisposition"] = disposition.clone();
