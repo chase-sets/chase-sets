@@ -1093,6 +1093,31 @@ describe("seller batch postage", () => {
     expect(money.available()).toBe(10_000 - 73);
   });
 
+  it("returns a refused purchase's money on the next request when the wallet did not answer", async () => {
+    const money = wallet(10_000);
+    let down = true;
+    const release = vi.fn(async (hold: LabelFundingHold) => {
+      if (down) throw new Error("wallet unavailable");
+      await money.funding.release(hold);
+    });
+    const { accept, postage, provider, confirm } = setup({ funding: { ...money.funding, release } });
+    const { input } = await confirm([await accept()]);
+    provider.setBehavior(() => "refuse-rate");
+    // The money is still held, so the purchase is not closed: closing it would leave nothing to return it.
+    const held = (await postage.buy(actor, context, input)) as PostageBatch;
+    expect(held).toMatchObject({ done: false, packages: [{ state: "buying" }] });
+    expect(money.available()).toBe(10_000 - 73);
+
+    down = false;
+    const closed = (await postage.buy(actor, context, input)) as PostageBatch;
+    expect(closed).toMatchObject({ done: true, packages: [{ state: "not-bought", reason: "rate-changed" }] });
+    expect(money.available()).toBe(10_000);
+    expect(money.settled.size).toBe(0);
+    expect(provider.shipments.size).toBe(1);
+    expect(provider.charges).toEqual([]);
+    expect(release).toHaveBeenLastCalledWith(expect.objectContaining({ context }));
+  });
+
   it("buys what the wallet covers, in order, and says how many it covered", async () => {
     const money = wallet(160);
     const { accept, postage, provider, confirm } = setup({ funding: money.funding });
@@ -1248,6 +1273,50 @@ describe("seller batch postage", () => {
     provider.setBehavior(() => "buy");
     expect((await check(preview.attempt, id)).packages[0]!.state).toBe("bought");
     expect(provider.buys).toEqual(["shp_1", "shp_1"]);
+    expect(provider.charges).toEqual([id]);
+  });
+
+  it("does not buy an unconfirmed label later when its hold expired and the wallet no longer covers it", async () => {
+    const money = wallet(100);
+    let expired = false;
+    let spendable = 0;
+    const funding: ChannelLabelFunding = {
+      ...money.funding,
+      source: async () => ({
+        kind: "wallet",
+        availableCents: expired ? spendable : money.available(),
+        currency: "USD",
+      }),
+      reserve: async (hold) => (expired ? "unavailable" : money.funding.reserve(hold)),
+    };
+    const { accept, provider, buyAll, check } = setup({ funding });
+    const id = await accept();
+    provider.setBehavior(() => "dropped");
+    const { preview } = await buyAll([id]);
+    provider.setBehavior(() => "buy");
+    expired = true;
+    expect((await check(preview.attempt, id)).packages[0]!.state).toBe("checking");
+    expect(provider.buys).toHaveLength(1);
+
+    spendable = 73;
+    expect((await check(preview.attempt, id)).packages[0]!.state).toBe("bought");
+    expect(provider.charges).toEqual([id]);
+    expect(money.settled.size).toBe(1);
+  });
+
+  it("never records or charges a label the provider answers with for another shipment", async () => {
+    const money = wallet(10_000);
+    const { accept, provider, buyAll, check } = setup({ funding: money.funding });
+    const id = await accept();
+    const buy = vi.mocked(provider.provider.buyUspsShipment!);
+    const real = buy.getMockImplementation()!;
+    buy.mockImplementationOnce(async (request) => ({ ...(await real(request)), providerShipmentId: "shp_other" }));
+    const { batch, preview } = await buyAll([id]);
+    expect(batch.packages[0]!.state).toBe("checking");
+    expect(money.settled.size).toBe(0);
+    // Checking finds the label on the shipment that was asked for.
+    expect((await check(preview.attempt, id)).packages[0]!.state).toBe("bought");
+    expect(money.settled.size).toBe(1);
     expect(provider.charges).toEqual([id]);
   });
 

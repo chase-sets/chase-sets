@@ -33,13 +33,18 @@ async function setup(available?: string) {
 }
 
 const purchase = (operationId: string, amountCents = 463, orderReferences = ["A-1"]) => ({
+  context,
   sellerAccountId: seller,
   operationId,
   orderReferences,
   amountCents,
   currency: "USD",
 });
-const label = (postageAmountCents: number | null) => ({ postageAmountCents, postageCurrency: "USD" });
+const label = (postageAmountCents: number | null, providerMode: "test" | "production" = "production") => ({
+  providerMode,
+  postageAmountCents,
+  postageCurrency: "USD",
+});
 
 describe("channel label funding", () => {
   it("reads what the seller can spend now, and nothing for a wallet never opened", async () => {
@@ -73,6 +78,28 @@ describe("channel label funding", () => {
     expect(debits.map((event) => event.payload)).toMatchObject([
       { kind: "platform-purchase", amount: "4.50", description: "Shipping label for order A-1, A-2" },
     ]);
+    // The seller's own request is on every event, in its tenant.
+    expect(
+      new Set((await readAll()).map((event) => [event.tenantId, event.performedByUserId, event.forAccountId].join())),
+    ).toEqual(new Set(["tnt_test,usr_test,acc_seller"]));
+  });
+
+  it("still charges a bought label when nothing was held for it", async () => {
+    const { funding, readAll } = await setup();
+    await funding.settle(purchase("pop_1"), label(463));
+    expect((await readAll()).map((event) => event.payload)).toContainEqual(
+      expect.objectContaining({ kind: "platform-purchase", direction: "debit", amount: "4.63" }),
+    );
+  });
+
+  it("never charges a test label and returns what was held for it", async () => {
+    const { funding, availableCents, readAll } = await setup("5.00");
+    await funding.reserve(purchase("pop_1"));
+    await funding.settle(purchase("pop_1"), label(463, "test"));
+    expect(await availableCents()).toBe(500);
+    expect(
+      (await readAll()).filter((event) => (event.payload as { direction?: string }).direction === "debit"),
+    ).toEqual([]);
   });
 
   it("returns the money when no label was bought, and never funds that purchase again", async () => {
@@ -84,6 +111,12 @@ describe("channel label funding", () => {
     expect(await availableCents()).toBe(500);
     expect(await funding.reserve(purchase("pop_1"))).toBe("unavailable");
     expect(await availableCents()).toBe(500);
+  });
+
+  it("releases nothing for a purchase that never held money, even without a wallet", async () => {
+    const { funding, readAll } = await setup();
+    await funding.release(purchase("pop_1"));
+    expect(await readAll()).toEqual([]);
   });
 
   it("holds for a day", async () => {

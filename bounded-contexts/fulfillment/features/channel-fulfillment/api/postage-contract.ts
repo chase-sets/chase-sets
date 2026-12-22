@@ -1,10 +1,13 @@
 import type { ChannelFulfillmentRecordSnapshot } from "@chase-sets/event-core/public-event-payloads";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { BoughtPostageLabel, PostageLabelProvider, PostageProviderMode } from "@chase-sets/postage-labels";
 import type { ChannelPostageService, NotBoughtReason, PackageState } from "../domain/postage";
 import type { LabelSheetSize } from "./label-sheets";
 
 /** One package's funding, keyed by the purchase operation that spends it. */
 export type LabelFundingHold = Readonly<{
+  /** The request buying the label: the money it moves is recorded in its tenant, under its actor. */
+  context: EventStoreContext;
   sellerAccountId: string;
   operationId: string;
   recordId: string;
