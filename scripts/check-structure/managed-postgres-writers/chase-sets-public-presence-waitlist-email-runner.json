@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner",
+  "holds": "The Public Presence waitlist email runner holds the notification outbox enqueue and the invited signup's profile read, and reads the shared Fact.",
+  "manifest": "0000000000000000000000000000000000000000000000000000000000000000",
+  "consumers": {
+    "examples/waitlist_email_runner_parity.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/emails.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/lib.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/postgres.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/tests.rs": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

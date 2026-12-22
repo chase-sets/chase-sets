@@ -676,6 +676,12 @@ multi_groups! {
             (MARKETPLACE, MARKETPLACE_ORDER, &[]),
             (INVENTORY, INVENTORY_ORDER, &[])
         ];
+    "waitlist-email" => chase_sets_public_presence_waitlist_email_runner,
+        sources: [public_presence, identity],
+        members: [
+            (SIGNUPS, SIGNUPS_ORDER, chase_sets_public_presence_waitlist_email_runner::SIGNUP_STREAM_PREFIXES),
+            (ACCOUNTS, ACCOUNTS_ORDER, chase_sets_public_presence_waitlist_email_runner::ACCOUNT_STREAM_PREFIXES)
+        ];
 }
 
 /// The environment variable that carries a group's indexing decision, `on` or

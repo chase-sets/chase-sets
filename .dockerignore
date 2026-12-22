@@ -439,6 +439,9 @@ infrastructure/**/target
 !bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner/**/*.rs
 !bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner/**/Cargo.toml
 !bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner/**/Cargo.lock
+!bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner/**/*.rs
+!bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner/**/Cargo.toml
+!bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner/**/Cargo.lock
 !bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner/**/*.rs
 !bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner/**/Cargo.toml
 !bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner/**/Cargo.lock
@@ -619,6 +622,7 @@ bounded-contexts/pricing/features/recommendations/integrations/source/order-inpu
 bounded-contexts/pricing/features/recommendations/read-model/recommendation-runner/**/target
 bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-runner/**/target
 bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner/**/target
+bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner/**/target
 bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner/**/target
 bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner/**/target
 bounded-contexts/settlement/features/protection-coverage/read-model/coverage-runner/**/target

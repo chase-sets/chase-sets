@@ -792,6 +792,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
       "inventory",
     ] as const),
   }),
+  "waitlist-email": Object.freeze({
+    targetContextName: "public-presence",
+    projectionName: "public-presence-waitlist-transactional-email-projection",
+    sourceContextNames: Object.freeze(["public-presence", "identity"] as const),
+  }),
 } as const);
 
 export type NativeSharedGroupName = keyof typeof NATIVE_SHARED_GROUPS;

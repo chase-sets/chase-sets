@@ -1250,6 +1250,29 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&outcome::INVENTORY, outcome::INVENTORY_ORDER),
         ])
     );
+    use chase_sets_public_presence_waitlist_email_runner as waitlist_email;
+    assert_eq!(
+        members("waitlist-email"),
+        expect(&[
+            (&waitlist_email::SIGNUPS, waitlist_email::SIGNUPS_ORDER),
+            (&waitlist_email::ACCOUNTS, waitlist_email::ACCOUNTS_ORDER),
+        ])
+    );
+    // Only that group's subscriptions declare stream prefixes.
+    for group in shared::MULTI_GROUPS {
+        let streams: Vec<_> = group.members.iter().map(|m| m.streams).collect();
+        if group.name == "waitlist-email" {
+            assert_eq!(
+                streams,
+                [
+                    waitlist_email::SIGNUP_STREAM_PREFIXES,
+                    waitlist_email::ACCOUNT_STREAM_PREFIXES
+                ]
+            );
+        } else {
+            assert!(streams.iter().all(|s| s.is_empty()), "{}", group.name);
+        }
+    }
     // Only the market group reads the indexing decision.
     assert_eq!(
         shared::MULTI_GROUPS
