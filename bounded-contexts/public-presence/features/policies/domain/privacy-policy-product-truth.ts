@@ -423,6 +423,22 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
     ],
   },
   {
+    factId: "ebay-location-creation",
+    reason:
+      "When a seller asks for a new eBay location during setup, Channels sends eBay the storage location's name, postal code and country, and nothing else about it.",
+    evidence: [
+      {
+        ref: `${ebayConnection}/api/setup-location.ts#location-body`,
+        token: "const body = JSON.stringify({",
+        after: 5,
+      },
+      {
+        ref: `${ebayConnection}/api/setup-location.ts#location-address`,
+        token: "/sell/inventory/v1/location/${key}`;",
+      },
+    ],
+  },
+  {
     factId: "ebay-order-lines",
     reason:
       "With the order scope a seller grants, Channels reads the connected account's eBay orders, takes only the order line facts its parser returns, and stores a line only when it sold a listing the seller manages in Chase Sets.",
@@ -755,6 +771,15 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
         ],
       },
     ],
+  },
+  {
+    factId: "ebay-location-creation",
+    classification: { noticeBoundary: "consumer-notice", factFamily: "connected-seller-account" },
+    inventorySubject: "ebay-location-creation",
+    evidenceRefs: pilotEvidenceRefs("ebay-location-creation"),
+    factualSummary:
+      "When a seller asks Chase Sets to create an eBay inventory location during eBay setup, Channels sends eBay the storage location's name, postal code and country through eBay's Inventory API. The street address and contact details stay in Inventory.",
+    disclosures: [{ sectionId: recipientsSection, requiredTokens: ["ebay", "name", "postalCode", "country"] }],
   },
   {
     factId: "ebay-order-lines",

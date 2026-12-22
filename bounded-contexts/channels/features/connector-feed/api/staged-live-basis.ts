@@ -1,27 +1,8 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
+import { parseTcgplayerExternalListingId, tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import { resolveStagedLiveBasis, type StagedLiveBasis } from "../domain/staged-live-basis";
 
 type BasisMember = Readonly<{ channelListingId: string; externalListingId: string | null }>;
-
-/** The SKU key and condition a seller's publication link names, or null for anything that is not one. */
-function listingKeyOf(
-  externalListingId: string,
-): Readonly<{ externalKey: string; conditionText: string | null }> | null {
-  const match = /^tcgplayer:(\d+):/.exec(externalListingId);
-  if (!match) return null;
-  const keyLength = Number(match[1]);
-  const keyStart = match[0].length;
-  const externalKey = externalListingId.slice(keyStart, keyStart + keyLength);
-  const rest = externalListingId.slice(keyStart + keyLength);
-  const condition = /^:(\d+):/.exec(rest);
-  if (!condition) return null;
-  const conditionText = rest.slice(condition[0].length);
-  const resolved = conditionText === "" ? null : conditionText;
-  return tcgplayerExternalListingId(externalKey, resolved) === externalListingId
-    ? { externalKey, conditionText: resolved }
-    : null;
-}
 
 /**
  * Each member's Live basis for a sparse Staged inventory, and the price Chase Sets itself last proved in Staged or on
@@ -44,7 +25,7 @@ export async function readStagedLiveBasis(
   const capturedAt = snapshot ? new Date(snapshot.captured_at).toISOString() : null;
   const keys = new Map<string, Readonly<{ externalKey: string; conditionText: string | null }>>();
   for (const member of input.members) {
-    const key = member.externalListingId === null ? null : listingKeyOf(member.externalListingId);
+    const key = member.externalListingId === null ? null : parseTcgplayerExternalListingId(member.externalListingId);
     if (key) keys.set(member.channelListingId, key);
   }
   const rows = new Map<

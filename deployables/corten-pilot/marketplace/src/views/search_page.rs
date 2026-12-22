@@ -1135,7 +1135,7 @@ pub fn ResultRows<'a>(
     from: &'a str,
 ) -> impl Patch {
     html! {
-        <ol id={ResultsId} class={Grid} on:connect={handlers::resultFocus(target, signal)}>
+        <ol id={ResultsId} class={Grid}>
             for (n, item) in items.iter().enumerate() {
                 <ResultCard t={t} i={i} item={item} terms={terms} index={first + n} keys={keys} from={from} />
             }
