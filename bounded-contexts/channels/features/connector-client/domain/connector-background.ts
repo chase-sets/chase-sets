@@ -39,6 +39,8 @@ const refreshLeadMs = 60_000;
 // The feed rechecks the actual policy at reservation time, including later claims in a batch.
 const defaultClaimLeaseMs = 1_800_000;
 const claimMarginMs = 30_000;
+/** Between an answered TCGplayer read and asking the platform for the next one. */
+const readTurnPauseMs = 1_000;
 const retryAlarm = "connector-revocation-retry";
 const retentionAlarm = "connector-retention-deadline";
 const pairingStates = ["unpaired", "re-pair-required", "revoked"];
@@ -68,6 +70,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
     ports.runtime.id !== extensionId
   )
     throw new Error("connector-configuration-refused");
+  const wait = ports.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const custody = createExtensionCredentialCustody({ local: ports.storage, session: ports.session });
   let tail: Promise<unknown> = Promise.resolve();
   let trusted = false;
@@ -84,6 +87,9 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
   let revoking = false;
   let rotating: ReturnType<typeof rotate> | undefined;
   let coordinating: Promise<unknown> | undefined;
+  // Set when TCGplayer answered the last run's read, so the platform may have the next one ready.
+  let readAgain = false;
+  let readingOn = false;
   let rawUpgradeRequired = false;
   // In memory only: a new pairing gets a new number, so the coordinator starts it with nothing seller-local.
   let pairing = 0;
@@ -715,6 +721,28 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
       coordinating = undefined;
     }
   }
+  /**
+   * A first import is thousands of small reads. While they are answered, the next is asked for about
+   * a second later instead of at the next wake. Each is a whole run of its own, so a pause, an unpair,
+   * a token refresh or new listing work gets its turn in between, and the request budget keeps
+   * TCGplayer's pace. The work alarm starts over after every run and takes up the reads again if this
+   * worker ends.
+   */
+  async function readOn() {
+    if (readingOn) return;
+    readingOn = true;
+    try {
+      while (readAgain) {
+        readAgain = false;
+        await wait(readTurnPauseMs);
+        if ((await serial(read))?.state === "paired-idle") await coordinate("work");
+      }
+    } catch {
+      // The next wake asks again.
+    } finally {
+      readingOn = false;
+    }
+  }
   async function runCoordinator(
     reason: "boot" | "update" | "work" | "unpair",
     retained?: ExtensionFence,
@@ -780,6 +808,10 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
       }
       await display();
     });
+    if (result.readAgain) {
+      readAgain = true;
+      void readOn();
+    }
   }
   async function actionClick() {
     const profile = await read();

@@ -117,6 +117,7 @@ export type ConnectorBackgroundPorts = Readonly<{
     coordinate?(input: CoordinatorInput): Promise<CoordinatorResult>;
   }>;
   clock: Readonly<{ now(): number }>;
+  wait?(ms: number): Promise<void>;
 }>;
 
 export function parseConnectorCommand(value: unknown): ConnectorCommand | null {
