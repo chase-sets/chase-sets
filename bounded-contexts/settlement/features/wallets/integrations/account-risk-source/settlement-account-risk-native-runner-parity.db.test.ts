@@ -575,7 +575,7 @@ it.skipIf(!config)(
           ["placed", "ord_r5", "{buyer-to-seller}"],
           ["placed", "ord_r7", ["buyer-to-seller"]],
           ["released", "ord_r7", []],
-          ["terminal-recorded", "ord_r4", null],
+          ["terminal-recorded", "ord_r4", []],
           ["placed", "ord_none", ["buyer-to-seller"]],
         ] as const)
           await held(type, orderId, heldDirections as JsonValue);
@@ -732,10 +732,12 @@ it.skipIf(!config)(
         await parity();
         console.info("d: Payments' rejections quarantine their streams and halt Settlement");
 
-        // Marketplace: a rating that is no integer, a scoring fact it cannot read and held directions that are no array.
+        // Marketplace: a rating that is no integer, a scoring fact it cannot read and held directions that are null or no
+        // array.
         await review("r9", "submitted", { ...submitted("r9"), rating: "five" });
         await review("r9", "revealed", { reviewId: "r9", revealedAt: at(9) });
         await scored("ord_r8", { buyerToSeller: null });
+        await held("terminal-recorded", "ord_r4", null);
         await held("placed", "ord_r3", { 0: "buyer-to-seller" });
         await held("placed", "ord_r2", [["buyer-to-seller"], []]);
         await review("r1", "updated", { reviewId: "r1", rating: 4, updatedAt: at(9) });
