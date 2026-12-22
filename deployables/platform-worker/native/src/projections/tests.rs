@@ -1361,8 +1361,14 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&notices::INVENTORY, notices::INVENTORY_ORDER),
             (&notices::SETTLEMENT, notices::SETTLEMENT_ORDER),
             (&notices::MARKETPLACE, notices::MARKETPLACE_ORDER),
-            (&notices::CUSTOMER_FEEDBACK, notices::CUSTOMER_FEEDBACK_ORDER),
-            (&notices::PLATFORM_OPERATIONS, notices::PLATFORM_OPERATIONS_ORDER),
+            (
+                &notices::CUSTOMER_FEEDBACK,
+                notices::CUSTOMER_FEEDBACK_ORDER
+            ),
+            (
+                &notices::PLATFORM_OPERATIONS,
+                notices::PLATFORM_OPERATIONS_ORDER
+            ),
             (&notices::PRICING, notices::PRICING_ORDER),
         ])
     );
