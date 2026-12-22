@@ -1275,7 +1275,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
- "sha2",
+ "sha2 0.11.3",
  "tokio",
  "url",
 ]
