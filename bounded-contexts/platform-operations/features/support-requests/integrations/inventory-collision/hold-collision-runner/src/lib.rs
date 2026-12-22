@@ -269,7 +269,11 @@ pub struct Collision<'a> {
 /// One of the commands: what it decides over the case as it stands.
 pub type Command = fn(&Collision<'_>, Option<&Case>) -> Result<Vec<Decision>, Stop>;
 /// The commands in the incumbent's order, each over what the last one left.
-pub const COMMANDS: [Command; 3] = [Collision::open, Collision::attest, Collision::resolve];
+pub const COMMANDS: [Command; 3] = [
+    |collision, case| collision.open(case),
+    |collision, case| collision.attest(case),
+    |collision, case| collision.resolve(case),
+];
 
 impl Collision<'_> {
     pub fn stream(&self) -> String {

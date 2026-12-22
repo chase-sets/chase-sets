@@ -174,7 +174,7 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
   expect(Object.keys(subscription.handlers)).toEqual(eventTypes);
   const runner = createSubscriptionRunner("platform-operations", target, source, subscription);
   expect(runner).toMatchObject({ checkpointKey: key, errorPolicy: "strict-per-stream", checkpointBatchSize: 1 });
-  const groups = platformOperations.buildProjectionGroups().filter((g) => g.projectionName === projectionName);
+  const groups = (platformOperations.projectionGroups ?? []).filter((g) => g.projectionName === projectionName);
   expect(groups).toHaveLength(1);
   const [group] = resolveModuleProjectionGroups(
     [
