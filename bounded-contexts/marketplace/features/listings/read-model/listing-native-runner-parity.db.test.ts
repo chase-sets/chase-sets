@@ -397,7 +397,9 @@ const product = "cat_1::d1:o1";
 async function seedOffers(db: PgQueryable) {
   const at = "timestamptz '2026-11-01 00:00:00+00'";
   // A Match shows only the offers of a buyer whose account is active.
-  await db.query("INSERT INTO marketplace_account_pages (account_id,display_name,status) VALUES ('acc_buyer','Buyer','active')");
+  await db.query(
+    "INSERT INTO marketplace_account_pages (account_id,display_name,status) VALUES ('acc_buyer','Buyer','active')",
+  );
   await db.query(
     `INSERT INTO marketplace_supply_items (item_id,account_id,catalog_catalog_item_id,product_id,storage_location_id,total_quantity)
     VALUES ('inv_a','acc_seller_a','cat_1',$1,'loc_fixture',10),('inv_b','acc_seller_b','cat_1',$1,'loc_fixture',3)`,
@@ -1005,4 +1007,41 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0:0:0 0:0:0",
+  "a=applied 0:0:0 1040:40:0",
+  "b=applied 0:0:0 1058:18:0",
+  "m=applied 6:6:0 1058:0:0",
+  "m-patches=151",
+  "c-incumbent=2",
+  "c-native=applied 8:1:0 1060:1:0",
+  "f-steps=reset,completed 8:8:0 1060:60:0",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-current=current",
+  "f-after=applied 8:0:0 1060:0:0",
+  "g-steps=reset,completed 8:8:0 1060:60:0",
+  "g-after=applied 8:0:0 1060:0:0",
+  "d-object=page refused",
+  "d-object-incumbent=1",
+  "d-array=page refused",
+  "d-array-incumbent=1",
+  "d-spread=page refused",
+  "d-spread-incumbent=1",
+  "d-measures=page refused",
+  "d-measures-incumbent=1",
+  "d-resume=applied 9:0:0 1064:0:0",
+  "e=applied 9:0:0 1079:15:12",
+  'e-blocked=[["marketplace","listing-lst_1",0],["marketplace","listing-lst_2",1],["marketplace","listing-lst_3",0],["marketplace","listing-lst_cap",0],["marketplace","listing-lst_gone",0],["marketplace","listing-lst_gone_photo",0],["marketplace","listing-lst_gone_price",0],["marketplace","listing-lst_home",0],["marketplace","listing-lst_price",0],["marketplace","listings-lst_1",0],["marketplace","seller-listing-availability-acc_null",0],["marketplace","seller-order-capacity-acc_t",0]]',
+  "e-catalog=applied 11:2:1",
+  "r-retry=still blocked",
+  "r-retry=still blocked",
+  "r-retry-none=already resolved",
+  "r-retry-foreign=retry refused",
+  "r-retry-incumbent=still-blocked",
+  "r-retry-incumbent=still-blocked",
+  "r-resolved=resolved",
+  "r-resolved-incumbent=resolved",
+  "h-steps=reset,recovery database error",
+  "h-incumbent=Projection group 'marketplace.marketplace-listing-projection' cannot complete rebuild with blocked streams.",
+];
