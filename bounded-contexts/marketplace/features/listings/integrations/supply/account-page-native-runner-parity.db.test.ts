@@ -157,7 +157,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // A pass upserts and updates the group's own tables, reads the offers and the
   // pages, streams and facts their patches come from, and records the patches.
   await native.query(`GRANT SELECT,INSERT,UPDATE ON ${owned.join(",")} TO accounts_target_writer;
-        GRANT SELECT ON marketplace_offer_pages,marketplace_listing_pages,marketplace_supply_items,marketplace_supply_holds,marketplace_seller_listing_availability_pages,
+        GRANT SELECT ON marketplace_offer_pages,marketplace_offer_seller_declines,marketplace_listing_pages,marketplace_supply_items,marketplace_supply_holds,marketplace_seller_listing_availability_pages,
           marketplace_buyer_offer_policy_pages,marketplace_buyer_offer_policy_memberships,marketplace_managed_offer_audit,event_store_events,event_store_streams TO accounts_target_writer;
         GRANT SELECT,INSERT,UPDATE ON realtime_projection_outbox TO accounts_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON realtime_projection_outbox_topics,realtime_projection_topic_heads TO accounts_target_writer;
