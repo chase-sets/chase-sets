@@ -193,6 +193,17 @@ Notes:
 - Collections keeps payout requests paused until the Wallet recovers to `in-good-standing`.
 - Manual repayment through a payment against the balance is a follow-up path; the current recovery path is sale-credit offset or audited operator adjustment.
 
+## Channel Label Funding Hold
+
+A **Channel Label Funding Hold** is a Spend Hold for the full price of one label a seller buys for an order from another channel. It is placed before the label is bought and holds the whole price or nothing, so a label is never bought part-paid.
+
+Notes:
+
+- When the label is bought, one commit ends the hold (`channel-label-purchased`) and posts one `platform-purchase` debit for what the provider charged. The money is never spendable in between, and repeating the charge posts nothing more.
+- When the label was not bought, the hold is released (`label-purchase-failed`) and no money moves.
+- An abandoned hold expires after 24 hours. A label found to have been bought after that is still charged once, even if it creates a Negative Balance.
+- Test-mode labels cost nothing and never draw on the Wallet.
+
 ## Payout Batch
 
 A **Payout Batch** is a grouped payout execution run.

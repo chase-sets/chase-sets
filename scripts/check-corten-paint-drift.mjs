@@ -8,6 +8,14 @@ import { normalizeRelative, repoRoot } from "./lib/repo.mjs";
 const baselineRelativePath = "packages/design-system/CORTEN_PAINT_BUDGET.json";
 const governedPrefix = "deployables/corten-pilot/";
 const colorLiteralPattern = /#[0-9a-fA-F]{3,8}|\b(?:rgb|rgba|hsl|hsla)\(/g;
+const semanticPaintFiles = [
+  "deployables/corten-pilot/marketplace/src/views/batch_documents_page.css",
+  "deployables/corten-pilot/marketplace/src/views/channels_page.css",
+  "deployables/corten-pilot/marketplace/src/views/imports_page.css",
+  "deployables/corten-pilot/marketplace/src/views/packing_slips_page.css",
+  "deployables/corten-pilot/marketplace/src/views/pricing_health_page.css",
+  "deployables/corten-pilot/marketplace/src/views/search_page.css",
+];
 
 function isGoverned(relativePath) {
   return (
@@ -60,14 +68,21 @@ export function compareCortenPaintCounts(current, baseline) {
   return violations.sort((left, right) => left.localeCompare(right, "en"));
 }
 
+export function checkSemanticPaintFiles(current) {
+  return semanticPaintFiles
+    .filter((file) => (current[file] ?? 0) > 0)
+    .map((file) => `${file}: must use semantic design tokens; raw paint literals are not allowed.`);
+}
+
 export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
   const current = await collectCortenPaintCounts({ rootDir });
   const baseline = loadBaseline(rootDir);
+  const violations = [...compareCortenPaintCounts(current, baseline), ...checkSemanticPaintFiles(current)].sort();
   return {
-    passed: compareCortenPaintCounts(current, baseline).length === 0,
+    passed: violations.length === 0,
     current,
     baseline,
-    violations: compareCortenPaintCounts(current, baseline),
+    violations,
   };
 }
 

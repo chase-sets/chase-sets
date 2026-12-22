@@ -49,7 +49,11 @@ const hostBindings = {
     settlement: ["getProtectionReserveSummary"],
   },
   "Settlement checkout credit, Wallet holds and funding eligibility": {
-    settlement: ["createSettlementCheckoutBalanceCreditResolver", "createMountedSettlementPayoutReviewHoldPort"],
+    settlement: [
+      "createSettlementCheckoutBalanceCreditResolver",
+      "createSettlementChannelLabelFunding",
+      "createMountedSettlementPayoutReviewHoldPort",
+    ],
     identity: ["createIdentityTermsAcceptanceResolver", "createIdentityWalletFundingEligibilityResolver"],
   },
   "Checkout processing, authenticity and rate-limit policies": {

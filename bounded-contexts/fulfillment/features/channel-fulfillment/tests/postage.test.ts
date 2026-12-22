@@ -1093,6 +1093,77 @@ describe("seller batch postage", () => {
     expect(money.available()).toBe(10_000 - 73);
   });
 
+  it("returns a refused purchase's money on the next request when the wallet did not answer", async () => {
+    const money = wallet(10_000);
+    let down = true;
+    const release = vi.fn(async (hold: LabelFundingHold) => {
+      if (down) throw new Error("wallet unavailable");
+      await money.funding.release(hold);
+    });
+    const { accept, postage, provider, confirm, records } = setup({ funding: { ...money.funding, release } });
+    const { input } = await confirm([await accept()]);
+    provider.setBehavior(() => "refuse-rate");
+    // The money is still held, so the purchase is not closed: closing it would leave nothing to return it.
+    const held = (await postage.buy(actor, context, input)) as PostageBatch;
+    expect(held).toMatchObject({ done: false, packages: [{ state: "buying" }] });
+    expect(money.available()).toBe(10_000 - 73);
+
+    // Returning it needs nothing about the order, which cannot be read or planned right now.
+    down = false;
+    records.mockResolvedValue(null);
+    const closed = (await postage.buy(actor, context, input)) as PostageBatch;
+    expect(closed).toMatchObject({ done: true, packages: [{ state: "not-bought", reason: "rate-changed" }] });
+    expect(money.available()).toBe(10_000);
+    expect(money.settled.size).toBe(0);
+    expect(provider.shipments.size).toBe(1);
+    expect(provider.charges).toEqual([]);
+    expect(release).toHaveBeenLastCalledWith(expect.objectContaining({ context }));
+  });
+
+  it("closes a refused purchase even when the carrier answers after the claim lapsed", async () => {
+    const money = wallet(10_000);
+    const { accept, postage, provider, confirm, advance } = setup({ funding: money.funding });
+    const { input } = await confirm([await accept()]);
+    provider.setBehavior(() => {
+      advance(61_000);
+      return "refuse-rate";
+    });
+    const refused = (await postage.buy(actor, context, input)) as PostageBatch;
+    expect(refused).toMatchObject({ done: true, packages: [{ state: "not-bought", reason: "rate-changed" }] });
+    expect(money.available()).toBe(10_000);
+
+    provider.setBehavior(() => "buy");
+    await postage.buy(actor, context, input);
+    expect(provider.buys).toHaveLength(1);
+    expect(provider.charges).toEqual([]);
+  });
+
+  it("never buys a label on money a slower request is still returning", async () => {
+    const money = wallet(10_000);
+    let answer: () => void = () => {};
+    const release = vi.fn(async (hold: LabelFundingHold) => {
+      if (release.mock.calls.length === 1) await new Promise<void>((resolve) => (answer = resolve));
+      await money.funding.release(hold);
+    });
+    const { accept, postage, provider, confirm, advance } = setup({ funding: { ...money.funding, release } });
+    const { input } = await confirm([await accept()]);
+    provider.setBehavior(() => "refuse-rate");
+    const slow = postage.buy(actor, context, input);
+    await vi.waitFor(() => expect(release).toHaveBeenCalledTimes(1));
+
+    // The first request's claim lapses while the wallet is slow, and the rate is acceptable again.
+    advance(61_000);
+    provider.setBehavior(() => "buy");
+    const resumed = (await postage.buy(actor, context, input)) as PostageBatch;
+    expect(resumed).toMatchObject({ done: true, packages: [{ state: "not-bought", reason: "rate-changed" }] });
+    answer();
+    await slow;
+    expect(provider.charges).toEqual([]);
+    expect(provider.buys).toHaveLength(1);
+    expect(money.settled.size).toBe(0);
+    expect(money.available()).toBe(10_000);
+  });
+
   it("buys what the wallet covers, in order, and says how many it covered", async () => {
     const money = wallet(160);
     const { accept, postage, provider, confirm } = setup({ funding: money.funding });
@@ -1248,6 +1319,50 @@ describe("seller batch postage", () => {
     provider.setBehavior(() => "buy");
     expect((await check(preview.attempt, id)).packages[0]!.state).toBe("bought");
     expect(provider.buys).toEqual(["shp_1", "shp_1"]);
+    expect(provider.charges).toEqual([id]);
+  });
+
+  it("buys an unconfirmed label later only on money held for it", async () => {
+    const money = wallet(100);
+    // The wallet shows enough money throughout; only an answer that it is held allows the purchase.
+    let answer: "held" | "insufficient" | "unavailable" | "down" = "held";
+    const funding: ChannelLabelFunding = {
+      ...money.funding,
+      source: async () => ({ kind: "wallet", availableCents: 100, currency: "USD" }),
+      reserve: async (hold) => {
+        if (answer === "down") throw new Error("wallet unavailable");
+        return answer === "held" ? money.funding.reserve(hold) : answer;
+      },
+    };
+    const { accept, provider, buyAll, check } = setup({ funding });
+    const id = await accept();
+    provider.setBehavior(() => "dropped");
+    const { preview } = await buyAll([id]);
+    provider.setBehavior(() => "buy");
+    for (answer of ["insufficient", "unavailable", "down"] as const) {
+      expect((await check(preview.attempt, id)).packages[0]!.state).toBe("checking");
+      expect(provider.buys).toHaveLength(1);
+    }
+
+    answer = "held";
+    expect((await check(preview.attempt, id)).packages[0]!.state).toBe("bought");
+    expect(provider.charges).toEqual([id]);
+    expect(money.settled.size).toBe(1);
+  });
+
+  it("never records or charges a label the provider answers with for another shipment", async () => {
+    const money = wallet(10_000);
+    const { accept, provider, buyAll, check } = setup({ funding: money.funding });
+    const id = await accept();
+    const buy = vi.mocked(provider.provider.buyUspsShipment!);
+    const real = buy.getMockImplementation()!;
+    buy.mockImplementationOnce(async (request) => ({ ...(await real(request)), providerShipmentId: "shp_other" }));
+    const { batch, preview } = await buyAll([id]);
+    expect(batch.packages[0]!.state).toBe("checking");
+    expect(money.settled.size).toBe(0);
+    // Checking finds the label on the shipment that was asked for.
+    expect((await check(preview.attempt, id)).packages[0]!.state).toBe("bought");
+    expect(money.settled.size).toBe(1);
     expect(provider.charges).toEqual([id]);
   });
 
