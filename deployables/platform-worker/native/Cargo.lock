@@ -1484,6 +1484,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-marketplace-managed-offer-request-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-marketplace-managed-offer-runner"
 version = "0.1.0"
 dependencies = [
@@ -1630,6 +1641,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-notification-source-facts-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "chrono",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-ordering-account-runner"
 version = "0.1.0"
 dependencies = [
@@ -1686,6 +1710,17 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-ordering-order-outcome-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-ordering-support-cancellation-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
  "url",
 ]
 
@@ -1988,6 +2023,7 @@ dependencies = [
  "chase-sets-marketplace-collections-pause-runner",
  "chase-sets-marketplace-listing-moderation-runner",
  "chase-sets-marketplace-listing-runner",
+ "chase-sets-marketplace-managed-offer-request-runner",
  "chase-sets-marketplace-managed-offer-runner",
  "chase-sets-marketplace-offer-payment-authorization-runner",
  "chase-sets-marketplace-offer-policy-runner",
@@ -2000,11 +2036,13 @@ dependencies = [
  "chase-sets-marketplace-review-source-runner",
  "chase-sets-marketplace-review-support-runner",
  "chase-sets-marketplace-seller-metrics-runner",
+ "chase-sets-notification-source-facts-runner",
  "chase-sets-ordering-account-runner",
  "chase-sets-ordering-inventory-supply-runner",
  "chase-sets-ordering-marketplace-supply-runner",
  "chase-sets-ordering-money-timeline-runner",
  "chase-sets-ordering-order-email-runner",
+ "chase-sets-ordering-order-outcome-runner",
  "chase-sets-ordering-order-page-runner",
  "chase-sets-ordering-postage-policy-runner",
  "chase-sets-ordering-review-opportunity-runner",

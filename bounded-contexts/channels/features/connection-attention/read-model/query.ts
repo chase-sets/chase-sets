@@ -6,7 +6,7 @@ import {
   manualAttentionQuerySql,
   readManualAttentionContributions,
 } from "../../manual-sync/read-model/attention-query";
-import { SNAPSHOT_AGE_MEMBER_ID } from "../../reconciliation/domain/snapshot-age";
+import { openDifferenceMemberSql } from "../../reconciliation/read-model/differences";
 import { ChannelAttentionError, type ChannelConnectionAttention } from "../domain/contracts";
 import { readConnectorAttentionContributions } from "./connector-contribution";
 import { readOrderAttentionBatch } from "./order-contributions";
@@ -26,10 +26,6 @@ const openHealthSql = `SELECT health.connection_id, reason, (reason->'opening'->
         AND attention.reason_generation=(reason->>'generation')::bigint
         AND attention.fingerprint=reason->>'fingerprint' AND attention.resolved_at IS NOT NULL)`;
 
-/** Listings that need a look: open channel edits and structural differences, never the snapshot's own age. */
-const openDriftMemberSql = `member->>'settlement'='open' AND member->>'kind' IN ('foreign-edit','structural')
-          AND member->>'identity'<>'${SNAPSHOT_AGE_MEMBER_ID}'`;
-
 /**
  * TCGplayer health says only whether its Live evidence is usable, so its listing differences open no health
  * reason and are attention of their own.
@@ -40,7 +36,7 @@ const openListingDriftSql = `SELECT run.connection_id, run.updated_at AS opened_
     AND connection.account_id=run.account_id AND connection.status<>'disconnected'
   WHERE run.account_id=$1 AND run.provider_key='tcgplayer' AND run.drift_generation IS NOT NULL
     AND EXISTS (SELECT 1 FROM jsonb_array_elements(run.drift_generation->'members') AS member
-      WHERE ${openDriftMemberSql})`;
+      WHERE ${openDifferenceMemberSql})`;
 
 export async function readConnectionAttention(
   db: PgQueryable,
@@ -110,7 +106,7 @@ export async function readConnectionAttention(
       SELECT connection.connection_id,attention.reason_code,attention.reason_generation::text,attention.fingerprint,
         CASE WHEN run.drift_generation IS NULL THEN NULL ELSE (
           SELECT count(*)::int FROM jsonb_array_elements(run.drift_generation->'members') AS member
-          WHERE ${openDriftMemberSql}
+          WHERE ${openDifferenceMemberSql}
         ) END AS affected_count,
         CASE WHEN run.drift_generation IS NULL OR connection.provider_key='tcgplayer' THEN NULL ELSE EXISTS (
           SELECT 1 FROM jsonb_array_elements(run.drift_generation->'members') AS member

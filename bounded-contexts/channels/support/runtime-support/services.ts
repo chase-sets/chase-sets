@@ -194,6 +194,8 @@ export function isChannelsServices(value: unknown): value is ChannelsServices {
     typeof Reflect.get(reconciliation, "readChannelDriftDecision") === "function" &&
     typeof Reflect.get(reconciliation, "acceptChannelDrift") === "function" &&
     typeof Reflect.get(reconciliation, "repushChannelListing") === "function" &&
+    typeof Reflect.get(reconciliation, "readListingDifferences") === "function" &&
+    typeof Reflect.get(reconciliation, "settleListingDifferences") === "function" &&
     typeof Reflect.get(reconciliation, "deliverHealthObservations") === "function" &&
     isObject(tcgplayerCsv) &&
     isObject(Reflect.get(value, "tcgplayerOrders")) &&

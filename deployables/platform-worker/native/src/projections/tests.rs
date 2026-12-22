@@ -1352,6 +1352,26 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&trades::SETTLEMENT, trades::SETTLEMENT_ORDER),
         ])
     );
+    use chase_sets_notification_source_facts_runner as notices;
+    assert_eq!(
+        members("notice-facts"),
+        expect(&[
+            (&notices::ORDERING, notices::ORDERING_ORDER),
+            (&notices::FULFILLMENT, notices::FULFILLMENT_ORDER),
+            (&notices::INVENTORY, notices::INVENTORY_ORDER),
+            (&notices::SETTLEMENT, notices::SETTLEMENT_ORDER),
+            (&notices::MARKETPLACE, notices::MARKETPLACE_ORDER),
+            (
+                &notices::CUSTOMER_FEEDBACK,
+                notices::CUSTOMER_FEEDBACK_ORDER
+            ),
+            (
+                &notices::PLATFORM_OPERATIONS,
+                notices::PLATFORM_OPERATIONS_ORDER
+            ),
+            (&notices::PRICING, notices::PRICING_ORDER),
+        ])
+    );
     // Only the waitlist-email and account-page subscriptions declare stream prefixes.
     for group in shared::MULTI_GROUPS {
         let streams: Vec<_> = group.members.iter().map(|m| m.streams).collect();
@@ -1567,7 +1587,10 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
             "founders-window",
             "founder-number",
             "case-opening",
-            "case-delivery"
+            "case-delivery",
+            "reserve-outcome",
+            "payment-capture",
+            "offer-work"
         ]
     );
     let group = shared::GROUPS.iter().find(|g| g.reaction).unwrap();
@@ -1637,8 +1660,10 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
     use chase_sets_identity_founder_number_runner as numbers;
     use chase_sets_identity_profile_redaction_runner as profiles;
     use chase_sets_marketplace_listing_moderation_runner as listings;
+    use chase_sets_marketplace_managed_offer_request_runner as offers;
     use chase_sets_marketplace_review_moderation_runner as moderation;
     use chase_sets_marketplace_review_support_runner as runner;
+    use chase_sets_ordering_order_outcome_runner as orders;
     const OPERATIONS: &str = "PLATFORM_OPERATIONS";
     for (name, source, target, replay) in [
         (
@@ -1696,6 +1721,19 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
             "customer-feedback",
             &cases::DELIVERY_REPLAY,
         ),
+        (
+            "reserve-outcome",
+            "INVENTORY",
+            "ordering",
+            &orders::RESERVATION_REPLAY,
+        ),
+        (
+            "payment-capture",
+            "PAYMENTS",
+            "ordering",
+            &orders::PAYMENT_REPLAY,
+        ),
+        ("offer-work", "PRICING", "marketplace", &offers::REPLAY),
     ] {
         let owner = target.to_ascii_uppercase().replace('-', "_");
         let contexts = &[source, owner.as_str()][..];

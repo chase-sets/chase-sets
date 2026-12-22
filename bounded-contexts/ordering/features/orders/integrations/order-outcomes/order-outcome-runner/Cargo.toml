@@ -1,0 +1,21 @@
+[package]
+name = "chase-sets-ordering-order-outcome-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = ["chase-sets-projection-runner/native-postgres", "dep:tokio", "dep:url"]
+
+[dependencies]
+# The order both commands fold and the event a rejection cancels it with.
+chase-sets-ordering-support-cancellation-runner = { path = "../../support-cancellation/support-cancellation-runner" }
+chase-sets-projection-runner = { path = "../../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tokio = { version = "1", features = ["rt", "macros", "time"], optional = true }
+url = { version = "2", optional = true }
+
+[[example]]
+name = "ordering_order_outcome_runner_parity"
+required-features = ["native-postgres"]

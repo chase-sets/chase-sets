@@ -350,6 +350,9 @@ infrastructure/**/target
 !bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runner/**/*.rs
 !bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runner/**/Cargo.lock
+!bounded-contexts/marketplace/features/offers/integrations/managed-offer-request-runner/**/*.rs
+!bounded-contexts/marketplace/features/offers/integrations/managed-offer-request-runner/**/Cargo.toml
+!bounded-contexts/marketplace/features/offers/integrations/managed-offer-request-runner/**/Cargo.lock
 !bounded-contexts/marketplace/features/offers/read-model/managed-offer-runner/**/*.rs
 !bounded-contexts/marketplace/features/offers/read-model/managed-offer-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/offers/read-model/managed-offer-runner/**/Cargo.lock
@@ -380,6 +383,9 @@ infrastructure/**/target
 !bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/*.rs
 !bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/Cargo.lock
+!bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner/**/*.rs
+!bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner/**/Cargo.toml
+!bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner/**/Cargo.lock
 !bounded-contexts/ordering/features/orders/integrations/reputation/review-opportunity-runner/**/*.rs
 !bounded-contexts/ordering/features/orders/integrations/reputation/review-opportunity-runner/**/Cargo.toml
 !bounded-contexts/ordering/features/orders/integrations/reputation/review-opportunity-runner/**/Cargo.lock
@@ -395,6 +401,9 @@ infrastructure/**/target
 !bounded-contexts/ordering/features/orders/integrations/transactional-email/order-email-runner/**/*.rs
 !bounded-contexts/ordering/features/orders/integrations/transactional-email/order-email-runner/**/Cargo.toml
 !bounded-contexts/ordering/features/orders/integrations/transactional-email/order-email-runner/**/Cargo.lock
+!bounded-contexts/ordering/features/orders/integrations/order-outcomes/order-outcome-runner/**/*.rs
+!bounded-contexts/ordering/features/orders/integrations/order-outcomes/order-outcome-runner/**/Cargo.toml
+!bounded-contexts/ordering/features/orders/integrations/order-outcomes/order-outcome-runner/**/Cargo.lock
 !bounded-contexts/ordering/features/orders/integrations/support-cancellation/support-cancellation-runner/**/*.rs
 !bounded-contexts/ordering/features/orders/integrations/support-cancellation/support-cancellation-runner/**/Cargo.toml
 !bounded-contexts/ordering/features/orders/integrations/support-cancellation/support-cancellation-runner/**/Cargo.lock
@@ -686,6 +695,7 @@ bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-
 bounded-contexts/marketplace/features/listings/read-model/listing-runner/**/target
 bounded-contexts/marketplace/features/offer-payment-authorization/read-model/offer-payment-authorization-runner/**/target
 bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runner/**/target
+bounded-contexts/marketplace/features/offers/integrations/managed-offer-request-runner/**/target
 bounded-contexts/marketplace/features/offers/read-model/managed-offer-runner/**/target
 bounded-contexts/marketplace/features/offers/read-model/offer-runner/**/target
 bounded-contexts/marketplace/features/reviews/integrations/moderation/review-moderation-runner/**/target
@@ -696,11 +706,13 @@ bounded-contexts/marketplace/features/reviews/integrations/support/review-suppor
 bounded-contexts/marketplace/features/reviews/read-model/review-hold-runner/**/target
 bounded-contexts/marketplace/features/reviews/read-model/review-runner/**/target
 bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/target
+bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/reputation/review-opportunity-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/money-timeline/money-timeline-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/supply/marketplace-supply-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/transactional-email/order-email-runner/**/target
+bounded-contexts/ordering/features/orders/integrations/order-outcomes/order-outcome-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/support-cancellation/support-cancellation-runner/**/target
 bounded-contexts/ordering/features/orders/read-model/order-page-runner/**/target
 bounded-contexts/ordering/features/postage-policies/read-model/postage-policy-runner/**/target
