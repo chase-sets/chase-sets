@@ -451,6 +451,9 @@ infrastructure/**/target
 !bounded-contexts/pricing/features/recommendations/read-model/recommendation-runner/**/*.rs
 !bounded-contexts/pricing/features/recommendations/read-model/recommendation-runner/**/Cargo.toml
 !bounded-contexts/pricing/features/recommendations/read-model/recommendation-runner/**/Cargo.lock
+!bounded-contexts/pricing/features/repricing-engine/read-model/evaluation-runner/**/*.rs
+!bounded-contexts/pricing/features/repricing-engine/read-model/evaluation-runner/**/Cargo.toml
+!bounded-contexts/pricing/features/repricing-engine/read-model/evaluation-runner/**/Cargo.lock
 !bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-runner/**/*.rs
 !bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-runner/**/Cargo.toml
 !bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-runner/**/Cargo.lock
@@ -644,6 +647,7 @@ bounded-contexts/pricing/features/recommendations/integrations/source/inventory-
 bounded-contexts/pricing/features/recommendations/integrations/source/market-input-runner/**/target
 bounded-contexts/pricing/features/recommendations/integrations/source/order-input-runner/**/target
 bounded-contexts/pricing/features/recommendations/read-model/recommendation-runner/**/target
+bounded-contexts/pricing/features/repricing-engine/read-model/evaluation-runner/**/target
 bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-runner/**/target
 bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner/**/target
 bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner/**/target

@@ -216,6 +216,8 @@ groups! {
         streams: chase_sets_pricing_market_estimate_runner::STREAM_PREFIXES;
     "repricing-halt" => chase_sets_pricing_repricing_halt_runner,
         streams: chase_sets_pricing_repricing_halt_runner::STREAM_PREFIXES;
+    "repricing-eval" => chase_sets_pricing_repricing_evaluation_runner,
+        streams: chase_sets_pricing_repricing_evaluation_runner::STREAM_PREFIXES;
     "repricing-policy" => chase_sets_pricing_repricing_policy_runner,
         streams: chase_sets_pricing_repricing_policy_runner::STREAM_PREFIXES;
     "recommendation" => chase_sets_pricing_recommendation_runner,

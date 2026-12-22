@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/pricing/features/repricing-engine/read-model/evaluation-runner",
+  "holds": "The Pricing repricing evaluation runner holds Pricing's evaluation insert and the listing outcome facts and recompute, and reads the shared Fact.",
+  "manifest": "b5ef05c1833d2c071515a96e6fc792ef055f5d127d5f13ac4632d61912208b80",
+  "consumers": {
+    "examples/pricing_repricing_evaluation_runner_parity.rs": "eb02865f86774dd3b4a7ddb9ed48e54380888f0cad0c9fce84d190c997977dfe",
+    "src/lib.rs": "c4f65fefffdc8aa6aaa99a778f751819c32497dc948903eba3f0a80cc971d000",
+    "src/postgres.rs": "8d5a9d73fe76133471d6b9033d345dc060c209a54a55deeac7a61721f5809c26",
+    "src/tests.rs": "0d973e375bcf42c70f09c5c6d41ff36801b0c9686bd20469e53c27b3b6dee53f"
+  }
+}

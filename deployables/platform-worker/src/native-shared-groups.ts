@@ -233,6 +233,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "pricing-repricing-halt-projection",
     sourceContextName: "pricing",
   }),
+  "repricing-eval": Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "pricing-repricing-evaluation-projection",
+    sourceContextName: "pricing",
+  }),
   "repricing-policy": Object.freeze({
     targetContextName: "pricing",
     projectionName: "pricing-repricing-policy-projection",
