@@ -6,8 +6,8 @@ This index is generated from the root `@chase-sets/design-system` export surface
 
 Export retention and removal rules live in [EXPORT_POLICY.md](EXPORT_POLICY.md). Zero-consumer entries are not silently approved: each one has a review condition in the audit allowlist.
 
-- Runtime exports indexed: 323
-- Source modules covered: 126
+- Runtime exports indexed: 324
+- Source modules covered: 127
 - Example consumers scan: production files under `bounded-contexts/` and `deployables/`, excluding tests
 
 | Component/export | Module | One-line purpose | Example consumer file |
