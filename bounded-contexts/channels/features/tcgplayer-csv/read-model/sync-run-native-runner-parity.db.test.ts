@@ -516,7 +516,11 @@ it.skipIf(!config)(
       // A run's facts in order: its creation, then each change at the revision before it.
       type Step = [from: string, to: string, evidence?: Json] | "move";
       async function lifecycle(id: string, created: Json, steps: Step[]) {
-        await append((created.run as Json).basisKind === "connector-readback" ? "connector-bound" : "composed", id, created);
+        await append(
+          (created.run as Json).basisKind === "connector-readback" ? "connector-bound" : "composed",
+          id,
+          created,
+        );
         for (const [revision, step] of steps.entries())
           await (step === "move"
             ? append("move-admitted", id, moveAdmitted(id, revision))
@@ -563,7 +567,10 @@ it.skipIf(!config)(
           ["awaiting-verification", "applied", snapshotEvidence],
         ]);
         // A snapshot run held by a connector, settled by its Staged readback.
-        const connector = { claimant: { claimantKind: "connector", claimantId: "con_1" }, manualClaimLeasePolicySnapshot: null };
+        const connector = {
+          claimant: { claimantKind: "connector", claimantId: "con_1" },
+          manualClaimLeasePolicySnapshot: null,
+        };
         for (const [id, verdict, to] of [
           ["staged", "applied", "applied"],
           ["unproven", "outcome-unknown", "application-unknown"],
@@ -633,8 +640,8 @@ it.skipIf(!config)(
             createdAt: "2026-12-01T00:00:00-06:00",
           }),
         );
-        // The same creation again, on this stream and on another, writes nothing.
-        await append("composed", "next", composed("next", { connectionId: "chn_legacy", sequence: 2 }));
+        // The same creation at the same version of another stream writes nothing.
+        await append("composed", "next_copy", composed("next", { connectionId: "chn_legacy", sequence: 2 }));
         // A fact outside the prefix and another type are passed over.
         await append("composed", "outside", composed("outside"), "channels.sync-run-outside");
         await append("renamed", "legacy", { at });
@@ -717,7 +724,11 @@ it.skipIf(!config)(
         // sync does on its target. A stray row on each side shows the truncate ran.
         for (const db of [native, inc]) {
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
-          await projectChannelSyncRunComposed(db, composed("stray") as unknown as ChannelSyncRunComposedEvent["data"], 1);
+          await projectChannelSyncRunComposed(
+            db,
+            composed("stray") as unknown as ChannelSyncRunComposedEvent["data"],
+            1,
+          );
         }
         note("f-steps", await recoverUntilSettled(probe));
         let settled = "completed";
@@ -787,7 +798,11 @@ it.skipIf(!config)(
           ["state", "composed", (id) => composed(id, { state: "claimed" })],
           ["zoneless", "composed", (id) => composed(id, { createdAt: "2026-12-01T00:00:00" })],
           ["lowercase", "composed", (id) => composed(id, { createdAt: "2026-12-01T00:00:00z" })],
-          ["unsigned", "composed", (id) => change(composed(id), "run/manualClaimLeasePolicySnapshot/value/leaseMs", 60000)],
+          [
+            "unsigned",
+            "composed",
+            (id) => change(composed(id), "run/manualClaimLeasePolicySnapshot/value/leaseMs", 60000),
+          ],
           ["policyless", "composed", (id) => composed(id, { manualClaimLeasePolicySnapshot: null })],
           ["total", "composed", (id) => composed(id, { membershipCompleteness: { kind: "complete", total: 2 } })],
           ["fence", "composed", (id) => change(composed(id), "run/members/1/reservationId", "res_other")],
@@ -804,20 +819,42 @@ it.skipIf(!config)(
           ["bound-name", "connector-bound", (id) => bound(id, { uploadFileName: "upload.csv" })],
           ["bound-header", "connector-bound", (id) => change(bound(id), "csvHeader/0", "Id")],
           ["bound-snapshot", "connector-bound", (id) => change(bound(id), "run/members/1/basisSnapshotId", "snp_1")],
-          ["move-unproven", "move-admitted", (id) => moveAdmitted(id, 0, { stagedReadback: stagedVerdict("outcome-unknown") })],
+          [
+            "move-unproven",
+            "move-admitted",
+            (id) => moveAdmitted(id, 0, { stagedReadback: stagedVerdict("outcome-unknown") }),
+          ],
           ["move-counts", "move-admitted", (id) => change(moveAdmitted(id), "stagedReadback/counts/members", 501)],
           ["move-time", "move-admitted", (id) => moveAdmitted(id, 0, { moveAttemptedAt: null })],
           ["illegal", "transitioned", (id) => transitioned(id, 0, "composed", "applied")],
           ["terminal", "transitioned", (id) => transitioned(id, 0, "applied", "abandoned")],
           ["unnamed", "transitioned", (id) => transitioned(id, 0, "composed", "other")],
-          ["half-upload", "transitioned", (id) => transitioned(id, 1, "claimed", "awaiting-verification", { uploadAttemptedAt: at })],
+          [
+            "half-upload",
+            "transitioned",
+            (id) => transitioned(id, 1, "claimed", "awaiting-verification", { uploadAttemptedAt: at }),
+          ],
           ["no-upload", "transitioned", (id) => transitioned(id, 1, "claimed", "awaiting-verification")],
           ["unrelated", "transitioned", (id) => transitioned(id, 0, "composed", "claimed", summaryEvidence)],
           ["no-staged", "transitioned", (id) => transitioned(id, 0, "awaiting-verification", "staged-applied")],
-          ["diverged", "transitioned", (id) => transitioned(id, 0, "awaiting-verification", "application-unknown", { stagedReadback: stagedVerdict("basis-diverged") })],
+          [
+            "diverged",
+            "transitioned",
+            (id) =>
+              transitioned(id, 0, "awaiting-verification", "application-unknown", {
+                stagedReadback: stagedVerdict("basis-diverged"),
+              }),
+          ],
           ["no-live", "transitioned", (id) => transitioned(id, 1, "awaiting-live-verification", "applied")],
           ["null-live", "transitioned", (id) => transitioned(id, 0, "composed", "claimed", { liveReadback: null })],
-          ["wrong-live", "transitioned", (id) => transitioned(id, 1, "awaiting-live-verification", "applied", { liveReadback: liveVerdict("outcome-unknown") })],
+          [
+            "wrong-live",
+            "transitioned",
+            (id) =>
+              transitioned(id, 1, "awaiting-live-verification", "applied", {
+                liveReadback: liveVerdict("outcome-unknown"),
+              }),
+          ],
         ];
         for (const [name, type, payload] of refusals) await append(type, "p_" + name, payload("p_" + name));
         // The codec accepts these; the page's fences refuse them.
@@ -825,13 +862,27 @@ it.skipIf(!config)(
         await append("move-admitted", "q_move", moveAdmitted("q_move"));
         await lifecycle("q_revision", composed("q_revision"), []);
         await append("transitioned", "q_revision", transitioned("q_revision", 4, "composed", "claimed"));
-        await append("composed", "q_collision", composed("next", { connectionId: "chn_legacy", sequence: 2 }, [member("composed", 0, "next")]));
+        // The same creation again, at a version its page has not reached.
+        await append("composed", "next", composed("next", { connectionId: "chn_legacy", sequence: 2 }));
+        await append(
+          "composed",
+          "q_collision",
+          composed("next", { connectionId: "chn_legacy", sequence: 2 }, [member("composed", 0, "next")]),
+        );
         // PostgreSQL refuses these: a connection's second open run, a used reservation, a quantity past int4, a text
         // that is no quantity, an offset it does not read, and a Live result without a move.
         await append("composed", "q_open", composed("q_open", { connectionId: "chn_times" }));
         await append("composed", "q_reserved", composed("legacy", { runId: "run_q_reserved", connectionId: "chn_q" }));
-        await append("composed", "q_int4", composed("q_int4", {}, [member("composed", 0, "q_int4", { targetQuantity: 2147483648 })]));
-        await append("composed", "q_text", composed("q_text", {}, [member("refused", 0, "q_text", { targetQuantity: "many" })]));
+        await append(
+          "composed",
+          "q_int4",
+          composed("q_int4", {}, [member("composed", 0, "q_int4", { targetQuantity: 2147483648 })]),
+        );
+        await append(
+          "composed",
+          "q_text",
+          composed("q_text", {}, [member("refused", 0, "q_text", { targetQuantity: "many" })]),
+        );
         await append("composed", "q_offset", composed("q_offset", { createdAt: "2026-12-01T00:00:00+23:59" }));
         await lifecycle("q_unmoved", bound("q_unmoved"), [["awaiting-verification", "applied"]]);
         // A later fact on a blocked stream is deferred while others move.
@@ -844,11 +895,11 @@ it.skipIf(!config)(
         expect(blocked).toEqual(
           [
             ...refusals.map(([name]) => [stream("p_" + name), 0]),
+            [stream("next"), 0],
             [stream("q_open"), 1],
-            ...["unknown", "move", "revision", "collision", "reserved", "int4", "text", "offset", "unmoved"].map((name) => [
-              stream("q_" + name),
-              0,
-            ]),
+            ...["unknown", "move", "revision", "collision", "reserved", "int4", "text", "offset", "unmoved"].map(
+              (name) => [stream("q_" + name), 0],
+            ),
           ].sort(([a], [b]) => (String(a) < String(b) ? -1 : 1)),
         );
         for (const id of ["run_q_int4", "run_q_int4/0", "run_q_reserved"]) expect(await page(id)).toBeUndefined();
