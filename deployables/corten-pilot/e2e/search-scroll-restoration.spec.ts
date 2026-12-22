@@ -216,6 +216,10 @@ test.describe("marketplace search scroll restoration", () => {
       await opened.focus();
       await page.keyboard.press("Enter");
       await expect(page).toHaveURL(loadedRows[pageSize]!);
+      await expect(details).toHaveCount(0);
+      await expect
+        .poll(() => page.evaluate(() => window.scrollY), { message: "an item opened from down the list starts at its top" })
+        .toBe(0);
       await page.goBack({ waitUntil: "domcontentloaded" });
       await expect(page).toHaveURL(keptUrl.href);
       await expect.poll(orderedHrefs, { timeout: RESTORATION_HARD_TIMEOUT_MS }).toEqual(loadedRows);
