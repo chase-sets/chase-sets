@@ -21,7 +21,7 @@ use crate::{
     auth::{Shipper, Viewer},
     packing_slips::Format,
     postage::{ROOT, WAIT, attempt_id, call, unreadable},
-    text::Pilot,
+    text::{ChannelsMsg, Pilot},
     views::{self, BatchDocumentsPage, Layout},
 };
 
@@ -179,6 +179,7 @@ pub(crate) async fn page(
     Params(route): Params<url::PostageDocuments<'_>>,
 ) -> HtmlResult {
     let t: Pilot = req.t();
+    let c: ChannelsMsg = req.t();
     let format = Format::read(route.format.as_deref());
     let Some(attempt) = route.batch.filter(|attempt| attempt_id(attempt)) else {
         return refused(&req, &viewer, StatusCode::NOT_FOUND, t.postage_batch_missing());
@@ -187,7 +188,7 @@ pub(crate) async fn page(
         Ok((status, value)) if status.is_success() => match serde_json::from_value::<Documents>(value) {
             Ok(documents) => req.page(html! {
                 <Layout req={&req} viewer={Some(&viewer)} title={t.postage_docs_title()} head="">
-                    <BatchDocumentsPage t={t} c={req.t()} documents={&documents} format={format} />
+                    <BatchDocumentsPage t={t} c={c} documents={&documents} format={format} />
                 </Layout>
             }),
             Err(_) => read_failed(&req, Some(&viewer), unreadable(), None),
@@ -230,9 +231,7 @@ pub(crate) async fn package_action(
     }
     let expected_version = expected_version.expect("validated package version");
     let (action, body) = match (route.action.as_str(), record) {
-        ("pack", _) => {
-            ("pack".to_owned(), json!({ "attempt": input.batch, "expectedVersion": expected_version, "mode": "all" }))
-        }
+        ("pack", _) => ("pack".to_owned(), json!({ "attempt": input.batch, "expectedVersion": expected_version, "mode": "all" })),
         ("retry", Some(record)) => (
             format!("write-back/{record}/retry"),
             json!({ "attempt": input.batch, "expectedVersion": expected_version, "attemptKey": input.idempotency_key }),

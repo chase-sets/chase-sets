@@ -30026,10 +30026,9 @@ async fn a_shipped_batch_says_what_each_channel_knows_and_what_is_left_to_do() {
     let reconnect = package(4);
     assert!(text(&reconnect).contains("eBay needs your permission to mark orders shipped. Reconnect it, then try again."));
     assert!(reconnect.contains(r#"href="/account/channels""#) && reconnect.contains("<form"), "{reconnect}");
-    for (number, note) in [
-        (5, "Check that TCGplayer shows this order as shipped."),
-        (6, "Mark this order shipped on eBay yourself."),
-    ] {
+    for (number, note) in
+        [(5, "Check that TCGplayer shows this order as shipped."), (6, "Mark this order shipped on eBay yourself.")]
+    {
         let html = package(number);
         let words = text(&html);
         assert!(words.contains(note) && words.contains(&format!("940011{number}")) && !html.contains("<form"), "{html}");

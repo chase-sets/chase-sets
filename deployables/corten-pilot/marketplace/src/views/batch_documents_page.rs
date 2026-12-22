@@ -247,7 +247,7 @@ fn ShippedPackage<'a>(t: Pilot, c: ChannelsMsg, batch: &'a str, package: &'a str
                         if channel.state.can_retry() {
                             <div class={PackageActions}>
                                 if channel.state == ChannelState::Reconnect {
-                                    <a href="/account/channels">{t.postage_channel_open()}</a>
+                                    <a href={url::Channels::default()}>{t.postage_channel_open()}</a>
                                 }
                                 <form method="post" action={url::PostageDocumentAction { package, action: "retry" }}>
                                     <input type="hidden" name="batch" value={batch}>
