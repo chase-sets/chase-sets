@@ -910,6 +910,18 @@ describe("checkout-closed-session-lifecycle", () => {
             status: "pending-payment",
           })),
         };
+      if (sql.includes("JOIN payments_account_risk_sources"))
+        return {
+          rows: [
+            {
+              account_id: values[0],
+              source_incomplete: false,
+              manual_payout_review: false,
+              stripe_fraud_flag: false,
+              stripe_review_open_count: 0,
+            },
+          ],
+        };
       if (sql.includes("INSERT INTO payments_payment_creation_reservations")) {
         reservation = {
           payment_id: values[0],
