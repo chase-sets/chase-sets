@@ -1,12 +1,13 @@
 //! The leased Channels publication facts replay passes: what Channels keeps of
 //! Catalog items, Inventory items and Marketplace listings for composing channel
-//! listings, and its own publication state. Each group runs with its replay-only reset-and-replay recovery and
-//! the operator's blocked-stream retry. No bootstrap, wake or readiness. Each
-//! stored fact becomes the write of the incumbent
+//! listings, and its own publication state. Each group runs with its replay-only
+//! recovery and the operator's blocked-stream retry. No bootstrap, wake or
+//! readiness. Each stored fact becomes the write of the incumbent
 //! `buildChannelCatalogFactsProjectionHandlers`,
 //! `buildChannelInventoryFactsProjectionHandlers` or
 //! `buildChannelMarketplaceFactsProjectionHandlers`, or the writes of the
-//! state handlers (`state`), with the values node-postgres would bind. See the README for what it does not cover.
+//! state handlers (`state`), with the values node-postgres would bind. See the
+//! README for what it does not cover.
 use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
 use serde_json::{Map, Value, json};
 use std::num::{NonZeroU32, NonZeroUsize};

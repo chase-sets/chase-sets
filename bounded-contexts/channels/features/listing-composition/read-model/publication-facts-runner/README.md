@@ -37,8 +37,9 @@ node-postgres sends.
 - The subscriptions filter by event type, not by stream prefix.
 - A Catalog fact outside a `catalog.item-` stream, a null selected option and
   a certification number that is not a non-empty string throw in the
-  incumbent and quarantine the stream, as here. So do null settings, a null
-  mapping candidate or outcome, a desired state whose sequence is not its
+  incumbent and quarantine the stream, as here. So do absent or
+  null settings, an absent or null shipped message or outcome, a null mapping
+  candidate, a desired state whose sequence is not its
   stream version, and an operation already bound to another desired state.
 - The selected option key trims, drops blank pairs and orders by Unicode
   scalar, as `deriveChannelSelectedOptionKey` does.
