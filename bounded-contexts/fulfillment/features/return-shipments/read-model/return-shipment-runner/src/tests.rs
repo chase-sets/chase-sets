@@ -654,5 +654,10 @@ fn unported_shapes_stop() {
         IN_TRANSIT,
         json!({ "returnShipmentId": "rsh_1", "occurredAt": AT, "detail": { "a": 1 } }),
     );
-    assert!(moved[0].values[3].as_ref().unwrap().contains(r#""detail":{"a":1}"#));
+    assert!(
+        moved[0].values[3]
+            .as_ref()
+            .unwrap()
+            .contains(r#""detail":{"a":1}"#)
+    );
 }

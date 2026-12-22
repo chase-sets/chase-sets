@@ -336,7 +336,10 @@ pub fn plan(row: &Fact) -> Result<Option<Vec<Statement>>, Stop> {
     let data = row.payload.as_object().ok_or(Stop::Data)?;
     let get = |name| bind(data.get(name), name);
     let all = |sql, names: &[&'static str]| -> Result<Statement, Stop> {
-        let values = names.iter().map(|name| get(name)).collect::<Result<_, _>>()?;
+        let values = names
+            .iter()
+            .map(|name| get(name))
+            .collect::<Result<_, _>>()?;
         Ok(Statement { sql, values })
     };
     // `advanceStatus`: both pages' status and time, and the operator's milestone.
@@ -496,7 +499,10 @@ pub fn plan(row: &Fact) -> Result<Option<Vec<Statement>>, Stop> {
                 ],
             }]
         }
-        DUPLICATE_SCAN => vec![all(DUPLICATE_SCAN_SQL, &["returnShipmentId", "observedAt"])?],
+        DUPLICATE_SCAN => vec![all(
+            DUPLICATE_SCAN_SQL,
+            &["returnShipmentId", "observedAt"],
+        )?],
         EXCEPTION_RAISED => {
             let mut operator = all(
                 EXCEPTION_OPERATOR_SQL,

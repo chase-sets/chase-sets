@@ -53,7 +53,11 @@ const eventTypes = [
   "fulfillment.unidentified-return-package.reconciled.v1",
   "fulfillment.unidentified-return-package.recorded.v1",
 ];
-const roles = ["return_shipment_source_reader", "return_shipment_target_writer", "return_shipment_lease_writer"] as const;
+const roles = [
+  "return_shipment_source_reader",
+  "return_shipment_target_writer",
+  "return_shipment_lease_writer",
+] as const;
 const schemas = [
   "return_shipment_events",
   "return_shipment_native",
@@ -250,9 +254,9 @@ async function pages(db: PgQueryable) {
   const rows: string[] = [];
   for (const [table, id] of tables)
     rows.push(
-      ...(
-        await db.query(`SELECT p.${id} || ' ' || to_jsonb(p)::text AS page FROM ${table} p ORDER BY 1`)
-      ).rows.map((row) => `${table} ${String(row.page)}`),
+      ...(await db.query(`SELECT p.${id} || ' ' || to_jsonb(p)::text AS page FROM ${table} p ORDER BY 1`)).rows.map(
+        (row) => `${table} ${String(row.page)}`,
+      ),
     );
   return rows;
 }
@@ -656,7 +660,7 @@ it.skipIf(!config)(
         expect(await checkpoint(native)).toMatchObject({ owner: "return-shipment-incumbent" });
         await fact("rsh_f", "carrier-accepted.v1", { occurredAt: day(3), detail: null });
         const handedBack = await token(control);
-        note("b-native", await probe());
+        expect(note("b-native", await probe())).toMatch(/^applied /);
         expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(handedBack!));
         expect(await checkpoint(native)).toMatchObject({ owner: "return-shipment-native" });
         await ts();
@@ -824,4 +828,37 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  "a=applied 33 31",
+  "b-incumbent=2",
+  "b-native=applied 36 1",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "f-current=current",
+  "f-after=applied 36 0",
+  "g-steps=reset,completed",
+  "g-after=applied 36 0",
+  "d=applied 56 20",
+  'd-blocked=[["fulfillment.return-shipment-rsh_q1",0],["fulfillment.return-shipment-rsh_q2",1],["fulfillment.return-shipment-rsh_q3",0],["fulfillment.return-shipment-rsh_q4",0],["fulfillment.return-shipment-rsh_q5",0],["fulfillment.return-shipment-rsh_q6",0],["fulfillment.return-shipment-rsh_q7",0],["fulfillment.return-shipment-rsh_q8",0],["fulfillment.return-shipment-rsh_q9",0],["fulfillment.return-shipment-rsh_qa",0],["fulfillment.return-shipment-rsh_qb",0],["fulfillment.unidentified-return-package-urp_q1",0],["fulfillment.unidentified-return-package-urp_q2",0]]',
+  "d-retry=still blocked",
+  "d-retry-incumbent=still-blocked",
+  "d-retry-throw=still blocked",
+  "d-retry-throw-incumbent=still-blocked",
+  "d-retry-none=already resolved",
+  "c-native=page refused",
+  "c-incumbent=1",
+  "c-resume=applied 57 0",
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 58 0",
+  "r-native=page refused",
+  "r-incumbent=1",
+  "r-resume=applied 59 0",
+  "e-steps=reset,recovery database error",
+  "e-native-c=transient",
+  "e-native-checkpoint=-1",
+  "e-incumbent=Projection group 'fulfillment.fulfillment-return-shipment-projection' cannot complete rebuild with blocked streams.",
+  'e-generation=[{"state":"rebuilding","rebuilding":true,"projection_revision":1},{"state":"rebuilding","rebuilding":true,"projection_revision":1}]',
+];

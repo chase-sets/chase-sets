@@ -964,6 +964,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-fulfillment-return-shipment-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-fulfillment-shipment-email-runner"
 version = "0.1.0"
 dependencies = [
@@ -1695,6 +1707,7 @@ dependencies = [
  "chase-sets-event-core-postgres-read-model",
  "chase-sets-fulfillment-account-runner",
  "chase-sets-fulfillment-channel-record-runner",
+ "chase-sets-fulfillment-return-shipment-runner",
  "chase-sets-fulfillment-shipment-email-runner",
  "chase-sets-fulfillment-shipment-page-runner",
  "chase-sets-identity-account-runner",
