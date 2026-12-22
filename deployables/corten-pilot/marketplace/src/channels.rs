@@ -53,8 +53,8 @@ use serde::Deserialize;
 use crate::{
     api::{
         ApiError, AutomaticSales, ChannelCalls as _, ChannelConnection, ChannelConnectionPage, ChannelPublication,
-        ChannelPublicationSummary, ConnectorPairing, ImportSummary, IngestReceipt, Inventory as _, Location, ManualSyncCalls as _,
-        ManualSyncPanel, MappingDecision, MarketCoverage, PublicationSettings, RunAt,
+        ChannelPublicationSummary, ConnectorPairing, ImportSummary, IngestReceipt, Inventory as _, Location,
+        ManualSyncCalls as _, ManualSyncPanel, MappingDecision, MarketCoverage, PublicationSettings, RunAt,
     },
     app::{CHANNELS_MANAGE, ORDERS_MANAGE, ORDERS_VIEW, Shared, VIEW, read_failed, sign_in, url},
     auth::{ChannelsMember, Viewer},
@@ -572,7 +572,8 @@ async fn render_connection_with(
         error: None,
         hand_off: false,
     });
-    let screen = ConnectionScreen { connection, manage, stock, locations, error, manual, coverage, said, sales, pairing, sync_waits };
+    let screen =
+        ConnectionScreen { connection, manage, stock, locations, error, manual, coverage, said, sales, pairing, sync_waits };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.connections_connection_meta_title()} head={noindex()}>
             <views::ChannelConnectionPage t={t} p={req.t()} screen={&screen} />
