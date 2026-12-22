@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareCortenPaintCounts, countPaintLiterals } from "./check-corten-paint-drift.mjs";
+import { checkSemanticPaintFiles, compareCortenPaintCounts, countPaintLiterals } from "./check-corten-paint-drift.mjs";
 
 describe("Corten paint drift guard", () => {
   it("counts hex and functional color literals without counting ordinary numbers", () => {
@@ -30,5 +30,16 @@ describe("Corten paint drift guard", () => {
     ).toEqual([
       "deployables/corten-pilot/platform/src/ui/card.css: raw paint literals increased from 2 to 3; use semantic tokens.",
     ]);
+  });
+
+  it("keeps migrated marketplace views on semantic paint tokens", () => {
+    expect(
+      checkSemanticPaintFiles({
+        "deployables/corten-pilot/marketplace/src/views/search_page.css": 1,
+      }),
+    ).toEqual([
+      "deployables/corten-pilot/marketplace/src/views/search_page.css: must use semantic design tokens; raw paint literals are not allowed.",
+    ]);
+    expect(checkSemanticPaintFiles({})).toEqual([]);
   });
 });
