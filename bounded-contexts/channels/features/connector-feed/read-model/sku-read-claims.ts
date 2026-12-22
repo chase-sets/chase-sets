@@ -3,10 +3,11 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import {
   skuReadCooldownMs,
   skuReadMaxRetryAfterSeconds,
+  skuReadsAnswered,
   type SkuReadResult,
   type SkuReadWork,
 } from "../domain/sku-reads";
-import { changeDispatchWindow } from "./dispatch-window";
+import { completeReadWindow } from "./dispatch-window";
 
 type Scope = Readonly<{ connectionId: string; accountId: string; pairingId: string; grantId: string }>;
 
@@ -78,9 +79,10 @@ export async function issueSkuReadClaims(
 /**
  * Admits results only by consuming the claims they answer: issued to this pairing and grant, for
  * this account, under the same Inventory claim and evidence, and still leased. An observation of
- * another product than the one issued is dropped. Completes the dispatch window with the normal
- * cooldown, or TCGplayer's own Retry-After when the connector was throttled, so the next provider
- * read on the connection (SKU or order history) waits for it. Null when nothing was issued for them.
+ * another product than the one issued is dropped. An answered read reopens the dispatch window at
+ * once; any other keeps it closed for the normal cooldown, or TCGplayer's own Retry-After when the
+ * connector was throttled, so the next provider read on the connection (SKU or order history) waits
+ * for it. Null when nothing was issued for them.
  */
 export async function consumeSkuReadClaims(
   db: PgQueryable,
@@ -110,14 +112,16 @@ export async function consumeSkuReadClaims(
   if (!consumed.rows.length) return null;
   const cooldownMs =
     retryAfterSeconds === null
-      ? skuReadCooldownMs
+      ? skuReadsAnswered(results)
+        ? 0
+        : skuReadCooldownMs
       : Math.max(skuReadCooldownMs, Math.min(retryAfterSeconds, skuReadMaxRetryAfterSeconds) * 1000);
   for (const lease of new Set(consumed.rows.map((row) => row.lease)))
-    await changeDispatchWindow(
+    await completeReadWindow(
       db,
       scope.connectionId,
       scope.pairingId,
-      { phase: "complete", reservationId: "sku-reads:" + lease, nonce: lease, cooldownMs },
+      { reservationId: "sku-reads:" + lease, nonce: lease, cooldownMs },
       now,
     );
   const products = new Map(consumed.rows.map((row) => [row.sku_id, row.product_id]));

@@ -7,7 +7,8 @@ import { RetentionError } from "./raw-export-record";
 import { parseHistoryWork, readHistory, type HistoryCache } from "./history-read";
 import { admittedSkuRead, readSkus } from "./sku-read";
 import type { ConnectorRequestOptions } from "./connector-background-contract";
-import { parseSkuReadClaim, skuReadLeaseSeconds } from "../../connector-feed/domain/sku-reads";
+import { parseSkuReadClaim, skuReadLeaseSeconds, skuReadsAnswered } from "../../connector-feed/domain/sku-reads";
+import { historyReadAnswered } from "../../tcgplayer-orders/domain/history";
 import { TcgplayerCoolingDown, type createTcgplayerScheduler } from "./tcgplayer-scheduler";
 import { readSellerMarketEvidence } from "./market-evidence-read";
 import { createServerAuthorityFence, ServerAuthorityRefused } from "./server-authority-fence";
@@ -95,6 +96,8 @@ export type CoordinatorResult = Readonly<{
    * it was accepted. Without it, the platform refused the pairing's own claim or report.
    */
   inboundOnly?: true;
+  /** TCGplayer answered this run's order or card read and the platform took the answer: more may be due now. */
+  readAgain?: true;
 }>;
 type Ports = Readonly<{
   historyAccess?(): Promise<"granted" | "required" | undefined>;
@@ -1514,6 +1517,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       let inventoryClear: true | undefined;
       let needsHistoryAccess: boolean | undefined;
       let restoredHold: StagedHold | undefined;
+      let readAgain: true | undefined;
       const seen = new Set<string>();
       for (let count = 0; count < 8; count++) {
         if (input.reason === "unpair" || (await authority(input)) !== "paired-idle") break;
@@ -1682,6 +1686,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                 if (admitted.status === 401) return { outcome: "invalid-credential" };
                 // Refused authorization ends this claim's remaining reads and answers, as an invalid credential does.
                 if (admitted.status === 403) return { outcome: "authorization-refused", inboundOnly: true };
+                if (admitted.ok && historyReadAnswered(result)) readAgain = true;
               }
             } catch {
               /* A bad history header or lost reply must not suppress an inventory hold. The lease expires on the server. */
@@ -1751,6 +1756,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                 );
                 if (admitted.status === 401) return { outcome: "invalid-credential" };
                 if (admitted.status === 403) return { outcome: "authorization-refused", inboundOnly: true };
+                if (admitted.ok && skuReadsAnswered(results)) readAgain = true;
               }
             } catch {
               /* Like history: never suppress an inventory hold. Unanswered SKUs are claimed again after their lease. */
@@ -1843,6 +1849,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         ...(inventoryClear ? { inventoryClear } : {}),
         ...(needsHistoryAccess === undefined ? {} : { needsHistoryAccess }),
         ...(restoredHold ? { stagedHold: restoredHold } : {}),
+        ...(readAgain ? { readAgain } : {}),
         ...(pollWindowSeconds === undefined ? {} : { pollWindowSeconds }),
       };
     } catch (error) {

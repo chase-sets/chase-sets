@@ -18,6 +18,7 @@ export function backgroundFixture(
   state?: ExtensionProfileState,
   transport: Partial<ConnectorBackgroundPorts["transport"]> = {},
   factory = createConnectorBackground,
+  overrides: Pick<ConnectorBackgroundPorts, "wait"> = {},
 ) {
   const initial = state ? profile(state) : null;
   const fake = storage(
@@ -43,6 +44,7 @@ export function backgroundFixture(
     storage: fake.ports.local,
     session: session.ports.local,
     clock: { now: () => time },
+    ...overrides,
     identity: {
       launchWebAuthFlow: vi.fn(async ({ url }) => {
         const query = new URL(url).searchParams;

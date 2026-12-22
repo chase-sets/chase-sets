@@ -280,9 +280,10 @@ describeDb("TCGplayer connector sale interpretation", () => {
         at(12),
       ),
     );
-    expect(await claim(21)).toBeNull();
-    const work = await claim(23);
+    // An answered read reopens the window at once; the connector's own budget paces TCGplayer.
+    const work = await claim(12);
     expect(work?.orderNumber).toBe(order.orderNumber);
+    expect(await claim(13)).toBeNull();
     const history = {
       orderNumber: order.orderNumber,
       soldAt: order.soldAt,
