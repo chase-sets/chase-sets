@@ -1557,7 +1557,8 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
             "moderate-review",
             "moderate-listing",
             "moderate-profile",
-            "evidence-erasure"
+            "evidence-erasure",
+            "founders-window"
         ]
     );
     let group = shared::GROUPS.iter().find(|g| g.reaction).unwrap();
@@ -1622,6 +1623,7 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
 #[test]
 fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
     use chase_sets_channel_market_evidence_erasure_runner as erasure;
+    use chase_sets_commercial_terms_founders_window_runner as founders;
     use chase_sets_identity_profile_redaction_runner as profiles;
     use chase_sets_marketplace_listing_moderation_runner as listings;
     use chase_sets_marketplace_review_moderation_runner as moderation;
@@ -1659,8 +1661,14 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
             &profiles::REPLAY,
         ),
         ("evidence-erasure", "IDENTITY", "channels", &erasure::REPLAY),
+        (
+            "founders-window",
+            "IDENTITY",
+            "commercial-terms",
+            &founders::REPLAY,
+        ),
     ] {
-        let owner = target.to_ascii_uppercase();
+        let owner = target.to_ascii_uppercase().replace('-', "_");
         let contexts = &[source, owner.as_str()][..];
         let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
         assert_eq!(group.replay.subscription, replay.subscription);
