@@ -22,7 +22,8 @@ It also runs the group's replay-only reset-and-replay recovery over the three
 subscriptions and the operator's blocked-stream retry on any member. Its tests
 pin its settings to Platform Operations' worker-graph contract and
 `context.json`, its statements to the incumbent's text, and the incumbent
-sources it ports by fingerprint.
+sources it ports by fingerprint. The host serves it as the `reported-content`
+group, off unless the worker lists it.
 
 The shared runner owns the sessions, lease, transaction, application ledger,
 quarantine and realtime outbox. Each fact becomes the steps the incumbent

@@ -642,6 +642,14 @@ multi_groups! {
             (PAYMENTS, PAYMENTS_ORDER, &[]),
             (ACTIONS, ACTIONS_ORDER, &[])
         ];
+    "reported-content" => chase_sets_reported_content_runner,
+        sources: [identity, marketplace, platform_operations],
+        named: Sources,
+        members: [
+            (PROFILES, PROFILES_ORDER, &[]),
+            (MARKETPLACE, MARKETPLACE_ORDER, &[]),
+            (OPERATORS, OPERATORS_ORDER, &[])
+        ];
 }
 
 /// The environment variable that carries a group's indexing decision, `on` or

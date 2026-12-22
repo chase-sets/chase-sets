@@ -1208,6 +1208,16 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
         ])
     );
     assert_eq!(alerts::ACTIONS.source, "platform-operations");
+    use chase_sets_reported_content_runner as reported;
+    assert_eq!(
+        members("reported-content"),
+        expect(&[
+            (&reported::PROFILES, reported::PROFILES_ORDER),
+            (&reported::MARKETPLACE, reported::MARKETPLACE_ORDER),
+            (&reported::OPERATORS, reported::OPERATORS_ORDER),
+        ])
+    );
+    assert_eq!(reported::OPERATORS.source, "platform-operations");
     // Only the market group reads the indexing decision.
     assert_eq!(
         shared::MULTI_GROUPS
