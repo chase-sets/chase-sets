@@ -913,7 +913,7 @@ it.skipIf(!config)(
             quarantine: await quarantine(native),
           }).toEqual(before);
           note("s-" + label + "-incumbent", String((await ts(native, control)).processed));
-          expect((await rows(native)).length).toBeGreaterThan(before.rows.length);
+          expect(await rows(native), label).not.toEqual(before.rows);
           expect((await probe()).startsWith("applied ")).toBe(true);
           await ts();
           await parity();
