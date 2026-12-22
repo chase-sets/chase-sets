@@ -575,7 +575,7 @@
       "sourceContextNames": ["fulfillment"],
       "ownedTables": ["channel_tracking_writeback_operations"],
       "requiredDuringBootstrap": true,
-      "resetStrategy": "truncate-owned-tables"
+      "resetStrategy": "replay-only"
     }
   ],
   "apiDeployables": ["platform-api"],
