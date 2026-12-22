@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { JsonObject } from "@chase-sets/primitives/json";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { createStorageLocationAuthority } from "./authority";
 import { listStorageLocations } from "../read-model/queries";
@@ -92,7 +93,7 @@ describe("Storage Location Authority", () => {
       throw new Error("projection must not be read");
     });
     const authority = createStorageLocationAuthority({ query, connect: query });
-    const append = (expectedVersion: "no_stream" | number, eventType: string, payload: Record<string, unknown>) =>
+    const append = (expectedVersion: "no_stream" | number, eventType: string, payload: JsonObject) =>
       memory.eventStore.appendToStream({
         streamId: "inventory.storage-location-location",
         expectedVersion,

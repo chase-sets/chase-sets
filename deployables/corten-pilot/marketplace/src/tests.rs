@@ -27079,7 +27079,10 @@ async fn ebay_seller_setup_creates_the_ebay_location_a_seller_does_not_have() {
     assert!(words.contains("Chase Sets will create your eBay location from: Main shelf (78701, US)"), "{words}");
     assert!(words.contains("does not send eBay the street address"), "{words}");
     assert!(html.contains(r#"<input type="hidden" name="storageLocationId" value="loc_main">"#), "{html}");
-    assert!(!html.contains("<select class=\"channels-page__control\" name=\"storageLocationId\"") && !html.contains(r#"value="add-pair""#));
+    assert!(
+        !html.contains("<select class=\"channels-page__control\" name=\"storageLocationId\"")
+            && !html.contains(r#"value="add-pair""#)
+    );
     assert!(!html.contains(r#"name="merchantLocationKey""#), "{html}");
 
     // Saving that form asks Channels for the location.
@@ -27094,7 +27097,10 @@ async fn ebay_seller_setup_creates_the_ebay_location_a_seller_does_not_have() {
 
     // Several storage locations and nothing on eBay: only the storage location is chosen.
     let (_, _, html) = pilot.send(get(&at("ebay_create"), Some("channeler"))).await;
-    assert!(html.contains(storage_select) && html.contains(r#"<option value="loc_main">Main shelf (78701, US)</option>"#), "{html}");
+    assert!(
+        html.contains(storage_select) && html.contains(r#"<option value="loc_main">Main shelf (78701, US)</option>"#),
+        "{html}"
+    );
     assert!(!html.contains(r#"name="merchantLocationKey""#), "{html}");
 
     // eBay locations to use: the one in the same place is chosen, and a new one can be asked for.
