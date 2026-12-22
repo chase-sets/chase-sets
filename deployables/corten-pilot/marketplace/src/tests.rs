@@ -581,7 +581,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "seller" => actor(&["inventory.view", "inventory.manage"]),
             "shop_floor" => actor(&["fulfillment.view", "inventory.view", "listings.view", "orders.view"]),
             // A seller who said some TCGplayer listings are graded slabs and is marking them.
-            "slab_seller" => actor(&["inventory.view", "inventory.manage"]),
+            "slab_seller" | "unlinked_seller" => actor(&["inventory.view", "inventory.manage"]),
             // Sellers whose storage locations (`stock_dark`) or recent imports (`batches_dark`)
             // cannot be read for now.
             "stock_dark" | "batches_dark" | "batches_empty" => actor(&["inventory.view", "inventory.manage"]),
@@ -3783,6 +3783,7 @@ async fn guest_theme_is_resolved_on_the_first_paint_without_an_identity_lookup()
 /// and three it cannot stock. The awaiting list has two pages, both recorded in the seller's look
 /// `SLABS_LOOK`, which reaches the end with the second; a page skipped ahead to continues no look.
 /// An answer sent with revision 99 is stale, and "the rest are raw" from any other look is refused.
+/// None of `unlinked_seller`'s 412 listings is in the catalog.
 fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let path = uri.path().strip_prefix("/api/inventory/channel-skus")?;
     let item = |sku: &str, name: &str, reason: &str, action: Value| {
@@ -3796,6 +3797,17 @@ fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
         json!({"kind": "choose-option", "dimensionId": "dim", "dimensionName": name, "options": options})
     };
     let printing = choose("Printing", &[("opt_holo", "Holofoil"), ("opt_reverse", "Reverse Holofoil")]);
+    if *method == Method::GET && path.is_empty() && session == "unlinked_seller" {
+        return Some(
+            Json(json!({"review": {
+                "status": "none-linked",
+                "counts": {"matched": 0, "needsYou": 0, "awaitingForm": 0, "excluded": 412, "matching": 0},
+                "form": {"assertion": null, "assertedAt": null, "revision": 0, "awaiting": 0},
+                "needsYou": {"items": [], "nextCursor": null},
+            }}))
+            .into_response(),
+        );
+    }
     if *method == Method::GET && path.is_empty() {
         let assertion = if session == "slab_seller" { json!("some-graded") } else { Value::Null };
         return Some(
@@ -4005,6 +4017,15 @@ async fn tcgplayer_listing_review_asks_one_raw_cards_question_and_keeps_held_lis
     let (status, _, _) = pilot.send(get(SKU_REVIEW, Some("other"))).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(pilot.writes().is_empty());
+}
+
+#[tokio::test]
+async fn tcgplayer_listing_review_never_says_all_set_while_nothing_is_linked() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(SKU_REVIEW, Some("unlinked_seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("None of your TCGplayer listings are linked yet."), "{html}");
+    assert!(html.contains("(412)") && !html.contains("All set."), "{html}");
 }
 
 #[tokio::test]
