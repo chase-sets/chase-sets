@@ -51,6 +51,8 @@ type Claim = SetupTarget & {
   attempts: number;
   restarts: number;
   remainingMs: number;
+  // When the seller asked for this check.
+  startedAt: Date;
   // Null for a check started without the census scope (or before reservations existed).
   censusReservation: string | null;
 };
@@ -141,7 +143,8 @@ export async function claimCheck(db: PgQueryable) {
    FROM next_job WHERE c.binding_id=next_job.binding_id
    RETURNING c.binding_id AS "bindingId",account_id AS "accountId",connection_id AS "connectionId",
    fence,request,lease_id AS lease,checkpoint,skus,attempts,restarts,census_reservation AS "censusReservation",
-   greatest(0,floor(extract(epoch FROM deadline_at-now())*1000))::integer AS "remainingMs"`,
+   greatest(0,floor(extract(epoch FROM deadline_at-now())*1000))::integer AS "remainingMs",
+   deadline_at-interval '15 minutes' AS "startedAt"`,
     [randomUUID()],
   );
   return rows[0];

@@ -659,6 +659,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // may only see them.
             "sales_switcher" => actor(&["channels.view", "channels.manage", "orders.view", "orders.manage"]),
             "sales_reader" => actor(&["channels.view", "orders.view"]),
+            // eBay sales: may change connections and see orders, but not answer them.
+            "sales_watcher" => actor(&["channels.view", "channels.manage", "orders.view"]),
             // A buyer at checkout who may see the wallet and saved addresses and save a card; the
             // `terms_` buyers accept the Terms of Service as `terms_api` says.
             // The `withheld_`, `eligible_`, `held_` and `wallet_` buyers hold the wallets `wallet_of` says.
@@ -25126,7 +25128,7 @@ const CHANNELS_SCREEN: &str = "/account/channels";
 /// first page with a next page holding a paused one; no paused connection on the paused filter's
 /// first page; the disconnected filter fails on Channels' side; `conn_gone` is not found. Connect
 /// makes `conn_new`; Pause, Resume and Disconnect follow the connection's status and refuse any
-/// other with a 409; Activate makes it active. Every write answers with a receipt. One publication summary, and `conn_active`'s
+/// other with a 409; Activate makes it active. Every write answers with a receipt. Three publication summaries, and `conn_active`'s
 /// publication (`channel_publication_api`). `conn_active`'s manual sync has run `run_1` composed
 /// at revision 2 (`manual_sync_api`); `conn_pending`'s is unavailable, and `conn_idle`, `conn_unknown` and
 /// `conn_recovery` have no run in progress.
@@ -25217,8 +25219,15 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
             refusal(StatusCode::BAD_REQUEST, "provider-setup-unavailable", "provider-setup-unavailable")
         }
         ("GET", "/api/channels/publication") => {
-            Json(json!({ "items": [{ "connectionId": "conn_active", "providerKey": "tcgplayer",
-            "environment": "sandbox", "connectionStatus": "active", "settingsState": "missing", "reviewCount": 2 }] }))
+            let summary = |id: &str, provider: &str, state: &str, available: bool, reviews: u64| {
+                json!({ "connectionId": id, "providerKey": provider, "environment": "sandbox", "connectionStatus": "active",
+                        "settingsState": state, "syncAvailable": available, "usesListingText": false, "reviewCount": reviews })
+            };
+            Json(json!({ "items": [
+                summary("conn_active", "tcgplayer", "missing", true, 2),
+                summary("conn_now", "tcgplayer", "configured", true, 0),
+                summary("ebay_active", "ebay", "missing", false, 0),
+            ] }))
             .into_response()
         }
         (method, p) => {
@@ -25368,11 +25377,29 @@ fn connector_pairing_api(method: &str, id: &str, rest: &str, body: &str, asked: 
 /// of two in different places; a third, in the second's place, is disabled. `ebay_retired`'s only
 /// location (pending) is disabled.
 ///
-/// All of these are test accounts (consent lists three scopes, five with publication) but
+/// eBay sales (`ebay_sales`): `ebay_sold` (active) has orders to check, `ebay_sold_behind` failing
+/// reads after its last listing ended, `ebay_sold_locked` no access to orders, `ebay_sold_denied` (paused) access eBay refuses,
+/// `ebay_sold_quiet` no managed listings and `ebay_sold_over` is disconnected; every other
+/// connection answers without sales, as Channels does without `orders.view`.
+///
+/// All of these are test accounts (consent lists three scopes, six with publication) but
 /// `ebay_real` (disconnected) and `ebay_real_empty` (pending, no payment policy). `ebay_bare`
 /// is answered as a Channels from before real accounts does, without its environment.
 fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let rest = uri.path().strip_prefix("/api/channels/ebay/")?;
+    if let Some(id) = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/orders/checked")) {
+        // Channels no longer knows the line, or fails; else the line answered is gone.
+        if body.contains("gone") {
+            return Some((StatusCode::NOT_FOUND, Json(json!({"error":{"code":"unknown-order"}}))).into_response());
+        }
+        if body.contains("broken") {
+            return Some(StatusCode::INTERNAL_SERVER_ERROR.into_response());
+        }
+        let mut sales = ebay_sales(id);
+        sales["toCheck"]["count"] = json!(4);
+        sales["toCheck"]["orders"].as_array_mut().unwrap().remove(0);
+        return Some(Json(json!({ "authorizationAvailable": true, "sales": sales })).into_response());
+    }
     if rest == "connections/ebay_checking/listing-matches" {
         return Some(Json(json!({"state":"checking","checked":128,"total":245})).into_response());
     }
@@ -25442,7 +25469,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     if let Some(id) = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/setup")) {
         let conflict = || (StatusCode::CONFLICT, Json(json!({ "error": { "code": "generation-conflict" } }))).into_response();
         let generation = match id {
-            "conn_active" | "ebay_checking" => 3,
+            "conn_active" | "ebay_checking" | "ebay_sold" | "ebay_sold_behind" | "ebay_sold_locked" | "ebay_sold_quiet" => 3,
             "ebay_pending" | "ebay_partial" | "ebay_empty" | "ebay_real_empty" => 0,
             "ebay_create" | "ebay_choice" | "ebay_retired" | "ebay_no_create" | "ebay_unusable" | "ebay_slow" => 0,
             "ebay_broken" => return Some(conflict()),
@@ -25537,6 +25564,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             if uri.query() == Some("publication=true") {
                 scopes.push("https://api.ebay.com/oauth/api_scope/sell.inventory");
                 scopes.push("https://api.ebay.com/oauth/api_scope/sell.listing.read");
+                scopes.push("https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly");
             }
             Json(json!({ "environment": "sandbox", "scopes": scopes, "capabilities": [] })).into_response()
         }
@@ -25544,21 +25572,22 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             let id = connection.strip_prefix("connections/")?;
             let (status, available) = match id {
                 "conn_active" | "ebay_checking" => ("active", true),
-                "ebay_paused" => ("paused", true),
+                "ebay_sold" | "ebay_sold_behind" | "ebay_sold_locked" | "ebay_sold_quiet" => ("active", true),
+                "ebay_paused" | "ebay_sold_denied" => ("paused", true),
                 "ebay_pending" | "ebay_partial" | "ebay_empty" | "ebay_broken" => ("pending-setup", true),
                 "ebay_create" | "ebay_choice" | "ebay_retired" | "ebay_no_create" | "ebay_unusable" | "ebay_slow" => {
                     ("pending-setup", true)
                 }
                 // Real accounts; every other one is a test account.
                 "ebay_real_empty" => ("pending-setup", true),
-                "ebay_off" | "ebay_real" => ("disconnected", true),
+                "ebay_off" | "ebay_real" | "ebay_sold_over" => ("disconnected", true),
                 "ebay_bare" => ("active", false),
                 "ebay_odd" => ("revoked", true),
                 _ => return Some(Json(Value::Null).into_response()),
             };
             let environment = if id.starts_with("ebay_real") { "production" } else { "sandbox" };
             let mut connection = json!({ "capabilities": [], "remoteRevocation": null, "environment": environment,
-                                         "status": status, "authorizationAvailable": available });
+                                         "status": status, "authorizationAvailable": available, "sales": ebay_sales(id) });
             if id == "ebay_bare" {
                 connection.as_object_mut().unwrap().remove("environment");
             }
@@ -25581,6 +25610,35 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         ("POST", "declined") => Json(json!({})).into_response(),
         _ => return None,
     })
+}
+
+/// What connection `id`'s eBay orders show, as `ebay_api` says; null for one without sales.
+fn ebay_sales(id: &str) -> Value {
+    let order = |line: &str, title: Value, item: Value, quantity: Value, reason: &str, detail: Value| {
+        json!({ "orderId": format!("11-{line}"), "lineItemId": line, "title": title, "inventoryItemId": item,
+                "quantity": quantity, "soldAt": "2026-12-20T15:30:00.000Z", "reason": reason, "detail": detail })
+    };
+    let (access, listings, problem) = match id {
+        "ebay_sold" => (true, 2, Value::Null),
+        "ebay_sold_behind" => (true, 0, json!("unavailable")),
+        "ebay_sold_locked" => (false, 3, Value::Null),
+        "ebay_sold_denied" => (true, 3, json!("access-denied")),
+        "ebay_sold_quiet" => (true, 0, Value::Null),
+        "ebay_sold_over" => (false, 2, Value::Null),
+        _ => return Value::Null,
+    };
+    let to_check = if id == "ebay_sold" {
+        json!({ "count": 5, "orders": [
+            order("501", json!("Umbreon · Neo Discovery 13/75"), json!("inv_1"), json!(2), "in-check", Value::Null),
+            order("502", json!("Espeon · Neo Discovery 1/75"), Value::Null, json!(1), "unmapped", json!("storage-location-not-bound")),
+            order("503", Value::Null, Value::Null, Value::Null, "unmapped", json!("sku-mapping-missing")),
+            order("504", json!("Lugia · Neo Genesis 9/111"), json!("inv_2"), json!(1), "cancelled", Value::Null),
+        ] })
+    } else {
+        json!({ "count": 0, "orders": [] })
+    };
+    let read_through = if id == "ebay_sold" { json!("2026-12-21T18:05:00.000Z") } else { Value::Null };
+    json!({ "access": access, "listings": listings, "readThrough": read_through, "problem": problem, "toCheck": to_check })
 }
 
 /// A connection's manual sync, as Channels answers it: `conn_active`'s run `run_1` is composed at
@@ -25688,11 +25746,14 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
 /// of three blocked listings, two mappings to review (one revoked) with a next page `m2` and an
 /// incomplete review. A write made at another version is Channels' 409; settings with a cap over
 /// 1,000 are invalid input; accepting a mapping without a target is refused (`target-required`);
-/// any other write applies at version 4. `conn_gone` is not found.
+/// any other write applies at version 4. `conn_new` has not started (nor has `conn_new_paused`),
+/// `conn_every` syncs every category and `conn_none` no category, both on a channel that shows none
+/// of the listing's text, with nothing held back or to review, and `conn_later` is on a channel
+/// Chase Sets cannot update. `conn_gone` is not found.
 fn channel_publication_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let rest = uri.path().strip_prefix("/api/channels/publication/")?;
     let (id, write) = rest.split_once('/').unwrap_or((rest, ""));
-    if id != "conn_active" {
+    if !matches!(id, "conn_active" | "conn_new" | "conn_new_paused" | "conn_every" | "conn_none" | "conn_later") {
         return Some(refusal(StatusCode::NOT_FOUND, "not_found", "not_found"));
     }
     let sent: Value = serde_json::from_str(body).unwrap_or_default();
@@ -25700,6 +25761,29 @@ fn channel_publication_api(method: &Method, uri: &Uri, body: &str) -> Option<Res
     let conflict =
         || (StatusCode::CONFLICT, Json(json!({ "kind": "refused", "code": "stream-version-conflict" }))).into_response();
     Some(match (method.as_str(), write) {
+        ("GET", "") if id != "conn_active" => {
+            let settings = match id {
+                "conn_every" | "conn_none" => {
+                    json!({ "titlePrefix": "[CS] ", "titleSuffix": "", "descriptionFooter": "", "excludedListingIds": [],
+                            "categoryAllowlist": if id == "conn_none" { json!([]) } else { Value::Null },
+                            "publishQuantityCap": null, "lowStockWithholdUnits": null })
+                }
+                _ => Value::Null,
+            };
+            Json(json!({
+                "connection": { "connectionId": id, "providerKey": if id == "conn_later" { "ebay" } else { "tcgplayer" },
+                                "environment": "sandbox",
+                                "connectionStatus": if id == "conn_new_paused" { "paused" } else { "active" },
+                                "settingsState": if settings.is_null() { "missing" } else { "configured" },
+                                "syncAvailable": id != "conn_later", "usesListingText": false, "reviewCount": 0 },
+                "settings": settings,
+                "shippedMessage": { "enabled": true, "template": "Shipped: {trackingLink}", "isDefault": true },
+                "mappingReview": { "items": [], "nextCursor": null, "completeness": { "kind": "complete", "total": 0 } },
+                "blockedListings": { "items": [], "total": 0 },
+                "configurationStreamVersion": if settings.is_null() { 0 } else { 3 },
+            }))
+            .into_response()
+        }
         ("GET", "") => {
             let mapping = |source: &str, status: &str| {
                 json!({ "connectionId": id, "dimension": "category", "sourceKey": source, "targetKey": null,
@@ -25708,7 +25792,8 @@ fn channel_publication_api(method: &Method, uri: &Uri, body: &str) -> Option<Res
             };
             Json(json!({
                 "connection": { "connectionId": id, "providerKey": "tcgplayer", "environment": "sandbox",
-                                "connectionStatus": "active", "settingsState": "configured", "reviewCount": 2 },
+                                "connectionStatus": "active", "settingsState": "configured",
+                                "syncAvailable": true, "usesListingText": true, "reviewCount": 2 },
                 "settings": { "titlePrefix": "[CS] ", "titleSuffix": "", "descriptionFooter": "Ships fast.",
                               "categoryAllowlist": ["cat_a", "cat_b"], "excludedListingIds": [],
                               "publishQuantityCap": 5, "lowStockWithholdUnits": null },
@@ -25720,13 +25805,17 @@ fn channel_publication_api(method: &Method, uri: &Uri, body: &str) -> Option<Res
                     "nextCursor": "m2",
                     "completeness": { "kind": "incomplete", "reason": "More candidates than one page." },
                 },
-                "blockedListings": { "items": [{ "listingId": "lst_9", "channelListingId": "chl_9",
-                                                 "blockingReasonCodes": ["missing-category-mapping"] }], "total": 3 },
+                "blockedListings": { "total": 3, "items": [
+                    { "listingId": "lst_9", "channelListingId": "chl_9", "itemTitle": "Umbreon",
+                      "blockingReasonCodes": ["category-unmapped", "condition-unmapped", "sold-out"] },
+                    { "listingId": "lst_8", "channelListingId": "chl_8", "itemTitle": null,
+                      "blockingReasonCodes": ["a-later-reason"] },
+                ] },
                 "configurationStreamVersion": 3,
             }))
             .into_response()
         }
-        _ if sent["expectedStreamVersion"] != 3 => conflict(),
+        _ if sent["expectedStreamVersion"] != if id.starts_with("conn_new") { 0 } else { 3 } => conflict(),
         ("PUT", "settings") if sent["settings"]["publishQuantityCap"].as_i64().is_some_and(|cap| cap > 1_000) => {
             refusal(StatusCode::BAD_REQUEST, "invalid_input", "invalid_input")
         }
@@ -25826,7 +25915,8 @@ async fn a_connections_publication_shows_its_settings_blocked_listings_and_mappi
     assert_eq!(status, StatusCode::OK, "{html}");
     let words = text(&html);
     assert!(
-        words.contains("Sales Channels TCGplayer Review publication settings") && words.contains("Back to publication"),
+        words.contains("Sales Channels TCGplayer Prices and quantities on this channel follow")
+            && words.contains("Back to channel sync"),
         "{words}"
     );
     assert!(
@@ -25836,9 +25926,12 @@ async fn a_connections_publication_shows_its_settings_blocked_listings_and_mappi
     assert!(html.contains(">cat_a\ncat_b</textarea>"), "one category a line: {html}");
     assert!(html.contains(r#"name="expectedStreamVersion" value="3""#), "made at the version read: {html}");
     assert!(
-        words.contains("Showing the first 1 of 3 blocked listings.") && words.contains("missing-category-mapping"),
-        "{words}"
+        words.contains("Not syncing Showing the first 2 of 3 listings that are not syncing. Umbreon Its category, condition or card details are not matched to TCGplayer yet. None are left to sell. Untitled listing Open this listing to check it."),
+        "each reason once, in words: {words}"
     );
+    assert!(!html.contains("category-unmapped") && !html.contains("a-later-reason") && !words.contains("lst_9"), "{html}");
+    assert!(html.contains(r#"href="/account/listings/lst_9""#), "a held back listing opens: {html}");
+    assert!(html.contains("<summary>More options</summary>") && !words.contains("Start syncing"), "{html}");
     assert!(words.contains("Mapping results are incomplete More candidates than one page."), "{words}");
     assert!(words.contains("Holo Rare category · proposed · low") && words.contains("Promo category · revoked · low"), "{words}");
     assert_eq!(html.matches(r#"value="revoke""#).count(), 1, "a revoked mapping has no Revoke: {html}");
@@ -25851,7 +25944,7 @@ async fn a_connections_publication_shows_its_settings_blocked_listings_and_mappi
         "the cursor goes to Channels"
     );
 
-    // The list's Manage publication is this page now.
+    // The list links to this page.
     let (_, _, html) = pilot.send(get("/account/channels/publication", Some("channeler"))).await;
     assert!(html.contains(r#"href="/account/channels/publication/conn_active""#), "{html}");
 
@@ -25888,7 +25981,7 @@ async fn a_publication_write_waits_for_its_version_and_says_what_was_refused() {
     // Channels still reads version 3: the page waits, its forms off, and reads itself again.
     let (status, _, html) = pilot.send(get(&to, Some("channeler"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(text(&html).contains("Loading channel publication settings"), "{html}");
+    assert!(text(&html).contains("Saving your change"), "{html}");
     assert!(html.contains(r#"<meta http-equiv="refresh" content="2">"#) && forms_off(&html), "{html}");
     // Past the wait: still catching up, with Refresh.
     let (_, _, html) = pilot.send(get(&format!("{PUBLICATION}?version=4&until=1"), Some("channeler"))).await;
@@ -25896,13 +25989,14 @@ async fn a_publication_write_waits_for_its_version_and_says_what_was_refused() {
     assert!(html.contains(r#"href="/account/channels/publication/conn_active">Refresh"#), "{html}");
     // The version read: nothing to say.
     let (_, _, html) = pilot.send(get(&format!("{PUBLICATION}?version=3&until=99999999999"), Some("channeler"))).await;
-    assert!(!text(&html).contains("Loading channel publication settings"), "{html}");
+    assert!(!text(&html).contains("Saving your change"), "{html}");
 
     // Made at a version no longer current: Settings changed, with what was typed.
     let form = publication_form(&[("expectedStreamVersion", "2"), ("titlePrefix", "[New] ")]);
     let (status, _, html) = pilot.send(post(PUBLICATION, "channeler", &form, false)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
     assert!(text(&html).contains("Settings changed Reload the latest settings"), "{html}");
+    assert!(html.contains("open><summary>More options"), "what was typed is in sight: {html}");
     assert!(html.contains(r#"name="titlePrefix" value="[New] ""#), "{html}");
 
     // A cap that is not a whole number is not sent.
@@ -25917,7 +26011,7 @@ async fn a_publication_write_waits_for_its_version_and_says_what_was_refused() {
     let (status, _, html) =
         pilot.send(post(PUBLICATION, "channeler", &publication_form(&[("publishQuantityCap", "5000")]), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Publication could not be updated invalid_input"), "{html}");
+    assert!(text(&html).contains("Your change was not saved invalid_input"), "{html}");
 
     // A mapping: accept needs a target (Channels' code), and its source key is one path segment.
     let decide = |target: &str| {
@@ -25927,7 +26021,7 @@ async fn a_publication_write_waits_for_its_version_and_says_what_was_refused() {
     };
     let (status, _, html) = pilot.send(post(PUBLICATION, "channeler", &decide(""), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Publication could not be updated target-required"), "{html}");
+    assert!(text(&html).contains("Your change was not saved target-required"), "{html}");
     let (status, headers, _) = pilot.send(post(&format!("{PUBLICATION}?cursor=m2"), "channeler", &decide("holo"), false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert!(
@@ -25942,7 +26036,98 @@ async fn a_publication_write_waits_for_its_version_and_says_what_was_refused() {
 
     let (status, _, html) = pilot.send(post(PUBLICATION, "channeler", "intent=forget&expectedStreamVersion=3", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Unknown publication action."), "{html}");
+    assert!(text(&html).contains("That action is not available."), "{html}");
+}
+
+#[tokio::test]
+async fn syncing_a_channel_starts_with_one_choice_that_says_what_it_does() {
+    let pilot = Pilot::new().await;
+    let at = |id: &str| format!("/account/channels/publication/{id}");
+    let (status, _, html) = pilot.send(get(&at("conn_new"), Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for expected in [
+        "Keep TCGplayer in sync Chase Sets sets the price and quantity of your matched TCGplayer listings",
+        "Prices and quantities you changed only on TCGplayer are replaced.",
+        "Start syncing",
+        "Message buyers when an order ships",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    // Nothing else to decide first.
+    for later in [
+        "on this channel follow",
+        "Sync settings",
+        "Not syncing",
+        "Mapping review",
+        "category IDs",
+        "This connection is not active",
+    ] {
+        assert!(!words.contains(later), "{later}: {words}");
+    }
+    let start = "intent=start-sync&expectedStreamVersion=0";
+    assert!(
+        html.contains(r#"name="intent" value="start-sync""#) && html.contains(r#"name="expectedStreamVersion" value="0""#),
+        "{html}"
+    );
+    let (status, headers, _) = pilot.send(post(&at("conn_new"), "channeler", start, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(headers[header::LOCATION].to_str().unwrap().starts_with(&format!("{}?version=4&until=", at("conn_new"))));
+    let (sent_to, sent) = publication_writes(&pilot).pop().unwrap();
+    assert_eq!(sent_to, "PUT /api/channels/publication/conn_new/settings");
+    assert_eq!(
+        sent,
+        json!({ "expectedStreamVersion": 0, "settings": {
+            "titlePrefix": "", "titleSuffix": "", "descriptionFooter": "", "categoryAllowlist": null,
+            "excludedListingIds": [], "publishQuantityCap": null, "lowStockWithholdUnits": null } }),
+        "every category and no limits"
+    );
+    // Someone else started it meanwhile.
+    let (status, _, _) = pilot.send(post(&at("conn_new"), "channeler", "intent=start-sync&expectedStreamVersion=2", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let (_, _, html) = pilot.send(get(&at("conn_new_paused"), Some("channeler"))).await;
+    assert!(text(&html).contains("This connection is not active, so syncing begins once it is."), "{html}");
+    // A reader sees what it would do, and cannot start it.
+    let (_, _, html) = pilot.send(get(&at("conn_new"), Some("channel_reader"))).await;
+    assert!(text(&html).contains("Keep TCGplayer in sync") && forms_off(&html), "{html}");
+    let before = publication_writes(&pilot).len();
+    let (status, _, _) = pilot.send(post(&at("conn_new"), "channel_reader", start, false)).await;
+    assert_eq!((status, publication_writes(&pilot).len()), (StatusCode::FORBIDDEN, before));
+
+    // A channel Chase Sets cannot update says so instead of offering it.
+    let (_, _, html) = pilot.send(get(&at("conn_later"), Some("channeler"))).await;
+    let words = text(&html);
+    assert!(words.contains("Sales Channels eBay") && words.contains("Syncing to eBay is not available yet"), "{words}");
+    assert!(
+        !words.contains("on this channel follow") && !words.contains("Start syncing") && !words.contains("Message buyers"),
+        "{words}"
+    );
+}
+
+#[tokio::test]
+async fn a_syncing_channel_shows_only_the_settings_that_apply_and_keeps_the_rest() {
+    let pilot = Pilot::new().await;
+    let at = |id: &str| format!("/account/channels/publication/{id}");
+    let (_, _, html) = pilot.send(get(&at("conn_every"), Some("channeler"))).await;
+    let words = text(&html);
+    assert!(words.contains("Sync settings Most copies to show per listing"), "{words}");
+    assert!(html.contains("<summary>More options</summary>") && !html.contains("open><summary>More options"), "{html}");
+    assert!(words.contains("Leave this empty to sync every category."), "{words}");
+    // This channel shows no text of the listing's: nothing to fill in, and what is stored goes back.
+    assert!(!words.contains("Title prefix") && !words.contains("Description footer"), "{words}");
+    assert!(html.contains(r#"<input type="hidden" name="titlePrefix" value="[CS] ">"#), "{html}");
+    for nothing in ["Not syncing", "Mapping review", "No category is allowed", "Start syncing"] {
+        assert!(!words.contains(nothing), "{nothing}: {words}");
+    }
+    // No category at all is said, and saving the form as it is turns it into every category.
+    let (_, _, html) = pilot.send(get(&at("conn_none"), Some("channeler"))).await;
+    assert!(text(&html).contains("No category is allowed right now, so nothing syncs."), "{html}");
+    let form = publication_form(&[("categoryAllowlist", " \r\n")]);
+    let (status, _, _) = pilot.send(post(&at("conn_none"), "channeler", &form, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (_, sent) = publication_writes(&pilot).pop().unwrap();
+    assert_eq!(sent["settings"]["categoryAllowlist"], Value::Null, "{sent}");
 }
 
 #[tokio::test]
@@ -26048,6 +26233,13 @@ async fn channels_lists_the_connections_by_status_and_page_and_shows_a_connectio
     assert!(html.contains("/account/channels/publication/conn_active") && text(&html).contains("Browser extension"));
     assert!(!text(&html).contains("on marketplace for now") && !text(&html).contains("Open on marketplace"), "{html}");
     assert!(!html.contains("Market checks:"));
+    // Not in sync yet: the page asks, for a seller who may start it.
+    let ask = "Your TCGplayer prices and quantities do not change until you start.";
+    assert!(text(&html).contains(ask), "{html}");
+    for (id, who) in [("conn_active", "channel_reader"), ("conn_now", "channeler")] {
+        let (_, _, html) = pilot.send(get(&format!("/account/channels/{id}"), Some(who))).await;
+        assert!(!text(&html).contains(ask), "{id} {who}: {html}");
+    }
     let (_, _, html) = pilot.send(get("/account/channels/conn_active", Some("channel_stock"))).await;
     assert!(text(&html).contains("Market checks: 21 of 32 in-stock products in the last 24 hours"), "{html}");
     assert!(text(&html).contains("Last checked 17 min ago."), "{html}");
@@ -26080,7 +26272,14 @@ async fn channels_lists_the_connections_by_status_and_page_and_shows_a_connectio
     let (status, _, html) = pilot.send(get("/account/channels/publication", Some("channel_reader"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let words = text(&html);
-    assert!(words.contains("Publication") && words.contains("missing") && words.contains("2 mappings to review"), "{words}");
+    for expected in [
+        "Channel sync",
+        "TCGplayer Active Not started 2 mappings to review",
+        "TCGplayer Active Syncing Sync settings",
+        "eBay Active Not available yet Sync settings",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
 }
 
 const SALES_SWITCH: &str = "/account/channels/conn_active/automatic-sales";
@@ -26643,6 +26842,7 @@ async fn ebay_consent_says_what_it_allows_and_a_connection_its_state_for_who_may
         "Read your shipping, payment and return policies",
         "Read and update your eBay inventory and listings",
         "See all your active listings, so nothing is listed twice",
+        "See your eBay orders, so an item sold there leaves your stock here",
         "Exact eBay permissions",
         "sell.account.readonly",
         "Continue to eBay",
@@ -26754,6 +26954,113 @@ async fn ebay_authorize_goes_only_to_ebays_consent_and_disconnect_draws_the_conn
     assert!(pilot.stand.calls.lock().unwrap().iter().any(|c| c.path == "/api/channels/connections/conn_active/disconnect"));
     let (status, _, _) = pilot.send(post(EBAY_SCREEN, "channel_reader", "intent=authorize&publication=false", false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn ebay_sales_shows_how_far_orders_were_read_and_only_what_the_seller_must_do() {
+    let pilot = Pilot::new().await;
+    let at = |id: &str| format!("{EBAY_SCREEN}?connectionId={id}");
+    // Without the seller's orders, managed listings or a live connection there is nothing to say.
+    for id in ["conn_active", "ebay_sold_quiet", "ebay_sold_over"] {
+        let (status, _, html) = pilot.send(get(&at(id), Some("sales_switcher"))).await;
+        assert_eq!(status, StatusCode::OK, "{id}: {html}");
+        assert!(!text(&html).contains("eBay sales"), "{id}: {html}");
+    }
+
+    let (status, _, html) = pilot.send(get(&at("ebay_sold"), Some("sales_switcher"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for expected in [
+        "eBay sales When a listing you manage with Chase Sets sells on eBay, the item leaves your stock here.",
+        "Orders checked up to",
+        "Orders to check: 5 These are the latest 4. More appear as you finish them.",
+        "Order 11-501",
+        "Quantity: 2",
+        "This sold while your listings were being checked",
+        "storage location isn",
+        "eBay listing Order 11-503",
+        "tell which item in your stock this was",
+        "This order was canceled after the sale was counted.",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(!words.contains("Not checked yet") && !words.contains("Renew eBay access to count your sales"), "{words}");
+    // Known stock is a link; a line sold during a check asks which it was, any other only Done.
+    assert!(
+        html.contains(r#"href="/account/inventory/items/inv_1""#) && html.contains(r#"href="/account/inventory/items/inv_2""#),
+        "{html}"
+    );
+    assert_eq!(html.matches(r#"action="/account/channels/ebay/ebay_sold/orders" data-patch"#).count(), 4, "{html}");
+    assert_eq!(html.matches(r#"name="outcome" value="record""#).count(), 1, "{html}");
+    assert_eq!(html.matches(r#"name="outcome" value="handled""#).count(), 4, "{html}");
+    assert_eq!((words.matches("Take it out of stock").count(), words.matches("Already counted").count()), (1, 1), "{words}");
+    // One who may only see orders reads them without the answers.
+    let (_, _, html) = pilot.send(get(&at("ebay_sold"), Some("sales_watcher"))).await;
+    assert!(text(&html).contains("Order 11-501") && !html.contains(r#"name="outcome""#), "{html}");
+
+    let (_, _, html) = pilot.send(get(&at("ebay_sold_behind"), Some("sales_switcher"))).await;
+    let words = text(&html);
+    assert!(words.contains("Orders checked up to Not checked yet") && words.contains("keep trying."), "{words}");
+    assert!(!words.contains("Orders to check"), "{words}");
+
+    // No access: what it costs and the one button that renews it, asking to list as before.
+    for (id, why) in [("ebay_sold_locked", "see your eBay orders yet"), ("ebay_sold_denied", "eBay stopped sharing your orders")]
+    {
+        let (_, _, html) = pilot.send(get(&at(id), Some("sales_switcher"))).await;
+        let words = text(&html);
+        assert!(words.contains("Renew eBay access to count your sales") && words.contains(why), "{id}: {words}");
+        assert!(!words.contains("Orders checked up to"), "{id}: {words}");
+        let panel = html.split(r#"id="ebay-sales""#).nth(1).unwrap().split("</section>").next().unwrap();
+        assert!(
+            panel.contains(r#"name="intent" value="authorize""#) && panel.contains(r#"name="publication" value="true""#),
+            "{panel}"
+        );
+        assert!(panel.contains(&format!(r#"name="connectionId" value="{id}""#)), "{panel}");
+    }
+}
+
+#[tokio::test]
+async fn an_ebay_order_to_check_is_answered_in_place_or_back_at_the_sales() {
+    let pilot = Pilot::new().await;
+    let writes = || -> Vec<(String, String)> {
+        let calls = pilot.stand.calls.lock().unwrap();
+        calls.iter().filter(|c| c.path.ends_with("/orders/checked")).map(|c| (c.path.clone(), c.body.clone())).collect()
+    };
+    let path = "/account/channels/ebay/ebay_sold/orders";
+    let form = "orderId=11-501&lineItemId=501&outcome=record";
+    let (status, headers, _) = pilot.send(post(path, "sales_switcher", form, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/account/channels/ebay?connectionId=ebay_sold#ebay-sales");
+    assert_eq!(
+        writes(),
+        [(
+            "/api/channels/ebay/connections/ebay_sold/orders/checked".to_owned(),
+            r#"{"orderId":"11-501","lineItemId":"501","outcome":"record"}"#.to_owned()
+        )]
+    );
+    let (status, headers, html) = pilot.send(post(path, "sales_switcher", form, true)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(headers.contains_key("corten-patch") && html.contains(r#"id="ebay-sales""#), "{html}");
+    let words = text(&html);
+    assert!(words.contains("Orders to check: 4") && !words.contains("11-501") && words.contains("11-502"), "{words}");
+
+    // A refusal says so with the orders as they are, in place and on the page.
+    for (order, expected) in [("gone", StatusCode::UNPROCESSABLE_ENTITY), ("broken", StatusCode::BAD_GATEWAY)] {
+        for script in [true, false] {
+            let form = format!("orderId={order}&lineItemId=501&outcome=handled");
+            let (status, _, html) = pilot.send(post(path, "sales_switcher", &form, script)).await;
+            assert_eq!(status, expected, "{order}: {html}");
+            let words = text(&html);
+            assert!(words.contains("save that. Try again.") && words.contains("Orders to check: 5"), "{order}: {words}");
+        }
+    }
+    // Who may answer: channels.manage and orders.manage, before Channels is asked.
+    let sent = writes().len();
+    for session in ["sales_watcher", "channeler", "sales_reader"] {
+        let (status, _, _) = pilot.send(post(path, session, form, false)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{session}");
+    }
+    assert_eq!(writes().len(), sent);
 }
 
 #[tokio::test]

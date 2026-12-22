@@ -26,8 +26,63 @@ function harness(permissions = ["channels.view", "channels.manage"]) {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-  return { app, path, post, load, select, listingMatches };
+  return { services, app, path, post, load, select, listingMatches };
 }
+
+describe("eBay sales routes", () => {
+  const path = "/ebay/connections/synthetic-connection";
+  const target = { accountId: "acc_owner", connectionId: "synthetic-connection" };
+  const sales = {
+    access: true,
+    listings: 2,
+    readThrough: "2026-12-20T10:00:00.000Z",
+    problem: null,
+    toCheck: { count: 0, orders: [] },
+  };
+  const answer = { orderId: "11-1", lineItemId: "22", outcome: "handled" };
+  const post = {
+    method: "POST",
+    body: JSON.stringify(answer),
+    headers: { "content-type": "application/json" },
+  };
+  function salesHarness(permissions: string[]) {
+    const test = harness(permissions);
+    vi.spyOn(test.services.ebayConnection!, "detail").mockResolvedValue({
+      ...target,
+      environment: "sandbox",
+      status: "active",
+      capabilities: [],
+      remoteRevocation: null,
+    } as never);
+    const salesStatus = vi.spyOn(test.services.ebayOrders, "salesStatus").mockResolvedValue(sales);
+    const answerOrder = vi.spyOn(test.services.ebayOrders, "answerOrder").mockResolvedValue(sales);
+    return { ...test, salesStatus, answerOrder };
+  }
+  it("shows sales only to someone who may see orders", async () => {
+    const reader = salesHarness(["channels.view", "orders.view"]);
+    expect(await (await reader.app.request(path)).json()).toMatchObject({ status: "active", sales });
+    expect(reader.salesStatus).toHaveBeenCalledExactlyOnceWith(target);
+    const other = salesHarness(["channels.view", "channels.manage"]);
+    expect(await (await other.app.request(path)).json()).toMatchObject({ status: "active", sales: null });
+    expect(other.salesStatus).not.toHaveBeenCalled();
+  });
+  it("takes an answer only from someone who may see and change orders and change channels, for their own account", async () => {
+    for (const permissions of [
+      ["channels.view", "orders.view", "orders.manage"],
+      ["channels.view", "channels.manage", "orders.view"],
+      ["channels.view", "channels.manage", "orders.manage"],
+    ]) {
+      const test = salesHarness(permissions);
+      expect((await test.app.request(`${path}/orders/checked`, post)).status).toBe(403);
+      expect(test.answerOrder).not.toHaveBeenCalled();
+    }
+    const test = salesHarness(["channels.view", "channels.manage", "orders.view", "orders.manage"]);
+    const response = await test.app.request(`${path}/orders/checked`, post);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ sales });
+    expect(test.answerOrder).toHaveBeenCalledExactlyOnceWith(target, answer);
+  });
+});
 
 describe("eBay existing offer routes", () => {
   const path = "/ebay/connections/synthetic-connection/listing-matches";

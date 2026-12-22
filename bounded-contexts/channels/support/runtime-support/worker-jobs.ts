@@ -203,6 +203,9 @@ export function createChannelsReconciliationRunners(
       if (withdrawals.kind === "failed") throw withdrawals.error;
       return interpreted + withdrawals.published;
     }),
+    createScheduledJobRunner("channels-ebay-orders", 60_000, input.controlPlane, async () =>
+      input.services.ebayOrders.readDueOrders(),
+    ),
     createScheduledJobRunner("channels-live-export-snapshots", 60_000, input.controlPlane, async () =>
       input.services.liveExportSnapshots.consumeDueConnections(),
     ),

@@ -772,7 +772,9 @@ it.skipIf(!config)(
         expect(held).toBeGreaterThan(0);
         expect(await marketPosition(native)).toBe(held);
         expect(await marketPosition(inc)).toBe(held);
-        console.info("d: throws and rejections quarantine the same streams; a blocked Identity stream holds Marketplace");
+        console.info(
+          "d: throws and rejections quarantine the same streams; a blocked Identity stream holds Marketplace",
+        );
 
         // An operator's retry of a blocked stream on each side re-applies the
         // same fact, which still fails; retry counts match. A stream with
