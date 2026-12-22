@@ -450,7 +450,14 @@ async function fetchPlaywrightReportsForWindow(options, window) {
     if (artifacts.length !== e2eJobs.length) {
       missingReports += Math.abs(e2eJobs.length - artifacts.length);
     }
+    const artifactNames = new Set();
     for (const artifact of artifacts) {
+      const artifactName = String(artifact?.name ?? "");
+      if (artifactNames.has(artifactName)) {
+        invalidReports += 1;
+        continue;
+      }
+      artifactNames.add(artifactName);
       if (
         artifact.expired ||
         !Number.isSafeInteger(artifact.id) ||
