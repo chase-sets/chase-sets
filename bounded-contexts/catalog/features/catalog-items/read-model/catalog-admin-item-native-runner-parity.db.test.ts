@@ -313,7 +313,11 @@ const written = {
   list: ["catalog_admin_catalog_item_list_pages", "catalog_item_id", []],
   detail: ["catalog_admin_catalog_item_detail_pages", "catalog_item_id", []],
   identities: ["catalog_item_display_identities", "catalog_item_id,language_code", []],
-  work: ["catalog_item_display_identity_recompute_work", "catalog_item_id", ["available_at", "created_at", "updated_at"]],
+  work: [
+    "catalog_item_display_identity_recompute_work",
+    "catalog_item_id",
+    ["available_at", "created_at", "updated_at"],
+  ],
 } as const;
 type StoredRow = Record<string, string | null>;
 async function rows(db: PgQueryable) {
@@ -533,7 +537,9 @@ it.skipIf(!config)(
       const template = (id: string, type = "created", payload: Payload = {}) =>
         appendTo("catalog.display-template-" + id, "display-template." + type, {
           displayTemplateId: id,
-          ...text(id),
+          key: "key_" + id,
+          name: english("Name " + id),
+          description: english("About " + id),
           target: { kind: "global" },
           priority: 0,
           titleTemplate: "{item.title}",
@@ -692,7 +698,10 @@ it.skipIf(!config)(
         await change("i_a", "external-catalog-item-reference-linked", { providerKey: "prov", externalKey: "y2" });
         await change("i_a", "external-catalog-item-reference-unlinked", { providerKey: "prov", externalKey: "y2" });
         await change("i_a", "published", { blueprintId: "bp_a" });
-        await create("i_b", { languageCode: "EN-gb", title: { defaultLocale: "fr", values: { fr: "Titre", en: "T" } } });
+        await create("i_b", {
+          languageCode: "EN-gb",
+          title: { defaultLocale: "fr", values: { fr: "Titre", en: "T" } },
+        });
         await setField("i_b", "fld_set", { reference_record_id: "ref_series" });
         await setField("i_b", "fld_late", { referenceId: "ref_late" });
         await change("i_b", "metadata-revised", {
@@ -713,7 +722,10 @@ it.skipIf(!config)(
         await sources();
         await both("a");
         expect(await quarantineDetail(native)).toMatchObject({ blocked: [], poison: [] });
-        expect(await stored("list", "i_a")).toMatchObject({ title: "Charizard 4/102", display_template_key: "key_tpl_card" });
+        expect(await stored("list", "i_a")).toMatchObject({
+          title: "Charizard 4/102",
+          display_template_key: "key_tpl_card",
+        });
         expect(await stored("detail", "i_a")).toMatchObject({
           status: "active",
           blueprint: '{"name": "Name bp_a", "blueprintId": "bp_a"}',
@@ -750,10 +762,16 @@ it.skipIf(!config)(
         expect(await ledger(native)).toEqual(await ledger(inc));
         expect((await ledger(native)).at(-1)).toMatchObject({ status: "transient" });
         expect(await rows(native)).toEqual(await rows(inc));
-        expect(await stored("list", "i_g")).toMatchObject({ tags: '["late"]', blueprint: '{"name": "Name bp_a", "blueprintId": "bp_a"}' });
+        expect(await stored("list", "i_g")).toMatchObject({
+          tags: '["late"]',
+          blueprint: '{"name": "Name bp_a", "blueprintId": "bp_a"}',
+        });
         await sources();
         await both("w-resume");
-        expect(await stored("list", "i_g")).toMatchObject({ tags: '["late"]', blueprint: '{"name": "Card", "blueprintId": "bp_a"}' });
+        expect(await stored("list", "i_g")).toMatchObject({
+          tags: '["late"]',
+          blueprint: '{"name": "Card", "blueprintId": "bp_a"}',
+        });
         console.info("w: both wait for the item projection, then refresh");
 
         // Each dependents lookup on its own: blank what the page shows, then
@@ -765,15 +783,43 @@ it.skipIf(!config)(
           await db.query(`UPDATE catalog_items SET updated_at = updated_at ${sub}`);
           await db.query(`UPDATE catalog_external_product_references SET updated_at = updated_at ${sub}`);
         }
-        await alias("catalog_reference_record_aliases", { reference_record_id: "ref_set", type_key: "expansion" }, "Base", "set-equivalent");
-        await alias("catalog_item_aliases", { catalog_item_id: "i_b", target_field: "title" }, "Second Title", "official-equivalent");
+        await alias(
+          "catalog_reference_record_aliases",
+          { reference_record_id: "ref_set", type_key: "expansion" },
+          "Base",
+          "set-equivalent",
+        );
+        await alias(
+          "catalog_item_aliases",
+          { catalog_item_id: "i_b", target_field: "title" },
+          "Second Title",
+          "official-equivalent",
+        );
         await alias("catalog_item_aliases", { catalog_item_id: "i_b", target_field: "title" }, "Roman", "romanization");
         for (const [label, id, column, append, shown] of [
           ["blueprint", "i_a", "blueprint", () => blueprint("bp_a", "deprecated"), '"name": "Card"'],
           ["category", "i_b", "categories", () => category("cat_b", "revised", { name: "Kind" }), '"name": "Kind"'],
-          ["field", "i_a", "field_values", () => field("fld_num", "card-number", "configured"), '"fieldName": "Configured fld_num"'],
-          ["related", "i_a", "field_values", () => record("ref_series", "revised", { typeKey: "series", name: english("First") }), '"name": "First"'],
-          ["late", "i_b", "field_values", () => record("ref_late", "created", { typeKey: "late" }), '"name": "Record ref_late"'],
+          [
+            "field",
+            "i_a",
+            "field_values",
+            () => field("fld_num", "card-number", "configured"),
+            '"fieldName": "Configured fld_num"',
+          ],
+          [
+            "related",
+            "i_a",
+            "field_values",
+            () => record("ref_series", "revised", { typeKey: "series", name: english("First") }),
+            '"name": "First"',
+          ],
+          [
+            "late",
+            "i_b",
+            "field_values",
+            () => record("ref_late", "created", { typeKey: "late" }),
+            '"name": "Record ref_late"',
+          ],
           ["record-alias", "i_a", "field_values", () => record("ref_set", "aliases-resolved"), "ref_set"],
           ["item-alias", "i_b", "categories", () => change("i_b", "aliases-resolved"), "cat_b"],
         ] as const) {
@@ -795,7 +841,10 @@ it.skipIf(!config)(
             )
           ).rows,
         ).toEqual([{ sub: "789", whole: true }]);
-        note("d-titles", JSON.stringify([(await stored("list", "i_a"))!.subtitle, (await stored("list", "i_b"))!.title]));
+        note(
+          "d-titles",
+          JSON.stringify([(await stored("list", "i_a"))!.subtitle, (await stored("list", "i_b"))!.title]),
+        );
         console.info("d: each dependents lookup alone restores the page it names, with aliases");
 
         // A template change queues every item and rewrites no page; the next
@@ -834,7 +883,9 @@ it.skipIf(!config)(
         // fact, as the incumbent's sync does on its target.
         for (const [db] of targets) {
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
-          await db.query("UPDATE catalog_admin_catalog_item_list_pages SET title = 'tampered', source_stream_version = 999");
+          await db.query(
+            "UPDATE catalog_admin_catalog_item_list_pages SET title = 'tampered', source_stream_version = 999",
+          );
         }
         note("f-steps", await recoverUntilSettled(probe));
         note("f-incumbent", await sync(inc, otherControl));
