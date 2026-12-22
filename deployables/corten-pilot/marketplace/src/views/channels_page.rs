@@ -16,7 +16,7 @@ use super::EmptyState;
 use crate::{
     api::{
         AutomaticSales, ChannelConnection, ChannelPublication, ChannelPublicationSummary, EbaySetupList, IngestReceipt,
-        ManualSyncPanel, MappingCandidate, SyncRun,
+        ManualSyncPanel, MappingCandidate, SetupLocation, SyncRun,
     },
     app::url,
     channels::{
@@ -24,7 +24,7 @@ use crate::{
         ListPlace, ManualSaid, ManualSyncForm, PairingPanel, PublicationForm, PublicationPlace, PublicationSaid,
         PublicationScreen, STATUSES, SalesPanel, actions,
     },
-    ebay::{EbayForm, EbayPlace, EbayScreen, EbayState, MAX_PAIRS, POLICY_TYPES, SetupScreen, SetupState},
+    ebay::{EbayForm, EbayPlace, EbayScreen, EbayState, MAX_PAIRS, POLICY_TYPES, SetupRefusal, SetupScreen, SetupState},
     text::{ChannelsMsg, Pilot, pilot},
 };
 
@@ -654,7 +654,8 @@ fn EbaySetupPart<'a>(
 ) -> impl Render {
     let blocked = setup.blocked();
     let empty = setup.empty();
-    let failed = setup.failed || matches!(setup.state, SetupState::Error);
+    let needs_access = !blocked && !empty && setup.needs_access();
+    let refused = setup.refused.or(matches!(setup.state, SetupState::Error).then_some(SetupRefusal::Failed));
     let current = match &setup.state {
         SetupState::Loaded { setup: read, active: true, .. } => read.selection.as_ref(),
         _ => None,
@@ -662,10 +663,23 @@ fn EbaySetupPart<'a>(
     html! {
         <section class={Section} aria-labelledby="ebay-setup">
             <h2 id="ebay-setup" class={PartTitle}>{t.ebay_setup_title()}</h2>
-            if failed {
+            if let Some(refused) = refused {
                 <div class={Banner} data-tone="danger" role="alert">
                     <p class={Strong}>{t.ebay_setup_error()}</p>
-                    <p>{t.ebay_setup_retry()}</p>
+                    <p>
+                        {match refused {
+                            SetupRefusal::Failed => t.ebay_setup_retry(),
+                            SetupRefusal::LocationPermission => t.ebay_setup_location_permission(),
+                            SetupRefusal::LocationAddress => t.ebay_setup_location_address(),
+                            SetupRefusal::LocationUnconfirmed => t.ebay_setup_location_unconfirmed(),
+                        }}
+                    </p>
+                    if refused == SetupRefusal::LocationAddress {
+                        <p><a href={url::inventory::Locations::default()}>{t.connections_locations()}</a></p>
+                    }
+                    if refused == SetupRefusal::LocationPermission && !needs_access {
+                        <EbayAuthorizeForm t={t} connection_id={Some(connection_id)} publication={true} here={here} />
+                    }
                 </div>
             }
             if blocked {
@@ -712,7 +726,11 @@ fn EbaySetupPart<'a>(
                         <a class={(Button, Secondary)} href={url::inventory::Locations::default()}>{t.connections_locations()}</a>
                     </p>
                 }
-                if !blocked && !empty {
+                if needs_access {
+                    <p>{t.ebay_setup_needs_access()}</p>
+                    <EbayAuthorizeForm t={t} connection_id={Some(connection_id)} publication={true} here={here} />
+                }
+                if !blocked && !empty && !needs_access {
                     if current.is_some() {
                         <details class={Fold} open={setup.editing}>
                             <summary>{t.ebay_setup_change()}</summary>
@@ -727,13 +745,45 @@ fn EbaySetupPart<'a>(
     }
 }
 
+/// Continue to eBay's consent, or Renew for a connection it already has.
+#[component(css = ChannelsPage)]
+fn EbayAuthorizeForm<'a>(t: ChannelsMsg, connection_id: Option<&'a str>, publication: bool, here: &'a str) -> impl Render {
+    let f = EbayForm::FIELDS;
+    html! {
+        <form class={Form} method="post" action={here}>
+            <input type="hidden" name={f.intent} value="authorize">
+            <input type="hidden" name={f.connection_id} value={connection_id.unwrap_or_default()}>
+            <input type="hidden" name={f.publication} value={if publication { "true" } else { "false" }}>
+            <p class={Row}>
+                <button type="submit" class={Button}>
+                    {if connection_id.is_some() { t.ebay_reauthorize() } else { t.ebay_connect() }}
+                </button>
+            </p>
+        </form>
+    }
+}
+
+/// A storage location by name, with the postal code and country a new eBay location would get.
+fn ships_from(location: &SetupLocation) -> String {
+    let from = &location.ship_from_address;
+    let place: Vec<&str> = [from.postal_code.as_str(), from.country.as_str()].into_iter().filter(|p| !p.is_empty()).collect();
+    if place.is_empty() { location.name.clone() } else { format!("{} ({})", location.name, place.join(", ")) }
+}
+
 /// The form that saves a selection. Its selects take the form's width, and a pair's two selects
-/// sit side by side from 48rem.
+/// sit side by side from 48rem. Where Channels may create an eBay location, a pair without one
+/// says so, and a seller with one storage location and nothing on eBay is only told what is made.
 #[component(css = ChannelsPage)]
 fn EbaySetupForm<'a>(t: ChannelsMsg, setup: &'a SetupScreen, connection_id: &'a str, here: &'a str) -> impl Render {
     let f = EbayForm::FIELDS;
     html! {
         if let SetupState::Loaded { setup: read, locations, active, draft } = &setup.state {
+            let creates = read.can_create_locations;
+            let on_ebay = &read.lists.locations.items;
+            let settled = match locations.as_slice() {
+                [location] if creates && on_ebay.is_empty() => Some(location),
+                _ => None,
+            };
             <form class={(Form, Setup)} method="post" action={here}>
                 <input type="hidden" name={f.connection_id} value={connection_id}>
                 <input
@@ -761,55 +811,71 @@ fn EbaySetupForm<'a>(t: ChannelsMsg, setup: &'a SetupScreen, connection_id: &'a 
                         </select>
                     </label>
                 }
-                <p>{t.ebay_setup_pairs()}</p>
-                <ol class={Pairs}>
-                    for pair in &draft.pairs {
-                        <li class={Pair}>
-                            <label class={Field}>
-                                <span class={Strong}>{t.connections_locations()}</span>
-                                <select class={Control} name={f.storage_location_id}>
-                                    <option value="">{t.ebay_setup_unpaired()}</option>
-                                    for location in locations {
-                                        <option
-                                            value={&location.storage_location_id}
-                                            selected={location.storage_location_id == pair.storage_location_id}
-                                        >
-                                            {&location.name}
-                                        </option>
-                                    }
-                                </select>
-                            </label>
-                            <label class={Field}>
-                                <span class={Strong}>{t.ebay_setup_location()}</span>
-                                <select class={Control} name={f.merchant_location_key}>
-                                    <option value="">{t.ebay_setup_unpaired()}</option>
-                                    for item in &read.lists.locations.items {
-                                        <option
-                                            value={item_text(item, "merchantLocationKey")}
-                                            selected={item_text(item, "merchantLocationKey") == pair.merchant_location_key}
-                                        >
-                                            {match item_text(item, "name") {
-                                                "" => item_text(item, "merchantLocationKey"),
-                                                name => name,
-                                            }}
-                                        </option>
-                                    }
-                                </select>
-                            </label>
-                        </li>
-                    }
-                </ol>
+                if let Some(location) = settled {
+                    <input type="hidden" name={f.storage_location_id} value={&location.storage_location_id}>
+                    <p>
+                        <span class={Strong}>{t.ebay_setup_will_create()}</span>
+                        " "
+                        {ships_from(location)}
+                    </p>
+                } else {
+                    <p>{t.ebay_setup_pairs()}</p>
+                    <ol class={Pairs}>
+                        for pair in &draft.pairs {
+                            <li class={Pair}>
+                                <label class={Field}>
+                                    <span class={Strong}>{t.connections_locations()}</span>
+                                    <select class={Control} name={f.storage_location_id}>
+                                        <option value="">{t.ebay_setup_unpaired()}</option>
+                                        for location in locations {
+                                            <option
+                                                value={&location.storage_location_id}
+                                                selected={location.storage_location_id == pair.storage_location_id}
+                                            >
+                                                {if creates { ships_from(location) } else { location.name.clone() }}
+                                            </option>
+                                        }
+                                    </select>
+                                </label>
+                                if !(creates && on_ebay.is_empty()) {
+                                    <label class={Field}>
+                                        <span class={Strong}>{t.ebay_setup_location()}</span>
+                                        <select class={Control} name={f.merchant_location_key}>
+                                            <option value="">
+                                                {if creates { t.ebay_setup_create_location() } else { t.ebay_setup_unpaired() }}
+                                            </option>
+                                            for item in on_ebay {
+                                                <option
+                                                    value={item_text(item, "merchantLocationKey")}
+                                                    selected={item_text(item, "merchantLocationKey") == pair.merchant_location_key}
+                                                >
+                                                    {match item_text(item, "name") {
+                                                        "" => item_text(item, "merchantLocationKey"),
+                                                        name => name,
+                                                    }}
+                                                </option>
+                                            }
+                                        </select>
+                                    </label>
+                                }
+                            </li>
+                        }
+                    </ol>
+                }
+                if creates { <p class={Muted}>{t.ebay_setup_create_note()}</p> }
                 <p class={Row}>
-                    <button
-                        type="submit"
-                        class={(Button, Secondary)}
-                        name={f.intent}
-                        value="add-pair"
-                        formnovalidate
-                        disabled={draft.pairs.len() >= MAX_PAIRS}
-                    >
-                        {t.ebay_setup_add_pair()}
-                    </button>
+                    if settled.is_none() {
+                        <button
+                            type="submit"
+                            class={(Button, Secondary)}
+                            name={f.intent}
+                            value="add-pair"
+                            formnovalidate
+                            disabled={draft.pairs.len() >= MAX_PAIRS}
+                        >
+                            {t.ebay_setup_add_pair()}
+                        </button>
+                    }
                     <button type="submit" class={Button} name={f.intent} value="select-setup">
                         {if *active { t.ebay_setup_replace() } else { t.ebay_setup_activate() }}
                     </button>
@@ -827,7 +893,6 @@ const PERMISSIONS: [&str; 5] =
 /// has no words here), and Continue, or Renew for a live connection.
 #[component(css = ChannelsPage)]
 fn EbayConsentCard<'a>(t: ChannelsMsg, screen: &'a EbayScreen, here: &'a str) -> impl Render {
-    let f = EbayForm::FIELDS;
     let live = screen.live();
     let asked: Vec<&str> = screen.scopes.iter().filter_map(|scope| scope.rsplit('/').next()).collect();
     let unexplained = asked.iter().any(|permission| !PERMISSIONS.contains(permission));
@@ -859,16 +924,7 @@ fn EbayConsentCard<'a>(t: ChannelsMsg, screen: &'a EbayScreen, here: &'a str) ->
                 </ul>
             </details>
             if screen.state == EbayState::Reauthorize { <p class={Muted}>{t.ebay_stays_paused()}</p> }
-            <form class={Form} method="post" action={here}>
-                <input type="hidden" name={f.intent} value="authorize">
-                <input type="hidden" name={f.connection_id} value={live.unwrap_or_default()}>
-                <input type="hidden" name={f.publication} value={if screen.publication { "true" } else { "false" }}>
-                <p class={Row}>
-                    <button type="submit" class={Button}>
-                        {if live.is_some() { t.ebay_reauthorize() } else { t.ebay_connect() }}
-                    </button>
-                </p>
-            </form>
+            <EbayAuthorizeForm t={t} connection_id={live} publication={screen.publication} here={here} />
         </div>
     }
 }

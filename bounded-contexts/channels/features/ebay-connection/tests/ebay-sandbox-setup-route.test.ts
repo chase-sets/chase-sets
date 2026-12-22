@@ -82,7 +82,7 @@ describe("eBay existing offer routes", () => {
 describe("ebay-sandbox-setup-route", () => {
   it("loads seller setup for the authenticated account and requested connection", async () => {
     const test = harness();
-    const setup = { selection: null, lists: await readSetupLists(grant(), setupRead) };
+    const setup = { selection: null, lists: await readSetupLists(grant(), setupRead), canCreateLocations: true };
     test.load.mockResolvedValue(setup);
 
     const response = await test.app.request(test.path);

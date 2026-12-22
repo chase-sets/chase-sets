@@ -190,6 +190,7 @@ describe("Privacy Policy candidate", () => {
       "cookie-corten-notice",
       "cookie-corten-zone",
       "ebay-listing-census",
+      "ebay-location-creation",
       "provider-loader-connect-js-notification-banner",
       "provider-loader-connect-js-payout-setup-page",
       "provider-loader-stripe-js-confirmation-card",
@@ -203,7 +204,7 @@ describe("Privacy Policy candidate", () => {
     for (const fact of privacyPilotEvidencedFacts) {
       for (const { ref, token } of fact.evidence) {
         expect(ref, fact.factId).toMatch(
-          fact.factId === "ebay-listing-census"
+          fact.factId.startsWith("ebay-")
             ? /^bounded-contexts\/channels\/features\/ebay-connection\//
             : /^deployables\/corten-pilot\//,
         );
