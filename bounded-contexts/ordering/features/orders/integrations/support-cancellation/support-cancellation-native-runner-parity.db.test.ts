@@ -712,10 +712,16 @@ it.skipIf(!config)(
 
         // The command's rejections, each on its own request: no such order
         // (deferring a later resolution), a blank time, no resolution, an
-        // order whose email is a number and one with a fact the aggregate does
-        // not know. sup_k keeps moving.
+        // order whose email is a number, one with a fact the aggregate does not
+        // know, and one whose ignored fact holds a list, which the store refuses
+        // to read. sup_k keeps moving.
         await placed("ord_email", [], { shippingDestinationSnapshot: { email: 5 } });
         await placed("ord_unknown", [["archived", { orderId: "ord_unknown" }]]);
+        await placed("ord_list", [["line-item-amounts-published", { orderId: "ord_list" }]]);
+        for (const db of [native, inc])
+          await db.query("UPDATE event_store_events SET payload='[]' WHERE stream_id=$1 AND stream_version=2", [
+            order("ord_list"),
+          ]);
         await placed("ord_k");
         await resolved("q1", "ord_late");
         await resolved("q1", "ord_late");
@@ -723,6 +729,7 @@ it.skipIf(!config)(
         await resolved("q3", "ord_k", { resolution: null });
         await resolved("q4", "ord_email");
         await resolved("q5", "ord_unknown");
+        await resolved("q6", "ord_list");
         await resolved("sup_k", "ord_k");
         note("d", await probe());
         await ts();

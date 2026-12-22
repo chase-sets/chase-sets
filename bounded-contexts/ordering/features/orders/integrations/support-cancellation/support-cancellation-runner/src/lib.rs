@@ -139,6 +139,8 @@ impl Order {
     /// `evolveOrderingOrder`. `None` is a throw, including for a type the
     /// aggregate does not know.
     fn evolve(&mut self, event: &Fact) -> Option<()> {
+        // The incumbent's stream read throws on a payload that is not an object,
+        // whatever its type, before it folds anything.
         let data = event.payload.as_object()?;
         match event.kind.as_str() {
             "ordering.order.created" => {

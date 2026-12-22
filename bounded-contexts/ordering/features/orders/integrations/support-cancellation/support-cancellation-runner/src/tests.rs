@@ -608,6 +608,11 @@ fn an_order_that_cannot_be_cancelled_throws_and_a_cancelled_one_appends_nothing(
             with(created(), "reservationRequests", Some(json!([null]))),
         )],
         vec![("created", created()), ("shipped", json!({}))],
+        // The fold ignores this type, but the store refuses to read its payload.
+        vec![
+            ("created", created()),
+            ("line-item-amounts-published", json!([])),
+        ],
     ] {
         assert_eq!(
             decide(&history(events.clone()), &cancel()),
