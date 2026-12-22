@@ -269,7 +269,7 @@ async function ledger(db: PgQueryable) {
     )
   ).rows;
 }
-// The positions of the events each applied fact appended.
+// The positions each applied fact recorded for what it appended.
 async function outputs(db: PgQueryable) {
   return (
     await db.query<{ output_global_positions: string[] | null }>(
@@ -475,22 +475,18 @@ it.skipIf(!config)(
         await leased(c, "marketplace-managed-offer-request-setup", (ctx) =>
           rebuildProjectionGroup(incumbent(db, source).group, ctx),
         );
-      // The target's events, and those each applied fact appended, by their
-      // place in the store. An append that rolls back leaves a gap in the
-      // positions, and the two sides roll back at different steps.
-      const placed = async (db: PgQueryable) => {
-        const appended = await events(db);
-        const places = new Map(appended.map((event, place) => [event.global_position, place]));
-        return {
-          events: appended.map((event, place) => ({ ...event, global_position: place })),
-          outputs: (await outputs(db)).map((positions) => positions?.map((position) => places.get(position) ?? "none")),
-        };
-      };
+      // The target's events by their place in the store. An append that rolls
+      // back leaves a gap in the positions, and the two sides roll back at
+      // different steps.
+      const placed = async (db: PgQueryable) =>
+        (await events(db)).map((event, place) => ({ ...event, global_position: place }));
       async function parity() {
         const appended = await placed(native);
         expect(appended).toEqual(await placed(inc));
-        expect(appended.outputs.flat()).not.toContain("none");
-        for (const event of appended.events) expect(event).toMatchObject({ minted: true, one_time: true });
+        // The incumbent appends to its store directly, so its ledger says each
+        // estimate appended nothing. The native ledger holds the position.
+        expect((await outputs(inc)).flat()).toEqual([]);
+        for (const event of appended) expect(event).toMatchObject({ minted: true, one_time: true });
         expect(await heads(native)).toEqual(await heads(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));

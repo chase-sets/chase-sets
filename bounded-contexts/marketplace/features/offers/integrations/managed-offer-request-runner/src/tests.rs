@@ -26,7 +26,7 @@ fn estimated(catalog_item: Value, product: Value) -> Fact {
 #[test]
 fn the_replay_matches_the_worker_graph_contract() {
     let contract: Value = serde_json::from_str(include_str!(
-        "../../../../../../tests/worker-graph.contract.json"
+        "../../../../../tests/worker-graph.contract.json"
     ))
     .unwrap();
     assert!(REPLAY.valid());

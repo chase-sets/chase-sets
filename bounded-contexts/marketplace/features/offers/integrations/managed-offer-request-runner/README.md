@@ -34,6 +34,10 @@ The plan is `request` in `src/lib.rs`; the append is the shared runner's
   was requested before. That includes a deadlock or a serialization failure,
   which its store reports the same way. Here only a stream that holds an event
   means that: the others roll the page back and the estimate is applied again.
+- The incumbent appends to its store directly, past the metadata its ledger
+  reads, so its ledger row records that the estimate appended nothing. A caller
+  that waits for what an estimate causes therefore stops waiting too early. Here
+  the row records the position, as other reactions' do.
 - The commit notification for the wake relay is sent only when the worker says
   its own Marketplace event store would send one. The host takes that decision
   beside the group's socket as `NATIVE_HOST_OFFER_WORK_WAKES`. It is not
@@ -45,8 +49,8 @@ The plan is `request` in `src/lib.rs`; the append is the shared runner's
 against the incumbent's own subscription runner and Marketplace services on
 separate schemas of one disposable database. It compares every column of the
 target's events except the ids and times each appender makes for itself, the
-stream heads, the row count of every Marketplace table, the ledger and the
-positions it records, the checkpoint and the quarantine through:
+stream heads, the row count of every Marketplace table, the ledger, the
+checkpoint and the quarantine through:
 
 - a Product's estimate and its next one, a traced one, another tenant's, text
   that JSON escapes, empty ids and another type
