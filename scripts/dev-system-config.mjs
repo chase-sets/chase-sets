@@ -358,6 +358,9 @@ const defaultBrowserE2ePlatformAdminEnv = Object.freeze({
 });
 
 export function resolveBrowserE2ePlatformAdminEnv(environment = process.env) {
+  if (environment.CHASE_SETS_BROWSER_E2E_SYSTEM !== "corten-admin") {
+    return defaultBrowserE2ePlatformAdminEnv;
+  }
   const shard = String(environment.BROWSER_E2E_ADMIN_SHARD ?? "").trim();
   if (!/^\d+$/.test(shard) || Number(shard) < 1) {
     return defaultBrowserE2ePlatformAdminEnv;

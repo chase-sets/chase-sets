@@ -268,7 +268,12 @@ describe("dev system target env overrides", () => {
 
   it("derives isolated platform-admin credentials and IDs per Corten admin shard", () => {
     expect(resolveBrowserE2ePlatformAdminEnv({})).toEqual(browserE2ePlatformAdminEnv);
-    expect(resolveBrowserE2ePlatformAdminEnv({ BROWSER_E2E_ADMIN_SHARD: "2" })).toEqual({
+    expect(
+      resolveBrowserE2ePlatformAdminEnv({
+        CHASE_SETS_BROWSER_E2E_SYSTEM: "corten-admin",
+        BROWSER_E2E_ADMIN_SHARD: "2",
+      }),
+    ).toEqual({
       PLATFORM_ADMIN_EMAIL: "browser-e2e-platform-admin-s2@chasesets.test",
       PLATFORM_ADMIN_PASSWORD: "browser-e2e-platform-admin-password-s2",
       PLATFORM_ADMIN_USER_ID: "usr_browser_e2e_s2",
@@ -276,6 +281,12 @@ describe("dev system target env overrides", () => {
       PLATFORM_ADMIN_MEMBERSHIP_ID: "mbr_browser_e2e_s2",
       PLATFORM_ADMIN_CREDENTIAL_ID: "crd_browser_e2e_s2",
     });
+    expect(
+      resolveBrowserE2ePlatformAdminEnv({
+        CHASE_SETS_BROWSER_E2E_SYSTEM: "corten-public",
+        BROWSER_E2E_ADMIN_SHARD: "2",
+      }),
+    ).toEqual(browserE2ePlatformAdminEnv);
     expect(resolveBrowserE2ePlatformAdminEnv({ BROWSER_E2E_ADMIN_SHARD: "0" })).toEqual(browserE2ePlatformAdminEnv);
   });
 
@@ -307,7 +318,7 @@ describe("dev system target env overrides", () => {
     expect(api.env.CHASE_SETS_TRUST_FORWARDED_HEADERS).toBe("true");
     const [shardedApi] = applyDevTargetEnvOverrides(browserE2eCortenAdminTarget, processes, {
       ci: true,
-      environment: { BROWSER_E2E_ADMIN_SHARD: "2" },
+      environment: { CHASE_SETS_BROWSER_E2E_SYSTEM: "corten-admin", BROWSER_E2E_ADMIN_SHARD: "2" },
       platform: "linux",
     });
     expect(shardedApi.env).toEqual(
