@@ -6,7 +6,7 @@
 //! would bind, followed by `syncReviewEligibilityForOrder` (and its
 //! review-opportunity notification) where the incumbent calls it. See the
 //! README for what it does not cover.
-use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
+use chase_sets_projection_runner::{Cascades, Fact, Replay, js, time};
 use serde_json::{Map, Value};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
@@ -19,7 +19,6 @@ pub mod remedy;
 pub mod sql;
 #[cfg(test)]
 mod tests;
-pub mod time;
 
 pub use sql::*;
 

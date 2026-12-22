@@ -1,5 +1,7 @@
 //! `contracts/event-core/review-scoring-facts.ts`: the review scoring
-//! snapshots the incumbent binds, normalized as it normalizes them.
+//! snapshots the incumbents bind, normalized as that contract normalizes
+//! them. Marketplace's review runner, Checkout's seller accounts runner and
+//! Discovery's market runner share this port.
 use serde_json::{Map, Value, json};
 
 pub const POLICY_VERSION: &str = "resolution-aware-v1";
@@ -167,28 +169,45 @@ pub fn fact(data: &Value) -> Option<Fact> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_projection_runner::js;
+
+    const CONTRACT_LENGTH: usize = 6780;
+    const CONTRACT_FNV: u64 = 0xffd0_2482_8360_f170;
+
+    /// The contract this port mirrors, pinned whole so a change there fails
+    /// here until it is mirrored.
+    #[test]
+    fn the_contract_is_pinned() {
+        let contract = include_str!("../../../../contracts/event-core/review-scoring-facts.ts")
+            .replace("\r\n", "\n");
+        let fnv = contract
+            .bytes()
+            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+            });
+        assert_eq!((contract.len(), fnv), (CONTRACT_LENGTH, CONTRACT_FNV));
+    }
 
     fn pick(s: &Snapshot) -> Value {
         json!([
             s.disposition,
             s.reason,
             s.policy_version,
-            js::stringify(&s.source_fact_versions),
+            s.source_fact_versions,
             s.operational_signal
         ])
     }
 
     /// Expected rows are the incumbent contract's output for the same
-    /// payloads under Node 24.
+    /// payloads under Node 24. Numbers keep their source form here; each
+    /// runner writes them as JSON.stringify does when it binds them.
     #[test]
     fn normalizes_submitted_reviews_as_the_contract_does() {
-        let included = json!(["included", "normal-completion", POLICY_VERSION, "[]", null]);
+        let included = json!(["included", "normal-completion", POLICY_VERSION, [], null]);
         let legacy = json!([
             "context-only",
             "responsibility-undetermined",
             "legacy-unattributed-resolution-v0",
-            "[]",
+            [],
             "responsibility-missing"
         ]);
         let unknown = pick(&unknown_policy());
@@ -214,7 +233,10 @@ mod tests {
                     "included",
                     "support-request-open",
                     POLICY_VERSION,
-                    "[{\"supportRequestId\":\"s\",\"sourceStreamVersion\":2,\"status\":\"open\"},{\"supportRequestId\":\"u\",\"sourceStreamVersion\":1e+300,\"status\":\"cancelled\"}]",
+                    [
+                        { "supportRequestId": "s", "sourceStreamVersion": 2.0, "status": "open" },
+                        { "supportRequestId": "u", "sourceStreamVersion": 1e300, "status": "cancelled" }
+                    ],
                     "responsibility-missing"
                 ]),
             ),
@@ -262,7 +284,7 @@ mod tests {
                 "context-only",
                 "subject-responsible",
                 POLICY_VERSION,
-                "[{\"supportRequestId\":\"s\",\"sourceStreamVersion\":3,\"status\":\"resolved\"}]",
+                [{ "supportRequestId": "s", "sourceStreamVersion": 3, "status": "resolved" }],
                 "responsibility-unrecognized"
             ])
         );

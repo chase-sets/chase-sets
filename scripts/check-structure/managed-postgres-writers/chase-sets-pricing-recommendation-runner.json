@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/pricing/features/recommendations/read-model/recommendation-runner",
+  "holds": "The Pricing recommendation runner holds the recommendation page upserts and updates and reads the shared Fact; it has no owned table to reset.",
+  "manifest": "09116a6875fccb5c9e14eec73669ec5b722d80f83159a79bd65623797fa9accb",
+  "consumers": {
+    "examples/pricing_recommendation_runner_parity.rs": "056687d6743bc38cc7b5b4a73eb67267adbf592ff38ccfb83cca097a1368329d",
+    "src/lib.rs": "b30cb1a9b5b8e9be290f0a34c635fda0cee313916a24027f4e68cce7c9b7cd76",
+    "src/postgres.rs": "4dfc8449e7abdf1b478a91769b5053f7bc1daa4edb6e190c52aa289bd76196c0",
+    "src/tests.rs": "d87c8a6c122e3b9962231293ef5872ae32f2055935327d3fa9f40c5d2e759004"
+  }
+}
