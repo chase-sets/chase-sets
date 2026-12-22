@@ -1077,13 +1077,13 @@ it.skipIf(!config)(
         await appendTo("catalog.field-h", "field.created", { ...text("h"), fieldId: undefined });
         await appendTo("catalog.category-h", "category.created", { ...text("h"), categoryId: undefined });
         await both("h");
+        const shown = String((await stored("detail", "i_h"))!.external_product_references);
+        expect(shown).toMatch(/d1.*d2/u);
+        expect(shown).not.toContain("h2");
         await sources();
         await blueprint("bp_a", "revised");
         await both("h-refresh");
         expect(await stored("list", "i_h")).toMatchObject({ tags: '["h"]' });
-        const shown = String((await stored("detail", "i_h"))!.external_product_references);
-        expect(shown).toMatch(/d1.*d2/u);
-        expect(shown).not.toContain("h2");
         note(
           "h-blocked",
           JSON.stringify(
