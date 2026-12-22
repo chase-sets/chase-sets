@@ -18,15 +18,16 @@ const mapping = {
   EBAY_OAUTH_RUNAME: "EBAY_SANDBOX_RUNAME",
 };
 describe("ebay-sandbox-oauth-config-threading", () => {
-  it("maps existing Sandbox secrets into platform-api only, preserving other application authority", () => {
+  it("maps existing Sandbox secrets into the API and the worker that keeps their access current, nowhere else", () => {
     const base = buildPlatformHelmValues();
     const staging = buildPlatformHelmStagingValues();
     for (const [id, component] of Object.entries(staging.components)) {
       const env = component.env ?? base.components[id].env;
       for (const [name, secretKey] of Object.entries(mapping)) {
         expect(env.filter((entry) => entry.secretKey === secretKey)).toEqual(
-          id === "platform-api" ? [{ name, secret: true, secretKey }] : [],
+          ["platform-api", "platform-worker"].includes(id) ? [{ name, secret: true, secretKey }] : [],
         );
+        if (id === "platform-worker") expect(env.filter((entry) => entry.name === name)).toHaveLength(1);
       }
     }
     for (const values of [base, buildPlatformHelmProductionValues()])
@@ -35,13 +36,25 @@ describe("ebay-sandbox-oauth-config-threading", () => {
         expect(env.some((entry) => Object.values(mapping).includes(entry.secretKey))).toBe(false);
         expect(env.some((entry) => entry.name === "EBAY_OAUTH_RUNAME")).toBe(false);
       }
-    expect(read("deployables/platform-api/src/main.ts")).toContain(
-      "ebayOAuthConfiguration: config.ebayOAuthConfiguration",
-    );
-    for (const name of Object.keys(mapping)) {
-      expect(read("deployables/platform-api/src/config.ts")).toContain(`process.env.${name}`);
-      expect(read("deployables/platform-api/.env.example").split(/\r?\n/)).toContain(`${name}=`);
+    for (const deployable of ["platform-api", "platform-worker"]) {
+      expect(read(`deployables/${deployable}/src/main.ts`)).toContain(
+        "ebayOAuthConfiguration: config.ebayOAuthConfiguration",
+      );
+      const example = read(`deployables/${deployable}/.env.example`).split(/\r?\n/);
+      for (const name of Object.keys(mapping)) {
+        expect(read(`deployables/${deployable}/src/config.ts`)).toContain(`process.env.${name}`);
+        expect(example).toContain(`${name}=`);
+      }
+      expect(example).toContain("EBAY_PRODUCTION_CONNECTION_ENABLED=false");
     }
+  });
+  it("leaves real seller accounts off in every rendered environment", () => {
+    for (const values of [
+      buildPlatformHelmValues(),
+      buildPlatformHelmStagingValues(),
+      buildPlatformHelmProductionValues(),
+    ])
+      expect(JSON.stringify(values)).not.toContain("EBAY_PRODUCTION_CONNECTION_ENABLED");
   });
   it("uses only the existing staging secrets in the owning secret-apply step", () => {
     const workflow = parse(read(".github/workflows/platform-production.yml"));

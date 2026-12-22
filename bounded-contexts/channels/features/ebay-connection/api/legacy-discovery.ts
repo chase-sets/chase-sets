@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { ebayHosts, type EbayGrant } from "../domain/configuration";
 import { EbaySetupError } from "../domain/setup-material";
 import {
   adoptionBatch,
@@ -20,9 +21,12 @@ export type EbayPost = (
 ) => Promise<{ status: number; body: unknown }>;
 
 // The Listing API (GraphQL) reads listings from every origin; the Inventory API
-// moves one. Both addresses are fixed: provider-supplied links are never followed.
-export const listingSearchUrl = "https://graphqlapi.sandbox.ebay.com/graphql";
-export const migrateUrl = "https://api.sandbox.ebay.com/sell/inventory/v1/bulk_migrate_listing";
+// moves one. Both addresses are built here: provider-supplied links are never followed.
+const listingSearchPath = "/graphql";
+export const listingSearchUrl = ({ environment }: Pick<EbayGrant, "environment">) =>
+  ebayHosts(environment).listings + listingSearchPath;
+export const migrateUrl = ({ environment }: Pick<EbayGrant, "environment">) =>
+  `${ebayHosts(environment).api}/sell/inventory/v1/bulk_migrate_listing`;
 export const maximumLegacyListings = 5000;
 const pageSize = 200;
 
@@ -90,7 +94,7 @@ export async function postEbayJson(
       "Accept-Language": "en-US",
       "Content-Language": "en-US",
       // The Listing API requires the marketplace on every request.
-      ...(url === listingSearchUrl ? { "X-EBAY-C-MARKETPLACE-ID": "EBAY_US" } : {}),
+      ...(new URL(url).pathname === listingSearchPath ? { "X-EBAY-C-MARKETPLACE-ID": "EBAY_US" } : {}),
     },
     body: JSON.stringify(body),
   });
@@ -284,7 +288,7 @@ type Progress = {
 // between pages must never look absent.
 export async function discoverLegacyListings(
   post: EbayPost,
-  token: string,
+  grant: EbayGrant,
   signal: AbortSignal,
   progress?: Progress,
 ): Promise<EbayLegacyListing[]> {
@@ -298,7 +302,12 @@ export async function discoverLegacyListings(
         ? { pagination: { maxPageSize: pageSize } }
         : { pagination: { pageCursor: state.cursor, pageIndex: state.page } };
     if (progress?.spend && !(await progress.spend())) throw new EbaySetupError("census-deferred");
-    const response = await post(listingSearchUrl, token, { query: activeListingsQuery, variables: { input } }, signal);
+    const response = await post(
+      listingSearchUrl(grant),
+      grant.accessToken,
+      { query: activeListingsQuery, variables: { input } },
+      signal,
+    );
     if (response.status === 429 || response.status >= 500) incomplete();
     if (response.status !== 200) unreadable();
     const body = record(response.body);
@@ -365,7 +374,7 @@ function errorId(value: unknown) {
 // some of them, so it is never retried: the next check shows what moved.
 export async function migrateEbayListings(
   post: EbayPost,
-  token: string,
+  grant: EbayGrant,
   listingIds: readonly string[],
   signal: AbortSignal,
 ): Promise<AdoptionOutcome> {
@@ -374,7 +383,8 @@ export async function migrateEbayListings(
     const batch = listingIds.slice(offset, offset + adoptionBatch);
     let response: { status: number; body: unknown };
     try {
-      response = await post(migrateUrl, token, { requests: batch.map((listingId) => ({ listingId })) }, signal);
+      const body = { requests: batch.map((listingId) => ({ listingId })) };
+      response = await post(migrateUrl(grant), grant.accessToken, body, signal);
     } catch {
       throw new EbaySetupError("adoption-uncertain");
     }

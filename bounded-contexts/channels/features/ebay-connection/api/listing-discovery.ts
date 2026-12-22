@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
+import { ebayHosts, type EbayGrant } from "../domain/configuration";
 import { EbaySetupError } from "../domain/setup-material";
 import type { Assignment, EbayOffer, ListingCheckpoint } from "../domain/listing-matches";
 import type { SetupRead } from "./setup-listing";
 
-const inventory = "https://api.sandbox.ebay.com/sell/inventory/v1";
 const pageSize = 100;
 // Total safety cap across all resumable provider passes. Each pass still uses
 // the existing 100-row pages and caller deadline.
@@ -25,11 +25,12 @@ function text(value: unknown, limit = 128) {
 // Only request addresses we constructed, never follow provider-supplied links.
 async function pages(
   read: SetupRead,
-  token: string,
+  grant: EbayGrant,
   signal: AbortSignal,
   path: string,
   key: "offers" | "inventoryItems",
 ) {
+  const inventory = `${ebayHosts(grant.environment).api}/sell/inventory/v1`;
   const rows: Record<string, unknown>[] = [];
   const seen = new Map<string, string>();
   let received = 0;
@@ -37,7 +38,7 @@ async function pages(
   do {
     signal.throwIfAborted();
     const url = inventory + path + (path.includes("?") ? "&" : "?") + "limit=100&offset=" + received;
-    const body = record(await read(url, token, signal));
+    const body = record(await read(url, grant.accessToken, signal));
     const page = body[key] === undefined && body.total === 0 ? [] : body[key];
     if (
       !Array.isArray(page) ||
@@ -129,11 +130,11 @@ function variation(sku: string) {
 
 export async function discoverEbayOffers(
   read: SetupRead,
-  token: string,
+  grant: EbayGrant,
   signal: AbortSignal,
   progress?: Progress,
 ): Promise<EbayOffer[]> {
-  const items = await pages(read, token, signal, "/inventory_item", "inventoryItems");
+  const items = await pages(read, grant, signal, "/inventory_item", "inventoryItems");
   const census = variation(JSON.stringify(items));
   const resume = progress?.resume?.census === census ? progress.resume : undefined;
   const result = resume?.offers.slice() ?? [];
@@ -156,7 +157,7 @@ export async function discoverEbayOffers(
       batch.map(async ({ item, sku }) => {
         signal.throwIfAborted();
         const url = "/offer?" + new URLSearchParams({ sku });
-        const offers = await pages(read, token, signal, url, "offers");
+        const offers = await pages(read, grant, signal, url, "offers");
         const product = record(item.product ?? {});
         const condition = descriptors(item);
         return offers.flatMap((offer): EbayOffer[] => {
@@ -212,7 +213,7 @@ export async function discoverEbayOffers(
     if (result.length > maximumScanCandidates) incomplete();
     await progress?.save({ census, checked: offset + batch.length, total: items.length, offers: result.slice() });
   }
-  if (progress) await verifyMissingOffers(read, token, signal, progress, result);
+  if (progress) await verifyMissingOffers(read, grant, signal, progress, result);
   signal.throwIfAborted();
   return result.sort((a, b) => (a.offerId < b.offerId ? -1 : 1));
 }
@@ -221,7 +222,7 @@ export async function discoverEbayOffers(
 // absence on its exact SKU, including for linked but not yet managed stock.
 async function verifyMissingOffers(
   read: SetupRead,
-  token: string,
+  grant: EbayGrant,
   signal: AbortSignal,
   progress: Progress,
   offers: EbayOffer[],
@@ -243,7 +244,7 @@ async function verifyMissingOffers(
     if (!sku) continue;
     if (variation(sku) !== link.variation) incomplete();
     if (verified.has(sku)) continue;
-    const rows = await pages(read, token, signal, "/offer?" + new URLSearchParams({ sku }), "offers");
+    const rows = await pages(read, grant, signal, "/offer?" + new URLSearchParams({ sku }), "offers");
     for (const row of rows) {
       if (row.sku !== sku) incomplete();
       if (row.status === "UNPUBLISHED" && !row.listing) continue;

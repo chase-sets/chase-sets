@@ -29,18 +29,25 @@ describe("ebay-sandbox-oauth-state", () => {
       "https://api.ebay.com/oauth/api_scope/sell.listing.read",
     ]);
   });
-  it("closes getUser and discards every field except userId", () => {
+  it("reads only the user ID from getUser, whatever else eBay says about the account", () => {
     const value = {
       accountType: "INDIVIDUAL",
       registrationMarketplaceId: "EBAY_US",
       userId: "synthetic-subject",
       username: "synthetic-name",
+      status: "CONFIRMED",
+      individualAccount: { firstName: "Synthetic", registrationAddress: { city: "Austin" } },
     };
     expect(parseIdentity(value)).toBe(value.userId);
+    expect(parseIdentity({ userId: value.userId })).toBe(value.userId);
     for (const bad of [
-      { ...value, extra: "x" },
-      { ...value, username: 1 },
+      null,
+      [value.userId],
+      { ...value, userId: undefined },
+      Object.create(value),
+      { ...value, userId: 1 },
       { ...value, userId: "" },
+      { ...value, userId: "line\nbreak" },
       { ...value, userId: "x".repeat(1025) },
     ])
       expect(() => parseIdentity(bad)).toThrow("invalid-provider-response");

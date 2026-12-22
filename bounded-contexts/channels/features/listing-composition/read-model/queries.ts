@@ -269,7 +269,7 @@ export async function readChannelListingCompositionFacts(
       connectionStatus: connection.status,
       publicationScopeState: {
         kind:
-          connection.provider_key === "ebay" && connection.environment === "sandbox"
+          connection.provider_key === "ebay"
             ? await ebayPublicationScope(db, connection.account_id, input.connectionId, input.listingId)
             : "not-applicable",
       },
