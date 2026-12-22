@@ -347,11 +347,12 @@ fn build_valid(build: &str) -> bool {
 /// A multi-source group's fingerprint: the build, the group's target,
 /// projection, revision and lease, then each member in member order (its
 /// source, subscription, checkpoint, manifest order, events and any stream
-/// prefixes), the indexing decision of a group that reads it, then the bindings
-/// of every source, the target and the control plane.
+/// prefixes), that it is a reaction, the indexing decision of a group that reads
+/// it, then the bindings of every source, the target and the control plane.
 fn group_fingerprint(
     build: &str,
     members: &[shared::Member],
+    reaction: bool,
     indexing: Option<bool>,
     binding: &str,
 ) -> Option<String> {
@@ -381,6 +382,9 @@ fn group_fingerprint(
             line.push(' ');
             line.push_str(streams.trim_end());
         }
+    }
+    if reaction {
+        line.push_str(" handler=reaction");
     }
     if let Some(indexing) = indexing {
         line.push_str(if indexing {
@@ -1165,6 +1169,7 @@ async fn host() -> Result<(), ()> {
                 attested: group_fingerprint(
                     BUILD,
                     m.group.members,
+                    m.group.reaction,
                     m.group.indexing.then_some(m.indexing),
                     &config.multi_binding(m.group).ok_or(())?,
                 )

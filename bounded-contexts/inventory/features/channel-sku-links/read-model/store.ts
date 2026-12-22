@@ -10,6 +10,7 @@ import {
   type ChannelSkuReviewLookScope,
   type ChannelSkuReviewPageShown,
 } from "../domain/review-look";
+import { cardKeySql, cardWordsSql, setWordsSql } from "./card-key";
 
 export type ChannelSkuLinkState = "matching" | "matched" | "needs-you" | "excluded";
 export type ChannelSkuListing = Readonly<{
@@ -44,7 +45,9 @@ export type ChannelSkuLinkRow = Readonly<{
   attempts: number;
   claimGeneration: number;
   revision: number;
-  /** Whether the Catalog mirror names the one TCGplayer product to read for this SKU. */
+  /** The product the current claim reads because the listing resembles its card; null when Catalog names the SKU itself. */
+  candidateProductId: string | null;
+  /** Whether there is a TCGplayer product to read for this SKU. */
   readable: boolean;
 }>;
 
@@ -71,17 +74,51 @@ type RawRow = Readonly<{
   attempts: number;
   claim_generation: string | number;
   revision: string | number;
+  candidate_product_id: string | null;
   readable?: boolean;
 }>;
 
+/** How many resembling products of other sets are read for one SKU before it is held out. */
+const maxRefusedProducts = 8;
+const productKeyPattern = "^product:[1-9][0-9]{0,15}$";
+
+/** Whether a Catalog card's own words name the set the listing is in; never for a listing without one. */
+function sameSetSql(link: string): string {
+  const set = `NULLIF(${setWordsSql(`${link}.listing->>'setName'`)}, '')`;
+  const card = cardWordsSql("coalesce(card.subtitle, '')");
+  return `coalesce(position(' ' || ${set} || ' ' in ' ' || ${card} || ' ') > 0, false)`;
+}
+
 /**
- * Whether the Catalog mirror names exactly one TCGplayer product for a link's SKU, as
- * `readTcgplayerProductIdsForSkus` does. Without one there is no product to read, so a matching
- * SKU is shown as not in the catalog and never handed out. It is decided on every read: once
- * Catalog adds the reference, the SKU is due again by itself.
+ * The active Catalog cards a link resembles and has not been refused by, for a SKU Catalog does not
+ * reference itself: `FROM` and `WHERE` clauses naming `card` and its TCGplayer `product`. Cards of
+ * the listing's own set are always worth a read, so one Catalog adds later is still found; those of
+ * other sets only until `maxRefusedProducts` did not list the SKU.
+ */
+function candidatesSql(link: string): string {
+  return `FROM inventory_catalog_items AS card
+    JOIN inventory_catalog_external_catalog_item_references AS product
+      ON product.catalog_item_id = card.catalog_item_id AND product.provider_key = 'tcgplayer'
+        AND product.external_key ~ '${productKeyPattern}'
+    WHERE ${cardKeySql("card.title", "card.card_number")} = ${link}.card_key AND card.status = 'active'
+      AND substr(product.external_key, 9) <> ALL(${link}.refused_product_ids)
+      AND (cardinality(${link}.refused_product_ids) < ${maxRefusedProducts} OR ${sameSetSql(link)})
+      AND NOT EXISTS (SELECT 1 FROM inventory_catalog_external_product_references AS own
+        WHERE own.provider_key = 'tcgplayer' AND own.external_key = 'sku:' || ${link}.sku_id)`;
+}
+
+/**
+ * Whether there is a TCGplayer product to read for a link's SKU: the one product Catalog's own SKU
+ * reference names, as `readTcgplayerProductIdsForSkus` does, or that of a card the listing
+ * resembles. Without either, a matching SKU is shown as not in the catalog and never handed out. It
+ * is decided on every read: once Catalog adds the card, the SKU is due again by itself.
  */
 function readableSql(link: string): string {
-  return `(SELECT count(*) = 1 AND bool_and(named_product.external_key ~ '^product:[1-9][0-9]{0,15}$')
+  return `(${referencedSql(link)} OR EXISTS (SELECT 1 ${candidatesSql(link)}))`;
+}
+
+function referencedSql(link: string): string {
+  return `(SELECT count(*) = 1 AND bool_and(named_product.external_key ~ '${productKeyPattern}')
     FROM inventory_catalog_external_product_references AS named_sku
     JOIN inventory_catalog_external_catalog_item_references AS named_product
       ON named_product.provider_key = 'tcgplayer' AND named_product.catalog_item_id = named_sku.catalog_item_id
@@ -90,7 +127,7 @@ function readableSql(link: string): string {
 }
 
 const columns = `account_id, provider_key, sku_id, connection_id, evidence_digest, listing, state, reason, facts,
-  catalog_item_id, dimension_id, question_options, selected_options, product_id, seller_selection, form_evidence, raw_candidate, seller_marked_slab, ignored, attempts, claim_generation, revision,
+  catalog_item_id, dimension_id, question_options, selected_options, product_id, seller_selection, form_evidence, raw_candidate, seller_marked_slab, ignored, attempts, claim_generation, revision, candidate_product_id,
   (state <> 'matching' OR ${readableSql("inventory_channel_sku_links")}) AS readable`;
 
 function toRow(row: RawRow): ChannelSkuLinkRow {
@@ -117,6 +154,7 @@ function toRow(row: RawRow): ChannelSkuLinkRow {
     attempts: Number(row.attempts),
     claimGeneration: Number(row.claim_generation),
     revision: Number(row.revision),
+    candidateProductId: row.candidate_product_id ?? null,
     readable: row.readable !== false,
   };
 }
@@ -204,6 +242,7 @@ export async function openChannelSkuLinks(
          state = 'matching', reason = NULL, facts = NULL, catalog_item_id = NULL, dimension_id = NULL,
          question_options = '[]'::jsonb, selected_options = '[]'::jsonb, product_id = NULL,
          seller_selection = '[]'::jsonb, form_evidence = NULL, raw_candidate = NULL,
+         candidate_product_id = NULL, refused_product_ids = '{}',
          attempts = 0, claim_generation = link.claim_generation + 1,
          next_attempt_at = EXCLUDED.next_attempt_at, revision = link.revision + 1, updated_at = EXCLUDED.updated_at
        WHERE link.evidence_digest <> EXCLUDED.evidence_digest
@@ -273,7 +312,7 @@ export async function claimDueChannelSkuLinks(
   const result = await db.query<RawRow>(
     `UPDATE inventory_channel_sku_links AS link
      SET attempts = link.attempts + 1, claim_generation = link.claim_generation + 1,
-       next_attempt_at = $3, updated_at = $4
+       candidate_product_id = NULL, next_attempt_at = $3, updated_at = $4
      FROM (
        SELECT account_id, provider_key, sku_id FROM inventory_channel_sku_links
        WHERE account_id = $1 AND provider_key = 'tcgplayer'
@@ -320,26 +359,28 @@ export async function readTcgplayerProductIdsForSkus(
 }
 
 /**
- * Hands out due matching work for one TCGplayer product at a time: the first due SKU and the other
- * due SKUs whose Catalog SKU reference names the same Catalog Item, so one product-detail read
- * answers all of them. A SKU whose product the mirror cannot name is not handed out: there is
- * nothing to read for it, and it would spend the connector's turn. Claiming moves attempts and the
- * claim generation exactly as `claimDueChannelSkuLinks` does.
+ * Hands out due matching work for one TCGplayer product at a time, so one product-detail read
+ * answers all of it: the first due SKU and the other due SKUs that product may list. The product is
+ * the one Catalog's SKU reference names, or else that of a card the listing resembles, a card of
+ * the listing's own set first. A SKU with no product to read is not handed out: it would spend the
+ * connector's turn. Claiming moves attempts and the claim generation exactly as
+ * `claimDueChannelSkuLinks` does, and records a resembling product so its answer can be judged.
  */
 export async function claimDueChannelSkuLinksForOneProduct(
   pool: PgTransactionalPool,
   input: Readonly<{ accountId: string; limit: number; leaseUntil: string; now: string }>,
 ): Promise<readonly ChannelSkuLinkRow[]> {
   return withPgTransaction(pool, async (db) => {
-    const first = await db.query<{ sku_id: string; catalog_item_id: string }>(
+    const first = await db.query<{ sku_id: string; catalog_item_id: string | null }>(
       `SELECT link.sku_id, reference.catalog_item_id
        FROM inventory_channel_sku_links AS link
-       JOIN inventory_catalog_external_product_references AS reference
+       LEFT JOIN inventory_catalog_external_product_references AS reference
          ON reference.provider_key = 'tcgplayer' AND reference.external_key = 'sku:' || link.sku_id
        WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer'
          AND link.state = 'matching' AND NOT link.ignored AND link.next_attempt_at <= $2
          AND ${readableSql("link")}
-       ORDER BY link.next_attempt_at, length(link.sku_id), link.sku_id
+       -- The due index alone orders this, so the scan stops at the first SKU that can be read.
+       ORDER BY link.next_attempt_at
        LIMIT 1
        FOR UPDATE OF link SKIP LOCKED`,
       [input.accountId, input.now],
@@ -347,7 +388,41 @@ export async function claimDueChannelSkuLinksForOneProduct(
     const head = first.rows[0];
     if (!head) return [];
     const skuIds = [head.sku_id];
-    if (input.limit > 1) {
+    let candidate: string | null = null;
+    if (head.catalog_item_id === null) {
+      const candidates = await db.query<{ product_id: string }>(
+        `SELECT best.product_id
+         FROM inventory_channel_sku_links AS link
+         CROSS JOIN LATERAL (
+           SELECT substr(product.external_key, 9) AS product_id
+           ${candidatesSql("link")}
+           ORDER BY ${sameSetSql("link")} DESC, length(product.external_key), product.external_key
+           LIMIT 1
+         ) AS best
+         WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.sku_id = $2`,
+        [input.accountId, head.sku_id],
+      );
+      candidate = candidates.rows[0]?.product_id ?? null;
+      // The Catalog mirror changed since the SKU was picked: the next claim sees it as it now is.
+      if (candidate === null) return [];
+    }
+    if (input.limit > 1 && candidate !== null) {
+      const siblings = await db.query<{ sku_id: string }>(
+        `SELECT link.sku_id
+         FROM inventory_channel_sku_links AS link
+         JOIN inventory_channel_sku_links AS head
+           ON head.account_id = link.account_id AND head.provider_key = link.provider_key AND head.sku_id = $3
+         WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.sku_id <> $3
+           AND link.state = 'matching' AND NOT link.ignored AND link.next_attempt_at <= $2
+           AND link.card_key = head.card_key AND link.listing->>'setName' = head.listing->>'setName'
+           AND EXISTS (SELECT 1 ${candidatesSql("link")} AND product.external_key = 'product:' || $4::text)
+         ORDER BY length(link.sku_id), link.sku_id
+         LIMIT $5
+         FOR UPDATE OF link SKIP LOCKED`,
+        [input.accountId, input.now, head.sku_id, candidate, input.limit - 1],
+      );
+      skuIds.push(...siblings.rows.map((row) => row.sku_id));
+    } else if (input.limit > 1) {
       const siblings = await db.query<{ sku_id: string }>(
         `SELECT link.sku_id
          FROM inventory_channel_sku_links AS link
@@ -366,10 +441,10 @@ export async function claimDueChannelSkuLinksForOneProduct(
     const result = await db.query<RawRow>(
       `UPDATE inventory_channel_sku_links AS link
        SET attempts = link.attempts + 1, claim_generation = link.claim_generation + 1,
-         next_attempt_at = $3, updated_at = $4
+         candidate_product_id = $5, next_attempt_at = $3, updated_at = $4
        WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.sku_id = ANY($2::text[])
        RETURNING link.*`,
-      [input.accountId, skuIds, input.leaseUntil, input.now],
+      [input.accountId, skuIds, input.leaseUntil, input.now, candidate],
     );
     return result.rows.map(toRow).sort((left, right) => compareSku(left.skuId, right.skuId));
   });
@@ -384,7 +459,7 @@ export async function hasChannelSkuLinks(db: PgQueryable, accountId: string): Pr
   return result.rows.length > 0;
 }
 
-/** Whether any of the account's SKUs that the Catalog can name is still waiting to be read, due now or later. */
+/** Whether any of the account's SKUs with a product to read is still waiting to be read, due now or later. */
 export async function hasMatchingChannelSkuLinks(db: PgQueryable, accountId: string): Promise<boolean> {
   const result = await db.query(
     `SELECT 1 FROM inventory_channel_sku_links AS link
@@ -887,6 +962,33 @@ export async function deferChannelSkuLink(
 }
 
 /**
+ * The product read for a SKU because the listing resembles its card does not list the SKU, so it is
+ * another card. That product is never read for this SKU again, and the SKU is due at once for the
+ * next card it resembles; with none left it reads as not in the catalog.
+ */
+export async function refuseChannelSkuCandidate(
+  db: PgQueryable,
+  input: Readonly<{
+    accountId: string;
+    skuId: string;
+    revision: number;
+    claimGeneration: number;
+    productId: string;
+    now: string;
+  }>,
+): Promise<boolean> {
+  const result = await db.query(
+    `UPDATE inventory_channel_sku_links
+     SET refused_product_ids = array_append(refused_product_ids, $4::text), candidate_product_id = NULL, attempts = 0,
+       next_attempt_at = $5, claim_generation = claim_generation + 1, revision = revision + 1, updated_at = $5
+     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = $2 AND revision = $3 AND state = 'matching'
+       AND claim_generation = $6 AND candidate_product_id = $4::text`,
+    [input.accountId, input.skuId, input.revision, input.productId, input.now, input.claimGeneration],
+  );
+  return (result.rowCount ?? 0) === 1;
+}
+
+/**
  * Sets a SKU aside or includes it again. A raw statement never moved a SKU set aside on the form
  * question, so including it again while the statement is raw asks about it by itself
  * (`choose-form`) rather than leaving it on an answered question or making it raw unseen. The
@@ -1033,7 +1135,7 @@ export async function seesEveryHeldChannelSku(
 
 /**
  * `awaitingForm` SKUs wait on the one account-level form question and are not in `needsYou`. A
- * matching SKU the Catalog cannot name counts as `excluded`: nothing is being read for it.
+ * matching SKU with no product to read counts as `excluded`: nothing is being read for it.
  */
 export type ChannelSkuLinkCounts = Readonly<{
   matched: number;
@@ -1051,13 +1153,15 @@ export async function countChannelSkuLinks(db: PgQueryable, accountId: string): 
     excluded: string;
     matching: string;
   }>(
-    `SELECT
+    // Materialized, so whether a SKU is readable is worked out once per link.
+    `WITH link AS MATERIALIZED (SELECT ${columns} FROM inventory_channel_sku_links WHERE account_id = $1)
+     SELECT
        count(*) FILTER (WHERE state = 'matched' AND NOT ignored) AS matched,
        count(*) FILTER (WHERE state = 'needs-you' AND reason <> 'confirm-raw-listings' AND NOT ignored) AS needs_you,
        count(*) FILTER (WHERE state = 'needs-you' AND reason = 'confirm-raw-listings' AND NOT ignored) AS awaiting_form,
        count(*) FILTER (WHERE state = 'excluded' OR ignored OR NOT readable) AS excluded,
        count(*) FILTER (WHERE state = 'matching' AND NOT ignored AND readable) AS matching
-     FROM (SELECT ${columns} FROM inventory_channel_sku_links WHERE account_id = $1) AS link`,
+     FROM link`,
     [accountId],
   );
   const row = result.rows[0];

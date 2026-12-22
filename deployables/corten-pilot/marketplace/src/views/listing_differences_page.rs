@@ -41,7 +41,15 @@ pub fn ListingDifferencesPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Differen
                     {p.listing_differences_back(channel)}
                 </a>
                 <h1 class={Title}>{p.listing_differences_title(channel)}</h1>
-                if let Some(at) = &compared { <p class={Muted}>{p.listing_differences_compared(at)}</p> }
+                if let Some(at) = &compared {
+                    <p class={Muted}>
+                        if found.incomplete {
+                            {p.listing_differences_incomplete(pilot::ListingDifferencesIncomplete { at, channel })}
+                        } else {
+                            {p.listing_differences_compared(at)}
+                        }
+                    </p>
+                }
             </header>
             <div role="status">
                 if let Some((saved, words)) = &screen.said {

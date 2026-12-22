@@ -936,7 +936,14 @@ describeDb("Channel Reconciliation guarded production path", () => {
         )
       ).rows;
 
-    expect(await read()).toEqual({ providerKey: "tcgplayer", comparedAt: null, total: 0, otherCount: 0, rows: [] });
+    expect(await read()).toEqual({
+      providerKey: "tcgplayer",
+      comparedAt: null,
+      total: 0,
+      otherCount: 0,
+      incomplete: false,
+      rows: [],
+    });
 
     // On TCGplayer one listing has another price, and another has fewer for sale.
     const edited = fixture.rows.map((row, index) =>
@@ -954,6 +961,7 @@ describeDb("Channel Reconciliation guarded production path", () => {
       comparedAt: expect.stringMatching(/Z$/),
       total: 2,
       otherCount: 0,
+      incomplete: false,
       rows: [
         {
           key: expect.any(String),
@@ -1058,6 +1066,127 @@ describeDb("Channel Reconciliation guarded production path", () => {
     await fixture.run();
     expect(await read()).toMatchObject({ total: 0, rows: [] });
     expect(await deskCounts()).toEqual([]);
+  });
+
+  it("compares every managed listing across pages, and says so when a run stopped partway", async () => {
+    const extra = Array.from({ length: 2_100 }, (_, index) => `bulk-${String(index).padStart(5, "0")}`);
+    let failSecondPage = false;
+    let pagesWritten = 0;
+    let afterFirstPage: (() => Promise<void>) | null = null;
+    const fixture = await materialRuntime(
+      10_000,
+      interceptTransactions(pools.channels, async (sql, phase) => {
+        if (phase !== "before" || !sql.includes("INSERT INTO channel_reconciliation_items")) return;
+        pagesWritten += 1;
+        if (failSecondPage && pagesWritten === 2) throw new Error("Synthetic stop partway through a run.");
+        const change = afterFirstPage;
+        afterFirstPage = null;
+        await change?.();
+      }),
+    );
+    const eventStore = createPostgresEventStore({ pool: pools.channels });
+    for (let start = 0; start < extra.length; start += 10)
+      await Promise.all(
+        extra.slice(start, start + 10).map((name) => seedListing(pools.channels, eventStore, name, fingerprint("5"))),
+      );
+    const extraRows = extra.map((_name, index) => ({
+      ...syntheticLiveRow("10.00"),
+      externalKey: `product:${91_000_000 + index}`,
+    }));
+    await pools.channels.query(
+      `UPDATE channels_channel_listing_links AS link SET external_listing_id=known.external_listing_id
+       FROM unnest($1::text[],$2::text[]) AS known(channel_listing_id,external_listing_id)
+       WHERE link.channel_listing_id=known.channel_listing_id`,
+      [
+        extra.map((name) => `channel-${name}`),
+        extraRows.map((row) => tcgplayerExternalListingId(row.externalKey, row.conditionText)),
+      ],
+    );
+    const rows = [...fixture.source.rows, ...extraRows];
+    fixture.source = {
+      ...fixture.source,
+      rows,
+      sourceAuthority: { kind: "present-rows", collectedCount: rows.length, snapshotRowTotal: rows.length },
+      appliedChannelListingIds: [...fixture.source.appliedChannelListingIds, ...extra.map((name) => `channel-${name}`)],
+    };
+    const read = () => fixture.runtime.readListingDifferences({ accountId: "account-1", connectionId: "connection-1" });
+    const items = async () =>
+      (
+        await pools.channels.query<{ items: number; writes: number }>(
+          "SELECT count(*)::int AS items,sum(revision)::int AS writes FROM channel_reconciliation_items",
+        )
+      ).rows[0];
+
+    // The edited listing sorts after every added one, so only a later page can find it.
+    failSecondPage = true;
+    await fixture.captureCurrent();
+    await expect(fixture.run()).resolves.toMatchObject({ state: "bounded-unknown", clean: false });
+    expect(await items()).toEqual({ items: 1_000, writes: 1_000 });
+    expect(await read()).toMatchObject({ total: 0, incomplete: true });
+
+    failSecondPage = false;
+    await fixture.captureCurrent();
+    await expect(fixture.run()).resolves.toMatchObject({
+      state: "completed",
+      counts: { listingsReconciled: 2_103, inSync: 2_102, foreignEdit: 1, structural: 0, sourceUnavailable: 0 },
+    });
+    expect(await items()).toEqual({ items: 2_103, writes: 2_103 });
+    expect(await read()).toMatchObject({ total: 1, incomplete: false });
+
+    // Nothing changed since, so the next run compares everything again and writes nothing.
+    await fixture.captureCurrent();
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { listingsReconciled: 2_103, foreignEdit: 1 } });
+    expect(await items()).toEqual({ items: 2_103, writes: 2_103 });
+
+    const openListings = async () =>
+      (
+        await pools.channels.query<{ identity: string }>(
+          `SELECT member->>'identity' AS identity FROM channel_reconciliation_state AS run
+           CROSS JOIN LATERAL jsonb_array_elements(run.drift_generation->'members') AS member
+           WHERE member->>'settlement'='open' AND member->>'identity' LIKE 'listing:%'`,
+        )
+      ).rows.map((row) => row.identity);
+    const linkTo = (channelListingId: string, row: (typeof extraRows)[number]) =>
+      pools.channels.query(
+        "UPDATE channels_channel_listing_links SET external_listing_id=$2 WHERE channel_listing_id=$1",
+        [channelListingId, tcgplayerExternalListingId(row.externalKey, row.conditionText)],
+      );
+
+    // Links that change while a run is between pages wait for the next run: a listing now sharing another's row is
+    // not compared with it, and one Chase Sets just stopped managing keeps its difference.
+    afterFirstPage = async () => {
+      await linkTo("channel-bulk-02000", extraRows[0]!);
+      await pools.channels.query(
+        "UPDATE channels_channel_listing_links SET last_desired_intent='delist',publish_state='delisted' WHERE channel_listing_id='channel-foreign'",
+      );
+    };
+    await fixture.captureCurrent();
+    await expect(fixture.run()).resolves.toMatchObject({
+      clean: false,
+      counts: { listingsReconciled: 2_102, inSync: 2_101, foreignEdit: 0, structural: 0, sourceUnavailable: 1 },
+    });
+    expect(await openListings()).toEqual(["listing:channel-foreign"]);
+    expect(await read()).toMatchObject({ incomplete: true });
+
+    await linkTo("channel-bulk-02000", extraRows[2_000]!);
+    await fixture.captureCurrent();
+    await expect(fixture.run()).resolves.toMatchObject({
+      counts: { listingsReconciled: 2_102, foreignEdit: 0, sourceUnavailable: 0 },
+    });
+    expect(await openListings()).toEqual([]);
+  }, 120_000);
+
+  it("compares nothing and says so when a seller manages more listings than a run may cover", async () => {
+    const fixture = await materialRuntime(2);
+    await fixture.captureCurrent();
+    await expect(fixture.run()).resolves.toMatchObject({
+      state: "bounded-unknown",
+      clean: false,
+      counts: { listingsReconciled: 0, foreignEdit: 0, sourceUnavailable: 1 },
+    });
+    await expect(
+      fixture.runtime.readListingDifferences({ accountId: "account-1", connectionId: "connection-1" }),
+    ).resolves.toMatchObject({ total: 0, incomplete: true });
   });
 
   it("N2 installed reader ignores unreferenced closed finding history", async () => {
@@ -5968,7 +6097,10 @@ async function seedConnectionLifecycle(at: Date) {
   });
 }
 
-async function materialRuntime(maxListingsPerRun = CHANNEL_RECONCILIATION_POLICY_FALLBACK.maxListingsPerRun) {
+async function materialRuntime(
+  maxListingsPerRun = CHANNEL_RECONCILIATION_POLICY_FALLBACK.maxListingsPerRun,
+  db: PgTransactionalPool = pools.channels,
+) {
   await seedConnectionAndListings(pools.channels, "tcgplayer");
   const names = ["repairable", "foreign", "structural"];
   const rows = names.map((_name, index) => ({
@@ -5992,6 +6124,7 @@ async function materialRuntime(maxListingsPerRun = CHANNEL_RECONCILIATION_POLICY
   let snapshotGeneration = 0;
   let held = false;
   const runtime = s5Runtime({
+    db,
     readClaimedChannelState: async () => source,
     resolvePolicy: async () => ({
       value: { ...CHANNEL_RECONCILIATION_POLICY_FALLBACK, maxListingsPerRun },
@@ -6669,67 +6802,38 @@ async function seedConnectionAndListings(db: PgTransactionalPool, providerKey = 
     ["repairable", "1"],
     ["foreign", "2"],
     ["structural", "3"],
-  ] as const) {
-    const channelListingId = `channel-${name}`;
-    const listingId = `listing-${name}`;
-    const externalListingId = `external-${name}`;
-    const desiredStateHash = fingerprint(hash);
-    const draft = {
-      channelListingId,
-      listingRevision: 7,
-      title: name,
-      description: "synthetic",
-      categoryKey: "category",
-      conditionKey: "condition",
-      price: { amountMinor: 1_000, currency: "USD" },
-      quantity: 2,
-      attributes: [],
-    };
-    await eventStore.appendToStream({
-      streamId: `channels.channel-listing-${channelListingId}`,
-      expectedVersion: "no_stream",
-      context,
-      events: [
-        {
-          eventType: "channels.channel-listing.desired-state-changed",
-          payload: {
-            connectionId: "connection-1",
-            channelListingId,
-            listingId,
-            listingRevision: 7,
-            desiredStateSequence: 1,
-            desiredStateHash,
-            intent: "update",
-            draft,
-          },
-        },
-      ],
-    });
-    await db.query(
-      `INSERT INTO channels_listing_publication_facts
-         (listing_id,account_id,inventory_item_id,catalog_item_id,price_amount,price_currency_code,quantity_cap,
-          selected_options,selected_option_key,listing_status,updated_at,listing_stream_version)
-       VALUES ($1,'account-1',$2,$3,'10.00','USD',2,'[]'::jsonb,'key','active',now(),1)`,
-      [listingId, `item-${name}`, `catalog-${name}`],
-    );
-    await db.query(
-      `INSERT INTO channels_inventory_item_facts
-         (item_id,account_id,catalog_item_id,storage_location_id,total_quantity,updated_at,item_stream_version)
-       VALUES ($1,'account-1',$2,'location-1',2,now(),1)`,
-      [`item-${name}`, `catalog-${name}`],
-    );
-    await db.query(
-      `INSERT INTO channels_channel_listing_links
-         (connection_id,listing_id,channel_listing_id,external_listing_id,external_offer_id,
-          last_desired_state_sequence,last_desired_listing_revision,last_desired_state_hash,last_desired_intent,
-          last_desired_payload,last_pushed_listing_revision,publish_state,updated_at,last_stream_version)
-       VALUES ('connection-1',$1,$2,$3,NULL,1,7,$4,'update',$5::jsonb,6,'published',now(),1)`,
-      [
-        listingId,
-        channelListingId,
-        externalListingId,
-        desiredStateHash,
-        JSON.stringify({
+  ] as const)
+    await seedListing(db, eventStore, name, fingerprint(hash));
+}
+
+async function seedListing(
+  db: PgTransactionalPool,
+  eventStore: ReturnType<typeof createPostgresEventStore>,
+  name: string,
+  desiredStateHash: string,
+) {
+  const channelListingId = `channel-${name}`;
+  const listingId = `listing-${name}`;
+  const externalListingId = `external-${name}`;
+  const draft = {
+    channelListingId,
+    listingRevision: 7,
+    title: name,
+    description: "synthetic",
+    categoryKey: "category",
+    conditionKey: "condition",
+    price: { amountMinor: 1_000, currency: "USD" },
+    quantity: 2,
+    attributes: [],
+  };
+  await eventStore.appendToStream({
+    streamId: `channels.channel-listing-${channelListingId}`,
+    expectedVersion: "no_stream",
+    context,
+    events: [
+      {
+        eventType: "channels.channel-listing.desired-state-changed",
+        payload: {
           connectionId: "connection-1",
           channelListingId,
           listingId,
@@ -6738,10 +6842,46 @@ async function seedConnectionAndListings(db: PgTransactionalPool, providerKey = 
           desiredStateHash,
           intent: "update",
           draft,
-        }),
-      ],
-    );
-  }
+        },
+      },
+    ],
+  });
+  await db.query(
+    `INSERT INTO channels_listing_publication_facts
+         (listing_id,account_id,inventory_item_id,catalog_item_id,price_amount,price_currency_code,quantity_cap,
+          selected_options,selected_option_key,listing_status,updated_at,listing_stream_version)
+       VALUES ($1,'account-1',$2,$3,'10.00','USD',2,'[]'::jsonb,'key','active',now(),1)`,
+    [listingId, `item-${name}`, `catalog-${name}`],
+  );
+  await db.query(
+    `INSERT INTO channels_inventory_item_facts
+         (item_id,account_id,catalog_item_id,storage_location_id,total_quantity,updated_at,item_stream_version)
+       VALUES ($1,'account-1',$2,'location-1',2,now(),1)`,
+    [`item-${name}`, `catalog-${name}`],
+  );
+  await db.query(
+    `INSERT INTO channels_channel_listing_links
+         (connection_id,listing_id,channel_listing_id,external_listing_id,external_offer_id,
+          last_desired_state_sequence,last_desired_listing_revision,last_desired_state_hash,last_desired_intent,
+          last_desired_payload,last_pushed_listing_revision,publish_state,updated_at,last_stream_version)
+       VALUES ('connection-1',$1,$2,$3,NULL,1,7,$4,'update',$5::jsonb,6,'published',now(),1)`,
+    [
+      listingId,
+      channelListingId,
+      externalListingId,
+      desiredStateHash,
+      JSON.stringify({
+        connectionId: "connection-1",
+        channelListingId,
+        listingId,
+        listingRevision: 7,
+        desiredStateSequence: 1,
+        desiredStateHash,
+        intent: "update",
+        draft,
+      }),
+    ],
+  );
 }
 
 async function moveExpectedForeignMaterial(db: PgTransactionalPool) {

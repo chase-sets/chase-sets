@@ -9,6 +9,7 @@ import {
   type SettledListingDifferences,
 } from "../domain/contracts";
 import { listingDifferenceKey, parseListingDifferenceKey } from "../domain/differences";
+import { openListingDifferenceKeeper, retainDriftGeneration, type DriftGenerationMember } from "../domain/generation";
 
 const identity = {
   channelListingId: "chl_01.with.dots",
@@ -37,12 +38,41 @@ describe("listing difference keys", () => {
   });
 });
 
+describe("open listing differences a run keeps", () => {
+  const open = (identity: string): DriftGenerationMember => ({
+    identity,
+    kind: "foreign-edit",
+    expectedFingerprint: "a".repeat(64),
+    observedFingerprint: "b".repeat(64),
+    settlement: "open",
+    decisionRevision: 0,
+    recoveryRequested: false,
+  });
+  const kept = (previous: readonly DriftGenerationMember[], found: readonly string[], limit: number) =>
+    found.filter(openListingDifferenceKeeper(retainDriftGeneration(null, previous, false, true), limit));
+
+  it("takes new ones only while they fit", () => {
+    expect(kept([], ["listing:1", "listing:2", "listing:3"], 2)).toEqual(["listing:1", "listing:2"]);
+  });
+
+  it("never drops one the seller already has for a new one found first", () => {
+    expect(
+      kept([open("listing:8"), open("listing:9")], ["listing:1", "listing:2", "listing:8", "listing:9"], 3),
+    ).toEqual(["listing:1", "listing:8", "listing:9"]);
+  });
+
+  it("does not count findings that are not listing differences", () => {
+    expect(kept([open("finding:sale-1")], ["listing:1", "listing:2"], 1)).toEqual(["listing:1"]);
+  });
+});
+
 describe("listing difference routes", () => {
   const differences: ListingDifferences = {
     providerKey: "tcgplayer",
     comparedAt: "2026-12-22T12:00:00.000Z",
     total: 0,
     otherCount: 0,
+    incomplete: false,
     rows: [],
   };
 

@@ -24,12 +24,13 @@ pub const CONNECTION_STATUS_SQL: &str = r#"UPDATE channels_connection_facts SET 
      WHERE connection_id=$1 AND connection_stream_version < $4"#;
 /// A connection's publication settings.
 pub const SETTINGS_SQL: &str = r#"INSERT INTO channels_connection_publication_settings
-           (connection_id,title_prefix,title_suffix,description_footer,category_allowlist,excluded_listing_ids,publish_quantity_cap,low_stock_withhold_units,updated_at,last_stream_version)
-         VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8,$9,$10)
+           (connection_id,title_prefix,title_suffix,description_footer,category_allowlist,excluded_listing_ids,publish_quantity_cap,low_stock_withhold_units,price_increase_percent,updated_at,last_stream_version)
+         VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8,$9,$10,$11)
          ON CONFLICT (connection_id) DO UPDATE SET title_prefix=EXCLUDED.title_prefix,title_suffix=EXCLUDED.title_suffix,
            description_footer=EXCLUDED.description_footer,category_allowlist=EXCLUDED.category_allowlist,
            excluded_listing_ids=EXCLUDED.excluded_listing_ids,publish_quantity_cap=EXCLUDED.publish_quantity_cap,
-           low_stock_withhold_units=EXCLUDED.low_stock_withhold_units,updated_at=EXCLUDED.updated_at,
+           low_stock_withhold_units=EXCLUDED.low_stock_withhold_units,
+           price_increase_percent=EXCLUDED.price_increase_percent,updated_at=EXCLUDED.updated_at,
            last_stream_version=EXCLUDED.last_stream_version
          WHERE channels_connection_publication_settings.last_stream_version < EXCLUDED.last_stream_version"#;
 /// A connection's shipped message settings.
@@ -196,6 +197,7 @@ pub(crate) fn plan(row: &Fact, kind: &str, data: &Members) -> Result<Vec<Stateme
                     stringified(&settings, "excludedListingIds"),
                     bind(&settings, "publishQuantityCap")?,
                     bind(&settings, "lowStockWithholdUnits")?,
+                    bind(&settings, "priceIncreasePercent")?,
                 ],
             )
         }

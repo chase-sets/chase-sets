@@ -137,6 +137,7 @@ function detail(items: readonly ChannelPublicationBlockedListing[], total: numbe
       excludedListingIds: [],
       publishQuantityCap: null,
       lowStockWithholdUnits: null,
+      priceIncreasePercent: null,
     },
     shippedMessage: {
       enabled: true,

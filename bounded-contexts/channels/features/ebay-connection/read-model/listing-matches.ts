@@ -1,10 +1,12 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { centsToMoneyAmount, moneyToCents } from "@chase-sets/primitives/money";
 import {
   deriveChannelPublishQuantity,
   CHANNEL_STOCK_ALLOCATION_BUFFER_POLICY_FALLBACK,
   type ChannelStockAllocationBufferPolicyValue,
   type ChannelStockAllocationFacts,
 } from "../../listing-composition/domain/allocation";
+import { applyChannelPriceIncrease } from "../../listing-composition/domain/price-increase";
 
 import { EbaySetupError } from "../domain/setup-material";
 import type { Stock, Scan, EbayOffer } from "../domain/listing-matches";
@@ -28,6 +30,7 @@ export async function matchingStock(
       partitions: ChannelStockAllocationFacts["partitions"] | null;
       cap: number | null;
       withhold: number | null;
+      increase: number | null;
     }
   >(
     `SELECT l.listing_id AS "listingId", i.item_id AS "itemId", r.external_key AS product,
@@ -35,7 +38,8 @@ export async function matchingStock(
        pairs."merchantLocationKey" AS location, m.target_key AS condition, l.graded_card IS NOT NULL AS graded,
        l.graded_card->>'certificationNumber' AS certificate,
        i.total_quantity AS quantity, CASE WHEN l.price_currency_code='USD' THEN l.price_amount END AS "priceUsd",
-       l.item_title AS title, l.item_subtitle AS subtitle, a.mode, a.partitions, settings.publish_quantity_cap AS cap, settings.low_stock_withhold_units AS withhold
+       l.item_title AS title, l.item_subtitle AS subtitle, a.mode, a.partitions, settings.publish_quantity_cap AS cap, settings.low_stock_withhold_units AS withhold,
+       settings.price_increase_percent AS increase
      FROM channels_listing_publication_facts l
      JOIN channels_inventory_item_facts i ON i.item_id=l.inventory_item_id AND i.account_id=l.account_id
        AND i.catalog_item_id=l.catalog_item_id
@@ -59,8 +63,13 @@ export async function matchingStock(
     [accountId, setup.connectionId, JSON.stringify(setup.locationPairs), products, skus],
   );
   if (rows.length > 5000) throw new EbaySetupError("incomplete");
-  return rows.map(({ mode, partitions, cap, withhold, ...row }) => ({
+  return rows.map(({ mode, partitions, cap, withhold, increase, ...row }) => ({
     ...row,
+    // What the listing would be published at here, so the review counts a raised price as a change.
+    priceUsd:
+      row.priceUsd === null || increase === null
+        ? row.priceUsd
+        : centsToMoneyAmount(applyChannelPriceIncrease(Number(moneyToCents(row.priceUsd)), increase)),
     publishQuantity: deriveChannelPublishQuantity({
       available: row.quantity,
       listingQuantityCap: row.quantity,

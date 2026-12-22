@@ -30,6 +30,7 @@ import {
 } from "../read-model/queries";
 import {
   buildCatalogMergeCandidatesFromObservations,
+  catalogMergeCandidateFingerprint,
   catalogMergeCandidateIdForFingerprint,
   type CatalogMergeCandidateMatchBatch,
 } from "./promotion/catalog-merge-candidate-matcher";
@@ -282,7 +283,11 @@ export function createSourceObservationMergeCandidateRuntime({
     }
 
     // A stream that already continues a re-keyed identity keeps it, before any terminal replay check.
-    completeGenerated = continueEstablishedCandidateStreams(completeGenerated, loaded, incomingScopeIds);
+    completeGenerated = continueEstablishedCandidateStreams(
+      continueUnnamedCandidates(completeGenerated, loaded),
+      loaded,
+      incomingScopeIds,
+    );
 
     const preservedIds = new Set<string>();
     const reviewedEvidenceChangedCandidateIds: string[] = [];
@@ -894,6 +899,61 @@ export class CatalogMergeCandidateRekeyRefusal extends Error {
 }
 
 type LoadedCandidateStates = ReadonlyMap<string, Readonly<{ state: CatalogMergeCandidateState; version: number }>>;
+
+/**
+ * A sealed product recorded before its name was part of its identity keeps that identity while its
+ * candidate still holds one product. Later imports then refresh it or replay its decision as before,
+ * whatever its review status, and are not a re-key that could refuse the whole scope. An import that
+ * brings none of its members still finds it by name, so a second provider's record of a promoted
+ * product does not start another candidate. A candidate whose members now belong to several products
+ * is left to the re-key rules, and two products that would continue one candidate refuse before any write.
+ */
+function continueUnnamedCandidates(
+  batch: CatalogMergeCandidateMatchBatch,
+  loaded: LoadedCandidateStates,
+): CatalogMergeCandidateMatchBatch {
+  const ownerByMember = new Map(
+    batch.candidates.flatMap((candidate) =>
+      candidate.snapshot.membership.map((member) => [member.observationId, candidate.candidateId] as const),
+    ),
+  );
+  const heldByFingerprint = new Map<string, CatalogMergeCandidateReviewSnapshot[]>();
+  for (const { state } of loaded.values()) {
+    if (state.snapshot && state.snapshot.membership.length > 0) {
+      const { identityFingerprint } = state.snapshot;
+      heldByFingerprint.set(identityFingerprint, [
+        ...(heldByFingerprint.get(identityFingerprint) ?? []),
+        state.snapshot,
+      ]);
+    }
+  }
+  const candidates = batch.candidates.map((candidate) => {
+    const identityFingerprint = catalogMergeCandidateFingerprint(candidate.snapshot.identity, null);
+    if (candidate.snapshot.identityFingerprint === identityFingerprint) {
+      return candidate;
+    }
+    const held = heldByFingerprint.get(identityFingerprint) ?? [];
+    const owners = new Set(
+      held.flatMap(({ membership }) => membership.flatMap((member) => ownerByMember.get(member.observationId) ?? [])),
+    );
+    const sameProduct =
+      owners.size === 0
+        ? held.some(
+            ({ identity, proposedCatalogItemFacts: { name } }) =>
+              typeof name === "string" &&
+              catalogMergeCandidateFingerprint(identity, name) === candidate.snapshot.identityFingerprint,
+          )
+        : owners.size === 1 && owners.has(candidate.candidateId);
+    return sameProduct
+      ? {
+          candidateId: catalogMergeCandidateIdForFingerprint(identityFingerprint),
+          snapshot: { ...candidate.snapshot, identityFingerprint },
+        }
+      : candidate;
+  });
+  assertUniqueCandidateIds(candidates);
+  return { ...batch, candidates: candidates.sort((left, right) => left.candidateId.localeCompare(right.candidateId)) };
+}
 
 /**
  * A candidate refreshed in place after a re-key keeps its original stream while its snapshot

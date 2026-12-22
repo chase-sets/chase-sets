@@ -1,4 +1,9 @@
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
+import { cardKeySql } from "./card-key";
+
+const linkCardKey = `card_key text GENERATED ALWAYS AS ${cardKeySql("listing->>'productName'", "listing->>'number'")} STORED`;
+const linkCandidateProduct = "candidate_product_id text NULL";
+const linkRefusedProducts = "refused_product_ids text[] NOT NULL DEFAULT '{}'";
 
 /**
  * Account-scoped links from a seller's channel SKU to one exact Catalog Product. A link is the
@@ -11,7 +16,9 @@ import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
  * their dated account-level statement that their listings are raw cards); `raw_candidate` is the
  * Product a SKU held on that statement becomes once the seller makes it. `seller_marked_slab` records
  * that the seller once said this SKU is a graded slab; it survives changed listing evidence, so the
- * SKU is asked about again and never defaults to raw.
+ * SKU is asked about again and never defaults to raw. `card_key` names the Catalog cards the listing
+ * resembles, whose TCGplayer products the connector may read to find the SKU; `candidate_product_id`
+ * is the one the current claim reads, and `refused_product_ids` are those that do not list the SKU.
  */
 const channelSkuLinkTable = `CREATE TABLE IF NOT EXISTS inventory_channel_sku_links (
   account_id text NOT NULL,
@@ -38,6 +45,9 @@ const channelSkuLinkTable = `CREATE TABLE IF NOT EXISTS inventory_channel_sku_li
   next_attempt_at timestamptz NOT NULL,
   revision bigint NOT NULL DEFAULT 1 CHECK (revision >= 1),
   updated_at timestamptz NOT NULL,
+  ${linkCardKey},
+  ${linkCandidateProduct},
+  ${linkRefusedProducts},
   PRIMARY KEY (account_id, provider_key, sku_id),
   CHECK (state <> 'matched' OR (catalog_item_id IS NOT NULL AND product_id IS NOT NULL)),
   CHECK ((state IN ('needs-you', 'excluded')) = (reason IS NOT NULL)),
@@ -145,5 +155,23 @@ export const inventoryChannelSkuLinkSchemaMigrations: readonly BcSchemaMigration
     migrationId: "20261215_inventory_channel_sku_listing_marks",
     description: "Record the newest channel export that opened SKU links, so an older export cannot reopen them.",
     statements: [channelSkuListingMarkTable],
+  },
+  {
+    migrationId: "20261222_inventory_channel_sku_link_candidates",
+    description:
+      "Key channel SKU links by the card they resemble, and record which TCGplayer product a claim reads and which do not list the SKU.",
+    statements: [
+      "SET LOCAL lock_timeout = '5s'",
+      `ALTER TABLE inventory_channel_sku_links ADD COLUMN IF NOT EXISTS ${linkCardKey},
+  ADD COLUMN IF NOT EXISTS ${linkCandidateProduct}, ADD COLUMN IF NOT EXISTS ${linkRefusedProducts}`,
+    ],
+  },
+  {
+    migrationId: "20261222_inventory_catalog_items_card_key_idx",
+    description: "Find the Catalog cards a channel SKU link resembles.",
+    statements: [
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS inventory_catalog_items_card_key_idx
+  ON inventory_catalog_items (${cardKeySql("title", "card_number")})`,
+    ],
   },
 ];
