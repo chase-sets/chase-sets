@@ -11,8 +11,9 @@ order 32), both under the group lease
 runner's `run_group_fenced`, `recover_group_fenced` and `retry_group_fenced`. Its
 settings are checked against the worker graph and `context.json`, and the
 incumbent's sources are pinned by length and hash. The native host registers the
-group as `repricing-signal`, off unless a worker selects it. This crate has no
-grant, readiness, wake, session or serving change.
+group as `repricing-signal`, off unless a worker selects it, and serves it only
+with the commit wake decision for Pricing. This crate has no grant, readiness,
+session or serving change.
 
 Each fact applies in a transaction of its own and queues at most one durable
 `repricing-evaluation` job, `repricing-evaluation:<event id>`:

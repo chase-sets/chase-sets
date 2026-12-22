@@ -568,10 +568,16 @@ fn a_case_that_moved_on_is_refused_or_kept() {
         after(&history).unwrap()[0].1["status"],
         json!("waiting-on-buyer")
     );
-    for item in [json!(null), json!("item"), json!({ "satisfiedAt": null })] {
+    let listing = |item: Value| {
         let opened = with(all[0].1.clone(), json!({ "checklist": [item] }));
-        assert_eq!(after(&[(OPENED, opened)]), Err(Stop::Shape));
+        after(&[(OPENED, opened)])
+    };
+    for item in [json!(null), json!({ "satisfiedAt": null })] {
+        assert_eq!(listing(item), Err(Stop::Shape));
     }
+    // Any other item has no `satisfiedAt` that is null, and is kept.
+    let kept = listing(json!("item")).unwrap();
+    assert_eq!(kept[0].1["updatedChecklist"], json!(["item"]));
 }
 
 #[test]
