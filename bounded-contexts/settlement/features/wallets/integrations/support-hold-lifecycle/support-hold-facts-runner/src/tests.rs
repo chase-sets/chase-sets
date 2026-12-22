@@ -147,7 +147,12 @@ fn the_rules_are_the_incumbent_text() {
             "",
             0x9c98_d2ec_4968_0746,
         ),
-        (include_str!("../../support-hold-lifecycle.ts"), "", "", 0xb1c1_0f98_e96a_66a0),
+        (
+            include_str!("../../support-hold-lifecycle.ts"),
+            "",
+            "",
+            0xb1c1_0f98_e96a_66a0,
+        ),
         (
             include_str!("../../../support-source/support-source-projection.ts"),
             "export function createSettlementSupportHoldId(",
@@ -254,10 +259,7 @@ fn a_refund_consumes_the_hold_and_any_other_resolution_releases_it() {
         );
     }
     for unread in [Value::Null, json!(5), json!(["full-refund"])] {
-        assert_eq!(
-            decided(&[placed()], &resolution(unread)),
-            Err(Stop::Poison)
-        );
+        assert_eq!(decided(&[placed()], &resolution(unread)), Err(Stop::Poison));
     }
 }
 
@@ -299,10 +301,7 @@ fn an_end_without_an_active_hold_decides_nothing() {
         assert_eq!(command(&resolved(Value::Null)), Err(Stop::Poison));
     }
     let payload = json!({ "supportRequestId": "sup_1" });
-    assert_eq!(
-        command(&fact(REQUEST_RESOLVED, payload)),
-        Err(Stop::Poison)
-    );
+    assert_eq!(command(&fact(REQUEST_RESOLVED, payload)), Err(Stop::Poison));
 }
 
 /// A later placed fact is the routing an end carries, as it stands.
@@ -370,21 +369,17 @@ fn a_time_is_kept_as_it_stands_or_refused() {
         let (_, payload) = decided(&[placed()], &closed(json!(kept))).unwrap().unwrap();
         assert_eq!(payload["occurredAt"], json!(kept));
     }
-    for refused in [
-        Value::Null,
-        json!(true),
-        json!({}),
-        json!(""),
-        json!("  "),
-    ] {
-        assert_eq!(
-            decided(&[placed()], &closed(refused)),
-            Err(Stop::Poison)
-        );
+    for refused in [Value::Null, json!(true), json!({}), json!(""), json!("  ")] {
+        assert_eq!(decided(&[placed()], &closed(refused)), Err(Stop::Poison));
     }
     let absent = fact(REQUEST_CLOSED, json!({ "supportRequestId": "sup_1" }));
     assert_eq!(decided(&[placed()], &absent), Err(Stop::Poison));
-    for stalled in [json!(5), json!([AT]), json!("2 Dec 2026"), json!("2026-12-01")] {
+    for stalled in [
+        json!(5),
+        json!([AT]),
+        json!("2 Dec 2026"),
+        json!("2026-12-01"),
+    ] {
         assert_eq!(decided(&[placed()], &closed(stalled)), Err(Stop::Time));
     }
     // A blank member throws before the time is read.

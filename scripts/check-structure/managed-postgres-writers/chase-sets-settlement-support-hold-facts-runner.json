@@ -3,9 +3,9 @@
   "holds": "Binds Settlement's support hold facts to the shared runner, which appends the fact each step of a case decides.",
   "manifest": "cefeedce6f86b79b4a479554cc4193432625224535f2eb05fa2a78fd7084c2c9",
   "consumers": {
-    "examples/settlement_support_hold_facts_runner_parity.rs": "edc5a705caec49dff8942545105edccbb7c469224e716f24b86e62742c851c15",
+    "examples/settlement_support_hold_facts_runner_parity.rs": "fcdd8c9e59f64c6855ec0ef38f86cca348e6650a0c52a77bdd67e89a7c98c432",
     "src/lib.rs": "ff619f27e254b1e83394fb2a56c6d2632e5564d40c3387d6e81b59f2ee71f3ee",
     "src/postgres.rs": "b6a89f73647398c12ef397b8e69c3df6eadd61ac2bcc2c8af82897ddd839eea4",
-    "src/tests.rs": "9c26359800769fd9dbd2e2cb43bbc363a605086bfc31142b777af368c4792d03"
+    "src/tests.rs": "b38edb4cca90f107e66779c3a8fcb54cd90c09bc8a25c9e598b4041696466bae"
   }
 }

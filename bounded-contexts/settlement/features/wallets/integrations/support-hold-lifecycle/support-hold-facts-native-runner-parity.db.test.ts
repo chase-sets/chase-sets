@@ -839,7 +839,41 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        "a=applied 17 16",
+        "b-placed=applied 18 1",
+        "b-incumbent=2",
+        "b-native=applied 22 2",
+        "w=applied 25 3",
+        "f-placed=applied 26 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 26 0",
+        "g-steps=reset,completed",
+        "g-after=applied 26 0",
+        "i-raced=applied 27 1",
+        "i-again=applied 27 0",
+        "j-refused=page refused",
+        "j-again=applied 28 1",
+        "s-placed=applied 29 1",
+        "s-time=page refused",
+        "s-data=source refused",
+        "s-data-incumbent=stalled",
+        "s-mended=applied 31 2",
+        "d=applied 44 13",
+        'd-blocked=[["q1",1],["q2",0],["q3",0],["q4",0],["q5",0],["q6",0],["q7",0],["q8",0],["q9",0]]',
+        "d-retry=still blocked",
+        "d-retry-incumbent=still-blocked",
+        "d-retry-none=already resolved",
+        "d-late=resolved",
+        "d-late-incumbent=resolved",
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'settlement.settlement-support-hold-lifecycle-projection' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       listener.release();
       await closeMultiContextTestPools(pools);
