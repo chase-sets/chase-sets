@@ -1633,6 +1633,8 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
         } else {
             "fulfillment=fulfillment_db.fulfillment.fulfillment_role@localhost:5433 ".into()
         };
+        let mut events = replay.event_types.to_vec();
+        events.sort_unstable();
         assert_eq!(
             fingerprint("build-1", group.replay, &setting, &binding).unwrap(),
             format!(
@@ -1644,7 +1646,7 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
                 replay.projection,
                 replay.checkpoint,
                 replay.lease,
-                replay.event_types.join(","),
+                events.join(","),
             )
         );
     }
