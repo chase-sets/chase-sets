@@ -291,6 +291,9 @@
       "@chase-sets/design-system/motion/primitives": [
         "./packages/design-system/src/motion/primitives.tsx"
       ],
+      "@chase-sets/design-system/motion/react-router": [
+        "./packages/design-system/src/motion/react-router.tsx"
+      ],
       "@chase-sets/design-system/navigation": [
         "./packages/design-system/src/components/actions/navigation.tsx"
       ],
