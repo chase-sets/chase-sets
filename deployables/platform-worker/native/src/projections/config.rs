@@ -46,8 +46,9 @@ pub struct Picker {
 /// A registered shared group the worker configured, and its private socket. The
 /// host then holds the bindings of the contexts its replay contract names. A
 /// group that reads the marketplace indexing decision comes with it; any other
-/// is `false` and attests none. A reaction comes with whether its appends notify
-/// the wake relay; any other group is `false`.
+/// is `false` and attests none. A group that appends (a reaction, or a projection
+/// that signals) comes with whether its appends notify the wake relay; any other
+/// group is `false`.
 pub struct Shared {
     pub group: &'static Group,
     pub socket: String,
@@ -231,9 +232,9 @@ impl Config {
         for group in GROUPS {
             let socket = get(&shared::socket_variable(group.name));
             let indexing = get(&shared::indexing_variable(group.name));
-            // So does a reaction's wake decision.
+            // So does the wake decision of a group that appends.
             let wakes = get(&shared::wakes_variable(group.name));
-            let wakes = decision(socket.clone(), wakes, group.reaction).ok()?;
+            let wakes = decision(socket.clone(), wakes, group.appends()).ok()?;
             if let Some((socket, indexing)) = decision(socket, indexing, group.indexing).ok()? {
                 shared.push(Shared {
                     group,
@@ -394,7 +395,7 @@ impl Config {
             .map(|s| s.socket.as_str())
     }
 
-    /// The contexts a selected reaction appends to whose appends notify the wake
+    /// The contexts a selected group appends to whose appends notify the wake
     /// relay, each once.
     pub fn commit_wakes(&self) -> Vec<String> {
         let mut contexts: Vec<String> = Vec::new();

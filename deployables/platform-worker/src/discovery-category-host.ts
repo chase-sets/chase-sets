@@ -14,6 +14,7 @@ import {
   isNativeSharedGroupName,
   NATIVE_SHARED_GROUPS,
   sharedGroupIndexingVariable,
+  sharedGroupAppends,
   sharedGroupReacts,
   sharedGroupReadsIndexing,
   sharedGroupSocketVariable,
@@ -440,7 +441,7 @@ export type CommitWakes = (contextName: string) => boolean;
  * setting, the picker socket with its Collections binding and each selected
  * shared group's socket with the bindings of the contexts it reads and writes,
  * the worker's marketplace indexing decision for a group that reads it, and
- * whether a reaction's appends notify the wake relay), its bindings and the CA selectors, nothing else.
+ * whether an appending group's appends notify the wake relay), its bindings and the CA selectors, nothing else.
  */
 export function categoryHostEnvironment(
   socket: string,
@@ -468,8 +469,8 @@ export function categoryHostEnvironment(
       if (indexing === undefined) refused();
       env[sharedGroupIndexingVariable(name)] = indexing ? "on" : "off";
     }
-    // Likewise a reaction, with whether its target's appends notify the relay.
-    if (sharedGroupReacts(name)) {
+    // Likewise a group that appends, with whether its target's appends notify the relay.
+    if (sharedGroupAppends(name)) {
       if (!commitWakes) refused();
       env[sharedGroupWakesVariable(name)] = commitWakes(NATIVE_SHARED_GROUPS[name].targetContextName) ? "on" : "off";
     }
@@ -536,7 +537,7 @@ export type DiscoveryCategoryHostOptions = Readonly<{
    * required when a selected group reads it.
    */
   indexing?: boolean;
-  /** Which contexts' appends notify the wake relay; required when a selected group is a reaction. */
+  /** Which contexts' appends notify the wake relay; required when a selected group appends. */
   commitWakes?: CommitWakes;
   /** A development stack's own host build and Postgres CA (see loadDiscoveryLocalHost). */
   local?: DiscoveryLocalHost;
@@ -608,7 +609,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   const targets = categoryHostTargets(options.urls, picking, shared, options.environment ?? process.env);
   const indexing = options.indexing;
   if (indexing === undefined && shared.some(sharedGroupReadsIndexing)) refused();
-  if (!options.commitWakes && shared.some(sharedGroupReacts)) refused();
+  if (!options.commitWakes && shared.some(sharedGroupAppends)) refused();
   // What each indexing group's host attests, so its dispatcher never trusts a pass
   // computed under another decision.
   const setting = (name: NativeSharedGroupName): GroupHostSetting | undefined =>
@@ -1627,7 +1628,7 @@ export async function startDiscoveryCategoryNative(
      * that reads it (the market group).
      */
     indexing?: boolean;
-    /** Which contexts' appends notify the wake relay, for a reaction's host. */
+    /** Which contexts' appends notify the wake relay, for the host of a group that appends. */
     commitWakes?: CommitWakes;
     /** A development stack's own host and CA; absent for every deployed worker. */
     local?: DiscoveryLocalHost;
@@ -1666,14 +1667,14 @@ export async function startDiscoveryCategoryNative(
       });
     shared = shared.filter((name) => !sharedGroupReadsIndexing(name));
   }
-  // So is a reaction only with the wake decision its appends follow.
-  if (!input.commitWakes && shared.some(sharedGroupReacts)) {
-    for (const name of shared.filter(sharedGroupReacts))
+  // So is a group that appends only with the wake decision its appends follow.
+  if (!input.commitWakes && shared.some(sharedGroupAppends)) {
+    for (const name of shared.filter(sharedGroupAppends))
       input.logger.error("Native group wake decision missing at boot; the TypeScript runner keeps the group.", {
         type: `discovery-${name}-host.boot_refused`,
         stage: "host",
       });
-    shared = shared.filter((name) => !sharedGroupReacts(name));
+    shared = shared.filter((name) => !sharedGroupAppends(name));
   }
   if ((picker || shared.length > 0) && !input.local) {
     const accepted = (withPicker: boolean, groups: readonly NativeSharedGroupName[]) => {

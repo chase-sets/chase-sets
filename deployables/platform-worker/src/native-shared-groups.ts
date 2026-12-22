@@ -11,8 +11,9 @@
  * `cascadeBudget`, which its worker subscription's chunk size must equal; a
  * multi-source group declares each cascading member's budget in
  * `memberCascadeBudgets`, by the source that member reads. A single-source group
- * whose handlers append events to its target declares `reaction`; its host also
- * takes the worker's decision whether those appends notify the wake relay.
+ * that is a reaction declares `reaction`, and a projection whose handlers also
+ * append events to its target declares `signals`; the host of either also takes
+ * the worker's decision whether those appends notify the wake relay.
  */
 export const NATIVE_SHARED_GROUPS = Object.freeze({
   allocation: Object.freeze({
@@ -221,6 +222,19 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "ordering-support-cancellation",
     sourceContextName: "platform-operations",
     reaction: true,
+  }),
+  // Both signal: the end of an Open Order appends its seller's capacity crossing.
+  "order-page": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-order-projection",
+    sourceContextName: "ordering",
+    signals: true,
+  }),
+  "ship-cancel": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-fulfillment-cancellation-inputs",
+    sourceContextName: "fulfillment",
+    signals: true,
   }),
   economics: Object.freeze({
     targetContextName: "pricing",
@@ -864,12 +878,20 @@ export function sharedGroupIndexingVariable(name: NativeSharedGroupName) {
   return `NATIVE_HOST_${contextEnvironmentToken(name)}_INDEXING`;
 }
 
-/** Whether a registered group is a reaction: its runner appends events to its target. */
+/** Whether a registered group is a reaction: its ledger records the events it appends to its target. */
 export function sharedGroupReacts(name: NativeSharedGroupName) {
   return "reaction" in NATIVE_SHARED_GROUPS[name];
 }
 
-/** The host's environment variable for whether a reaction's appends notify the wake relay, `on` or `off`. */
+/**
+ * Whether a registered group's handlers append events to its target: a reaction,
+ * or a projection that also signals. Its host takes the worker's wake decision.
+ */
+export function sharedGroupAppends(name: NativeSharedGroupName) {
+  return sharedGroupReacts(name) || "signals" in NATIVE_SHARED_GROUPS[name];
+}
+
+/** The host's environment variable for whether a group's appends notify the wake relay, `on` or `off`. */
 export function sharedGroupWakesVariable(name: NativeSharedGroupName) {
   return `NATIVE_HOST_${contextEnvironmentToken(name)}_WAKES`;
 }

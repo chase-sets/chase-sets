@@ -19,18 +19,27 @@ pub type Boxed<'a, T> = Pin<Box<dyn Future<Output = Result<Option<T>, Error>> + 
 /// (`CHASE_SETS_MARKETPLACE_INDEXING`) is served only with that decision, which
 /// it attests; every entry point takes it, and the others ignore it. A reaction
 /// attests that it is one, and is served only with the worker's decision whether
-/// its appends notify the wake relay (`wakes_variable`).
+/// its appends notify the wake relay (`wakes_variable`); so is a projection that
+/// signals, which appends too but attests nothing more.
 pub struct Group {
     pub name: &'static str,
     pub replay: &'static Replay,
     pub streams: &'static [&'static str],
     pub indexing: bool,
     pub reaction: bool,
+    pub signals: bool,
     /// Its run, recover, rebuild and retry verbs: `<name>.run` and so on.
     pub verbs: [&'static str; 4],
     pub run: for<'a> fn(Endpoints<'a>, &'a str, bool) -> Boxed<'a, Applied>,
     pub recover: for<'a> fn(Endpoints<'a>, &'a str, bool, Request) -> Boxed<'a, Recovered>,
     pub retry: for<'a> fn(Endpoints<'a>, &'a str, bool, &'a str) -> Boxed<'a, Retried>,
+}
+
+impl Group {
+    /// Whether its handlers append events to its target.
+    pub const fn appends(&self) -> bool {
+        self.reaction || self.signals
+    }
 }
 
 /// A runner's replay contract: its own, one context's of a runner that serves
@@ -66,7 +75,7 @@ macro_rules! indexed {
 }
 
 macro_rules! groups {
-    ($($name:literal => $runner:ident, $(context: $context:ident,)? $(group: $group:ident, replay: $replay:ident,)? $(selects: $select:ident,)? $(indexing: $ty:ident,)? $(reaction: $reaction:ident,)? streams: $streams:expr;)*) => {
+    ($($name:literal => $runner:ident, $(context: $context:ident,)? $(group: $group:ident, replay: $replay:ident,)? $(selects: $select:ident,)? $(indexing: $ty:ident,)? $(reaction: $reaction:ident,)? $(signals: $signals:ident,)? streams: $streams:expr;)*) => {
         pub const GROUPS: &[Group] = &[$({
             use $runner as runner;
             #[inline(never)]
@@ -104,12 +113,14 @@ macro_rules! groups {
             }
             const INDEXING: &[&str] = &[$(stringify!($ty))?];
             const REACTION: &[bool] = &[$(<runner::postgres::$reaction as Projection>::REACTION)?];
+            const SIGNALS: &[bool] = &[$(<runner::postgres::$signals as Projection>::SIGNALS)?];
             Group {
                 name: $name,
                 replay: replay_of!(runner $($context)? $(replay $replay)? $(selects $select)?),
                 streams: $streams,
                 indexing: !INDEXING.is_empty(),
                 reaction: matches!(REACTION, [true]),
+                signals: matches!(SIGNALS, [true]),
                 verbs: [
                     concat!($name, ".run"),
                     concat!($name, ".recover"),
@@ -132,7 +143,8 @@ macro_rules! groups {
 // the context of each; one that selects its group by value names the value and
 // that group's replay contract. One that reads the indexing decision names
 // its own endpoints type, which converts from the shared runner's endpoints. A
-// reaction names its projection type, whose `REACTION` the host attests.
+// reaction names its projection type, whose `REACTION` the host attests, and a
+// projection that signals names the type whose `SIGNALS` says so.
 groups! {
     "allocation" => chase_sets_inventory_channel_allocation_runner,
         streams: chase_sets_inventory_channel_allocation_runner::STREAM_PREFIXES;
@@ -216,6 +228,14 @@ groups! {
         streams: chase_sets_ordering_order_email_runner::STREAM_PREFIXES;
     "support-cancel" => chase_sets_ordering_support_cancellation_runner,
         reaction: SupportCancellation,
+        streams: &[];
+    "order-page" => chase_sets_ordering_order_page_runner,
+        group: Orders, replay: ORDER_REPLAY,
+        signals: Orders,
+        streams: chase_sets_ordering_order_page_runner::ORDER_STREAM_PREFIXES;
+    "ship-cancel" => chase_sets_ordering_order_page_runner,
+        group: Shipments, replay: SHIPMENT_REPLAY,
+        signals: Shipments,
         streams: &[];
     "economics" => chase_sets_pricing_economics_override_runner,
         streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;

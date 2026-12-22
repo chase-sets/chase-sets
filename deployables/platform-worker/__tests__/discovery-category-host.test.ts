@@ -57,6 +57,7 @@ import {
   sharedGroupCascadeBudget,
   sharedGroupIndexingVariable,
   sharedGroupMemberCascadeBudget,
+  sharedGroupAppends,
   sharedGroupReacts,
   sharedGroupReadsIndexing,
   sharedGroupSources,
@@ -983,6 +984,94 @@ describe("Discovery category host configuration", () => {
         "ordering=ordering_db.ordering.ordering_role@localhost:5433 " +
         "control=control_db.control.control_role@localhost:5433\n",
     );
+  });
+  it("binds Ordering's projections that signal, whose hosts are given the wake decision and whose lines attest nothing more", () => {
+    const graph = JSON.parse(
+      readFileSync(
+        new URL("../../../bounded-contexts/ordering/tests/worker-graph.contract.json", import.meta.url),
+        "utf8",
+      ),
+    ) as {
+      runners: Array<
+        Record<string, unknown> & { projectionName?: string; eventTypes: string[]; streamPrefixes: string[] | string }
+      >;
+    };
+    const names = Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[];
+    expect(names.filter(sharedGroupAppends)).toEqual(["support-cancel", "order-page", "ship-cancel"]);
+    const named = (name: string) => ({
+      database: name + "_db",
+      schema: name,
+      role: name + "_role",
+      server: "localhost:5433",
+    });
+    for (const [name, variable, streams] of [
+      ["order-page", "NATIVE_HOST_ORDER_PAGE", "streams=ordering. "],
+      ["ship-cancel", "NATIVE_HOST_SHIP_CANCEL", ""],
+    ] as const) {
+      const { projectionName, sourceContextName } = NATIVE_SHARED_GROUPS[name];
+      const runners = graph.runners.filter((r) => r.projectionName === projectionName);
+      expect(runners).toHaveLength(1);
+      const runner = runners[0]!;
+      expect(runner.handlerKind).toBe("projection");
+      const b: ProjectionBinding = Object.freeze({
+        targetContextName: "ordering",
+        projectionName,
+        projectionRevision: 1,
+        subscriptionName: runner.subscriptionName as string,
+        sourceContextName,
+        subscriptionVersion: runner.subscriptionVersion as number,
+        checkpointKey: runner.checkpointKey as string,
+        order: runner.order as number,
+        eventTypes: Object.freeze([...runner.eventTypes]),
+        ...(Array.isArray(runner.streamPrefixes) ? { streamPrefixes: runner.streamPrefixes } : {}),
+      });
+      expect(sharedGroupBinding([categoryGroup(), projectionGroup(b)], name)).toEqual(b);
+      const contexts = Object.fromEntries(
+        [sourceContextName, "ordering"].map((c) => [c, url(`cs_production_${c}`, `chase_sets_production_${c}`)]),
+      );
+      const targets = categoryHostTargets({ ...urls, ...contexts }, false, [name]);
+      const asked: string[] = [];
+      const environment = (wakes?: boolean) =>
+        categoryHostEnvironment(
+          "/tmp/x/host.sock",
+          targets,
+          {},
+          undefined,
+          undefined,
+          undefined,
+          { [name]: "/tmp/x/group-0.sock" },
+          undefined,
+          wakes === undefined ? undefined : (contextName) => (asked.push(contextName), wakes),
+        );
+      expect(environment(true)).toMatchObject({
+        [variable + "_SOCKET"]: "/tmp/x/group-0.sock",
+        [variable + "_WAKES"]: "on",
+      });
+      expect(environment(false)[variable + "_WAKES"]).toBe("off");
+      expect(asked).toEqual(["ordering", "ordering"]);
+      expect(() => environment()).toThrow("refused");
+      const read = sourceContextName === "ordering" ? "" : "fulfillment=fulfillment_db.fulfillment.fulfillment_role@localhost:5433 ";
+      // Byte for byte the line the native host attests for these bindings (its signalling test).
+      expect(
+        categoryHostFingerprint({
+          build: "build-1",
+          binding: b,
+          databases: {
+            catalog: named("catalog"),
+            discovery: named("discovery"),
+            control: named("control"),
+            fulfillment: named("fulfillment"),
+            ordering: named("ordering"),
+          },
+        }),
+      ).toBe(
+        `fingerprint v1 build=build-1 source=${sourceContextName} target=ordering ` +
+          `subscription=${b.subscriptionName}@1 projection=${projectionName}@1 checkpoint=${b.checkpointKey} ` +
+          `lease=projection-group:ordering.${projectionName} events=${b.eventTypes.join(",")} ${streams}${read}` +
+          "ordering=ordering_db.ordering.ordering_role@localhost:5433 " +
+          "control=control_db.control.control_role@localhost:5433\n",
+      );
+    }
   });
   it("binds the allocation dispatcher to the allocation group the Inventory worker graph declares", () => {
     const graph = JSON.parse(

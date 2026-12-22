@@ -1510,6 +1510,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-ordering-order-page-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-ordering-postage-policy-runner"
 version = "0.1.0"
 dependencies = [
@@ -1798,6 +1810,7 @@ dependencies = [
  "chase-sets-ordering-inventory-supply-runner",
  "chase-sets-ordering-money-timeline-runner",
  "chase-sets-ordering-order-email-runner",
+ "chase-sets-ordering-order-page-runner",
  "chase-sets-ordering-postage-policy-runner",
  "chase-sets-ordering-review-opportunity-runner",
  "chase-sets-ordering-support-cancellation-runner",

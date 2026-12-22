@@ -1561,6 +1561,99 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
     );
 }
 
+/// A host with one of Ordering's signalling projections on, given its contexts.
+fn signalling_config(
+    name: &str,
+    contexts: &[&str],
+    wakes: Option<&str>,
+) -> Option<config::Config> {
+    let (socket, decision) = (shared::socket_variable(name), shared::wakes_variable(name));
+    config::Config::load(|s| {
+        match s {
+            "DISCOVERY_CATEGORY_SOCKET" => return Some(CATEGORY_SOCKET.into()),
+            _ if s == socket => return Some(SUPPORT_CANCEL_SOCKET.into()),
+            _ if s == decision => return wakes.map(String::from),
+            _ => {}
+        }
+        let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
+        let (group, key) = rest.rsplit_once('_')?;
+        if !contexts.contains(&group) && !["CATALOG", "DISCOVERY", "CONTROL"].contains(&group) {
+            return None;
+        }
+        let name = group.to_ascii_lowercase();
+        Some(match key {
+            "URL" => format!("postgresql://{name}_role:fixture@localhost:5433/{name}_db"),
+            "ROLE" => format!("{name}_role"),
+            "DATABASE" => format!("{name}_db"),
+            "SCHEMA" => name,
+            _ => return None,
+        })
+    })
+}
+
+#[test]
+fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_more() {
+    use chase_sets_ordering_order_page_runner as runner;
+    let signalling: Vec<_> = shared::GROUPS.iter().filter(|g| g.signals).collect();
+    let expected = [
+        (
+            "order-page",
+            &runner::ORDER_REPLAY,
+            runner::ORDER_STREAM_PREFIXES,
+            &["ORDERING"][..],
+            "streams=ordering. ",
+        ),
+        (
+            "ship-cancel",
+            &runner::SHIPMENT_REPLAY,
+            &[][..],
+            &["FULFILLMENT", "ORDERING"][..],
+            "",
+        ),
+    ];
+    assert_eq!(signalling.len(), expected.len());
+    for (group, (name, replay, streams, contexts, attested)) in signalling.into_iter().zip(expected)
+    {
+        assert_eq!(group.name, name);
+        assert_eq!(group.replay.subscription, replay.subscription);
+        assert_eq!(group.replay.checkpoint, replay.checkpoint);
+        assert_eq!(group.streams, streams);
+        assert!(group.appends() && !group.reaction && !group.indexing);
+        let on = signalling_config(name, contexts, Some("on")).unwrap();
+        assert_eq!(on.shared_socket(name), Some(SUPPORT_CANCEL_SOCKET));
+        assert_eq!(on.commit_wakes(), ["ordering"]);
+        let off = signalling_config(name, contexts, Some("off")).unwrap();
+        assert!(off.commit_wakes().is_empty());
+        for refused in [None, Some(""), Some("true")] {
+            assert!(signalling_config(name, contexts, refused).is_none());
+        }
+        // The line is any projection's: the worker's test pins the same one.
+        let setting = shared_setting(group, true).unwrap();
+        assert_eq!(setting, attested);
+        let source = replay.source;
+        let binding = on.shared_binding(group).unwrap();
+        let read = if source == "ordering" {
+            String::new()
+        } else {
+            "fulfillment=fulfillment_db.fulfillment.fulfillment_role@localhost:5433 ".into()
+        };
+        assert_eq!(
+            fingerprint("build-1", group.replay, &setting, &binding).unwrap(),
+            format!(
+                "fingerprint v1 build=build-1 source={source} target=ordering \
+                 subscription={}@1 projection={}@1 checkpoint={} lease={} events={} {attested}{read}\
+                 ordering=ordering_db.ordering.ordering_role@localhost:5433 \
+                 control=control_db.control.control_role@localhost:5433\n",
+                replay.subscription,
+                replay.projection,
+                replay.checkpoint,
+                replay.lease,
+                replay.event_types.join(","),
+            )
+        );
+    }
+}
+
 /// The registered support affected-line-amount group, which reads Ordering and
 /// Payments.
 fn affected_line_group() -> &'static shared::MultiGroup {
