@@ -50,9 +50,10 @@ publication and does not wait for the last two.
   publishes straight on its event store, which leaves its rows' lists empty. A read
   that waits for a command's reactions also waits for the projections of the listed
   events. No route names this reaction as something to wait for.
-- Dimension, Option or Category ids stored as lists or objects, a profile snapshot
-  that is neither an object nor null, and a publication event whose payload is not an
-  object stall the group without writing. The incumbent coerces them.
+- Dimension, Option or Category ids stored as lists or objects, and a profile
+  snapshot that is neither an object nor null, stall the group without writing. The
+  incumbent coerces them. Where the same item's rules also make the incumbent throw,
+  both quarantine it.
 - A source payload that is not an object stalls the group, as the incumbent's page
   read refuses it itself.
 - When another writer publishes the item first, the page rolls back and the fact is

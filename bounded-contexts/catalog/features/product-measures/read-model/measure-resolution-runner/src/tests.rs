@@ -61,6 +61,161 @@ fn only_the_reactions_facts_with_an_object_payload_are_applied() {
 }
 
 #[test]
+fn the_replay_matches_the_worker_graph_contract() {
+    let contract: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/worker-graph.contract.json"
+    ))
+    .unwrap();
+    assert!(REPLAY.valid());
+    let found: Vec<&Value> = contract["runners"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["projectionName"] == json!(REPLAY.projection))
+        .collect();
+    assert_eq!(found.len(), 1);
+    let s = found[0];
+    assert_eq!(s["subscriptionName"], json!(REPLAY.subscription));
+    assert_eq!(s["handlerKind"], json!("reaction"));
+    assert_eq!(s["sourceContextName"], json!(REPLAY.source));
+    assert_eq!(s["targetContextName"], json!(REPLAY.target));
+    assert_eq!(s["subscriptionVersion"], json!(REPLAY.version));
+    assert_eq!(s["checkpointKey"], json!(REPLAY.checkpoint));
+    assert_eq!(s["errorPolicy"], json!("strict-per-stream"));
+    assert_eq!(
+        s["checkpointBatchSize"],
+        json!(REPLAY.checkpoint_stride.get())
+    );
+    assert!(matches!(REPLAY.cascades, Cascades::Disabled));
+    for unset in [
+        "projectionCascadeChunkSize",
+        "projectionTransactionTimeoutMs",
+        "projectionStatementTimeoutMs",
+        "streamPrefixes",
+    ] {
+        assert_eq!(s[unset], json!("<undefined>"), "{unset}");
+    }
+    assert_eq!(s["inlineApply"], json!(false));
+    assert_eq!(s["eventTypes"], json!(EVENT_TYPES));
+    let (name, target) = (REPLAY.projection, REPLAY.target);
+    let version = REPLAY.version;
+    assert_eq!(
+        REPLAY.checkpoint,
+        format!("{name}:{}:v{version}", REPLAY.source)
+    );
+    assert_eq!(REPLAY.lease, format!("projection-group:{target}.{name}"));
+}
+
+/// Catalog declares a replay-only reaction group that owns no table.
+#[test]
+fn the_context_declares_the_reaction_and_its_reset() {
+    let context: Value = serde_json::from_str(include_str!("../../../../../context.json")).unwrap();
+    let named = |list: &str, key: &str| -> Vec<Value> {
+        let groups = context[list].as_array().unwrap().iter();
+        groups
+            .filter(|g| g[key] == json!(REPLAY.projection))
+            .cloned()
+            .collect()
+    };
+    let groups = named("projectionGroups", "projectionName");
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0]["handlerKind"], json!("reaction"));
+    assert_eq!(groups[0]["resetStrategy"], json!("replay-only"));
+    assert_eq!(groups[0]["ownedTables"], json!(OWNED_TABLES));
+    assert_eq!(groups[0]["sourceContextNames"], json!([REPLAY.source]));
+    assert!(groups[0].get("projectionRevision").is_none());
+    assert_eq!(REPLAY.revision, 1);
+    let reactions = named("eventReactions", "reactionName");
+    assert_eq!(reactions.len(), 1);
+    assert_eq!(reactions[0]["sourceContextName"], json!(REPLAY.source));
+    assert_eq!(reactions[0]["subscriptionVersion"], json!(REPLAY.version));
+    assert_eq!(reactions[0]["eventTypes"], json!(EVENT_TYPES));
+    let index = include_str!("../../../../../index.ts");
+    for kind in EVENT_TYPES {
+        let handler =
+            format!("\"{kind}\": services.productMeasures.resolveMeasuresForCatalogItemEvent,");
+        assert_eq!(index.matches(&handler).count(), 1, "{kind}");
+    }
+}
+
+/// The incumbent rules this port follows, by the FNV-1a hash of each one's
+/// text. A change to a rule fails here: port it, then pin its new hash.
+#[test]
+fn the_rules_are_the_incumbent_text() {
+    let runtime = include_str!("../../../api/runtime.ts");
+    let publication = include_str!("../../../api/publication.ts");
+    let queries = include_str!("../../queries.ts");
+    let pins = [
+        (
+            runtime,
+            "const catalogItemStreamPrefix",
+            "type ",
+            0x101e_3337_a27c_8d49,
+        ),
+        (
+            runtime,
+            "async function resolveCatalogItemMeasures(",
+            "type CatalogItemResolutionState",
+            0xe43a_d154_ac67_76e1,
+        ),
+        (
+            runtime,
+            "async function resolveMeasuresForCatalogItemEvent(",
+            "async function replaceResolvedProductMeasuresAtomically(",
+            0xc8dd_a6c2_d01b_278f,
+        ),
+        (
+            runtime,
+            "function resolveProductMeasures(",
+            "async function replaceResolvedProductMeasures(",
+            0x3772_9535_29dd_07ff,
+        ),
+        (
+            runtime,
+            "async function loadCatalogProductRow(",
+            "",
+            0xc241_42ef_ea71_7feb,
+        ),
+        (
+            publication,
+            "const publicationPayloadBudgetBytes",
+            "",
+            0x15c5_722c_88fe_f90d,
+        ),
+        (
+            queries,
+            "export async function listProductMeasureProfiles(",
+            "export async function listResolvedProductMeasuresByProductIds(",
+            0x950c_92a9_94fe_3878,
+        ),
+        (
+            queries,
+            "function selectedOptionsFromUnknown(",
+            "",
+            0xf6a3_a47b_d2d9_22b4,
+        ),
+    ];
+    let changed: Vec<_> = pins
+        .iter()
+        .filter_map(|(text, from, to, pin): &(&str, &str, &str, u64)| {
+            let start = text.find(from).unwrap_or_else(|| panic!("{from}"));
+            let end = match *to {
+                "" => text.len(),
+                to => start + text[start..].find(to).unwrap_or_else(|| panic!("{to}")),
+            };
+            let hash = text[start..end]
+                .bytes()
+                .filter(|b| *b != b'\r')
+                .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                    (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+                });
+            (hash != *pin).then(|| format!("{from} {hash:#018x}"))
+        })
+        .collect();
+    assert!(changed.is_empty(), "{changed:#?}");
+}
+
+#[test]
 fn a_blueprint_names_every_product_its_rules_allow() {
     let grade = json!({ "dimensionId": "g", "allowedOptionIds": ["9", "10", "9"], "required": true,
         "appliesWhen": [{ "dimensionId": "f", "optionIds": ["slab"] }] });
@@ -136,9 +291,38 @@ fn a_rule_the_incumbent_throws_on_quarantines_and_one_it_coerces_oddly_stalls() 
         (json!({ "appliesWhen": [{ "optionIds": 1 }] }), Stop::Poison),
         (json!({ "dimensionId": ["d"] }), Stop::Shape),
         (json!({ "allowedOptionIds": [{}] }), Stop::Shape),
+        // The incumbent coerces the first and still throws on the second.
+        (
+            json!({ "allowedOptionIds": [["x"]], "appliesWhen": [null] }),
+            Stop::Poison,
+        ),
+        (
+            json!({ "allowedOptions": [{ "optionId": {} }, null] }),
+            Stop::Poison,
+        ),
+        (
+            json!({ "appliesWhen": [{ "optionIds": [{}] }, { "optionIds": 1 }] }),
+            Stop::Poison,
+        ),
     ] {
         assert_eq!(ids(json!([rule]), json!([])), Err(stop), "{rule}");
     }
+    let throws = json!({ "allowedOptions": [null] });
+    let stalls = json!({ "dimensionId": ["d"] });
+    assert_eq!(
+        ids(json!([stalls, throws]), json!([[]])),
+        Err(Stop::Poison)
+    );
+    let odd = Item {
+        categories: json!([{}]),
+        ..item(json!([throws]), json!([]))
+    };
+    assert_eq!(resolve(&odd, &[]), Err(Stop::Poison));
+    let odd = Item {
+        categories: json!([{}]),
+        ..item(json!([]), json!([]))
+    };
+    assert_eq!(resolve(&odd, &[]), Err(Stop::Shape));
 }
 
 #[test]
@@ -269,8 +453,6 @@ fn a_publication_that_says_the_same_is_not_repeated() {
     reversed.reverse();
     assert_eq!(publish("i", &history, reversed).unwrap().len(), 1);
     assert_eq!(publish("i", &history, vec![]).unwrap().len(), 1);
-    let list = [fact(1, RESOLVED, json!([]))];
-    assert_eq!(publish("i", &list, products()), Err(Stop::Shape));
 }
 
 #[test]

@@ -62,8 +62,7 @@ pub enum Stop {
     /// The incumbent's handler throws, which quarantines the stream.
     Poison,
     /// A stored value this port does not evaluate: an id that is a list or an
-    /// object, a profile snapshot that is neither an object nor null, or a
-    /// publication that is not an object.
+    /// object, or a profile snapshot that is neither an object nor null.
     Shape,
 }
 
@@ -117,6 +116,21 @@ type Selected = (String, String);
 struct Product {
     id: String,
     selected: Vec<Selected>,
+}
+
+/// Every item, or why there is none. The incumbent coerces what this port does
+/// not evaluate and goes on, so a later throw wins over it.
+fn each<T>(items: impl IntoIterator<Item = Result<T, Stop>>) -> Result<Vec<T>, Stop> {
+    let mut found = Vec::new();
+    let mut stalled = None;
+    for item in items {
+        match item {
+            Ok(item) => found.push(item),
+            Err(Stop::Poison) => return Err(Stop::Poison),
+            Err(stop) => stalled = Some(stop),
+        }
+    }
+    stalled.map_or(Ok(found), Err)
 }
 
 /// `String(value)`. A list or an object is not evaluated.
@@ -182,30 +196,26 @@ struct Dimension {
 
 impl Dimension {
     fn read(rule: &Value) -> Result<Self, Stop> {
-        let mut options: Vec<String> = Vec::new();
-        for option in list(rule, "allowedOptions")? {
-            let id = text(option, "optionId")?;
-            if !id.is_empty() {
-                options.push(id);
-            }
+        let named = list(rule, "allowedOptions")?.iter();
+        let named = each(named.map(|option| text(option, "optionId")));
+        let ids = each(list(rule, "allowedOptionIds")?.iter().map(string));
+        let applies_when = each(list(rule, "appliesWhen")?.iter().map(|clause| {
+            let options = each(list(clause, "optionIds")?.iter().map(string))?;
+            Ok((text(clause, "dimensionId")?, options))
+        }));
+        if [named.as_ref().err(), applies_when.as_ref().err()].contains(&Some(&Stop::Poison)) {
+            return Err(Stop::Poison);
         }
-        for id in list(rule, "allowedOptionIds")? {
-            options.push(string(id)?);
-        }
+        let mut options = named?;
+        options.retain(|id| !id.is_empty());
+        options.extend(ids?);
         let mut seen = std::collections::HashSet::new();
         options.retain(|id| seen.insert(id.clone()));
         Ok(Self {
             id: text(rule, "dimensionId")?,
             required: truthy(member(rule, "required")?),
             options,
-            applies_when: list(rule, "appliesWhen")?
-                .iter()
-                .map(|clause| {
-                    let options = list(clause, "optionIds")?;
-                    let options = options.iter().map(string).collect::<Result<_, _>>()?;
-                    Ok((text(clause, "dimensionId")?, options))
-                })
-                .collect::<Result<_, Stop>>()?,
+            applies_when: applies_when?,
         })
     }
 
@@ -224,11 +234,11 @@ impl Dimension {
 /// that leave an optional Dimension out included.
 fn products(item: &Item) -> Result<Vec<Product>, Stop> {
     let empty = Value::Object(Map::new());
-    let mut dimensions = Vec::new();
-    for rule in item.rules.as_array().map_or(&[][..], Vec::as_slice) {
-        let rule = if rule.is_object() { rule } else { &empty };
-        dimensions.push(Dimension::read(rule)?);
-    }
+    let rules = item.rules.as_array().map_or(&[][..], Vec::as_slice);
+    let rules = rules
+        .iter()
+        .map(|rule| if rule.is_object() { rule } else { &empty });
+    let mut dimensions = each(rules.map(Dimension::read))?;
     let order = strings(&item.order)?;
     // With no rule at all the incumbent reads no order.
     let order = if dimensions.is_empty() {
@@ -328,13 +338,14 @@ fn candidate<'p>(
 /// `resolveProductMeasures`: the snapshot of the first profile each Product
 /// matches. A Product no profile matches is left out.
 pub fn resolve(item: &Item, profiles: &[Profile]) -> Result<Vec<Value>, Stop> {
+    let products = products(item)?;
     let categories = strings(&item.categories)?;
     let mut candidates = Vec::new();
     for profile in profiles {
         candidates.extend(candidate(profile, item, &categories)?);
     }
     let mut resolved = Vec::new();
-    for product in products(item)? {
+    for product in products {
         let matching = candidates.iter().find(|candidate| {
             candidate.options.iter().all(|(dimension, option)| {
                 let holds = |(id, chosen): &Selected| id == dimension && chosen == option;
@@ -423,9 +434,6 @@ fn bytes(value: &Value) -> usize {
 /// `publishProductMeasures`: the events that publish these measures over the
 /// stream's `history`, none when its latest publication already says the same.
 pub fn publish(item: &str, history: &[Fact], products: Vec<Value>) -> Result<Vec<Decision>, Stop> {
-    if history.iter().any(|event| !event.payload.is_object()) {
-        return Err(Stop::Shape);
-    }
     let payload = json!({ "catalogItemId": item, "products": products });
     let current = published(history, &publication_stream(item), item);
     if current.is_some_and(|current| same(&current, &payload)) {
