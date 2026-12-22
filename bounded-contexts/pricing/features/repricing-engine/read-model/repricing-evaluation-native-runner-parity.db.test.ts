@@ -688,4 +688,62 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0 0",
+  // A fact outside the prefix and another type are passed over.
+  "a=applied 10 8",
+  // The skip keeps the run at the floor and the comparison the change before it applied.
+  "a-lst_1={\"evaluation_id\":\"ev_2\",\"floor_binding\":true,\"floor_binding_since\":\"2026-11-02 10:00:00+00\",\"frozen_until\":null,\"compacted_through_evaluation_id\":null,\"shipping_application\":{\"decision\":\"snapped\",\"policyId\":\"pol_1\",\"appliedAt\":\"2026-11-02T10:00:00+00:00\",\"priceAmount\":\"9.00\",\"currencyCode\":\"USD\",\"evaluationId\":\"ev_1\",\"sellerAccountId\":\"acc_1\"}}",
+  "a-lst_2={\"evaluation_id\":\"ev,{5}\\\"\\\\\",\"floor_binding\":true,\"floor_binding_since\":\"2026-11-04 08:30:00+00\",\"frozen_until\":null,\"compacted_through_evaluation_id\":null,\"shipping_application\":null}",
+  // Of two evaluations at one time the later id wins.
+  "a-lst_3={\"evaluation_id\":\"ev_7\",\"floor_binding\":true,\"floor_binding_since\":\"2026-11-03 10:00:00+00\",\"frozen_until\":null,\"compacted_through_evaluation_id\":null,\"shipping_application\":{\"decision\":\"snapped\",\"policyId\":\"pol_1\",\"appliedAt\":\"2026-11-03T10:00:00+00:00\",\"priceAmount\":\"9.00\",\"currencyCode\":null,\"evaluationId\":\"ev_7\",\"sellerAccountId\":\"acc_1\"}}",
+  "a-lst_4={\"evaluation_id\":\"ev_1\",\"floor_binding\":true,\"floor_binding_since\":\"2026-11-03 10:00:00+00\",\"frozen_until\":null,\"compacted_through_evaluation_id\":null,\"shipping_application\":null}",
+  "a-lst \"q\"\\{,}={\"evaluation_id\":\"ev,{5}\\\"\\\\\",\"floor_binding\":true,\"floor_binding_since\":\"2026-11-04 08:30:00+00\",\"frozen_until\":null,\"compacted_through_evaluation_id\":null,\"shipping_application\":{\"decision\":\"left\",\"policyId\":\"pol_1\",\"appliedAt\":\"2026-11-04T08:30:00+00:00\",\"priceAmount\":\"9.1\",\"currencyCode\":null,\"evaluationId\":\"ev,{5}\\\"\\\\\",\"sellerAccountId\":\"acc_1\"}}",
+  "a-77={\"evaluation_id\":\"ev,{5}\\\"\\\\\",\"floor_binding\":false,\"floor_binding_since\":null,\"frozen_until\":null,\"compacted_through_evaluation_id\":null,\"shipping_application\":{\"decision\":null,\"policyId\":\"pol_1\",\"appliedAt\":\"2026-11-04T08:30:00+00:00\",\"priceAmount\":\"9.00\",\"currencyCode\":null,\"evaluationId\":\"ev,{5}\\\"\\\\\",\"sellerAccountId\":\"acc_1\"}}",
+  "b-incumbent=1",
+  "b-native=applied 12 1",
+  // Every older fact but each listing's newest.
+  "h-compacted=8",
+  "h=applied 15 3",
+  // The run is carried over the boundary; a late evaluation below it changes nothing.
+  "h-lst_1={\"evaluation_id\":\"ev_10\",\"floor_binding\":true,\"floor_binding_since\":\"2026-11-02 10:00:00+00\",\"frozen_until\":null,\"compacted_through_evaluation_id\":\"ev_8\",\"shipping_application\":null}",
+  "h-lst_3={\"evaluation_id\":\"ev_11\",\"floor_binding\":false,\"floor_binding_since\":null,\"frozen_until\":null,\"compacted_through_evaluation_id\":\"ev_6\",\"shipping_application\":{\"decision\":\"snapped\",\"policyId\":\"pol_1\",\"appliedAt\":\"2026-11-08T10:00:00+00:00\",\"priceAmount\":\"9.00\",\"currencyCode\":null,\"evaluationId\":\"ev_11\",\"sellerAccountId\":\"acc_1\"}}",
+  "f-kept=11",
+  "f-steps=reset,completed",
+  "f-incumbent=completed",
+  // The compacted facts and the late evaluations' come back until the next compaction.
+  "f-replayed=19",
+  "f-generation={\"state\":\"active\",\"rebuilding\":false,\"projection_revision\":2}",
+  "f-current=current",
+  "f-after=applied 15 0",
+  "g-steps=reset,completed",
+  "g-replayed=19",
+  "g-after=applied 15 0",
+  "g-compacted=11",
+  // A throw and thirteen PostgreSQL rejections, and a moving stream; q01's second
+  // evaluation is deferred behind its refusal.
+  "d=applied 31 16",
+  "d-blocked=[[\"pricing.repricing-policy-pol_q01\",1],[\"pricing.repricing-policy-pol_q02\",0],[\"pricing.repricing-policy-pol_q03\",0],[\"pricing.repricing-policy-pol_q04\",0],[\"pricing.repricing-policy-pol_q05\",0],[\"pricing.repricing-policy-pol_q06\",0],[\"pricing.repricing-policy-pol_q07\",0],[\"pricing.repricing-policy-pol_q08\",0],[\"pricing.repricing-policy-pol_q09\",0],[\"pricing.repricing-policy-pol_q10\",0],[\"pricing.repricing-policy-pol_q11\",0],[\"pricing.repricing-policy-pol_q12\",0],[\"pricing.repricing-policy-pol_q13\",0],[\"pricing.repricing-policy-pol_q14\",0]]",
+  "d-retry=still blocked",
+  "d-retry-none=already resolved",
+  "d-retry-incumbent=still-blocked",
+  // Each stall is a refused page on the native side.
+  "o-native=page refused",
+  "o-incumbent=1",
+  "o-resume=applied 32 0",
+  // The incumbent binds the object's JSON text.
+  "o-row=[{\"policy_id\":\"pol_1\",\"policy_revision\":\"{\\\"a\\\":1}\",\"listing_id\":\"lst_o\"}]",
+  "p-native=page refused",
+  "p-incumbent=1",
+  "p-resume=applied 33 0",
+  // The incumbent binds the array literal.
+  "p-row=[{\"policy_id\":\"{\\\"pol_1\\\",NULL}\",\"policy_revision\":\"1\",\"listing_id\":\"lst_p\"}]",
+  "l-native=page refused",
+  "l-incumbent=1",
+  "l-resume=applied 34 0",
+  // The fact keeps jsonb's spelling of the id, which the bound text does not match.
+  "l-row=[{\"policy_id\":\"pol_1\",\"policy_revision\":\"1\",\"listing_id\":\"{\\\"b\\\": 1}\"}]",
+  "e-steps=reset,recovery database error",
+  "e-incumbent=Projection group 'pricing.pricing-repricing-evaluation-projection' cannot complete rebuild with blocked streams.",
+  "e-generation={\"state\":\"rebuilding\",\"rebuilding\":true,\"projection_revision\":2}",
+];
