@@ -1004,6 +1004,7 @@ describe("Discovery category host configuration", () => {
       "moderate-review",
       "moderate-listing",
       "moderate-profile",
+      "evidence-erasure",
       "order-page",
       "ship-cancel",
       "listing-supply",

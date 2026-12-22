@@ -246,6 +246,9 @@ groups! {
     "moderate-profile" => chase_sets_identity_profile_redaction_runner,
         reaction: ProfileRedaction,
         streams: &[];
+    "evidence-erasure" => chase_sets_channel_market_evidence_erasure_runner,
+        reaction: EvidenceErasure,
+        streams: &[];
     "order-page" => chase_sets_ordering_order_page_runner,
         group: Orders, replay: ORDER_REPLAY,
         signals: Orders,

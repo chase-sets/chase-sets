@@ -258,6 +258,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "platform-operations",
     reaction: true,
   }),
+  // A reaction that appends nothing: a closed account loses its seller market evidence.
+  "evidence-erasure": Object.freeze({
+    targetContextName: "channels",
+    projectionName: "channel-seller-market-evidence-erasure",
+    sourceContextName: "identity",
+    reaction: true,
+  }),
   // Both signal: the end of an Open Order appends its seller's capacity crossing.
   "order-page": Object.freeze({
     targetContextName: "ordering",

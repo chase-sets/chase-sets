@@ -98,6 +98,9 @@ infrastructure/**/target
 !bounded-contexts/channels/features/connections/read-model/connection-runner/**/*.rs
 !bounded-contexts/channels/features/connections/read-model/connection-runner/**/Cargo.toml
 !bounded-contexts/channels/features/connections/read-model/connection-runner/**/Cargo.lock
+!bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner/**/*.rs
+!bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner/**/Cargo.toml
+!bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner/**/Cargo.lock
 !bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner/**/*.rs
 !bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner/**/Cargo.toml
 !bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner/**/Cargo.lock
@@ -560,6 +563,7 @@ bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-sco
 bounded-contexts/catalog/features/reference-data/read-model/reference-data-runner/**/target
 bounded-contexts/catalog/features/scope-registry/read-model/scope-registry-runner/**/target
 bounded-contexts/channels/features/connections/read-model/connection-runner/**/target
+bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner/**/target
 bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner/**/target
 bounded-contexts/channels/features/order-fulfillment-observations/read-model/item-facts-runner/**/target
 bounded-contexts/channels/features/tcgplayer-csv/read-model/sync-run-runner/**/target
