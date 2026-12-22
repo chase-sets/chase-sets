@@ -546,7 +546,9 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
           counts[written ? "excluded" : "stale"]++;
           continue;
         }
-        if (!facts || facts.skuId !== row.skuId) {
+        // Facts of another product than the one the claim read prove nothing about it: read it again.
+        const otherProduct = row.candidateProductId !== null && facts?.productId !== row.candidateProductId;
+        if (!facts || facts.skuId !== row.skuId || otherProduct) {
           const at = now();
           const deferred = await deferChannelSkuLink(deps.db, {
             accountId: row.accountId,

@@ -82,9 +82,11 @@ type RawRow = Readonly<{
 const maxRefusedProducts = 8;
 const productKeyPattern = "^product:[1-9][0-9]{0,15}$";
 
-/** Whether a Catalog card's own words name the set the listing is in. */
+/** Whether a Catalog card's own words name the set the listing is in; never for a listing without one. */
 function sameSetSql(link: string): string {
-  return `position(${setWordsSql(`${link}.listing->>'setName'`)} in ${cardWordsSql("coalesce(card.subtitle, '')")}) > 0`;
+  const set = `NULLIF(${setWordsSql(`${link}.listing->>'setName'`)}, '')`;
+  const card = cardWordsSql("coalesce(card.subtitle, '')");
+  return `coalesce(position(' ' || ${set} || ' ' in ' ' || ${card} || ' ') > 0, false)`;
 }
 
 /**

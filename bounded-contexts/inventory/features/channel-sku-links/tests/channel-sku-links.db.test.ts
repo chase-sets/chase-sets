@@ -343,6 +343,35 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       expect((await claim()).map((work) => work.productId)).toEqual(["333"]);
     });
 
+    it("does not link from another product's details, and reads the claimed product again", async () => {
+      await addCard({ id: "cat_one", title: "Weedle 2", subtitle: "Team Up Common", number: "2", productId: "620001" });
+      await addCard({ id: "cat_two", title: "Weedle 9", subtitle: "Team Up Common", number: "9", productId: "620009" });
+      await list(["7001001"]);
+      const counts = await answer(await claim(), (skuId) => ({
+        kind: "observed",
+        facts: facts(skuId, { productId: "620009" }),
+      }));
+      expect(counts).toMatchObject({ retrying: 1, matched: 0 });
+      clock += 61_000;
+      expect((await claim()).map((work) => work.productId)).toEqual(["620001"]);
+    });
+
+    it.each([
+      ["Wrong Set", "", 8],
+      ["Team Upgrade Common", "SM - Team Up", 8],
+      ["Team Up Common", "SM - Team Up", 10],
+    ])("reads ten cards of %s for a listing in set '%s' at most %i times", async (subtitle, setName, reads) => {
+      for (let card = 1; card <= 10; card++)
+        await addCard({ id: `cat_${card}`, title: "Weedle 2", subtitle, number: "2", productId: String(card) });
+      await list(["7001001"], { setName });
+      let read = 0;
+      for (let work = await claim(); work.length > 0; work = await claim()) {
+        read++;
+        await answer(work, () => ({ kind: "sku-absent" }));
+      }
+      expect(read).toBe(reads);
+    });
+
     it("keeps the same card after an incomplete read, and starts over when the listing changes", async () => {
       await addCard({ id: "cat_one", title: "Weedle 2", subtitle: "Team Up Common", number: "2", productId: "1" });
       await list(["7001001"]);
