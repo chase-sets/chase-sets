@@ -1548,7 +1548,7 @@ spec:
     expect(rolloutTemplate).toContain("stableService:");
     expect(rolloutTemplate).toContain("canaryService:");
     expect(rolloutTemplate).toContain("trafficRouting:");
-    expect(rolloutTemplate).toContain("stableIngress:");
+    expect(rolloutTemplate).toContain("stableIngresses:");
     expect(rolloutTemplate).toContain("rollbackWindow:");
     expect(rolloutTemplate).toContain("pauseAfterWeight");
     expect(analysisTemplate).toContain("kind: AnalysisTemplate");
