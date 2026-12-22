@@ -6,6 +6,6 @@
     "examples/channels_sync_run_runner_parity.rs": "a01ec0abb53e30575291e06d0ec0238e8a5f5e791bc74b728dbf5224f3e92f40",
     "src/lib.rs": "6a629c9a2bf30d601427f3ea2a261c3bf8d99f53516256f062dd6f0544a2ade3",
     "src/postgres.rs": "62de72a0ebb70a6dccc7e98b4e44a8f961303bc3ef5c3b540b81797af809623e",
-    "src/tests.rs": "36c8c714b29e62ce99cdbcb4b86238f25d19cf94ba8bbabd95f280f64f0a934d"
+    "src/tests.rs": "76dabbae20a432cfc350be662c02a592c8b6b82c0a25048f6ce1d7fbaaaaed4e"
   }
 }
