@@ -216,11 +216,13 @@ const projectionRunner = {
   manifest: "2d6fe26210c32731faf9e21c71e41153eeb8ba097ee5675b7c1d4b80fd448f8b",
   statements: {
     "src/recovery.rs": "fb670ff5d30a85ec06214a5a127c42873c5969af40b2f21313e1a1048f8fd784",
-    "src/lib.rs": "aa819bbb7e0385f873669d464ed84b1d19c74f9704b4b26682e1ea25e12a7846",
+    "src/lib.rs": "9af5a2914cde1e0e0d7f111b9d4b5689b50f8357646ab160555ea60732f7f062",
     // Product Measure Publication checks, assembly and digest.
     "src/measures.rs": "590593e69b16eb3efbbf0e78d0334cf12dfc7ecc17d2c5d34222a6c69f1e13c0",
     // Decides stored realtime payload text and topic normalization.
     "src/js.rs": "03e421a9d9a51e848af8d329aec57c824eab1fe12e2470c980087a1094126142",
+    // Reads and renders stored times as JavaScript does.
+    "src/time.rs": "ac5d1091c6b4a435a8ec1d7eade888f885beb036a8e7a80c7c99845943965f8c",
     "../../event-core-postgres/native-read-model/Cargo.toml":
       "80cbb4f1dec404abddcc6a1ed1126f0b620b97ec42074f2330cd0662fe477b64",
     "../../event-core-postgres/native-read-model/src/lib.rs":
@@ -273,10 +275,10 @@ const projectionRunner = {
     "src/postgres/target.rs": "6fd4093a97098f4c0959f6e9ce18ea66504900923f0fc50c6db3f3611e5c3aef",
     "src/postgres/lease.rs": "0e10b6e4c33066d44a4c76f2e49da8e2804eab46bcc07c99900fd8429a20557e",
     // Runs a group's member subscriptions under its one lease.
-    "src/postgres/group.rs": "5f1a65d3471a4f6be750c0fd54bac2715c034dbdf58a41fa417ab8d28df6f035",
+    "src/postgres/group.rs": "8e73e7e541dd2adb346b1653b6f01c08b29ea659bd4fbc4d6beba6af1b81a198",
     // Recovers and retries a group's member subscriptions under its one lease.
     "src/postgres/group_recovery.rs": "38e245506faaf28deb7625a1e344334e89305a039ad86da8141f509941acb9e8",
-    "src/postgres/handler.rs": "3e2cd1223278d903a8d3b9237dd7dde8b862581eb2fda0cfedbcacce8ebec0c8",
+    "src/postgres/handler.rs": "cfddd28dad16425e95c51f22a892c72a453be4ef05c273f7b6a18cf63304262f",
   },
 };
 const categoryWriter = {
@@ -305,15 +307,15 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "efdf85da075fd534d22d3c7c621bc7dad0e6e97252ffe08d5beb2936ce0ad117",
+  manifest: "b0c6d8795a29af3938cd0c72e28f16a08043dc288403b38fe4a7f0727d675294",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "ef4e8ff9f5e96217a61051ef8f09bc10504a1f355612648671076e806f098c81",
     "src/bin/discovery-projections.rs": "1037353afa5a280d66f4517445d51b38c17c36206ea04c0b6f501189b8d4a27c",
     "src/projections/config.rs": "d8223300605091f1a1fc2f22794c7c3ff3dd979a31b5ffa62393a8da936f5d4f",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "68e429ad4d50af704ea4168a9b3ee655ad980cef35d47a27c8f75f568b7105a6",
-    "src/projections/tests.rs": "99ef9cb47bda184a982a9308362deb00b99b3a0cb5934b5da3338faedb2c875c",
+    "src/projections/shared.rs": "e029299cb0ee4f491823733e3f3ced47c0d4a53290a3a87152e11d2d0d30c2cc",
+    "src/projections/tests.rs": "6600f7c2d945369e1b2e1b430e10dd80aa4dec1925ef7953de3655b9b7e0ff82",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "771815de5d6a182a5df97cc7f57026d347dc3e913b8a2b8050f06445b147bee0",
   },

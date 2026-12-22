@@ -416,6 +416,8 @@ groups! {
         streams: chase_sets_platform_feedback_runner::STREAM_PREFIXES;
     "csat-analytics" => chase_sets_customer_feedback_csat_analytics_runner,
         streams: chase_sets_customer_feedback_csat_analytics_runner::STREAM_PREFIXES;
+    "evidence-locator" => chase_sets_support_cleanup_locator_runner,
+        streams: chase_sets_support_cleanup_locator_runner::STREAM_PREFIXES;
 }
 
 /// One subscription of a group that reads several sources: its replay contract,
@@ -656,6 +658,29 @@ multi_groups! {
         members: [
             (ORDERS, ORDERS_ORDER, &[]),
             (PAYMENTS, PAYMENTS_ORDER, &[])
+        ];
+    "csat-outcome" => chase_sets_customer_feedback_csat_outcome_fact_runner,
+        sources: [
+            auth, identity, discovery, fulfillment, payments, settlement, platform_operations,
+            marketplace, inventory
+        ],
+        named: Sources,
+        members: [
+            (AUTH, AUTH_ORDER, &[]),
+            (IDENTITY, IDENTITY_ORDER, &[]),
+            (DISCOVERY, DISCOVERY_ORDER, &[]),
+            (FULFILLMENT, FULFILLMENT_ORDER, &[]),
+            (PAYMENTS, PAYMENTS_ORDER, &[]),
+            (SETTLEMENT, SETTLEMENT_ORDER, &[]),
+            (PLATFORM_OPERATIONS, PLATFORM_OPERATIONS_ORDER, &[]),
+            (MARKETPLACE, MARKETPLACE_ORDER, &[]),
+            (INVENTORY, INVENTORY_ORDER, &[])
+        ];
+    "waitlist-email" => chase_sets_public_presence_waitlist_email_runner,
+        sources: [public_presence, identity],
+        members: [
+            (SIGNUPS, SIGNUPS_ORDER, chase_sets_public_presence_waitlist_email_runner::SIGNUP_STREAM_PREFIXES),
+            (ACCOUNTS, ACCOUNTS_ORDER, chase_sets_public_presence_waitlist_email_runner::ACCOUNT_STREAM_PREFIXES)
         ];
 }
 

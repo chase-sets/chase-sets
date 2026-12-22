@@ -686,6 +686,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "customer-feedback-csat-analytics-projection",
     sourceContextName: "customer-feedback",
   }),
+  "evidence-locator": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "support-evidence-cleanup-locator-projection",
+    sourceContextName: "platform-operations",
+  }),
   "affected-line": Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "support-affected-line-amount-projection",
@@ -771,6 +776,26 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "seller-compliance-sales-projection",
     sourceContextNames: Object.freeze(["ordering", "payments"] as const),
+  }),
+  "csat-outcome": Object.freeze({
+    targetContextName: "customer-feedback",
+    projectionName: "customer-feedback-csat-outcome-fact-projection",
+    sourceContextNames: Object.freeze([
+      "auth",
+      "identity",
+      "discovery",
+      "fulfillment",
+      "payments",
+      "settlement",
+      "platform-operations",
+      "marketplace",
+      "inventory",
+    ] as const),
+  }),
+  "waitlist-email": Object.freeze({
+    targetContextName: "public-presence",
+    projectionName: "public-presence-waitlist-transactional-email-projection",
+    sourceContextNames: Object.freeze(["public-presence", "identity"] as const),
   }),
 } as const);
 

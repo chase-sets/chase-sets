@@ -1,8 +1,7 @@
-//! `Date.parse` and `toISOString` over the forms these facts and rows carry:
-//! the reports' and actions' checked ISO instants, the acknowledgement's
-//! `toISOString` text and PostgreSQL's timestamptz text. The same evaluated
-//! subset as the case attention runner's `time.rs`; any other form is not
-//! evaluated.
+//! JavaScript's time arithmetic, as incumbent handlers apply it to timestamps:
+//! `Date.parse` over the forms they meet (an ISO fact time and PostgreSQL's
+//! `::text` rendering), `toISOString` and whole-day addition in UTC.
+
 /// `Date.parse` of a text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Parsed {
@@ -17,7 +16,7 @@ pub enum Parsed {
 
 const MS_PER_DAY: i64 = 86_400_000;
 
-pub(crate) fn days_in_month(year: i64, month: i64) -> i64 {
+pub fn days_in_month(year: i64, month: i64) -> i64 {
     match month {
         4 | 6 | 9 | 11 => 30,
         2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
@@ -27,7 +26,7 @@ pub(crate) fn days_in_month(year: i64, month: i64) -> i64 {
 }
 
 /// Days from 1970-01-01 to a proleptic Gregorian date.
-pub(crate) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+pub fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let y = if month <= 2 { year - 1 } else { year };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
@@ -37,7 +36,7 @@ pub(crate) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-pub(crate) fn civil_from_days(days: i64) -> (i64, i64, i64) {
+pub fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -150,6 +149,11 @@ pub fn iso(ms: i64) -> Option<String> {
     })
 }
 
+/// `setUTCDate(getUTCDate() + days)`: a whole number of UTC days.
+pub fn add_days(ms: i64, days: i64) -> i64 {
+    ms + days * MS_PER_DAY
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,17 +213,26 @@ mod tests {
     }
 
     #[test]
-    fn renders_as_to_iso_string() {
-        assert_eq!(iso(0).as_deref(), Some("1970-01-01T00:00:00.000Z"));
-        assert_eq!(iso(-1).as_deref(), Some("1969-12-31T23:59:59.999Z"));
+    fn renders_and_adds_days_as_javascript_does() {
         assert_eq!(
             iso(1796119200123).as_deref(),
             Some("2026-12-01T10:00:00.123Z")
         );
+        assert_eq!(iso(0).as_deref(), Some("1970-01-01T00:00:00.000Z"));
+        assert_eq!(iso(-1).as_deref(), Some("1969-12-31T23:59:59.999Z"));
         assert_eq!(
             iso(253402300799999).as_deref(),
             Some("9999-12-31T23:59:59.999Z")
         );
         assert_eq!(iso(253402300800000), None);
+        // 2024-03-01T10:00:00.000Z plus the 60-day review window.
+        assert_eq!(
+            iso(add_days(1709287200000, 60)).as_deref(),
+            Some("2024-04-30T10:00:00.000Z")
+        );
+        for days in [-800_000, -1, 0, 59, 60, 365, 10_957, 2_932_896] {
+            let (y, m, d) = civil_from_days(days);
+            assert_eq!(days_from_civil(y, m, d), days);
+        }
     }
 }

@@ -6,6 +6,8 @@ import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import {
   bootstrapContextDatabase,
+  createProjectionAwarePool,
+  createSubscriptionRunner,
   drainContextRuntime,
   resetProjectionGroup,
   syncContextProjectionGroups,
@@ -19,6 +21,7 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { identitySeedIds } from "@chase-sets/identity-seed";
+import type { JsonObject } from "@chase-sets/primitives/json";
 import {
   createId,
   type AccountId,
@@ -970,6 +973,52 @@ describeDb("account appeal aggregate DB proof", () => {
         expect(await read(enforcementActionId, owner), order).toBe(APPEALABLE_ACTION_INDETERMINATE);
       }
     });
+
+    // Runs the worker's own subscription, whose pool routes queries into the open projection transaction. Kills a
+    // marker written through that pool: it rolls back with the fact it was meant to outlive.
+    it.each(["the same page", "a later page"])(
+      "worker quarantine: a changed tuple in %s leaves the first tuple marked conflicted",
+      async (arrival) => {
+        await bootstrapContextDatabase(platformOperationsModule, pool);
+        const services = platformOperationsModule.createServices(createProjectionAwarePool(pool), {});
+        const subscription = platformOperationsModule.buildSubscriptions!(services).find(
+          ({ projectionName, sourceContextName }) =>
+            projectionName === "account-appeal-interest-projection" && sourceContextName === "identity",
+        )!;
+        const runner = createSubscriptionRunner("platform-operations", pool, pool, subscription);
+        const owner = createId("acc");
+        const enforcementActionId = createId("enf");
+        const suspended = identityEnforcement("identity.account.suspended", owner, enforcementActionId);
+        const closed = identityEnforcement("identity.account.closed", owner, enforcementActionId);
+        for (const fact of [suspended, closed]) {
+          await createPostgresEventStore({ pool }).appendToStream({
+            streamId: fact.streamId,
+            expectedVersion: "any",
+            context: {
+              tenantId: createId("tnt"),
+              audit: { performedByUserId: createId("usr"), forAccountId: owner },
+            },
+            events: [{ eventType: fact.type, payload: fact.data as JsonObject }],
+          });
+          if (arrival === "a later page") await runner.runOnce();
+        }
+        await runner.runOnce();
+
+        expect(await registryRows()).toEqual([
+          {
+            appealable_action_id: enforcementActionId,
+            owner_account_id: owner,
+            source: suspended.type,
+            source_stream_id: suspended.streamId,
+            source_stream_version: 1,
+            conflict_state: "conflicted",
+          },
+        ]);
+        expect(await read(enforcementActionId, owner)).toBe(APPEALABLE_ACTION_INDETERMINATE);
+        const blocked = await pool.query("SELECT stream_id, state FROM event_projection_blocked_streams");
+        expect(blocked.rows).toEqual([{ stream_id: suspended.streamId, state: "blocked" }]);
+      },
+    );
 
     // Drives the identity and marketplace handlers with an audit actor that is not the owner, then a redelivery
     // whose stream names another account. Kills the caller-owned-attribution mutant (AC4).

@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/customer-feedback/features/csat/read-model/csat-outcome-fact-runner",
+  "holds": "The Customer Feedback CSAT outcome fact runner holds the outcome fact insert and the truncating reset over nine source contexts, and reads the shared Fact and each event's stored audit.",
+  "manifest": "5925301bc8667f22b4f5b898a95f268c26a97f0d9ddaaab7d8fe194557c6d8b4",
+  "consumers": {
+    "examples/customer_feedback_csat_outcome_fact_runner_parity.rs": "1a3bbc65d7047eee2cab2aa35707a82feac0d04bb7b472be1525560a49be8b5c",
+    "src/lib.rs": "b5f00dfa2f1077bc172de51ad8ba1d3a63ded985f91b6e44f5e4dd99bf8764ab",
+    "src/outcomes.rs": "ec724a8588815596de0fa64c81535af74ba8a43d7e3e0011caace9acf3ac98bc",
+    "src/postgres.rs": "d0f30bcdace20bccd28bc125da0057c4a9880018a91730b082cc4447913525a3",
+    "src/tests.rs": "0dd6aa4e4dc811fe17c855db14639890b30ce434cc76e1c81b56cbda24a53fc1"
+  }
+}

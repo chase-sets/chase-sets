@@ -21,7 +21,8 @@ transaction, over the passthrough payload:
    `provider-pending`.
 2. The other eight update the page: a provider refusal, authorization,
    capture, failure, cancellation, cumulative refund, dispute and
-   liability-shift outcome.
+   liability-shift outcome. A refund recorded before cumulative tracking has no
+   `refundedAmount`; both sides read its `amount`, the cumulative figure then.
 3. Each statement carries the incumbent's `last_stream_version` guard, and
    each bind is node-postgres's text: a number through `String`, a boolean as
    `true` or `false`, undefined and null as NULL. PostgreSQL parses each one

@@ -4,10 +4,9 @@
   "manifest": "26f3f6c70bc8e70d375bf464c7ff607e727f7a55f638171281a46a343b1f21ad",
   "consumers": {
     "examples/collections_saved_list_valuation_runner_parity.rs": "52ad4d3ee0af6c6c0d04fa9a266778fcf67cbbd6b373ea80cec672de9d4eb5e1",
-    "src/lib.rs": "bed37ba4d3d67c437ce78644c4eb14dcc2e2c76bb896680c894e9479679ea82b",
+    "src/lib.rs": "f4b3f1b4c087cde9d1ff5df3c21afa08cf565ba008ae82c39360067b4a9f570f",
     "src/money.rs": "3cd88a854961fce36ce6e70aa83f2f7eabeacc9c23aa5c0652ffdb82e18df845",
     "src/postgres.rs": "ca7b1b0aab2ac6130f818cb3a9272f027f5b6ce050c10059c4de91d3aa475d68",
-    "src/tests.rs": "e83cd40fde11e77610bb058ccc5a6ad10973cb21d73afc714b9667c895f58311",
-    "src/time.rs": "e6f9d980ff1b493acb181e3f5e7763eca0df6c9306e9dcb2071f09e2f8106d5e"
+    "src/tests.rs": "e83cd40fde11e77610bb058ccc5a6ad10973cb21d73afc714b9667c895f58311"
   }
 }

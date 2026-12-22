@@ -9,7 +9,8 @@ name: Native Group Census
 # life before it is opened, and only the contexts the named groups read are
 # exported. The artifact carries counts keyed by projection name only; no URL,
 # payload or stream, event or item identifier leaves the run, and the disposable
-# databases end with the job.
+# databases end with the job. GitHub prints the PostgreSQL service's log when the
+# job stops, so the census roles never write a failed statement or its row there.
 on:
   workflow_dispatch:
     inputs:
