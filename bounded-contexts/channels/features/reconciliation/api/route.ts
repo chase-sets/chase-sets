@@ -69,6 +69,43 @@ export function createChannelDriftRoutes(services: ChannelReconciliationServices
         return routeError(error);
       }
     };
+  app.get("/:connectionId/listing-differences", async (c) => {
+    try {
+      const differences = await services.readListingDifferences({
+        accountId: c.get("actor").accountId,
+        connectionId: c.req.param("connectionId"),
+      });
+      if (!differences) throw new ChannelDriftError("not-found");
+      return c.json(differences);
+    } catch (error) {
+      return routeError(error);
+    }
+  });
+  app.post("/:connectionId/listing-differences", async (c) => {
+    try {
+      if (c.get("actor").accountId !== String(c.get("context")?.audit.forAccountId))
+        return c.json({ error: { code: "authorization_forbidden" } }, 403);
+      const body: unknown = await c.req.json();
+      if (typeof body !== "object" || body === null || Array.isArray(body))
+        throw new ChannelDriftError("invalid-command");
+      const { decision, keys, ...rest } = body as Record<string, unknown>;
+      if (
+        Object.keys(rest).length > 0 ||
+        (decision !== "keep" && decision !== "restore") ||
+        !Array.isArray(keys) ||
+        !keys.every((key): key is string => typeof key === "string")
+      )
+        throw new ChannelDriftError("invalid-command");
+      return c.json(
+        await services.settleListingDifferences(
+          { connectionId: c.req.param("connectionId"), decision, keys },
+          c.get("context"),
+        ),
+      );
+    } catch (error) {
+      return routeError(error);
+    }
+  });
   app.post("/:connectionId/drift/:channelListingId/accept", decide("accept"));
   app.post("/:connectionId/drift/:channelListingId/repush", decide("repush"));
   return app;

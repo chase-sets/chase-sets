@@ -39,6 +39,7 @@ mod invite;
 mod items;
 mod ledger;
 mod listing;
+mod listing_differences;
 mod listing_new;
 mod listing_recovery;
 mod locations;

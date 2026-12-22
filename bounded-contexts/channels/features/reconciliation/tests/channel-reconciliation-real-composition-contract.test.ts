@@ -31,6 +31,8 @@ describe("channel-reconciliation-real-composition-contract", () => {
       "readChannelDriftDecision",
       "acceptChannelDrift",
       "repushChannelListing",
+      "readListingDifferences",
+      "settleListingDifferences",
     ])
       expect(guard).toContain(`Reflect.get(reconciliation, "${method}")`);
     expect(adapter).toContain("<ChannelDriftPanel");

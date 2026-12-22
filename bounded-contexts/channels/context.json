@@ -1135,6 +1135,7 @@
       "surfaces": [
         "api-route:bounded-contexts/channels/features/reconciliation/api/route.ts:POST /:connectionId/drift/:channelListingId/accept",
         "api-route:bounded-contexts/channels/features/reconciliation/api/route.ts:POST /:connectionId/drift/:channelListingId/repush",
+        "api-route:bounded-contexts/channels/features/reconciliation/api/route.ts:POST /:connectionId/listing-differences",
         "post-form:bounded-contexts/channels/features/reconciliation/ui/drift-panel.tsx:Hb08a81ecfd73#1"
       ],
       "visibleDestination": {
