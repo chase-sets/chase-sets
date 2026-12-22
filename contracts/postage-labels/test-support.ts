@@ -134,6 +134,10 @@ export function createSandboxPostageLabelProvider(): PostageLabelProvider {
       if (!shipment) throw unknownShipment();
       return shipment.label;
     },
+    async refundUspsShipment(request) {
+      if (!shipments.get(request.providerShipmentId)?.label) throw unknownShipment();
+      return { status: "refunded", refundReference: `sandbox_refund_${request.providerShipmentId}` };
+    },
     async readLabelDocument(request): Promise<LabelDocument> {
       // Every sandbox label's document is generated, never fetched: nothing leaves the process.
       if (request.labelDocumentUrl !== `${sandboxLabelPrefix}${request.providerShipmentId}.pdf`)

@@ -25263,6 +25263,9 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
             if command == "automatic-sales" {
                 return Some(automatic_sales_api(method, id, body));
             }
+            if command == "listing-differences" {
+                return Some(listing_differences_api(method, id, body));
+            }
             if command == "orders-to-check" {
                 return Some(order_answer_api(body));
             }
@@ -25292,6 +25295,48 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
             }
         }
     })
+}
+
+/// A connection's listings that differ on TCGplayer, as Channels answers them: `conn_now` has two
+/// changed listings and one that may have sold, of 60, and two that match nothing here;
+/// `conn_hours` has one changed listing with no title; `conn_day` has never been compared;
+/// `conn_failure` cannot be read or answered (503); every other has none. The key `old` changed since
+/// the page was read, and `lost` is refused.
+fn listing_differences_api(method: &str, id: &str, body: &str) -> Response {
+    if id == "conn_failure" {
+        return refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "unavailable");
+    }
+    if method == "POST" {
+        let sent: Value = serde_json::from_str(body).unwrap_or_default();
+        let keys: Vec<&str> = sent["keys"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        if keys.contains(&"lost") {
+            return refusal(StatusCode::BAD_REQUEST, "invalid-command", "invalid-command");
+        }
+        let changed = keys.iter().filter(|key| **key == "old").count();
+        return Json(json!({ "settled": keys.len() - changed, "changed": changed })).into_response();
+    }
+    let row = |key: &str, title: Value, there: (&str, u64), here: (&str, u64)| {
+        json!({ "key": key, "title": title, "detail": if title.is_null() { Value::Null } else { json!("Base Set · Near Mint") },
+                "currency": "USD", "onChannel": { "price": there.0, "quantity": there.1 },
+                "inChaseSets": { "price": here.0, "quantity": here.1 }, "maybeSold": there.1 < here.1 })
+    };
+    let (compared, total, other, rows) = match id {
+        "conn_now" => (
+            json!("2026-12-22T17:05:00.000Z"),
+            60,
+            2,
+            vec![
+                row("k_price", json!("Charizard"), ("1200.00", 1), ("999.50", 1)),
+                row("k_more", json!("Pikachu"), ("4.00", 9), ("4.00", 3)),
+                row("k_sold", json!("Blastoise"), ("80.00", 1), ("80.00", 2)),
+            ],
+        ),
+        "conn_hours" => (json!("2026-12-22T17:05:00.000Z"), 1, 0, vec![row("k_only", Value::Null, ("2.00", 1), ("3.00", 1))]),
+        "conn_day" => (Value::Null, 0, 0, Vec::new()),
+        _ => (json!("2026-12-22T17:05:00.000Z"), 0, 0, Vec::new()),
+    };
+    Json(json!({ "providerKey": "tcgplayer", "comparedAt": compared, "total": total, "otherCount": other, "rows": rows }))
+        .into_response()
 }
 
 /// A connection's automatic sales, as Channels answers them: `conn_active` and `conn_paused` are
@@ -26481,6 +26526,123 @@ async fn automatic_sales_turns_on_and_off_in_place_or_back_at_the_switch_and_say
         assert_eq!(status, StatusCode::FORBIDDEN, "{session}");
     }
     assert_eq!(sales_writes(&pilot).len(), sent);
+}
+
+const DIFFERENCES: &str = "/account/channels/conn_now/differences";
+
+fn difference_answers(pilot: &Pilot) -> Vec<Value> {
+    let calls = pilot.stand.calls.lock().unwrap();
+    calls
+        .iter()
+        .filter(|c| c.method == Method::POST && c.path.ends_with("/listing-differences"))
+        .map(|c| serde_json::from_str(&c.body).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn listings_that_differ_show_both_sides_and_keep_the_ones_that_may_have_sold_apart() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(DIFFERENCES, Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for expected in [
+        "Listings that differ on TCGplayer",
+        "Last compared Dec 22, 2026",
+        "Changed on TCGplayer",
+        "Charizard Base Set · Near Mint TCGplayer $1,200.00 1 for sale Chase Sets $999.50 1 for sale",
+        "Pikachu Base Set · Near Mint TCGplayer $4.00 9 for sale Chase Sets $4.00 3 for sale",
+        "Fewer for sale on TCGplayer",
+        "Blastoise Base Set · Near Mint TCGplayer $80.00 1 for sale Chase Sets $80.00 2 for sale",
+        "Showing 3 of 60.",
+        "2 listings or sales on TCGplayer match nothing in Chase Sets.",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    // One action for every changed listing, never for one that may have sold.
+    let all = html.split("<form").find(|form| form.contains("Use Chase Sets values for all 2")).expect("the bulk action");
+    assert!(all.contains(r#"value="k_price""#) && all.contains(r#"value="k_more""#) && !all.contains("k_sold"), "{all}");
+    assert_eq!(html.matches(r#"value="k_sold""#).count(), 2, "its own two choices: {html}");
+    assert_eq!(html.matches("Leave as is").count(), 3, "{html}");
+
+    // One listing needs no bulk action, and one without a title still has a name.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_hours/differences", Some("channeler"))).await;
+    assert!(text(&html).contains("Untitled listing") && !html.contains("values for all"), "{html}");
+    // Nothing compared yet, nothing that differs, and a read that failed each say so.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_day/differences", Some("channeler"))).await;
+    assert!(text(&html).contains("compared yet") && !html.contains("Last compared"), "{html}");
+    let (_, _, html) = pilot.send(get("/account/channels/conn_idle/differences", Some("channeler"))).await;
+    assert!(text(&html).contains("Nothing needs an answer.") && html.contains("Last compared"), "{html}");
+    let (status, _, _) = pilot.send(get("/account/channels/conn_failure/differences", Some("channeler"))).await;
+    assert!(status.is_server_error(), "{status}");
+    let (status, _, _) = pilot.send(get("/account/channels/conn_gone/differences", Some("channeler"))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // A reader sees them without the choices and may not answer.
+    let (status, _, html) = pilot.send(get(DIFFERENCES, Some("channel_reader"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(text(&html).contains("Ask an account owner to answer these."), "{html}");
+    assert!(html.contains("Charizard") && !html.contains("Leave as is") && !html.contains("k_price"), "{html}");
+    let (status, _, _) = pilot.send(post(DIFFERENCES, "channel_reader", "decision=keep&keys=k_price", false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(difference_answers(&pilot).is_empty());
+
+    // The connection says how many need a look and links here; without any, or after a failed read, it doesn't.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_now", Some("channel_reader"))).await;
+    assert!(text(&html).contains("62 listings differ on TCGplayer"), "{html}");
+    assert!(html.contains(&format!(r#"href="{DIFFERENCES}""#)), "{html}");
+    for id in ["conn_idle", "conn_failure", "conn_pending"] {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/{id}"), Some("channeler"))).await;
+        assert_eq!(status, StatusCode::OK, "{id}");
+        assert!(!html.contains("/differences"), "{id}: {html}");
+    }
+}
+
+#[tokio::test]
+async fn answering_a_difference_says_what_happened_in_place_or_once_after_the_redirect() {
+    let pilot = Pilot::new().await;
+    // With a script the list is drawn again in place.
+    let (status, headers, html) =
+        pilot.send(post(DIFFERENCES, "channeler", "decision=restore&keys=k_price&keys=k_more", true)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(headers.contains_key("corten-patch"));
+    assert!(html.contains("2 listings get their Chase Sets price and quantity at your next sync."), "{html}");
+    // Without one, the page after the redirect says it once.
+    let (status, headers, _) = pilot.send(post(DIFFERENCES, "channeler", "decision=keep&keys=k_price&keys=old", false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], DIFFERENCES);
+    let notice = &cookies_set(&headers)["__Host-corten-notice"];
+    let cookie = format!("chase_sets_session=channeler; {}", notice.split(';').next().unwrap());
+    let (_, _, html) = pilot.send(with_cookie(DIFFERENCES, &cookie)).await;
+    let words = text(&html);
+    assert!(
+        words.contains("1 listing left as is. 1 listing changed after you opened this page, so it was not touched."),
+        "{words}"
+    );
+    // When every listing had changed, nothing was done and the page says so with the list as it is now.
+    for patched in [true, false] {
+        let (status, _, html) = pilot.send(post(DIFFERENCES, "channeler", "decision=restore&keys=old", patched)).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(text(&html).contains("so it was not touched.") && html.contains("Charizard"), "{html}");
+    }
+    assert_eq!(
+        difference_answers(&pilot),
+        [
+            json!({ "decision": "restore", "keys": ["k_price", "k_more"] }),
+            json!({ "decision": "keep", "keys": ["k_price", "old"] }),
+            json!({ "decision": "restore", "keys": ["old"] }),
+            json!({ "decision": "restore", "keys": ["old"] }),
+        ]
+    );
+    // A form the page never draws is refused before Channels is asked, and Channels' refusal says so.
+    for form in ["decision=delete&keys=k_price", "decision=keep"] {
+        let (status, _, html) = pilot.send(post(DIFFERENCES, "channeler", form, true)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{form}");
+        assert!(text(&html).contains("be saved. Try again."), "{html}");
+    }
+    assert_eq!(difference_answers(&pilot).len(), 4);
+    let (status, _, html) = pilot.send(post(DIFFERENCES, "channeler", "decision=keep&keys=lost", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&html).contains("be saved. Try again.") && html.contains("Charizard"), "{html}");
 }
 
 const ANSWER_ORDER: &str = "/account/channels/conn_to_check/orders-to-check";
@@ -29608,6 +29770,19 @@ fn postage_api(action: &str, body: &str) -> Response {
                     .collect();
             Json(json!({"shipped":named.len() - left.len(),"left":left})).into_response()
         }
+        // Package 5 shipped a moment ago; package 6's void is not answered.
+        "void" => {
+            assert_eq!(sent["attempt"], "123e4567-e89b-42d3-a456-426614174666");
+            match sent["recordId"].as_str().expect("the package") {
+                "pkg_5" => (
+                    StatusCode::CONFLICT,
+                    Json(json!({"error":{"code":"not_voidable","message":"This label can no longer be voided.","nextAction":"Go back to the batch to see how the package stands."}})),
+                )
+                    .into_response(),
+                "pkg_6" => StatusCode::BAD_GATEWAY.into_response(),
+                _ => Json(json!({"attempt":sent["attempt"]})).into_response(),
+            }
+        }
         action if action.starts_with("packages/") => {
             assert!(sent["expectedVersion"].is_number());
             assert_eq!(action, "packages/pkg_3/write-back/cfr_57/retry");
@@ -29734,6 +29909,27 @@ fn postage_api(action: &str, body: &str) -> Response {
                 "attempt":"123e4567-e89b-42d3-a456-426614174555","packageCount":9,"labelCount":8,"testLabelCount":1,"labelsReady":false,
                 "omittedCount":0,"packages":packages,
                 "sheets":[{"size":"4x6","mode":"production","count":8,"testCount":0}]
+            }))
+            .into_response()
+        }
+        // Labels a seller can give back, is giving back and gave back.
+        "documents" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174666" => {
+            let slip = |number: u64, more: Value| {
+                let mut package = json!({"number":number,"packageId":format!("pkg_{number}"),"packageVersion":0,"shipTo":null,
+                    "shipFrom":null,"state":"bought","labelUrl":format!("https://labels.test/{number}.pdf"),
+                    "orders":[{"externalOrderReference":format!("SHOP-8{number}"),"lines":[]}]});
+                package.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+                package
+            };
+            Json(json!({
+                "attempt":"123e4567-e89b-42d3-a456-426614174666","packageCount":4,"labelCount":1,"testLabelCount":1,"labelsReady":false,
+                "omittedCount":0,"sheets":[{"size":"4x6","mode":"production","count":2,"testCount":0}],
+                "packages":[
+                    slip(1, json!({"canShip":true,"canVoid":true})),
+                    slip(2, json!({"testLabel":true,"canVoid":true})),
+                    slip(3, json!({"labelUrl":null,"void":"asking","voidNote":"We have not heard back about voiding order SHOP-83's label."})),
+                    slip(4, json!({"state":"not-bought","labelUrl":null,"void":"refunding","voidNote":"Order SHOP-84's label was voided."}))
+                ]
             }))
             .into_response()
         }
@@ -30264,6 +30460,56 @@ async fn a_shipped_batch_says_what_each_channel_knows_and_what_is_left_to_do() {
         let (status, _, page) = pilot.send(post(retry, "shipper", &form(record), false)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{record}: {page}");
     }
+}
+
+#[tokio::test]
+async fn a_label_the_seller_will_not_use_is_given_back_from_its_place_in_the_list() {
+    let pilot = Pilot::new().await;
+    let batch = "123e4567-e89b-42d3-a456-426614174666";
+    let uri = format!("/account/sales/shipments/postage/documents?batch={batch}");
+    let (status, _, page) = pilot.send(get(&uri, Some("shipper"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let list = page.split("<ol").nth(1).and_then(|list| list.split("</ol>").next()).expect("the labels");
+    let row = |number: usize| list.split("<li").nth(number).expect("the package").to_owned();
+    let action = |number: u64| format!(r#"action="/account/sales/shipments/postage/documents/package/pkg_{number}/void""#);
+    // The choice is folded, and says what giving the label back means before it is made.
+    let live = row(1);
+    assert!(live.contains(&action(1)) && live.contains("<details") && !live.contains("<details open"), "{live}");
+    assert_eq!(hidden(&live, "batch"), batch);
+    assert!(text(&live).contains("Its postage goes back to your wallet once USPS approves the refund"), "{live}");
+    let test = row(2);
+    assert!(test.contains(&action(2)) && !text(&test).contains("wallet"), "{test}");
+    // While the carrier has not answered there is no label to open or use, and nothing to press.
+    let asking = row(3);
+    assert!(text(&asking).contains("We have not heard back about voiding order SHOP-83"), "{asking}");
+    assert!(!asking.contains("<form") && !asking.contains("<a ") && !text(&asking).contains("No label yet"), "{asking}");
+    let gone = row(4);
+    assert!(text(&gone).contains("label was voided.") && text(&gone).contains("Buy a new label"), "{gone}");
+    assert!(gone.contains(&format!("/account/sales/shipments/postage?batch={batch}")) && !gone.contains("<form"), "{gone}");
+    let folded = page.split("<details").find(|part| part.contains("https://labels.test/1.pdf")).expect("the packages");
+    assert!(folded.split('>').next().unwrap().contains(" open"), "what became of a label is shown: {folded}");
+
+    let to = |package: &str| format!("/account/sales/shipments/postage/documents/package/{package}/void");
+    let form = format!("batch={batch}");
+    let (status, headers, sent) = pilot.send(post(&to("pkg_1"), "shipper", &form, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{sent}");
+    let (path, anchor) = headers["location"].to_str().unwrap().split_once('#').expect("the package's place");
+    assert_eq!(path, uri);
+    assert!(live.contains(&format!(r#"id="{anchor}""#)), "{anchor}: {live}");
+
+    let (status, _, late) = pilot.send(post(&to("pkg_5"), "shipper", &form, false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{late}");
+    assert!(text(&late).contains("This label can no longer be voided."), "{late}");
+    let (status, _, lost) = pilot.send(post(&to("pkg_6"), "shipper", &form, false)).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{lost}");
+    let (status, _, page) = pilot.send(post(&to("pkg_1"), "shipper", "batch=nope", false)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{page}");
+
+    let (_, _, reader) = pilot.send(get(&uri, Some("tracker"))).await;
+    assert!(text(&reader).contains("label was voided.") && !text(&reader).contains("Buy a new label"), "{reader}");
+    assert!(!reader.contains("/void\""), "{reader}");
+    let (status, _, _) = pilot.send(post(&to("pkg_1"), "tracker", &form, false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

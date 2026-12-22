@@ -289,6 +289,24 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "notifications",
     reaction: true,
   }),
+  "reserve-outcome": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-inventory-reservation-outcomes",
+    sourceContextName: "inventory",
+    reaction: true,
+  }),
+  "payment-capture": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-payment-capture",
+    sourceContextName: "payments",
+    reaction: true,
+  }),
+  "offer-work": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-managed-offer-reaction",
+    sourceContextName: "pricing",
+    reaction: true,
+  }),
   // Both signal: the end of an Open Order appends its seller's capacity crossing.
   "order-page": Object.freeze({
     targetContextName: "ordering",
@@ -876,6 +894,16 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "support-evidence-cleanup-locator-projection",
     sourceContextName: "platform-operations",
   }),
+  "ebay-setup": Object.freeze({
+    targetContextName: "channels",
+    projectionName: "ebay-seller-setup-reconciliation",
+    sourceContextName: "channels",
+  }),
+  "support-page": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "support-request-projection",
+    sourceContextName: "platform-operations",
+  }),
   "affected-line": Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "support-affected-line-amount-projection",
@@ -1019,6 +1047,20 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
       "payments",
       "authenticity",
       "settlement",
+    ] as const),
+  }),
+  "notice-facts": Object.freeze({
+    targetContextName: "notifications",
+    projectionName: "notifications-source-facts-outbox-projection",
+    sourceContextNames: Object.freeze([
+      "ordering",
+      "fulfillment",
+      "inventory",
+      "settlement",
+      "marketplace",
+      "customer-feedback",
+      "platform-operations",
+      "pricing",
     ] as const),
   }),
 } as const);

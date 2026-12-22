@@ -84,6 +84,23 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.testOnly":
     "Order {order} was not bought because only test labels can be bought here.",
   "fulfillment.features.channelFulfillment.postage.testOnlyAction": "Nothing was charged.",
+  "fulfillment.features.channelFulfillment.postage.voided": "Order {order}'s label was voided.",
+  "fulfillment.features.channelFulfillment.postage.voidedAction": "Choose the order again to buy a new label.",
+  "fulfillment.features.channelFulfillment.postage.voidTest":
+    "Order {order}'s test label was voided. Nothing was charged.",
+  "fulfillment.features.channelFulfillment.postage.voidRefunding":
+    "Order {order}'s label was voided. Its postage goes back to your wallet once USPS approves the refund.",
+  "fulfillment.features.channelFulfillment.postage.voidRefunded":
+    "Order {order}'s label was voided and its postage is back in your wallet.",
+  "fulfillment.features.channelFulfillment.postage.voidNotRefunded":
+    "Order {order}'s label was voided, but USPS did not refund its postage.",
+  "fulfillment.features.channelFulfillment.postage.voidAsking":
+    "We have not heard back about voiding order {order}'s label. Do not use it. We will keep asking.",
+  "fulfillment.features.channelFulfillment.postage.voidRefused":
+    "USPS did not take back order {order}'s label. You can still ship with it.",
+  "fulfillment.features.channelFulfillment.postage.notVoidable": "This label can no longer be voided.",
+  "fulfillment.features.channelFulfillment.postage.notVoidableAction":
+    "Go back to the batch to see how the package stands.",
   "fulfillment.features.channelFulfillment.postage.liveUnavailable": "Buying real postage here is not turned on yet.",
   "fulfillment.features.channelFulfillment.postage.liveUnavailableAction":
     "You can review rates now. Buying opens when live labels are turned on.",

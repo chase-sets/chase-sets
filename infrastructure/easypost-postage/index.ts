@@ -8,6 +8,7 @@ import type {
   PostageProviderWebhookEvent,
   PostageProviderWebhookGateway,
   PostageProviderMode,
+  UspsShipmentRefund,
 } from "@chase-sets/postage-labels";
 import {
   PostageLabelProviderError,
@@ -321,6 +322,21 @@ function mapPurchasedShipment(
   };
 }
 
+/** What a shipment says of its refund; null when none was asked for. */
+function shipmentRefund(shipment: EasyPostShipment | null): UspsShipmentRefund | null {
+  switch (shipment?.refund_status) {
+    case "submitted":
+    case "refunded":
+      return { status: shipment.refund_status, refundReference: shipment.id };
+    // EasyPost's two refusals: the carrier said no, or this label cannot be refunded at all.
+    case "rejected":
+    case "not_applicable":
+      return { status: "rejected", refundReference: shipment.id };
+    default:
+      return null;
+  }
+}
+
 /** A shipment that has a label is bought, whether or not its tracking number is back yet. */
 function mapBoughtShipment(shipment: EasyPostShipment, providerMode: PostageProviderMode): BoughtPostageLabel {
   const label = shipment.postage_label;
@@ -442,6 +458,9 @@ export function createEasyPostPostageLabelProvider(
     });
     return parseEasyPostResponse<T>(response, providerMode);
   }
+
+  /** A refund is asked for under a one-minute claim, so its calls end well inside it. */
+  const refundTimeout = () => AbortSignal.timeout(15_000);
 
   function liveModeError() {
     return new PostageLiveModeError({
@@ -620,6 +639,34 @@ export function createEasyPostPostageLabelProvider(
         { method: "GET" },
       );
       return shipment.postage_label ? mapBoughtShipment(shipment, providerMode) : null;
+    },
+    async refundUspsShipment(request) {
+      const path = `/shipments/${encodeURIComponent(request.providerShipmentId)}`;
+      const read = async () =>
+        shipmentRefund(await easyPostRequest<EasyPostShipment>(path, { method: "GET", signal: refundTimeout() }));
+      const known = await read();
+      if (known) return known;
+      const response = await fetchImpl(`${apiBaseUrl}${path}/refund`, {
+        method: "POST",
+        headers: { Authorization: authorization, "Content-Type": "application/json" },
+        signal: refundTimeout(),
+      });
+      const body = (await response.json().catch(() => null)) as EasyPostShipment | null;
+      if (response.ok) {
+        const asked = shipmentRefund(body);
+        if (asked) return asked;
+      } else {
+        // A request that arrived twice may be refused although the first one stands.
+        const standing = await read();
+        if (standing) return standing;
+        if (response.status === 422) return { status: "rejected", refundReference: null };
+      }
+      throw new PostageLabelProviderError({
+        kind: "provider",
+        message: response.ok ? "EasyPost did not say how the refund stands." : getEasyPostErrorMessage(body),
+        providerName: "easypost",
+        providerMode,
+      });
     },
     async readLabelDocument(request) {
       const refused = (message: string) =>

@@ -189,6 +189,27 @@ describe("channel label funding", () => {
     expect(await availableCents()).toBe(537);
   });
 
+  it("returns exactly what a voided label was charged, once, and nothing for one never charged", async () => {
+    const { funding, availableCents, readAll } = await setup("10.00");
+    await funding.refund(purchase("pop_1"));
+    expect(await availableCents()).toBe(1000);
+    await funding.reserve(purchase("pop_1"));
+    // Money still held for the label is not a charge to return.
+    await funding.refund(purchase("pop_1"));
+    expect(await availableCents()).toBe(537);
+    await funding.settle(purchase("pop_1"), label(450));
+    await Promise.all([funding.refund(purchase("pop_1")), funding.refund(purchase("pop_1"))]);
+    await funding.refund(purchase("pop_1"));
+    expect(await availableCents()).toBe(1000);
+    expect(
+      (await readAll())
+        .map((event) => event.payload as { description?: string; amount?: string; direction?: string })
+        .filter((entry) => entry.description?.startsWith("Refunded")),
+    ).toMatchObject([{ direction: "credit", amount: "4.50", description: "Refunded shipping label for order A-1" }]);
+    // The purchase is over: neither its hold nor its charge comes back.
+    expect(await funding.reserve(purchase("pop_1"))).toBe("unavailable");
+  });
+
   it("releases nothing for a purchase that never held money, even without a wallet", async () => {
     const { funding, readAll } = await setup();
     await funding.release(purchase("pop_1"));

@@ -860,6 +860,206 @@ describeDb("Channel Reconciliation guarded production path", () => {
     },
   );
 
+  it("compares listings the seller's extension published with the export that follows", async () => {
+    const fixture = await installedPairRuntime();
+    await pools.channels.query("DELETE FROM channel_sync_run_rows");
+    await pools.channels.query("DELETE FROM channel_sync_runs");
+    await fixture.capture(fixture.rows);
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { inSync: 0, sourceUnavailable: 3 } });
+
+    await persistExtensionRun("SYN-extension-first", 2, fixture.rows, new Date(Date.now() - 3_600_000));
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { inSync: 3, sourceUnavailable: 0 } });
+
+    // The seller changes one price on TCGplayer.
+    const edited = fixture.rows.map((row, index) =>
+      index === 0 ? { ...row, priceAmountMinor: 1200, priceAmountText: "12.00" } : row,
+    );
+    await fixture.capture(edited);
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { inSync: 2, foreignEdit: 1 } });
+
+    // Chase Sets moves a new price to Live. Until a Live readback proves it, the listing is not compared.
+    const repriced = [{ ...fixture.rows[0]!, priceAmountMinor: 1100, priceAmountText: "11.00" }];
+    await persistExtensionRun("SYN-extension-second", 3, repriced, null);
+    await expect(fixture.run()).resolves.toMatchObject({
+      counts: { inSync: 2, foreignEdit: 0, sourceUnavailable: 1 },
+    });
+    await pools.channels.query(
+      "UPDATE channel_sync_runs SET state='applied',live_readback='{}',updated_at=now() WHERE run_id='SYN-extension-second'",
+    );
+    // The proof is newer than the export, so the export's older price is not the seller's edit.
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { inSync: 3, foreignEdit: 0 } });
+  });
+
+  it("does not report a quantity Chase Sets lowered through the extension as a missed sale", async () => {
+    const fixture = await installedPairRuntime();
+    const before = fixture.rows.map((row, index) => (index === 0 ? { ...row, totalQuantity: 7 } : row));
+    await persistExtensionRun("SYN-extension-first", 2, before, new Date(Date.now() - 3_600_000));
+    await fixture.captureDrop();
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { missedSaleGaps: 1, inSync: 3 } });
+    await persistExtensionRun("SYN-extension-second", 3, fixture.rows.slice(0, 1), new Date());
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { missedSaleGaps: 0, inSync: 3 } });
+    expect(await pairFindings()).toEqual([{ open: false, safe_reason: "snapshot-quantity-drop-unaccounted" }]);
+  });
+
+  it("leaves a listing to the file import that changed it after the extension did", async () => {
+    const fixture = await installedPairRuntime();
+    const older = fixture.rows.map((row) => ({ ...row, priceAmountMinor: 1200, priceAmountText: "12.00" }));
+    await pools.channels.query("UPDATE channel_sync_runs SET sequence=9 WHERE run_id='SYN-applied'");
+    await persistExtensionRun("SYN-extension-older", 2, older, new Date());
+    await fixture.capture(older);
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { inSync: 0, foreignEdit: 3 } });
+
+    // Two runs that both claim to be a listing's newest change leave the record unusable.
+    await pools.channels.query("UPDATE channel_sync_runs SET sequence=9 WHERE run_id='SYN-extension-older'");
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { foreignEdit: 0, sourceUnavailable: 3 } });
+  });
+
+  it("shows a seller what differs on TCGplayer and settles only the differences they saw", async () => {
+    const fixture = await installedPairRuntime();
+    const { reconciliation } = fixture.services;
+    const connectionId = fixture.connection.connectionId;
+    await pools.channels.query(
+      "UPDATE channels_listing_publication_facts SET item_title=listing_id,item_subtitle='Base Set',product_summary='Near Mint'",
+    );
+    const read = () => reconciliation.readListingDifferences(fixture.connection);
+    const deskCounts = async () =>
+      (
+        await createChannelActionAttentionSourceFromReadModel(pools.channels).load({
+          accountId: "account-1",
+          now: new Date().toISOString(),
+        })
+      ).map((item) => item.summary.params?.affectedListingCount);
+    const queued = async () =>
+      (
+        await pools.channels.query<{ channel_listing_id: string; status: string }>(
+          "SELECT channel_listing_id,status FROM channel_outbound_operations",
+        )
+      ).rows;
+
+    expect(await read()).toEqual({ providerKey: "tcgplayer", comparedAt: null, total: 0, otherCount: 0, rows: [] });
+
+    // On TCGplayer one listing has another price, and another has fewer for sale.
+    const edited = fixture.rows.map((row, index) =>
+      index === 1
+        ? { ...row, priceAmountMinor: 1200, priceAmountText: "12.00" }
+        : index === 2
+          ? { ...row, totalQuantity: 1 }
+          : row,
+    );
+    await fixture.capture(edited);
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { inSync: 1, foreignEdit: 2 } });
+    const first = (await read())!;
+    expect(first).toEqual({
+      providerKey: "tcgplayer",
+      comparedAt: expect.stringMatching(/Z$/),
+      total: 2,
+      otherCount: 0,
+      rows: [
+        {
+          key: expect.any(String),
+          title: "listing-foreign",
+          detail: "Base Set · Near Mint",
+          currency: "USD",
+          onChannel: { price: "12.00", quantity: 2 },
+          inChaseSets: { price: "10.00", quantity: 2 },
+          maybeSold: false,
+        },
+        {
+          key: expect.any(String),
+          title: "listing-structural",
+          detail: "Base Set · Near Mint",
+          currency: "USD",
+          onChannel: { price: "10.00", quantity: 1 },
+          inChaseSets: { price: "10.00", quantity: 2 },
+          maybeSold: true,
+        },
+      ],
+    });
+    expect(await deskCounts()).toEqual([2]);
+
+    // The desk counts exactly what the list shows. A listing that changed in Chase Sets since is on neither.
+    const wanted = (
+      await pools.channels.query<{ hash: string }>(
+        "SELECT last_desired_state_hash AS hash FROM channels_channel_listing_links WHERE channel_listing_id='channel-foreign'",
+      )
+    ).rows[0]!.hash;
+    const want = (hash: string) =>
+      pools.channels.query(
+        "UPDATE channels_channel_listing_links SET last_desired_state_hash=$1 WHERE channel_listing_id='channel-foreign'",
+        [hash],
+      );
+    await want(fingerprint("9"));
+    expect(await read()).toMatchObject({ total: 1, rows: [{ title: "listing-structural" }] });
+    expect(await deskCounts()).toEqual([1]);
+    for (const decision of ["keep", "restore"] as const)
+      expect(
+        await reconciliation.settleListingDifferences({ connectionId, decision, keys: [first.rows[0]!.key] }, context),
+      ).toEqual({ settled: 0, changed: 1 });
+    expect(await decisionEvents()).toEqual([]);
+    expect(await queued()).toEqual([]);
+    await want(wanted);
+
+    // Differences found before both sides were kept are on neither until the next comparison.
+    await pools.channels.query("UPDATE channel_reconciliation_items SET compared_values=NULL");
+    expect(await read()).toMatchObject({ total: 0, rows: [] });
+    expect(await deskCounts()).toEqual([]);
+    await fixture.run();
+    expect(await read()).toMatchObject({ total: 2, rows: first.rows });
+    expect(await deskCounts()).toEqual([2]);
+
+    const keep = { connectionId, decision: "keep", keys: [first.rows[0]!.key] } as const;
+    expect(await reconciliation.readListingDifferences({ accountId: "another", connectionId })).toBeNull();
+    await expect(
+      reconciliation.settleListingDifferences(keep, {
+        ...context,
+        audit: { ...context.audit, forAccountId: "another" as never },
+      }),
+    ).rejects.toMatchObject({ code: "not-found" });
+    await pools.channels.query("UPDATE channel_connections SET status='disconnected'");
+    expect(await read()).toBeNull();
+    for (const decision of ["keep", "restore"] as const)
+      await expect(reconciliation.settleListingDifferences({ ...keep, decision }, context)).rejects.toMatchObject({
+        code: "not-found",
+      });
+    await pools.channels.query("UPDATE channel_connections SET status='active'");
+    expect(await decisionEvents()).toEqual([]);
+    expect(await queued()).toEqual([]);
+
+    // Answering takes the listing off both lists at once, and answering again changes nothing.
+    for (const _attempt of ["first", "repeated"])
+      expect(await reconciliation.settleListingDifferences(keep, context)).toEqual({ settled: 1, changed: 0 });
+    expect(await decisionEvents()).toHaveLength(1);
+    expect((await read())!.rows.map((row) => row.title)).toEqual(["listing-structural"]);
+    expect(await deskCounts()).toEqual([1]);
+    expect(await queued()).toEqual([]);
+
+    // The listing changes again after the seller loaded the page: the answer to the older difference is not applied.
+    await fixture.capture(
+      edited.map((row, index) => (index === 2 ? { ...row, priceAmountMinor: 1500, priceAmountText: "15.00" } : row)),
+    );
+    await expect(fixture.run()).resolves.toMatchObject({ counts: { inSync: 2, foreignEdit: 1 } });
+    const newer = (await read())!.rows;
+    expect(newer).toMatchObject([{ title: "listing-structural", onChannel: { price: "15.00", quantity: 1 } }]);
+    const seenBefore = first.rows[1]!.key;
+    expect(
+      await reconciliation.settleListingDifferences({ connectionId, decision: "restore", keys: [seenBefore] }, context),
+    ).toEqual({ settled: 0, changed: 1 });
+    expect(await queued()).toEqual([]);
+
+    // One answer that no longer applies does not stop the others.
+    const restore = { connectionId, decision: "restore", keys: [seenBefore, newer[0]!.key] } as const;
+    for (const _attempt of ["first", "repeated"])
+      expect(await reconciliation.settleListingDifferences(restore, context)).toEqual({ settled: 1, changed: 1 });
+    expect(await queued()).toEqual([{ channel_listing_id: "channel-structural", status: "pending" }]);
+    expect(await read()).toMatchObject({ total: 0, rows: [] });
+    expect(await deskCounts()).toEqual([]);
+
+    // Until the change is sent, the next comparison still finds the listing but does not ask about it again.
+    await fixture.run();
+    expect(await read()).toMatchObject({ total: 0, rows: [] });
+    expect(await deskCounts()).toEqual([]);
+  });
+
   it("N2 installed reader ignores unreferenced closed finding history", async () => {
     const fixture = await installedPairRuntime();
     await fixture.capture(fixture.rows);
@@ -5670,6 +5870,54 @@ async function persistAppliedMembership(rows: readonly ChannelInventorySnapshotR
     );
   }
   return members;
+}
+
+/** A run the seller's extension moved to Live, proven at `provenAt` or still waiting for its Live readback. */
+async function persistExtensionRun(
+  runId: string,
+  sequence: number,
+  rows: readonly ChannelInventorySnapshotRow[],
+  provenAt: Date | null,
+) {
+  await pools.channels.query(
+    `INSERT INTO channel_sync_runs
+    (run_id,revision,sequence,connection_id,provider_key,reservation_id,claimant_kind,claimant_id,lease_expires_at,
+     state,basis_kind,basis_digest,csv_header,member_count,member_digest,upload_attempted_at,upload_file_name,
+     staged_readback,move_attempted_at,live_readback,created_at,updated_at,last_stream_version)
+    VALUES ($1,1,$2,'connection-1','tcgplayer',$1,'connector','SYN-connector',$3::timestamptz,$4,'connector-readback',
+      $5,'[]',$6,$5,$3::timestamptz,'SYN-upload.csv','{}',$3::timestamptz,$7::jsonb,$3::timestamptz,$3::timestamptz,1)`,
+    [
+      runId,
+      sequence,
+      (provenAt ?? new Date()).toISOString(),
+      provenAt ? "applied" : "awaiting-live-verification",
+      fingerprint("a"),
+      rows.length,
+      provenAt ? "{}" : null,
+    ],
+  );
+  for (const [ordinal, row] of rows.entries()) {
+    const name = ["repairable", "foreign", "structural"][ordinal]!;
+    await pools.channels.query(
+      `INSERT INTO channel_sync_run_rows
+      (run_id,operation_id,ordinal,reservation_id,attempt_id,claim_generation,channel_listing_id,listing_id,
+       desired_state_sequence,listing_revision,payload_digest,member_kind,external_key,condition_text,
+       basis_total_quantity,basis_price_amount_minor,target_quantity,target_price_amount_minor,csv_row_json)
+      VALUES ($1,$2,$3,$1,$2,1,$4,$5,1,1,$6,'composed',$7,$8,0,1,$9,$10,'{}')`,
+      [
+        runId,
+        `${runId}-${ordinal}`,
+        ordinal,
+        `channel-${name}`,
+        `listing-${name}`,
+        fingerprint("1"),
+        row.externalKey,
+        row.conditionText,
+        row.totalQuantity,
+        row.priceAmountMinor,
+      ],
+    );
+  }
 }
 
 async function seedAgeConnection(at: Date) {

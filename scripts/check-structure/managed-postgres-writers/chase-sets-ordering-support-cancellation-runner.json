@@ -4,8 +4,9 @@
   "manifest": "712cb08d9200fc14f46f95b422e905fbd9d2ffd8b9d79800f9ae8dfdb6666e51",
   "consumers": {
     "examples/ordering_support_cancellation_runner_parity.rs": "8a32b02a169ec627c88457b51810e434540129d9a43877e49f3d6c4ced652a74",
-    "src/lib.rs": "08b2ccaf71804b63bbe8e20a0b2990946ddb28b6afa0dc1e9836eb4f148ce556",
+    "src/lib.rs": "fd4fe8e55440ad40d1f4e95c9ff9d69c4720a29544be1e4928a35dec65b9dd07",
+    "src/order.rs": "c168ac19bc803065edf312dd89a1ab668ad1cfb0189b4107a0ce351b3e69c6bb",
     "src/postgres.rs": "501b84ac2ab6d0d38969d1d91f2505e72bf3fa1c93ae5742e7c2e5a6f2db228d",
-    "src/tests.rs": "23a58f4c83703981fd738ab67a7bfc26e46346b3b7bfbd1f6f0fecaaf4fbc711"
+    "src/tests.rs": "0b4e751af00a90701916be8697063c5058f6c66ed2fe0f061a92fbdfe6710a47"
   }
 }

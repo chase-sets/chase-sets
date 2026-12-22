@@ -263,6 +263,17 @@ groups! {
         group: Delivery, replay: DELIVERY_REPLAY,
         reaction: DeliveryRecording,
         streams: &[];
+    "reserve-outcome" => chase_sets_ordering_order_outcome_runner,
+        group: Reservation, replay: RESERVATION_REPLAY,
+        reaction: ReservationOutcomes,
+        streams: &[];
+    "payment-capture" => chase_sets_ordering_order_outcome_runner,
+        group: Payment, replay: PAYMENT_REPLAY,
+        reaction: PaymentCapture,
+        streams: &[];
+    "offer-work" => chase_sets_marketplace_managed_offer_request_runner,
+        reaction: ManagedOfferRequest,
+        streams: &[];
     "order-page" => chase_sets_ordering_order_page_runner,
         group: Orders, replay: ORDER_REPLAY,
         signals: Orders,
@@ -526,6 +537,10 @@ groups! {
         streams: chase_sets_customer_feedback_csat_analytics_runner::STREAM_PREFIXES;
     "evidence-locator" => chase_sets_support_cleanup_locator_runner,
         streams: chase_sets_support_cleanup_locator_runner::STREAM_PREFIXES;
+    "ebay-setup" => chase_sets_channels_ebay_setup_runner,
+        streams: chase_sets_channels_ebay_setup_runner::STREAM_PREFIXES;
+    "support-page" => chase_sets_support_request_page_runner,
+        streams: chase_sets_support_request_page_runner::STREAM_PREFIXES;
 }
 
 /// One subscription of a group that reads several sources: its replay contract,
@@ -838,6 +853,22 @@ multi_groups! {
             (PAYMENTS, PAYMENTS_ORDER, &[]),
             (AUTHENTICITY, AUTHENTICITY_ORDER, &[]),
             (SETTLEMENT, SETTLEMENT_ORDER, &[])
+        ];
+    "notice-facts" => chase_sets_notification_source_facts_runner,
+        sources: [
+            ordering, fulfillment, inventory, settlement, marketplace, customer_feedback,
+            platform_operations, pricing
+        ],
+        named: Sources,
+        members: [
+            (ORDERING, ORDERING_ORDER, &[]),
+            (FULFILLMENT, FULFILLMENT_ORDER, &[]),
+            (INVENTORY, INVENTORY_ORDER, &[]),
+            (SETTLEMENT, SETTLEMENT_ORDER, &[]),
+            (MARKETPLACE, MARKETPLACE_ORDER, &[]),
+            (CUSTOMER_FEEDBACK, CUSTOMER_FEEDBACK_ORDER, &[]),
+            (PLATFORM_OPERATIONS, PLATFORM_OPERATIONS_ORDER, &[]),
+            (PRICING, PRICING_ORDER, &[])
         ];
 }
 

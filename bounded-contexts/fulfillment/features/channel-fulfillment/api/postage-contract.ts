@@ -1,7 +1,7 @@
 import type { ChannelFulfillmentRecordSnapshot } from "@chase-sets/event-core/public-event-payloads";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { BoughtPostageLabel, PostageLabelProvider, PostageProviderMode } from "@chase-sets/postage-labels";
-import type { ChannelPostageService, NotBoughtReason, PackageState } from "../domain/postage";
+import type { ChannelPostageService, LabelVoid, NotBoughtReason, PackageState } from "../domain/postage";
 import type { LabelSheetSize } from "./label-sheets";
 
 /** One package's funding, keyed by the purchase operation that spends it. */
@@ -25,14 +25,18 @@ export type LabelFundingSource =
 /**
  * Pays for channel labels. A purchase reserves the full price before the provider is asked, so a
  * label is never bought unpaid. `settle` turns the hold into the charge for the bought label and
- * `release` returns it after a purchase proven not to have happened. Each is keyed by the
- * operation, so repeating one never charges or refunds twice.
+ * `release` returns it after a purchase proven not to have happened. `refund` returns a charge
+ * once the carrier refunded the label. Each is keyed by the purchase's operation, so repeating one
+ * never charges or refunds twice.
  */
 export type ChannelLabelFunding = Readonly<{
   source(sellerAccountId: string): Promise<LabelFundingSource>;
   reserve(hold: LabelFundingHold): Promise<"held" | "insufficient" | "unavailable">;
   settle(hold: LabelFundingHold, label: BoughtPostageLabel): Promise<void>;
   release(hold: LabelFundingHold): Promise<void>;
+  refund(
+    label: Pick<LabelFundingHold, "context" | "sellerAccountId" | "operationId" | "orderReferences">,
+  ): Promise<void>;
 }>;
 
 /**
@@ -48,6 +52,10 @@ export function createTestModeLabelFunding(
     reserve: async () => (test ? "held" : "unavailable"),
     settle: async () => {},
     release: async () => {},
+    refund: async () => {
+      // A live label's money is only ever returned by the wallet that paid for it.
+      if (!test) throw new Error("channel_label_refund_unavailable");
+    },
   };
 }
 
@@ -160,6 +168,8 @@ export type PostageBatchPackage = PostagePackageView &
   Readonly<{
     state: PackageState;
     reason?: NotBoughtReason;
+    /** Only once the seller asked for its label to be voided. */
+    void?: LabelVoid;
     message?: string;
     nextAction?: string;
     trackingIdentifier?: string;
@@ -251,6 +261,11 @@ export type PackageSlip = Readonly<{
   shipped?: boolean;
   /** It has a real label and is not marked shipped yet. */
   canShip?: true;
+  /** Its label can be given back: it is not marked shipped, and nobody asked for that yet. */
+  canVoid?: true;
+  void?: LabelVoid;
+  /** What the seller should know about its voided label, and what to do. */
+  voidNote?: string;
   trackingNumber?: string;
 }>;
 
