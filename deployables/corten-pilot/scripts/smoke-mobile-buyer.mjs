@@ -57,6 +57,7 @@ async function open(javaScriptEnabled, reducedMotion, theme, forcedColors = "non
 async function visit(page, path) {
   const response = await page.goto(path, { waitUntil: "domcontentloaded" });
   assert.equal(response?.status(), 200, path);
+  await recordLoadingEvidence(page, path);
   await page.evaluate(() => document.fonts.ready);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), path + " overflow");
 }
@@ -64,8 +65,21 @@ async function visit(page, path) {
 async function visitStatus(page, path, status) {
   const response = await page.goto(path, { waitUntil: "domcontentloaded" });
   assert.equal(response?.status(), status, `${path} (${response?.status()})`);
+  await recordLoadingEvidence(page, path);
   await page.evaluate(() => document.fonts.ready);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), path + " overflow");
+}
+
+async function recordLoadingEvidence(page, path) {
+  const evidence = await page.evaluate(() => {
+    const [navigation] = performance.getEntriesByType("navigation");
+    return {
+      domContentLoadedMs: navigation?.domContentLoadedEventEnd ?? null,
+      busy: document.querySelector("main")?.getAttribute("aria-busy") ?? null,
+    };
+  });
+  assert(evidence.domContentLoadedMs !== null, `${path} loading evidence has navigation timing`);
+  console.log("Loading evidence:", path, JSON.stringify(evidence));
 }
 
 async function capture(page, name, theme) {
