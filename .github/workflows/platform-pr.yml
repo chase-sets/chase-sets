@@ -889,6 +889,9 @@ jobs:
 
       - name: Build the Corten admin
         timeout-minutes: 25
+        env:
+          CARGO_HTTP_TIMEOUT: "30"
+          CARGO_NET_RETRY: "2"
         working-directory: deployables/corten-pilot
         run: cargo build --locked -p corten-pilot-admin
 
@@ -906,6 +909,9 @@ jobs:
 
       - name: Build the native Discovery host
         timeout-minutes: 25
+        env:
+          CARGO_HTTP_TIMEOUT: "30"
+          CARGO_NET_RETRY: "2"
         working-directory: deployables/platform-worker/native
         run: cargo build --locked --features discovery-projections --bin discovery-projections
 
