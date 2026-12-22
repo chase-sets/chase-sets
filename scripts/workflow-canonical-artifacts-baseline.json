@@ -203,13 +203,6 @@
       "observed": "ignore"
     },
     {
-      "workflowFile": ".github/workflows/platform-preview-cleanup.yml",
-      "outPath": "artifacts/release-health/platform-preview-cleanup-sweep.json",
-      "uploadPath": "artifacts/release-health/platform-preview-cleanup-sweep.json",
-      "kind": "missing-file-behavior",
-      "observed": "ignore"
-    },
-    {
       "workflowFile": ".github/workflows/platform-staging-reset.yml",
       "outPath": "artifacts/staging-refresh-preflight.json",
       "uploadPath": "artifacts/staging-refresh-preflight.json",
