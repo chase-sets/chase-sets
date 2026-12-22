@@ -717,35 +717,44 @@ it.skipIf(!config)(
 
         // A lost recovery marker with the stalled facts in the history: the
         // native replay stops at the first fact that refreshes a stalling page,
-        // cmp_b's creation, since a refresh reads the component's current rules; the incumbent completes its
-        // own and, handed the native target, completes that too.
+        // cmp_b's creation, since a refresh reads the component's current
+        // rules.
         for (const db of [native, inc])
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
         note("e-steps", await recoverUntilSettled(probe));
         expect(await generation(native)).toEqual({ state: "rebuilding", rebuilding: true, projection_revision: 1 });
         expect((await checkpoint(native)).pos).toBe(String(cmpB - 1));
-        // The incumbent's own rebuild quarantines cmp_b's stream again and so
-        // refuses to complete; its next sync resumes the rebuilding generation
-        // and completes, as its sync does on the target the native replay left
-        // rebuilding.
+        // The incumbent quarantines cmp_b's stream again in either replay, and
+        // neither its rebuild nor a later sync completes over a blocked stream.
+        const sync = (db: typeof native, c: typeof control) =>
+          leased(c, "catalog-admin-component-incumbent", (ctx) =>
+            syncProjectionGroup(incumbent(db, source).group, ctx),
+          ).then(
+            () => "completed",
+            (error: unknown) => (error instanceof Error ? error.message : "rejected"),
+          );
         for (const [db, c] of [
           [inc, otherControl],
           [inc, otherControl],
           [native, control],
         ] as const)
-          note(
-            "e-incumbent",
-            await leased(c, "catalog-admin-component-incumbent", (ctx) =>
-              syncProjectionGroup(incumbent(db, source).group, ctx),
-            ).then(
-              () => "completed",
-              (error: unknown) => (error instanceof Error ? error.message : "rejected"),
-            ),
-          );
+          note("e-incumbent", await sync(db, c));
+        expect(await generation(native)).toEqual({ state: "rebuilding", rebuilding: true, projection_revision: 1 });
+        expect(await generation(inc)).toEqual(await generation(native));
+        expect((await quarantineDetail(native)).blocked.map((b) => b.stream_id)).toEqual(["catalog.component-cmp_b"]);
+        await parity();
+        // Once an operator has resolved it, the next sync completes both.
+        for (const [db, c] of [
+          [inc, otherControl],
+          [native, control],
+        ] as const) {
+          await db.query("UPDATE event_projection_blocked_streams SET state='resolved' WHERE projection_key=$1", [key]);
+          note("e-resolved", await sync(db, c));
+        }
         expect(await generation(native)).toEqual({ state: "active", rebuilding: false, projection_revision: 1 });
         expect(await generation(inc)).toEqual(await generation(native));
         await parity();
-        console.info("e: a replay over stalled facts stops natively and completes on handback");
+        console.info("e: a replay over stalled facts stops natively and completes on handback once its stream is resolved");
 
         // A field change under another stream family: the field projection
         // quarantines it, so its checkpoint never covers the fact and both
@@ -799,8 +808,10 @@ const RECEIPTS = [
   "r-resume=applied 28 0",
   "e-steps=reset,recovery database error",
   "e-incumbent=Projection group 'catalog.catalog-admin-component-detail-projection' cannot complete rebuild with blocked streams.",
-  "e-incumbent=completed",
-  "e-incumbent=completed",
+  "e-incumbent=Projection group 'catalog.catalog-admin-component-detail-projection' cannot complete rebuild with blocked streams.",
+  "e-incumbent=Projection group 'catalog.catalog-admin-component-detail-projection' cannot complete rebuild with blocked streams.",
+  "e-resolved=completed",
+  "e-resolved=completed",
   "z-native=page refused",
   "z-incumbent=dependency wait",
 ];
