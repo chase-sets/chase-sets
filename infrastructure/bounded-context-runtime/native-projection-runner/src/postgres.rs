@@ -5,6 +5,7 @@ use tokio::task::JoinHandle;
 
 use crate::{Fact, Replay};
 use std::future::Future;
+pub mod append;
 mod handler;
 pub use handler::{Cursor, Handler};
 pub use source::Audit;
@@ -25,6 +26,16 @@ pub trait Projection {
     /// subscriptions (see `run_group_fenced`). A single-subscription group
     /// leaves it unset.
     const ORDER: u32 = 0;
+    /// The incumbent's `handlerKind: "reaction"`: its handler appends events
+    /// to the target context (`Handler::append`), and each ledger row records
+    /// their positions, an empty list when it appended none. Its `REPLAY` must
+    /// have a checkpoint stride of 1 and no cascades.
+    const REACTION: bool = false;
+    /// A projection whose handler also signals: it appends events to the target
+    /// context through a command, as a reaction does, but its ledger rows record
+    /// no positions, as the incumbent's do for every projection. It keeps its
+    /// own checkpoint stride and has no cascades. Never set with `REACTION`.
+    const SIGNALS: bool = false;
     fn apply(
         &self,
         handler: &mut Handler<'_>,

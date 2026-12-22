@@ -5,8 +5,8 @@
 use chase_sets_projection_runner::{
     Replay,
     postgres::{
-        Applied, Endpoint, Endpoints, Error, GroupApplied, GroupRecovered, Recovered, Request,
-        Retried,
+        Applied, Endpoint, Endpoints, Error, GroupApplied, GroupRecovered, Projection, Recovered,
+        Request, Retried,
     },
 };
 use std::{future::Future, pin::Pin};
@@ -17,17 +17,29 @@ pub type Boxed<'a, T> = Pin<Box<dyn Future<Output = Result<Option<T>, Error>> + 
 /// contract and the stream prefixes it reads, and its leased entry points. A
 /// group that reads the worker's marketplace indexing decision
 /// (`CHASE_SETS_MARKETPLACE_INDEXING`) is served only with that decision, which
-/// it attests; every entry point takes it, and the others ignore it.
+/// it attests; every entry point takes it, and the others ignore it. A reaction
+/// attests that it is one, and is served only with the worker's decision whether
+/// its appends notify the wake relay (`wakes_variable`); so is a projection that
+/// signals, which appends too but attests nothing more.
 pub struct Group {
     pub name: &'static str,
     pub replay: &'static Replay,
     pub streams: &'static [&'static str],
     pub indexing: bool,
+    pub reaction: bool,
+    pub signals: bool,
     /// Its run, recover, rebuild and retry verbs: `<name>.run` and so on.
     pub verbs: [&'static str; 4],
     pub run: for<'a> fn(Endpoints<'a>, &'a str, bool) -> Boxed<'a, Applied>,
     pub recover: for<'a> fn(Endpoints<'a>, &'a str, bool, Request) -> Boxed<'a, Recovered>,
     pub retry: for<'a> fn(Endpoints<'a>, &'a str, bool, &'a str) -> Boxed<'a, Retried>,
+}
+
+impl Group {
+    /// Whether its handlers append events to its target.
+    pub const fn appends(&self) -> bool {
+        self.reaction || self.signals
+    }
 }
 
 /// A runner's replay contract: its own, one context's of a runner that serves
@@ -63,7 +75,7 @@ macro_rules! indexed {
 }
 
 macro_rules! groups {
-    ($($name:literal => $runner:ident, $(context: $context:ident,)? $(group: $group:ident, replay: $replay:ident,)? $(selects: $select:ident,)? $(indexing: $ty:ident,)? streams: $streams:expr;)*) => {
+    ($($name:literal => $runner:ident, $(context: $context:ident,)? $(group: $group:ident, replay: $replay:ident,)? $(selects: $select:ident,)? $(indexing: $ty:ident,)? $(reaction: $reaction:ident,)? $(signals: $signals:ident,)? streams: $streams:expr;)*) => {
         pub const GROUPS: &[Group] = &[$({
             use $runner as runner;
             #[inline(never)]
@@ -100,11 +112,15 @@ macro_rules! groups {
                 )
             }
             const INDEXING: &[&str] = &[$(stringify!($ty))?];
+            const REACTION: &[bool] = &[$(<runner::postgres::$reaction as Projection>::REACTION)?];
+            const SIGNALS: &[bool] = &[$(<runner::postgres::$signals as Projection>::SIGNALS)?];
             Group {
                 name: $name,
                 replay: replay_of!(runner $($context)? $(replay $replay)? $(selects $select)?),
                 streams: $streams,
                 indexing: !INDEXING.is_empty(),
+                reaction: matches!(REACTION, [true]),
+                signals: matches!(SIGNALS, [true]),
                 verbs: [
                     concat!($name, ".run"),
                     concat!($name, ".recover"),
@@ -126,7 +142,9 @@ macro_rules! groups {
 // rather than misapplies. A runner that serves several contexts' groups names
 // the context of each; one that selects its group by value names the value and
 // that group's replay contract. One that reads the indexing decision names
-// its own endpoints type, which converts from the shared runner's endpoints.
+// its own endpoints type, which converts from the shared runner's endpoints. A
+// reaction names its projection type, whose `REACTION` the host attests, and a
+// projection that signals names the type whose `SIGNALS` says so.
 groups! {
     "allocation" => chase_sets_inventory_channel_allocation_runner,
         streams: chase_sets_inventory_channel_allocation_runner::STREAM_PREFIXES;
@@ -208,6 +226,17 @@ groups! {
         streams: chase_sets_payments_payment_runner::STREAM_PREFIXES;
     "order-email" => chase_sets_ordering_order_email_runner,
         streams: chase_sets_ordering_order_email_runner::STREAM_PREFIXES;
+    "support-cancel" => chase_sets_ordering_support_cancellation_runner,
+        reaction: SupportCancellation,
+        streams: &[];
+    "order-page" => chase_sets_ordering_order_page_runner,
+        group: Orders, replay: ORDER_REPLAY,
+        signals: Orders,
+        streams: chase_sets_ordering_order_page_runner::ORDER_STREAM_PREFIXES;
+    "ship-cancel" => chase_sets_ordering_order_page_runner,
+        group: Shipments, replay: SHIPMENT_REPLAY,
+        signals: Shipments,
+        streams: &[];
     "economics" => chase_sets_pricing_economics_override_runner,
         streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;
     "forecast-ledger" => chase_sets_pricing_forecast_ledger_runner,
@@ -455,11 +484,14 @@ pub struct Sources<'a> {
 /// A retry names the member whose stream it retries. A group that reads the
 /// worker's marketplace indexing decision (`CHASE_SETS_MARKETPLACE_INDEXING`)
 /// is served only with that decision, which it attests; every entry point takes
-/// it, and the others ignore it.
+/// it, and the others ignore it. So is a group a member of which signals: it is
+/// served only with the worker's wake decision (`wakes_variable`), and attests
+/// nothing more.
 pub struct MultiGroup {
     pub name: &'static str,
     pub members: &'static [Member],
     pub indexing: bool,
+    pub signals: bool,
     pub verbs: [&'static str; 4],
     pub run: for<'a> fn(&'a Sources<'a>, &'a str, bool) -> Boxed<'a, GroupApplied>,
     pub recover: for<'a> fn(&'a Sources<'a>, &'a str, bool, Request) -> Boxed<'a, GroupRecovered>,
@@ -535,7 +567,7 @@ macro_rules! group_call {
 }
 
 macro_rules! multi_groups {
-    ($($name:literal => $runner:ident, sources: [$($source:ident),+], $(named: $named:ident,)? $(indexing: $ty:ident,)? members: [$(($replay:ident, $order:ident, $streams:expr)),+];)*) => {
+    ($($name:literal => $runner:ident, sources: [$($source:ident),+], $(named: $named:ident,)? $(indexing: $ty:ident,)? $(signals: $signals:ident,)? members: [$(($replay:ident, $order:ident, $streams:expr)),+];)*) => {
         pub const MULTI_GROUPS: &[MultiGroup] = &[$({
             use $runner as runner;
             #[inline(never)]
@@ -554,6 +586,7 @@ macro_rules! multi_groups {
                 Box::pin(group_call!(runner, retry_group_fenced, [$($source),+], s, owner, indexing, [$($named)?], [$($ty)?], checkpoint, stream))
             }
             const INDEXING: &[&str] = &[$(stringify!($ty))?];
+            const SIGNALS: &[bool] = &[$(<runner::postgres::$signals as Projection>::SIGNALS)?];
             MultiGroup {
                 name: $name,
                 members: &[$(Member {
@@ -562,6 +595,7 @@ macro_rules! multi_groups {
                     streams: $streams,
                 }),+],
                 indexing: !INDEXING.is_empty(),
+                signals: matches!(SIGNALS, [true]),
                 verbs: [
                     concat!($name, ".run"),
                     concat!($name, ".recover"),
@@ -577,7 +611,8 @@ macro_rules! multi_groups {
 }
 
 // The same naming rule as GROUPS, and no name in both registries. Each member is
-// one of the runner's subscriptions, in the order its runner replays them.
+// one of the runner's subscriptions, in the order its runner replays them. A
+// group that signals names the member's type whose `SIGNALS` says so.
 multi_groups! {
     "affected-line" => chase_sets_support_affected_line_amount_runner,
         sources: [ordering, payments],
@@ -708,6 +743,10 @@ multi_groups! {
             (IDENTITY, IDENTITY_ORDER, &[]),
             (MARKETPLACE, MARKETPLACE_ORDER, chase_sets_marketplace_account_page_runner::MARKETPLACE_STREAM_PREFIXES)
         ];
+    "listing-supply" => chase_sets_ordering_marketplace_supply_runner,
+        sources: [marketplace, catalog],
+        signals: Listings,
+        members: [(MARKETPLACE, MARKETPLACE_ORDER, &[]), (CATALOG, CATALOG_ORDER, &[])];
     "settle-risk" => chase_sets_settlement_account_risk_runner,
         sources: [identity, marketplace, payments, settlement],
         named: Sources,
@@ -730,6 +769,15 @@ multi_groups! {
 pub fn indexing_variable(name: &str) -> String {
     format!(
         "NATIVE_HOST_{}_INDEXING",
+        name.to_ascii_uppercase().replace('-', "_")
+    )
+}
+
+/// The environment variable that carries whether a reaction's appends notify the
+/// wake relay, `on` or `off`, beside its socket.
+pub fn wakes_variable(name: &str) -> String {
+    format!(
+        "NATIVE_HOST_{}_WAKES",
         name.to_ascii_uppercase().replace('-', "_")
     )
 }

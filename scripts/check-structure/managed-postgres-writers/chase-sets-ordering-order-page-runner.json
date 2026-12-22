@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/ordering/features/orders/read-model/order-page-runner",
+  "holds": "Binds Ordering's order pages and shipment cancellation inputs to the shared runner, which appends the seller's capacity signal.",
+  "manifest": "ca63b729e8eccbfd12fa89e7ce594f1249b9db7f84fc609d051e1b9153511721",
+  "consumers": {
+    "examples/ordering_order_page_runner_parity.rs": "34956167446a2f2fc8eb58d214edc29202058d12712b7220b19853dcb00879b0",
+    "src/lib.rs": "dc17f54ae0dfc2e77ec3c242c333b229fcaa6e6e532c7560fd1c0540ad281e9c",
+    "src/postgres.rs": "a341ab930348275a1b8d1dd916e50be49d451a2a49d27f887593d7d8223a13a4",
+    "src/tests.rs": "db0070fd9770b84a3090ed4aaf7952afe57a86b4e6b64f76750cff98e3ca544f"
+  }
+}
