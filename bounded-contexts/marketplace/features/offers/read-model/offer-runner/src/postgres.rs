@@ -1,4 +1,6 @@
-use crate::matches::{self, MATCHES_SQL, OFFER_SQL, SELLERS_SQL};
+use crate::matches::{
+    self, BUYER_OFFERS_PAGE, BUYER_OFFERS_SQL, MATCHES_SQL, OFFER_SQL, SELLERS_SQL,
+};
 use crate::{OWNED_TABLES, PROJECTION, REPLAY, STREAM_PREFIXES, Statement, Stop, TRUNCATE, plan};
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
@@ -107,7 +109,8 @@ impl Projection for Offers {
             run(handler, statement).await?;
         }
         match &plan.patched {
-            Some(offer_id) => emit(handler, row, offer_id).await,
+            // Boxed: inline, the nested futures pass the compiler's depth limit.
+            Some(offer_id) => Box::pin(emit(handler, row, offer_id, "")).await,
             None => Ok(()),
         }
     }
@@ -156,9 +159,38 @@ async fn record(
     .await
 }
 
+/// `emitBuyerAccountOfferMatchPatches`: the patches of every submitted offer
+/// of the buyer, in pages of 100, for a fact of another projection that changes
+/// whether those offers match. They are recorded as this projection's at the
+/// caller's fact, with `suffix` in their keys.
+pub async fn emit_buyer_offers(
+    handler: &Handler<'_>,
+    row: &Fact,
+    buyer: &str,
+    suffix: &str,
+) -> Result<(), Error> {
+    let mut cursor = String::new();
+    loop {
+        let stmt = handler.prepare(BUYER_OFFERS_SQL).await?;
+        let page = handler.query(&stmt, &[&buyer, &cursor]).await?;
+        for offer in &page {
+            cursor = offer.try_get(0).map_err(|_| Error::State)?;
+            Box::pin(emit(handler, row, &cursor, suffix)).await?;
+        }
+        if page.len() < BUYER_OFFERS_PAGE {
+            return Ok(());
+        }
+    }
+}
+
 /// `emitOfferPatch`: the buyer's offer as it now stands, then each interested
 /// seller's Match or its removal. An offer with no page patches nothing.
-async fn emit(handler: &Handler<'_>, row: &Fact, offer_id: &str) -> Result<(), Error> {
+async fn emit(
+    handler: &Handler<'_>,
+    row: &Fact,
+    offer_id: &str,
+    suffix: &str,
+) -> Result<(), Error> {
     let stmt = handler.prepare(OFFER_SQL).await?;
     let rows = handler.query(&stmt, &[&offer_id]).await?;
     let offer = match rows.as_slice() {
@@ -175,7 +207,8 @@ async fn emit(handler: &Handler<'_>, row: &Fact, offer_id: &str) -> Result<(), E
     let topic = matches::offers_topic(&text(&offer, "buyer_account_id")?);
     let value = matches::submitted_offer(offer).map_err(stopped)?;
     let patch = matches::submitted_patch(&topic, offer_id, value);
-    record(handler, row, &format!("offer:{offer_id}"), topic, patch).await?;
+    let key = format!("offer{suffix}:{offer_id}");
+    record(handler, row, &key, topic, patch).await?;
 
     let stmt = handler.prepare(SELLERS_SQL).await?;
     let mut sellers = handler
@@ -201,7 +234,7 @@ async fn emit(handler: &Handler<'_>, row: &Fact, offer_id: &str) -> Result<(), E
     for seller in &sellers {
         let topic = matches::matches_topic(seller);
         let patch = matches::match_patch(&topic, offer_id, found.remove(seller));
-        let key = format!("offer-match:{offer_id}:{seller}");
+        let key = format!("offer-match{suffix}:{offer_id}:{seller}");
         record(handler, row, &key, topic, patch).await?;
     }
     Ok(())

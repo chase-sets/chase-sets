@@ -1,0 +1,25 @@
+[package]
+name = "chase-sets-marketplace-account-page-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = ["chase-sets-projection-runner/native-postgres", "chase-sets-marketplace-offer-runner/native-postgres", "dep:tokio-postgres", "dep:bytes", "dep:tokio", "dep:url"]
+
+[dependencies]
+# A status that moves re-records the patches of the buyer's submitted offers.
+chase-sets-marketplace-offer-runner = { path = "../../../../offers/read-model/offer-runner" }
+chase-sets-projection-runner = { path = "../../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+chase-sets-review-scoring-facts = { path = "../../../../../../../infrastructure/event-core-postgres/native-review-scoring" }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+# Scoring source facts are built in the contract's key order, as its tests pin.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+bytes = { version = "1", optional = true }
+tokio-postgres = { version = "0.7", optional = true }
+tokio = { version = "1", features = ["rt", "macros", "time"], optional = true }
+url = { version = "2", optional = true }
+
+[[example]]
+name = "marketplace_account_page_runner_parity"
+required-features = ["native-postgres"]
