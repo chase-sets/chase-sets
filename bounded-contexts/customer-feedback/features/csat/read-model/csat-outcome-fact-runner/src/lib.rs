@@ -62,11 +62,12 @@ const fn replay(
     }
 }
 
-/// A member's replay: its source, its checkpoint and the event types its page
-/// binds, in the worker graph's order.
+/// A member's replay (its source, its checkpoint and the event types its page
+/// binds) and its order in the worker graph.
 macro_rules! members {
-    ($($name:ident $source:literal $types:expr;)+) => {
-        $(pub const $name: Replay = replay(
+    ($($name:ident $order:ident $at:literal $source:literal $types:expr;)+) => {
+        $(pub const $order: u32 = $at;
+        pub const $name: Replay = replay(
             $source,
             concat!("customer-feedback-csat-outcome-fact-projection:", $source, ":v1"),
             &$types,
@@ -76,13 +77,13 @@ macro_rules! members {
     };
 }
 members! {
-    AUTH "auth" [SESSION_STARTED];
-    IDENTITY "identity" [REGISTRATION_COMPLETED, ONBOARDING_COMPLETED];
-    DISCOVERY "discovery" [SEARCH_STARTED];
-    FULFILLMENT "fulfillment" [SHIPMENT_DELIVERED];
-    PAYMENTS "payments" [PAYMENT_CAPTURED];
-    SETTLEMENT "settlement" [PAYOUT_COMPLETED];
-    PLATFORM_OPERATIONS "platform-operations" [SUPPORT_RESOLVED];
-    MARKETPLACE "marketplace" [LISTING_PUBLISHED, OFFER_ACCEPTED, REVIEW_SUBMITTED];
-    INVENTORY "inventory" [ITEM_CREATED, ITEM_ADJUSTED];
+    AUTH AUTH_ORDER 1 "auth" [SESSION_STARTED];
+    IDENTITY IDENTITY_ORDER 2 "identity" [REGISTRATION_COMPLETED, ONBOARDING_COMPLETED];
+    DISCOVERY DISCOVERY_ORDER 3 "discovery" [SEARCH_STARTED];
+    FULFILLMENT FULFILLMENT_ORDER 4 "fulfillment" [SHIPMENT_DELIVERED];
+    PAYMENTS PAYMENTS_ORDER 5 "payments" [PAYMENT_CAPTURED];
+    SETTLEMENT SETTLEMENT_ORDER 6 "settlement" [PAYOUT_COMPLETED];
+    PLATFORM_OPERATIONS PLATFORM_OPERATIONS_ORDER 7 "platform-operations" [SUPPORT_RESOLVED];
+    MARKETPLACE MARKETPLACE_ORDER 8 "marketplace" [LISTING_PUBLISHED, OFFER_ACCEPTED, REVIEW_SUBMITTED];
+    INVENTORY INVENTORY_ORDER 9 "inventory" [ITEM_CREATED, ITEM_ADJUSTED];
 }

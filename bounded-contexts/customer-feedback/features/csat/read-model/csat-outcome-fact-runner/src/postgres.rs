@@ -1,7 +1,9 @@
 use crate::outcomes::{INSERT_SQL, PLACEHOLDERS, Stop, plan};
 use crate::{
-    AUTH, DISCOVERY, FULFILLMENT, IDENTITY, INVENTORY, MARKETPLACE, OWNED_TABLES, PAYMENTS,
-    PLATFORM_OPERATIONS, SETTLEMENT, TRUNCATE,
+    AUTH, AUTH_ORDER, DISCOVERY, DISCOVERY_ORDER, FULFILLMENT, FULFILLMENT_ORDER, IDENTITY,
+    IDENTITY_ORDER, INVENTORY, INVENTORY_ORDER, MARKETPLACE, MARKETPLACE_ORDER, OWNED_TABLES,
+    PAYMENTS, PAYMENTS_ORDER, PLATFORM_OPERATIONS, PLATFORM_OPERATIONS_ORDER, SETTLEMENT,
+    SETTLEMENT_ORDER, TRUNCATE,
 };
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
@@ -162,7 +164,7 @@ async fn apply(handler: &Handler<'_>, row: &Fact) -> Result<(), Error> {
 }
 
 macro_rules! members {
-    ($($name:ident $replay:ident $order:literal;)+) => {
+    ($($name:ident $replay:ident $order:ident;)+) => {
         $(struct $name;
         impl Projection for $name {
             const REPLAY: Replay = $replay;
@@ -182,15 +184,15 @@ macro_rules! members {
     };
 }
 members! {
-    Auth AUTH 1;
-    Identity IDENTITY 2;
-    Discovery DISCOVERY 3;
-    Fulfillment FULFILLMENT 4;
-    Payments PAYMENTS 5;
-    Settlement SETTLEMENT 6;
-    PlatformOperations PLATFORM_OPERATIONS 7;
-    Marketplace MARKETPLACE 8;
-    Inventory INVENTORY 9;
+    Auth AUTH AUTH_ORDER;
+    Identity IDENTITY IDENTITY_ORDER;
+    Discovery DISCOVERY DISCOVERY_ORDER;
+    Fulfillment FULFILLMENT FULFILLMENT_ORDER;
+    Payments PAYMENTS PAYMENTS_ORDER;
+    Settlement SETTLEMENT SETTLEMENT_ORDER;
+    PlatformOperations PLATFORM_OPERATIONS PLATFORM_OPERATIONS_ORDER;
+    Marketplace MARKETPLACE MARKETPLACE_ORDER;
+    Inventory INVENTORY INVENTORY_ORDER;
 }
 
 #[cfg(test)]

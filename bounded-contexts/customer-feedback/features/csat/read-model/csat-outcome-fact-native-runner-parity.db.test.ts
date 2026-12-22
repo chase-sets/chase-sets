@@ -555,16 +555,20 @@ it.skipIf(!config)(
         ).toEqual([" legacy:spaced ", "legacy:offset", "legacy:sound"]);
         console.info("l: legacy listings and repeated keys");
 
-        // Hand the group's leased checkpoints to the incumbent on the native target and back.
+        // Hand the group's leased checkpoints to the incumbent on the native target and back. A pass takes over the
+        // checkpoints of the members it applied facts for.
+        const heldByIncumbent = async () =>
+          (await checkpoints(native)).filter((c) => c.owner === "outcome-incumbent").map((c) => c.checkpoint_key);
         await session("ses_hand");
         await item("inv_hand", "adjusted");
         note("b-incumbent", String((await ts(native, control, "outcome-incumbent")).processed));
         await ts();
-        expect((await checkpoints(native)).map((c) => c.owner)).toEqual(keys.map(() => "outcome-incumbent"));
+        expect(await heldByIncumbent()).toEqual([keyOf("auth"), keyOf("inventory")]);
         await session("ses_back");
+        await item("inv_back", "adjusted");
         await payout("po_back");
         note("b-native", await probe());
-        expect((await checkpoints(native)).map((c) => c.owner)).toEqual(keys.map(() => "outcome-native"));
+        expect(await heldByIncumbent()).toEqual([]);
         await ts();
         await parity();
         console.info("b: handback to the incumbent and back on one fenced target");

@@ -1226,6 +1226,21 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&compliance::PAYMENTS, compliance::PAYMENTS_ORDER),
         ])
     );
+    use chase_sets_customer_feedback_csat_outcome_fact_runner as outcome;
+    assert_eq!(
+        members("csat-outcome"),
+        expect(&[
+            (&outcome::AUTH, outcome::AUTH_ORDER),
+            (&outcome::IDENTITY, outcome::IDENTITY_ORDER),
+            (&outcome::DISCOVERY, outcome::DISCOVERY_ORDER),
+            (&outcome::FULFILLMENT, outcome::FULFILLMENT_ORDER),
+            (&outcome::PAYMENTS, outcome::PAYMENTS_ORDER),
+            (&outcome::SETTLEMENT, outcome::SETTLEMENT_ORDER),
+            (&outcome::PLATFORM_OPERATIONS, outcome::PLATFORM_OPERATIONS_ORDER),
+            (&outcome::MARKETPLACE, outcome::MARKETPLACE_ORDER),
+            (&outcome::INVENTORY, outcome::INVENTORY_ORDER),
+        ])
+    );
     // Only the market group reads the indexing decision.
     assert_eq!(
         shared::MULTI_GROUPS
