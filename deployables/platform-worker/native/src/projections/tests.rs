@@ -1619,7 +1619,8 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
         ("moderate-listing", "marketplace", &listings::REPLAY),
         ("moderate-profile", "identity", &profiles::REPLAY),
     ] {
-        let contexts = &["PLATFORM_OPERATIONS", &target.to_ascii_uppercase()][..];
+        let owner = target.to_ascii_uppercase();
+        let contexts = &["PLATFORM_OPERATIONS", owner.as_str()][..];
         let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
         assert_eq!(group.replay.subscription, replay.subscription);
         assert_eq!(group.replay.checkpoint, replay.checkpoint);
