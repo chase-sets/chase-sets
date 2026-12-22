@@ -396,6 +396,8 @@ const product = "cat_1::d1:o1";
  */
 async function seedOffers(db: PgQueryable) {
   const at = "timestamptz '2026-11-01 00:00:00+00'";
+  // A Match shows only the offers of a buyer whose account is active.
+  await db.query("INSERT INTO marketplace_account_pages (account_id,display_name,status) VALUES ('acc_buyer','Buyer','active')");
   await db.query(
     `INSERT INTO marketplace_supply_items (item_id,account_id,catalog_catalog_item_id,product_id,storage_location_id,total_quantity)
     VALUES ('inv_a','acc_seller_a','cat_1',$1,'loc_fixture',10),('inv_b','acc_seller_b','cat_1',$1,'loc_fixture',3)`,
@@ -979,7 +981,7 @@ it.skipIf(!config)(
         note("r-resolved-incumbent", await incumbentRetry(sellerStream("acc_null"), keys[1]));
         await parity();
         expect(await seller("acc_null")).toMatchObject({ offers_status: "unavailable" });
-        expect(await patchKeys(nulled)).toContain("offer:ofr_null-away");
+        expect(await patchKeys(nulled)).toContain("offer-away:ofr_null");
         console.info("r: member retries match the incumbent's");
 
         // A lost marker with blocked streams, and binds only the incumbent
