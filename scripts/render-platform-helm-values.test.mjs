@@ -18,7 +18,7 @@ import {
   doksStagingWorkerAutoscaling,
   doksWorkerSearchHostEnv,
   doksWorkerPickerHostEnv,
-  doksWorkerAllocationHostEnv,
+  doksWorkerInventoryHostEnv,
   doksStagingNativeProjectionGroups,
   doksStagingWorkerNativeGroupsEnv,
   doksWorkerCategoryHostEnv,
@@ -705,10 +705,9 @@ describe("render platform Helm values", () => {
       ...doksWorkerPickerHostEnv,
       ...doksStagingWorkerNativeGroupsEnv,
     ]);
-    // Staging lists the allocation group and Inventory's other censused single-source groups, parents first,
-    // on the same Inventory binding, then Identity's censused groups on a direct Identity binding and Catalog's on
-    // the Catalog binding the host always has; production
-    // lists the allocation group alone.
+    // Staging lists Inventory's censused single-source groups, parents first, on one Inventory binding, then
+    // Identity's on a direct Identity binding and Catalog's on the Catalog binding the host always has.
+    // Production lists the Inventory groups alone.
     expect(doksStagingWorkerNativeGroupsEnv).toEqual([
       {
         name: "WORKER_NATIVE_PROJECTION_GROUPS",
@@ -719,9 +718,13 @@ describe("render platform Helm values", () => {
       { name: "BOOTSTRAP_DATABASE_URL_IDENTITY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_IDENTITY" },
     ]);
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
-    // Staging and production hand the Inventory allocation to the host, binding Inventory directly.
-    expect(doksWorkerAllocationHostEnv).toEqual([
-      { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: "allocation" },
+    // Staging and production hand Inventory's groups to the host, binding Inventory directly.
+    expect(doksWorkerInventoryHostEnv).toEqual([
+      {
+        name: "WORKER_NATIVE_PROJECTION_GROUPS",
+        value:
+          "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround",
+      },
       { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
     ]);
     expect(baselineWorker.env.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
@@ -750,9 +753,9 @@ describe("render platform Helm values", () => {
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
       ...doksWorkerPickerHostEnv,
-      ...doksWorkerAllocationHostEnv,
+      ...doksWorkerInventoryHostEnv,
     ]);
-    // Preview releases keep the picker and allocation groups on the TypeScript runtime.
+    // Preview releases keep the picker and Inventory groups on the TypeScript runtime.
     const previewWorkerEnv = buildPlatformHelmPreviewValues().components["platform-worker"].env;
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_DISCOVERY_PICKER_HOST")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
