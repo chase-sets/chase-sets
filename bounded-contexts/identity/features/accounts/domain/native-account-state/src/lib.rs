@@ -1,6 +1,5 @@
 //! Identity's `evolveAccount`, for the native reactions that decide over an
 //! account's stream. See the README for what it keeps.
-use chase_sets_projection_runner::Fact;
 use chase_sets_reported_content_facts::strict_ulid;
 use serde_json::{Map, Value};
 
@@ -163,12 +162,14 @@ fn founding(badge: Option<&Value>) -> bool {
     badge.and_then(Value::as_str) == Some(FOUNDING)
 }
 
-/// `evolveAccount` over the account's stream, with every check it throws on.
-pub fn fold(history: &[Fact]) -> Result<Account<'_>, Refused> {
+/// `evolveAccount` over the type and payload of each event of the account's
+/// stream, with every check it throws on.
+pub fn fold<'a>(
+    history: impl IntoIterator<Item = (&'a str, &'a Value)>,
+) -> Result<Account<'a>, Refused> {
     let mut account = Account::new(Some(&Value::Null), Some(&Value::Null));
-    for event in history {
-        let data = &event.payload;
-        match event.kind.as_str() {
+    for (kind, data) in history {
+        match kind {
             "identity.account.created" => {
                 account = Account::new(data.get("accountId"), data.get("name"));
             }

@@ -5,6 +5,5 @@ edition = "2024"
 publish = false
 
 [dependencies]
-chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 chase-sets-reported-content-facts = { path = "../../../../../../infrastructure/event-core-postgres/native-reported-content" }
 serde_json = "1"

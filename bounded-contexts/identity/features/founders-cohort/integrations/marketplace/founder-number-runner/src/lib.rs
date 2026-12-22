@@ -145,7 +145,7 @@ impl Command<'_> {
     /// The account, if it exists and its founders window has opened. Nobody
     /// else claims.
     pub fn founder<'a>(&self, history: &'a [Fact]) -> Result<Option<Account<'a>>, Stop> {
-        let account = fold(history)?;
+        let account = fold(history.iter().map(|event| (event.kind.as_str(), &event.payload)))?;
         Ok((truthy(account.id) && account.founders_window).then_some(account))
     }
 

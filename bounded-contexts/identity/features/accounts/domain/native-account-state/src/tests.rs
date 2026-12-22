@@ -1,18 +1,8 @@
 use super::*;
 use serde_json::json;
 
-fn event(kind: &str, payload: Value) -> Fact {
-    Fact {
-        id: "evt_1".into(),
-        stream: "identity.account-acc_1".into(),
-        version: 1,
-        position: 9,
-        kind: format!("identity.account.{kind}"),
-        payload,
-        recorded_at: "2026-12-01T00:00:00.000Z".into(),
-        occurred_at: "2026-12-01T00:00:00.000Z".into(),
-        trace_id: None,
-    }
+fn event(kind: &str, payload: Value) -> (String, Value) {
+    (format!("identity.account.{kind}"), payload)
 }
 
 /// The incumbent rules this port follows, by the FNV-1a hash of each one's
@@ -86,8 +76,8 @@ fn the_window_and_the_founding_badge_fold_as_the_incumbents() {
     let created = || event("created", json!({ "accountId": "acc_1", "name": "Seller" }));
     let opened = || event("founders-window-opened", json!({}));
     let badge = |kind: &str, key: Value| event(kind, json!({ "badgeKey": key }));
-    let read = |history: Vec<Fact>| {
-        fold(&history).map(|account| {
+    let read = |history: Vec<(String, Value)>| {
+        fold(history.iter().map(|(kind, data)| (kind.as_str(), data))).map(|account| {
             (
                 account.id.cloned(),
                 account.founders_window,
