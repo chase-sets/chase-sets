@@ -57,6 +57,45 @@ describe("feedback case runtime", () => {
     expect(streamId).not.toContain(submission.invitationId);
   });
 
+  it("protects a case whose page has not been projected when its response is redacted", async () => {
+    const store = createInMemoryEventStore();
+    const runtime = createFeedbackCaseRuntime({
+      eventStore: store.eventStore,
+      db: { query: vi.fn(async () => ({ rows: [] })) } as never,
+    });
+    const redaction = {
+      invitationId: submission.invitationId,
+      scope: "all-sensitive" as const,
+      reason: "privacy-request",
+      actorId: "usr_privacy",
+      actedAt: "2026-07-13T12:05:00.000Z",
+    };
+
+    expect(await runtime.protectFromResponseRedaction(redaction, context)).toBeNull();
+    const streamId = feedbackCaseStreamId(submission.invitationId);
+    expect(await store.eventStore.readStream({ streamId })).toEqual([]);
+
+    await runtime.openFromSubmission(
+      {
+        submission,
+        openReason: "low-score",
+        actor: { actorId: "customer-feedback.case-opening-policy", authority: "manage-feedback-cases" },
+      },
+      context,
+    );
+    expect(await runtime.protectFromResponseRedaction(redaction, context)).toMatchObject({
+      disposition: "redacted",
+      consent: { status: "withdrawn" },
+    });
+    await runtime.protectFromResponseRedaction(redaction, context);
+    const stored = await store.eventStore.readStream({ streamId });
+    expect(stored.map((event) => event.eventType)).toEqual([
+      "customer-feedback.case.opened",
+      "customer-feedback.case.attention-requested",
+      "customer-feedback.case.response-redacted",
+    ]);
+  });
+
   it("lets optimistic concurrency choose one assignment race winner", async () => {
     const store = createInMemoryEventStore();
     const streamId = feedbackCaseStreamId(submission.invitationId);

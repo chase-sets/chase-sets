@@ -104,6 +104,7 @@ import {
   createSellerCheckoutReadinessReader,
   createFulfillmentShipmentGroupAdmissionAuthority,
   type ChannelAddressPort,
+  type ChannelLabelFunding,
   type ChannelPackagePlanPorts,
   type ChannelPickPorts,
   lookupShipmentBySupportId,
@@ -148,6 +149,7 @@ import {
   createSettlementPolicyConsoleSource,
   createBlockedPayoutAttentionSourceFromReadModel,
   createSellerCheckoutRiskReader,
+  createSettlementChannelLabelFunding,
   createSettlementCheckoutBalanceCreditResolver,
   createMountedSettlementPayoutReviewHoldPort,
   createSettlementPublicPolicySources,
@@ -540,6 +542,11 @@ export function createPlatformApiHost(
         readMarketplaceOfferAcceptanceTerms(runtime?.services.marketplace),
       ) satisfies CheckoutOfferAcceptanceTermsSource,
       ...(balanceCreditResolver ? { balanceCreditResolver } : {}),
+      ...(settlementPool
+        ? ({
+            channelLabelFunding: createSettlementChannelLabelFunding(settlementPool),
+          } satisfies Readonly<{ channelLabelFunding: ChannelLabelFunding }>)
+        : {}),
       ...(walletFundingEligibilityResolver ? { walletFundingEligibilityResolver } : {}),
       ...(checkoutProcessingFeePolicyResolver ? { checkoutProcessingFeePolicyResolver } : {}),
       ...(authenticityFeePolicyResolver ? { authenticityFeePolicyResolver } : {}),

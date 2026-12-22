@@ -10,6 +10,7 @@ export * from "./icons";
 export * from "./motion/config";
 export * from "./motion/navigation";
 export * from "./motion/primitives";
+export * from "./motion/react-router";
 export * from "./patterns/admin-resource-shell";
 export * from "./patterns/app-shells";
 export * from "./patterns/dense-admin-workbench";
