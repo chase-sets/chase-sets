@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/marketplace/features/listings/read-model/listing-runner",
+  "holds": "the Marketplace listing, seller availability and order capacity pages, their staged Product Measure parts, and the listing and offer patches a change records",
+  "manifest": "7380238781f63d14e1752c6fed629ce5c7fa3bf0335d34cbe9bfd023c9fe9d16",
+  "consumers": {
+    "examples/marketplace_listing_runner_parity.rs": "b0e01a290269fb019aed265c7a2ffc8a29602bba5821753fffcc0ae3b5583cd1",
+    "src/lib.rs": "bee0e39804c7ef40905b32966c08286ecb0195d4811515ebe8a10ef0474c2686",
+    "src/photos.rs": "0eb4438b0832dc40f204164bff0c329ef62cc122fb440a979c63efe8ec969d93",
+    "src/postgres.rs": "87cfb25cd3694a8dd7c284c39245275948f4f4d9205915b36d04599e7903046e",
+    "src/tests.rs": "1842abb3ccf4007489aa79a22a98e3d649b1993ee306dae6fb2864402d2d7053"
+  }
+}

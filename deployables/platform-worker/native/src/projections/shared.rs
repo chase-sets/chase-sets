@@ -703,6 +703,12 @@ multi_groups! {
             (IDENTITY, IDENTITY_ORDER, &[]),
             (MARKETPLACE, MARKETPLACE_ORDER, chase_sets_marketplace_account_page_runner::MARKETPLACE_STREAM_PREFIXES)
         ];
+    "listing-page" => chase_sets_marketplace_listing_runner,
+        sources: [catalog, marketplace],
+        members: [
+            (CATALOG, CATALOG_ORDER, &[]),
+            (MARKETPLACE, MARKETPLACE_ORDER, &[])
+        ];
 }
 
 /// The environment variable that carries a group's indexing decision, `on` or

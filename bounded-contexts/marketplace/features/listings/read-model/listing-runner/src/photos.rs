@@ -147,7 +147,9 @@ mod tests {
                 json!([{"photoId": "p1", "altText": "a", "url": "u"}, {"photoId": "p2", "altText": "b"}]),
                 change()
             ),
-            Ok(json!([{"photoId": "p1", "slotId": "front", "url": "u"}, {"photoId": "p2", "altText": "b"}]))
+            Ok(
+                json!([{"photoId": "p1", "slotId": "front", "url": "u"}, {"photoId": "p2", "altText": "b"}])
+            )
         );
         // Evidence that is not an array is read as none.
         assert_eq!(edited(json!({"photoId": "p1"}), change()), Ok(json!([])));

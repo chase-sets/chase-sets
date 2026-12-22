@@ -1349,6 +1349,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-marketplace-listing-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-marketplace-offer-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-marketplace-managed-offer-runner"
 version = "0.1.0"
 dependencies = [
@@ -1775,6 +1788,7 @@ dependencies = [
  "chase-sets-inventory-turnaround-runner",
  "chase-sets-marketplace-account-page-runner",
  "chase-sets-marketplace-catalog-item-runner",
+ "chase-sets-marketplace-listing-runner",
  "chase-sets-marketplace-managed-offer-runner",
  "chase-sets-marketplace-offer-payment-authorization-runner",
  "chase-sets-marketplace-offer-policy-runner",

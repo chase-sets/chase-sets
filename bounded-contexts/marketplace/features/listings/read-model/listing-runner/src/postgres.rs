@@ -328,10 +328,7 @@ mod tests {
         for stall in [Stop::Data, Stop::Coercion("priceAmount"), Stop::Spread] {
             assert!(matches!(stopped(stall), Error::State));
         }
-        assert!(matches!(
-            stopped(Stop::Poison("evidence")),
-            Error::Handler
-        ));
+        assert!(matches!(stopped(Stop::Poison("evidence")), Error::Handler));
     }
 
     /// The Catalog member's types are exactly the shared staging's three.

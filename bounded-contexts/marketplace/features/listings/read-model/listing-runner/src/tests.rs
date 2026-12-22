@@ -67,9 +67,10 @@ fn the_replays_name_the_incumbent_group() {
 /// here.
 #[test]
 fn the_replays_match_the_worker_graph_contract() {
-    let contract: Value =
-        serde_json::from_str(include_str!("../../../../../tests/worker-graph.contract.json"))
-            .unwrap();
+    let contract: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/worker-graph.contract.json"
+    ))
+    .unwrap();
     let found: Vec<&Value> = contract["runners"]
         .as_array()
         .unwrap()
@@ -120,8 +121,7 @@ fn the_replays_match_the_worker_graph_contract() {
 /// after its composition root clears the staged measure parts.
 #[test]
 fn the_group_declares_a_truncating_reset() {
-    let context: Value =
-        serde_json::from_str(include_str!("../../../../../context.json")).unwrap();
+    let context: Value = serde_json::from_str(include_str!("../../../../../context.json")).unwrap();
     let groups: Vec<&Value> = context["projectionGroups"]
         .as_array()
         .unwrap()
@@ -396,9 +396,9 @@ fn the_statements_are_the_incumbent_text() {
         22
     );
     assert!(incumbent.contains(&format!("\"{READ_EVIDENCE}\",\n    [listingId],")));
-    assert!(
-        incumbent.contains("\"SELECT * FROM marketplace_listing_pages WHERE listing_id = $1\", [listingId]);")
-    );
+    assert!(incumbent.contains(
+        "\"SELECT * FROM marketplace_listing_pages WHERE listing_id = $1\", [listingId]);"
+    ));
 }
 
 /// What surrounds each statement: the missing-page throws, the patches and
@@ -461,7 +461,9 @@ fn what_follows_a_write_is_the_incumbent_code() {
         assert_eq!(handlers.matches(text).count(), count, "{text}");
     }
     let topics = include_str!("../../../../../support/realtime-support/topics.ts");
-    assert!(topics.contains("accountListings: (accountId: string) => `account:${accountId}:listings`,"));
+    assert!(
+        topics.contains("accountListings: (accountId: string) => `account:${accountId}:listings`,")
+    );
     let patches = include_str!("../../../../../support/realtime-support/projection-patches.ts");
     assert!(patches.contains(
         "  return {
@@ -504,10 +506,39 @@ fn a_created_listing_binds_every_member() {
     assert_eq!(
         statement.values,
         some(&[
-            "lst_9", "acc_1", "inv_1", "cat_1", "prd_1", "en", "Card", "Set",
-            r#"[{"optionId":"o"}]"#, "NM", r#"{"v":1}"#, r#"{"g":10}"#, "Shelf", "US-NY",
-            r#"{"city":"x"}"#, "12.50", "USD", "3", "1.00", "11.50", "250", "ts", "ta", "t", "fp",
-            "[1]", "4", "1", "2", "3", r#"{"r":true}"#, r#"[{"photoId":"p"}]"#, AT,
+            "lst_9",
+            "acc_1",
+            "inv_1",
+            "cat_1",
+            "prd_1",
+            "en",
+            "Card",
+            "Set",
+            r#"[{"optionId":"o"}]"#,
+            "NM",
+            r#"{"v":1}"#,
+            r#"{"g":10}"#,
+            "Shelf",
+            "US-NY",
+            r#"{"city":"x"}"#,
+            "12.50",
+            "USD",
+            "3",
+            "1.00",
+            "11.50",
+            "250",
+            "ts",
+            "ta",
+            "t",
+            "fp",
+            "[1]",
+            "4",
+            "1",
+            "2",
+            "3",
+            r#"{"r":true}"#,
+            r#"[{"photoId":"p"}]"#,
+            AT,
         ])
     );
     // The patch reads the payload's listing, not the stream's.
@@ -526,7 +557,14 @@ fn a_created_listing_defaults_what_the_payload_omits() {
     // A missing address stays NULL, which the page's column refuses.
     assert_eq!(
         set,
-        [(9, "[]"), (18, "3"), (21, "500"), (26, "[]"), (32, "[]"), (33, AT)]
+        [
+            (9, "[]"),
+            (18, "3"),
+            (21, "500"),
+            (26, "[]"),
+            (32, "[]"),
+            (33, AT)
+        ]
     );
     assert_eq!(then, Then::Patch(None));
     // Shapes the incumbent checks before it binds them.
@@ -716,7 +754,10 @@ fn a_photo_edit_reads_the_page_first() {
         Edit::Remove { photo: None }
     );
     assert_eq!(
-        photos("photos-reordered", json!({"orderedPhotoIds": ["a", 2, "a"]})),
+        photos(
+            "photos-reordered",
+            json!({"orderedPhotoIds": ["a", 2, "a"]})
+        ),
         Edit::reorder(&[json!("a"), json!(2), json!("a")])
     );
 }
@@ -918,10 +959,7 @@ fn a_listing_id_is_read_from_the_stream_without_a_check() {
 #[test]
 fn a_measure_fact_replaces_the_items_listings() {
     for kind in CATALOG_EVENT_TYPES {
-        assert_eq!(
-            catalog(&fact(kind, "catalog.item-1", json!({}))),
-            Ok(true)
-        );
+        assert_eq!(catalog(&fact(kind, "catalog.item-1", json!({}))), Ok(true));
         assert_eq!(
             catalog(&fact(kind, "catalog.item-1", json!([]))),
             Err(Stop::Data)
@@ -933,7 +971,10 @@ fn a_measure_fact_replaces_the_items_listings() {
     );
     let data = |value: Value| value.as_object().unwrap().clone();
     assert_eq!(
-        resolved(&data(json!({"catalogItemId": "cat_1", "products": [{"productId": "p"}]})), AT),
+        resolved(
+            &data(json!({"catalogItemId": "cat_1", "products": [{"productId": "p"}]})),
+            AT
+        ),
         Ok(Statement {
             sql: REPLACE,
             values: some(&["cat_1", r#"[{"productId":"p"}]"#, AT]),
