@@ -1270,6 +1270,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-inventory-fulfillment-workflow-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-inventory-hold-collision-runner"
 version = "0.1.0"
 dependencies = [
@@ -1961,6 +1972,7 @@ dependencies = [
  "chase-sets-identity-user-runner",
  "chase-sets-inventory-catalog-item-runner",
  "chase-sets-inventory-channel-allocation-runner",
+ "chase-sets-inventory-fulfillment-workflow-runner",
  "chase-sets-inventory-hold-collision-runner",
  "chase-sets-inventory-hold-runner",
  "chase-sets-inventory-item-ledger-runner",

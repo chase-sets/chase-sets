@@ -344,6 +344,20 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "inventory",
     signals: true,
   }),
+  // Signal: a returned shipment opens its seller's restock decisions, and a package a facility takes in
+  // becomes a recovered item.
+  "returned-stock": Object.freeze({
+    targetContextName: "inventory",
+    projectionName: "inventory-fulfillment-restock-workflow",
+    sourceContextName: "fulfillment",
+    signals: true,
+  }),
+  "recovered-intake": Object.freeze({
+    targetContextName: "inventory",
+    projectionName: "inventory-fulfillment-recovered-item-workflow",
+    sourceContextName: "fulfillment",
+    signals: true,
+  }),
   economics: Object.freeze({
     targetContextName: "pricing",
     projectionName: "pricing-economics-overrides-projection",

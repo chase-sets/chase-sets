@@ -291,6 +291,14 @@ groups! {
         group: Recover, replay: RECOVER_REPLAY,
         signals: CoverageRecovery,
         streams: &[];
+    "returned-stock" => chase_sets_inventory_fulfillment_workflow_runner,
+        group: Restock, replay: RESTOCK_REPLAY,
+        signals: ReturnedStock,
+        streams: &[];
+    "recovered-intake" => chase_sets_inventory_fulfillment_workflow_runner,
+        group: Intake, replay: INTAKE_REPLAY,
+        signals: RecoveredIntake,
+        streams: &[];
     "economics" => chase_sets_pricing_economics_override_runner,
         streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;
     "forecast-ledger" => chase_sets_pricing_forecast_ledger_runner,
