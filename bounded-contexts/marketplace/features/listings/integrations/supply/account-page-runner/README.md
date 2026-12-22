@@ -64,8 +64,8 @@ tables, every outbox row, topic and head, both checkpoints, the application
 ledger and quarantine. It covers badges, each status with a buyer's Matches
 removed and returned, more than one page of offers, every review and hold fact,
 handback in both directions, the stalls with the incumbent applying them on
-handback, and quarantines with the later member still running. It also compares
-recovery: one member's lost marker, an operator rebuild, member retries (still
+handback, and each member's quarantines, with a blocked Identity stream holding
+Marketplace at its checkpoint on both sides. It also compares recovery: one member's lost marker, an operator rebuild, member retries (still
 blocked, resolved, nothing blocked, a checkpoint outside the group) and a reset
 with blocked streams that leaves both rebuilds unfinished.
 

@@ -722,13 +722,8 @@ it.skipIf(!config)(
         console.info("c: unported binds stall the native group; the incumbent applies them on handback");
 
         // Throws in the incumbent and PostgreSQL rejections quarantine the same
-        // streams on both sides, deferring a stream's later facts. A status
-        // whose offer patch throws rolls its page back with it.
-        await identity(account("acc_p"), "identity.account.created", { accountId: "acc_p" });
-        await identity(account("acc_p"), "identity.account.profile-updated", { displayName: "Later" });
-        await identity("identity.user-u1", "identity.account.closed", {});
-        const nulled = await identity(account("acc_null"), "identity.account.suspended", {});
-        await identity(account("acc_x"), "identity.account.profile-updated", { displayName: "Still moving" });
+        // streams on both sides. Marketplace's come first, while no Identity
+        // stream is blocked: a blocked one holds the later member back.
         await market(review("r6"), "marketplace.review.submitted", submitted("r6", { rating: "many" }));
         await market(order("ord_bad"), "marketplace.review-scoring.disposition-projected.v1", { orderId: 5 });
         await market(order("ord_r2"), "marketplace.review-hold.placed", {
@@ -740,22 +735,44 @@ it.skipIf(!config)(
           reviewId: "r2",
           withdrawnAt: "2026-12-12T00:00:00Z",
         });
-        note("d", await probe());
-        await ts();
-        await parity();
-        expect(await page("acc_null")).toBeUndefined();
-        expect(await patchKeys(nulled)).toEqual([]);
-        note(
-          "d-blocked",
+        const blockedStreams = async () =>
           JSON.stringify(
             (await quarantine(native)).blocked.map((b) => [
               String(b.projection_key).split(":")[1],
               b.stream_id,
               b.deferred_event_count,
             ]),
-          ),
-        );
-        console.info("d: throws and rejections quarantine the same streams; the later member still runs");
+          );
+        note("d-market", await probe());
+        await ts();
+        await parity();
+        note("d-market-blocked", await blockedStreams());
+        const marketPosition = async (db: PgQueryable) =>
+          Number((await checkpoints(db)).find((c) => c.checkpoint_key === keys[1])!.pos);
+        const held = await marketPosition(native);
+
+        // Identity's failures defer a stream's later facts. A status whose
+        // offer patch throws rolls its page back with it.
+        await identity(account("acc_p"), "identity.account.created", { accountId: "acc_p" });
+        await identity(account("acc_p"), "identity.account.profile-updated", { displayName: "Later" });
+        await identity("identity.user-u1", "identity.account.closed", {});
+        const nulled = await identity(account("acc_null"), "identity.account.suspended", {});
+        await identity(account("acc_x"), "identity.account.profile-updated", { displayName: "Still moving" });
+        await market(review("r5"), "marketplace.review.withdrawn", {
+          reviewId: "r5",
+          withdrawnAt: "2026-12-13T00:00:00Z",
+        });
+        note("d", await probe());
+        await ts();
+        await parity();
+        expect(await page("acc_null")).toBeUndefined();
+        expect(await patchKeys(nulled)).toEqual([]);
+        note("d-blocked", await blockedStreams());
+        // Marketplace stays at its earlier checkpoint while Identity is blocked.
+        expect(held).toBeGreaterThan(0);
+        expect(await marketPosition(native)).toBe(held);
+        expect(await marketPosition(inc)).toBe(held);
+        console.info("d: throws and rejections quarantine the same streams; a blocked Identity stream holds Marketplace");
 
         // An operator's retry of a blocked stream on each side re-applies the
         // same fact, which still fails; retry counts match. A stream with
