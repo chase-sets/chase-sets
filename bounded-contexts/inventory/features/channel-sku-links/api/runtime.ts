@@ -35,6 +35,7 @@ import {
   readChannelSkuLink,
   readMatchedChannelSkuLinks,
   readTcgplayerProductIdsForSkus,
+  refuseChannelSkuCandidate,
   setChannelSkuFormAssertion,
   setChannelSkuLinkIgnored,
   writeChannelSkuResolution,
@@ -67,8 +68,9 @@ export type ChannelSkuEnrichmentResult = Readonly<{
   outcome: ChannelSkuEnrichmentOutcome;
 }>;
 /**
- * `productId` is the TCGplayer product the Catalog mirror says the SKU belongs to, or null when the
- * mirror cannot name exactly one; the connector reads that product's detail to observe the SKU.
+ * `productId` is the TCGplayer product whose detail the connector reads to observe the SKU: the one
+ * the Catalog mirror says it belongs to, or that of a card the listing resembles. Null when there is
+ * none to read.
  */
 export type ChannelSkuEnrichmentWork = Readonly<{
   skuId: string;
@@ -95,8 +97,11 @@ export type ChannelSkuReviewItem = Readonly<{
   reason: ChannelSkuHeldReason;
   action: ChannelSkuReviewAction;
 }>;
-/** `all-set` means nothing needs the seller; excluded SKUs may still be counted. */
-export type ChannelSkuReviewStatus = "nothing-yet" | "matching" | "needs-you" | "all-set";
+/**
+ * `all-set` and `none-linked` both mean nothing needs the seller, and excluded SKUs may still be
+ * counted; `none-linked` says that not one listing is linked, so it is never reported as done.
+ */
+export type ChannelSkuReviewStatus = "nothing-yet" | "matching" | "needs-you" | "none-linked" | "all-set";
 /**
  * The seller's one account-level answer about form. `awaiting` SKUs are held on it as a single
  * question, never one per SKU; `assertion` is null when unanswered or revoked.
@@ -473,7 +478,7 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         claim: row.claimGeneration,
         productLine: row.listing.productLine,
         setName: row.listing.setName,
-        productId: products.get(row.skuId) ?? null,
+        productId: row.candidateProductId ?? products.get(row.skuId) ?? null,
       }));
     },
 
@@ -517,6 +522,18 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         const claimGeneration = result.claim;
         const outcome = result.outcome;
         const facts = outcome.kind === "observed" ? readTcgplayerSkuFacts(outcome.facts) : null;
+        if (outcome.kind === "sku-absent" && row.candidateProductId !== null) {
+          const refused = await refuseChannelSkuCandidate(deps.db, {
+            accountId: row.accountId,
+            skuId: row.skuId,
+            revision: row.revision,
+            claimGeneration,
+            productId: row.candidateProductId,
+            now: now(),
+          });
+          counts[refused ? "retrying" : "stale"]++;
+          continue;
+        }
         if (outcome.kind === "sku-absent") {
           const written = await writeChannelSkuResolution(deps.db, {
             accountId: row.accountId,
@@ -529,7 +546,9 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
           counts[written ? "excluded" : "stale"]++;
           continue;
         }
-        if (!facts || facts.skuId !== row.skuId) {
+        // Facts of another product than the one the claim read prove nothing about it: read it again.
+        const otherProduct = row.candidateProductId !== null && facts?.productId !== row.candidateProductId;
+        if (!facts || facts.skuId !== row.skuId || otherProduct) {
           const at = now();
           const deferred = await deferChannelSkuLink(deps.db, {
             accountId: row.accountId,
@@ -600,7 +619,9 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
             ? "needs-you"
             : counts.matching > 0
               ? "matching"
-              : "all-set";
+              : counts.matched === 0
+                ? "none-linked"
+                : "all-set";
       const needsYou =
         counts.needsYou > 0
           ? await readReviewItems({ accountId: input.accountId, group: "needs-you", limit: 20 })

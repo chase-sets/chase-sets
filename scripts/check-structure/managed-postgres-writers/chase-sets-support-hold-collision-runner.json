@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/platform-operations/features/support-requests/integrations/inventory-collision/hold-collision-runner",
+  "holds": "Binds Platform Operations' hold collision reaction to the shared runner's handler, which reads the support case and its order and appends the case's events.",
+  "manifest": "288367049cd3ebc0112ddd58acfac82b34cfbe85efe78a61a798419f196d8a2d",
+  "consumers": {
+    "examples/support_hold_collision_runner_parity.rs": "91311ba06a876c90da2a65167c88c8ada5036a945447b351d4b004bd28a622df",
+    "src/lib.rs": "385bedd9ea8bb6835829dfabe57d02f883f76d6c14b8d18b9ddc51e8b82bc188",
+    "src/policy.rs": "c5c8d3bdf28a76a1a21bccc985bb627e0801d661dc6e4b7b1ba6104c989d1e11",
+    "src/postgres.rs": "524351c512d694e969b6255aeb188fef78508e774dd24d581e644bcfaf2d8c67",
+    "src/tests.rs": "f409551278854ec224014ea44c90b059326cc37fd0fc14dff38f449dfb762f6a"
+  }
+}

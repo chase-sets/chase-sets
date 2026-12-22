@@ -463,6 +463,9 @@ infrastructure/**/target
 !bounded-contexts/platform-operations/features/platform-feedback/read-model/platform-feedback-runner/**/*.rs
 !bounded-contexts/platform-operations/features/platform-feedback/read-model/platform-feedback-runner/**/Cargo.toml
 !bounded-contexts/platform-operations/features/platform-feedback/read-model/platform-feedback-runner/**/Cargo.lock
+!bounded-contexts/platform-operations/features/support-requests/integrations/inventory-collision/hold-collision-runner/**/*.rs
+!bounded-contexts/platform-operations/features/support-requests/integrations/inventory-collision/hold-collision-runner/**/Cargo.toml
+!bounded-contexts/platform-operations/features/support-requests/integrations/inventory-collision/hold-collision-runner/**/Cargo.lock
 !bounded-contexts/platform-operations/features/support-requests/read-model/cleanup-locator-runner/**/*.rs
 !bounded-contexts/platform-operations/features/support-requests/read-model/cleanup-locator-runner/**/Cargo.toml
 !bounded-contexts/platform-operations/features/support-requests/read-model/cleanup-locator-runner/**/Cargo.lock
@@ -523,6 +526,9 @@ infrastructure/**/target
 !bounded-contexts/pricing/features/recommendations/read-model/recommendation-runner/**/*.rs
 !bounded-contexts/pricing/features/recommendations/read-model/recommendation-runner/**/Cargo.toml
 !bounded-contexts/pricing/features/recommendations/read-model/recommendation-runner/**/Cargo.lock
+!bounded-contexts/pricing/features/repricing-engine/integrations/signal-reaction-runner/**/*.rs
+!bounded-contexts/pricing/features/repricing-engine/integrations/signal-reaction-runner/**/Cargo.toml
+!bounded-contexts/pricing/features/repricing-engine/integrations/signal-reaction-runner/**/Cargo.lock
 !bounded-contexts/pricing/features/repricing-engine/read-model/evaluation-runner/**/*.rs
 !bounded-contexts/pricing/features/repricing-engine/read-model/evaluation-runner/**/Cargo.toml
 !bounded-contexts/pricing/features/repricing-engine/read-model/evaluation-runner/**/Cargo.lock
@@ -738,6 +744,7 @@ bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-
 bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner/**/target
 bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner/**/target
 bounded-contexts/platform-operations/features/platform-feedback/read-model/platform-feedback-runner/**/target
+bounded-contexts/platform-operations/features/support-requests/integrations/inventory-collision/hold-collision-runner/**/target
 bounded-contexts/platform-operations/features/support-requests/read-model/cleanup-locator-runner/**/target
 bounded-contexts/platform-operations/features/reported-content/read-model/reported-content-runner/**/target
 bounded-contexts/platform-operations/features/risk-alerts/read-model/risk-alert-runner/**/target
@@ -758,6 +765,7 @@ bounded-contexts/pricing/features/recommendations/integrations/source/inventory-
 bounded-contexts/pricing/features/recommendations/integrations/source/market-input-runner/**/target
 bounded-contexts/pricing/features/recommendations/integrations/source/order-input-runner/**/target
 bounded-contexts/pricing/features/recommendations/read-model/recommendation-runner/**/target
+bounded-contexts/pricing/features/repricing-engine/integrations/signal-reaction-runner/**/target
 bounded-contexts/pricing/features/repricing-engine/read-model/evaluation-runner/**/target
 bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-runner/**/target
 bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner/**/target

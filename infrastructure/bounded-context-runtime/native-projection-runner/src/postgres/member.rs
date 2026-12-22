@@ -35,6 +35,7 @@ pub struct Member<'a> {
     pub(crate) unhandled: &'static [&'static str],
     pub(super) reaction: bool,
     pub(super) signals: bool,
+    pub(super) source_terminals: bool,
     handlers: &'a dyn Handles,
 }
 
@@ -47,6 +48,7 @@ impl<'a> Member<'a> {
             unhandled: P::UNHANDLED,
             reaction: P::REACTION,
             signals: P::SIGNALS,
+            source_terminals: P::SOURCE_TERMINALS,
             handlers: projection,
         }
     }
