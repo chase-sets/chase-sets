@@ -1816,6 +1816,148 @@ describe("source observation merge candidate supersession after a per-print re-k
   );
 });
 
+describe("sealed products recorded before their name was part of the merge identity", () => {
+  const sealed = ["Booster Pack", "Starter Deck", "Booster Box Case"].map((name, index) => {
+    const row = observationRow(`obs_sealed_${index + 1}`, `product:${index + 1}`);
+    return {
+      ...row,
+      normalized: {
+        ...normalizedObservation({ ...pokemonFacts(row), name, cardNumber: "" }),
+        sealedProductForm: "sealed-product",
+        mergeIdentity: {
+          tcg: "pokemon",
+          productLineName: "Pokemon",
+          setName: "Paldea Evolved",
+          printedProductName: name,
+          collectorNumber: null,
+          languageCode: "en",
+          productForm: "sealed",
+          barcode: null,
+        },
+      },
+    };
+  });
+
+  // The candidate these rows had before: one identity for every sealed product in the set.
+  async function seedUnnamedCandidate(
+    harness: ReturnType<typeof createPersistenceHarness>,
+    rows: readonly SourceObservationListRow[],
+  ) {
+    const [before] = oracleCandidates(
+      rows.map((row) => {
+        const { sealedProductForm: _form, ...normalized } = row.normalized as typeof row.normalized & {
+          sealedProductForm?: string;
+        };
+        return { ...row, normalized } as SourceObservationListRow;
+      }),
+    );
+    const { candidateId, snapshot } = before!;
+    await harness.deps.eventStore.appendToStream({
+      streamId: catalogMergeCandidateStreamId(candidateId),
+      expectedVersion: "no_stream",
+      context,
+      events: decideCatalogMergeCandidate(initialCatalogMergeCandidateState, {
+        type: "CreateCatalogMergeCandidate",
+        candidateId,
+        snapshot,
+        createdAt: "2026-06-24T12:00:00.000Z",
+      }).map((event) => ({ eventType: event.type, payload: event.data })),
+    });
+    harness.project();
+    return candidateId;
+  }
+
+  async function promote(harness: ReturnType<typeof createPersistenceHarness>, candidateId: string) {
+    await appendCandidateDecision(harness, catalogMergeCandidateStreamId(candidateId), {
+      type: "PromoteCatalogMergeCandidate",
+      reason: "Reviewed product.",
+      actor: { userId: "usr_reviewer", accountId: "acc_catalog" },
+      promotedAt: "2026-12-16T00:00:00.000Z",
+    });
+    harness.project();
+  }
+
+  it("replaces one blocked set-wide candidate with a ready candidate per product", async () => {
+    const harness = createPersistenceHarness(sealed);
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    const blockedId = await seedUnnamedCandidate(harness, sealed);
+    expect(harness.states()[0]).toMatchObject({ status: "has-conflicts" });
+
+    const result = await runtime.persistCatalogMergeCandidatesFromObservations(sealed, context, {
+      preserveTerminalProviderReplays: true,
+    });
+
+    expect(result.candidates.map((candidate) => candidate.snapshot.proposedCatalogItemFacts.name).sort()).toEqual([
+      "Booster Box Case",
+      "Booster Pack",
+      "Starter Deck",
+    ]);
+    const states = harness.states();
+    expect(states.find((state) => state.id === blockedId)).toMatchObject({
+      status: "stale",
+      snapshot: { membership: [] },
+    });
+    expect(states.filter((state) => state.id !== blockedId).map((state) => state.status)).toEqual([
+      "ready",
+      "ready",
+      "ready",
+    ]);
+    expectNoDuplicateMembers(harness);
+  });
+
+  it("replays a promoted product under its first identity when its provider facts change and a second product arrives", async () => {
+    const [first, second] = sealed;
+    const harness = createPersistenceHarness([first!]);
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    await recordSourceObservation(harness, first!);
+    const promotedId = await seedUnnamedCandidate(harness, [first!]);
+    await promote(harness, promotedId);
+    const promotedHistory = [...harness.streams.get(catalogMergeCandidateStreamId(promotedId))!];
+
+    const changed = {
+      ...first!,
+      sync_run_id: "job_sync_2",
+      source_record_hash: "obs_sealed_1-hash-2",
+      normalized: { ...first!.normalized, releaseDate: "2023-06-09" },
+    };
+    await recordSourceObservation(harness, changed);
+    harness.rows.splice(0, harness.rows.length, changed, second!);
+    const result = await runtime.persistCatalogMergeCandidatesFromObservations([changed, second!], context, {
+      preserveTerminalProviderReplays: true,
+    });
+
+    expect(result.reviewedEvidenceChangedCandidateIds).toEqual([promotedId]);
+    expect(harness.streams.get(catalogMergeCandidateStreamId(promotedId))).toEqual(promotedHistory);
+    expect(candidateStreamIds(harness)).toHaveLength(2);
+    expectNoDuplicateMembers(harness);
+  });
+
+  it("replays a promoted product through an extension repost without a write", async () => {
+    const [first] = sealed;
+    const harness = createPersistenceHarness([first!]);
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    const promotedId = await seedUnnamedCandidate(harness, [first!]);
+    await promote(harness, promotedId);
+    const before = streamSnapshot(harness);
+
+    const result = await runtime.persistCatalogMergeCandidatesFromObservations([first!], context, {
+      preserveUnchangedTerminalCandidates: true,
+    });
+
+    expect(result.candidates.map((candidate) => candidate.candidateId)).toEqual([promotedId]);
+    expect(streamSnapshot(harness)).toEqual(before);
+  });
+});
+
 describe("YGOPRODeck per-print re-key against reviewed whole-set candidates (#12660)", () => {
   it("keeps a reviewed single-print set's candidate ID and snapshot when its print gains a collector number", async () => {
     const [old] = ygoprodeckRows(["Victorious Card"], { perPrint: false });
