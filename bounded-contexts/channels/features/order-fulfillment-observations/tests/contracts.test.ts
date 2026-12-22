@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   assertFulfillmentObservation,
   composeChannelOrderFulfillmentInbound,
+  needsChannelLabel,
+  orderFinished,
   translateOrderShippingType,
   translateOrderStatus,
 } from "../domain/contracts";
@@ -35,20 +37,48 @@ describe("channel-order-shipping-option-total", () => {
       expect(() => translateOrderShippingType({ surface: "list", value })).toThrow("unsupported-shipping-type");
     },
   );
-  it("never conflates detail/list or invents refund vocabulary", () => {
-    expect(() => translateOrderShippingType({ surface: "detail", value: "Standard" })).toThrow();
+  it("ships what a detail names as expedited, and everything else as standard", () => {
+    for (const [value, option] of [
+      ["Standard", "standard"],
+      ["Expedited (2-3 days)", "expedited"],
+      ["International", "standard"],
+      ["Unrecognized", "standard"],
+    ] as const)
+      expect(translateOrderShippingType({ surface: "detail", value })).toBe(option);
+  });
+  it("leaves the label to TCGplayer only when Chase Sets cannot make the right one", () => {
+    const { shipTo } = fulfillmentFixture();
+    const needs = (value: string, address: typeof shipTo | null = shipTo) =>
+      needsChannelLabel({ providerShippingType: { surface: "detail", value }, shipTo: address });
+    expect(["Standard (7-10 days)", "Standard", "Expedited (2-3 days)"].map((value) => needs(value))).toEqual([
+      false,
+      false,
+      false,
+    ]);
+    expect(["International", "Standards", "Unrecognized"].map((value) => needs(value))).toEqual([true, true, true]);
+    expect(needs("Standard", { ...shipTo, country: "CA" })).toBe(true);
+    expect(needs("Standard", null)).toBe(true);
+  });
+  it("knows every status a detail is handed over with, and never invents refund vocabulary", () => {
     for (const value of ["Completed - Paid", "Ready to Ship", "Shipped - In Transit", "Shipped - Delivered"])
       expect(translateOrderStatus({ surface: "list", value })).toBe("active");
     expect(translateOrderStatus({ surface: "list", value: "Canceled" })).toBe("cancelled");
     expect(translateOrderStatus({ surface: "detail", value: "Ready to Ship" })).toBe("active");
-    for (const value of ["Canceled", "Shipped - Delivered", "refunded"])
-      expect(() => translateOrderStatus({ surface: "detail", value })).toThrow("unsupported-order-status");
+    expect(translateOrderStatus({ surface: "detail", value: "Canceled" })).toBe("cancelled");
+    for (const value of ["Shipped - Delivered", "Processing", "Unrecognized"])
+      expect(translateOrderStatus({ surface: "detail", value })).toBe("active");
+    expect(() => translateOrderStatus({ surface: "list", value: "Processing" })).toThrow("unsupported-order-status");
+    expect(() => translateOrderStatus({ surface: "detail", value: "refunded" })).toThrow("unsupported-order-status");
+    const finished = (value: string) => orderFinished({ surface: "detail", value });
+    expect(["Canceled", "Shipped - In Transit", "Shipped - Delivered", "Completed - Paid"].every(finished)).toBe(true);
+    expect(["Ready to Ship", "Processing", "Unrecognized"].some(finished)).toBe(false);
   });
 });
 describe("channel-order-observation-closed-schema", () => {
   const good = fulfillmentFixture();
   it("admits qualified USD and stable canonical content, not raw tuple wire spelling", async () => {
     expect(() => assertFulfillmentObservation(good)).not.toThrow();
+    expect(() => assertFulfillmentObservation({ ...good, shipTo: null })).not.toThrow();
     const envelope = await composeChannelOrderFulfillmentInbound(good);
     expect(envelope.externalReference).toMatch(/^tcf\.v1:[a-f0-9]{64}$/);
     expect(await composeChannelOrderFulfillmentInbound(structuredClone(good))).toEqual(envelope);

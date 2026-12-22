@@ -92,16 +92,22 @@ export async function reconcileOrderAttention(
     reason: ChannelOrderAttentionReason;
     lines: AffectedLines;
   }>(
-    `SELECT reason,jsonb_agg(DISTINCT jsonb_build_object('identity',identity,'detail',detail)) AS lines FROM (
+    `WITH read AS (
+      SELECT state,line_outcomes FROM channel_order_observations
+      WHERE account_id=$3 AND connection_id=$1 AND order_reference=$2
+    ), sold AS (
       SELECT outcome->>'reason' AS reason,outcome->>'identity' AS identity,outcome->'detail' AS detail
-      FROM channel_order_observations,jsonb_array_elements(line_outcomes) AS outcome
-      WHERE connection_id=$1 AND order_reference=$2 AND outcome->>'reason' IS NOT NULL
+      FROM read,jsonb_array_elements(line_outcomes) AS outcome WHERE outcome->>'reason' IS NOT NULL
+    )
+    SELECT reason,jsonb_agg(DISTINCT jsonb_build_object('identity',identity,'detail',detail)) AS lines FROM (
+      SELECT reason,identity,detail FROM sold
       UNION ALL
-      SELECT 'channel-order-unmapped',provider_event_id,NULL::jsonb FROM channel_fulfillment_observations
-      WHERE connection_id=$1 AND order_reference=$2 AND state IN ('awaiting-sale','sale-absent') AND reason='unmapped'
-      UNION ALL
-      SELECT 'channel-order-sale-absent',provider_event_id,NULL::jsonb FROM channel_fulfillment_observations
-      WHERE connection_id=$1 AND order_reference=$2 AND state='sale-absent'
+      -- Packing waits for the sale, so it asks only when the sale itself has nothing to ask.
+      SELECT CASE reason WHEN 'unmapped' THEN 'channel-order-unmapped' ELSE 'channel-order-sale-absent' END,
+        provider_event_id,NULL::jsonb FROM channel_fulfillment_observations
+      WHERE connection_id=$1 AND order_reference=$2 AND NOT EXISTS (SELECT 1 FROM sold)
+        AND (state='sale-absent' OR (state='awaiting-sale' AND reason='unmapped'
+          AND NOT EXISTS (SELECT 1 FROM read WHERE read.state IN ('pending','processing'))))
       UNION ALL
       SELECT 'tcgplayer-order-recording-refused',provider_event_id,NULL::jsonb FROM channel_fulfillment_observations
       WHERE connection_id=$1 AND order_reference=$2 AND state='refused' AND reason='accepted-content-changed'
@@ -112,7 +118,7 @@ export async function reconcileOrderAttention(
       FROM channels_ebay_order_lines line
       WHERE line.connection_id=$1 AND line.order_id=$2 AND ${ebayOrderCheckReasonSql("line")} IS NOT NULL
     ) contributions GROUP BY reason`,
-    [connectionId, orderReference],
+    [connectionId, orderReference, accountId],
   );
   for (const row of desired.rows) {
     const lines = [...row.lines].sort(

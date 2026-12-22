@@ -528,13 +528,18 @@ function view(pkg: FrozenBatchPackage): PostagePackageView {
 
 function exclusion(entry: ChannelRecordEntry, code: ExclusionCode): PostageExclusion {
   const order = entry.record.externalOrderReference;
+  const channel = t(
+    entry.record.providerKey === "ebay"
+      ? "fulfillment.features.channelFulfillment.postage.channelEbay"
+      : "fulfillment.features.channelFulfillment.postage.channelTcgplayer",
+  );
   const [reason, nextAction] = exclusionText[code];
   return {
     recordId: entry.record.channelFulfillmentRecordId,
     externalOrderReference: order,
     code,
-    reason: t(reason, { order }),
-    nextAction: t(nextAction, { order }),
+    reason: t(reason, { order, channel }),
+    nextAction: t(nextAction, { order, channel }),
   };
 }
 
@@ -678,18 +683,28 @@ export function createChannelPostage(deps: Deps) {
   /**
    * These orders with the addresses their channel keeps, read there now for this request alone:
    * nothing here stores them. `onHold` names the orders the channel says are no longer ready to
-   * ship. An order whose address could not be read is left without one.
+   * ship. An order whose address could not be read is left without one, and never holds up the
+   * orders of another connection.
    */
   async function addressed(access: PickAccess, entries: readonly ChannelRecordEntry[]) {
-    const unread = entries.filter(({ record }) => !record.shipTo && record.label !== "channel");
-    const orders = unread.map(({ record }) => ({
-      connectionId: record.connectionId,
-      externalOrderReference: record.externalOrderReference,
-    }));
-    const found = orders.length ? await deps.shipTo?.(access.accountId, orders).catch(() => undefined) : undefined;
+    const unread = new Map<string, ChannelRecordEntry[]>();
+    for (const entry of entries) {
+      const { shipTo, label, connectionId } = entry.record;
+      if (!shipTo && label !== "channel") unread.set(connectionId, [...(unread.get(connectionId) ?? []), entry]);
+    }
     const onHold = new Set<string>();
-    if (found?.length !== orders.length) return { entries, onHold };
-    const addresses = new Map(unread.map((entry, index) => [entry, found[index]!]));
+    const addresses = new Map<ChannelRecordEntry, ChannelFulfillmentRecordSnapshot["shipTo"]>();
+    await Promise.all(
+      [...unread].map(async ([connectionId, asked]) => {
+        const orders = asked.map(({ record: { externalOrderReference } }) => ({
+          connectionId,
+          externalOrderReference,
+        }));
+        const found = await deps.shipTo?.(access.accountId, orders).catch(() => undefined);
+        if (found?.length === orders.length)
+          asked.forEach((entry, index) => addresses.set(entry, found[index] ?? null));
+      }),
+    );
     for (const [{ record }, shipTo] of addresses) if (!shipTo) onHold.add(record.channelFulfillmentRecordId);
     return {
       entries: entries.map((entry) => {

@@ -118,6 +118,12 @@ const newOrderColumns = [
     ADD COLUMN IF NOT EXISTS new_orders_requested boolean NOT NULL DEFAULT false`,
   "ALTER TABLE channel_order_history_members ADD COLUMN IF NOT EXISTS new_order boolean NOT NULL DEFAULT false",
 ] as const;
+// Whether the open lease's connector is asked how orders ship, and which orders it already answered
+// for: an order still waiting to ship is read once more when nobody asked before.
+const shippingColumns = [
+  "ALTER TABLE channel_order_history_scans ADD COLUMN IF NOT EXISTS asks_shipping boolean NOT NULL DEFAULT false",
+  "ALTER TABLE channel_order_history_members ADD COLUMN IF NOT EXISTS shipping_read boolean NOT NULL DEFAULT false",
+] as const;
 // The seller's answer for an issue. An answered issue never opens again: `handled` leaves its stock to
 // the seller, `record` has a sale made while stock was being read recorded after all.
 const attentionAnswerColumn =
@@ -138,6 +144,7 @@ export const tcgplayerOrdersSchemaSql =
     historyReadColumn,
     ...newOrderColumns,
     attentionAnswerColumn,
+    ...shippingColumns,
   ].join(";\n") + ";";
 export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
   {
@@ -194,5 +201,10 @@ export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
     migrationId: "20261226_channels_order_attention_answer",
     description: "Keep the seller's answer for each order issue.",
     statements: ["SET LOCAL lock_timeout = '5s'", attentionAnswerColumn],
+  },
+  {
+    migrationId: "20261227_channels_order_history_shipping",
+    description: "Keep which orders the connector was asked how they ship, never the answer.",
+    statements: ["SET LOCAL lock_timeout = '5s'", ...shippingColumns],
   },
 ];

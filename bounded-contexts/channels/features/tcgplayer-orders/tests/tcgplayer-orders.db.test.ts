@@ -28,7 +28,7 @@ import { claimHistory, recordHistory, settleHistory } from "../read-model/histor
 import { readAutomaticSalesStatus, setSaleAbsorption } from "../read-model/absorption";
 import { answerOrderToCheck } from "../read-model/orders-to-check";
 import { tcgplayerSellerPortalUrl } from "../../outbound-sync/domain/staged-hold";
-import type { HistoricalOrder } from "../domain/history";
+import type { HistoricalOrder, OrderShipping } from "../domain/history";
 import { historySummary } from "../read-model/history-summary";
 import {
   composeTcgplayerOrderInbound,
@@ -236,14 +236,19 @@ describeDb("TCGplayer connector sale interpretation", () => {
     const scope = { accountId: "account-1", connectionId: "connection-1", pairingId: "pair-1" };
     const seller = "a".repeat(64);
     const at = (seconds: number) => new Date(Date.UTC(2026, 11, 1) + seconds * 1000);
-    const claim = (seconds: number, newOrders = true) =>
-      withPgTransaction(pools.channels, (tx) => claimHistory(tx, scope, "granted", at(seconds), newOrders));
+    const claim = (seconds: number, newOrders = true, shipping = false) =>
+      withPgTransaction(pools.channels, (tx) =>
+        claimHistory(tx, scope, "granted", at(seconds), { newOrders, shipping }),
+      );
     const page = (references: string[], total = references.length, signature = "a") =>
       ({ kind: "page", seller, references, total, signatures: references.map(() => signature.repeat(64)) }) as const;
-    const answer = async (seconds: number, result?: Parameters<typeof settleHistory>[3]) => {
-      const work = (await claim(seconds))!;
+    const answer = async (seconds: number, result?: Parameters<typeof settleHistory>[3], shipping = false) => {
+      const work = (await claim(seconds, true, shipping))!;
       expect(work, `a read at ${seconds}`).not.toBeNull();
-      const read = work.orderNumber ?? (work.newOrders ? `new@${work.offset}` : `all@${work.offset}`);
+      const read =
+        work.orderNumber === null
+          ? `${work.newOrders ? "new" : "all"}@${work.offset}`
+          : `${work.orderNumber}${work.shipping ? " with address" : ""}`;
       await withPgTransaction(pools.channels, (tx) =>
         settleHistory(
           tx,
@@ -320,6 +325,17 @@ describeDb("TCGplayer connector sale interpretation", () => {
       expect(await claim(1100)).toBeNull();
       expect(await answer(1221, page(["A", "NEW"]))).toBe("new@0");
       expect(await answer(1224)).toBe("NEW");
+    });
+    it("reads a waiting order once more when an earlier connector could not say how it ships", async () => {
+      await enableAutomaticSales(at(0));
+      await answer(0, page(["A"]));
+      await answer(3, page(["A"]));
+      expect(await answer(6)).toBe("A");
+      expect(await claim(9)).toBeNull();
+      expect(await answer(304, page(["A"]), true)).toBe("new@0");
+      expect(await answer(307, undefined, true)).toBe("A with address");
+      expect(await answer(605, page(["A"]), true)).toBe("new@0");
+      expect(await claim(608, true, true)).toBeNull();
     });
     it("starts reading again as soon as a withdrawn permission is granted", async () => {
       await answer(0, page([]));
@@ -950,6 +966,134 @@ describeDb("TCGplayer connector sale interpretation", () => {
       },
     });
     expect(await readAutomaticSalesStatus(db, { accountId: "account-2", connectionId: "connection-1" })).toBeNull();
+  });
+  describe("handing orders to packing", () => {
+    const address = fulfillmentFixture().shipTo;
+    const standard: OrderShipping = { type: "Standard (7-10 days)", shipTo: address };
+    const unlinked = [{ ...order.lines[0]!, productId: "204", skuId: "103" }];
+    const pass = async () => {
+      await runtime().interpretConnection("connection-1");
+      await fulfillment().interpretConnection("connection-1");
+    };
+    const shipTo = async (orderNumber: string) =>
+      (
+        await fulfillment().shippingAddresses("account-1", [
+          { connectionId: "connection-1", externalOrderReference: orderNumber },
+        ])
+      )[0];
+    const reads = async () =>
+      (
+        await pools.channels.query<{ state: string; reason: string | null }>(
+          `SELECT state,reason FROM channel_fulfillment_observations ORDER BY sequence`,
+        )
+      ).rows;
+
+    it("accepts a sold order once, and gives its newest address only while it waits to ship", async () => {
+      const at = historyClock(3 * 3_600_000);
+      await prepareFulfillment();
+      await enableAutomaticSales(at(0));
+      const sold = soldOrder("SOLD", at(5), { shipping: 131 });
+      const first = await readHistory(at, 10, [sold], null, { SOLD: standard });
+      expect(first.asked).toEqual(["SOLD"]);
+      await pass();
+      const accepted = await fulfillmentEvents();
+      expect(accepted.map((event) => event.payload)).toMatchObject([
+        {
+          externalOrderReference: "SOLD",
+          status: "active",
+          orderedAt: at(5).toISOString(),
+          shippingOption: "standard",
+          shipTo: null,
+          productAmount: "20.00",
+          shippingAmount: "1.31",
+          lines: [{ inventoryItemId: "item-1", quantity: 2 }],
+        },
+      ]);
+      expect(accepted[0]!.payload).not.toHaveProperty("label");
+      // The address is kept with the connector's read, which expires, and in no event.
+      expect(await shipTo("SOLD")).toEqual(address);
+      expect(
+        (
+          await pools.channels.query(
+            `SELECT 1 FROM event_store_events WHERE payload::text LIKE '%Synthetic Recipient%'`,
+          )
+        ).rows,
+      ).toEqual([]);
+
+      const corrected = { ...address, line1: "456 Corrected Example St" };
+      const second = await readHistory(at, first.end + 3601, [sold], null, {
+        SOLD: { ...standard, shipTo: corrected },
+      });
+      await pass();
+      expect(await shipTo("SOLD")).toEqual(corrected);
+      expect(await openOrderAttention()).toEqual([]);
+
+      await readHistory(at, second.end + 3601, [{ ...sold, status: "shipped" }], null, { SOLD: standard });
+      await pass();
+      expect(await shipTo("SOLD")).toBeNull();
+      expect(await fulfillmentEvents()).toEqual(accepted);
+    });
+    it("packs an order TCGplayer has to make the label for", async () => {
+      const at = historyClock(2 * 3_600_000);
+      await prepareFulfillment();
+      await enableAutomaticSales(at(0));
+      const orders = ["ABROAD", "NO-ADDRESS", "OTHER-SERVICE"].map((name, index) => soldOrder(name, at(5 + index)));
+      await readHistory(at, 10, orders, null, {
+        ABROAD: { ...standard, shipTo: { ...address, state: "ON", postalCode: "M5V 2T6", country: "CA" } },
+        "NO-ADDRESS": { ...standard, shipTo: null },
+        "OTHER-SERVICE": { ...standard, type: "Courier" },
+      });
+      await pass();
+      expect(
+        (await fulfillmentEvents())
+          .map(({ payload }) => [payload.externalOrderReference, payload.label, payload.shipTo])
+          .sort(),
+      ).toEqual([
+        ["ABROAD", "channel", null],
+        ["NO-ADDRESS", "channel", null],
+        ["OTHER-SERVICE", "channel", null],
+      ]);
+      expect([await shipTo("ABROAD"), await shipTo("NO-ADDRESS")]).toEqual([null, null]);
+    });
+    it("stops waiting for an order that shipped, or that the seller settled by hand, before it was accepted", async () => {
+      const at = historyClock(3 * 3_600_000);
+      await prepareFulfillment();
+      await enableAutomaticSales(at(0));
+      const shipped = soldOrder("SHIPPED", at(5), { lines: unlinked });
+      const settled = soldOrder("SETTLED", at(6), { lines: unlinked });
+      const shipping = { SHIPPED: standard, SETTLED: standard };
+      const { end } = await readHistory(at, 10, [shipped, settled], null, shipping);
+      await pass();
+      expect(await reads()).toEqual([
+        { state: "awaiting-sale", reason: "unmapped" },
+        { state: "awaiting-sale", reason: "unmapped" },
+      ]);
+      // The sale asks about the unknown item. Packing does not ask about the same order again.
+      expect((await openOrderAttention()).map(({ reason }) => reason)).toEqual([
+        "tcgplayer-order-unmapped",
+        "tcgplayer-order-unmapped",
+      ]);
+      expect(await answerOrder("SETTLED", "handled")).toBe("answered");
+      await readHistory(at, end + 3601, [{ ...shipped, status: "shipped" }, settled], null, shipping);
+      await pass();
+      const ended = await reads();
+      expect(ended.map(({ state }) => state)).toEqual(ended.map(() => "refused"));
+      expect(new Set(ended.map(({ reason }) => reason))).toEqual(
+        new Set(["shipped-before-acceptance", "settled-by-seller"]),
+      );
+      expect(await fulfillmentEvents()).toEqual([]);
+      const before = await fulfillmentEffects();
+      await pass();
+      expect(await fulfillmentEffects()).toEqual(before);
+    });
+    it("never asks how an order ships while automatic sales are off", async () => {
+      const at = historyClock(2 * 3_600_000);
+      const { read, asked } = await readHistory(at, 10, [soldOrder("SOLD", at(5))], null, { SOLD: standard });
+      expect([read, asked]).toEqual([["SOLD"], []]);
+      await pass();
+      expect(await reads()).toEqual([]);
+      expect((await pools.channels.query(`SELECT 1 FROM channel_connector_inbound_payloads`)).rows).toEqual([]);
+    });
   });
   it("orders to check: names each item from the seller's own export and settles an order the seller handled by hand", async () => {
     const at = historyClock(2 * 3_600_000);
@@ -1952,7 +2096,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
           [order.orderNumber],
         )
       ).rows,
-    ).toEqual([{ reason: "channel-order-unmapped" }, { reason: "tcgplayer-order-unmapped" }]);
+    ).toEqual([{ reason: "tcgplayer-order-unmapped" }]);
   });
 
   it("channel-order-observation-sale-key-equality: live sale source is required, storage comes from the committed sale", async () => {
@@ -2026,7 +2170,6 @@ describeDb("TCGplayer connector sale interpretation", () => {
       ).rows,
     ).toEqual([
       { order_reference: "synthetic-order", reason: "channel-order-unmapped" },
-      { order_reference: "unrelated-bad-order", reason: "channel-order-sale-absent" },
       { order_reference: "unrelated-bad-order", reason: "channel-order-unmapped" },
     ]);
     const snapshot = await fulfillmentEffects();
@@ -2117,15 +2260,14 @@ describeDb("TCGplayer connector sale interpretation", () => {
     expect(await fulfillmentEvents()).toEqual([]);
   });
 
-  it("channel-order-observation-steady-state: changed full content cannot replace accepted ship-to", async () => {
+  it("channel-order-observation-steady-state: changed full content cannot replace what was accepted", async () => {
     await prepareFulfillment();
     await admit(order);
     await runtime().interpretConnection("connection-1");
     await admitFulfillment(fulfillmentFixture());
     await fulfillment().interpretConnection("connection-1");
     const original = await fulfillmentEvents();
-    const changed = fulfillmentFixture();
-    await admitFulfillment({ ...changed, shipTo: { ...changed.shipTo, line1: "456 Changed Example St" } });
+    await admitFulfillment({ ...fulfillmentFixture(), shippingAmount: "4.00" });
     await fulfillment().interpretConnection("connection-1");
     expect(await fulfillmentEvents()).toEqual(original);
     expect(
@@ -2178,6 +2320,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
       db: pools.channels,
       eventStore: store,
       readAdmittedConnectorInboundEvents: createConnectorInboundReader(pools.channels),
+      askShipTo: async () => [],
     });
     await expect(crashed.interpretConnection("connection-1")).rejects.toThrow("synthetic-projector-crash");
     expect(await fulfillmentEvents()).toEqual([]);
@@ -2362,10 +2505,13 @@ async function readHistory(
   start: number,
   orders: readonly HistoricalOrder[],
   signature: string | null = null,
+  shipping?: Readonly<Record<string, OrderShipping>>,
 ) {
   const db = pools.channels;
   const claim = (seconds: number) =>
-    withPgTransaction(db, (tx) => claimHistory(tx, historyScope, "granted", at(seconds)));
+    withPgTransaction(db, (tx) =>
+      claimHistory(tx, historyScope, "granted", at(seconds), { shipping: shipping !== undefined }),
+    );
   const page = (await claim(start))!;
   expect(page).toMatchObject({ orderNumber: null, offset: 0 });
   await withPgTransaction(db, (tx) =>
@@ -2384,6 +2530,7 @@ async function readHistory(
     ),
   );
   const read: string[] = [];
+  const asked: string[] = [];
   let seconds = start;
   for (let work = await claim(seconds + 23); work; work = await claim(seconds + 23)) {
     seconds += 23;
@@ -2394,14 +2541,22 @@ async function readHistory(
         tx,
         historyScope,
         lease,
-        { kind: "detail", seller: historySeller, order: detail },
+        {
+          kind: "detail",
+          seller: historySeller,
+          order: detail,
+          ...(work.shipping
+            ? { shipping: detail.status === "ready" ? (shipping?.[detail.orderNumber] ?? null) : null }
+            : {}),
+        },
         at(seconds + 12),
       ),
     );
     read.push(detail.orderNumber);
+    if (work.shipping) asked.push(detail.orderNumber);
   }
   expect((await db.query("SELECT status FROM channel_order_history_scans")).rows).toEqual([{ status: "sampled" }]);
-  return { end: seconds + 12, read };
+  return { end: seconds + 12, read, asked };
 }
 async function historyObservations() {
   return (

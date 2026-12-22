@@ -4,6 +4,7 @@ import {
   historyPageSize,
   assertHistoryResult,
   historicalDetail,
+  orderShipping,
   type HistoryWork,
   type HistoryResult,
 } from "../../tcgplayer-orders/domain/history";
@@ -43,7 +44,7 @@ function invalid(): never {
 export function parseHistoryWork(value: unknown): HistoryWork {
   assertClosedRecord(
     value,
-    ["scanId", "lease", "offset", "seller", "orderNumber", "expiresAt", "newOrders"],
+    ["scanId", "lease", "offset", "seller", "orderNumber", "expiresAt", "newOrders", "shipping"],
     "history work",
   );
   const { scanId, lease, offset, seller, orderNumber, expiresAt } = value;
@@ -62,9 +63,11 @@ export function parseHistoryWork(value: unknown): HistoryWork {
     invalid();
   if (orderNumber !== null) historyReference(orderNumber);
   const work = { scanId, lease, offset, seller, orderNumber, expiresAt };
-  if (!Object.hasOwn(value, "newOrders")) return work;
-  if (value.newOrders !== true || orderNumber !== null) invalid();
-  return { ...work, newOrders: true };
+  const newOrders = Object.hasOwn(value, "newOrders");
+  const shipping = Object.hasOwn(value, "shipping");
+  if (newOrders && (value.newOrders !== true || orderNumber !== null)) invalid();
+  if (shipping && (value.shipping !== true || orderNumber === null)) invalid();
+  return { ...work, ...(newOrders ? { newOrders: true } : {}), ...(shipping ? { shipping: true } : {}) };
 }
 
 // Use the signed-in browser only. Neither the session lookup nor a raw provider
@@ -140,7 +143,8 @@ export async function readHistory(
       try {
         const order = historicalDetail(detail);
         if (order.orderNumber !== work.orderNumber) invalid();
-        return { kind: "detail", seller, order };
+        // The address leaves the browser only for an order the server hands to packing.
+        return { kind: "detail", seller, order, ...(work.shipping ? { shipping: orderShipping(detail) } : {}) };
       } catch {
         throw new Unreadable();
       }

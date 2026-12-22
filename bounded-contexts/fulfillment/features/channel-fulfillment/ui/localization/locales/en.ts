@@ -50,12 +50,15 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.rate": "We couldn't get a USPS rate for order {order}.",
   "fulfillment.features.channelFulfillment.postage.rateAction":
     "Check the address and package size, then review again.",
-  "fulfillment.features.channelFulfillment.postage.address": "We couldn't get the address for order {order} from eBay.",
+  "fulfillment.features.channelFulfillment.postage.channelEbay": "eBay",
+  "fulfillment.features.channelFulfillment.postage.channelTcgplayer": "TCGplayer",
+  "fulfillment.features.channelFulfillment.postage.address":
+    "We couldn't get the address for order {order} from {channel}.",
   "fulfillment.features.channelFulfillment.postage.addressAction": "Review again in a moment.",
-  "fulfillment.features.channelFulfillment.postage.onHold": "Order {order} is no longer ready to ship on eBay.",
-  "fulfillment.features.channelFulfillment.postage.onHoldAction": "Check the order on eBay.",
-  "fulfillment.features.channelFulfillment.postage.channelLabel": "Order {order} needs a label from eBay.",
-  "fulfillment.features.channelFulfillment.postage.channelLabelAction": "Buy its label on eBay.",
+  "fulfillment.features.channelFulfillment.postage.onHold": "Order {order} is no longer ready to ship on {channel}.",
+  "fulfillment.features.channelFulfillment.postage.onHoldAction": "Check the order on {channel}.",
+  "fulfillment.features.channelFulfillment.postage.channelLabel": "Order {order} needs a label from {channel}.",
+  "fulfillment.features.channelFulfillment.postage.channelLabelAction": "Buy its label on {channel}.",
   "fulfillment.features.channelFulfillment.postage.fundingUnavailable":
     "Buying labels from your wallet is not turned on yet.",
   "fulfillment.features.channelFulfillment.postage.fundingUnavailableAction":

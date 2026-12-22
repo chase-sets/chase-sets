@@ -391,7 +391,7 @@ export function createConnectorTransport(
                   { ...authority, pairingId: authority.pairingId },
                   permission,
                   now(),
-                  value.newOrders === true,
+                  { newOrders: value.newOrders === true, shipping: value.shipping === true },
                 );
                 return permission === "required" ? ("permission" as const) : work;
               },

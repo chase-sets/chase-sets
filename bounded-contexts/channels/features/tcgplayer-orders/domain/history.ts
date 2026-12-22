@@ -1,6 +1,11 @@
 import { assertClosedRecord } from "../../connections/domain/validation";
 import { assertTcgplayerOrderRecord, type TcgplayerSaleLine } from "./contracts";
 import { composeTcgplayerOrderObservation } from "./detail";
+import {
+  assertShipTo,
+  unrecognizedOrderValue,
+  type ChannelOrderShipTo,
+} from "../../order-fulfillment-observations/domain/contracts";
 
 export const historyPageSize = 25;
 const states = ["cancelled", "shipped", "delivered", "completed", "processing", "ready", "other"] as const;
@@ -23,10 +28,14 @@ export type HistoryWork = Readonly<{
   expiresAt: number;
   /** Lists only the orders waiting to ship. Sent only to a connector that says it can read them. */
   newOrders?: true;
+  /** Asks how the order ships. Sent only to a connector that says it can answer. */
+  shipping?: true;
 }>;
+/** How an order waiting to ship is sent. Used to hand it to packing, and never kept as order history. */
+export type OrderShipping = Readonly<{ type: string; shipTo: ChannelOrderShipTo | null }>;
 export type HistoryResult =
   | { kind: "page"; seller: string; references: string[]; signatures?: (string | null)[]; total: number }
-  | { kind: "detail"; seller: string; order: HistoricalOrder }
+  | { kind: "detail"; seller: string; order: HistoricalOrder; shipping?: OrderShipping | null }
   | { kind: "sign-in" | "unavailable" | "wrong-seller" | "missing" | "unreadable" };
 
 /**
@@ -84,7 +93,11 @@ export function assertHistoricalOrder(value: unknown): asserts value is Historic
       invalid();
 }
 export function assertHistoryResult(value: unknown): asserts value is HistoryResult {
-  assertClosedRecord(value, ["kind", "seller", "order", "references", "signatures", "total"], "history response");
+  assertClosedRecord(
+    value,
+    ["kind", "seller", "order", "shipping", "references", "signatures", "total"],
+    "history response",
+  );
   if (value.kind === "page" || value.kind === "detail") {
     if (typeof value.seller !== "string" || !/^[0-9a-f]{64}$/.test(value.seller)) invalid();
     if (value.kind === "page") {
@@ -107,8 +120,14 @@ export function assertHistoryResult(value: unknown): asserts value is HistoryRes
       )
         invalid();
     } else {
-      assertClosedRecord(value, ["kind", "seller", "order"], "detail");
+      assertClosedRecord(value, ["kind", "seller", "order", "shipping"], "detail");
       assertHistoricalOrder(value.order);
+      if (value.shipping !== undefined && value.shipping !== null) {
+        const { shipping } = value;
+        assertClosedRecord(shipping, ["type", "shipTo"], "shipping");
+        if (value.order.status !== "ready" || words(shipping.type, 128) !== shipping.type) invalid();
+        if (shipping.shipTo !== null) assertShipTo(shipping.shipTo);
+      }
     }
     return;
   }
@@ -121,6 +140,40 @@ export function assertHistoryResult(value: unknown): asserts value is HistoryRes
     value.kind !== "unreadable"
   )
     invalid();
+}
+
+function words(value: unknown, max: number): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.replace(/[\u0000-\u0020\u007f]+/g, " ").trim();
+  return text && text.length <= max ? text : null;
+}
+
+/** How a detail says its order ships, or null unless the order waits to ship. */
+export function orderShipping(detail: unknown): OrderShipping | null {
+  const source = detail as Record<string, unknown>;
+  if (source.status !== "Ready to Ship") return null;
+  const address = (source.shippingAddress ?? {}) as Record<string, unknown>;
+  const part = (name: string) => words(address[name], 256);
+  const line2 = part("addressTwo");
+  const shipTo = {
+    name: part("recipientName"),
+    line1: part("addressOne"),
+    ...(line2 ? { line2 } : {}),
+    city: part("city"),
+    state: part("territory"),
+    postalCode: part("postalCode"),
+    // An address without a country is a domestic one.
+    country: (part("country") ?? "US").toUpperCase(),
+  };
+  const usable = (value: unknown): value is ChannelOrderShipTo => {
+    try {
+      assertShipTo(value);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return { type: words(source.shippingType, 128) ?? unrecognizedOrderValue, shipTo: usable(shipTo) ? shipTo : null };
 }
 
 // Keep evidence for every provider line. Without an immutable line id a repeated
