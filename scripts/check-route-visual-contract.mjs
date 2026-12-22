@@ -23,6 +23,12 @@ const expectedRoutes = new Map([
 const requiredAssertions = ["landmark", "focus", "overflow", "actions", "states"];
 const requiredScriptRequirements = ["screenshot", "forcedColors", "reducedMotion"];
 const allowedStates = new Set(["loading", "ready", "empty", "error"]);
+const requiredCaptureDimensions = {
+  viewports: ["320", "390", "768", "1280"],
+  themes: ["light", "dark"],
+  motion: ["reduce", "no-preference"],
+  forcedColors: ["none", "active"],
+};
 
 function fail(message) {
   throw new Error(`Route visual contract failed: ${message}`);
@@ -52,6 +58,15 @@ if (
   JSON.stringify(["viewport", "theme", "motion", "forcedColors", "state"])
 )
   fail("evidence must require every visual dimension");
+const captureMatrix = contract.evidence?.captureMatrix;
+if (!captureMatrix || typeof captureMatrix !== "object" || Array.isArray(captureMatrix)) {
+  fail("evidence must declare the executable capture matrix");
+}
+for (const [dimension, values] of Object.entries(requiredCaptureDimensions)) {
+  if (JSON.stringify(captureMatrix[dimension]) !== JSON.stringify(values)) {
+    fail(`capture matrix must cover ${dimension}: ${values.join(", ")}`);
+  }
+}
 const scriptRequirements = contract.evidence?.scriptRequirements;
 if (!scriptRequirements || typeof scriptRequirements !== "object" || Array.isArray(scriptRequirements)) {
   fail("evidence must declare source requirements for every capture script");
@@ -93,6 +108,11 @@ for (const [route, scripts] of Object.entries(contract.evidence.routeCoverage ??
     for (const requirement of requiredScriptRequirements) {
       const marker = requirement === "screenshot" ? "screenshot" : requirement;
       if (!source.toLowerCase().includes(marker.toLowerCase())) fail(`${script} lacks ${requirement} evidence`);
+    }
+    for (const [dimension, values] of Object.entries(requiredCaptureDimensions)) {
+      for (const value of values) {
+        if (!source.includes(value)) fail(`${script} lacks executable ${dimension} value ${value}`);
+      }
     }
   }
 }

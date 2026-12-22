@@ -1180,6 +1180,7 @@ describe("Discovery category host configuration", () => {
       "coverage-recover",
       "returned-stock",
       "recovered-intake",
+      "shipment-source",
       "listing-supply",
       "repricing-signal",
     ]);
@@ -1203,6 +1204,7 @@ describe("Discovery category host configuration", () => {
       ["coverage-recover", "NATIVE_HOST_COVERAGE_RECOVER", ""],
       ["returned-stock", "NATIVE_HOST_RETURNED_STOCK", ""],
       ["recovered-intake", "NATIVE_HOST_RECOVERED_INTAKE", ""],
+      ["shipment-source", "NATIVE_HOST_SHIPMENT_SOURCE", ""],
     ] as const) {
       const { projectionName, sourceContextName, targetContextName } = NATIVE_SHARED_GROUPS[name];
       const runners = graph(targetContextName).runners.filter((r) => r.projectionName === projectionName);
@@ -1265,7 +1267,7 @@ describe("Discovery category host configuration", () => {
         }),
       ).toBe(
         `fingerprint v1 build=build-1 source=${sourceContextName} target=${targetContextName} ` +
-          `subscription=${b.subscriptionName}@1 projection=${projectionName}@1 checkpoint=${b.checkpointKey} ` +
+          `subscription=${b.subscriptionName}@${b.subscriptionVersion} projection=${projectionName}@1 checkpoint=${b.checkpointKey} ` +
           `lease=projection-group:${targetContextName}.${projectionName} events=${[...b.eventTypes].sort().join(",")} ${streams}${read}` +
           bound(targetContextName) +
           "control=control_db.control.control_role@localhost:5433\n",
