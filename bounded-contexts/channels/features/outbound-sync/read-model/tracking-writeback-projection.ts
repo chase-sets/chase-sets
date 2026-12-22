@@ -5,7 +5,7 @@ import type {
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { defineProjectorHandlers } from "@chase-sets/event-core/projector";
 import type { FulfillmentEventPayloads } from "@chase-sets/event-core/public-event-payloads";
-import { ebayCarriers, type EbayCarrier } from "../../ebay-orders/domain/shipped";
+import { ebayCarriers, ebayShippedLines, type EbayCarrier } from "../../ebay-orders/domain/shipped";
 import { queueEbayShipment } from "../../ebay-orders/read-model/shipped";
 import { enqueueTrackingWriteBack } from "../api/tracking-writeback";
 import { defaultShippedMessageTemplate, renderShippedMessage } from "../domain/shipped-message";
@@ -45,6 +45,7 @@ export function buildTrackingWriteBackProjectionHandlers(db: PgQueryable) {
             carrier,
             trackingNumber: data.trackingIdentifier,
             shippedAt: data.occurredAt,
+            lines: ebayShippedLines(member.externalOrderReference, member.lines),
           });
         if (member.providerKey !== "tcgplayer") continue;
         if (member.kind === "shipped-no-tracking") {

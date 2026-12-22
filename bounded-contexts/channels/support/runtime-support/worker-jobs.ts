@@ -201,17 +201,19 @@ export function createChannelsReconciliationRunners(
       if (withdrawals.kind === "failed") throw withdrawals.error;
       return interpreted + withdrawals.published;
     }),
-    // No step holds back the others; the pass still fails so the runner reports it.
+    // Side by side, so a slow one never delays the others. The pass still fails so the runner reports it.
     createScheduledJobRunner("channels-ebay-orders", 60_000, input.controlPlane, async () => {
       const { ebayOrders, ebayPublication } = input.services;
-      const failures: unknown[] = [];
+      const steps = await Promise.allSettled([
+        ebayOrders.sendDueShipments(),
+        ebayPublication.resumeListings(),
+        ebayOrders.readDueOrders(),
+      ]);
       let done = 0;
-      for (const step of [ebayOrders.sendDueShipments, ebayPublication.resumeListings, ebayOrders.readDueOrders])
-        done += await step().catch((error: unknown) => {
-          failures.push(error);
-          return 0;
-        });
-      if (failures.length) throw failures[0];
+      for (const step of steps) {
+        if (step.status === "rejected") throw step.reason;
+        done += step.value;
+      }
       return done;
     }),
     createScheduledJobRunner("channels-live-export-snapshots", 60_000, input.controlPlane, async () =>

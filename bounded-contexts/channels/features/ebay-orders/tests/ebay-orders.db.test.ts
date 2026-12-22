@@ -14,6 +14,7 @@ import {
 } from "../../order-fulfillment-observations/read-model/pick-sales";
 import { buildTrackingWriteBackProjectionHandlers } from "../../outbound-sync/read-model/tracking-writeback-projection";
 import { createEbayOrderRuntime } from "../api/runtime";
+import { ebayOrderSaleKey } from "../domain/orders";
 import { endEbayListingSales, startEbayListingSales } from "../read-model/store";
 import { ebayOrder } from "./ebay-order-fixtures";
 
@@ -142,7 +143,13 @@ async function seller(orders: Order[], transport: typeof fetch = ebay(orders)) {
         )
       ).rows,
     /** Fulfillment says the package holding `orderId` left, or that its seller asked to try eBay again. */
-    shipped: async (orderId: string, retry?: string) => {
+    shipped: async (
+      orderId: string,
+      {
+        retry,
+        lines = [[`${orderId}-line`, 1]],
+      }: { retry?: string; lines?: [lineItemId: string, packed: number][] } = {},
+    ) => {
       const handlers = buildTrackingWriteBackProjectionHandlers(db);
       const pkg = {
         packageId: `pkg-${orderId}`,
@@ -175,7 +182,16 @@ async function seller(orders: Order[], transport: typeof fetch = ebay(orders)) {
             ...pkg,
             occurredAt: "2026-12-22T15:00:00.000Z",
             providerMode: "production",
-            members: [{ ...member, state: "pending", lines: [] }],
+            members: [
+              {
+                ...member,
+                state: "pending",
+                lines: lines.map(([lineItemId, packedQuantity]) => ({
+                  lineId: ebayOrderSaleKey("sandbox", "binding", { orderId, lineItemId }).orderLineIdentity,
+                  packedQuantity,
+                })),
+              },
+            ],
           },
         } as never);
     },
@@ -547,6 +563,20 @@ describe("eBay sales", () => {
     ]);
   });
 
+  it("names only what the package held, whatever else the buyer ordered", async () => {
+    const { desk, transport } = shippingEbay([sold("mixed", 30, { line: { quantity: 3 } })]);
+    const shop = await seller([], transport);
+    await shop.service.readDueOrders();
+    await shop.shipped("mixed", {
+      lines: [
+        ["mixed-line", 2],
+        ["left-behind", 0],
+      ],
+    });
+    await shop.service.sendDueShipments();
+    expect(desk.asked).toMatchObject([{ lineItems: [{ lineItemId: "mixed-line", quantity: 2 }] }]);
+  });
+
   it("waits while eBay is out of reach, and says so after three days", async () => {
     const { desk, transport } = shippingEbay([sold("slow", 30)]);
     const shop = await seller([], transport);
@@ -576,17 +606,23 @@ describe("eBay sales", () => {
     await shop.service.sendDueShipments();
     expect(await shop.answers()).toEqual([["refused", "first", "rejected", "refused"]]);
     desk.status = 201;
-    await shop.shipped("refused", "second");
+    await shop.shipped("refused", { retry: "second" });
     expect(await shop.service.sendDueShipments()).toBe(1);
-    expect(desk.taken).toMatchObject([{ shippedDate: "2026-12-22T15:00:00.000Z", trackingNumber: "94001112" }]);
+    expect(desk.taken).toMatchObject([
+      {
+        lineItems: [{ lineItemId: "refused-line", quantity: 1 }],
+        shippedDate: "2026-12-22T15:00:00.000Z",
+        trackingNumber: "94001112",
+      },
+    ]);
     expect((await shop.answers()).at(-1)).toEqual(["refused", "second", "applied", null]);
   });
 
-  it("tells eBay nothing about an order it does not know or an account no longer connected", async () => {
+  it("tells eBay nothing about a package it cannot describe or an account no longer connected", async () => {
     const { desk, transport } = shippingEbay([sold("gone", 30)]);
     const shop = await seller([], transport);
     await shop.service.readDueOrders();
-    await shop.shipped("unknown");
+    await shop.shipped("unknown", { lines: [] });
     await shop.service.sendDueShipments();
     await shop.shipped("gone");
     await shop.feed.disconnectChannelConnection(shop.target, context());

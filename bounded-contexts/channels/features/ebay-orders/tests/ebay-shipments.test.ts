@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { grant } from "../../ebay-connection/tests/setup-fixtures";
 import { tellEbayShipped } from "../api/provider";
-import type { EbayShipment } from "../domain/shipped";
+import { ebayOrderSaleKey } from "../domain/orders";
+import { ebayShippedLines, type EbayShipment } from "../domain/shipped";
 
 const shipment: EbayShipment = {
   orderId: "11-12345-67890",
@@ -22,6 +23,23 @@ const ebay = (known: unknown[], taken = () => new Response(null, { status: 201 }
   );
 
 describe("marking an order shipped on eBay", () => {
+  it("names the lines a package held, and none when one of them is not from this order", () => {
+    const line = (orderId: string, lineItemId: string, packedQuantity: number) => ({
+      lineId: ebayOrderSaleKey("sandbox", "binding", { orderId, lineItemId }).orderLineIdentity,
+      packedQuantity,
+    });
+    const held = [line("order", "a", 2), line("order", "b", 0), line("order", "c", 1)];
+    expect(ebayShippedLines("order", held)).toEqual([
+      { lineItemId: "a", quantity: 2 },
+      { lineItemId: "c", quantity: 1 },
+    ]);
+    for (const other of [
+      line("other", "d", 1),
+      { lineId: "line-1", packedQuantity: 1 },
+      { lineId: "7", packedQuantity: 1 },
+    ])
+      expect(ebayShippedLines("order", [...held, other])).toEqual([]);
+  });
   it("sends the carrier, the plain tracking number, the day it left and what is inside", async () => {
     const transport = ebay(["1Z999"]);
     await tell(transport);
