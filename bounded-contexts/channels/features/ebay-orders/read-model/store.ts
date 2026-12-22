@@ -1,0 +1,432 @@
+import { randomUUID } from "node:crypto";
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import type { ChannelEnvironment } from "../../connections/domain/contracts";
+import { reconcileOrderAttention } from "../../connection-attention/read-model/order-contributions";
+import {
+  ebayOrderReading,
+  ebayOrderRetryMs,
+  nextEbayOrderWindow,
+  planEbayOrderLine,
+  type EbayOrderLine,
+  type EbayOrderLineDetail,
+  type EbayOrderLineState,
+  type EbayOrderProgress,
+  type EbayOrderReadProblem,
+  type EbaySaleLink,
+  type StoredEbayOrderLine,
+} from "../domain/orders";
+import { ebayOrderCheckReasonSql, type EbayOrderCheckReason } from "./check-reason";
+
+type Connection = Readonly<{ accountId: string; connectionId: string }>;
+export type EbayOrderReadJob = Connection &
+  Readonly<{
+    environment: ChannelEnvironment;
+    bindingId: string;
+    lease: string;
+    now: Date;
+    failures: number;
+    progress: EbayOrderProgress;
+  }>;
+
+const leaseSql = "clock_timestamp()+interval '3 minutes'";
+
+/** Records from now on what a listing sells. Runs with the change that makes the listing managed. */
+export async function startEbayListingSales(
+  db: PgQueryable,
+  link: Connection &
+    Readonly<{
+      externalListingId: string;
+      variation: string;
+      listingId: string;
+      inventoryItemId: string;
+      countedFrom: Date;
+      salesFrom: Date;
+    }>,
+  now: string,
+) {
+  // The read row is always locked before lines.
+  await db.query(
+    `INSERT INTO channels_ebay_order_reads(connection_id,account_id) VALUES($1,$2)
+     ON CONFLICT(connection_id) DO UPDATE SET due_at=least(channels_ebay_order_reads.due_at,now())`,
+    [link.connectionId, link.accountId],
+  );
+  const identity = [link.connectionId, link.externalListingId, link.variation];
+  await db.query(
+    `INSERT INTO channels_ebay_sale_links
+     (connection_id,external_listing_id,variation,account_id,listing_id,inventory_item_id,counted_from,sales_from)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+     ON CONFLICT(connection_id,external_listing_id,variation) DO UPDATE SET account_id=EXCLUDED.account_id,
+     listing_id=EXCLUDED.listing_id,inventory_item_id=EXCLUDED.inventory_item_id,counted_from=EXCLUDED.counted_from,
+     sales_from=EXCLUDED.sales_from,ended_at=NULL`,
+    [...identity, link.accountId, link.listingId, link.inventoryItemId, link.countedFrom, link.salesFrom],
+  );
+  // The seller just confirmed a count that already includes older sales nobody recorded.
+  const settled = await db.query<{ order_id: string }>(
+    `DELETE FROM channels_ebay_order_lines WHERE connection_id=$1 AND external_listing_id=$2
+     AND (variation=$3 OR variation IS NULL) AND sold_at<$4 AND state NOT IN ('recording','recorded') RETURNING order_id`,
+    [...identity, link.countedFrom],
+  );
+  await reconcileOrders(
+    db,
+    link,
+    settled.rows.map((row) => row.order_id),
+    now,
+  );
+}
+
+/** The listing is gone from eBay. Sales made before it ended are still read. */
+export async function endEbayListingSales(
+  db: PgQueryable,
+  link: Readonly<{ connectionId: string; externalListingId: string; variation: string }>,
+) {
+  await db.query(
+    `UPDATE channels_ebay_sale_links SET ended_at=now()
+     WHERE connection_id=$1 AND external_listing_id=$2 AND variation=$3 AND ended_at IS NULL`,
+    [link.connectionId, link.externalListingId, link.variation],
+  );
+}
+
+/** Forgets a disconnected account's orders. Sales already in Inventory stay there. */
+export async function forgetEbayOrders(db: PgQueryable, connectionId: string) {
+  for (const table of [
+    "channels_ebay_order_reads",
+    "channels_ebay_order_lines",
+    "channels_ebay_sale_links",
+    "channel_order_attention",
+  ])
+    await db.query(`DELETE FROM ${table} WHERE connection_id=$1`, [connectionId]);
+}
+
+export async function claimEbayOrderRead(
+  db: PgQueryable,
+  environment: ChannelEnvironment,
+): Promise<EbayOrderReadJob | null> {
+  const lease = randomUUID();
+  const { rows } = await db.query<{
+    connection_id: string;
+    account_id: string;
+    binding_id: string;
+    now: Date;
+    failures: number;
+    counted_from: Date;
+    read_through: Date | null;
+    recheck_through: Date | null;
+    recheck_started_at: Date | null;
+  }>(
+    `WITH due AS (
+       SELECT reads.connection_id,binding.binding_id,link.counted_from FROM channels_ebay_order_reads reads
+       JOIN channels_ebay_seller_bindings binding ON binding.current_connection_id=reads.connection_id
+         AND binding.account_id=reads.account_id AND binding.environment=$2 AND binding.capabilities ? 'orders'
+       CROSS JOIN LATERAL (SELECT min(counted_from) AS counted_from FROM channels_ebay_sale_links
+         WHERE connection_id=reads.connection_id
+           AND (ended_at IS NULL OR ended_at>now()-make_interval(secs=>$3))) link
+       WHERE reads.due_at<=now() AND (reads.lease_until IS NULL OR reads.lease_until<=now())
+         AND link.counted_from IS NOT NULL
+       ORDER BY reads.due_at,reads.connection_id LIMIT 1 FOR UPDATE OF reads SKIP LOCKED)
+     UPDATE channels_ebay_order_reads reads SET lease_id=$1,lease_until=${leaseSql}
+     FROM due WHERE reads.connection_id=due.connection_id
+     RETURNING reads.connection_id,reads.account_id,due.binding_id::text,now() AS now,reads.failures,due.counted_from,reads.read_through,
+       reads.recheck_through,reads.recheck_started_at`,
+    [lease, environment, ebayOrderReading.recheckBackMs / 1000],
+  );
+  const row = rows[0];
+  return row
+    ? {
+        connectionId: row.connection_id,
+        accountId: row.account_id,
+        environment,
+        bindingId: row.binding_id,
+        lease,
+        now: row.now,
+        failures: row.failures,
+        progress: {
+          countedFrom: row.counted_from,
+          readThrough: row.read_through,
+          recheckThrough: row.recheck_through,
+          recheckStartedAt: row.recheck_started_at,
+        },
+      }
+    : null;
+}
+
+/** Locks and extends the claim, so a later claim or a disconnect stops this one's writes. */
+export async function holdEbayOrderRead(db: PgQueryable, job: EbayOrderReadJob) {
+  const { rows } = await db.query(
+    `UPDATE channels_ebay_order_reads SET lease_until=${leaseSql}
+     WHERE connection_id=$1 AND lease_id=$2 AND lease_until>clock_timestamp() RETURNING connection_id`,
+    [job.connectionId, job.lease],
+  );
+  if (!rows.length) throw new Error("ebay-order-read-claim-lost");
+}
+
+export async function finishEbayOrderRead(db: PgQueryable, job: EbayOrderReadJob, progress: EbayOrderProgress) {
+  // More of the past to read comes straight after other sellers' reads.
+  const due = nextEbayOrderWindow(progress, job.now)
+    ? job.now
+    : new Date((progress.readThrough ?? job.now).getTime() + ebayOrderReading.pollMs);
+  await db.query(
+    `UPDATE channels_ebay_order_reads SET lease_id=NULL,lease_until=NULL,read_through=$3,recheck_through=$4,
+     recheck_started_at=$5,failures=0,problem=NULL,due_at=$6
+     WHERE connection_id=$1 AND lease_id=$2`,
+    [job.connectionId, job.lease, progress.readThrough, progress.recheckThrough, progress.recheckStartedAt, due],
+  );
+}
+
+export async function failEbayOrderRead(db: PgQueryable, job: EbayOrderReadJob, problem: EbayOrderReadProblem) {
+  const failures = job.failures + 1;
+  await db.query(
+    `UPDATE channels_ebay_order_reads SET lease_id=NULL,lease_until=NULL,failures=$3,problem=$4,
+     due_at=now()+make_interval(secs=>$5) WHERE connection_id=$1 AND lease_id=$2`,
+    [job.connectionId, job.lease, failures, problem, ebayOrderRetryMs(failures) / 1000],
+  );
+}
+
+type LineRow = {
+  order_id: string;
+  line_item_id: string;
+  state: EbayOrderLineState;
+  detail: EbayOrderLineDetail | null;
+  quantity: number | null;
+  unit_price_amount: string | null;
+  cancelled: boolean;
+  checked: boolean;
+};
+const lineKey = (line: Readonly<{ orderId: string; lineItemId: string }>) =>
+  JSON.stringify([line.orderId, line.lineItemId]);
+
+/** Applies what eBay reported. Only lines that sold managed stock are kept. */
+export async function saveEbayOrderLines(db: PgQueryable, job: EbayOrderReadJob, observed: readonly EbayOrderLine[]) {
+  await holdEbayOrderRead(db, job);
+  const links = (
+    await db.query<{ listing_id: string; variation: string; counted_from: Date; sales_from: Date }>(
+      `SELECT external_listing_id AS listing_id,variation,counted_from,sales_from FROM channels_ebay_sale_links
+       WHERE connection_id=$1`,
+      [job.connectionId],
+    )
+  ).rows.map(
+    (row): EbaySaleLink => ({
+      listingId: row.listing_id,
+      variation: row.variation,
+      countedFrom: row.counted_from.toISOString(),
+      salesFrom: row.sales_from.toISOString(),
+    }),
+  );
+  const managed = new Map<string, EbaySaleLink[]>();
+  for (const link of links) managed.set(link.listingId, [...(managed.get(link.listingId) ?? []), link]);
+  // A page can shift while it is read, so the same line may arrive twice.
+  const lines = new Map(observed.filter((line) => managed.has(line.listingId)).map((line) => [lineKey(line), line]));
+  if (!lines.size) return;
+  const stored = new Map(
+    (
+      await db.query<LineRow>(
+        `SELECT order_id,line_item_id,state,detail,quantity,unit_price_amount,cancelled,checked_at IS NOT NULL AS checked
+         FROM channels_ebay_order_lines WHERE connection_id=$1 AND order_id=ANY($2::text[])`,
+        [job.connectionId, [...new Set([...lines.values()].map((line) => line.orderId))]],
+      )
+    ).rows.map((row): [string, StoredEbayOrderLine] => [
+      lineKey({ orderId: row.order_id, lineItemId: row.line_item_id }),
+      {
+        state: row.state,
+        detail: row.detail,
+        quantity: row.quantity,
+        unitPriceAmount: row.unit_price_amount,
+        cancelled: row.cancelled,
+        checked: row.checked,
+      },
+    ]),
+  );
+  const changed: string[] = [];
+  for (const [key, line] of lines) {
+    const plan = planEbayOrderLine(line, managed.get(line.listingId)!, stored.get(key) ?? null);
+    if (plan === null) continue;
+    changed.push(line.orderId);
+    const identity = [job.connectionId, line.orderId, line.lineItemId];
+    if (plan === "drop")
+      await db.query(
+        "DELETE FROM channels_ebay_order_lines WHERE connection_id=$1 AND order_id=$2 AND line_item_id=$3",
+        identity,
+      );
+    else
+      await db.query(
+        `INSERT INTO channels_ebay_order_lines
+         (connection_id,order_id,line_item_id,account_id,external_listing_id,variation,quantity,unit_price_amount,sold_at,
+          state,detail,cancelled) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+         ON CONFLICT(connection_id,order_id,line_item_id) DO UPDATE SET quantity=EXCLUDED.quantity,
+         unit_price_amount=EXCLUDED.unit_price_amount,state=EXCLUDED.state,detail=EXCLUDED.detail,
+         cancelled=EXCLUDED.cancelled,checked_at=NULL`,
+        [
+          ...identity,
+          job.accountId,
+          line.listingId,
+          line.variation,
+          plan.quantity,
+          plan.unitPriceAmount,
+          line.soldAt,
+          plan.state,
+          plan.detail,
+          plan.cancelled,
+        ],
+      );
+  }
+  await reconcileOrders(db, job, changed, job.now.toISOString());
+}
+
+export type EbayOrderSale = Readonly<{
+  orderId: string;
+  lineItemId: string;
+  state: "pending" | "recording" | "unmapped";
+  detail: EbayOrderLineDetail | null;
+  quantity: number;
+  unitPriceAmount: string;
+  soldAt: string;
+  inventoryItemId: string | null;
+}>;
+
+/** Sales Inventory still has to record, oldest first. */
+export async function readUnrecordedEbaySales(
+  db: PgQueryable,
+  connectionId: string,
+): Promise<readonly EbayOrderSale[]> {
+  const { rows } = await db.query<Omit<EbayOrderSale, "soldAt"> & { soldAt: Date }>(
+    `SELECT line.order_id AS "orderId",line.line_item_id AS "lineItemId",line.state,line.detail,line.quantity,
+       line.unit_price_amount AS "unitPriceAmount",line.sold_at AS "soldAt",link.inventory_item_id AS "inventoryItemId"
+     FROM channels_ebay_order_lines line LEFT JOIN channels_ebay_sale_links link ON link.connection_id=line.connection_id
+       AND link.external_listing_id=line.external_listing_id AND link.variation=line.variation
+     WHERE line.connection_id=$1 AND line.checked_at IS NULL AND line.state IN ('pending','recording','unmapped')
+       AND line.quantity IS NOT NULL AND line.unit_price_amount IS NOT NULL AND line.variation IS NOT NULL
+     ORDER BY line.sold_at,line.order_id,line.line_item_id LIMIT 500`,
+    [connectionId],
+  );
+  return rows.map((row) => ({ ...row, soldAt: row.soldAt.toISOString() }));
+}
+
+/** False when the seller already answered the line, which ends Chase Sets' part in it. */
+export async function moveEbayOrderLine(
+  db: PgQueryable,
+  job: EbayOrderReadJob,
+  line: Readonly<{ orderId: string; lineItemId: string }>,
+  state: EbayOrderLineState,
+  detail: EbayOrderLineDetail | null,
+): Promise<boolean> {
+  await holdEbayOrderRead(db, job);
+  // A change noticed while the sale was being recorded still needs the seller afterwards.
+  const { rows } = await db.query(
+    `UPDATE channels_ebay_order_lines
+     SET state=$4,detail=coalesce($5::text,CASE WHEN detail='quantity-changed' THEN detail END)
+     WHERE connection_id=$1 AND order_id=$2 AND line_item_id=$3 AND checked_at IS NULL RETURNING order_id`,
+    [job.connectionId, line.orderId, line.lineItemId, state, detail],
+  );
+  if (!rows.length) return false;
+  await reconcileOrders(db, job, [line.orderId], job.now.toISOString());
+  return true;
+}
+
+export type EbaySalesStatus = Readonly<{
+  /** False until the seller lets Chase Sets read their eBay orders. */
+  access: boolean;
+  listings: number;
+  /** Every order up to here was read. */
+  readThrough: string | null;
+  problem: EbayOrderReadProblem | null;
+  toCheck: Readonly<{
+    count: number;
+    orders: readonly Readonly<{
+      orderId: string;
+      lineItemId: string;
+      title: string | null;
+      /** The stock the listing sells, when it is known. */
+      inventoryItemId: string | null;
+      quantity: number | null;
+      soldAt: string;
+      reason: EbayOrderCheckReason;
+      detail: EbayOrderLineDetail | null;
+    }>[];
+  }>;
+}>;
+
+export async function readEbaySalesStatus(db: PgQueryable, target: Connection): Promise<EbaySalesStatus | null> {
+  const { rows } = await db.query<{
+    access: boolean;
+    listings: number;
+    read_through: Date | null;
+    problem: EbayOrderReadProblem | null;
+    to_check: number;
+    orders: EbaySalesStatus["toCheck"]["orders"] | null;
+  }>(
+    `WITH open AS (
+       SELECT line.*,${ebayOrderCheckReasonSql("line")} AS reason FROM channels_ebay_order_lines line
+       WHERE line.connection_id=$1 AND line.checked_at IS NULL
+         AND (line.state<>'recorded' OR line.cancelled OR line.detail IS NOT NULL)
+     ), shown AS (
+       SELECT open.*,link.inventory_item_id,listing.item_title FROM open LEFT JOIN channels_ebay_sale_links link
+         ON link.connection_id=open.connection_id AND link.external_listing_id=open.external_listing_id
+         AND link.variation=open.variation
+       LEFT JOIN channels_listing_publication_facts listing ON listing.listing_id=link.listing_id
+         AND listing.account_id=open.account_id
+       WHERE open.reason IS NOT NULL ORDER BY open.sold_at DESC,open.order_id,open.line_item_id LIMIT 20
+     )
+     SELECT binding.capabilities ? 'orders' AS access,
+       (SELECT count(*)::int FROM channels_ebay_sale_links link
+         WHERE link.connection_id=$1 AND link.ended_at IS NULL) AS listings,
+       reads.read_through,reads.problem,(SELECT count(*)::int FROM open WHERE reason IS NOT NULL) AS to_check,
+       (SELECT jsonb_agg(jsonb_build_object('orderId',order_id,'lineItemId',line_item_id,'title',item_title,
+         'inventoryItemId',inventory_item_id,'quantity',quantity,'soldAt',sold_at,'reason',reason,'detail',detail)
+         ORDER BY sold_at DESC,order_id,line_item_id) FROM shown) AS orders
+     FROM channels_ebay_seller_bindings binding
+     LEFT JOIN channels_ebay_order_reads reads ON reads.connection_id=binding.current_connection_id
+     WHERE binding.current_connection_id=$1 AND binding.account_id=$2`,
+    [target.connectionId, target.accountId],
+  );
+  const row = rows[0];
+  return row
+    ? {
+        access: row.access,
+        listings: row.listings,
+        readThrough: row.read_through?.toISOString() ?? null,
+        problem: row.problem,
+        toCheck: {
+          count: row.to_check,
+          orders: (row.orders ?? []).map((order) => ({ ...order, soldAt: new Date(order.soldAt).toISOString() })),
+        },
+      }
+    : null;
+}
+
+/**
+ * The seller's answer for one order line. `"handled"` leaves stock alone; `"record"` says a sale made
+ * during the matching check is not in the count yet, so it is recorded like any other.
+ */
+export async function answerEbayOrderLine(
+  db: PgQueryable,
+  target: Connection,
+  answer: Readonly<{ orderId: string; lineItemId: string; outcome: "handled" | "record" }>,
+  now: string,
+) {
+  await db.query("SELECT 1 FROM channels_ebay_order_reads WHERE connection_id=$1 AND account_id=$2 FOR UPDATE", [
+    target.connectionId,
+    target.accountId,
+  ]);
+  const identity = [target.connectionId, target.accountId, answer.orderId, answer.lineItemId];
+  const line = "connection_id=$1 AND account_id=$2 AND order_id=$3 AND line_item_id=$4 AND checked_at IS NULL";
+  const { rows } = await db.query(
+    answer.outcome === "handled"
+      ? `UPDATE channels_ebay_order_lines line SET checked_at=now()
+         WHERE ${line} AND ${ebayOrderCheckReasonSql("line")} IS NOT NULL RETURNING order_id`
+      : `UPDATE channels_ebay_order_lines SET
+         state=CASE WHEN quantity IS NULL OR unit_price_amount IS NULL THEN 'refused' ELSE 'pending' END,
+         detail=CASE WHEN quantity IS NULL OR unit_price_amount IS NULL THEN 'amount-unreadable' END
+         WHERE ${line} AND state='in-check' RETURNING order_id`,
+    identity,
+  );
+  if (!rows.length) return;
+  if (answer.outcome === "record")
+    await db.query("UPDATE channels_ebay_order_reads SET due_at=least(due_at,now()) WHERE connection_id=$1", [
+      target.connectionId,
+    ]);
+  await reconcileOrders(db, target, [answer.orderId], now);
+}
+
+async function reconcileOrders(db: PgQueryable, target: Connection, orderIds: readonly string[], now: string) {
+  for (const orderId of [...new Set(orderIds)].sort())
+    await reconcileOrderAttention(db, target.accountId, target.connectionId, orderId, now);
+}

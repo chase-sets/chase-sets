@@ -9,6 +9,7 @@
 //! | `POST /account/channels/ebay` | `intent=authorize` sends the seller to eBay's consent; `intent=disconnect` disconnects the connection and draws it |
 //! | `POST /account/channels/ebay` with `intent=select-setup` | saves the seller's policies and location pairs, which activates the connection, then draws it |
 //! | `POST /account/channels/ebay` with `intent=add-pair` | draws the setup form again with what was chosen and one more location pair |
+//! | `POST /account/channels/ebay/{id}/orders` | the seller's answer for one of the connection's orders to check |
 //! | `GET /channels/ebay/callback?state&code`, `GET /channels/ebay/declined?state` | the connection eBay committed, or the journey saying consent was declined or failed |
 //!
 //! The page's state is marketplace's (`EbayJourneyState`): consent for a new connection; for an
@@ -39,6 +40,12 @@
 //! and a refused save each have their own words. Marketplace adds a pair in the browser; here Add
 //! location pair is a submit button that draws the form again with one more pair, so it works
 //! without JavaScript, and a refused save draws the form with what the seller chose.
+//!
+//! eBay sales: a seller with `orders.view` sees, first on the page, what Channels cannot do alone:
+//! access to renew before it can read orders, and orders to check with their answers (which need
+//! `orders.manage`). With listings managed here and nothing to do it is one line saying how far the
+//! orders were read, and otherwise nothing. An answer's button works without a script; with one,
+//! what Channels answered replaces the panel.
 use corten::{
     http::{HeaderMap, StatusCode, Uri},
     prelude::*,
@@ -47,11 +54,12 @@ use serde::Deserialize;
 
 use crate::{
     api::{
-        ApiError, ChannelCalls as _, EbayCalls as _, EbayLocationPair, EbaySetup, EbaySetupCommand, EbaySetupList, EbaySetupPair,
-        EbaySetupPolicy, SetupLocation,
+        ApiError, ChannelCalls as _, EbayCalls as _, EbayConnection, EbayLocationPair, EbayOrderAnswer, EbaySales, EbaySetup,
+        EbaySetupCommand, EbaySetupList, EbaySetupPair, EbaySetupPolicy, SetupLocation,
     },
-    app::{Shared, read_failed, sign_in, url},
+    app::{ORDERS_MANAGE, Shared, read_failed, sign_in, url},
     auth::{ChannelsManager, EbayReturn, Viewer},
+    channels::refusal_status,
     text::ChannelsMsg,
     views::{self, Layout},
 };
@@ -281,29 +289,80 @@ struct SetupInput {
     failed: bool,
 }
 
-/// How a request draws the journey: whether a journey write failed, the setup part's input, and
-/// the status.
+/// How a request draws the journey: whether a journey write failed, the setup part's input,
+/// whether an order's answer failed, and the status.
 struct Drawn {
     failed: bool,
     setup: SetupInput,
+    sales_failed: bool,
     status: StatusCode,
 }
 
 impl Drawn {
     /// The journey as it stands.
     fn page() -> Self {
-        Drawn { failed: false, setup: SetupInput::default(), status: StatusCode::OK }
+        Drawn { failed: false, setup: SetupInput::default(), sales_failed: false, status: StatusCode::OK }
     }
 
     /// The journey saying a write failed, at `status`.
     fn failed(status: StatusCode) -> Self {
-        Drawn { failed: true, setup: SetupInput::default(), status }
+        Drawn { failed: true, setup: SetupInput::default(), sales_failed: false, status }
     }
 
     /// The setup part with what a post chose, at `status`.
     fn setup(setup: SetupInput, status: StatusCode) -> Self {
-        Drawn { failed: false, setup, status }
+        Drawn { failed: false, setup, sales_failed: false, status }
     }
+
+    /// The journey saying an order's answer failed, at `status`.
+    fn sales_failed(status: StatusCode) -> Self {
+        Drawn { failed: false, setup: SetupInput::default(), sales_failed: true, status }
+    }
+}
+
+/// The eBay sales panel for a live connection.
+pub struct EbaySalesScreen {
+    pub id: String,
+    pub sales: EbaySales,
+    /// The seller may answer the orders to check.
+    pub manage: bool,
+    /// eBay is configured here, so access can be renewed.
+    pub renewable: bool,
+    /// The last answer could not be saved.
+    pub failed: bool,
+}
+
+impl EbaySalesScreen {
+    /// The panel for connection `id`, unless it is over or the seller may not see orders.
+    fn of(viewer: &Viewer, id: &str, connection: &EbayConnection, failed: bool) -> Option<EbaySalesScreen> {
+        Some(EbaySalesScreen {
+            id: id.to_owned(),
+            sales: connection.sales.clone().filter(|_| connection.status != "disconnected")?,
+            manage: viewer.actor.can(ORDERS_MANAGE),
+            renewable: connection.authorization_available,
+            failed,
+        })
+    }
+
+    /// eBay lets Chase Sets read no orders until the seller renews access.
+    pub fn needs_access(&self) -> bool {
+        !self.sales.access || self.sales.problem.as_deref() == Some("access-denied")
+    }
+
+    /// Something to say; else the panel is empty.
+    pub fn shown(&self) -> bool {
+        self.failed || self.needs_access() || self.sales.listings > 0 || self.sales.to_check.count > 0
+    }
+}
+
+/// The answer to an order to check, as its buttons post it.
+#[derive(Clone, Debug, Default, Fields)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EbayOrderForm {
+    pub order_id: String,
+    pub line_item_id: String,
+    /// `handled` or `record`.
+    pub outcome: String,
 }
 
 /// Where the journey is (`EbayJourneyState`, but `awaiting-callback`).
@@ -344,6 +403,8 @@ pub struct EbayScreen {
     pub authorization_available: bool,
     /// Seller setup, for a connection pending setup or connected where eBay is configured.
     pub setup: Option<SetupScreen>,
+    /// What the connection's eBay orders show, for a seller who may see orders.
+    pub sales: Option<EbaySalesScreen>,
     /// Background listing-check progress for a connected seller.
     pub matches: Option<crate::ebay_matches::Matches>,
 }
@@ -370,6 +431,7 @@ async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
     };
     let mut authorization_available = true;
     let mut environment = None;
+    let mut sales = None;
     if let Some(id) = place.connection_id() {
         let connection = match caller.ebay_connection(id).await {
             Ok(Some(connection)) => connection,
@@ -377,6 +439,7 @@ async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
             Err(error) => return read_error(error),
         };
         authorization_available = connection.authorization_available;
+        sales = EbaySalesScreen::of(viewer, id, &connection, drawn.sales_failed);
         environment = connection.environment;
         state = match EbayState::of(&connection.status) {
             Some(state) => state,
@@ -434,11 +497,12 @@ async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
         publication: place.publication(),
         authorization_available,
         setup,
+        sales,
         matches,
     };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.ebay_title()} head={html! { <meta name="robots" content="noindex"> }}>
-            <views::EbayPage t={t} screen={&screen} place={place} />
+            <views::EbayPage t={t} p={req.t()} screen={&screen} place={place} />
         </Layout>
     };
     if drawn.status == StatusCode::OK { req.page(page) } else { req.page_with_status(drawn.status, page) }
@@ -546,6 +610,54 @@ pub(crate) async fn write(
             render(&req, &viewer, &config, &headers, &route.place, Drawn::failed(status)).await
         }
     }
+}
+
+/// The seller's answer for one order to check. With a script, the panel as Channels answered it;
+/// without one, the journey at the panel. A refusal is the panel as it is now saying so.
+pub(crate) async fn answer_order(
+    req: Req,
+    Caller(ChannelsManager(viewer)): Caller<ChannelsManager>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<url::ebay::EbayOrders<'_>>,
+    Form(form): Form<EbayOrderForm>,
+) -> HtmlResult {
+    if !viewer.actor.can(ORDERS_MANAGE) {
+        return Err(corten::Error::status(StatusCode::FORBIDDEN));
+    }
+    let id: &str = &route.id;
+    let place = EbayPlace::connection(id);
+    let caller = config.platform.caller(&headers, config.proto, None);
+    let answer = EbayOrderAnswer { order_id: &form.order_id, line_item_id: &form.line_item_id, outcome: &form.outcome };
+    let (connection, status) = match caller.answer_ebay_order(id, &answer).await {
+        Ok(connection) => (Some(connection), StatusCode::OK),
+        Err(error) => match error.status() {
+            Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
+            Some(StatusCode::FORBIDDEN) => return Err(crate::app::api_refused(error)),
+            status => {
+                tracing::warn!("an eBay order's answer was refused: {error}");
+                (None, refusal_status(status))
+            }
+        },
+    };
+    let failed = connection.is_none();
+    let Some(script) = req.action() else {
+        if failed {
+            return render(&req, &viewer, &config, &headers, &place, Drawn::sales_failed(status)).await;
+        }
+        return req.redirect(&url::EbayConnect { place }.at(views::EbaySalesId));
+    };
+    let connection = match connection {
+        Some(connection) => connection,
+        None => match caller.ebay_connection(id).await {
+            Ok(Some(connection)) => connection,
+            Ok(None) => return Err(corten::Error::status(StatusCode::NOT_FOUND)),
+            Err(error) => return read_failed(&req, Some(&viewer), error, None),
+        },
+    };
+    let t: ChannelsMsg = req.t();
+    let panel = EbaySalesScreen::of(&viewer, id, &connection, failed);
+    script.patch_with_status(status, html! { <views::EbaySalesPanel t={t} p={req.t()} panel={panel.as_ref()} /> })
 }
 
 /// `address` when it is eBay's consent, for real or test accounts, else `None`.

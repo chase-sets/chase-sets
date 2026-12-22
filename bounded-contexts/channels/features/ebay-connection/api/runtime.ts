@@ -47,6 +47,7 @@ import { resolveChannelHealthPolicy } from "../../connection-health/api/policy";
 import { createConnectorLivenessReader } from "../../connector-feed/read-model/liveness";
 import type { ConnectionHealthServices } from "../../connection-health/domain/contracts";
 import { EbaySetupError } from "../domain/setup-material";
+import { forgetEbayOrders } from "../../ebay-orders/read-model/store";
 
 type Target = Readonly<{ accountId: string; connectionId: string }>;
 type Attempt = {
@@ -406,6 +407,7 @@ export function createEbayConnectionRuntime(deps: {
       const remote = remoteRevocation ?? (await revokeCurrentGrant(provider, refreshToken));
       await credentials.delete(db, envelope);
       await retireCredentialRefresh(db, target.connectionId);
+      await forgetEbayOrders(db, target.connectionId);
       await db.query(
         `UPDATE channel_outbound_operations SET status='failed',revision=revision+1,terminal_reason='connection-disconnected',terminal_at=$2
         WHERE connection_id=$1 AND status IN ('pending','in-flight')`,

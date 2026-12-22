@@ -48,6 +48,7 @@ export function fixture(suffix: string) {
     channel_connection_health,channel_health_observations,channel_connection_attention,
     channels_ebay_oauth_attempts,channels_ebay_disconnect_records,channels_ebay_seller_bindings,
     channels_connection_credentials,channels_ebay_account_deletion_receipts,channel_connections,channel_connector_pairings,
+    channels_ebay_order_reads,channels_ebay_order_lines,channels_ebay_sale_links,channel_order_attention,
     channel_outbound_operations,event_store_events,event_store_streams CASCADE`);
   });
   function runtime(overrides: Partial<Parameters<typeof createEbayConnectionRuntime>[0]> = {}) {

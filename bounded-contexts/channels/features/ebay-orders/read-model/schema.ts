@@ -1,0 +1,67 @@
+import type { BcRetentionExemption, BcRetentionSweep, BcSchemaMigration } from "@chase-sets/bounded-context-module";
+
+export const ebayOrderSchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20261222_channels_ebay_orders",
+    description: "Read each eBay seller's orders and keep the lines that sold stock managed in Chase Sets.",
+    statements: [
+      // One row per managed eBay listing. An ended listing keeps its row: the sale that ended it may
+      // still have to be read.
+      `CREATE TABLE IF NOT EXISTS channels_ebay_sale_links (
+  connection_id text NOT NULL, external_listing_id text NOT NULL, variation text NOT NULL,
+  account_id text NOT NULL, listing_id text NOT NULL, inventory_item_id text NOT NULL,
+  counted_from timestamptz NOT NULL, sales_from timestamptz NOT NULL, ended_at timestamptz,
+  PRIMARY KEY (connection_id, external_listing_id, variation),
+  CHECK (counted_from<=sales_from)
+ )`,
+      `CREATE TABLE IF NOT EXISTS channels_ebay_order_reads (
+  connection_id text PRIMARY KEY, account_id text NOT NULL,
+  due_at timestamptz NOT NULL DEFAULT now(), lease_id uuid, lease_until timestamptz,
+  read_through timestamptz, recheck_through timestamptz, recheck_started_at timestamptz,
+  failures integer NOT NULL DEFAULT 0 CHECK (failures>=0),
+  problem text CHECK (problem IN ('access-denied','unavailable','unreadable','too-many-orders')),
+  CHECK ((lease_id IS NULL)=(lease_until IS NULL)), CHECK ((failures=0)=(problem IS NULL))
+ )`,
+      `CREATE INDEX IF NOT EXISTS channels_ebay_order_reads_due_idx ON channels_ebay_order_reads(due_at)`,
+      // Never holds anything about the buyer.
+      `CREATE TABLE IF NOT EXISTS channels_ebay_order_lines (
+  connection_id text NOT NULL, order_id text NOT NULL, line_item_id text NOT NULL, account_id text NOT NULL,
+  external_listing_id text NOT NULL, variation text, quantity integer CHECK (quantity>0),
+  unit_price_amount text, sold_at timestamptz NOT NULL, cancelled boolean NOT NULL DEFAULT false,
+  state text NOT NULL CHECK (state IN ('pending','recording','recorded','unmapped','refused','in-check')),
+  detail text, checked_at timestamptz,
+  PRIMARY KEY (connection_id, order_id, line_item_id)
+ )`,
+      `CREATE INDEX IF NOT EXISTS channels_ebay_order_lines_open_idx ON channels_ebay_order_lines(connection_id,sold_at)
+ WHERE checked_at IS NULL AND (state<>'recorded' OR cancelled OR detail IS NOT NULL)`,
+    ],
+  },
+];
+
+export const ebayOrderRetentionSweeps: readonly BcRetentionSweep[] = [
+  {
+    // Inventory keeps the sale itself; a line only has to outlast the monthly re-read.
+    name: "settled-ebay-order-lines",
+    tableName: "channels_ebay_order_lines",
+    predicateSql:
+      "candidate.sold_at < CURRENT_TIMESTAMP - interval '180 days' AND (candidate.checked_at IS NOT NULL OR (candidate.state='recorded' AND NOT candidate.cancelled AND candidate.detail IS NULL))",
+    orderBySql:
+      "candidate.sold_at ASC, candidate.connection_id ASC, candidate.order_id ASC, candidate.line_item_id ASC",
+    intervalMs: 60 * 60 * 1000,
+    batchLimit: 500,
+  },
+];
+
+export const ebayOrderRetentionExemptions: readonly BcRetentionExemption[] = [
+  {
+    tableName: "channels_ebay_sale_links",
+    owner: "channels",
+    reason:
+      "One row per managed eBay listing says which orders sold Chase Sets stock. Managing the listing again replaces it and disconnecting clears it.",
+  },
+  {
+    tableName: "channels_ebay_order_reads",
+    owner: "channels",
+    reason: "One row per eBay connection holds how far its orders were read. Disconnecting clears it.",
+  },
+];

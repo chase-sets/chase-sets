@@ -5,8 +5,13 @@ import type { EbayConnectionServices } from "./runtime";
 import type { EbaySellerSetupServices } from "./setup-runtime";
 import { EbaySetupError } from "../domain/setup-material";
 import { ChannelConnectionError } from "../../connections/domain/contracts";
+import type { EbayOrderServices } from "../../ebay-orders/api/runtime";
 
-export function createEbayConnectionRoutes(service: EbayConnectionServices, setup?: EbaySellerSetupServices) {
+export function createEbayConnectionRoutes(
+  service: EbayConnectionServices,
+  setup?: EbaySellerSetupServices,
+  orders?: EbayOrderServices,
+) {
   const app = new Hono<ChannelsApiEnv>();
   app.use("*", async (c, next) => {
     c.header("Cache-Control", "no-store");
@@ -85,8 +90,23 @@ export function createEbayConnectionRoutes(service: EbayConnectionServices, setu
   });
   app.get("/connections/:id", async (c) => {
     try {
-      const detail = await service.detail({ accountId: c.get("actor").accountId, connectionId: c.req.param("id") });
-      return c.json(detail ? { ...detail, authorizationAvailable: service.enabled } : null);
+      const target = { accountId: c.get("actor").accountId, connectionId: c.req.param("id") };
+      const detail = await service.detail(target);
+      if (!detail) return c.json(null);
+      const sales = c.get("actor").permissions.includes("orders.view") ? await orders?.salesStatus(target) : null;
+      return c.json({ ...detail, authorizationAvailable: service.enabled, sales: sales ?? null });
+    } catch (error) {
+      return safeError(error);
+    }
+  });
+  app.post("/connections/:id/orders/checked", async (c) => {
+    if (!c.get("actor").permissions.includes("orders.manage"))
+      return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    try {
+      if (!orders) throw new EbayConnectionError("unavailable");
+      const target = { accountId: c.get("actor").accountId, connectionId: c.req.param("id") };
+      const sales = await orders.answerOrder(target, await c.req.json());
+      return c.json({ authorizationAvailable: service.enabled, sales });
     } catch (error) {
       return safeError(error);
     }

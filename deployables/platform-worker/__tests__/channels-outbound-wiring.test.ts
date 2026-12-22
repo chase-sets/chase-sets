@@ -272,6 +272,11 @@ function validChannelsCandidate(
       load: vi.fn<NonNullable<ChannelsServices["ebaySellerSetup"]>["load"]>(),
       select: vi.fn<NonNullable<ChannelsServices["ebaySellerSetup"]>["select"]>(),
     } satisfies ChannelsServices["ebaySellerSetup"],
+    ebayOrders: {
+      readDueOrders: vi.fn<ChannelsServices["ebayOrders"]["readDueOrders"]>(),
+      salesStatus: vi.fn<ChannelsServices["ebayOrders"]["salesStatus"]>(),
+      answerOrder: vi.fn<ChannelsServices["ebayOrders"]["answerOrder"]>(),
+    } satisfies ChannelsServices["ebayOrders"],
     ebaySellerSetupReconciliation: {
       sweep: vi.fn<ChannelsServices["ebaySellerSetupReconciliation"]["sweep"]>(),
       readEligibility: vi.fn<ChannelsServices["ebaySellerSetupReconciliation"]["readEligibility"]>(),

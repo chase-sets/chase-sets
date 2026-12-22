@@ -657,6 +657,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // may only see them.
             "sales_switcher" => actor(&["channels.view", "channels.manage", "orders.view", "orders.manage"]),
             "sales_reader" => actor(&["channels.view", "orders.view"]),
+            // eBay sales: may change connections and see orders, but not answer them.
+            "sales_watcher" => actor(&["channels.view", "channels.manage", "orders.view"]),
             // A buyer at checkout who may see the wallet and saved addresses and save a card; the
             // `terms_` buyers accept the Terms of Service as `terms_api` says.
             // The `withheld_`, `eligible_`, `held_` and `wallet_` buyers hold the wallets `wallet_of` says.
@@ -25358,11 +25360,29 @@ fn connector_pairing_api(method: &str, id: &str, rest: &str, body: &str, asked: 
 /// policy, and `ebay_broken`'s (pending) setup cannot be read. A save that names the
 /// generation the connection holds activates it; any other is a `generation-conflict`.
 ///
-/// All of these are test accounts (consent lists three scopes, five with publication) but
+/// eBay sales (`ebay_sales`): `ebay_sold` (active) has orders to check, `ebay_sold_behind` failing
+/// reads, `ebay_sold_locked` no access to orders, `ebay_sold_denied` (paused) access eBay refuses,
+/// `ebay_sold_quiet` no managed listings and `ebay_sold_over` is disconnected; every other
+/// connection answers without sales, as Channels does without `orders.view`.
+///
+/// All of these are test accounts (consent lists three scopes, six with publication) but
 /// `ebay_real` (disconnected) and `ebay_real_empty` (pending, no payment policy). `ebay_bare`
 /// is answered as a Channels from before real accounts does, without its environment.
 fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let rest = uri.path().strip_prefix("/api/channels/ebay/")?;
+    if let Some(id) = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/orders/checked")) {
+        // Channels no longer knows the line, or fails; else the line answered is gone.
+        if body.contains("gone") {
+            return Some((StatusCode::NOT_FOUND, Json(json!({"error":{"code":"unknown-order"}}))).into_response());
+        }
+        if body.contains("broken") {
+            return Some(StatusCode::INTERNAL_SERVER_ERROR.into_response());
+        }
+        let mut sales = ebay_sales(id);
+        sales["toCheck"]["count"] = json!(4);
+        sales["toCheck"]["orders"].as_array_mut().unwrap().remove(0);
+        return Some(Json(json!({ "authorizationAvailable": true, "sales": sales })).into_response());
+    }
     if rest == "connections/ebay_checking/listing-matches" {
         return Some(Json(json!({"state":"checking","checked":128,"total":245})).into_response());
     }
@@ -25432,7 +25452,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     if let Some(id) = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/setup")) {
         let conflict = || (StatusCode::CONFLICT, Json(json!({ "error": { "code": "generation-conflict" } }))).into_response();
         let generation = match id {
-            "conn_active" | "ebay_checking" => 3,
+            "conn_active" | "ebay_checking" | "ebay_sold" | "ebay_sold_behind" | "ebay_sold_locked" | "ebay_sold_quiet" => 3,
             "ebay_pending" | "ebay_partial" | "ebay_empty" | "ebay_real_empty" => 0,
             "ebay_broken" => return Some(conflict()),
             _ => return Some((StatusCode::CONFLICT, Json(json!({ "error": { "code": "invalid-selection" } }))).into_response()),
@@ -25499,6 +25519,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             if uri.query() == Some("publication=true") {
                 scopes.push("https://api.ebay.com/oauth/api_scope/sell.inventory");
                 scopes.push("https://api.ebay.com/oauth/api_scope/sell.listing.read");
+                scopes.push("https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly");
             }
             Json(json!({ "environment": "sandbox", "scopes": scopes, "capabilities": [] })).into_response()
         }
@@ -25506,18 +25527,19 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             let id = connection.strip_prefix("connections/")?;
             let (status, available) = match id {
                 "conn_active" | "ebay_checking" => ("active", true),
-                "ebay_paused" => ("paused", true),
+                "ebay_sold" | "ebay_sold_behind" | "ebay_sold_locked" | "ebay_sold_quiet" => ("active", true),
+                "ebay_paused" | "ebay_sold_denied" => ("paused", true),
                 "ebay_pending" | "ebay_partial" | "ebay_empty" | "ebay_broken" => ("pending-setup", true),
                 // Real accounts; every other one is a test account.
                 "ebay_real_empty" => ("pending-setup", true),
-                "ebay_off" | "ebay_real" => ("disconnected", true),
+                "ebay_off" | "ebay_real" | "ebay_sold_over" => ("disconnected", true),
                 "ebay_bare" => ("active", false),
                 "ebay_odd" => ("revoked", true),
                 _ => return Some(Json(Value::Null).into_response()),
             };
             let environment = if id.starts_with("ebay_real") { "production" } else { "sandbox" };
             let mut connection = json!({ "capabilities": [], "remoteRevocation": null, "environment": environment,
-                                         "status": status, "authorizationAvailable": available });
+                                         "status": status, "authorizationAvailable": available, "sales": ebay_sales(id) });
             if id == "ebay_bare" {
                 connection.as_object_mut().unwrap().remove("environment");
             }
@@ -25540,6 +25562,35 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         ("POST", "declined") => Json(json!({})).into_response(),
         _ => return None,
     })
+}
+
+/// What connection `id`'s eBay orders show, as `ebay_api` says; null for one without sales.
+fn ebay_sales(id: &str) -> Value {
+    let order = |line: &str, title: Value, item: Value, quantity: Value, reason: &str, detail: Value| {
+        json!({ "orderId": format!("11-{line}"), "lineItemId": line, "title": title, "inventoryItemId": item,
+                "quantity": quantity, "soldAt": "2026-12-20T15:30:00.000Z", "reason": reason, "detail": detail })
+    };
+    let (access, listings, problem) = match id {
+        "ebay_sold" => (true, 2, Value::Null),
+        "ebay_sold_behind" => (true, 1, json!("unavailable")),
+        "ebay_sold_locked" => (false, 3, Value::Null),
+        "ebay_sold_denied" => (true, 3, json!("access-denied")),
+        "ebay_sold_quiet" => (true, 0, Value::Null),
+        "ebay_sold_over" => (false, 2, Value::Null),
+        _ => return Value::Null,
+    };
+    let to_check = if id == "ebay_sold" {
+        json!({ "count": 5, "orders": [
+            order("501", json!("Umbreon · Neo Discovery 13/75"), json!("inv_1"), json!(2), "in-check", Value::Null),
+            order("502", json!("Espeon · Neo Discovery 1/75"), Value::Null, json!(1), "unmapped", json!("storage-location-not-bound")),
+            order("503", Value::Null, Value::Null, Value::Null, "unmapped", json!("sku-mapping-missing")),
+            order("504", json!("Lugia · Neo Genesis 9/111"), json!("inv_2"), json!(1), "cancelled", Value::Null),
+        ] })
+    } else {
+        json!({ "count": 0, "orders": [] })
+    };
+    let read_through = if id == "ebay_sold" { json!("2026-12-21T18:05:00.000Z") } else { Value::Null };
+    json!({ "access": access, "listings": listings, "readThrough": read_through, "problem": problem, "toCheck": to_check })
 }
 
 /// A connection's manual sync, as Channels answers it: `conn_active`'s run `run_1` is composed at
@@ -26602,6 +26653,7 @@ async fn ebay_consent_says_what_it_allows_and_a_connection_its_state_for_who_may
         "Read your shipping, payment and return policies",
         "Read and update your eBay inventory and listings",
         "See all your active listings, so nothing is listed twice",
+        "See your eBay orders, so an item sold there leaves your stock here",
         "Exact eBay permissions",
         "sell.account.readonly",
         "Continue to eBay",
@@ -26713,6 +26765,106 @@ async fn ebay_authorize_goes_only_to_ebays_consent_and_disconnect_draws_the_conn
     assert!(pilot.stand.calls.lock().unwrap().iter().any(|c| c.path == "/api/channels/connections/conn_active/disconnect"));
     let (status, _, _) = pilot.send(post(EBAY_SCREEN, "channel_reader", "intent=authorize&publication=false", false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn ebay_sales_shows_how_far_orders_were_read_and_only_what_the_seller_must_do() {
+    let pilot = Pilot::new().await;
+    let at = |id: &str| format!("{EBAY_SCREEN}?connectionId={id}");
+    // Without the seller's orders, managed listings or a live connection there is nothing to say.
+    for id in ["conn_active", "ebay_sold_quiet", "ebay_sold_over"] {
+        let (status, _, html) = pilot.send(get(&at(id), Some("sales_switcher"))).await;
+        assert_eq!(status, StatusCode::OK, "{id}: {html}");
+        assert!(!text(&html).contains("eBay sales"), "{id}: {html}");
+    }
+
+    let (status, _, html) = pilot.send(get(&at("ebay_sold"), Some("sales_switcher"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for expected in [
+        "eBay sales When a listing you manage with Chase Sets sells on eBay, the item leaves your stock here.",
+        "Orders checked up to",
+        "Orders to check: 5 These are the latest 4. More appear as you finish them.",
+        "Order 11-501",
+        "Quantity: 2",
+        "This sold while your listings were being checked",
+        "storage location isn",
+        "eBay listing Order 11-503",
+        "tell which item in your stock this was",
+        "This order was canceled after the sale was counted.",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(!words.contains("Not checked yet") && !words.contains("Renew eBay access to count your sales"), "{words}");
+    // Known stock is a link; a line sold during a check asks which it was, any other only Done.
+    assert!(html.contains(r#"href="/account/inventory/items/inv_1""#) && html.contains(r#"href="/account/inventory/items/inv_2""#), "{html}");
+    assert_eq!(html.matches(r#"action="/account/channels/ebay/ebay_sold/orders" data-patch"#).count(), 4, "{html}");
+    assert_eq!(html.matches(r#"name="outcome" value="record""#).count(), 1, "{html}");
+    assert_eq!(html.matches(r#"name="outcome" value="handled""#).count(), 4, "{html}");
+    assert_eq!((words.matches("Take it out of stock").count(), words.matches("Already counted").count()), (1, 1), "{words}");
+    // One who may only see orders reads them without the answers.
+    let (_, _, html) = pilot.send(get(&at("ebay_sold"), Some("sales_watcher"))).await;
+    assert!(text(&html).contains("Order 11-501") && !html.contains(r#"name="outcome""#), "{html}");
+
+    let (_, _, html) = pilot.send(get(&at("ebay_sold_behind"), Some("sales_switcher"))).await;
+    let words = text(&html);
+    assert!(words.contains("Orders checked up to Not checked yet") && words.contains("keep trying."), "{words}");
+    assert!(!words.contains("Orders to check"), "{words}");
+
+    // No access: what it costs and the one button that renews it, asking to list as before.
+    for (id, why) in [("ebay_sold_locked", "see your eBay orders yet"), ("ebay_sold_denied", "eBay stopped sharing your orders")] {
+        let (_, _, html) = pilot.send(get(&at(id), Some("sales_switcher"))).await;
+        let words = text(&html);
+        assert!(words.contains("Renew eBay access to count your sales") && words.contains(why), "{id}: {words}");
+        assert!(!words.contains("Orders checked up to"), "{id}: {words}");
+        let panel = html.split(r#"id="ebay-sales""#).nth(1).unwrap().split("</section>").next().unwrap();
+        assert!(panel.contains(r#"name="intent" value="authorize""#) && panel.contains(r#"name="publication" value="true""#), "{panel}");
+        assert!(panel.contains(&format!(r#"name="connectionId" value="{id}""#)), "{panel}");
+    }
+}
+
+#[tokio::test]
+async fn an_ebay_order_to_check_is_answered_in_place_or_back_at_the_sales() {
+    let pilot = Pilot::new().await;
+    let writes = || -> Vec<(String, String)> {
+        let calls = pilot.stand.calls.lock().unwrap();
+        calls.iter().filter(|c| c.path.ends_with("/orders/checked")).map(|c| (c.path.clone(), c.body.clone())).collect()
+    };
+    let path = "/account/channels/ebay/ebay_sold/orders";
+    let form = "orderId=11-501&lineItemId=501&outcome=record";
+    let (status, headers, _) = pilot.send(post(path, "sales_switcher", form, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/account/channels/ebay?connectionId=ebay_sold#ebay-sales");
+    assert_eq!(
+        writes(),
+        [(
+            "/api/channels/ebay/connections/ebay_sold/orders/checked".to_owned(),
+            r#"{"orderId":"11-501","lineItemId":"501","outcome":"record"}"#.to_owned()
+        )]
+    );
+    let (status, headers, html) = pilot.send(post(path, "sales_switcher", form, true)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(headers.contains_key("corten-patch") && html.contains(r#"id="ebay-sales""#), "{html}");
+    let words = text(&html);
+    assert!(words.contains("Orders to check: 4") && !words.contains("11-501") && words.contains("11-502"), "{words}");
+
+    // A refusal says so with the orders as they are, in place and on the page.
+    for (order, expected) in [("gone", StatusCode::UNPROCESSABLE_ENTITY), ("broken", StatusCode::BAD_GATEWAY)] {
+        for script in [true, false] {
+            let form = format!("orderId={order}&lineItemId=501&outcome=handled");
+            let (status, _, html) = pilot.send(post(path, "sales_switcher", &form, script)).await;
+            assert_eq!(status, expected, "{order}: {html}");
+            let words = text(&html);
+            assert!(words.contains("save that. Try again.") && words.contains("Orders to check: 5"), "{order}: {words}");
+        }
+    }
+    // Who may answer: channels.manage and orders.manage, before Channels is asked.
+    let sent = writes().len();
+    for session in ["sales_watcher", "channeler", "sales_reader"] {
+        let (status, _, _) = pilot.send(post(path, session, form, false)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{session}");
+    }
+    assert_eq!(writes().len(), sent);
 }
 
 #[tokio::test]
