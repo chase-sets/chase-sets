@@ -238,7 +238,13 @@ async function checkpoint(db: PgQueryable) {
 // appender's own: an id must have the store's shape and an event one time.
 async function events(db: PgQueryable) {
   return (
-    await db.query<{ stream_id: string; event_type: string; payload: string; trace_id: string | null; for_account_id: string }>(
+    await db.query<{
+      stream_id: string;
+      event_type: string;
+      payload: string;
+      trace_id: string | null;
+      for_account_id: string;
+    }>(
       `SELECT global_position,stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,
         payload::text AS payload,metadata::text AS metadata,performed_by_user_id,for_account_id,trace_id,span_id,
         parent_span_id,trace_state,event_id ~ '^evt_[0-9A-HJKMNP-TV-Z]{26}$' AS minted,occurred_at=recorded_at AS one_time,
@@ -837,7 +843,11 @@ it.skipIf(!config)(
         );
       async function parity() {
         const appended = await events(native);
-        expect(appended).toEqual(await events(inc));
+        const expected = await events(inc);
+        // The first event apart, which a diff of thousands would not show.
+        const apart = appended.findIndex((event, i) => JSON.stringify(event) !== JSON.stringify(expected[i]));
+        expect(appended[apart]).toEqual(expected[apart]);
+        expect(appended).toEqual(expected);
         for (const event of appended) expect(event).toMatchObject({ minted: true, one_time: true, recent: true });
         expect(await shipments(native)).toEqual(await shipments(inc));
         expect(await heads(native)).toEqual(await heads(inc));
@@ -1264,6 +1274,13 @@ it.skipIf(!config)(
             stalled++;
             await source.query("DELETE FROM event_store_events WHERE stream_id=$1", [parcel("v" + i)]);
           }
+          // Side by side, so both append at the same positions: one that is
+          // rolled back spends its own.
+          await ts();
+          for (const db of targets)
+            await db.query(
+              "SELECT setval('event_store_events_global_position_seq',(SELECT max(global_position) FROM event_store_events))",
+            );
         }
         note("v", String(stalled));
         note("v-again", await probe());

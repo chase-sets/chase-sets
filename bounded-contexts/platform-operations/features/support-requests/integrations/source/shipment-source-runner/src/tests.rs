@@ -212,7 +212,12 @@ fn the_rules_are_the_incumbent_text() {
             "    case \"OverrideSupportRemedyEffect\": {",
             0xf327_d7e2_51b6_feb1,
         ),
-        (DOMAIN, "export const evolveSupportRequest:", "", 0x9a4b_0f0c_79d4_f9c8),
+        (
+            DOMAIN,
+            "export const evolveSupportRequest:",
+            "",
+            0x9a4b_0f0c_79d4_f9c8,
+        ),
         (
             REMEDY,
             "function requiredText(",
