@@ -1,7 +1,7 @@
 import { ChannelDriftError } from "./contracts";
 
 /** How many differences one page shows and one answer may settle. */
-export const LISTING_DIFFERENCE_LIMIT = 50;
+export const LISTING_DIFFERENCES_PAGE_SIZE = 50;
 
 export type ListingDifferenceIdentity = Readonly<{
   channelListingId: string;

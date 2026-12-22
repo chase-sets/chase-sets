@@ -10,7 +10,7 @@ import {
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import { classifyChannelDrift } from "../domain/classification";
 import { APPLIED_MEMBERSHIP_UNAVAILABLE, ChannelDriftError } from "../domain/contracts";
-import { LISTING_DIFFERENCE_LIMIT, listingDifferenceKey, parseListingDifferenceKey } from "../domain/differences";
+import { LISTING_DIFFERENCES_PAGE_SIZE, listingDifferenceKey, parseListingDifferenceKey } from "../domain/differences";
 import type { ComparedValues, ListingDifferenceIdentity } from "../domain/differences";
 import { readChannelDriftDetail } from "../read-model/detail";
 import { readListingDifferences } from "../read-model/differences";
@@ -1152,7 +1152,7 @@ async function settleListingDifferences(
   if (
     (input.decision !== "keep" && input.decision !== "restore") ||
     input.keys.length < 1 ||
-    input.keys.length > LISTING_DIFFERENCE_LIMIT ||
+    input.keys.length > LISTING_DIFFERENCES_PAGE_SIZE ||
     new Set(input.keys).size !== input.keys.length
   )
     throw new ChannelDriftError("invalid-command");

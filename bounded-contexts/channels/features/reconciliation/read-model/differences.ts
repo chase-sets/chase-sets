@@ -1,6 +1,6 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { ListingDifference, ListingDifferences } from "../domain/contracts";
-import { LISTING_DIFFERENCE_LIMIT, listingDifferenceKey, type ComparedValues } from "../domain/differences";
+import { LISTING_DIFFERENCES_PAGE_SIZE, listingDifferenceKey, type ComparedValues } from "../domain/differences";
 import { SNAPSHOT_AGE_MEMBER_ID } from "../domain/snapshot-age";
 
 /**
@@ -70,7 +70,7 @@ export async function readListingDifferences(
      ORDER BY (item.compared_values#>>'{observed,quantity}')::bigint<(item.compared_values#>>'{expected,quantity}')::bigint,
        listing.item_title NULLS LAST,item.channel_listing_id
      LIMIT $3`,
-    [input.accountId, input.connectionId, LISTING_DIFFERENCE_LIMIT],
+    [input.accountId, input.connectionId, LISTING_DIFFERENCES_PAGE_SIZE],
   );
   return {
     providerKey: connection.provider_key,
