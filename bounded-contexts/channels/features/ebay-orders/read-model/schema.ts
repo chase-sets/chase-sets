@@ -56,6 +56,23 @@ export const ebayOrderSchemaMigrations: readonly BcSchemaMigration[] = [
  (connection_id, (committed_sale->'saleKey'->>'orderLineIdentity')) WHERE committed_sale IS NOT NULL`,
     ],
   },
+  {
+    migrationId: "20261225_channels_ebay_shipments",
+    description: "Tell eBay when an order shipped and its tracking number.",
+    statements: [
+      // `due_at` is empty once eBay has it or refused it.
+      `CREATE TABLE IF NOT EXISTS channels_ebay_shipments (
+  operation_id text PRIMARY KEY, tenant_id text NOT NULL, account_id text NOT NULL, connection_id text NOT NULL,
+  package_id text NOT NULL, record_id text NOT NULL, order_id text NOT NULL, label_reference text NOT NULL,
+  attempt_key text NOT NULL, carrier text NOT NULL CHECK (carrier IN ('USPS','UPS','FedEx')),
+  tracking_number text NOT NULL, shipped_at timestamptz NOT NULL, queued_at timestamptz NOT NULL DEFAULT now(),
+  failures integer NOT NULL DEFAULT 0 CHECK (failures>=0), due_at timestamptz DEFAULT now()
+ )`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS channels_ebay_shipments_due_idx ON channels_ebay_shipments(due_at)
+ WHERE due_at IS NOT NULL`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS channels_ebay_shipments_package_idx ON channels_ebay_shipments(package_id,record_id)`,
+    ],
+  },
 ];
 
 export const ebayOrderRetentionSweeps: readonly BcRetentionSweep[] = [
@@ -83,5 +100,11 @@ export const ebayOrderRetentionExemptions: readonly BcRetentionExemption[] = [
     tableName: "channels_ebay_order_reads",
     owner: "channels",
     reason: "One row per eBay connection holds how far its orders were read. Disconnecting clears it.",
+  },
+  {
+    tableName: "channels_ebay_shipments",
+    owner: "channels",
+    reason:
+      "One small row per try to mark an eBay order shipped, without the buyer's name or address. A rebuild must find it so that nothing is sent to eBay again.",
   },
 ];

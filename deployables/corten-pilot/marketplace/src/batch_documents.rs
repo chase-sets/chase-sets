@@ -62,6 +62,39 @@ pub struct SlipLine {
 pub struct SlipOrder {
     pub external_order_reference: String,
     pub lines: Vec<SlipLine>,
+    /// Only once the package shipped.
+    #[serde(default)]
+    pub channel: Option<SlipOrderChannel>,
+}
+
+/// How marking a shipped order on its channel stands.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChannelState {
+    Sending,
+    Sent,
+    Refused,
+    Reconnect,
+    Check,
+    Manual,
+}
+
+impl ChannelState {
+    /// Nothing is left for the seller to do.
+    pub fn settled(self) -> bool {
+        matches!(self, Self::Sending | Self::Sent)
+    }
+    pub fn can_retry(self) -> bool {
+        matches!(self, Self::Refused | Self::Reconnect)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlipOrderChannel {
+    pub record_id: String,
+    pub provider_key: String,
+    pub state: ChannelState,
 }
 
 /// One package's slip, and its label once bought.
@@ -85,6 +118,8 @@ pub struct Slip {
     pub packing_state: Option<String>,
     #[serde(default)]
     pub shipped: bool,
+    #[serde(default)]
+    pub tracking_number: Option<String>,
 }
 
 /// One size and provider mode's sheet as one PDF, for one hundred of the batch's packages.
@@ -117,6 +152,9 @@ pub struct Documents {
     pub test_label_count: u64,
     pub labels_ready: bool,
     pub omitted_count: u64,
+    /// Shipped orders the seller still has to get marked shipped.
+    #[serde(default)]
+    pub to_mark_shipped_count: u64,
     pub packages: Vec<Slip>,
     #[serde(default)]
     pub sheets: Vec<Sheet>,
@@ -128,6 +166,9 @@ pub struct PackageActionInput {
     pub batch: String,
     pub expected_version: String,
     pub idempotency_key: String,
+    /// The order to tell its channel about again, for `retry`.
+    #[serde(default)]
+    pub record: Option<String>,
 }
 
 pub(crate) async fn page(
@@ -146,7 +187,7 @@ pub(crate) async fn page(
         Ok((status, value)) if status.is_success() => match serde_json::from_value::<Documents>(value) {
             Ok(documents) => req.page(html! {
                 <Layout req={&req} viewer={Some(&viewer)} title={t.postage_docs_title()} head="">
-                    <BatchDocumentsPage t={t} documents={&documents} format={format} />
+                    <BatchDocumentsPage t={t} c={req.t()} documents={&documents} format={format} />
                 </Layout>
             }),
             Err(_) => read_failed(&req, Some(&viewer), unreadable(), None),
@@ -174,8 +215,10 @@ pub(crate) async fn package_action(
     Form(input): Form<PackageActionInput>,
 ) -> HtmlResult {
     let t: Pilot = req.t();
+    let segment = |value: &str| !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    let record = input.record.as_deref().filter(|record| segment(record));
     let valid_package = !route.package.is_empty() && !route.package.contains('/');
-    let valid_action = matches!(route.action.as_str(), "pack" | "dispatch");
+    let valid_action = matches!(route.action.as_str(), "pack" | "dispatch") || (route.action == "retry" && record.is_some());
     let expected_version = input.expected_version.parse::<u64>().ok();
     if !valid_package
         || !valid_action
@@ -186,17 +229,20 @@ pub(crate) async fn package_action(
         return refused(&req, &viewer, StatusCode::BAD_REQUEST, t.postage_unavailable());
     }
     let expected_version = expected_version.expect("validated package version");
-    let body = if route.action == "pack" {
-        json!({ "attempt": input.batch, "expectedVersion": expected_version, "mode": "all" })
-    } else {
-        json!({
-            "attempt": input.batch,
-            "expectedVersion": expected_version,
-            "idempotencyKey": input.idempotency_key,
-        })
+    let (action, body) = match (route.action.as_str(), record) {
+        ("pack", _) => {
+            ("pack".to_owned(), json!({ "attempt": input.batch, "expectedVersion": expected_version, "mode": "all" }))
+        }
+        ("retry", Some(record)) => (
+            format!("write-back/{record}/retry"),
+            json!({ "attempt": input.batch, "expectedVersion": expected_version, "attemptKey": input.idempotency_key }),
+        ),
+        _ => (
+            "dispatch".to_owned(),
+            json!({ "attempt": input.batch, "expectedVersion": expected_version, "idempotencyKey": input.idempotency_key }),
+        ),
     };
-    match call(&config, &headers, &format!("packages/{}/{route_action}", route.package, route_action = route.action), &body).await
-    {
+    match call(&config, &headers, &format!("packages/{}/{action}", route.package), &body).await {
         Ok((status, _value)) if status.is_success() => {
             req.redirect(&url::PostageDocuments { batch: Some(&input.batch), format: None })
         }

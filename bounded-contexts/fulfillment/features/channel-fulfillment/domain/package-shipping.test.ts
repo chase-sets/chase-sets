@@ -116,6 +116,64 @@ describe("channel package shipping", () => {
     ]);
   });
 
+  it("queues an eBay order's tracking number, and leaves one without tracking to the seller", () => {
+    const ship = (trackingEligible: boolean) =>
+      dispatchChannelPackage(
+        attachChannelPackageLabel(
+          packChannelPackage(
+            createChannelPackage({
+              packageId: "pkg_ebay",
+              sellerAccountId: "seller_1",
+              tenantId: "tenant_1",
+              members: [
+                member("cfr_ebay", "11-1", {
+                  providerKey: "ebay",
+                  trackingEligible,
+                  mailpieceClass: trackingEligible ? "parcel" : "letter",
+                  orderValueCents: 1000,
+                }),
+              ],
+            }),
+            "2026-12-17T12:00:00.000Z",
+          ),
+          {
+            mode: "production",
+            labelReference: "lbl_ebay",
+            labelDocumentUrl: null,
+            trackingIdentifier: "940011",
+            carrierName: "USPS",
+            labelOrder: 1,
+          },
+        ),
+        "2026-12-17T12:02:00.000Z",
+        "attempt_ebay",
+      );
+    const tracked = ship(true);
+    expect(tracked.intents).toEqual([
+      expect.objectContaining({ kind: "tracking", providerKey: "ebay", trackingIdentifier: "940011" }),
+    ]);
+    const refused = recordPackageWriteBack(tracked.package, {
+      recordId: "cfr_ebay",
+      labelReference: "lbl_ebay",
+      attemptKey: "attempt_ebay:cfr_ebay",
+      state: "rejected",
+      reason: "permission-needed",
+      at: "2026-12-17T12:03:00.000Z",
+    });
+    expect(
+      retryRejectedTrackingWriteBack(refused, {
+        recordId: "cfr_ebay",
+        attemptKey: "retry_ebay",
+        at: "2026-12-17T12:04:00.000Z",
+      }).intent,
+    ).toMatchObject({ kind: "tracking", providerKey: "ebay", trackingIdentifier: "940011", attemptKey: "retry_ebay" });
+    const letter = ship(false);
+    expect(letter.intents).toEqual([]);
+    expect(letter.package.members[0]!.writeBackHistory).toMatchObject([
+      { state: "not-sent", reason: "connector-capability-unavailable" },
+    ]);
+  });
+
   it("queues one ship-without-tracking intent for an eligible low-value letter", () => {
     const pkg = packChannelPackage(
       createChannelPackage({

@@ -5,10 +5,12 @@ import type {
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { defineProjectorHandlers } from "@chase-sets/event-core/projector";
 import type { FulfillmentEventPayloads } from "@chase-sets/event-core/public-event-payloads";
+import { ebayCarriers, type EbayCarrier } from "../../ebay-orders/domain/shipped";
+import { queueEbayShipment } from "../../ebay-orders/read-model/shipped";
 import { enqueueTrackingWriteBack } from "../api/tracking-writeback";
 import { defaultShippedMessageTemplate, renderShippedMessage } from "../domain/shipped-message";
 
-/** Enqueues one connection-subject operation for each tracked order in a dispatched package. */
+/** Enqueues telling its channel about each order in a dispatched package: eBay is told from here, TCGplayer by the seller's extension. */
 export function buildTrackingWriteBackProjectionHandlers(db: PgQueryable) {
   return defineProjectorHandlers<
     Pick<
@@ -25,11 +27,26 @@ export function buildTrackingWriteBackProjectionHandlers(db: PgQueryable) {
     }) => {
       if (data.providerMode !== "production") return;
       const carrier =
-        data.carrierName && ["USPS", "UPS", "FedEx"].includes(data.carrierName)
-          ? (data.carrierName as "USPS" | "UPS" | "FedEx")
+        data.carrierName && ebayCarriers.includes(data.carrierName as EbayCarrier)
+          ? (data.carrierName as EbayCarrier)
           : null;
       for (const member of data.members) {
-        if (member.state !== "pending" || !member.connectionId || member.providerKey !== "tcgplayer") continue;
+        if (member.state !== "pending" || !member.connectionId) continue;
+        if (member.providerKey === "ebay" && member.kind === "tracking" && carrier && data.trackingIdentifier)
+          await queueEbayShipment(db, {
+            tenantId,
+            accountId: data.sellerAccountId,
+            connectionId: member.connectionId,
+            packageId: data.packageId,
+            recordId: member.recordId,
+            orderId: member.externalOrderReference,
+            labelReference: data.labelReference,
+            attemptKey: member.attemptKey,
+            carrier,
+            trackingNumber: data.trackingIdentifier,
+            shippedAt: data.occurredAt,
+          });
+        if (member.providerKey !== "tcgplayer") continue;
         if (member.kind === "shipped-no-tracking") {
           await enqueueTrackingWriteBack(db, {
             tenantId,
@@ -106,13 +123,26 @@ export function buildTrackingWriteBackProjectionHandlers(db: PgQueryable) {
         });
         return;
       }
-      if (
-        data.providerKey !== "tcgplayer" ||
-        !data.carrierName ||
-        !["USPS", "UPS", "FedEx"].includes(data.carrierName) ||
-        !data.trackingIdentifier
-      )
+      if (!data.carrierName || !ebayCarriers.includes(data.carrierName as EbayCarrier) || !data.trackingIdentifier)
         return;
+      const carrier = data.carrierName as EbayCarrier;
+      if (data.providerKey === "ebay") {
+        await queueEbayShipment(db, {
+          tenantId,
+          accountId: data.sellerAccountId,
+          connectionId: data.connectionId,
+          packageId: data.packageId,
+          recordId: data.recordId,
+          orderId: data.externalOrderReference,
+          labelReference: data.labelReference,
+          attemptKey: data.attemptKey,
+          carrier,
+          trackingNumber: data.trackingIdentifier,
+          shippedAt: data.occurredAt,
+        });
+        return;
+      }
+      if (data.providerKey !== "tcgplayer") return;
       const payload = {
         kind: "tracking-writeback" as const,
         version: 1 as const,
@@ -121,7 +151,7 @@ export function buildTrackingWriteBackProjectionHandlers(db: PgQueryable) {
         recordId: data.recordId,
         externalOrderReference: data.externalOrderReference,
         providerKey: "tcgplayer" as const,
-        carrier: data.carrierName as "USPS" | "UPS" | "FedEx",
+        carrier,
         trackingIdentifier: data.trackingIdentifier,
         labelReference: data.labelReference,
         attemptKey: data.attemptKey,

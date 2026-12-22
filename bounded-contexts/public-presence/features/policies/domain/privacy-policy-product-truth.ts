@@ -407,7 +407,7 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
     evidence: [
       {
         ref: `${ebayConnection}/domain/oauth.ts#listing-scope`,
-        token: '...(publication ? ["sell.inventory", "sell.listing.read", "sell.fulfillment.readonly"] : []),',
+        token: '...(publication ? ["sell.inventory", "sell.listing.read", "sell.fulfillment"] : []),',
       },
       {
         ref: `${ebayConnection}/api/legacy-discovery.ts#listing-search`,
@@ -446,7 +446,7 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
     evidence: [
       {
         ref: `${ebayConnection}/domain/oauth.ts#order-scope`,
-        token: '...(publication ? ["sell.inventory", "sell.listing.read", "sell.fulfillment.readonly"] : []),',
+        token: '...(publication ? ["sell.inventory", "sell.listing.read", "sell.fulfillment"] : []),',
       },
       { ref: `${ebayOrders}/api/provider.ts#order-read`, token: "/sell/fulfillment/v1/order`);", after: 5 },
       { ref: `${ebayOrders}/domain/orders.ts#order-line`, token: "export type EbayOrderLine = Readonly<{", after: 12 },
@@ -467,6 +467,27 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
         ref: `${ebayOrders}/read-model/schema.ts#order-retention`,
         token: 'name: "settled-ebay-order-lines",',
         after: 7,
+      },
+    ],
+  },
+  {
+    factId: "ebay-order-shipped",
+    reason:
+      "When a seller marks a package holding an eBay order shipped, Channels sends eBay the carrier, tracking number, ship time and the order's line items, and nothing else about the package.",
+    evidence: [
+      {
+        ref: `${ebayOrders}/domain/shipped.ts#shipment-body`,
+        token: "export const ebayShipmentBody = (",
+        after: 5,
+      },
+      {
+        ref: `${ebayOrders}/api/provider.ts#shipment-address`,
+        token: "/shipping_fulfillment`,",
+      },
+      {
+        ref: `${ebayOrders}/read-model/schema.ts#shipments`,
+        token: "CREATE TABLE IF NOT EXISTS channels_ebay_shipments (",
+        after: 5,
       },
     ],
   },
@@ -821,6 +842,15 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     factualSummary:
       "When a seller connects an eBay account with the order scope, Channels reads the orders on it through eBay's Fulfillment API from when the seller first manages a listing in Chase Sets. eBay's answer also holds buyer details, which Channels neither takes from the answer nor stores. For a line that sold a listing the seller manages in Chase Sets it keeps the order ID, line item ID, listing ID, a SHA-256 hash of the custom label (SKU), quantity, unit price, sale time and whether the order was canceled. A settled line is deleted 180 days after the sale, one the seller still has to check stays until they do, and disconnecting deletes them all. A sale recorded in Inventory stays there.",
     disclosures: [{ sectionId: sourcesSection, requiredTokens: ["ebay", "order", "quantity", "buyer", "sku", "hash"] }],
+  },
+  {
+    factId: "ebay-order-shipped",
+    classification: { noticeBoundary: "consumer-notice", factFamily: "connected-seller-account" },
+    inventorySubject: "ebay-order-shipped",
+    evidenceRefs: pilotEvidenceRefs("ebay-order-shipped"),
+    factualSummary:
+      "When a seller marks a package holding an eBay order shipped, Channels sends eBay the order's line items and quantities, the carrier, the tracking number and the ship time through eBay's Fulfillment API. It first reads the shipments eBay already lists for the order and keeps nothing from them. Channels keeps the order ID, carrier, tracking number and ship time as part of the order's shipping history, without the buyer's name or address.",
+    disclosures: [{ sectionId: recipientsSection, requiredTokens: ["ebay", "carrier", "trackingNumber", "ship"] }],
   },
   {
     factId: "ebay-order-shipping",

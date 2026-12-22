@@ -19,7 +19,7 @@
   "ebay.allows.inventory_read": "Read your eBay inventory",
   "ebay.allows.inventory": "Read and update your eBay inventory and listings",
   "ebay.allows.listings": "See all your active listings, so nothing is listed twice",
-  "ebay.allows.orders": "See your eBay orders, so an item sold there leaves your stock here",
+  "ebay.allows.orders": "See your eBay orders, so an item sold there leaves your stock here, and mark them shipped",
   "ebay.permissions": "Exact eBay permissions",
   "ebay.stays_paused": "Renewing access doesn’t resume a paused connection.",
   "ebay.connect": "Continue to eBay",
