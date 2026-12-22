@@ -2062,6 +2062,37 @@ describe("sealed products recorded before their name was part of the merge ident
     ).rejects.toThrow(/terminal/i);
     expect(streamSnapshot(harness)).toEqual(before);
   });
+
+  it("gives a held candidate to only one of two products that share a display name", async () => {
+    const [first, second] = sealed;
+    const harness = createPersistenceHarness([first!]);
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    const heldId = await seedUnnamedCandidate(harness, [first!]);
+
+    // The held record can no longer be matched, so only the printed name says which product continues it.
+    const sameName = { ...second!, normalized: first!.normalized };
+    const otherPrint = {
+      ...observationRow("obs_sealed_other_print", "product:other-print"),
+      normalized: {
+        ...first!.normalized,
+        mergeIdentity: { ...first!.normalized.mergeIdentity, printedProductName: "Booster Pack (Retail)" },
+      },
+    };
+    harness.rows.splice(0, harness.rows.length, { ...first!, status: "rejected" }, sameName, otherPrint);
+    await runtime.persistCatalogMergeCandidatesFromObservations([sameName, otherPrint], context, {
+      preserveTerminalProviderReplays: true,
+    });
+
+    const states = harness.states();
+    expect(states).toHaveLength(2);
+    expect(
+      states.find((state) => state.id === heldId)!.snapshot!.membership.map((member) => member.observationId),
+    ).toEqual([sameName.observation_id]);
+    expectNoDuplicateMembers(harness);
+  });
 });
 
 describe("YGOPRODeck per-print re-key against reviewed whole-set candidates (#12660)", () => {

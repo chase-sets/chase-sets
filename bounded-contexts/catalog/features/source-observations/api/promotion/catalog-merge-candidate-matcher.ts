@@ -240,7 +240,10 @@ function toMatchableObservation(
     match: {
       row,
       identity,
-      identityFingerprint: fingerprintIdentity(identity, distinguishingSealedProductName(row.normalized, identity)),
+      identityFingerprint: catalogMergeCandidateFingerprint(
+        identity,
+        distinguishingSealedProductName(row.normalized, identity),
+      ),
       externalCatalogItemReferences: normalizeExternalCatalogItemReferences(
         row.normalized.externalCatalogItemReferences,
       ),
@@ -698,7 +701,11 @@ function distinguishingSealedProductName(
   return stringFact(normalized.mergeIdentity?.printedProductName) ?? stringFact(normalized.name);
 }
 
-function fingerprintIdentity(identity: CatalogMergeCandidateIdentity, productName: string | null): string {
+/** Without a product name this is the fingerprint every identity had before sealed products were told apart by name. */
+export function catalogMergeCandidateFingerprint(
+  identity: CatalogMergeCandidateIdentity,
+  productName: string | null,
+): string {
   return `sha256:${hashJson({
     scopeRecordId: identity.scopeRecordId,
     collectorNumber: canonicalText(identity.collectorNumber),
@@ -708,11 +715,6 @@ function fingerprintIdentity(identity: CatalogMergeCandidateIdentity, productNam
     barcode: canonicalText(identity.barcode),
     ...(productName ? { productName: canonicalText(productName) } : {}),
   })}`;
-}
-
-/** The fingerprint an identity had before sealed products were told apart by name. */
-export function unnamedCatalogMergeCandidateFingerprint(identity: CatalogMergeCandidateIdentity): string {
-  return fingerprintIdentity(identity, null);
 }
 
 /** The stream ID a matcher-generated candidate takes for its identity fingerprint. */

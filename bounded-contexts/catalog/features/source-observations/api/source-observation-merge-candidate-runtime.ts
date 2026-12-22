@@ -30,8 +30,8 @@ import {
 } from "../read-model/queries";
 import {
   buildCatalogMergeCandidatesFromObservations,
+  catalogMergeCandidateFingerprint,
   catalogMergeCandidateIdForFingerprint,
-  unnamedCatalogMergeCandidateFingerprint,
   type CatalogMergeCandidateMatchBatch,
 } from "./promotion/catalog-merge-candidate-matcher";
 import { listAcceptedProviderScopeMappingsForProviders } from "../../provider-scope-mapping/read-model/queries";
@@ -906,7 +906,7 @@ type LoadedCandidateStates = ReadonlyMap<string, Readonly<{ state: CatalogMergeC
  * whatever its review status, and are not a re-key that could refuse the whole scope. An import that
  * brings none of its members still finds it by name, so a second provider's record of a promoted
  * product does not start another candidate. A candidate whose members now belong to several products
- * is left to the re-key rules.
+ * is left to the re-key rules, and two products that would continue one candidate refuse before any write.
  */
 function continueUnnamedCandidates(
   batch: CatalogMergeCandidateMatchBatch,
@@ -928,7 +928,7 @@ function continueUnnamedCandidates(
     }
   }
   const candidates = batch.candidates.map((candidate) => {
-    const identityFingerprint = unnamedCatalogMergeCandidateFingerprint(candidate.snapshot.identity);
+    const identityFingerprint = catalogMergeCandidateFingerprint(candidate.snapshot.identity, null);
     if (candidate.snapshot.identityFingerprint === identityFingerprint) {
       return candidate;
     }
@@ -936,10 +936,13 @@ function continueUnnamedCandidates(
     const owners = new Set(
       held.flatMap(({ membership }) => membership.flatMap((member) => ownerByMember.get(member.observationId) ?? [])),
     );
-    const name = productName(candidate.snapshot);
     const sameProduct =
       owners.size === 0
-        ? name !== null && held.some((snapshot) => productName(snapshot) === name)
+        ? held.some(
+            ({ identity, proposedCatalogItemFacts: { name } }) =>
+              typeof name === "string" &&
+              catalogMergeCandidateFingerprint(identity, name) === candidate.snapshot.identityFingerprint,
+          )
         : owners.size === 1 && owners.has(candidate.candidateId);
     return sameProduct
       ? {
@@ -948,12 +951,8 @@ function continueUnnamedCandidates(
         }
       : candidate;
   });
+  assertUniqueCandidateIds(candidates);
   return { ...batch, candidates: candidates.sort((left, right) => left.candidateId.localeCompare(right.candidateId)) };
-}
-
-function productName(snapshot: CatalogMergeCandidateReviewSnapshot): string | null {
-  const { name } = snapshot.proposedCatalogItemFacts;
-  return typeof name === "string" ? name.trim().toLowerCase() || null : null;
 }
 
 /**
