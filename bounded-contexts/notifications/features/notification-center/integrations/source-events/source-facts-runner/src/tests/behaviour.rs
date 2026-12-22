@@ -441,7 +441,7 @@ fn an_attention_request_tells_an_operator() {
         "ruleVersion": 2,
         "priority": "high",
         "rating": 1,
-        "adminHref": "/customer-feedback/attention?caseId=case_1",
+        "adminHref": "/support/customer-feedback/attention?caseId=case_1",
     });
     let message = feedback(ATTENTION_REQUESTED, payload).unwrap().unwrap();
     assert_eq!(
@@ -450,7 +450,7 @@ fn an_attention_request_tells_an_operator() {
     );
     assert_eq!(
         message.channels[0].json,
-        r#"{"channel":"web","recipient":{"userId":"usr_1"},"actionHref":"/customer-feedback/attention?caseId=case_1"}"#
+        r#"{"channel":"web","recipient":{"userId":"usr_1"},"actionHref":"/support/customer-feedback/attention?caseId=case_1"}"#
     );
     assert_eq!(data(&message)["sourceTenantId"], json!("tnt_1"));
     let json: Value = serde_json::from_str(&message.json("c")).unwrap();
@@ -470,7 +470,7 @@ fn an_attention_request_tells_an_operator() {
 
 #[test]
 fn an_attention_link_is_the_queues_own_or_refused() {
-    let queue = "/customer-feedback/attention";
+    let queue = "/support/customer-feedback/attention";
     let link = |href: &str| attention_link(Some(&json!(href)));
     for (href, built) in [
         (queue.to_owned(), queue.to_owned()),
@@ -487,6 +487,7 @@ fn an_attention_link_is_the_queues_own_or_refused() {
         String::new(),
         "/customer-feedback".to_owned(),
         format!("{queue}/x"),
+        "/customer-feedback/attention".to_owned(),
         format!("{queue}?caseId="),
         format!("{queue}?caseId=a&caseId=b"),
         format!("{queue}?other=a"),

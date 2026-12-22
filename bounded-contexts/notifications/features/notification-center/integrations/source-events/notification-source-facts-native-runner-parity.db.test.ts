@@ -334,7 +334,7 @@ const at = "2026-12-01T10:00:00.000Z";
 const order = "ord_01JABCDEFGHJKMNPQRSTVWXYZ0";
 const shipment = "shp_01jabcdefghjkmnpqrstvwxyz1";
 const kase = "sup_01JABCDEFGHJKMNPQRSTVWXYZ2";
-const queue = "/customer-feedback/attention";
+const queue = "/support/customer-feedback/attention";
 const resolutions = [
   "full-refund",
   "partial-refund",
@@ -665,6 +665,8 @@ const thrown: readonly (readonly [source: Source, facts: readonly Fact[]])[] = [
       attention({ adminHref: undefined }),
       attention({ adminHref: queue + "?caseId=a&caseId=b" }),
       attention({ adminHref: queue + "/case_1" }),
+      // The admin host serves the page under its section.
+      attention({ adminHref: "/customer-feedback/attention" }),
       attention({ adminHref: "https://admin.example.test" + queue }),
       followUp({ recipientAccountId: 7 }),
       digest({ items: null }),

@@ -8,8 +8,9 @@ use crate::{ATTENTION_DIGEST, ATTENTION_REQUESTED, FOLLOW_UP_REQUESTED, REPRICIN
 use chase_sets_projection_runner::{Fact, js, time};
 use serde_json::{Map, Value};
 
-/// The operators' feedback queue, where an attention link leads.
-const ATTENTION_PAGE: &str = "/customer-feedback/attention";
+/// The operators' feedback queue, where an attention link leads. The admin
+/// host serves each contributed route under its section.
+pub(crate) const ATTENTION_PAGE: &str = "/support/customer-feedback/attention";
 const CASE_ID: &str = "caseId";
 /// The link parser refuses a URL above 8192 units, its origin included.
 const LINK_LIMIT: usize = 8000;

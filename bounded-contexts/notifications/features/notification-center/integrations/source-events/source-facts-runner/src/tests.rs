@@ -1,4 +1,5 @@
 use super::*;
+use crate::operations::ATTENTION_PAGE;
 use crate::support::{CASE_SQL, RECORD_CASE_SQL};
 use serde_json::{Value, json};
 
@@ -266,6 +267,11 @@ fn each_link_is_its_owners_one_route() {
         assert_eq!(route["routePath"], json!(path));
         assert_eq!(route["canonicalLink"]["kind"], json!("route-derived"));
         assert_eq!(&route["linkParameters"]["query"], query, "{path}");
+        // Only the admin host prefixes a route, with its section.
+        assert_eq!(
+            route["section"].as_str().map(|section| format!("/{section}/{path}")),
+            (path == "customer-feedback/attention").then(|| ATTENTION_PAGE.to_owned())
+        );
     }
 }
 
