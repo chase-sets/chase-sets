@@ -147,7 +147,13 @@ pub fn BatchDocumentsPage<'a>(t: Pilot, c: ChannelsMsg, documents: &'a Documents
                                         if let Some(package_id) = &slip.package_id {
                                             <div class={PackageActions}>
                                                 if slip.shipped {
-                                                    <ShippedPackage t={t} c={c} batch={&documents.attempt} package={package_id} slip={slip} />
+                                                    <ShippedPackage
+                                                        t={t}
+                                                        c={c}
+                                                        batch={&documents.attempt}
+                                                        package={package_id}
+                                                        slip={slip}
+                                                    />
                                                 } else if slip.packing_state.as_deref() == Some("packed") {
                                                     <span class={Muted}>{t.postage_package_packed()}</span>
                                                     <form
