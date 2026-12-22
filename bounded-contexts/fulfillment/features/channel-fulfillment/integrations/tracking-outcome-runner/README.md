@@ -30,8 +30,8 @@ What does not fit is treated as the incumbent treats it:
 
 - A report that matches no dispatch yet, or whose package cannot be read, is
   transient. The group stalls on it and quarantines nothing.
-- Orders on a dispatch that are no list or start with a null, and a gap in the
-  package's versions, quarantine the report's stream.
+- Orders on a dispatch that are no list or hold a null before the reported order,
+  and a gap in the package's versions, quarantine the report's stream.
 
 The incumbent registers this as a projection whose handler appends, not as a
 reaction. The group therefore signals (`Projection::SIGNALS`) and applies up to
@@ -48,6 +48,9 @@ shared runner's `postgres::append`.
   incumbent would name a stream after JavaScript's rendering of it.
 - A package's stream that moves between the read and the append is transient on
   both sides. Here the same pass applies the report again over the moved stream.
+- A package fact the driver cannot convert, such as a number beyond a double,
+  quarantines the report here. The incumbent reads that number as `Infinity`. The
+  event store's own append stores no such fact.
 - The commit notification for the wake relay is sent only when the worker says
   its own Fulfillment event store would send one, which today it does not. The
   host takes that decision beside the group's socket as
