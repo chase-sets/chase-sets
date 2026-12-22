@@ -157,7 +157,9 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   }
   // The queue pages and the realtime outbox each fact's invalidation writes.
   for (const target of [native, inc])
-    await target.query(composeModuleSchemaSql({ schemaSql: [reportedContentSchemaSql, realtimeOutboxSchemaSql].join("\n\n") }));
+    await target.query(
+      composeModuleSchemaSql({ schemaSql: [reportedContentSchemaSql, realtimeOutboxSchemaSql].join("\n\n") }),
+    );
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
   // A pass inserts, reads and updates its pages and writes the realtime outbox; replay-only recovery truncates nothing.
   await native.query(`GRANT SELECT,INSERT,UPDATE ON platform_operations_reported_content_queue_pages TO reported_target_writer;
@@ -496,7 +498,9 @@ it.skipIf(!config)(
         return targets.map((id) => {
           const page = stored.find((p) => p.target_id === id);
           return page
-            ? [page.status, page.severity, page.policy_code, page.response_open, page.report_count].map(String).join(":")
+            ? [page.status, page.severity, page.policy_code, page.response_open, page.report_count]
+                .map(String)
+                .join(":")
             : "absent";
         });
       };
@@ -641,7 +645,10 @@ it.skipIf(!config)(
         note("o", await probe());
         await ts();
         await parity();
-        note("o-listings", (await states("lst_r0", "lst_r1", "lst_r2", "lst_r3", "lst_u1", "lst_u2", "lst_u4")).join(" "));
+        note(
+          "o-listings",
+          (await states("lst_r0", "lst_r1", "lst_r2", "lst_r3", "lst_u1", "lst_u2", "lst_u4")).join(" "),
+        );
         note("o-reviews", (await states(...reviewActions.map((_, i) => "rev_" + String(i)))).join(" "));
         note("o-profiles", (await states(...profileActions.map((_, i) => seller(i)))).join(" "));
         note("o-early", (await states("lst_b1", "lst_b2", "lst_b3")).join(" "));
@@ -659,7 +666,10 @@ it.skipIf(!config)(
         note("n", await probe());
         await ts();
         await parity();
-        note("n-states", (await states("lst_b1", "lst_b2", "lst_b3", "lst_r0", "lst_r1", "lst_r2", "lst_r3")).join(" "));
+        note(
+          "n-states",
+          (await states("lst_b1", "lst_b2", "lst_b3", "lst_r0", "lst_r1", "lst_r2", "lst_r3")).join(" "),
+        );
         note("n-times", JSON.stringify([await times("lst_b3"), await times("lst_r0")]));
         console.info("n: late reports reopen or stay closed");
 
@@ -680,7 +690,10 @@ it.skipIf(!config)(
         note("w-late", await probe());
         await ts();
         await parity();
-        note("w-states", (await states("lst_30_1", "lst_30_3", "lst_31_3", "lst_32_3", "lst_33_1", "lst_33_3")).join(" "));
+        note(
+          "w-states",
+          (await states("lst_30_1", "lst_30_3", "lst_31_3", "lst_32_3", "lst_33_1", "lst_33_3")).join(" "),
+        );
         console.info("w: an owner's earlier dispositions");
 
         // Hand the group's leased checkpoints to the incumbent on the native target and back.
@@ -836,4 +849,63 @@ it.skipIf(!config)(
 // Each member's receipt is checkpoint:processed:blocked in member order; their positions start at 1, 1001 and 2001, so
 // each checkpoint shows the source its member read. A target's state is status:severity:policy code:open:reports, and
 // its times are the response's start, acknowledgement, acknowledgement deadline and disposition deadline.
-const RECEIPTS = ["UNPINNED"];
+const RECEIPTS = [
+  "empty=applied 0:0:0 0:0:0 0:0:0",
+  "a=applied 7:7:0 1031:31:0 0:0:0",
+  "a-profiles=needs-review:high:null:true:1 needs-review:high:null:true:1 needs-review:high:null:true:1 needs-review:critical:null:true:1 needs-review:critical:null:true:1 needs-review:standard:null:true:1 needs-review:standard:null:true:1",
+  "a-listings=needs-review:standard:null:true:1 needs-review:standard:null:true:1 needs-review:standard:null:true:1 needs-review:standard:null:true:1 needs-review:high:null:true:1 needs-review:critical:null:true:1 needs-review:standard:null:true:1 needs-review:critical:policy-incomplete:true:1 needs-review:critical:policy-incomplete:true:1",
+  "a-merged=needs-review:standard:null:true:3 needs-review:standard:null:true:1",
+  "a-unlisted=auto-unlisted:standard:null:true:1 auto-unlisted:standard:null:true:1 auto-unlisted:standard:null:true:1 manually-unlisted:standard:null:false:1 absent",
+  'a-lst_d1=["2026-11-26T15:00:00+00:00",null,"2026-11-27T19:00:00+00:00","2026-11-27T15:00:00+00:00"]',
+  'a-lst_d2=["2026-11-21T18:30:00.5+00:00",null,"2026-11-23T19:00:00+00:00","2026-11-22T18:30:00.5+00:00"]',
+  'a-lst_d3=["2026-10-31T06:30:00.25+00:00",null,"2026-11-02T19:00:00+00:00","2026-11-01T06:30:00.25+00:00"]',
+  'a-lst_d4=["2026-03-07T08:30:00+00:00",null,null,null]',
+  'a-lst_d5=["2027-12-31T15:00:00+00:00",null,"2028-01-03T19:00:00+00:00","2028-01-01T15:00:00+00:00"]',
+  'a-lst_d6=["1969-12-31T23:59:59.999+00:00",null,null,null]',
+  'a-lst_d7=["2028-02-29T10:14:59.999+00:00",null,"2028-02-29T19:00:00+00:00","2028-03-01T10:14:59.999+00:00"]',
+  "o=applied 7:0:0 1037:6:0 2025:25:0",
+  "o-listings=dismissed:standard:null:false:1 seller-contact-requested:standard:null:false:1 manually-unlisted:standard:null:false:1 suspension-escalated:standard:null:false:1 auto-unlisted:standard:null:false:1 dismissed:standard:null:false:1 manually-unlisted:standard:null:false:1",
+  "o-reviews=dismissed:standard:null:false:1 seller-contact-requested:standard:null:false:1 review-withdrawn:standard:null:false:1 review-feedback-redacted:standard:null:false:1 review-reply-withdrawn:standard:null:false:1 suspension-escalated:standard:null:false:1",
+  "o-profiles=dismissed:high:null:false:1 account-contact-requested:high:null:false:1 profile-display-name-redacted:high:null:false:1 suspension-escalated:critical:null:false:1",
+  "o-early=dismissed:null:null:true:0 dismissed:null:null:true:0 needs-review:null:null:true:0",
+  'o-acknowledged=[["2026-11-16T15:00:00+00:00","2026-11-16T16:00:00.25+00:00",null,"2026-11-17T15:00:00+00:00"],["2026-11-16T15:00:00+00:00",null,"2026-11-16T16:00:00+00:00","2026-11-16T19:00:00+00:00"]]',
+  "n=applied 7:0:0 1046:9:0 2025:0:0",
+  "n-states=dismissed:standard:null:false:1 needs-review:standard:null:true:1 needs-review:standard:null:true:1 needs-review:standard:null:true:2 manually-unlisted:standard:null:false:2 manually-unlisted:standard:null:false:2 needs-review:standard:null:true:2",
+  'n-times=[["2026-11-16T15:00:00+00:00","2026-11-16T15:30:00+00:00",null,"2026-11-18T23:00:00+00:00"],["2026-11-18T15:00:00+00:00",null,"2026-11-18T23:00:00+00:00","2026-11-20T23:00:00+00:00"]]',
+  "w=applied 7:0:0 1054:8:0 2031:6:0",
+  "w-late=applied 7:0:0 1058:4:0 2033:2:0",
+  "w-states=seller-contact-requested:standard:null:false:1 needs-review:high:null:true:1 needs-review:standard:null:true:1 needs-review:standard:null:true:1 manually-unlisted:standard:null:false:1 needs-review:high:null:true:1",
+  "b-incumbent=3",
+  "b-native=applied 9:1:0 1060:1:0 2035:1:0",
+  "s-setup=applied 9:0:0 1061:1:0 2035:0:0",
+  "s-array=page refused",
+  "s-handback=1",
+  "s-after=applied 9:0:0 1062:0:0 2035:0:0",
+  "s-start=page refused",
+  "s-handback=1",
+  "s-after=applied 9:0:0 1063:0:0 2035:0:0",
+  "s-time=page refused",
+  "s-handback=1",
+  "s-after=applied 9:0:0 1063:0:0 2036:0:0",
+  's-times=[["2026-11-16T15:00:00+00:00","2026-11-16T16:00:00+00:00",null,"2026-11-18T23:00:00+00:00"],["1999-05-05T12:00:00+00:00",null,"1999-05-05T22:00:00+00:00","1999-05-07T22:00:00+00:00"]]',
+  "f-steps=reset,completed 9:9:0 1063:60:0 2036:35:0",
+  "f-incumbent=completed",
+  "f-current=current",
+  "f-after=applied 9:0:0 1063:0:0 2036:0:0",
+  "g-steps=reset,completed 9:9:0 1063:60:0 2036:35:0",
+  "g-after=applied 9:0:0 1063:0:0 2036:0:0",
+  "c=applied 9:0:0 1063:0:0 2040:4:2",
+  "e=applied 9:0:0 1068:5:3",
+  "i=applied 12:3:1",
+  'i-blocked=[["reported-content-queue-projection:identity:v1",1],["reported-content-queue-projection:marketplace:v1",1],["reported-content-queue-projection:marketplace:v1",0],["reported-content-queue-projection:marketplace:v1",0],["reported-content-queue-projection:platform-operations:v1",1],["reported-content-queue-projection:platform-operations:v1",0]]',
+  "r-retry=still blocked",
+  "r-retry=still blocked",
+  "r-retry=still blocked",
+  "r-retry-none=already resolved",
+  "r-retry-foreign=retry refused",
+  "r-retry-incumbent=still-blocked",
+  "r-retry-incumbent=still-blocked",
+  "r-retry-incumbent=still-blocked",
+  "h-steps=reset,recovery stalled",
+  "h-incumbent=Projection group 'platform-operations.reported-content-queue-projection' cannot complete rebuild with blocked streams.",
+];
