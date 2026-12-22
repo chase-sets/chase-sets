@@ -312,6 +312,12 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "inventory",
     reaction: true,
   }),
+  "measure-publish": Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-product-measure-resolution",
+    sourceContextName: "catalog",
+    reaction: true,
+  }),
   // Both signal: the end of an Open Order appends its seller's capacity crossing.
   "order-page": Object.freeze({
     targetContextName: "ordering",
