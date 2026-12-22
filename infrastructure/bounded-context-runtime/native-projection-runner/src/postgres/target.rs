@@ -78,6 +78,10 @@ impl<'a, P: Projection> Target<'a, P> {
         {
             return Err(Error::Identity);
         }
+        // An incomplete cascade would run its event's command again.
+        if P::SIGNALS && (P::REACTION || !matches!(P::REPLAY.cascades, Cascades::Disabled)) {
+            return Err(Error::Identity);
+        }
         let generation = Self::generation(&session, &generation_sql, started_at.as_deref()).await?;
         Ok(Self {
             session,
@@ -370,7 +374,8 @@ impl<'a, P: Projection> Target<'a, P> {
         )
         .with_allowance(allowance)
         .with_source(self.source.map(|s| (s, row)))
-        .reacting(P::REACTION);
+        .reacting(P::REACTION)
+        .signalling(P::SIGNALS);
         let applied = self.projection.apply(&mut handler, row).await;
         let refreshed = handler.refreshed();
         // A fact that applies clears nothing: the facts before a page's first

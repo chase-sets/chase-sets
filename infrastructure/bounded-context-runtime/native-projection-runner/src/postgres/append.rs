@@ -1,9 +1,9 @@
-//! What a reaction's command does through the incumbent's aggregate repository:
-//! read one complete stream of the target context, then append the events it
-//! decided at the version it read. Both run on the group's own target
-//! transaction, as the incumbent's projection-aware pool runs them in a
-//! savepoint of it, so the events, the ledger row that records their positions
-//! and the checkpoint commit or roll back together.
+//! What the command of a reaction, or of a projection that signals, does through
+//! the incumbent's aggregate repository: read one complete stream of the target
+//! context, then append the events it decided at the version it read. Both run
+//! on the group's own target transaction, as the incumbent's projection-aware
+//! pool runs them in a savepoint of it, so the events, the ledger row and the
+//! checkpoint commit or roll back together.
 //!
 //! Not here: owner predicates, configuration grants and request terminals. A
 //! context whose event store enrols any of those needs them added before a
@@ -56,7 +56,7 @@ pub struct Decided {
     pub payload: Value,
 }
 
-/// The `EventStoreContext` a reaction gives its command: the applied fact's
+/// The `EventStoreContext` a handler gives its command: the applied fact's
 /// tenant, audit and trace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Context {
@@ -98,7 +98,8 @@ impl Handler<'_> {
     /// reads it again and decides again. The incumbent quarantines the source
     /// stream on that race instead.
     ///
-    /// Only a reaction may append: its ledger row records the positions.
+    /// Only a reaction, whose ledger row records the positions, or a projection
+    /// that signals may append.
     pub async fn append(
         &mut self,
         context: &Context,
@@ -106,7 +107,7 @@ impl Handler<'_> {
         loaded: i64,
         events: &[Decided],
     ) -> Result<(), Error> {
-        if !self.reaction() || loaded < 0 {
+        if !self.may_append() || loaded < 0 {
             return Err(Error::State);
         }
         if events.is_empty() {
@@ -189,7 +190,8 @@ impl Handler<'_> {
                 self.rows(NOTIFY, &[&wake]).await?;
             }
         }
-        self.record_appended(positions)
+        self.record_appended(positions);
+        Ok(())
     }
 
     async fn run(&self, sql: &'static str, params: &[&(dyn ToSql + Sync)]) -> Result<u64, Error> {

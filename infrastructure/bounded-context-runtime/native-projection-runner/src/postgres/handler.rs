@@ -166,8 +166,10 @@ pub struct Handler<'a> {
     event: &'a str,
     progress: Option<Progress>,
     /// The positions a reaction appended, for its ledger row. None: a
-    /// projection, which appends nothing and records null.
+    /// projection, which records null whether or not it signals.
     appended: Option<Vec<i64>>,
+    /// Whether a projection's handler may append.
+    signals: bool,
     on_rejection: Option<OnRejection>,
 }
 
@@ -234,6 +236,7 @@ impl<'a> Handler<'a> {
             event,
             progress,
             appended: None,
+            signals: false,
             on_rejection: None,
         }
     }
@@ -244,16 +247,20 @@ impl<'a> Handler<'a> {
         self
     }
 
-    pub(super) fn reaction(&self) -> bool {
-        self.appended.is_some()
+    /// Lets a projection's handler append without recording the positions.
+    pub(super) fn signalling(mut self, signals: bool) -> Self {
+        self.signals = signals;
+        self
     }
 
-    pub(super) fn record_appended(&mut self, positions: Vec<i64>) -> Result<(), Error> {
-        self.appended
-            .as_mut()
-            .ok_or(Error::State)?
-            .extend(positions);
-        Ok(())
+    pub(super) fn may_append(&self) -> bool {
+        self.appended.is_some() || self.signals
+    }
+
+    pub(super) fn record_appended(&mut self, positions: Vec<i64>) {
+        if let Some(appended) = self.appended.as_mut() {
+            appended.extend(positions);
+        }
     }
 
     fn guard(&self) -> Result<(), Error> {

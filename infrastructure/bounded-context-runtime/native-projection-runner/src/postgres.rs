@@ -31,6 +31,11 @@ pub trait Projection {
     /// their positions, an empty list when it appended none. Its `REPLAY` must
     /// have a checkpoint stride of 1 and no cascades.
     const REACTION: bool = false;
+    /// A projection whose handler also signals: it appends events to the target
+    /// context through a command, as a reaction does, but its ledger rows record
+    /// no positions, as the incumbent's do for every projection. It keeps its
+    /// own checkpoint stride and has no cascades. Never set with `REACTION`.
+    const SIGNALS: bool = false;
     fn apply(
         &self,
         handler: &mut Handler<'_>,
@@ -54,6 +59,7 @@ impl<P: Projection> Projection for &P {
     const UNHANDLED: &'static [&'static str] = P::UNHANDLED;
     const ORDER: u32 = P::ORDER;
     const REACTION: bool = P::REACTION;
+    const SIGNALS: bool = P::SIGNALS;
     fn apply(
         &self,
         handler: &mut Handler<'_>,
