@@ -26797,7 +26797,10 @@ async fn ebay_sales_shows_how_far_orders_were_read_and_only_what_the_seller_must
     }
     assert!(!words.contains("Not checked yet") && !words.contains("Renew eBay access to count your sales"), "{words}");
     // Known stock is a link; a line sold during a check asks which it was, any other only Done.
-    assert!(html.contains(r#"href="/account/inventory/items/inv_1""#) && html.contains(r#"href="/account/inventory/items/inv_2""#), "{html}");
+    assert!(
+        html.contains(r#"href="/account/inventory/items/inv_1""#) && html.contains(r#"href="/account/inventory/items/inv_2""#),
+        "{html}"
+    );
     assert_eq!(html.matches(r#"action="/account/channels/ebay/ebay_sold/orders" data-patch"#).count(), 4, "{html}");
     assert_eq!(html.matches(r#"name="outcome" value="record""#).count(), 1, "{html}");
     assert_eq!(html.matches(r#"name="outcome" value="handled""#).count(), 4, "{html}");
@@ -26812,13 +26815,17 @@ async fn ebay_sales_shows_how_far_orders_were_read_and_only_what_the_seller_must
     assert!(!words.contains("Orders to check"), "{words}");
 
     // No access: what it costs and the one button that renews it, asking to list as before.
-    for (id, why) in [("ebay_sold_locked", "see your eBay orders yet"), ("ebay_sold_denied", "eBay stopped sharing your orders")] {
+    for (id, why) in [("ebay_sold_locked", "see your eBay orders yet"), ("ebay_sold_denied", "eBay stopped sharing your orders")]
+    {
         let (_, _, html) = pilot.send(get(&at(id), Some("sales_switcher"))).await;
         let words = text(&html);
         assert!(words.contains("Renew eBay access to count your sales") && words.contains(why), "{id}: {words}");
         assert!(!words.contains("Orders checked up to"), "{id}: {words}");
         let panel = html.split(r#"id="ebay-sales""#).nth(1).unwrap().split("</section>").next().unwrap();
-        assert!(panel.contains(r#"name="intent" value="authorize""#) && panel.contains(r#"name="publication" value="true""#), "{panel}");
+        assert!(
+            panel.contains(r#"name="intent" value="authorize""#) && panel.contains(r#"name="publication" value="true""#),
+            "{panel}"
+        );
         assert!(panel.contains(&format!(r#"name="connectionId" value="{id}""#)), "{panel}");
     }
 }

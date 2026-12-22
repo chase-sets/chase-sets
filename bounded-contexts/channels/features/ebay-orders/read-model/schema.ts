@@ -22,7 +22,7 @@ export const ebayOrderSchemaMigrations: readonly BcSchemaMigration[] = [
   problem text CHECK (problem IN ('access-denied','unavailable','unreadable','too-many-orders')),
   CHECK ((lease_id IS NULL)=(lease_until IS NULL)), CHECK ((failures=0)=(problem IS NULL))
  )`,
-      `CREATE INDEX IF NOT EXISTS channels_ebay_order_reads_due_idx ON channels_ebay_order_reads(due_at)`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS channels_ebay_order_reads_due_idx ON channels_ebay_order_reads(due_at)`,
       // Never holds anything about the buyer.
       `CREATE TABLE IF NOT EXISTS channels_ebay_order_lines (
   connection_id text NOT NULL, order_id text NOT NULL, line_item_id text NOT NULL, account_id text NOT NULL,
@@ -32,7 +32,7 @@ export const ebayOrderSchemaMigrations: readonly BcSchemaMigration[] = [
   detail text, checked_at timestamptz,
   PRIMARY KEY (connection_id, order_id, line_item_id)
  )`,
-      `CREATE INDEX IF NOT EXISTS channels_ebay_order_lines_open_idx ON channels_ebay_order_lines(connection_id,sold_at)
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS channels_ebay_order_lines_open_idx ON channels_ebay_order_lines(connection_id,sold_at)
  WHERE checked_at IS NULL AND (state<>'recorded' OR cancelled OR detail IS NOT NULL)`,
     ],
   },

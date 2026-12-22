@@ -19,7 +19,6 @@ export function ebayOrder(orderId: string, changes: Json & { line?: Json } = {})
         lineItemId: `${orderId}-line`,
         legacyItemId: "123",
         sku: "test",
-        title: "Dragonite",
         quantity: 1,
         lineItemCost: { value: "15.00", currency: "USD" },
         ...line,
