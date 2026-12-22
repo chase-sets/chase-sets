@@ -835,6 +835,12 @@ it.skipIf(!config)(
         await leased(c, "support-shipment-source-setup", (ctx) =>
           rebuildProjectionGroup(incumbent(db, source).group, ctx),
         );
+      // A page that rolls back an append spends positions, which the incumbent
+      // did not.
+      const unspend = () =>
+        native.query(
+          "SELECT setval('event_store_events_global_position_seq',(SELECT max(global_position) FROM event_store_events))",
+        );
       async function parity() {
         const appended = await events(native);
         expect(appended).toEqual(await events(inc));
@@ -1120,10 +1126,7 @@ it.skipIf(!config)(
         await native.query(
           "DROP TRIGGER refuse_completion ON event_subscription_applications; DROP FUNCTION refuse_completion()",
         );
-        // The refused append spent positions, which the incumbent did not.
-        await native.query(
-          "SELECT setval('event_store_events_global_position_seq',(SELECT max(global_position) FROM event_store_events))",
-        );
+        await unspend();
         note("k-again", await probe());
         await ts();
         await parity();
@@ -1147,6 +1150,7 @@ it.skipIf(!config)(
         await intake("t3", { remedyId: 7 });
         note("t-remedy", await probe());
         await correct(parcel("t3"), { remedyId: "rmd_1" });
+        await unspend();
         note("t-corrected", await probe());
         expect(await quarantined()).toEqual([]);
         await ts();
@@ -1233,17 +1237,23 @@ it.skipIf(!config)(
           if (fact === intake) await intake(label, change, change.metadata);
           else await fact(label, change);
         };
-        const size = (await events(native)).length;
         for (let i = 0; i < 150; i++) await generated("u" + i, false);
         note("u", await probe());
         note("u-again", await probe());
         await ts();
         await ts();
         await parity();
-        note(
-          "u-appended",
-          String((await events(native)).filter((event) => event.for_account_id === "acc_s").length > size),
-        );
+        // The three events a generated fact can append, by what caused them.
+        const caused = async (of: RegExp) => {
+          const found: Record<string, number> = {};
+          for (const { stream_id: stream, event_type: type, payload } of await events(native))
+            if (of.test(stream) && /"(?:sourceFactType": "fulfillment\.|causationId": "evt_)/u.test(payload)) {
+              const step = type.slice("support.support-request.".length);
+              found[step] = (found[step] ?? 0) + 1;
+            }
+          return JSON.stringify(found);
+        };
+        note("u-appended", await caused(/-sup_u\d/u));
         note(
           "u-blocked",
           String((await quarantineDetail(native)).blocked.filter((b) => /-u\d/u.test(String(b.stream_id))).length),
@@ -1261,6 +1271,7 @@ it.skipIf(!config)(
         await ts();
         await ts();
         await parity();
+        note("v-appended", await caused(/-sup_v\d/u));
         note(
           "v-blocked",
           String((await quarantineDetail(native)).blocked.filter((b) => /-v\d/u.test(String(b.stream_id))).length),
