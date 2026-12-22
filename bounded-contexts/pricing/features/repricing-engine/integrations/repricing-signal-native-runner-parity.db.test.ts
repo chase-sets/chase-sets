@@ -294,7 +294,9 @@ async function counts(db: PgQueryable) {
   );
   return all(
     db,
-    tables.map(({ name }) => `SELECT '${String(name)}' AS name,count(*)::int AS count FROM "${String(name)}"`).join(" UNION ALL "),
+    tables
+      .map(({ name }) => `SELECT '${String(name)}' AS name,count(*)::int AS count FROM "${String(name)}"`)
+      .join(" UNION ALL "),
   );
 }
 async function ledger(db: PgQueryable) {
@@ -472,7 +474,12 @@ it.skipIf(!config)(
           `SELECT setval('${to}.event_store_events_global_position_seq',last_value,is_called) FROM ${from}.event_store_events_global_position_seq`,
         );
       };
-      const asked = async (label: string, change: string, payload: JsonObject = {}, prefix = "marketplace.listing-") => {
+      const asked = async (
+        label: string,
+        change: string,
+        payload: JsonObject = {},
+        prefix = "marketplace.listing-",
+      ) => {
         const fact = await append("marketplace", prefix + "lst_" + label, "marketplace.listing." + change, payload);
         await mirror();
         return fact;
@@ -895,9 +902,7 @@ it.skipIf(!config)(
         expect(await queuedFor("T")).toHaveLength(1);
         note(
           "d-blocked",
-          JSON.stringify(
-            (await quarantine(native)).blocked.map((b) => [b.stream_id, b.state, b.deferred_event_count]),
-          ),
+          JSON.stringify((await quarantine(native)).blocked.map((b) => [b.stream_id, b.state, b.deferred_event_count])),
         );
         const unnamed = "marketplace.listings-lst_T1";
         note("d-retry", await probe({ retry: unnamed, checkpoint: keys[0] }));
@@ -936,4 +941,42 @@ it.skipIf(!config)(
 );
 
 // Each member's receipt is checkpoint:processed:blocked, Marketplace then Pricing, whose positions start at 1001.
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=applied 0:0:0 0:0:0",
+  "a=applied 11:10:0 1004:4:0",
+  'a-rounds=[["A",30],["B",30],["C",30],["D",30],["E",30],["F",30],["G",30]]',
+  'a-outputs=["[]"]',
+  "b-incumbent=2",
+  "b-native=applied 13:1:0 1006:1:0",
+  "k=applied 17:4:0 1009:3:0",
+  "j=applied 18:1:0 1010:1:0",
+  "p-launch=applied 19:1:0 1010:0:0",
+  "p-now=applied 20:1:0 1010:0:0",
+  "p-refused=applied 21:1:1",
+  "p-retry=still blocked",
+  "p-retry-incumbent=still-blocked",
+  "p-corrected=resolved",
+  "p-corrected-incumbent=resolved",
+  "p-after=applied 21:0:0 1011:1:0",
+  "p-text=page refused",
+  "p-number=applied 22:1:0 1011:0:0",
+  "r=applied 26:4:0 1011:0:0",
+  "r-pending=page refused",
+  "r-settled=applied 27:1:0 1011:0:0",
+  "s-stall=page refused",
+  "s-incumbent=1",
+  "f-steps=reset,completed 27:26:0 1012:12:0",
+  "f-incumbent=completed",
+  "f-queued=12",
+  "f-current=current",
+  "g-steps=reset,completed 27:26:0 1012:12:0",
+  "g-after=applied 27:0:0 1012:0:0",
+  "d=applied 30:3:1",
+  'd-blocked=[["marketplace.listing-lst_P3","resolved",0],["marketplace.listings-lst_T1","blocked",1]]',
+  "d-retry=still blocked",
+  "d-retry-incumbent=still-blocked",
+  "d-retry-none=already resolved",
+  "d-retry-foreign=retry refused",
+  "h-steps=reset,recovery stalled",
+  "h-incumbent=Projection group 'pricing.pricing-repricing-evaluation-reaction' cannot complete rebuild with blocked streams.",
+];

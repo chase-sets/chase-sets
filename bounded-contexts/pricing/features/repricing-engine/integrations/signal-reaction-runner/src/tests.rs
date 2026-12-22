@@ -261,9 +261,7 @@ fn the_incumbent_sources_are_the_ones_ported() {
         assert_eq!((text.len(), fnv(text)), (length, hash), "{name}");
     }
     assert!(JOBS.contains(&format!("tables.notifyChannel ?? \"{JOB_CHANNEL}\"")));
-    assert!(RUNTIME.contains(&format!(
-        "REPRICING_EVALUATION_JOB_KIND = \"{JOB_KIND}\""
-    )));
+    assert!(RUNTIME.contains(&format!("REPRICING_EVALUATION_JOB_KIND = \"{JOB_KIND}\"")));
     assert!(RUNTIME.contains("return `repricing-evaluation:${eventId}`;"));
     assert!(ROUNDS.contains(&format!("ownerPredicateKey(\"{FREEZE_PREDICATE}\"")));
     assert!(POLICY.contains(&format!("policyKey: \"{POLICY_KEY}\"")));
@@ -335,7 +333,10 @@ fn a_changed_ask_signals_its_listing() {
 #[test]
 fn the_engines_own_price_signals_nothing() {
     let source = |source: Value| json!({ "changeSource": source });
-    assert_eq!(told(PRICE_UPDATED, source(json!("repricing-engine"))), Ok(None));
+    assert_eq!(
+        told(PRICE_UPDATED, source(json!("repricing-engine"))),
+        Ok(None)
+    );
     for other in [json!("seller"), json!(null), json!(["repricing-engine"])] {
         assert_eq!(told(PRICE_UPDATED, source(other)), ask("lst_1"));
     }
@@ -391,9 +392,15 @@ fn a_moved_market_price_signals_its_product() {
             },
         }))
     };
-    assert_eq!(told(ESTIMATED, estimate(json!({}))), moved(Some(json!("v7"))));
+    assert_eq!(
+        told(ESTIMATED, estimate(json!({}))),
+        moved(Some(json!("v7")))
+    );
     let mut unversioned = estimate(json!({}));
-    unversioned.as_object_mut().unwrap().remove("estimateVersion");
+    unversioned
+        .as_object_mut()
+        .unwrap()
+        .remove("estimateVersion");
     assert_eq!(told(ESTIMATED, unversioned), moved(None));
     // "===" compares values of one type, and no two lists or objects.
     for (before, now) in [
@@ -405,14 +412,21 @@ fn a_moved_market_price_signals_its_product() {
         (json!({}), json!({})),
     ] {
         let data = estimate(json!({ "previousAmount": before, "amount": now }));
-        assert_eq!(told(ESTIMATED, data), moved(Some(json!("v7"))), "{before} {now}");
+        assert_eq!(
+            told(ESTIMATED, data),
+            moved(Some(json!("v7"))),
+            "{before} {now}"
+        );
     }
     for same in [json!("5.00"), json!(null), json!(true)] {
         let data = estimate(json!({ "previousAmount": same, "amount": same }));
         assert_eq!(told(ESTIMATED, data), Ok(None), "{same}");
     }
     assert_eq!(
-        told(ESTIMATED, estimate(json!({ "previousAmount": 5, "amount": 5.0 }))),
+        told(
+            ESTIMATED,
+            estimate(json!({ "previousAmount": 5, "amount": 5.0 }))
+        ),
         Ok(None)
     );
     // Neither amount stored: undefined equals undefined.

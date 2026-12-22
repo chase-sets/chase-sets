@@ -80,7 +80,14 @@ pub async fn run_group_fenced(
     owner: &str,
 ) -> Result<Option<GroupApplied>, Error> {
     let sources = [marketplace, pricing];
-    postgres::run_group_fenced((CompetingAsks, MarketPrices), &sources, target, control, owner).await
+    postgres::run_group_fenced(
+        (CompetingAsks, MarketPrices),
+        &sources,
+        target,
+        control,
+        owner,
+    )
+    .await
 }
 
 /// One leased step of the group's replay-only reset and replay over both

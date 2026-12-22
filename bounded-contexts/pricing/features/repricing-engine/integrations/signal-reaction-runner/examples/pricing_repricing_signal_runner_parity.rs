@@ -101,15 +101,7 @@ async fn probe(data: Value) -> Option<String> {
     };
     if let Some(request) = request {
         return Some(
-            match recover_group_fenced(
-                marketplace,
-                pricing,
-                target,
-                control,
-                owner,
-                request,
-            )
-            .await
+            match recover_group_fenced(marketplace, pricing, target, control, owner, request).await
             {
                 Ok(None) => "contended".into(),
                 Ok(Some(GroupRecovered { step, .. })) => match step {

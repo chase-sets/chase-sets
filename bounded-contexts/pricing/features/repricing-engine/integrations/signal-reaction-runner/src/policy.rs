@@ -8,7 +8,8 @@ pub const POLICY_KEY: &str = "pricing.repricing-engine";
 
 /// `listActivePolicyDocuments`' candidates in its order. Only the value and
 /// the window are read.
-pub const ACTIVE_SQL: &str = "SELECT value, effective_from, effective_until FROM platform_policy_documents
+pub const ACTIVE_SQL: &str =
+    "SELECT value, effective_from, effective_until FROM platform_policy_documents
      WHERE policy_key = $1
        AND status = 'active'
      ORDER BY effective_from DESC, updated_at DESC, document_id DESC";
