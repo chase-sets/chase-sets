@@ -10,6 +10,7 @@ import {
   createSubscriptionRunner,
   rebuildProjectionGroup,
   resolveModuleProjectionGroups,
+  sortSubscriptionRunners,
   syncProjectionGroup,
 } from "@chase-sets/bounded-context-runtime";
 import {
@@ -176,10 +177,10 @@ function incumbent(target: PgTransactionalPool, sources: Sources) {
     channelConnectionIdentityReader: { resolve: async () => null },
   });
   const matches = pricingModule.buildSubscriptions!(services).filter((s) => s.projectionName === projection);
-  expect(matches.map((s) => s.sourceContextName)).toEqual(members);
-  const runners = matches.map((s) =>
-    createSubscriptionRunner("pricing", target, sources[s.sourceContextName as Member], s),
+  const runners = sortSubscriptionRunners(
+    matches.map((s) => createSubscriptionRunner("pricing", target, sources[s.sourceContextName as Member], s)),
   );
+  expect(runners.map((r) => r.sourceContextName)).toEqual(members);
   expect(runners.map((r) => r.checkpointKey)).toEqual(keys);
   const groups = (pricingModule.projectionGroups ?? []).filter((g) => g.projectionName === projection);
   expect(groups).toHaveLength(1);
