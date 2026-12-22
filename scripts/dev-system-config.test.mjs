@@ -23,6 +23,7 @@ import {
   browserE2eCortenAdminTarget,
   browserE2eCortenMarketplaceTarget,
   browserE2eCortenPublicTarget,
+  resolveBrowserE2ePlatformAdminEnv,
   cortenAdminBinaryPath,
   cortenPublicBinaryPath,
   cortenMarketplaceBinaryPath,
@@ -265,6 +266,19 @@ describe("dev system target env overrides", () => {
     }
   });
 
+  it("derives isolated platform-admin credentials and IDs per Corten admin shard", () => {
+    expect(resolveBrowserE2ePlatformAdminEnv({})).toEqual(browserE2ePlatformAdminEnv);
+    expect(resolveBrowserE2ePlatformAdminEnv({ BROWSER_E2E_ADMIN_SHARD: "2" })).toEqual({
+      PLATFORM_ADMIN_EMAIL: "browser-e2e-platform-admin-s2@chasesets.test",
+      PLATFORM_ADMIN_PASSWORD: "browser-e2e-platform-admin-password-s2",
+      PLATFORM_ADMIN_USER_ID: "usr_browser_e2e_s2",
+      PLATFORM_ADMIN_ACCOUNT_ID: "acc_browser_e2e_s2",
+      PLATFORM_ADMIN_MEMBERSHIP_ID: "mbr_browser_e2e_s2",
+      PLATFORM_ADMIN_CREDENTIAL_ID: "crd_browser_e2e_s2",
+    });
+    expect(resolveBrowserE2ePlatformAdminEnv({ BROWSER_E2E_ADMIN_SHARD: "0" })).toEqual(browserE2ePlatformAdminEnv);
+  });
+
   it("serves admin from the Corten pilot's admin binary behind an ingress on the admin port, with the API's internal capability", () => {
     expect(resolveBrowserE2eSystemTarget({ CHASE_SETS_BROWSER_E2E_SYSTEM: "corten-admin" })).toBe(
       browserE2eCortenAdminTarget,
@@ -291,6 +305,18 @@ describe("dev system target env overrides", () => {
     expect(api.env.PLATFORM_INTERNAL_AUTH_SECRET).toBe(admin.env.PLATFORM_INTERNAL_AUTH_SECRET);
     expect(api.env.PLATFORM_INTERNAL_AUTH_SECRET).toMatch(/\S/);
     expect(api.env.CHASE_SETS_TRUST_FORWARDED_HEADERS).toBe("true");
+    const [shardedApi] = applyDevTargetEnvOverrides(browserE2eCortenAdminTarget, processes, {
+      ci: true,
+      environment: { BROWSER_E2E_ADMIN_SHARD: "2" },
+      platform: "linux",
+    });
+    expect(shardedApi.env).toEqual(
+      expect.objectContaining({
+        PLATFORM_ADMIN_EMAIL: "browser-e2e-platform-admin-s2@chasesets.test",
+        PLATFORM_ADMIN_USER_ID: "usr_browser_e2e_s2",
+        PLATFORM_ADMIN_ACCOUNT_ID: "acc_browser_e2e_s2",
+      }),
+    );
     expect(admin).toEqual({
       name: "admin-web",
       command: cortenAdminBinaryPath({}, "linux"),

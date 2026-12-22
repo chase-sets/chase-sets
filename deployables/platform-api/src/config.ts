@@ -196,6 +196,10 @@ export type PlatformApiPlatformAdminConfig = Readonly<{
   password: string;
   displayName: string;
   accountName: string;
+  userId?: string;
+  accountId?: string;
+  membershipId?: string;
+  credentialId?: string;
 }>;
 
 export type PlatformApiPoolConfig = PlatformPoolConfig;
@@ -577,11 +581,20 @@ function loadPlatformAdminConfig(): PlatformApiPlatformAdminConfig | null {
     throw new Error("PLATFORM_ADMIN_EMAIL and PLATFORM_ADMIN_PASSWORD must be configured together.");
   }
 
+  const userId = getOptionalEnv("PLATFORM_ADMIN_USER_ID");
+  const accountId = getOptionalEnv("PLATFORM_ADMIN_ACCOUNT_ID");
+  const membershipId = getOptionalEnv("PLATFORM_ADMIN_MEMBERSHIP_ID");
+  const credentialId = getOptionalEnv("PLATFORM_ADMIN_CREDENTIAL_ID");
+
   return {
     email,
     password,
     displayName: getOptionalEnv("PLATFORM_ADMIN_DISPLAY_NAME") ?? "Platform Admin",
     accountName: getOptionalEnv("PLATFORM_ADMIN_ACCOUNT_NAME") ?? "Chase Sets Platform",
+    ...(userId ? { userId } : {}),
+    ...(accountId ? { accountId } : {}),
+    ...(membershipId ? { membershipId } : {}),
+    ...(credentialId ? { credentialId } : {}),
   };
 }
 

@@ -76,7 +76,7 @@ function expectControlledCatalogAuthoringStreamProbe(path: string, result: Catal
     return;
   }
 
-  expect([401, 403, 404, 429, 503], `${path} should return a controlled JSON response`).toContain(result.status);
+  expect([401, 403, 404], `${path} should return a controlled JSON response`).toContain(result.status);
   expect(result.contentType, `${path} should not return host HTML`).toContain("application/json");
   expect(result.textStart, `${path} should not return an HTML fallback`).not.toMatch(/<!doctype html|<html/i);
   expect(() => JSON.parse(result.textStart || "{}"), `${path} should return JSON`).not.toThrow();
