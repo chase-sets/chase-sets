@@ -68,16 +68,19 @@ async function loadPlatform(answer: (request: Request) => Response) {
   vi.stubEnv("VITE_PLATFORM_API_URL", "https://marketplace.staging.chasesets.com");
   vi.stubEnv("VITE_CONNECTOR_CLIENT_ID", "cc_client_synthetic");
   await import("../src/platform-background");
-  const poll = () => {
-    for (const listener of fixture.chrome.alarms.onAlarm.listeners) void listener({ name: "catalog-observation-poll" });
-  };
+  // The seller connector shares this worker and answers alarms only once its boot has restricted storage.
+  await vi.waitFor(() => expect(fixture.calls).toContain("local:trusted"));
+  const poll = () =>
+    Promise.all(
+      fixture.chrome.alarms.onAlarm.listeners.map((listener) => listener({ name: "catalog-observation-poll" })),
+    );
   return { sent, poll };
 }
 
 describe("platform-catalog-poll", () => {
   it("asks the paired admin host for catalog work on the poll alarm", async () => {
     const { sent, poll } = await loadPlatform(() => Response.json({ contractVersion: 2, request: null }));
-    poll();
+    await poll();
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({
       url: `${adminOrigin}${operatorPath}/observation-requests/current?version=2`,
@@ -101,7 +104,7 @@ describe("platform-catalog-poll", () => {
           })
         : Response.json({ outcome: "recorded" });
     });
-    poll();
+    await poll();
     await vi.waitFor(() => expect(sent).toHaveLength(3));
     expect(sent.map(({ url }) => url)).toEqual([
       `${adminOrigin}${operatorPath}/observation-requests/current?version=2`,
