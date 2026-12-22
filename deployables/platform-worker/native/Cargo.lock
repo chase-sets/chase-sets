@@ -2111,6 +2111,7 @@ dependencies = [
  "chase-sets-support-request-email-runner",
  "chase-sets-support-request-page-runner",
  "chase-sets-support-return-label-runner",
+ "chase-sets-support-shipment-source-runner",
  "getrandom 0.4.4",
  "libc",
  "serde_json",
@@ -2594,6 +2595,19 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-support-shipment-source-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "chase-sets-support-request-page-runner",
  "serde_json",
  "tokio",
  "tokio-postgres",

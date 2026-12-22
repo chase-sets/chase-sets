@@ -1806,6 +1806,7 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
     use chase_sets_settlement_coverage_command_runner as coverage;
     use chase_sets_settlement_payout_hold_migration_runner as reviews;
     use chase_sets_settlement_support_hold_facts_runner as holds;
+    use chase_sets_support_shipment_source_runner as shipments;
     let signalling: Vec<_> = shared::GROUPS.iter().filter(|g| g.signals).collect();
     let expected = [
         (
@@ -1878,6 +1879,13 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             &["FULFILLMENT", "INVENTORY"][..],
             "",
         ),
+        (
+            "shipment-source",
+            &shipments::REPLAY,
+            &[][..],
+            &["FULFILLMENT", "PLATFORM_OPERATIONS"][..],
+            "",
+        ),
     ];
     assert_eq!(signalling.len(), expected.len());
     for (group, (name, replay, streams, contexts, attested)) in signalling.into_iter().zip(expected)
@@ -1915,9 +1923,10 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             fingerprint("build-1", group.replay, &setting, &binding).unwrap(),
             format!(
                 "fingerprint v1 build=build-1 source={source} target={target} \
-                 subscription={}@1 projection={}@1 checkpoint={} lease={} events={} {attested}{read}{}\
+                 subscription={}@{} projection={}@1 checkpoint={} lease={} events={} {attested}{read}{}\
                  control=control_db.control.control_role@localhost:5433\n",
                 replay.subscription,
+                replay.version,
                 replay.projection,
                 replay.checkpoint,
                 replay.lease,

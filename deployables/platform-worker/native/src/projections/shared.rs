@@ -313,6 +313,9 @@ groups! {
         group: Intake, replay: INTAKE_REPLAY,
         signals: RecoveredIntake,
         streams: &[];
+    "shipment-source" => chase_sets_support_shipment_source_runner,
+        signals: ShipmentSources,
+        streams: &[];
     "economics" => chase_sets_pricing_economics_override_runner,
         streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;
     "forecast-ledger" => chase_sets_pricing_forecast_ledger_runner,
