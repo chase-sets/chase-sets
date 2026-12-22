@@ -29,6 +29,8 @@ type LabelPurchase = Readonly<{
  * money when one was abandoned. A label bought after its hold expired is still charged.
  */
 const LABEL_HOLD_TTL_MS = 24 * 60 * 60 * 1000;
+/** A hold with less time left than this could be returned while its label is bought, so it is replaced. */
+const LABEL_HOLD_MIN_LEFT_MS = 60 * 60 * 1000;
 
 const holdId = (purchase: LabelPurchase) => `hold_channel_label_${purchase.operationId}`;
 const entryId = (purchase: LabelPurchase) => `led_channel_label_${purchase.operationId}` as LedgerEntryId;
@@ -58,12 +60,22 @@ export function createChannelLabelFunding(
       };
     },
     /**
-     * Holds the full price. A hold that expired is replaced by a new one, so a purchase is only ever
-     * made on money held for it. One whose money was returned or charged is never funded again.
+     * Holds the full price. A hold that expired, or is about to, is replaced by a new one, so a
+     * purchase is only ever made on money that stays held while it is made. One whose money was
+     * returned or charged is never funded again.
      */
     async reserve(purchase: LabelPurchase): Promise<"held" | "insufficient" | "unavailable"> {
       const placedAt = now();
-      const state = await wallets.loadWalletState(purchase.sellerAccountId as AccountId);
+      const accountId = purchase.sellerAccountId as AccountId;
+      let state = await wallets.loadWalletState(accountId);
+      const ending = activeHoldOf(state, purchase);
+      if (ending?.expiresAt && Date.parse(ending.expiresAt) < placedAt.getTime() + LABEL_HOLD_MIN_LEFT_MS) {
+        await wallets.releaseSpendHold(
+          { accountId, holdId: ending.holdId, reason: "expired", releasedAt: placedAt.toISOString() },
+          purchase.context,
+        );
+        state = await wallets.loadWalletState(accountId);
+      }
       const holds = holdsOf(state, purchase);
       const active = activeHoldOf(state, purchase);
       const charged = state.entries.some((entry) => entry.ledgerEntryId === entryId(purchase));

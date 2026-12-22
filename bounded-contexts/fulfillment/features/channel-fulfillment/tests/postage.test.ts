@@ -1100,7 +1100,7 @@ describe("seller batch postage", () => {
       if (down) throw new Error("wallet unavailable");
       await money.funding.release(hold);
     });
-    const { accept, postage, provider, confirm } = setup({ funding: { ...money.funding, release } });
+    const { accept, postage, provider, confirm, records } = setup({ funding: { ...money.funding, release } });
     const { input } = await confirm([await accept()]);
     provider.setBehavior(() => "refuse-rate");
     // The money is still held, so the purchase is not closed: closing it would leave nothing to return it.
@@ -1108,7 +1108,9 @@ describe("seller batch postage", () => {
     expect(held).toMatchObject({ done: false, packages: [{ state: "buying" }] });
     expect(money.available()).toBe(10_000 - 73);
 
+    // Returning it needs nothing about the order, which cannot be read or planned right now.
     down = false;
+    records.mockResolvedValue(null);
     const closed = (await postage.buy(actor, context, input)) as PostageBatch;
     expect(closed).toMatchObject({ done: true, packages: [{ state: "not-bought", reason: "rate-changed" }] });
     expect(money.available()).toBe(10_000);

@@ -11,7 +11,7 @@ const context = {
   audit: { performedByUserId: "usr_test" as never, forAccountId: seller as never },
 };
 
-async function setup(available?: string) {
+async function setup(available?: string, now = () => new Date("2026-12-22T10:00:00.000Z")) {
   const { eventStore } = createInMemoryEventStore();
   const wallets = createWalletRuntime({
     eventStore,
@@ -23,7 +23,7 @@ async function setup(available?: string) {
       { accountId: seller, ledgerEntryId: "led_seed" as never, kind: "sale", direction: "credit", amount: available },
       context,
     );
-  const funding = createChannelLabelFunding(wallets, () => new Date("2026-12-22T10:00:00.000Z"));
+  const funding = createChannelLabelFunding(wallets, now);
   return {
     wallets,
     funding,
@@ -144,6 +144,24 @@ describe("channel label funding", () => {
     expect(
       (await readAll()).filter((event) => (event.payload as { direction?: string }).direction === "debit"),
     ).toHaveLength(1);
+  });
+
+  it("replaces a hold about to expire, so the sweep never returns its money while the label is bought", async () => {
+    let at = "2026-12-22T10:00:00.000Z";
+    const { funding, wallets, availableCents } = await setup("5.00", () => new Date(at));
+    await funding.reserve(purchase("pop_1"));
+    at = "2026-12-23T08:59:00.000Z";
+    expect(await funding.reserve(purchase("pop_1"))).toBe("held");
+    expect((await wallets.loadWalletState(seller)).spendHolds).toHaveLength(1);
+
+    // Expired, but not swept yet.
+    at = "2026-12-23T10:00:01.000Z";
+    expect(await funding.reserve(purchase("pop_1"))).toBe("held");
+    expect((await wallets.loadWalletState(seller)).spendHolds).toMatchObject([
+      { holdId: "hold_channel_label_pop_1", status: "released", releaseReason: "expired" },
+      { holdId: "hold_channel_label_pop_1_1", status: "active", expiresAt: "2026-12-24T10:00:01.000Z" },
+    ]);
+    expect(await availableCents()).toBe(37);
   });
 
   it("returns the money from a hold placed again after the first expired", async () => {
