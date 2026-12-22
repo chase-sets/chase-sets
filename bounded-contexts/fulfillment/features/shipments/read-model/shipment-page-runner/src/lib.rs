@@ -171,7 +171,8 @@ pub const AUTHORITY_SQL: &str = r#"INSERT INTO fulfillment_shipment_tenant_resol
                 AND fulfillment_shipment_tenant_resolutions.seller_account_id = EXCLUDED.seller_account_id
            THEN EXCLUDED.resolved_at ELSE fulfillment_shipment_tenant_resolutions.resolved_at END"#;
 /// A creation replaces the shipment's lines.
-pub const DELETE_LINES_SQL: &str = r#"DELETE FROM fulfillment_shipment_line_pages WHERE shipment_id = $1"#;
+pub const DELETE_LINES_SQL: &str =
+    r#"DELETE FROM fulfillment_shipment_line_pages WHERE shipment_id = $1"#;
 /// One line of a created shipment.
 pub const LINE_SQL: &str = r#"INSERT INTO fulfillment_shipment_line_pages (
              shipment_id,

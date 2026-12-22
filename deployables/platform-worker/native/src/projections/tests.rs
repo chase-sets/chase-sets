@@ -839,6 +839,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_fulfillment_channel_record_runner::REPLAY.subscription,
             chase_sets_fulfillment_channel_record_runner::STREAM_PREFIXES,
         ),
+        // The Fulfillment shipment pages read their own context.
+        (
+            "shipment-page",
+            chase_sets_fulfillment_shipment_page_runner::REPLAY.subscription,
+            chase_sets_fulfillment_shipment_page_runner::STREAM_PREFIXES,
+        ),
         // The Customer Feedback case group reads its own context.
         (
             "feedback-case",

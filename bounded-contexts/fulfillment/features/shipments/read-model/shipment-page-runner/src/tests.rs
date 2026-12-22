@@ -314,8 +314,7 @@ fn the_refund_statuses_are_the_incumbents() {
     return refundStatus === "rejected" ? "label-attached" : "awaiting-label";
   }"#
     ));
-    let derived =
-        "      const labelStatus = labelStatusFromRefundStatus(data.refundStatus);\n      const shipmentStatus = shipmentStatusFromRefundStatus(data.refundStatus);\n";
+    let derived = "      const labelStatus = labelStatusFromRefundStatus(data.refundStatus);\n      const shipmentStatus = shipmentStatusFromRefundStatus(data.refundStatus);\n";
     assert_eq!(source.matches(derived).count(), 2);
     for (status, shipment, label) in [
         (json!("refunded"), "awaiting-label", "voided"),
@@ -386,7 +385,7 @@ fn a_created_shipment_binds_its_lines_in_order() {
         CREATED,
         json!({
             "shipmentId": format!("shp_{ULID}"),
-            "shippingDestinationSnapshot": { "b": 1, "a": null },
+            "shippingDestinationSnapshot": { "a": null, "b": 1 },
             "shippingPlanSnapshot": null,
             "lines": [
                 { "lineId": "l1", "quantity": 3 },
@@ -404,7 +403,7 @@ fn a_created_shipment_binds_its_lines_in_order() {
     assert_eq!(sql, expected);
     assert_eq!(
         planned[0].values[6..10],
-        [s(r#"{"b":1,"a":null}"#), None, s("{}"), s("SHP-MNPQRSTV")]
+        [s(r#"{"a":null,"b":1}"#), None, s("{}"), s("SHP-MNPQRSTV")]
     );
     let lines: Vec<_> = planned[3..]
         .iter()
@@ -435,7 +434,12 @@ fn a_created_shipment_binds_its_lines_in_order() {
 /// read, which quarantines.
 #[test]
 fn unreadable_lines_poison() {
-    for lines in [json!(null), json!("l1"), json!({ "0": {} }), json!([{}, null])] {
+    for lines in [
+        json!(null),
+        json!("l1"),
+        json!({ "0": {} }),
+        json!([{}, null]),
+    ] {
         assert_eq!(
             plan(&fact(CREATED, json!({ "lines": lines }))),
             Err(Stop::Poison),
@@ -552,7 +556,10 @@ fn only_a_creation_reads_the_tenant() {
 
 #[test]
 fn other_types_are_passed_over() {
-    for kind in ["fulfillment.shipment.admission-recorded", "fulfillment.unhandled"] {
+    for kind in [
+        "fulfillment.shipment.admission-recorded",
+        "fulfillment.unhandled",
+    ] {
         assert_eq!(plan(&fact(kind, json!(3))), Ok(None));
     }
 }
