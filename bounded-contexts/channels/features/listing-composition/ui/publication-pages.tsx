@@ -249,6 +249,15 @@ function DetailSections({ detail, disabled }: { detail: ChannelPublicationConnec
                 step={1}
                 placeholder={t("channels.publication.settings.low.stock.withhold.placeholder")}
               />
+              <NumberField
+                label={t("channels.publication.settings.price.increase")}
+                name="priceIncreasePercent"
+                defaultValue={settings?.priceIncreasePercent ?? undefined}
+                min={1}
+                max={100}
+                step={1}
+                placeholder={t("channels.publication.settings.price.increase.placeholder")}
+              />
               <Textarea
                 label={t("channels.publication.settings.category.allowlist")}
                 name="categoryAllowlist"

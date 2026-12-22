@@ -22,6 +22,7 @@ import {
   type ChannelListingCompositionResult,
   type ChannelPublicationBlockingReason,
 } from "./contracts";
+import { applyChannelPriceIncrease } from "./price-increase";
 
 export function composeChannelListingPublication(
   input: ChannelListingCompositionInput,
@@ -77,7 +78,10 @@ export function composeChannelListingPublication(
   let price: Readonly<{ amountMinor: number; currency: string }> | null = null;
   if (listing.offer.price.kind === "absent") listingReasons.push("missing-price");
   else {
-    const amountMinor = Number(moneyToCents(listing.offer.price.amount));
+    const amountMinor = applyChannelPriceIncrease(
+      Number(moneyToCents(listing.offer.price.amount)),
+      settings.priceIncreasePercent,
+    );
     if (amountMinor > profile.price.maxAmountMinor) listingReasons.push("price-out-of-range");
     if (!profile.price.allowedCurrencies.includes(listing.offer.price.currencyCode))
       listingReasons.push("invalid-currency");

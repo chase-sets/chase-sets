@@ -9,6 +9,7 @@ import {
 } from "./contracts";
 import type { ChannelPublicationConfigurationEvent } from "./configuration";
 import type { ChannelListingReconciliationEvent } from "./reconciliation";
+import { MAX_PRICE_INCREASE_PERCENT } from "./price-increase";
 import { validateShippedMessageTemplate } from "./shipped-message";
 
 export const channelPublicationConfigurationEventCodec: DomainEventCodec<ChannelPublicationConfigurationEvent> = {
@@ -27,6 +28,7 @@ export const channelPublicationConfigurationEventCodec: DomainEventCodec<Channel
             ...settings,
             publishQuantityCap: settings.publishQuantityCap ?? null,
             lowStockWithholdUnits: settings.lowStockWithholdUnits ?? null,
+            priceIncreasePercent: settings.priceIncreasePercent ?? null,
           },
         });
       }
@@ -258,7 +260,7 @@ export function assertChannelPublicationSettingsPayload(value: unknown): void {
   closedOptional(
     data,
     ["titlePrefix", "titleSuffix", "descriptionFooter", "categoryAllowlist", "excludedListingIds"],
-    ["publishQuantityCap", "lowStockWithholdUnits"],
+    ["publishQuantityCap", "lowStockWithholdUnits", "priceIncreasePercent"],
   );
   text(data.titlePrefix, 1_000, true);
   text(data.titleSuffix, 1_000, true);
@@ -272,6 +274,11 @@ export function assertChannelPublicationSettingsPayload(value: unknown): void {
   if (Object.hasOwn(data, "lowStockWithholdUnits") && data.lowStockWithholdUnits !== null) {
     integer(data.lowStockWithholdUnits);
     if (Number(data.lowStockWithholdUnits) < 1 || Number(data.lowStockWithholdUnits) > 1_000) invalid();
+  }
+  if (Object.hasOwn(data, "priceIncreasePercent") && data.priceIncreasePercent !== null) {
+    integer(data.priceIncreasePercent);
+    if (Number(data.priceIncreasePercent) < 1 || Number(data.priceIncreasePercent) > MAX_PRICE_INCREASE_PERCENT)
+      invalid();
   }
 }
 

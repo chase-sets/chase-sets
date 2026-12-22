@@ -327,6 +327,8 @@ A **Channel Publish Quantity Cap** on Channel Publication Settings bounds every 
 
 A **Channel Low-Stock Withhold** on Channel Publication Settings keeps low-stock listings off that connection.
 
+A **Channel Price Increase** on Channel Publication Settings raises every listing's price on that connection.
+
 ## Channel Low-Stock Withhold
 
 **Channel Low-Stock Withhold** is a connection-wide threshold that withholds a listing
@@ -337,6 +339,13 @@ and the Chase Sets marketplace are unchanged. Withheld stock is not sold out:
 `low-stock-withheld` blocks new publication and requests delisting of published links.
 Recovery retains the external identity. Synchronization is asynchronous, not a stock
 reservation or a guarantee against overselling.
+
+## Channel Price Increase
+
+**Channel Price Increase** is a whole percent added to each listing's Chase Sets price on one connection,
+rounded to the nearest cent, so a channel with higher fees can cost buyers more.
+`priceIncreasePercent: number | null` publishes the same price when `null`, otherwise an integer `1..100`.
+It only raises: a channel never publishes below the seller's Chase Sets price, and Chase Sets itself is unchanged.
 
 ## Channel Publish Quantity Cap
 

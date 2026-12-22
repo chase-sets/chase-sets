@@ -215,6 +215,57 @@ describe("Catalog Merge Candidate matcher", () => {
     ).toBe("0820650859999");
   });
 
+  it("keeps sealed products without a barcode or number apart by name", () => {
+    const unmarked = (observationId: string, externalKey: string, name: string): SourceObservationListRow => {
+      const row = pokemonSealedObservationRow(observationId, externalKey, "");
+      const normalized = row.normalized as Extract<SourceObservationNormalized, { kind: "pokemon-sealed-product" }>;
+      return {
+        ...row,
+        normalized: {
+          ...normalized,
+          name,
+          barcode: null,
+          mergeIdentity: {
+            ...normalized.mergeIdentity!,
+            printedProductName: name,
+            collectorNumber: null,
+            barcode: null,
+          },
+        },
+      };
+    };
+    const observations = [
+      unmarked("obs_booster_pack", "1", "Scarlet & Violet Booster Pack"),
+      unmarked("obs_booster_pack_again", "2", "scarlet & violet booster pack "),
+      unmarked("obs_starter_deck", "3", "Scarlet & Violet Starter Deck"),
+    ];
+    const { candidates } = buildCatalogMergeCandidatesFromObservations(observations, {
+      addedAt: "2026-07-14T12:00:00.000Z",
+      acceptedScopeMappings: [
+        mappingRow({
+          provider_key: "tcgplayer",
+          unit_key: TCGPLAYER_POKEMON_SEALED_PRODUCT_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
+          scope_record_id: "scope_scarlet_violet",
+          set_id: "10001",
+          set_name: "Scarlet & Violet",
+        }),
+      ],
+      providerUnitKeyByObservationId: Object.fromEntries(
+        observations.map((observation) => [
+          observation.observation_id,
+          TCGPLAYER_POKEMON_SEALED_PRODUCT_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
+        ]),
+      ),
+    });
+
+    expect(
+      candidates.map((candidate) => candidate.snapshot.membership.map((member) => member.observationId)).sort(),
+    ).toEqual([["obs_booster_pack", "obs_booster_pack_again"], ["obs_starter_deck"]]);
+    expect(candidates.flatMap((candidate) => candidate.snapshot.conflicts.map((entry) => entry.code))).not.toContain(
+      "merge-identity-mismatch",
+    );
+  });
+
   it("joins captured Scryfall and MTGJSON Time Spiral card prints through provider-aware set coordinates", () => {
     const scryfall = magicCardObservationRow("obs_scryfall_tsp_157", "scryfall", "card:uuid-157", {
       setCode: "tsp",
