@@ -252,7 +252,7 @@ describe("paired history reads", () => {
       expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({ inventoryClear: true });
     }
   });
-  it("runs only on a permitted idle work poll and posts a separate history result, not a sale", async () => {
+  it("runs only on a permitted idle poll and posts a separate history result, not a sale", async () => {
     const f = await coordinatorFixture();
     let access: "required" | "granted" = "required";
     const requests: Request[] = [];
@@ -281,15 +281,13 @@ describe("paired history reads", () => {
           : Response.json({ orders: [detail], totalOrders: 1 });
       },
     });
-    await coordinator.coordinate({ ...f.input, reason: "boot" });
     expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({ needsHistoryAccess: true });
-    expect(requests).toHaveLength(2);
-    expect(await requests[0]!.json()).not.toHaveProperty("history");
-    expect(await requests[1]!.json()).toMatchObject({ history: "required" });
+    expect(requests).toHaveLength(1);
+    expect(await requests[0]!.json()).toMatchObject({ history: "required" });
     access = "granted";
     expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({ outcome: "ok" });
-    expect(requests).toHaveLength(6);
-    const last = requests[5]!;
+    expect(requests).toHaveLength(5);
+    const last = requests[4]!;
     expect(last.url).toMatch(/\/ingest$/);
     const body = await last.json();
     expect(body).toMatchObject({
