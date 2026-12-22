@@ -6,6 +6,7 @@ type SaleLine = Pick<ChannelOrderFulfillmentAcceptedPayload, "connectionId" | "e
     "saleKey" | "inventoryItemId" | "storageLocationId" | "quantity"
   >;
 export type PickProduct = Readonly<{ providerKey: string; sku: string; catalogItemId: string; productId: string }>;
+/** A null printing or language is not confirmed yet. Blank text means the item has no such detail. */
 export type PickVariant = PickProduct &
   Readonly<{
     condition: string;
@@ -26,7 +27,12 @@ export type ChannelPickPorts = Readonly<{
     lines: readonly SaleLine[],
   ) => Promise<readonly ({ sku: string; refusedQuantity: number } | null)[]>;
   channelPickProductResolver: (products: readonly PickProduct[]) => Promise<readonly PickVariant[]>;
+  /** Orders that cannot be prepared here until the seller does something about them. */
+  channelPickHeldResolver?: (
+    sellerAccountId: string,
+  ) => Promise<readonly Readonly<{ externalOrderReference: string; reason: HeldPickReason }>[]>;
 }>;
+export type HeldPickReason = "cancel-requested" | "check-sale" | "on-ebay";
 
 export type PickCount = Readonly<{ rowId: string; pickedQuantity: number; shortageQuantity: number }>;
 // Counts name only the rows the picker changed. Rows they leave out keep their saved counts.

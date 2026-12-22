@@ -277,6 +277,7 @@ function validChannelsCandidate(
       readDueOrders: vi.fn<ChannelsServices["ebayOrders"]["readDueOrders"]>(),
       salesStatus: vi.fn<ChannelsServices["ebayOrders"]["salesStatus"]>(),
       answerOrder: vi.fn<ChannelsServices["ebayOrders"]["answerOrder"]>(),
+      shippingAddresses: vi.fn<ChannelsServices["ebayOrders"]["shippingAddresses"]>(),
     } satisfies ChannelsServices["ebayOrders"],
     ebayPublication: {
       descriptors: [],

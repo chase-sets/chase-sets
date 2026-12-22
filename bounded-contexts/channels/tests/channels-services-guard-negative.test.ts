@@ -125,7 +125,7 @@ function validCandidate() {
   return {
     ebayConnection: { callback: vi.fn() },
     ebaySellerSetup: { load: vi.fn(), select: vi.fn(), listingMatches: vi.fn(), processListingCheck: vi.fn() },
-    ebayOrders: { readDueOrders: vi.fn(), salesStatus: vi.fn(), answerOrder: vi.fn() },
+    ebayOrders: { readDueOrders: vi.fn(), salesStatus: vi.fn(), answerOrder: vi.fn(), shippingAddresses: vi.fn() },
     ebayPublication: { descriptors: [], resumeListings: vi.fn() },
     providerRegistry: channelProviderRegistry,
     ebaySellerSetupReconciliation: { sweep: vi.fn(), readEligibility: vi.fn() },

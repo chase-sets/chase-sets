@@ -37,6 +37,8 @@ const describeDb = baseUrl ? describe : describe.skip;
 let pools: Readonly<Record<"channels", PgTransactionalPool>>;
 const reference = "synthetic-order";
 const migration = fulfillmentObservationSchemaMigrations[1]!;
+// Added after the provider status and built on it, so a database from before the status has neither.
+const openEbayMigration = fulfillmentObservationSchemaMigrations[2]!;
 
 describeDb("accepted RTS owner", () => {
   beforeAll(async () => {
@@ -358,10 +360,19 @@ describeDb("accepted RTS owner", () => {
   it("accepted-rts-upgrade-retention: ledger-only upgrade matches fresh boot and does not infer old RTS from active/history", async () => {
     const fresh = await columnShape();
     await resetMultiContextTestSchemas(pools);
+    const openEbayIndex = openEbayMigration.statements[0]!.replace(" CONCURRENTLY", "").replace(/\s+/g, " ");
+    const later = [migration.statements[0]!, openEbayIndex];
+    const statements = channelsModule.schemaSql.split(";").map((sql) => sql.trim().replace(/\s+/g, " "));
+    expect(later.map((sql) => statements.filter((statement) => statement === sql).length)).toEqual([1, 1]);
     const predecessor = {
       ...channelsModule,
-      schemaSql: channelsModule.schemaSql.replace(`${migration.statements[0]};`, ""),
-      schemaMigrations: channelsModule.schemaMigrations!.filter((entry) => entry.migrationId !== migration.migrationId),
+      schemaSql: channelsModule.schemaSql
+        .split(";")
+        .filter((sql) => !later.includes(sql.trim().replace(/\s+/g, " ")))
+        .join(";"),
+      schemaMigrations: channelsModule.schemaMigrations!.filter(
+        (entry) => ![migration.migrationId, openEbayMigration.migrationId].includes(entry.migrationId),
+      ),
     };
     await bootstrapContextDatabase(predecessor, pools.channels);
     await seedTargets();

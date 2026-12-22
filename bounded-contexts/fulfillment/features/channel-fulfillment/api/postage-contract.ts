@@ -1,3 +1,4 @@
+import type { ChannelFulfillmentRecordSnapshot } from "@chase-sets/event-core/public-event-payloads";
 import type { BoughtPostageLabel, PostageLabelProvider, PostageProviderMode } from "@chase-sets/postage-labels";
 import type { ChannelPostageService, NotBoughtReason, PackageState } from "../domain/postage";
 import type { LabelSheetSize } from "./label-sheets";
@@ -64,6 +65,19 @@ export type PostageConfirmation = PostageSelection & Readonly<{ attempt: string;
 
 export type PostageOrderRef = Readonly<{ recordId: string; externalOrderReference: string }>;
 
+type ShipTo = NonNullable<ChannelFulfillmentRecordSnapshot["shipTo"]>;
+export type ChannelAddressPort = Readonly<{
+  /**
+   * Where these orders ship, read from the channel that keeps their buyers' addresses, in the order
+   * asked. Null when the channel says an order is no longer ready to ship. Rejects when the channel
+   * cannot be read right now.
+   */
+  channelShipToResolver: (
+    sellerAccountId: string,
+    orders: readonly Pick<ChannelFulfillmentRecordSnapshot, "connectionId" | "externalOrderReference">[],
+  ) => Promise<readonly (ShipTo | null)[]>;
+}>;
+
 export type PostagePackageView = Readonly<{
   /** The package's first order, which names its purchase. */
   recordId: string;
@@ -90,7 +104,7 @@ export type PostagePackageView = Readonly<{
 export type PostageExclusion = Readonly<{
   recordId: string;
   externalOrderReference: string;
-  code: "labeled" | "busy" | "package" | "ship-from" | "insurance" | "rate";
+  code: "labeled" | "busy" | "package" | "ship-from" | "insurance" | "rate" | "address" | "on-hold" | "channel-label";
   reason: string;
   nextAction: string;
 }>;
@@ -198,7 +212,8 @@ export type DocumentAddress = Readonly<{
 export type PackageSlip = Readonly<{
   /** The package's place in the batch, from 1. Labels and slips print in this order. */
   number: number;
-  shipTo: DocumentAddress;
+  /** Null when the channel keeps the address and did not give it now. The label shows it. */
+  shipTo: DocumentAddress | null;
   shipFrom: DocumentAddress | null;
   orders: readonly Readonly<{
     externalOrderReference: string;

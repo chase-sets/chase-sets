@@ -805,7 +805,7 @@ const registrationCitationAuthorityRows: readonly RegistrationCitationAuthorityR
     occurrence: {
       policyKey: "privacy-policy",
       sectionId: "data-categories-and-sources",
-      fieldPath: "reviewManifest.productTruthRefs[17]",
+      fieldPath: "reviewManifest.productTruthRefs[22]",
       ref: registrationFieldsRef,
     },
     union: "fields",
@@ -1143,7 +1143,10 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // Repinned for #9324: the categories section discloses the eBay order lines a connected seller's account shares.
   // Its seven pilot-evidenced refs move the registration ref from productTruthRefs[10] to [17] with its citation
   // unchanged. C1-C7 normalization is unchanged.
-  [citationFencePaths.privacyPolicy]: "4be1d0212ae0a0d3e588b1ee673d72ab7f375dba537c43a66db9232928fed062",
+  // Repinned for #7802: the categories section says what happens to an eBay buyer's name and address when a label
+  // or slip is made. Its five pilot-evidenced refs move the registration ref from productTruthRefs[17] to [22] with
+  // its citation unchanged. C1-C7 normalization is unchanged.
+  [citationFencePaths.privacyPolicy]: "fb994963c981fb57a1921cb724a3e388816deca3e9936d39e68ca6624469c146",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.

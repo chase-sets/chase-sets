@@ -3,7 +3,9 @@ import type { ChannelOrderFulfillmentAcceptedPayload } from "@chase-sets/event-c
 import { defaultPostagePolicy } from "@chase-sets/product-measures";
 import type { ChannelPackagePlanPorts } from "../api/package-plan-ports";
 
-export const accepted: ChannelOrderFulfillmentAcceptedPayload = {
+export const accepted: ChannelOrderFulfillmentAcceptedPayload & {
+  shipTo: NonNullable<ChannelOrderFulfillmentAcceptedPayload["shipTo"]>;
+} = {
   accountId: "acc_seller",
   providerKey: "tcgplayer",
   connectionId: "con_1",
