@@ -1,11 +1,16 @@
 use super::*;
 use serde_json::json;
 
-const AT: &str = "2026-12-01T00:00:00.000Z";
-const GROUPS: [Group; 3] = [Group::Catalog, Group::Inventory, Group::Marketplace];
-const FACTS: &str = include_str!("../../facts-projection.ts");
+pub(crate) const AT: &str = "2026-12-01T00:00:00.000Z";
+const GROUPS: [Group; 4] = [
+    Group::Catalog,
+    Group::Inventory,
+    Group::Marketplace,
+    Group::State,
+];
+pub(crate) const FACTS: &str = include_str!("../../facts-projection.ts");
 
-fn fact_on(stream: &str, kind: &str, payload: Value) -> Fact {
+pub(crate) fn fact_on(stream: &str, kind: &str, payload: Value) -> Fact {
     Fact {
         id: "evt_1".into(),
         stream: stream.into(),
@@ -21,23 +26,24 @@ fn fact_on(stream: &str, kind: &str, payload: Value) -> Fact {
 
 /// The planned values without the recorded time and version, which every
 /// statement binds last.
-fn values(
+pub(crate) fn values(
     group: Group,
     stream: &str,
     kind: &str,
     payload: Value,
 ) -> (&'static str, Vec<Option<String>>) {
     match plan(group, &fact_on(stream, kind, payload)) {
-        Ok(Some(Statement { sql, mut values })) => {
+        Ok(planned) => {
+            let [Statement { sql, mut values }] = <[Statement; 1]>::try_from(planned).unwrap();
             assert_eq!(values.pop(), Some(s("4")));
             assert_eq!(values.pop(), Some(s(AT)));
             (sql, values)
         }
-        other => panic!("{other:?}"),
+        stop => panic!("{stop:?}"),
     }
 }
 
-fn s(text: &str) -> Option<String> {
+pub(crate) fn s(text: &str) -> Option<String> {
     Some(text.to_owned())
 }
 
@@ -61,7 +67,9 @@ fn the_replays_name_the_incumbent_groups() {
             format!("projection-group:channels.{projection}")
         );
         assert_eq!(replay.subscription, format!("channels.{projection}"));
-        assert_eq!(*projection, format!("channel-{source}-publication-facts"));
+        if group != Group::State {
+            assert_eq!(*projection, format!("channel-{source}-publication-facts"));
+        }
     }
 }
 
@@ -161,6 +169,7 @@ fn the_context_declares_the_subscriptions_resets_and_tables() {
         "        \"marketplace.channel-marketplace-publication-facts\": () =>\n          buildChannelMarketplaceFactsProjectionHandlers(services.db),\n",
         "        \"catalog.channel-catalog-publication-facts\": () => buildChannelCatalogFactsProjectionHandlers(services.db),\n",
         "        \"inventory.channel-inventory-publication-facts\": () =>\n          buildChannelInventoryFactsProjectionHandlers(services.db),\n",
+        "        \"channels.channel-owned-publication-state\": () => ({\n          ...buildChannelConnectionFactsProjectionHandlers(services.db),\n          ...buildChannelListingStateProjectionHandlers(services.db),\n        }),\n",
     ] {
         assert_eq!(index.matches(registered).count(), 1, "{registered}");
     }
@@ -239,7 +248,7 @@ fn the_statements_and_bindings_are_the_incumbent_text() {
             "{sql}{bound}"
         );
     }
-    // The other two queries write the connection facts of another group.
+    // The other two queries write the connections of the state group.
     assert_eq!(FACTS.matches("db.query(").count(), bindings.len() + 2);
 }
 
@@ -603,7 +612,7 @@ fn a_group_passes_over_the_other_groups_types() {
     for group in GROUPS {
         for other in GROUPS.into_iter().filter(|other| *other != group) {
             for kind in other.replay().event_types {
-                assert_eq!(plan(group, &fact_on("s", kind, json!(1))), Ok(None));
+                assert_eq!(plan(group, &fact_on("s", kind, json!(1))), Ok(vec![]));
             }
         }
         assert_eq!(
@@ -611,7 +620,7 @@ fn a_group_passes_over_the_other_groups_types() {
                 group,
                 &fact_on("s", "catalog.catalog-item.published", json!(1))
             ),
-            Ok(None)
+            Ok(vec![])
         );
     }
 }

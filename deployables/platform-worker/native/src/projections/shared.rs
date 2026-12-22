@@ -216,6 +216,8 @@ groups! {
         streams: chase_sets_pricing_market_estimate_runner::STREAM_PREFIXES;
     "repricing-halt" => chase_sets_pricing_repricing_halt_runner,
         streams: chase_sets_pricing_repricing_halt_runner::STREAM_PREFIXES;
+    "repricing-eval" => chase_sets_pricing_repricing_evaluation_runner,
+        streams: chase_sets_pricing_repricing_evaluation_runner::STREAM_PREFIXES;
     "repricing-policy" => chase_sets_pricing_repricing_policy_runner,
         streams: chase_sets_pricing_repricing_policy_runner::STREAM_PREFIXES;
     "recommendation" => chase_sets_pricing_recommendation_runner,
@@ -250,6 +252,9 @@ groups! {
         streams: &[];
     "channel-listing" => chase_sets_channel_publication_facts_runner,
         group: Marketplace, replay: MARKETPLACE_REPLAY,
+        streams: &[];
+    "channel-state" => chase_sets_channel_publication_facts_runner,
+        group: State, replay: STATE_REPLAY,
         streams: &[];
     "channel-connect" => chase_sets_channels_connection_runner,
         streams: chase_sets_channels_connection_runner::STREAM_PREFIXES;
@@ -702,6 +707,21 @@ multi_groups! {
         members: [
             (IDENTITY, IDENTITY_ORDER, &[]),
             (MARKETPLACE, MARKETPLACE_ORDER, chase_sets_marketplace_account_page_runner::MARKETPLACE_STREAM_PREFIXES)
+        ];
+    "settle-risk" => chase_sets_settlement_account_risk_runner,
+        sources: [identity, marketplace, payments, settlement],
+        named: Sources,
+        members: [
+            (IDENTITY, IDENTITY_ORDER, &[]),
+            (MARKETPLACE, MARKETPLACE_ORDER, &[]),
+            (PAYMENTS, PAYMENTS_ORDER, &[]),
+            (SETTLEMENT, SETTLEMENT_ORDER, &[])
+        ];
+    "listing-page" => chase_sets_marketplace_listing_runner,
+        sources: [catalog, marketplace],
+        members: [
+            (CATALOG, CATALOG_ORDER, &[]),
+            (MARKETPLACE, MARKETPLACE_ORDER, &[])
         ];
 }
 
