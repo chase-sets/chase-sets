@@ -570,13 +570,14 @@ fn a_confirmation_that_cannot_hold_throws() {
 
 #[test]
 fn a_rejection_cancels_the_order() {
-    let request = |id: &str, item: &str, quantity: i64, status: &str, hold: Value, reason: Value| {
-        json!({
-            "reservationRequestId": id, "inventoryItemId": item, "sellerAccountId": "acc_s",
-            "quantity": quantity, "holdId": hold, "status": status, "rejectionReason": reason,
-            "releasedAt": null,
-        })
-    };
+    let request =
+        |id: &str, item: &str, quantity: i64, status: &str, hold: Value, reason: Value| {
+            json!({
+                "reservationRequestId": id, "inventoryItemId": item, "sellerAccountId": "acc_s",
+                "quantity": quantity, "holdId": hold, "status": status, "rejectionReason": reason,
+                "releasedAt": null,
+            })
+        };
     let rejected = |events| decide(REJECTED, told("r2"), &after(events));
     let expected = vec![
         Decision {
@@ -686,7 +687,10 @@ fn an_order_that_was_never_created_throws() {
 #[test]
 fn a_reservation_fact_names_the_order_stream() {
     let row = fact(CONFIRMED, told("r1"));
-    assert_eq!(outcome(&row).unwrap().unwrap().stream, "ordering.order-ord_1");
+    assert_eq!(
+        outcome(&row).unwrap().unwrap().stream,
+        "ordering.order-ord_1"
+    );
     let row = fact(CONFIRMED, with(told("r1"), "orderId", None));
     assert_eq!(
         outcome(&row).unwrap().unwrap().stream,
@@ -797,7 +801,10 @@ fn a_payment_fact_plans_what_the_incumbent_writes() {
             Ok(Some(Payment::Captured { orders, .. })) if orders.is_empty()
         ));
     }
-    assert_eq!(payment(&fact("payments.payment-refunded", json!(3))), Ok(None));
+    assert_eq!(
+        payment(&fact("payments.payment-refunded", json!(3))),
+        Ok(None)
+    );
 }
 
 #[test]
@@ -809,7 +816,12 @@ fn a_payment_value_this_port_does_not_evaluate_stalls() {
         let data = json!({"orderIds": ["ord_1"], "paymentId": {"id": "pay_1"}});
         assert_eq!(payment(&fact(kind, data)), Err(Stop::Shape), "{kind}");
     }
-    for orders in [json!("ord_1"), json!(["ord_1", 5]), json!([null]), json!({})] {
+    for orders in [
+        json!("ord_1"),
+        json!(["ord_1", 5]),
+        json!([null]),
+        json!({}),
+    ] {
         for kind in [STARTED, CAPTURED, FAILED] {
             let data = json!({"orderIds": orders});
             assert_eq!(payment(&fact(kind, data)), Err(Stop::Shape), "{orders}");
