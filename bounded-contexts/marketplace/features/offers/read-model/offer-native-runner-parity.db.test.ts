@@ -899,8 +899,8 @@ it.skipIf(!config)(
         console.info("g, h: operator rebuild, and a foreign-key dependent refuses the truncate");
 
         // The incumbent throws over an acceptance without its evidence and over
-        // a null option; PostgreSQL rejects the rest, the last an account id
-        // that names no realtime topic. Each quarantines its stream on both
+        // a null option; PostgreSQL rejects the rest, except the last, whose
+        // account id the realtime topic policy refuses. Each quarantines its stream on both
         // sides with nothing written or patched, and later facts on it are
         // deferred while another stream moves.
         await accepted("ofr_q01", { listingEvidenceSnapshot: undefined });

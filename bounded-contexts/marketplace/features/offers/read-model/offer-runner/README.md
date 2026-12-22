@@ -89,9 +89,10 @@ and through the incumbent's own recovery until then.
 
 The incumbent throws over an acceptance whose `listingEvidenceSnapshot` is
 missing or null, and over a stored option that is null. PostgreSQL rejects a
-missing or null required member, a quantity below one, an unparsable amount or time, and
-an account id that names no realtime topic. Each quarantines the stream on both
-sides and writes and patches nothing; a transient SQLSTATE retries.
+missing or null required member, a quantity below one, and an unparsable amount
+or time. The realtime topic policy, not PostgreSQL, refuses an account id that
+names no topic. Each quarantines the stream on both sides and writes and patches
+nothing; a transient SQLSTATE retries.
 
 ## Differences from the incumbent
 
@@ -103,7 +104,8 @@ pass:
 - a bind that is an array or object other than the options and the shipping
   destination (node-postgres sends a PostgreSQL array literal or
   `JSON.stringify` text in JavaScript's member order);
-- an offer id that is a number or boolean on a fact that patches. The
+- an offer id that is a number, a boolean, an array or an object on a fact that
+  patches, including a buyer mute, whose statement does not bind it. The
   incumbent applies it, or quarantines it where a seller's Match is removed;
 - a number beyond the double range (`1e400`) in a fact payload, which does
   not parse.
