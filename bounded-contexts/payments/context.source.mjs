@@ -200,7 +200,7 @@ export const contextManifest = {
       sourceContextNames: ["settlement", "payments"],
       ownedTables: ["payments_account_risk_sources"],
       requiredDuringBootstrap: false,
-      resetStrategy: "replay-only",
+      resetStrategy: "truncate-owned-tables",
     },
     {
       projectionName: "payments-dispute-evidence-submission",

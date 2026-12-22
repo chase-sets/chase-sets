@@ -119,7 +119,7 @@ fn replays_both_incumbent_subscriptions_in_manifest_order() {
     const { assert!(SETTLEMENT_ORDER < PAYMENTS_ORDER) };
 }
 
-/// Payments declares a replay-only group over the one table, not required
+/// Payments declares a truncating group over the one table, not required
 /// during bootstrap and with no revision of its own, and registers each
 /// subscription's own handlers.
 #[test]
@@ -140,7 +140,7 @@ fn the_context_declares_the_group_reset_and_table() {
     );
     assert!(group.get("optionalSourceContextNames").is_none());
     assert!(group.get("projectionRevision").is_none());
-    assert_eq!(group["resetStrategy"], json!("replay-only"));
+    assert_eq!(group["resetStrategy"], json!("truncate-owned-tables"));
     assert_eq!(group["requiredDuringBootstrap"], json!(false));
     assert_eq!(group["ownedTables"], json!(OWNED_TABLES));
     let subscriptions: Vec<&Value> = manifest["eventSubscriptions"]

@@ -39,10 +39,12 @@ statement runs in `src/postgres.rs`.
 
 ## Differences from the incumbent
 
-- Recovery is the incumbent's `replay-only` `rebuildProjectionGroup` over both
-  subscriptions: a lost marker on either member, a stale revision or an
-  operator's rebuild starts one rebuilding generation and clears both
-  checkpoints, ledgers and markers; replay rounds run Settlement then Payments
+- Recovery is the incumbent's `truncate-owned-tables` `rebuildProjectionGroup`
+  over both subscriptions: a lost marker on either member, a stale revision or an
+  operator's rebuild starts one rebuilding generation, truncates
+  the table once and clears both checkpoints, ledgers and markers. The fraud
+  counts add to the stored row, so a replay over kept rows would count each
+  warning and open review again; replay rounds run Settlement then Payments
   until a round finds both caught up; that round settles the generation once
   neither member has a blocked stream. A blocked stream, or a stalling bind the
   incumbent applied on handback, leaves the rebuild unfinished.
@@ -53,8 +55,8 @@ statement runs in `src/postgres.rs`.
 - A member bound as an array or object stalls the member rather than send a
   different text: node-postgres sends a PostgreSQL array literal, or the
   object's `JSON.stringify` text in its jsonb key order. Neither source writes
-  one. A Payments stall after Settlement committed its page leaves that page,
-  and the replay-only reset makes this harmless at handback.
+  one. A Payments stall after Settlement committed its page leaves that page;
+  the checkpoint moved with it, so the incumbent continues from there at handback.
 
 ## Evidence and cutover
 
