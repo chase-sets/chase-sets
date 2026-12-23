@@ -198,13 +198,15 @@ export async function settleTrackingWriteBack(
 ) {
   assertClaimedWriteBackOutcome(report);
   if (report.outcome.kind === "not-attempted") {
+    // It waits behind the others again, so an order TCGplayer won't show yet never holds them up.
     const released = await db.query(
       `UPDATE channel_tracking_writeback_operations
           SET status='pending',revision=revision+1,attempt_id=NULL,claimant_kind=NULL,
-              claim_owner_id=NULL,reservation_id=NULL,claimed_until=NULL,outcome=NULL,terminal_at=NULL
+              claim_owner_id=NULL,reservation_id=NULL,claimed_until=NULL,outcome=NULL,terminal_at=NULL,
+              enqueued_at=GREATEST(enqueued_at,$6::timestamptz)
         WHERE operation_id=$1 AND status='in-flight' AND revision=$2 AND attempt_id=$3
           AND claim_generation=$4 AND reservation_id=$5`,
-      [member.operationId, member.revision, member.attemptId, member.claimGeneration, member.reservationId],
+      [member.operationId, member.revision, member.attemptId, member.claimGeneration, member.reservationId, at],
     );
     if (Number(released.rowCount ?? 0) !== 1) throw new OutboundSyncError("stale-fence");
     return "released" as const;
