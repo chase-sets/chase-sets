@@ -509,6 +509,7 @@ describe("managed Postgres Rust client recognition", () => {
     "src/postgres/reference.rs",
     "src/postgres/realtime.rs",
     "src/postgres/measures.rs",
+    "src/postgres/job.rs",
     "src/postgres/group.rs",
     "src/postgres/group_recovery.rs",
   ];
@@ -640,6 +641,7 @@ describe("managed Postgres Rust client recognition", () => {
   const hostConfig = hostDir + "/src/projections/config.rs";
   const hostTests = hostDir + "/src/projections/tests.rs";
   const hostShared = hostDir + "/src/projections/shared.rs";
+  const hostJobs = hostDir + "/src/projections/jobs.rs";
   // The host library that compiles the registry for both binaries.
   const hostLib = hostDir + "/src/lib.rs";
   // The census binary that includes the registry to rebuild groups into a disposable target.
@@ -652,7 +654,7 @@ describe("managed Postgres Rust client recognition", () => {
   function hostFiles() {
     const files = { ...searchWriterFiles(), ...pickerWriterFiles(), ...allocationWriterFiles() };
     for (const writer of hostRegistered()) Object.assign(files, registeredFiles(writer));
-    for (const path of [hostManifest, hostMain, hostConfig, hostTests, hostShared, hostCensus, hostLib])
+    for (const path of [hostManifest, hostMain, hostConfig, hostTests, hostShared, hostJobs, hostCensus, hostLib])
       files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
     return files;
   }
@@ -664,7 +666,7 @@ describe("managed Postgres Rust client recognition", () => {
     const ok = scanNativeFixture(files);
     expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
     expect(member(ok, hostManifest)?.class).toBe("rust-bound-writer-manifest");
-    for (const path of [hostMain, hostConfig, hostTests, hostShared, hostCensus, hostLib])
+    for (const path of [hostMain, hostConfig, hostTests, hostShared, hostJobs, hostCensus, hostLib])
       expect(member(ok, path)?.class).toBe("rust-validated-seam-writer");
     const other = hostDir + "/src/bin/other.rs";
     const extra = scanNativeFixture({ ...files, [other]: files[hostMain] });
@@ -2834,6 +2836,51 @@ describe("managed Postgres client policy inventory (#7313)", () => {
       class: "unsafe",
       reasons: ["seam-bypass-driver"],
     });
+  });
+
+  it("reads a container's `cd <package> && exec node` launch as that package's own build output", () => {
+    const launch = "cd services/worker && exec node --enable-source-maps dist/main.js";
+    const worker = {
+      "services/worker/package.json": JSON.stringify({ name: "worker", scripts: { build: "tsc" } }),
+      "services/worker/src/main.ts": base["app/main.ts"].replace("../lib/", "../../../lib/"),
+      "deploy/values.yaml": `${base["deploy/values.yaml"]}\n  worker:\n    command: "${launch}"`,
+      "compose.yml": `services:\n  worker:\n    command: ["sh", "-lc", "${launch}"]`,
+    };
+    const raw = 'import pg from "pg";\nnew pg.Client({ connectionString: process.env.DATABASE_URL });';
+
+    // The root package's undeployed raw client stays outside the pod.
+    const { status, stderr, report } = runGuard(fixtureRepo(worker));
+    expect(status, stderr).toBe(0);
+    expect(member(report, "services/worker/src/main.ts")).toMatchObject({
+      class: "validated-seam-consumer",
+      locations: ["compose-container", "pod:managed-authority"],
+    });
+
+    // The launched package's own raw client is still refused.
+    const bypass = runGuard(fixtureRepo({ ...worker, "services/worker/src/raw.ts": raw }));
+    expect(bypass.status).toBe(1);
+    expect(member(bypass.report, "services/worker/src/raw.ts")).toMatchObject({
+      class: "unsafe",
+      reasons: ["seam-bypass-driver"],
+    });
+
+    // Anything but one built program of a tracked package is still read from the repository root.
+    for (const command of [
+      launch.replace("worker", "worker/src"),
+      launch.replace("services/worker", "services/../services/worker"),
+      launch.replace("--enable-source-maps", "--require ../../tools/local-measure.mjs"),
+      launch.replace("--enable-source-maps", "--import=../../tools/local-measure.mjs"),
+      launch.replace("--enable-source-maps", "--enable-source-maps --import /tmp/client.mjs"),
+      `${launch} ../../tools/local-measure.mjs`,
+      `${launch}; node dist/other.js`,
+      `${launch}\\nnode dist/other.js`,
+    ]) {
+      const wide = runGuard(
+        fixtureRepo({ ...worker, "deploy/values.yaml": worker["deploy/values.yaml"].replace(launch, command) }),
+      );
+      expect(wide.status, command).toBe(1);
+      expect(member(wide.report, "tools/local-measure.mjs"), command).toMatchObject({ class: "unsafe" });
+    }
   });
 
   it("fails instead of passing vacuously when a trust anchor disappears", () => {

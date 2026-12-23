@@ -21,6 +21,11 @@ On `SIGTERM` or `SIGINT`:
 Liveness remains `ok` until the process exits. Load balancers should remove a
 draining process from rotation based on readiness, not liveness.
 
+The deployed worker command ends in `exec node`, so node replaces the container
+shell and receives the pod's `SIGTERM` itself. A shell or `pnpm run` left as the
+container's first process does not forward it: the worker would keep working
+until its termination grace ends, then be killed with its leases still held.
+
 ## SSE And Status Streams
 
 Realtime SSE and durable job-status streams are resumable. During drain, new

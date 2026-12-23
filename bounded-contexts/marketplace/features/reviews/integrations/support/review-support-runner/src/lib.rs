@@ -350,6 +350,19 @@ fn fold_hold(history: &[Fact]) -> Result<(BTreeMap<String, Held>, Option<String>
     Ok((requests, started))
 }
 
+/// `isReviewDirectionHeld` for each direction over an order's hold stream: those
+/// an open request holds.
+pub fn held_directions(history: &[Fact]) -> Result<Vec<&'static str>, Stop> {
+    let (requests, _) = fold_hold(history)?;
+    Ok(DIRECTIONS
+        .into_iter()
+        .filter(|name| {
+            let mut open = requests.values().filter(|r| r.status == Status::Open);
+            open.any(|request| request.directions.contains(name))
+        })
+        .collect())
+}
+
 /// `normalizeDirections`: `directions?.includes(direction) ?? true`, and both
 /// when that leaves none. A text includes what it contains; any other value has
 /// no `includes`.

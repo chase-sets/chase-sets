@@ -47,7 +47,8 @@ describe("Corten marketplace staging, first slice", () => {
       // Then for giving the bootstrap Jobs the worker's marketplace indexing decision.
       // Then for lowering the disabled worker autoscaler's maximum to staging's two workers.
       // Then for giving the worker production's tax-provider requirement (#13447).
-      "values.yaml": "8297e90530d019908705315d137d7f42edefcad79675c4fa9467b559b93e556b",
+      // Then for running node in place of the worker's container shell, so a pod's SIGTERM starts the drain.
+      "values.yaml": "aff6a9b0e9c06cf12117f8903610c2c8d726fa3dfe8525d70cc271d6649934b6",
       // Then for retiring admin-web: production keeps no admin-web resources and disables it.
       // Then for retiring public-web: production keeps no public-web resources and disables it.
       // Then for removing public-web from the base values: production no longer needs to disable it.
