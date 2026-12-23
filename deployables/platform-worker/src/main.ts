@@ -327,6 +327,8 @@ const readCommittedManualPayoutReviewBadge: SettlementServices["readCommittedMan
   ? createCommittedManualPayoutReviewBadgeReader(pools.identity)
   : undefined;
 const supportEvidenceCleanupHostPort = createSupportEvidenceCleanupHostPort(config, logger);
+// Accepted offers become orders here, so the worker refuses an untaxed order the way the API does.
+const taxQuoteHostPort = createTaxQuoteHostPort(config);
 const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceLabelPostageActivation) =>
   createWorkerHost(workerContextRegistry, "platform-worker", {
     pools,
@@ -374,8 +376,7 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
         storageLocationShipFromResolver: (id, seller) => getStorageLocation(pools.inventory, id, seller),
       } satisfies ChannelPackagePlanPorts),
       addressVerificationProvider: postageLabelProvider,
-      // Accepted offers become orders here, so the worker refuses an untaxed order the way the API does.
-      ...createTaxQuoteHostPort(config),
+      ...taxQuoteHostPort,
       catalogAssetStorage,
       ...(pricingHostPorts ?? {}),
       sourceObservationTelemetry,
@@ -515,7 +516,7 @@ const discoveryCategory = await startDiscoveryCategoryNative({
     createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName }).enabled === true,
   // While this worker refuses the zero-tax quote, so must whoever turns accepted
   // offers into orders: a group whose runner knows only that quote stays here.
-  zeroTaxOrders: createTaxQuoteHostPort(config).taxQuoteResolver === undefined,
+  zeroTaxOrders: taxQuoteHostPort.taxQuoteResolver === undefined,
 });
 const discoveryCategoryDispatch = discoveryCategory.state === "native" ? discoveryCategory.dispatch : undefined;
 const discoverySearchDispatch = discoveryCategory.state === "native" ? discoveryCategory.searchDispatch : undefined;

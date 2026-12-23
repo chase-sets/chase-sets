@@ -44,8 +44,9 @@ Window check or sales tax. The incumbent quotes tax through the worker's port:
 zero, or a refusal once production requires provider-backed quotes
 (`TAX_PROVIDER_BACKED_QUOTES_REQUIRED`). This runner knows only the zero-tax
 quote, so a worker that would refuse it keeps the group on TypeScript, which
-stops each offer's stream as `docs/production-tax-readiness.md` describes. The
-incumbent cannot be removed before this runner refuses or quotes tax itself.
+stops each offer's stream as Ordering's `docs/production-tax-readiness.md`
+describes. The incumbent cannot be removed before this runner refuses or quotes
+tax itself.
 
 ## Differences from the incumbent
 

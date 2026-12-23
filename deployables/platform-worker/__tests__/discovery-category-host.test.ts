@@ -3987,7 +3987,7 @@ describe("platform-worker category host wiring", () => {
     const flat = mainSource.replace(/\s+/gu, "");
     expect(flat).toContain("...(config.nativeProjectionGroups.length>0?{shared:config.nativeProjectionGroups}:{}),");
     // The worker's own tax port decides whether a group may create untaxed orders.
-    expect(flat).toContain("zeroTaxOrders:createTaxQuoteHostPort(config).taxQuoteResolver===undefined,});");
+    expect(flat).toContain("zeroTaxOrders:taxQuoteHostPort.taxQuoteResolver===undefined,});");
     // Each group's recovery, retry and pass events name its own host.
     expect(flat).toContain(
       "constshared=sharedGroupDispatches.find((candidate)=>candidate.dispatch===dispatch);if(shared)returnshared.host;",
