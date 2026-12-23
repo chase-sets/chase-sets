@@ -243,11 +243,7 @@ impl Job for SellerFunds {
 type Decide = fn(&[Fact], &str, &Value) -> Result<Vec<Event>, Stop>;
 
 /// Decides one command over the wallet's stream and appends what it decides.
-async fn change(
-    handler: &mut Handler<'_>,
-    due: &Due,
-    decide: Decide,
-) -> Result<bool, Error> {
+async fn change(handler: &mut Handler<'_>, due: &Due, decide: Decide) -> Result<bool, Error> {
     let stream = wallet::stream(&due.account);
     let history = handler.target_stream(&stream).await?;
     let events = decide(&history, &due.id, &due.now).map_err(stopped)?;

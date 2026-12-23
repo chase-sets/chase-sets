@@ -547,7 +547,9 @@ it.skipIf(!config)(
           .map((event) => {
             const data = JSON.parse(String(event.payload)) as Record<string, string>;
             if (data.holdId) return `${data.holdId} ${data.reason} ${data.amount}`;
-            return data.ledgerEntryId ? `${data.ledgerEntryId} ${data.amount}` : `${data.accountId} at ${data.balanceAmount}`;
+            return data.ledgerEntryId
+              ? `${data.ledgerEntryId} ${data.amount}`
+              : `${data.accountId} at ${data.balanceAmount}`;
           })
           .join("; ");
       };
@@ -754,7 +756,10 @@ it.skipIf(!config)(
         await policy("longer-window", () => policyDocument(clearance(0, 1), at(1)), { signal: false });
         await policy("threshold", () => policyDocument(clearance(0, 7, "40"), at(1)));
         await policy("as-text", () =>
-          policyDocument({ baseClearanceDays: "0", extendedClearanceDays: " 7 ", highValueThresholdAmount: 40.01 }, at(1)),
+          policyDocument(
+            { baseClearanceDays: "0", extendedClearanceDays: " 7 ", highValueThresholdAmount: 40.01 },
+            at(1),
+          ),
         );
         // One that says nothing usable ends the sweep, whatever is behind it.
         await policy("unusable", async () => {
