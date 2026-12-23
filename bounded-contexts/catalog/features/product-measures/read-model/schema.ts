@@ -34,6 +34,9 @@ CREATE TABLE IF NOT EXISTS catalog_product_measure_profiles (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+ALTER TABLE catalog_product_measure_profiles
+  ADD COLUMN IF NOT EXISTS match_field_values jsonb NOT NULL DEFAULT '[]'::jsonb;
+
 CREATE INDEX IF NOT EXISTS catalog_product_measure_profiles_status_idx
   ON catalog_product_measure_profiles (status, precedence, key);
 
