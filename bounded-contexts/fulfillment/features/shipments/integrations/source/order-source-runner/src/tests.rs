@@ -480,7 +480,7 @@ fn a_ready_order_becomes_a_shipment_with_normal_addresses() {
     let object = |value: &Value| value.as_object().unwrap().clone();
     let lines = [("spl_1".to_owned(), object(&stored))];
     let at = json!(" 2026-12-01T00:00:00Z ");
-    let of = |order: &Value, lines: &[(String, _)], at| {
+    let of = |order: &Value, lines: &[(String, _)], at: &Value| {
         creation::payload("shp_1", &object(order), lines, Some(at))
     };
     let plain = json!({
