@@ -22,6 +22,8 @@ import { NATIVE_JOBS, type NativeJobName } from "./native-jobs";
  * `furtherContextNames`, in the order the host's registry holds them: first the
  * one whose request terminals its writes settle, then those its handler reads.
  * Its host binds and attests each, and opens one more session at a time for them.
+ * A single-source group whose TypeScript subscription reads events it has no
+ * handler for lists them in `unhandledEventTypes`; its runner passes over them too.
  * A group whose runner creates orders with the zero-tax quote declares
  * `zeroTaxOrders`; it stays on TypeScript while the worker refuses such orders.
  */
@@ -938,6 +940,12 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "discovery-item-detail-projection",
     sourceContextName: "catalog",
     cascadeBudget: 500,
+    // Subscribed without a handler; the runner's `UNHANDLED` types.
+    unhandledEventTypes: Object.freeze([
+      "catalog.category.published",
+      "catalog.category.deprecated",
+      "catalog.category.archived",
+    ] as const),
   }),
   // Catalog into Discovery; its runner refreshes at most one 500-listing cascade per
   // pass and reads the worker's marketplace indexing decision, which the host attests.
@@ -1247,6 +1255,12 @@ export function sharedGroupCreatesZeroTaxOrders(name: NativeSharedGroupName) {
 /** Whether the API also applies a registered group's facts as it commits them. */
 export function sharedGroupAppliesInline(name: NativeSharedGroupName) {
   return "inlineApply" in NATIVE_SHARED_GROUPS[name];
+}
+
+/** The events a registered single-source group subscribes to without a handler, which its runner passes over. */
+export function sharedGroupUnhandledEventTypes(name: NativeSharedGroupName): readonly string[] {
+  const group: NativeSharedGroup = NATIVE_SHARED_GROUPS[name];
+  return "unhandledEventTypes" in group ? group.unhandledEventTypes : [];
 }
 
 /** The contexts a registered group's host opens further sessions on, one at a time. */
