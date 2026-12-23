@@ -11,8 +11,8 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
  * A purchase that failed stays failed: the provider may hold a label it did not report,
  * so nothing buys again under its key. A failed void is reserved again.
  * A `provider-succeeded` row records that the provider charged but the aggregate has
- * not yet observed the label, which the recovery sweep reconciles (the provider's
- * own idempotency key guarantees the recovered label is the same one).
+ * not yet observed the label, which the recovery sweep reconciles from the label the
+ * row recorded.
  *
  * The table is written transactionally by the label-purchase workflow, not projected
  * from the event stream, so it is not a projection group.
@@ -148,6 +148,7 @@ export async function recordReturnShipmentLabelOperationPending(
   );
   const row = result.rows[0];
   if (!row) {
+    // Another caller inserted the row after this statement's snapshot, so that caller holds it.
     return {
       operation_key: operation.operationKey,
       operation_kind: operation.operationKind,
@@ -165,7 +166,7 @@ export async function recordReturnShipmentLabelOperationPending(
       created_at: timestamp,
       updated_at: timestamp,
       completed_at: null,
-      operation_reserved: true,
+      operation_reserved: false,
     };
   }
   return row;
