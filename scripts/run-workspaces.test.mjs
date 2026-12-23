@@ -747,6 +747,36 @@ describe("DB duration scheduling", () => {
     }
   });
 
+  it("balances measured DB work independently of unknown suites, then runs the unknown suites first", async () => {
+    const api = "@chase-sets/app-platform-api";
+    const known = ["alpha", "bravo", "charlie", "delta"].map((name) => `@chase-sets/${name}`);
+    const future = ["@chase-sets/echo", "@chase-sets/foxtrot"];
+    const registry = durationRegistry([
+      durationEntry(api, "test:db", 927),
+      ...known.map((name, index) => durationEntry(name, "test:db", 40 - index * 10)),
+    ]);
+    const run = (shard, extra) =>
+      captureDbRun({
+        workspaces: [api, ...known, ...extra].map((name) => workspace(name, { "test:db": "db" }, "db")),
+        registry,
+        argv: ["--db-workspace-group=other", `--shard=${shard}`],
+      });
+    for (const [index, shard] of ["1/2", "2/2"].entries()) {
+      const baseline = await run(shard, []);
+      for (const extra of [future.slice(0, 1), future]) {
+        const result = await run(shard, extra);
+        expect(result.result).toBeUndefined();
+        expect(result.invocations.map((args) => args[1])).toEqual([
+          ...extra.slice(index, index + 1),
+          ...baseline.invocations.map((args) => args[1]),
+        ]);
+        expect(
+          result.summary.tasks.filter((task) => task.usedFallback).map((task) => task.estimatedDurationSeconds),
+        ).toEqual(index < extra.length ? [927] : []);
+      }
+    }
+  });
+
   it("keeps a new workspace's ordered DB scripts and failures together on one shard", async () => {
     const future = workspace("@chase-sets/future-db", { "test:db:2": "two", "test:db:1": "one" }, "db");
     const known = workspace("@chase-sets/known-db", { "test:db": "db" }, "db");
@@ -1387,40 +1417,39 @@ describe("DB duration scheduling", () => {
   });
 
   it("DB hints equal the named hosted sweep", () => {
-    // Green merge-group run 36392844721, job 108832742783, attempt 1.
-    // Each row records the immutable log line(s) and observed seconds, not lane timings.
-    // commercial-terms: Platform PR run 37353357078, job 111909665450, attempt 1, head a2be85f750267106cc7d30a595841d7c2d272702 (first DB sweep after its profile registration, #8723).
+    // RUN_WORKSPACES_SUMMARY actualDurationMs from green merge-group run 51392448644, job 158791497782, attempt 1,
+    // head 504c5d4f8ce672b132b243d2f2750100ddcd7245, the last complete sweep on one unsharded runner.
+    // app-platform-api runs in its own job and keeps its partitions' sum from run 36392844721, job 108832742783.
     const source = [
-      ["app-platform-api", [24616, 42321], [516.11, 410.29]],
-      ["app-platform-worker", [999], [30.37]],
-      ["auth", [1496], [11.08]],
-      ["bounded-context-runtime", [3032], [19.66]],
-      ["catalog", [10950], [123.79]],
-      ["channels", [20802], [189.07]],
-      ["checkout", [22038], [26.03]],
-      ["collections", [22163], [4.55]],
-      ["commercial-terms", [555], [2.32]],
-      ["customer-feedback", [22385], [3.66]],
-      ["discovery", [24665], [104.08]],
-      ["event-core-postgres", [24688], [7.34]],
-      ["fulfillment", [24832], [12.37]],
-      ["identity", [25477], [19.22]],
-      ["inventory", [40897], [299.77]],
-      ["marketplace", [41754], [25.12]],
-      ["marketplace-seed-testing", [45647], [345.7]],
-      ["notifications", [42417], [4.73]],
-      ["ordering", [42726], [46.94]],
-      ["payments", [43140], [23.24]],
-      ["platform-operations", [43292], [11.19]],
-      ["platform-policy", [43437], [2.48]],
-      ["platform-runtime", [43590], [8.56]],
-      ["pricing", [45132], [149.6]],
-      ["settlement", [45330], [23.14]],
+      ["app-platform-api", 926400],
+      ["app-platform-worker", 102478],
+      ["auth", 264178],
+      ["bounded-context-runtime", 43430],
+      ["catalog", 1415420],
+      ["channels", 1150248],
+      ["checkout", 86684],
+      ["collections", 23629],
+      ["commercial-terms", 5810],
+      ["customer-feedback", 24748],
+      ["discovery", 501003],
+      ["event-core-postgres", 22977],
+      ["fulfillment", 65298],
+      ["identity", 93156],
+      ["inventory", 382749],
+      ["marketplace", 171001],
+      ["marketplace-seed-testing", 1318928],
+      ["notifications", 6601],
+      ["ordering", 114458],
+      ["payments", 160031],
+      ["platform-operations", 150232],
+      ["platform-policy", 5221],
+      ["platform-runtime", 42039],
+      ["pricing", 304297],
+      ["settlement", 66259],
     ];
-    const expected = source.map(([name, lines, seconds]) => {
-      expect(lines).toHaveLength(seconds.length);
-      return durationEntry(`@chase-sets/${name}`, "test:db", Math.ceil(seconds.reduce((sum, value) => sum + value, 0)));
-    });
+    const expected = source.map(([name, actualDurationMs]) =>
+      durationEntry(`@chase-sets/${name}`, "test:db", Math.ceil(actualDurationMs / 1000)),
+    );
     const candidates = listWorkspacePackages();
     const assertHints = (candidateRegistry) => {
       validateDurationHintRegistry(candidateRegistry, candidates);
