@@ -1398,7 +1398,7 @@ function sameCandidateSourceMembership(
 
 /**
  * Whether an import replays a reviewed candidate's own members: the same identity, and every incoming
- * member is a reviewed member with the same provider record, profile and mapping. "changed-evidence"
+ * member is a reviewed member with the same provider record and profile. "changed-evidence"
  * means a member's mapped evidence differs from the revision the reviewer saw. Null is not a replay.
  */
 async function terminalProviderReplay(
@@ -1433,13 +1433,13 @@ async function terminalProviderReplay(
       prior.providerKey !== member.providerKey ||
       prior.externalKey !== member.externalKey ||
       prior.sourceProfileKey !== member.sourceProfileKey ||
-      prior.sourceProfileVersion !== member.sourceProfileVersion ||
-      prior.sourceMappingFingerprint !== member.sourceMappingFingerprint
+      prior.sourceProfileVersion !== member.sourceProfileVersion
     ) {
       return null;
     }
 
-    // The hash can include transport metadata and omit mapped evidence. Compare the normalized input instead.
+    // The hash can include transport metadata and omit mapped evidence, and a corrected mapping
+    // changes its fingerprint for every record. Compare the normalized input instead.
     const reviewedEvidence = await reviewedNormalizedEvidence(eventStore, prior);
     if (!reviewedEvidence) {
       return null;
