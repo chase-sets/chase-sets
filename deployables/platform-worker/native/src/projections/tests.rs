@@ -1807,6 +1807,8 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
     use chase_sets_settlement_payout_hold_migration_runner as reviews;
     use chase_sets_settlement_support_hold_facts_runner as holds;
     use chase_sets_support_shipment_source_runner as shipments;
+    use chase_sets_fulfillment_fraud_source_runner as fraud;
+    use chase_sets_fulfillment_order_source_runner as orders;
     let signalling: Vec<_> = shared::GROUPS.iter().filter(|g| g.signals).collect();
     let expected = [
         (
@@ -1884,6 +1886,20 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             &shipments::REPLAY,
             &[][..],
             &["FULFILLMENT", "PLATFORM_OPERATIONS"][..],
+            "",
+        ),
+        (
+            "order-source",
+            &orders::REPLAY,
+            &[][..],
+            &["FULFILLMENT", "ORDERING"][..],
+            "",
+        ),
+        (
+            "fraud-hold",
+            &fraud::REPLAY,
+            &[][..],
+            &["FULFILLMENT", "PAYMENTS"][..],
             "",
         ),
     ];

@@ -1,0 +1,13 @@
+{
+  "dir": "bounded-contexts/fulfillment/features/shipments/integrations/source/order-source-runner",
+  "holds": "Binds Fulfillment's order source projection to the shared runner's handler, which writes the orders and their lines, reads a shipment's page and stream, and appends the shipment a ready order creates or a cancelled one ends. The payment fraud source runner shares its cancellation.",
+  "manifest": "0000000000000000000000000000000000000000000000000000000000000000",
+  "consumers": {
+    "src/admission.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/creation.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/lib.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/postgres.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/shipment.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/tests.rs": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

@@ -1181,6 +1181,8 @@ describe("Discovery category host configuration", () => {
       "returned-stock",
       "recovered-intake",
       "shipment-source",
+      "order-source",
+      "fraud-hold",
       "listing-supply",
       "repricing-signal",
     ]);
@@ -1205,6 +1207,8 @@ describe("Discovery category host configuration", () => {
       ["returned-stock", "NATIVE_HOST_RETURNED_STOCK", ""],
       ["recovered-intake", "NATIVE_HOST_RECOVERED_INTAKE", ""],
       ["shipment-source", "NATIVE_HOST_SHIPMENT_SOURCE", ""],
+      ["order-source", "NATIVE_HOST_ORDER_SOURCE", ""],
+      ["fraud-hold", "NATIVE_HOST_FRAUD_HOLD", ""],
     ] as const) {
       const { projectionName, sourceContextName, targetContextName } = NATIVE_SHARED_GROUPS[name];
       const runners = graph(targetContextName).runners.filter((r) => r.projectionName === projectionName);

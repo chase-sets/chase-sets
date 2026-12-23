@@ -597,7 +597,57 @@ function malformed(random: ReturnType<typeof seeded>, payload: Facts): Facts {
   return copy;
 }
 
-const RECEIPTS: string[] = [];
+const RECEIPTS: string[] = [
+  "empty=applied 0 0; applied 0 0",
+  "a=applied 15 14; applied 15 0",
+  "b=applied 32 7; applied 32 9",
+  "g-reserved=page refused; applied 33 0",
+  "g-released=applied 33 1; applied 33 0",
+  "g-committed=applied 35 1; applied 35 1",
+  "h-incumbent=3,2",
+  "h-native=applied 45 3; applied 45 2",
+  "w=applied 49 3; applied 49 1",
+  "r-steps=reset,completed; reset,completed",
+  "r-incumbent=completed; completed",
+  'r-generation=[{"state":"active","rebuilding":false,"projection_revision":1},{"state":"active","rebuilding":false,"projection_revision":1}]',
+  "r-current=current; current",
+  "r-rebuild=reset,completed; reset,completed",
+  "r-rebuild-incumbent=completed; completed",
+  "r-after=applied 49 0; applied 49 0",
+  "m-raced=applied 50 1",
+  "m-again=applied 50 0; applied 50 0",
+  "k-refused=page refused; page refused",
+  "k-again=applied 55 3; applied 55 2",
+  "t-placed=applied 56 1; applied 56 0",
+  "t-bind=page refused; page refused",
+  "t-bound=applied 58 1; applied 58 1",
+  "t-time=page refused; page refused",
+  "t-timed=applied 60 1; applied 60 1",
+  "t-list=source refused; source refused",
+  "t-mended=applied 62 1; applied 62 1",
+  "q=applied 83 15; applied 83 6",
+  'q-blocked-orders=[["ordering.order-ord_01ARYZ6S410000000000000071",0],["ordering.order-ord_01ARYZ6S410000000000000072",0],["ordering.order-ord_01ARYZ6S410000000000000073",0],["ordering.order-ord_01ARYZ6S410000000000000074",0],["ordering.order-ord_q1",1],["ordering.order-ord_q10",0],["ordering.order-ord_q2",0],["ordering.order-ord_q3",0],["ordering.order-ord_q4",0],["ordering.order-ord_q5",0]]',
+  'q-blocked-fraud=[["payments.payment-pay_q1",1],["payments.payment-pay_q2",0],["payments.payment-pay_q3",0],["payments.payment-pay_q4",0],["payments.payment-pay_q5",0]]',
+  "q-retry-4=still blocked, still-blocked",
+  "q-retry-payment-4=still blocked, still-blocked",
+  "q-retry-payment-5=still blocked, still-blocked",
+  "q-retry-6=resolved, resolved",
+  "q-retry-1=resolved, resolved",
+  "q-retry-payment-1=resolved, resolved",
+  "q-retry-none=already resolved; already resolved",
+  "u=applied 798 0; applied 798 0",
+  'u-appended={"created":84,"cancellation-conflict-recorded":42,"cancelled":33}',
+  "u-blocked=[14,3]",
+  "u-later=applied 898 0; applied 898 0",
+  'u-later-appended={"cancelled":42,"cancellation-conflict-recorded":6}',
+  'v-stopped={"orders":28,"fraud":6}',
+  "v=applied 1622 0; applied 1622 0",
+  "v-blocked=[58,16]",
+  "e-steps=reset,recovery stalled; reset,recovery stalled",
+  "e-incumbent=Projection group 'fulfillment.fulfillment-order-source-projection' cannot complete rebuild with blocked streams.; Projection group 'fulfillment.fulfillment-payment-fraud-source-projection' cannot complete rebuild with blocked streams.",
+  'e-generation=[{"state":"rebuilding","rebuilding":true,"projection_revision":1},{"state":"rebuilding","rebuilding":true,"projection_revision":1}]',
+  'e-appended={"cancelled":43}',
+];
 
 const config = configuration();
 it.skipIf(!config)(
@@ -839,7 +889,10 @@ it.skipIf(!config)(
         await ready("ord_a2", { readyForFulfillmentAt: ` ${at(3, "10:00:00+02:00")} ` });
         await ready("ord_a3");
         await placed("ord_a4", { lines: [line(fixed, 0), line(fixed, 1), line(fixed, 2)] });
-        await placed("ord_a4", { lines: [line(fixed, 1)], shippingPlanSnapshot: { packages: [{ weightOunces: 2.5 }] } });
+        await placed("ord_a4", {
+          lines: [line(fixed, 1)],
+          shippingPlanSnapshot: { packages: [{ weightOunces: 2.5 }] },
+        });
         await ready("ord_a4");
         await placed("ord_a4", { shippingOption: "tracked" });
         await placed("ord_a5");
@@ -914,8 +967,7 @@ it.skipIf(!config)(
 
         // An order group's reservation makes the order's cancellation wait on
         // both sides and quarantines nothing. A fraud warning does not wait.
-        const reserved = async (n: number) =>
-          shipped(n, [receipt("reserved", ulid("shp", n), ulid("ord", n))]);
+        const reserved = async (n: number) => shipped(n, [receipt("reserved", ulid("shp", n), ulid("ord", n))]);
         const g1 = await reserved(11);
         await cancelled(g1.order);
         note("g-reserved", await pass());
@@ -1156,7 +1208,8 @@ it.skipIf(!config)(
         await told("ord_t1", "pending-payment-recorded", { pendingPaymentAt: at(5) });
         await reviewed("t", "closed", "prv_t");
         const last = [orderStream("ord_t1"), paymentStream("t")];
-        const latest = "stream_id=$1 AND stream_version=(SELECT max(stream_version) FROM event_store_events WHERE stream_id=$1)";
+        const latest =
+          "stream_id=$1 AND stream_version=(SELECT max(stream_version) FROM event_store_events WHERE stream_id=$1)";
         const whole = await Promise.all(
           last.map(async (streamId) => {
             const { rows } = await source.query<{ payload: unknown }>(

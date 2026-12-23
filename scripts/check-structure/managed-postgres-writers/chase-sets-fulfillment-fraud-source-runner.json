@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/fulfillment/features/shipments/integrations/source/fraud-source-runner",
+  "holds": "Binds Fulfillment's payment fraud source projection to the shared runner's handler, which writes the fraud review holds and, through the order source runner's cancellation, reads and appends to the shipments an early fraud warning names.",
+  "manifest": "0000000000000000000000000000000000000000000000000000000000000000",
+  "consumers": {
+    "examples/fulfillment_source_runners_parity.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/lib.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/postgres.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/tests.rs": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}
