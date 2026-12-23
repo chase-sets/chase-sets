@@ -1211,9 +1211,9 @@ it.skipIf(!config)(
               }),
               max_units_per_order: chance(0.1) ? pick([1, 3]) : null,
             },
-            { total_quantity: pick([1, 5, 50, 50, 50]) },
+            { total_quantity: chance(0.05) ? 1 : 50 },
           );
-          const price = 1 + Math.floor(next() ** 3 * 60_000);
+          const price = (chance(0.05) ? 1 : 120) + Math.floor(next() ** 3 * 60_000);
           await accepted(
             offer(id, {
               ...terms(price, pick([0, 1, 250, 333, 999]), pick([0, 0, 30, 100]), pick([null, null, 50, 450])),
@@ -1226,7 +1226,7 @@ it.skipIf(!config)(
               termsResolvedAt: pick(["2026-10-05T00:00:00.000Z", "2026-10-06T01:02:03.456Z"]),
               shippingDestinationSnapshot: pick([
                 buyerAddress,
-                { ...buyerAddress, state: " ", company: " Co " },
+                { ...buyerAddress, state: chance(0.1) ? " " : " IL ", company: " Co " },
                 { ...buyerAddress, country: "ca", company: " Co ", phone: "555" },
               ]),
               ...data,
@@ -1240,7 +1240,14 @@ it.skipIf(!config)(
             await generated(`f_batch${i}_${j}`, { acceptanceBatchId: "bat_f" + i, acceptanceBatchSize: size });
         }
         const already = (await blocked()).length;
-        await drained("f");
+        // A pass applies at most a hundred facts.
+        for (let i = 0; ; i++) {
+          const receipt = await probe();
+          await ts();
+          if (receipt.endsWith(" 0")) break;
+          note("f-" + i, receipt);
+        }
+        await parity();
         const many = await created();
         note("f-orders", String(many.length));
         note("f-refused", String((await blocked()).length - already));
