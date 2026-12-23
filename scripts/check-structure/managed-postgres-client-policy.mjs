@@ -326,15 +326,10 @@ const categoryHost = {
     "src/bin/discovery-projections.rs": "ebc895899808f59f9a564f4607287ec98d004461650bbcae9104d5041425efaa",
     "src/projections/config.rs": "d1ddf289aff761480aa2d0016952150bf2fff9e7ed5806f0307471bce90f0c91",
     // The registry of groups served through the shared runner's endpoints.
-<<<<<<< HEAD
     "src/projections/shared.rs": "46276f26321ed93373aa6d0f23575b3a97dd0af6b7bda70f5e9a9b6fb15d5409",
     // The registry of scheduled jobs served through the shared runner's job pass.
     "src/projections/jobs.rs": "d9664ffb8dab412f7c21b615ce91507769165550aa4e3c0d455090817b9b30df",
     "src/projections/tests.rs": "2e7fab2810dd3d1ed3bb5fc1663411ff62a957dc7af5db8a06ec306320c56ee4",
-=======
-    "src/projections/shared.rs": "46276f26321ed93373aa6d0f23575b3a97dd0af6b7bda70f5e9a9b6fb15d5409",
-    "src/projections/tests.rs": "ae7620701f872fddfa985755a6525a4f558a7cd7bf9d5f75d1b3004169b99b08",
->>>>>>> codex/native-support-returns
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "d2d3dd373864ea8b28036ef7f843e8622473b6e25930baf78694a758f6b3a553",
   },
