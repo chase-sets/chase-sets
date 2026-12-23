@@ -218,7 +218,6 @@ const schedules = (db: PgQueryable) =>
         FROM platform_scheduled_runners ORDER BY 1`,
   );
 
-
 /** The file the managed client trusts under RUNNER_TEMP in CI mode. */
 const fixtureCaPath = (dir: string) => join(dir, "digitalocean-managed-postgres-ca.pem");
 
@@ -414,7 +413,7 @@ it.skipIf(!config)(
         expect(await rows(native)).toEqual(await rows(inc));
         const patches = await outbox(native);
         expect(patches).toEqual(await outbox(inc));
-        for (const patch of patches) expect(patch).toMatchObject({ at_pass: true, measured: true, kept: "24:00:00" });
+        for (const patch of patches) expect(patch).toMatchObject({ at_pass: true, measured: true, kept: "1 day" });
         expect(await counts(native)).toEqual(await counts(inc));
         expect(await schedules(control)).toEqual(await schedules(otherControl));
       }
@@ -440,7 +439,9 @@ it.skipIf(!config)(
           "pricing_product_market_aggregates",
         ])
           await onBoth(`UPDATE ${table} SET updated_at=updated_at-interval '1 day'`);
-        await onBoth("TRUNCATE realtime_projection_outbox,realtime_projection_outbox_topics,realtime_projection_topic_heads");
+        await onBoth(
+          "TRUNCATE realtime_projection_outbox,realtime_projection_outbox_topics,realtime_projection_topic_heads",
+        );
       };
 
       await withProbe(config, passwords, async (probe) => {
@@ -457,20 +458,32 @@ it.skipIf(!config)(
         const daily = async (key: string) => {
           const { catalog_catalog_item_id: item, product_id } = of(key);
           const found = (await rows(native)).daily.filter((row) => row.item === item && row.product_id === product_id);
-          return found.map((row) => `${String(row.currency_code)} ${String(row.median)} ${String(row.revision)}`).join("; ");
+          return found
+            .map((row) => `${String(row.currency_code)} ${String(row.median)} ${String(row.revision)}`)
+            .join("; ");
         };
         const aggregate = async (key: string) => {
           const found = (await rows(native)).aggregates.filter((row) => row.product_id === of(key).product_id);
           return found
             .map((row) =>
-              [row.currency_code, row.last_sold, row.median_30, row.volume_30d, row.median_90, row.volume_90d, row.rate].join(" "),
+              [
+                row.currency_code,
+                row.last_sold,
+                row.median_30,
+                row.volume_30d,
+                row.median_90,
+                row.volume_90d,
+                row.rate,
+              ].join(" "),
             )
             .join("; ");
         };
         const state = async (key: string) => {
           const found = (await rows(native)).state.filter((row) => row.product_id === of(key).product_id);
           return found
-            .map((row) => [row.active_listing_count, row.min_ask, row.open_offer_count, row.max_bid, row.spread].join(" "))
+            .map((row) =>
+              [row.active_listing_count, row.min_ask, row.open_offer_count, row.max_bid, row.spread].join(" "),
+            )
             .join("; ");
         };
 
@@ -523,7 +536,10 @@ it.skipIf(!config)(
           "UPDATE pricing_market_trades SET excluded=TRUE,exclusion_reason='fraud-flagged' WHERE product_id='prod_a_2'",
         );
         await pass("b-moved");
-        note("b-moved-rows", [await daily("a"), await daily("a/2"), await aggregate("a"), await aggregate("a/2")].join(" | "));
+        note(
+          "b-moved-rows",
+          [await daily("a"), await daily("a/2"), await aggregate("a"), await aggregate("a/2")].join(" | "),
+        );
         await gone();
         console.info("b: the trailing window");
 
@@ -545,7 +561,9 @@ it.skipIf(!config)(
         await pass("c-launch");
         note("c-launch-days", await trims());
         for (const trim of [0, 1, 10, 25]) {
-          await onBoth("TRUNCATE pricing_daily_product_rollups,platform_policy_documents,platform_policy_document_history");
+          await onBoth(
+            "TRUNCATE pricing_daily_product_rollups,platform_policy_documents,platform_policy_document_history",
+          );
           await policyDocument(hygiene({ outlierTrimPercentile: trim }), at(50));
           await revision(`evt_trim_${trim}`, hygiene({ outlierTrimPercentile: trim }), at(50));
           await pass(`c-trim-${trim}`);
@@ -584,7 +602,8 @@ it.skipIf(!config)(
         await instead("endless", { effective_from: "-infinity", effective_until: "infinity" });
         await instead("recorded-last", { recorded_at: at(3), effective_from: at(5) });
         await instead("written-last", { recorded_at: at(5), effective_from: at(5) });
-        const bind = (id: string) => onBoth("UPDATE pricing_daily_product_rollups SET stat_hygiene_policy_revision_id=$1", [id]);
+        const bind = (id: string) =>
+          onBoth("UPDATE pricing_daily_product_rollups SET stat_hygiene_policy_revision_id=$1", [id]);
         await rebound("evt-newer-again");
         for (const built of ["legacy-untrimmed-v1", "compiled-v1"]) {
           await bind("pricing.market-stat-hygiene/" + built);
@@ -617,7 +636,9 @@ it.skipIf(!config)(
           await trade("e", price, at(ago), { quantity: 2 });
         await listing("e", "20.00", { quantity_cap: 3 });
         const policy = async (tag: string, set: () => Promise<unknown>) => {
-          await onBoth("TRUNCATE platform_policy_documents,pricing_daily_product_rollups,pricing_platform_daily_rollups");
+          await onBoth(
+            "TRUNCATE platform_policy_documents,pricing_daily_product_rollups,pricing_platform_daily_rollups",
+          );
           await set();
           await pass("e-" + tag);
           note(`e-${tag}-of`, await aggregate("e"));
@@ -757,7 +778,9 @@ it.skipIf(!config)(
         const queued = async (db: PgQueryable) => (await rows(db)).queue.map((row) => row.product_id).join(",");
         note("h-refused", [await probe(), await queued(native), await ts(), await queued(inc)].join(" | "));
         note("h-waits", [await probe(), await ts()].join(" | "));
-        await onBoth("UPDATE pricing_daily_product_rollups SET stat_hygiene_policy_revision_id='pricing.market-stat-hygiene/compiled-v1'");
+        await onBoth(
+          "UPDATE pricing_daily_product_rollups SET stat_hygiene_policy_revision_id='pricing.market-stat-hygiene/compiled-v1'",
+        );
         await comeDue();
         await both("h-mended");
         await gone();
