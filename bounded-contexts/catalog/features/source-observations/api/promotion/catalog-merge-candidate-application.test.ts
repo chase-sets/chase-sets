@@ -1776,6 +1776,104 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     await expect(fixture.apply()).resolves.toEqual(first);
   });
 
+  describe("a picture its provider supplies after promotion", () => {
+    const pictured = ({ observation }: ReturnType<typeof member>, normalized: JsonObject = {}) =>
+      ({
+        ...observation,
+        sourceRecordHash: `${observation.sourceRecordHash}-pictured`,
+        normalized: { ...observation.normalized, imageUrls: [imageUrls[observation.providerKey]!], ...normalized },
+      }) as CatalogProviderSourceObservationInput;
+    async function arrangeWithoutPicture(card: ReturnType<typeof member>) {
+      const { name, cardNumber } = card.observation.normalized as { name: string; cardNumber: string };
+      const fixture = await arrange([card], null, undefined, {
+        proposedCatalogItemFacts: { name, collectorNumber: cardNumber },
+      });
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item().productAssetSets).toEqual([]);
+      return fixture;
+    }
+
+    const yugiohCard = () =>
+      registeredYugiohMember("ygoprodeck", "yugioh-card-print-reference-data", ygoprodeckCardPrint);
+
+    it.each([
+      ["YGOPRODeck", yugiohCard],
+      ["Scryfall", () => member("scryfall", "magic-card-print", "")],
+    ])("is added to the applied Item once and keeps its approval and plan (%s)", async (_provider, cardOf) => {
+      const card = cardOf();
+      const fixture = await arrangeWithoutPicture(card);
+      const plan = fixture.plan();
+      const before = fixture.itemEvents().length;
+      await expect(fixture.apply("job_synthetic_unchanged")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      fixture.recordObservation(pictured(card));
+
+      await expect(fixture.apply("job_synthetic_pictured")).resolves.toMatchObject({
+        status: "promoted",
+        planFingerprint: plan.planFingerprint,
+      });
+      expect(
+        fixture
+          .itemEvents()
+          .slice(before)
+          .map(({ type }) => type),
+      ).toEqual(["catalog.catalog-item.image-urls-set", "catalog.catalog-item.product-asset-sets-set"]);
+      expect(fixture.item().productAssetSets).toHaveLength(1);
+      expect(fixture.plan()).toEqual(plan);
+
+      await expect(fixture.apply("job_synthetic_pictured_again")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(fixture.fetcher).toHaveBeenCalledTimes(1);
+    });
+
+    it("is not taken from a record its provider has since given to another product", async () => {
+      const card = member("scryfall", "magic-card-print", "");
+      const fixture = await arrangeWithoutPicture(card);
+      const { mergeIdentity } = card.observation.normalized;
+      fixture.recordObservation(
+        pictured(card, {
+          cardNumber: "999",
+          mergeIdentity: { ...mergeIdentity, collectorNumber: "999" },
+        } as JsonObject),
+      );
+
+      await expect(fixture.apply("job_synthetic_other_card")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(fixture.fetcher).not.toHaveBeenCalled();
+    });
+
+    it("is left out when providers disagree, and the Item still gets its missing card back", async () => {
+      const first = member("scryfall", "magic-card-print", "");
+      const second = {
+        ...first,
+        observation: { ...first.observation, observationId: `${first.observation.observationId}_second` },
+      };
+      const fixture = await arrangeAppliedWithoutCardBack(first, second);
+      fixture.recordObservation(pictured(first));
+      fixture.recordObservation(
+        pictured(second, { imageUrls: ["https://cards.scryfall.io/normal/front/different.jpg?1790000000"] }),
+      );
+
+      await expect(fixture.apply("job_synthetic_disagreeing")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item()).toMatchObject({ productAssetSets: [], imageFallback: { usage: "permanent" } });
+      expect(fixture.fetcher).not.toHaveBeenCalled();
+    });
+
+    it("is not used when an operator already removed the Item's picture", async () => {
+      const card = yugiohCard();
+      const fixture = await arrangeWithoutPicture(card);
+      fixture.recordItem([
+        { type: "catalog.catalog-item.product-asset-sets-set", data: { productAssetSets: [] } },
+      ] as unknown as readonly CatalogItemEvent[]);
+      fixture.recordObservation(pictured(card));
+
+      await expect(fixture.apply("job_synthetic_removed")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(fixture.item().productAssetSets).toEqual([]);
+      expect(fixture.fetcher).not.toHaveBeenCalled();
+    });
+  });
+
   // Items promoted before card backs were part of promotion hold a complete plan without one.
   // Such a plan does not record its Blueprint key either.
   async function arrangeAppliedWithoutCardBack(...members: ReturnType<typeof member>[]) {

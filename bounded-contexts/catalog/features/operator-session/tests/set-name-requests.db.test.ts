@@ -271,8 +271,7 @@ describeDb("durable Scope Sync set-name requests", () => {
     const runs = await Promise.all([h.enqueue(), h.enqueue(), h.enqueue(otherMagic)]);
     expect(runs[0]!.syncRunId).toBe(runs[1]!.syncRunId);
     expect(new Set(runs.map((run) => run.childJobs[0]!.childJobId)).size).toBe(1);
-    expect(await h.poll()).toBeNull();
-    await h.turn();
+    // No worker turn: one long import can hold the worker's only lane, so asking opens the request.
     const request = await h.poll();
     expect(request).toMatchObject({ kind: "set-names", productLineId: 1 });
     expect(await h.poll()).toBeNull();
@@ -355,6 +354,30 @@ describeDb("durable Scope Sync set-name requests", () => {
       status: "partial",
       units: expect.arrayContaining([expect.objectContaining({ scopeRecordId: pokemon, state: "completed" })]),
     });
+  });
+
+  it("hands the extension the next scope once the open request has expired, without a worker turn", async () => {
+    const h = await createHarness();
+    await h.pair();
+    const input = {
+      context,
+      selection: { mode: "ids" as const, scopeRecordIds: [magic, pokemon] },
+      budget: { defaultProviderConcurrency: 2 },
+    };
+    const { planFingerprint } = await h.services.scopeSyncBatches.preview(input);
+    await h.services.scopeSyncBatches.confirm({ ...input, planFingerprint });
+    for (let turn = 0; turn < 2; turn += 1) await h.turn();
+    expect(await h.poll()).toMatchObject({ productLineId: 1 });
+    expect(await h.poll()).toBeNull();
+    await h.pool.query(
+      "UPDATE catalog_set_name_requests SET deadline = clock_timestamp() - interval '1 second' WHERE deadline IS NOT NULL",
+    );
+    expect(await h.poll()).toMatchObject({ productLineId: 3 });
+    expect(
+      await h.count(
+        "SELECT count(*) FROM catalog_source_observation_integration_durable_jobs WHERE error_message = 'extension-unavailable'",
+      ),
+    ).toBe(1);
   });
 
   it("rejects wrong grants, environments, cancellation and late generations without writes", async () => {
