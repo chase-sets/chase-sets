@@ -235,7 +235,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                     <Summary t={t} screen={screen} in_disclosure={true} />
                 </details>
                 <div class={Flow}>
-                    <section class={(Main, Surface { elevation: Elevation::Tinted })} data-surface-role="checkout-workflow">
+                    <section class={(Main, Surface { elevation: Elevation::Flush })} data-surface-role="checkout-workflow">
                         if screen.session.payment_id.is_none() {
                             <Stepper t={t} p={p} screen={screen} />
                         }

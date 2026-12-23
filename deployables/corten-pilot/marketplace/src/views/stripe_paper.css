@@ -8,3 +8,7 @@
   color: var(--color-text);
   color-scheme: light;
 }
+/* Neither loading nor holding fields: Stripe failed, and the message under the panel says so. */
+.paper:not([aria-busy]):not(:has(> * > *)) {
+  display: none;
+}
