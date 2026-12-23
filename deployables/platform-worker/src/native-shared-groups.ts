@@ -20,6 +20,8 @@
  * `furtherContextNames`, in the order the host's registry holds them: first the
  * one whose request terminals its writes settle, then those its handler reads.
  * Its host binds and attests each, and opens one more session at a time for them.
+ * A group whose runner creates orders with the zero-tax quote declares
+ * `zeroTaxOrders`; it stays on TypeScript while the worker refuses such orders.
  */
 export const NATIVE_SHARED_GROUPS = Object.freeze({
   allocation: Object.freeze({
@@ -318,11 +320,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     reaction: true,
   }),
   // A reaction: an accepted offer, or a batch of them, becomes the orders its commands decide.
+  // Its runner knows only the zero-tax quote.
   "offer-accept": Object.freeze({
     targetContextName: "ordering",
     projectionName: "ordering-marketplace-offer-acceptance",
     sourceContextName: "marketplace",
     reaction: true,
+    zeroTaxOrders: true,
   }),
   "offer-work": Object.freeze({
     targetContextName: "marketplace",
@@ -1224,6 +1228,11 @@ export function sharedGroupReacts(name: NativeSharedGroupName) {
  */
 export function sharedGroupAppends(name: NativeSharedGroupName) {
   return sharedGroupReacts(name) || "signals" in NATIVE_SHARED_GROUPS[name];
+}
+
+/** Whether a registered group's runner creates orders that carry no sales tax. */
+export function sharedGroupCreatesZeroTaxOrders(name: NativeSharedGroupName) {
+  return "zeroTaxOrders" in NATIVE_SHARED_GROUPS[name];
 }
 
 /** Whether the API also applies a registered group's facts as it commits them. */

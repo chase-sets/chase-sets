@@ -755,6 +755,7 @@ export async function loadCatalogItemPromotionProfile(
       ...(profile.normalizedObservationMapping.kind === "lorcana-card-print"
         ? {
             inkColor: await requireCatalogIdByKey<FieldId>(deps, profile, "catalog_fields", "field_id", "ink-color"),
+            finish: await requireCatalogIdByKey<FieldId>(deps, profile, "catalog_fields", "field_id", "card-variant"),
           }
         : {}),
       ...(mapping.fieldKeys.set
