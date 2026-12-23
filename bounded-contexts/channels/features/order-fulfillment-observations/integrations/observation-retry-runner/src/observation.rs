@@ -353,9 +353,10 @@ pub fn instant(text: &str) -> Result<Option<i64>, Stop> {
 fn rfc3339(text: &str) -> Option<([i64; 6], &str, &str)> {
     let head = text.get(..19)?.as_bytes();
     let mut civil = [0; 6];
-    for (slot, (from, len)) in civil
-        .iter_mut()
-        .zip([(0, 4), (5, 2), (8, 2), (11, 2), (14, 2), (17, 2)])
+    for (slot, (from, len)) in
+        civil
+            .iter_mut()
+            .zip([(0, 4), (5, 2), (8, 2), (11, 2), (14, 2), (17, 2)])
     {
         for digit in &head[from..from + len] {
             if !digit.is_ascii_digit() {

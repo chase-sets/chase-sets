@@ -44,8 +44,14 @@ fn replays_both_incumbent_subscriptions_in_manifest_order() {
             panic!("one {} runner", replay.source);
         };
         assert!(replay.valid());
-        assert_eq!(replay.lease, format!("projection-group:channels.{PROJECTION}"));
-        assert_eq!(replay.checkpoint, format!("{PROJECTION}:{}:v1", replay.source));
+        assert_eq!(
+            replay.lease,
+            format!("projection-group:channels.{PROJECTION}")
+        );
+        assert_eq!(
+            replay.checkpoint,
+            format!("{PROJECTION}:{}:v1", replay.source)
+        );
         for (name, value) in [
             ("subscriptionName", json!(replay.subscription)),
             ("handlerKind", json!("reaction")),
@@ -107,15 +113,26 @@ fn a_fact_names_its_connection_as_the_handlers_read_it() {
         assert!(REACTIONS.contains(&format!(
             "\"{kind}\": async (event) => {{\n      const connectionId = event.data.{name};"
         )));
-        assert_eq!(connection(&fact(kind, json!({ name: "con_1" }))), Ok(Some("con_1")));
+        assert_eq!(
+            connection(&fact(kind, json!({ name: "con_1" }))),
+            Ok(Some("con_1"))
+        );
         assert_eq!(connection(&fact(kind, json!({ name: "" }))), Ok(Some("")));
-        for other in [json!({}), json!({ name: null }), json!({ name: 7 }), json!({ name: ["con_1"] })] {
+        for other in [
+            json!({}),
+            json!({ name: null }),
+            json!({ name: 7 }),
+            json!({ name: ["con_1"] }),
+        ] {
             assert_eq!(connection(&fact(kind, other)), Ok(None));
         }
         assert_eq!(connection(&fact(kind, json!([]))), Err(Stop::Data));
     }
     assert_eq!(REACTIONS.matches("async (event)").count(), 3);
-    assert_eq!(connection(&fact("inventory.item.created", json!([]))), Ok(None));
+    assert_eq!(
+        connection(&fact("inventory.item.created", json!([]))),
+        Ok(None)
+    );
 }
 
 /// A full read, whose digests below were computed with the incumbent's rules
@@ -187,18 +204,27 @@ fn digests_are_the_incumbents() {
     let read = observation(&value).unwrap().unwrap();
     let full = read.full.as_ref().unwrap();
     let digest = hash(&value);
-    assert_eq!(digest, "07257d9f147bb9456cabff7fee59e46ebf449578dfe9ace61a1dc447d22781bf");
+    assert_eq!(
+        digest,
+        "07257d9f147bb9456cabff7fee59e46ebf449578dfe9ace61a1dc447d22781bf"
+    );
     assert_eq!(
         composed_reference(read.reference, &digest),
         "tcf.v1:9ffb2fb50d39c6c5ed2d40dd628b443778a2561372607ee34cd3bfb9d67ce835"
     );
-    assert_eq!(content_digest(&value), "cd6e32aebeced9ca447fe3912d222ad1d4632fd65ff24d6f5bf8aaf290925f24");
+    assert_eq!(
+        content_digest(&value),
+        "cd6e32aebeced9ca447fe3912d222ad1d4632fd65ff24d6f5bf8aaf290925f24"
+    );
     assert_eq!(full.sold_at, "2026-12-20T16:00:00.123Z");
     assert_eq!(
         sale_fingerprint(&full.lines[0], &full.sold_at),
         "d6a9644df528be3d92738adb922a07ab7947424bad3f8f0c5d34ae11ceb8d4ce"
     );
-    assert_eq!(line_identity(read.reference, &full.lines[0]), full.lines[0].identity);
+    assert_eq!(
+        line_identity(read.reference, &full.lines[0]),
+        full.lines[0].identity
+    );
     // The status and the address may change; nothing else may.
     let later = with(
         with(value.clone(), "/shipTo", json!(null)),
@@ -235,7 +261,11 @@ fn a_read_means_what_its_status_and_service_say() {
             json!({ "surface": surface, "value": value }),
         );
         let seen = observation(&read).unwrap().map(|o| (o.status, o.finished));
-        assert_eq!(seen, status.map(|status| (status, finished)), "{surface} {value}");
+        assert_eq!(
+            seen,
+            status.map(|status| (status, finished)),
+            "{surface} {value}"
+        );
     }
     for (surface, value, country, option, label) in [
         ("detail", "Standard (7-10 days)", "US", "standard", false),
@@ -247,17 +277,32 @@ fn a_read_means_what_its_status_and_service_say() {
         ("list", "Expedited", "US", "expedited", false),
     ] {
         let read = with(
-            with(full_read(), "/providerShippingType", json!({ "surface": surface, "value": value })),
+            with(
+                full_read(),
+                "/providerShippingType",
+                json!({ "surface": surface, "value": value }),
+            ),
             "/shipTo/country",
             json!(country),
         );
         let read = observation(&read).unwrap().unwrap().full.unwrap();
-        assert_eq!((read.shipping_option, read.channel_label), (option, label), "{value}");
+        assert_eq!(
+            (read.shipping_option, read.channel_label),
+            (option, label),
+            "{value}"
+        );
     }
     let unread = with(full_read(), "/providerShippingType/surface", json!("list"));
     assert!(!admitted(&unread));
     let hidden = with(full_read(), "/shipTo", json!(null));
-    assert!(observation(&hidden).unwrap().unwrap().full.unwrap().channel_label);
+    assert!(
+        observation(&hidden)
+            .unwrap()
+            .unwrap()
+            .full
+            .unwrap()
+            .channel_label
+    );
 }
 
 #[test]
@@ -297,7 +342,13 @@ fn only_the_closed_shape_is_read() {
     }
     // Unknown members are refused wherever they are, and two lines may not
     // share an identity.
-    for path in ["", "/providerOrderStatus", "/shipTo", "/lines/0", "/currency"] {
+    for path in [
+        "",
+        "/providerOrderStatus",
+        "/shipTo",
+        "/lines/0",
+        "/currency",
+    ] {
         let mut value = full_read();
         value.pointer_mut(path).unwrap()["extra"] = json!(1);
         assert!(!admitted(&value), "{path}");
@@ -308,7 +359,13 @@ fn only_the_closed_shape_is_read() {
     assert!(!admitted(&twice));
     let mut large = full_read();
     large["lines"] = (0..300)
-        .map(|i| with(line_named(i), "/providerOrderLineIdentity", json!(format!("{i}{}", "x".repeat(1000)))))
+        .map(|i| {
+            with(
+                line_named(i),
+                "/providerOrderLineIdentity",
+                json!(format!("{i}{}", "x".repeat(1000))),
+            )
+        })
         .collect();
     assert!(!admitted(&large));
     // A payload carries exactly one read.
@@ -327,7 +384,11 @@ fn only_the_closed_shape_is_read() {
 }
 
 fn line_named(at: usize) -> Value {
-    with(full_read()["lines"][0].clone(), "/skuId", json!(format!("{}", at + 1)))
+    with(
+        full_read()["lines"][0].clone(),
+        "/skuId",
+        json!(format!("{}", at + 1)),
+    )
 }
 
 #[test]
@@ -335,8 +396,14 @@ fn an_instant_is_read_to_the_millisecond_v8_keeps() {
     for (text, iso) in [
         ("2026-12-20T10:00:00Z", Some("2026-12-20T10:00:00.000Z")),
         ("2026-12-20T10:00:00.1Z", Some("2026-12-20T10:00:00.100Z")),
-        ("2026-12-20T10:00:00.9999999+00:00", Some("2026-12-20T10:00:00.999Z")),
-        ("2026-12-20T23:59:59-23:59", Some("2026-12-21T23:58:59.000Z")),
+        (
+            "2026-12-20T10:00:00.9999999+00:00",
+            Some("2026-12-20T10:00:00.999Z"),
+        ),
+        (
+            "2026-12-20T23:59:59-23:59",
+            Some("2026-12-21T23:58:59.000Z"),
+        ),
         ("2024-02-29T00:00:00Z", Some("2024-02-29T00:00:00.000Z")),
         ("2026-02-29T00:00:00Z", None),
         ("2026-13-01T00:00:00Z", None),
@@ -367,10 +434,21 @@ fn a_cursor_is_the_incumbents_text() {
         total: 240,
     };
     assert_eq!(cursor.encode(CONNECTION), STORED);
-    assert_eq!(Cursor::decode(STORED, CONNECTION), Ok(cursor));
+    assert_eq!(Cursor::decode(STORED, CONNECTION), Ok(cursor.clone()));
     // A character over holds no byte, which Node ignores.
-    assert!(Cursor::decode(&format!("{STORED}{}", "A".repeat((5 - STORED.len() % 4) % 4)), CONNECTION).is_ok());
-    let refused = |text: &str| assert_eq!(Cursor::decode(text, CONNECTION), Err(Stop::Poison), "{text}");
+    let whole = ["con", "con_", "con_1"]
+        .into_iter()
+        .find(|name| cursor.encode(name).len() % 4 == 0)
+        .unwrap();
+    let over = format!("{}A", cursor.encode(whole));
+    assert_eq!(Cursor::decode(&over, whole), Ok(cursor));
+    let refused = |text: &str| {
+        assert_eq!(
+            Cursor::decode(text, CONNECTION),
+            Err(Stop::Poison),
+            "{text}"
+        )
+    };
     assert_eq!(Cursor::decode(STORED, "con_2"), Err(Stop::Poison));
     refused("");
     refused("a+b");
@@ -425,11 +503,20 @@ fn a_page_goes_on_only_while_its_counts_agree() {
     };
     assert_eq!(next(None, 0, counts(0, 0, 0, None)), Some(None));
     assert_eq!(next(None, 9, counts(3, 0, 3, Some(9))), Some(None));
-    assert_eq!(next(None, 250, counts(240, 0, 101, Some(110))), Some(Some(at(110, 100))));
+    assert_eq!(
+        next(None, 250, counts(240, 0, 101, Some(110))),
+        Some(Some(at(110, 100)))
+    );
     let first = at(110, 100);
-    assert_eq!(next(Some(&first), 250, counts(240, 100, 101, Some(230))), Some(Some(at(230, 200))));
+    assert_eq!(
+        next(Some(&first), 250, counts(240, 100, 101, Some(230))),
+        Some(Some(at(230, 200)))
+    );
     let second = at(230, 200);
-    assert_eq!(next(Some(&second), 250, counts(240, 200, 40, Some(250))), Some(None));
+    assert_eq!(
+        next(Some(&second), 250, counts(240, 200, 40, Some(250))),
+        Some(None)
+    );
     for disagreed in [
         counts(240, 99, 101, Some(230)),
         counts(239, 100, 101, Some(230)),
@@ -444,11 +531,17 @@ fn a_page_goes_on_only_while_its_counts_agree() {
 #[test]
 fn an_issues_lines_are_in_locale_order() {
     let named = |names: &[&str]| -> Vec<Value> {
-        names.iter().map(|name| json!({ "identity": name, "detail": null })).collect()
+        names
+            .iter()
+            .map(|name| json!({ "identity": name, "detail": null }))
+            .collect()
     };
     let mut lines = named(&["b", "B", "a", "\u{e4}", "A", "_", "10", "9"]);
     sort_lines(&mut lines).unwrap();
-    assert_eq!(lines, named(&["_", "10", "9", "a", "A", "\u{e4}", "b", "B"]));
+    assert_eq!(
+        lines,
+        named(&["_", "10", "9", "a", "A", "\u{e4}", "b", "B"])
+    );
     let mut tied = vec![
         json!({ "identity": "a", "detail": "z" }),
         json!({ "identity": "a", "detail": null }),
@@ -457,7 +550,10 @@ fn an_issues_lines_are_in_locale_order() {
     assert_eq!(tied[0]["detail"], json!(null));
     for undecided in [
         [json!({ "identity": null }), json!({ "identity": "a" })],
-        [json!({ "identity": "a", "detail": 1 }), json!({ "identity": "a", "detail": null })],
+        [
+            json!({ "identity": "a", "detail": 1 }),
+            json!({ "identity": "a", "detail": null }),
+        ],
     ] {
         assert_eq!(sort_lines(&mut undecided.clone()), Err(Stop::Shape));
         assert_eq!(sort_lines(&mut undecided[..1].to_vec()), Ok(()));
@@ -470,22 +566,41 @@ fn an_issues_lines_are_in_locale_order() {
 #[test]
 fn the_statements_are_the_incumbents() {
     use super::postgres::*;
-    let plain = |sql: &str| sql.split_whitespace().collect::<Vec<_>>().join(" ").replace("::text::jsonb", "::jsonb");
+    let plain = |sql: &str| {
+        sql.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .replace("::text::jsonb", "::jsonb")
+    };
     let check = include_str!("../../../../ebay-orders/read-model/check-reason.ts");
     let reason = check.split('`').nth(1).unwrap().replace("${line}", "line");
     let runtime = include_str!("../../../api/runtime.ts");
     let inbound = include_str!("../../../../connector-feed/read-model/inbound.ts");
     let targets = include_str!("../../../../reconciliation/read-model/sale-target.ts");
-    let attention = include_str!("../../../../connection-attention/read-model/order-contributions.ts")
-        .replace("${ebayOrderCheckReasonSql(\"line\")}", &reason);
+    let attention =
+        include_str!("../../../../connection-attention/read-model/order-contributions.ts")
+            .replace("${ebayOrderCheckReasonSql(\"line\")}", &reason);
     let unfinished = include_str!("../../../read-model/unfinished.ts");
     let checks = include_str!("../../../../tcgplayer-orders/read-model/orders-to-check.ts");
     for (source, statements) in [
         (
             runtime,
             &[
-                LOCK, CONSUMER, CONNECTION, MOVE_CONSUMER, STATE, EXPIRE, ORDER, SAVE, STOP_WAITING, END,
-                FOLLOW, ACCEPT, SUPERSEDE, SALE, LISTING,
+                LOCK,
+                CONSUMER,
+                CONNECTION,
+                MOVE_CONSUMER,
+                STATE,
+                EXPIRE,
+                ORDER,
+                SAVE,
+                STOP_WAITING,
+                END,
+                FOLLOW,
+                ACCEPT,
+                SUPERSEDE,
+                SALE,
+                LISTING,
             ][..],
         ),
         (inbound, &[SHARE, HORIZON, COUNTS, PAGE]),

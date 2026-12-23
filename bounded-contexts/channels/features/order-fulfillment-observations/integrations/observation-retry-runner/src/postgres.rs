@@ -64,14 +64,16 @@ pub(crate) const UNFINISHED: &str = "SELECT event.provider_event_id,event.provid
      LEFT JOIN channel_connector_inbound_payloads payload USING (provider_event_id)
      WHERE observation.state IS NULL OR observation.state IN ('awaiting-sale','sale-absent')
      ORDER BY event.admitted_sequence DESC LIMIT $4";
-pub(crate) const MOVE_CONSUMER: &str = "INSERT INTO channel_fulfillment_consumer (connection_id,cursor)
+pub(crate) const MOVE_CONSUMER: &str =
+    "INSERT INTO channel_fulfillment_consumer (connection_id,cursor)
         VALUES ($1,$2) ON CONFLICT (connection_id) DO UPDATE SET cursor=$2
         WHERE channel_fulfillment_consumer.cursor IS DISTINCT FROM $2";
 pub(crate) const STATE: &str =
     "SELECT state FROM channel_fulfillment_observations WHERE provider_event_id=$1";
 pub(crate) const EXPIRE: &str = "UPDATE channel_fulfillment_observations SET state='expired',reason='input-unavailable',
       changed_at=$2,revision=revision+1 WHERE provider_event_id=$1 AND state IN ('awaiting-sale','sale-absent')";
-pub(crate) const ORDER: &str = "SELECT status,content_digest,last_sequence::text,accepted_at,revision::text
+pub(crate) const ORDER: &str =
+    "SELECT status,content_digest,last_sequence::text,accepted_at,revision::text
     FROM channel_fulfillment_orders WHERE connection_id=$1 AND order_reference=$2";
 pub(crate) const SAVE: &str = "INSERT INTO channel_fulfillment_observations
       (provider_event_id,connection_id,account_id,order_reference,digest,sequence,state,reason,received_at,changed_at)
@@ -218,8 +220,10 @@ pub async fn retry_group_fenced(
 ) -> Result<Option<Retried>, Error> {
     let sources = [inventory, channels];
     let members = (Sales, Listings);
-    postgres::retry_group_fenced(members, &sources, target, control, owner, checkpoint, stream)
-        .await
+    postgres::retry_group_fenced(
+        members, &sources, target, control, owner, checkpoint, stream,
+    )
+    .await
 }
 
 /// Public so the host's registry reads that this group is a reaction.
@@ -495,7 +499,10 @@ async fn interpret(
             revision: number(row, 4)?,
         }),
     };
-    if order.as_ref().is_some_and(|order| event.sequence <= order.last) {
+    if order
+        .as_ref()
+        .is_some_and(|order| event.sequence <= order.last)
+    {
         return reading.save(handler, "refused", Some("superseded")).await;
     }
     if let Some(order) = order.as_ref().filter(|order| order.accepted) {
@@ -810,8 +817,7 @@ async fn sale_target(
     let channel_listing: &str = get(link, 0)?;
     let external: &str = get(link, 1)?;
     let offer: Option<&str> = get(link, 2)?;
-    let values: [&(dyn ToSql + Sync); 4] =
-        [&scope.connection, &external, &offer, &channel_listing];
+    let values: [&(dyn ToSql + Sync); 4] = [&scope.connection, &external, &offer, &channel_listing];
     let found = rows(handler, TARGET, &values).await?;
     let [row] = found.as_slice() else {
         return Ok(None);
@@ -843,7 +849,12 @@ async fn left(
     scope: &Scope<'_>,
     observation: &Observation<'_>,
 ) -> Result<bool, Error> {
-    let found = rows(handler, ANSWERS, &[&scope.connection, &observation.reference]).await?;
+    let found = rows(
+        handler,
+        ANSWERS,
+        &[&scope.connection, &observation.reference],
+    )
+    .await?;
     for row in &found {
         let (reason, answer): (&str, &str) = (get(row, 0)?, get(row, 1)?);
         // A late or cancelled sale is one that was recorded.
@@ -877,8 +888,7 @@ async fn reconcile_attention(
         };
         sort_lines(&mut lines).map_err(stopped)?;
         let lines = js::stringify(&Value::Array(lines));
-        let values: [&(dyn ToSql + Sync); 6] =
-            [account, connection, &order, &reason, &lines, now];
+        let values: [&(dyn ToSql + Sync); 6] = [account, connection, &order, &reason, &lines, now];
         execute(handler, OPEN_ISSUE, &values).await?;
         reasons.push(reason);
     }

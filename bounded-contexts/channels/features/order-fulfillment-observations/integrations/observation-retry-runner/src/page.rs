@@ -57,7 +57,14 @@ impl Cursor {
         let bytes = NODE.decode(whole).ok()?;
         let stored: Value = serde_json::from_str(&String::from_utf8_lossy(&bytes)).ok()?;
         let record = stored.as_object()?;
-        let known = ["connectionId", "inboundKind", "horizon", "after", "seen", "total"];
+        let known = [
+            "connectionId",
+            "inboundKind",
+            "horizon",
+            "after",
+            "seen",
+            "total",
+        ];
         if record.keys().any(|key| !known.contains(&key.as_str()))
             || record.get("connectionId")?.as_str()? != connection
             || record.get("inboundKind")?.as_str()? != KIND
