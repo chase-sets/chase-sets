@@ -295,6 +295,57 @@ describe("tcgplayer-connector-readback-run (synthetic, no provider authority)", 
     await expect(bind(binding, ops, patch)).rejects.toMatchObject({ code });
   });
 
+  // Issue: https://github.com/chase-sets/chase-sets/issues/13387
+  describe("over a pending change Chase Sets itself left in Staged", () => {
+    // Live holds 1 at 1.00 and an earlier upload left +4 at 1.20 waiting, so the target 3 needs 2 less than waits.
+    const leftover = { addToQuantity: 4, priceAmountMinor: 120 };
+    const finishing = (addToQuantity: string, basisPriceAmountMinor = 120) => {
+      const composed = member(1, [3, 150], [1, basisPriceAmountMinor]);
+      return digested([
+        { ...composed, csvRow: { ...composed.csvRow!, "Add to Quantity": addToQuantity } },
+        member(2, [2, 200], [2, 200]),
+      ]);
+    };
+    const own = (...items: (typeof leftover)[]) => ({ leftovers: new Map([["channel-listing-1", items]]) });
+
+    it("binds the delta that finishes it, recording what Live held", async () => {
+      const { run } = await bind(finishing("-2"), operations(), own({ ...leftover, priceAmountMinor: 90 }, leftover));
+      expect(run.members[0]).toMatchObject({
+        memberKind: "composed",
+        basisTotalQuantity: 1,
+        basisPriceAmountMinor: 120,
+        targetQuantity: 3,
+        csvRow: expect.objectContaining({ "Add to Quantity": "-2" }),
+      });
+    });
+
+    it.each([
+      ["no upload of its own", finishing("-2"), {}],
+      ["another listing's leftover", finishing("-2"), { leftovers: new Map([["channel-listing-2", [leftover]]]) }],
+      ["another pending quantity", finishing("-1"), own(leftover)],
+      ["another staged price", finishing("-2", 125), own(leftover)],
+      ["a delta that is not canonical", finishing("-02"), own(leftover)],
+    ])("refuses %s", async (_name, binding, patch) => {
+      await expect(bind(binding, operations(), patch)).rejects.toMatchObject({ code: "invalid-input" });
+    });
+
+    it("binds a row that already equals the target so it can be moved, and never a satisfied one that does not", async () => {
+      const satisfied = member(2, [2, 200], [2, 200]);
+      const row = {
+        ...member(1, [3, 150], [1, 100]).csvRow!,
+        "TCGplayer Id": "2",
+        "Add to Quantity": "0",
+        "TCG Marketplace Price": "2.00",
+      };
+      const { run } = await bind(digested([member(1, [3, 150], [1, 100]), { ...satisfied, csvRow: row }]));
+      expect(run.members.map((item) => item.memberKind)).toEqual(["composed", "composed"]);
+      const unwritten = { ...member(1, [3, 150], [1, 100]), csvRow: null };
+      await expect(bind(digested([unwritten, { ...satisfied, csvRow: row }]))).rejects.toMatchObject({
+        code: "invalid-input",
+      });
+    });
+  });
+
   it("refuses an open or unknown member grammar", () => {
     const binding = digested(members());
     expect(() => decodeConnectorReadbackRunBinding({ ...binding, extra: true })).toThrow();

@@ -21,11 +21,13 @@ import { readStagedLiveBasis } from "./staged-live-basis";
 
 /**
  * `current` is the claimed membership a Staged basis is composed for; `sparse-staged` adds each member's Live basis
- * and Chase Sets' own last proven price, which an extension that reads a sparse Staged inventory asks for. Installed
- * extensions keep asking for `current`, so they never meet fields they do not know.
+ * and Chase Sets' own last proven price, which an extension that reads a sparse Staged inventory asks for, and
+ * `staged-leftovers` also what Chase Sets' own unfinished uploads may have left in Staged. An installed extension
+ * keeps asking for the basis it was built with, so it never meets fields it does not know.
  * Issue: https://github.com/chase-sets/chase-sets/issues/12625
  */
-export type StagedImportDispatchBasis = "current" | "sparse-staged";
+export const stagedImportDispatchBases = ["current", "sparse-staged", "staged-leftovers"] as const;
+export type StagedImportDispatchBasis = (typeof stagedImportDispatchBases)[number];
 
 export function createStagedImportDispatchPolicyReader(eventStore: EventStore, authority: ConnectorFeedServices) {
   return async (
@@ -98,7 +100,10 @@ export function createStagedImportDispatchPolicyReader(eventStore: EventStore, a
         return {
           dispatch,
           maxRows,
-          members: members.rows.map((row) => ({ ...row, ...live.get(row.channelListingId as string)! })),
+          members: members.rows.map((row) => {
+            const { stagedLeftovers, ...known } = live.get(row.channelListingId as string)!;
+            return { ...row, ...known, ...(basis === "staged-leftovers" ? { stagedLeftovers } : {}) };
+          }),
           seller,
         };
       },

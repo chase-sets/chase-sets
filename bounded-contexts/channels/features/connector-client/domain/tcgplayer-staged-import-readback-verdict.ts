@@ -37,6 +37,10 @@ export type TcgplayerStagedImportReadbackMember = Readonly<{
   externalKey: string;
   basisTotalQuantity: number;
   basisPriceAmountMinor: number;
+  /**
+   * The delta the member's Staged row already carried, when it is not zero. An upload adds to it, so the row then
+   * shows the sum of both; `basisTotalQuantity` is the Staged total, which already includes it.
+   */
   basisPendingAddToQuantity?: number;
   /**
    * TCGplayer's Staged list is sparse: this member was not in it, and its basis is the seller's stored Live export.
@@ -512,7 +516,8 @@ function decodeMember(value: unknown): TcgplayerStagedImportReadbackMember | nul
     (typeof basisPendingAddToQuantity !== "number" ||
       !Number.isSafeInteger(basisPendingAddToQuantity) ||
       basisPendingAddToQuantity === 0 ||
-      addToQuantity !== String(-basisPendingAddToQuantity))
+      // One spelling of the uploaded delta, so the sum it must leave is exact.
+      addToQuantity !== String(Number(addToQuantity)))
   )
     return null;
   return {
@@ -631,7 +636,10 @@ function expectedMemberRow(
   const total = Number(expected["Total Quantity"]);
   if (!Number.isSafeInteger(delta) || !Number.isSafeInteger(total)) return {};
   expected["Total Quantity"] = String(total + delta);
-  expected["Add to Quantity"] = member.basisPendingAddToQuantity === undefined ? member.csvRow["Add to Quantity"] : "0";
+  expected["Add to Quantity"] =
+    member.basisPendingAddToQuantity === undefined
+      ? member.csvRow["Add to Quantity"]
+      : String(member.basisPendingAddToQuantity + delta);
   expected["TCG Marketplace Price"] = member.csvRow["TCG Marketplace Price"];
   return expected;
 }

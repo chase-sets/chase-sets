@@ -813,11 +813,10 @@ describe("bracketed staged import through the real coordinator", () => {
   });
 
   it("holds an already-satisfied batch for the satisfied backoff, without a write, a publication result or a run", async () => {
-    provider.state.rows[0]!["Total Quantity"] = "1";
-    provider.state.rows[0]!["TCG Marketplace Price"] = "1.00";
+    // Staged and Live both show the target, so nothing is left to write or to move.
+    for (const row of [provider.state.rows[0]!, provider.state.live[0]!])
+      Object.assign(row, { "Total Quantity": "1", "TCG Marketplace Price": "1.00" });
     const f = await executorFixture(origin, provider);
-    // Staged already holds Chase Sets' own proven change, not someone else's pending price.
-    f.settings.chaseSetsPrice.set("operation-1", 100);
     const result = await f.run();
     expect(result.outcome).toBe("ok");
     expect(result.stagedHold).toBeUndefined();

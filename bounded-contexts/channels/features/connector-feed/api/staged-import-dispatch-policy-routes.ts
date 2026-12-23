@@ -5,7 +5,10 @@ import type { ChannelsApiEnv } from "../../../api";
 import { ConnectorPairingError, type ConnectorAuditReason, type ConnectorIdentity } from "../domain/contracts";
 import { StagedImportDispatchError } from "../domain/staged-import-dispatch-policy";
 import { recordConnectorAudit } from "../read-model/audit";
-import type { createStagedImportDispatchPolicyReader } from "./staged-import-dispatch-policy";
+import {
+  stagedImportDispatchBases,
+  type createStagedImportDispatchPolicyReader,
+} from "./staged-import-dispatch-policy";
 
 export function createStagedImportDispatchPolicyRoutes(
   read: ReturnType<typeof createStagedImportDispatchPolicyReader>,
@@ -22,7 +25,7 @@ export function createStagedImportDispatchPolicyRoutes(
         throw new ConnectorPairingError("invalid-credential");
       const search = new URL(c.req.url).searchParams;
       const requested = search.get("basis");
-      const basis = requested === "current" || requested === "sparse-staged" ? requested : null;
+      const basis = stagedImportDispatchBases.find((known) => known === requested) ?? null;
       if (search.has("basis") && !basis) throw new ConnectorPairingError("invalid-request");
       if ([...search.keys()].length !== (basis ? 3 : 2)) throw new ConnectorPairingError("invalid-request");
       if (basis) search.delete("basis");
