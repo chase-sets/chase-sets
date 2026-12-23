@@ -478,7 +478,7 @@ function standInPlatform(live: () => Parameters<typeof storedLiveBasis>[0]) {
     }
     const body: unknown = await request.json();
     if (url.pathname === `${connectionPath}/claim`) {
-      const active = state.paused ? {} : { "X-Channel-Connection-State": "active" };
+      const active: Record<string, string> = state.paused ? {} : { "X-Channel-Connection-State": "active" };
       const nothing = { reservation: null, pollWindowSeconds: 60 };
       if (canonical(body) === "{}") return json(nothing, 200, { ...stamped, ...active });
       assertConnectorClaim(body);
