@@ -1921,6 +1921,23 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       expect(rarityOf(fixture.item())).toBe("common");
     });
 
+    it("takes nothing from a record its provider has since given to another product", async () => {
+      const card = swamp();
+      const fixture = await arrangeApplied([card]);
+      const renumbered = restated(card, "land");
+      fixture.recordObservation({
+        ...renumbered,
+        normalized: {
+          ...renumbered.normalized,
+          cardNumber: "999",
+          mergeIdentity: { ...renumbered.normalized.mergeIdentity, collectorNumber: "999" },
+        },
+      } as CatalogProviderSourceObservationInput);
+
+      await expect(fixture.apply("job_synthetic_later")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(rarityOf(fixture.item())).toBe("common");
+    });
+
     it("waits until every provider that authors the Item states the same correction", async () => {
       const [first, second] = [swamp(), swamp("scrydex")];
       const fixture = await arrangeApplied([first, second]);

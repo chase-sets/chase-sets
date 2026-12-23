@@ -73,7 +73,11 @@ import {
   catalogMergeCandidateStreamId,
   sourceObservationStreamId,
 } from "../source-observation-stream-identity";
-import { extractMergeCandidateFieldValue, mergeCandidateFieldValuesEqual } from "./catalog-merge-candidate-matcher";
+import {
+  extractMergeCandidateFieldValue,
+  identifiesSameProduct,
+  mergeCandidateFieldValuesEqual,
+} from "./catalog-merge-candidate-matcher";
 import {
   displayIdentityFailureCode,
   type CatalogMergeCandidateApplicationDiagnosticCode,
@@ -975,8 +979,12 @@ async function backfillAppliedCandidateItem(
     return null;
 
   const members = await resolveMemberRevisions(ports.deps.eventStore, snapshot);
-  const currentAuthors = members.some(({ current }) => differsFromItem(current, correctable, snapshot, item))
-    ? await resolveCurrentAuthors(ports, members)
+  // A record its provider has since given to another product says nothing about this Item.
+  const describing = members.filter(({ approved, current }) =>
+    identifiesSameProduct(approved.normalized, current.normalized),
+  );
+  const currentAuthors = describing.some(({ current }) => differsFromItem(current, correctable, snapshot, item))
+    ? await resolveCurrentAuthors(ports, describing)
     : [];
   const corrections = correctedFields(correctable, snapshot, currentAuthors).filter((correction) =>
     acceptsCorrection(item, history, plan, unit.candidateId, correction),
