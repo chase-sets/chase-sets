@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { expect, it } from "vitest";
 import {
+  bootstrapContextDatabase,
   composeModuleSchemaSql,
   createProjectionAwarePool,
   createSubscriptionRunner,
@@ -152,7 +153,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await source.query(composeModuleSchemaSql({ schemaSql: "" }));
   // Settlement's full schema, its event store among it: a payment reads and
   // appends to its buyer's and sellers' wallets and to the protection reserve there.
-  for (const target of [native, inc]) await target.query(composeModuleSchemaSql(settlementModule));
+  for (const target of [native, inc]) await bootstrapContextDatabase(settlementModule, target);
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
   await source.query(
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO settlement_payment_source_source_reader",
