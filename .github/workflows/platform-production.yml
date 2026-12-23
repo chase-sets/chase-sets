@@ -1643,61 +1643,12 @@ jobs:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
-          missing=()
-          for name in \
-            AWS_ACCESS_KEY_ID \
-            AWS_SECRET_ACCESS_KEY \
-            DIGITALOCEAN_ACCESS_TOKEN \
-            TF_VAR_platform_internal_auth_secret \
-            TF_VAR_platform_admin_email \
-            TF_VAR_platform_admin_password \
-            TF_VAR_discord_invite_url \
-            TF_VAR_stripe_secret_key \
-            TF_VAR_stripe_publishable_key \
-            TF_VAR_stripe_webhook_secret \
-            TF_VAR_stripe_connect_webhook_secret \
-            TF_VAR_easypost_api_key
-          do
-            if [ -z "${!name:-}" ]; then
-              missing+=("$name")
-            fi
-          done
-
-          if [ "${#missing[@]}" -gt 0 ]; then
-            printf 'Missing required staging configuration: %s\n' "${missing[*]}" >&2
-            exit 1
-          fi
-
-          if [ "${TF_VAR_observability_enabled:-true}" != "false" ] && [ -z "${TF_VAR_observability_otlp_headers:-}" ]; then
-            echo "Staging observability requires OBSERVABILITY_OTLP_HEADERS secret or OBSERVABILITY_ENABLED=false." >&2
-            exit 1
-          fi
-
-          if ! node scripts/stripe-key-mode.mjs require-unrestricted-pair --mode test --secret-var TF_VAR_stripe_secret_key --publishable-var TF_VAR_stripe_publishable_key; then
-            echo "Staging requires dedicated Stripe test-mode keys; production live-mode keys must not be used in the staging GitHub Environment." >&2
-            exit 1
-          fi
-
-          if [ "${TF_VAR_notification_email_provider:-}" = "amazon-ses" ]; then
-            ses_missing=()
-            for name in \
-              TF_VAR_ses_aws_region \
-              TF_VAR_ses_aws_access_key_id \
-              TF_VAR_ses_aws_secret_access_key \
-              TF_VAR_ses_from_email \
-              TF_VAR_ses_configuration_set_name \
-              TF_VAR_ses_source_arn
-            do
-              if [ -z "${!name:-}" ]; then
-                ses_missing+=("$name")
-              fi
-            done
-
-            if [ "${#ses_missing[@]}" -gt 0 ]; then
-              printf 'Missing required staging SES configuration: %s\n' "${ses_missing[*]}" >&2
-              exit 1
-            fi
-          fi
+          # A rollback can deploy a release older than this checker, so it comes from the workflow's commit.
+          checker="$RUNNER_TEMP/deployment-configuration"
+          mkdir -p "$checker"
+          git archive "$GITHUB_SHA" scripts/deployment-configuration.mjs scripts/stripe-key-mode.mjs | tar -x -C "$checker"
+          cd "$checker"
+          node scripts/deployment-configuration.mjs --environment staging
 
       - uses: ./.github/actions/setup-pnpm-workspace
         env:
@@ -3483,66 +3434,24 @@ jobs:
           SOURCE_WORKFLOW_CREATED_AT: ${{ needs.resolve-release.outputs.dispatch_created_at }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          release_commit="${{ needs.resolve-release.outputs.release_commit }}"
-          completed_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          committed_at="$(git show -s --format=%cI "$release_commit")"
-          if ! node ./scripts/release-health-github-metadata.mjs \
-            --repository "${{ github.repository }}" \
-            --release-commit "$release_commit" \
-            --source-workflow-created-at "${SOURCE_WORKFLOW_CREATED_AT:-}" \
-            --format github-output >> "$GITHUB_OUTPUT"; then
-            echo "GitHub release-health metadata was unavailable; writing deterministic fallbacks." >&2
-            {
-              echo "pr_number="
-              echo "pr_opened_at="
-              echo "pr_ready_for_review_at="
-              echo "pr_approved_at="
-              echo "queue_queued_at=${SOURCE_WORKFLOW_CREATED_AT:-}"
-              echo "queue_merge_group_started_at="
-              echo "queue_merged_at=${committed_at}"
-              echo "queue_dequeued_at="
-              echo "queue_failure_reason="
-              echo "queue_batch_size=1"
-              echo "merge_sha=${release_commit}"
-            } >> "$GITHUB_OUTPUT"
+          if [ ! -f ./scripts/release-health-metadata.mjs ]; then
+            echo "Release commit predates release-health-metadata.mjs; the release record keeps its defaults."
+            exit 0
           fi
-
-          git fetch origin production || true
-          drift_commits=0
-          drift_seconds=0
-          if git show-ref --verify --quiet refs/remotes/origin/production; then
-            drift_commits="$(git rev-list --count "origin/production..${release_commit}" 2>/dev/null || printf '0')"
-            release_epoch="$(git show -s --format=%ct "$release_commit")"
-            production_epoch="$(git show -s --format=%ct origin/production)"
-            if [ "$release_epoch" -gt "$production_epoch" ]; then
-              drift_seconds=$((release_epoch - production_epoch))
-            fi
-          fi
-
-          {
-            echo "completed_at=${completed_at}"
-            echo "committed_at=${committed_at}"
-            echo "drift_commits=${drift_commits}"
-            echo "drift_seconds=${drift_seconds}"
-          } >> "$GITHUB_OUTPUT"
+          node ./scripts/release-health-metadata.mjs release \
+            --release-commit "${{ needs.resolve-release.outputs.release_commit }}" >> "$GITHUB_OUTPUT"
 
       - name: Resolve staging CI retry metadata
         id: ci_metadata
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          if ! node ./scripts/release-health-ci-metadata.mjs \
-            --repository "${{ github.repository }}" \
-            --release-commit "${{ needs.resolve-release.outputs.release_commit }}" \
-            --format github-output >> "$GITHUB_OUTPUT"; then
-            {
-              echo "ci_retry_count=0"
-              echo "ci_flaky_failure_count=0"
-              echo "ci_top_flaky_jobs=[]"
-            } >> "$GITHUB_OUTPUT"
+          if [ ! -f ./scripts/release-health-metadata.mjs ]; then
+            echo "Release commit predates release-health-metadata.mjs; the release record keeps its defaults."
+            exit 0
           fi
+          node ./scripts/release-health-metadata.mjs ci \
+            --release-commit "${{ needs.resolve-release.outputs.release_commit }}" >> "$GITHUB_OUTPUT"
 
       - name: Write staging release health summary
         env:
@@ -3909,229 +3818,12 @@ jobs:
           PRODUCTION_TAX_PROVIDER_BACKED_QUOTES_REQUIRED_RAW: ${{ vars.TAX_PROVIDER_BACKED_QUOTES_REQUIRED || '' }}
         run: |
           set -euo pipefail
-          for name in CORTEN_ADMIN_IMAGE CORTEN_MARKETPLACE_IMAGE CORTEN_PUBLIC_IMAGE; do
-            if ! [[ "${!name}" =~ @sha256:[0-9a-f]{64}$ ]]; then
-              echo "Deploy Staging provided no immutable ${name} reference; refusing production mutation." >&2
-              exit 1
-            fi
-          done
-          missing=()
-          for name in \
-            AWS_ACCESS_KEY_ID \
-            AWS_SECRET_ACCESS_KEY \
-            DIGITALOCEAN_ACCESS_TOKEN \
-            TF_VAR_platform_internal_auth_secret \
-            TF_VAR_platform_admin_email \
-            TF_VAR_platform_admin_password \
-            TF_VAR_discord_invite_url
-          do
-            if [ -z "${!name:-}" ]; then
-              missing+=("$name")
-            fi
-          done
-
-          if [ "${#missing[@]}" -gt 0 ]; then
-            printf 'Missing required production configuration: %s\n' "${missing[*]}" >&2
-            exit 1
-          fi
-
-          if [ "${TF_VAR_observability_enabled:-true}" != "false" ] && [ -z "${TF_VAR_observability_otlp_headers:-}" ]; then
-            echo "Production observability requires OBSERVABILITY_OTLP_HEADERS secret or OBSERVABILITY_ENABLED=false." >&2
-            exit 1
-          fi
-
-          if [ -n "${TF_VAR_admin_google_workspace_hosted_domains:-}" ]; then
-            google_sso_missing=()
-            for name in \
-              TF_VAR_google_social_login_client_id \
-              TF_VAR_google_social_login_client_secret
-            do
-              if [ -z "${!name:-}" ]; then
-                google_sso_missing+=("$name")
-              fi
-            done
-
-            if [ "${#google_sso_missing[@]}" -gt 0 ]; then
-              printf 'Missing required production Google Workspace SSO configuration: %s\n' "${google_sso_missing[*]}" >&2
-              exit 1
-            fi
-          fi
-
-          if [ "${TF_VAR_production_runtime_profile:-landing}" != "landing" ]; then
-            marketplace_missing=()
-            for name in \
-              TF_VAR_stripe_secret_key \
-              TF_VAR_stripe_publishable_key \
-              TF_VAR_stripe_webhook_secret \
-              TF_VAR_stripe_connect_webhook_secret \
-              TF_VAR_easypost_api_key \
-              TF_VAR_easypost_webhook_secret
-            do
-              if [ -z "${!name:-}" ]; then
-                marketplace_missing+=("$name")
-              fi
-            done
-
-            if [ "${#marketplace_missing[@]}" -gt 0 ]; then
-              printf 'Missing required production marketplace platform configuration: %s\n' "${marketplace_missing[*]}" >&2
-              exit 1
-            fi
-
-            if ! node scripts/stripe-key-mode.mjs require-unrestricted-pair --mode live --secret-var TF_VAR_stripe_secret_key --publishable-var TF_VAR_stripe_publishable_key; then
-              echo "Production proof/public platform deployment requires Stripe live-mode keys." >&2
-              exit 1
-            fi
-
-            if [ "${TF_VAR_easypost_mode:-}" != "production" ]; then
-              echo "Production proof/public platform deployment requires EASYPOST_MODE=production." >&2
-              exit 1
-            fi
-
-            if [ -n "${TF_VAR_stripe_api_base_url:-}" ]; then
-              echo "Production proof/public platform deployment requires STRIPE_API_BASE_URL to be unset." >&2
-              exit 1
-            fi
-
-            if [ -n "${TF_VAR_easypost_api_base_url:-}" ]; then
-              echo "Production proof/public platform deployment requires EASYPOST_API_BASE_URL to be unset." >&2
-              exit 1
-            fi
-          fi
-
-          if [ "${TF_VAR_production_marketplace_public_enabled:-false}" = "true" ]; then
-            if [ "${PRODUCTION_WALLET_FUNDING_APPROVED:-false}" != "true" ] || [ -z "${PRODUCTION_WALLET_FUNDING_REFERENCE:-}" ]; then
-              echo "Production marketplace promotion requires approved Wallet Funding evidence."
-              exit 1
-            fi
-            if [ "${TF_VAR_production_marketplace_promotion_approved:-false}" != "true" ] || [ -z "${TF_VAR_production_marketplace_promotion_reference:-}" ]; then
-              echo "Production marketplace promotion requires an approved marketplace promotion record." >&2
-              exit 1
-            fi
-
-            if [ "${TF_VAR_production_marketplace_checkout_fee_approved:-false}" != "true" ] || [ -z "${TF_VAR_production_marketplace_checkout_fee_reference:-}" ]; then
-              echo "Production marketplace promotion requires approved Marketplace Checkout Fee evidence." >&2
-              exit 1
-            fi
-
-            if [ "${TF_VAR_production_checkout_launch_evidence_approved:-false}" != "true" ] || [ -z "${TF_VAR_production_checkout_launch_evidence_reference:-}" ]; then
-              echo "Production marketplace promotion requires approved checkout launch evidence." >&2
-              exit 1
-            fi
-
-            if [ "${TF_VAR_production_support_operations_approved:-false}" != "true" ] || [ -z "${TF_VAR_production_support_operations_reference:-}" ]; then
-              echo "Production marketplace promotion requires approved Support readiness." >&2
-              exit 1
-            fi
-
-            if [ "${TF_VAR_production_stripe_money_operations_approved:-false}" != "true" ] || [ -z "${TF_VAR_production_stripe_money_operations_reference:-}" ]; then
-              echo "Production marketplace promotion requires approved Stripe money operations evidence." >&2
-              exit 1
-            fi
-
-            if [ "${TF_VAR_production_fulfillment_postage_approved:-false}" != "true" ] || [ -z "${TF_VAR_production_fulfillment_postage_reference:-}" ]; then
-              echo "Production marketplace promotion requires approved Fulfillment postage evidence." >&2
-              exit 1
-            fi
-
-            if [ "${TF_VAR_production_launch_supply_measurements_approved:-false}" != "true" ] || [ -z "${TF_VAR_production_launch_supply_measurements_reference:-}" ]; then
-              echo "Production marketplace promotion requires approved launch supply measurement evidence." >&2
-              exit 1
-            fi
-
-            if [ "${TF_VAR_production_tax_readiness_approved:-false}" != "true" ] || [ -z "${TF_VAR_production_tax_readiness_reference:-}" ]; then
-              echo "Production marketplace promotion requires approved Tax readiness evidence." >&2
-              exit 1
-            fi
-
-            if [ "${PRODUCTION_TAX_PROVIDER_BACKED_QUOTES_REQUIRED_RAW:-}" != "true" ] && [ "${PRODUCTION_TAX_PROVIDER_BACKED_QUOTES_REQUIRED_RAW:-}" != "false" ]; then
-              echo "Production marketplace promotion requires TAX_PROVIDER_BACKED_QUOTES_REQUIRED to be explicitly true or false." >&2
-              exit 1
-            fi
-
-            if [ "${TF_VAR_notification_email_provider:-}" != "amazon-ses" ]; then
-              echo "Production marketplace promotion requires NOTIFICATION_EMAIL_PROVIDER=amazon-ses." >&2
-              exit 1
-            fi
-
-            if [ "${TF_VAR_production_transactional_email_approved:-false}" != "true" ] || [ -z "${TF_VAR_production_transactional_email_reference:-}" ]; then
-              echo "Production marketplace promotion requires approved transactional email evidence." >&2
-              exit 1
-            fi
-          fi
-
-          if [ "${TF_VAR_notification_email_provider:-}" = "amazon-ses" ]; then
-            ses_missing=()
-            for name in \
-              TF_VAR_ses_aws_region \
-              TF_VAR_ses_aws_access_key_id \
-              TF_VAR_ses_aws_secret_access_key \
-              TF_VAR_ses_from_email \
-              TF_VAR_ses_configuration_set_name \
-              TF_VAR_ses_source_arn
-            do
-              if [ -z "${!name:-}" ]; then
-                ses_missing+=("$name")
-              fi
-            done
-
-            if [ "${#ses_missing[@]}" -gt 0 ]; then
-              printf 'Missing required production SES configuration: %s\n' "${ses_missing[*]}" >&2
-              exit 1
-            fi
-          fi
-
-          # Catalog integration writes are admitted by every production control plane mode except
-          # dry-run-only and read-only (unset defaults to dry-run-only). An admitting plane needs the
-          # provider credentials and the code-enforced signoff references; names are printed, never values.
-          catalog_control_plane_mode="$(node -p 'String(require("./infrastructure/helm/platform/runtime-values.json").productionEnvOverrides.CATALOG_INTEGRATION_CONTROL_PLANE_MODE ?? "").trim().toLowerCase()')"
-          case "$catalog_control_plane_mode" in
-            "" | dry-run-only | read-only) ;;
-            *)
-              trimmed_env() {
-                local value="${!1:-}"
-                value="${value#"${value%%[![:space:]]*}"}"
-                printf '%s' "${value%"${value##*[![:space:]]}"}"
-              }
-              catalog_missing=()
-              # <production GitHub secret>:<deploy-production env var carrying it>
-              for credential in \
-                SCRYDEX_API_KEY:TF_VAR_scrydex_api_key \
-                SCRYDEX_TEAM_ID:TF_VAR_scrydex_team_id
-              do
-                if [ -z "$(trimmed_env "${credential#*:}")" ]; then
-                  catalog_missing+=("${credential%%:*}")
-                fi
-              done
-              # The runtime treats a blank, false, none, or open signoff reference as unset.
-              for reference in \
-                CATALOG_INTEGRATION_MAGIC_PRODUCTION_SIGNOFF_REFERENCE \
-                CATALOG_INTEGRATION_ONE_PIECE_PRODUCTION_SIGNOFF_REFERENCE
-              do
-                reference_value="$(trimmed_env "$reference")"
-                case "${reference_value,,}" in
-                  "" | false | none | open) catalog_missing+=("$reference") ;;
-                esac
-              done
-
-              if [ "${#catalog_missing[@]}" -gt 0 ]; then
-                printf 'Missing required production Catalog integration configuration: %s\n' "${catalog_missing[*]}" >&2
-                exit 1
-              fi
-              ;;
-          esac
-          # Per-name presence preserves absence without exposing the variable map.
-          node --input-type=module -e '
-            const invalid = [
-              "CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE",
-              "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE",
-              "CATALOG_INTEGRATION_LORCANA_PRODUCTION_SIGNOFF_REFERENCE",
-            ].filter((name) => process.env[name + "_PRESENT"] === "true" &&
-              ["", "false", "none", "open"].includes((process.env[name] ?? "").trim().toLowerCase()));
-            if (invalid.length) {
-              console.error("Invalid production Catalog integration signoff reference: " + invalid.join(" "));
-              process.exit(1);
-            }
-          '
+          # A rollback can deploy a release older than this checker, so it comes from the workflow's commit.
+          checker="$RUNNER_TEMP/deployment-configuration"
+          mkdir -p "$checker"
+          git archive "$GITHUB_SHA" scripts/deployment-configuration.mjs scripts/stripe-key-mode.mjs | tar -x -C "$checker"
+          cd "$checker"
+          node scripts/deployment-configuration.mjs --environment production --release "$GITHUB_WORKSPACE"
 
       - uses: ./.github/actions/setup-pnpm-workspace
         env:
@@ -5605,49 +5297,12 @@ jobs:
           SOURCE_WORKFLOW_CREATED_AT: ${{ needs.resolve-release.outputs.dispatch_created_at }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          release_commit="${{ needs.resolve-release.outputs.release_commit }}"
-          completed_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          committed_at="$(git show -s --format=%cI "$release_commit")"
-          if ! node ./scripts/release-health-github-metadata.mjs \
-            --repository "${{ github.repository }}" \
-            --release-commit "$release_commit" \
-            --source-workflow-created-at "${SOURCE_WORKFLOW_CREATED_AT:-}" \
-            --format github-output >> "$GITHUB_OUTPUT"; then
-            echo "GitHub release-health metadata was unavailable; writing deterministic fallbacks." >&2
-            {
-              echo "pr_number="
-              echo "pr_opened_at="
-              echo "pr_ready_for_review_at="
-              echo "pr_approved_at="
-              echo "queue_queued_at=${SOURCE_WORKFLOW_CREATED_AT:-}"
-              echo "queue_merge_group_started_at="
-              echo "queue_merged_at=${committed_at}"
-              echo "queue_dequeued_at="
-              echo "queue_failure_reason="
-              echo "queue_batch_size=1"
-              echo "merge_sha=${release_commit}"
-            } >> "$GITHUB_OUTPUT"
+          if [ ! -f ./scripts/release-health-metadata.mjs ]; then
+            echo "Release commit predates release-health-metadata.mjs; the release record keeps its defaults."
+            exit 0
           fi
-
-          git fetch origin production || true
-          drift_commits=0
-          drift_seconds=0
-          if git show-ref --verify --quiet refs/remotes/origin/production; then
-            drift_commits="$(git rev-list --count "origin/production..${release_commit}" 2>/dev/null || printf '0')"
-            release_epoch="$(git show -s --format=%ct "$release_commit")"
-            production_epoch="$(git show -s --format=%ct origin/production)"
-            if [ "$release_epoch" -gt "$production_epoch" ]; then
-              drift_seconds=$((release_epoch - production_epoch))
-            fi
-          fi
-
-          {
-            echo "completed_at=${completed_at}"
-            echo "committed_at=${committed_at}"
-            echo "drift_commits=${drift_commits}"
-            echo "drift_seconds=${drift_seconds}"
-          } >> "$GITHUB_OUTPUT"
+          node ./scripts/release-health-metadata.mjs release \
+            --release-commit "${{ needs.resolve-release.outputs.release_commit }}" >> "$GITHUB_OUTPUT"
 
       - name: Resolve CI retry metadata
         id: ci_metadata
@@ -5658,17 +5313,12 @@ jobs:
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          if ! node ./scripts/release-health-ci-metadata.mjs \
-            --repository "${{ github.repository }}" \
-            --release-commit "${{ needs.resolve-release.outputs.release_commit }}" \
-            --format github-output >> "$GITHUB_OUTPUT"; then
-            {
-              echo "ci_retry_count=0"
-              echo "ci_flaky_failure_count=0"
-              echo "ci_top_flaky_jobs=[]"
-            } >> "$GITHUB_OUTPUT"
+          if [ ! -f ./scripts/release-health-metadata.mjs ]; then
+            echo "Release commit predates release-health-metadata.mjs; the release record keeps its defaults."
+            exit 0
           fi
+          node ./scripts/release-health-metadata.mjs ci \
+            --release-commit "${{ needs.resolve-release.outputs.release_commit }}" >> "$GITHUB_OUTPUT"
 
       - name: Classify production deployment failure
         env:

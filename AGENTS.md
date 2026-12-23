@@ -12,8 +12,11 @@ packet, capacity target or board update is needed. Keep PRs short: what
 changed, how it was checked, and any remaining risks or rollout steps.
 
 Get independent review of the current change, resolve blockers, require
-green checks on the actual head and land through the merge queue. Never
-count a skipped check as a pass. Verify the deployed behavior when relevant.
+green checks on the actual head and land through the merge queue. If a merge
+group fails, read the failing job before queueing again. Requeue an unchanged
+commit only when the cause was outside the PR; otherwise update it from `main`,
+fix it and push first. Never count a skipped check as a pass. Verify the
+deployed behavior when relevant.
 Check deploy health promptly after money movement, schema or deploy tooling changes.
 Respect publication permissions, production and payment approvals, provider
 restrictions, operator-only steps, and paid or one-shot limits. Chase Sets

@@ -25,6 +25,7 @@ import { createMountedRuntime, createProjectionGroupRuntime } from "./index-test
 
 import {
   cleanupRuntimeProjectionGenerations,
+  createProjectionDependencyWaitError,
   createSubscriptionRunner,
   loadProjectionGroupGeneration,
   rebuildProjectionGroup,
@@ -140,6 +141,137 @@ describe("bounded context projection groups", () => {
       expect(leaseCalls).toBeGreaterThan(2);
     },
   );
+
+  describe("a source that appends between two groups", () => {
+    const itemKey = "catalog-item-projection:catalog:v1";
+    const reactionKey = "catalog-measure-resolution:catalog:v1";
+
+    /** The reaction applies an item event only once the item projection's checkpoint has reached it. */
+    function liveCatalog(options: Readonly<{ stuck?: "items" | "reaction"; reactionRevision?: number }> = {}) {
+      const pool = createMockPool();
+      const events = [createStoredEvent("1", "catalog.item.published", {})];
+      sourceEventsByPool.set(pool, events);
+      const append = () => events.push(createStoredEvent(String(events.length + 1), "catalog.item.published", {}));
+      const revisions = getProjectionRevisionStore(pool);
+      revisions.set("catalog:catalog-item-projection", 1);
+      revisions.set("catalog:catalog-measure-resolution", 1);
+      const checkpoint = (key: string) => Number(getCheckpointStore(pool).get(key) ?? "0");
+      const resolved: string[] = [];
+      const subscription = (projectionName: string, order: number, handle: (position: string) => void) =>
+        createSubscriptionRunner("catalog", pool as never, pool as never, {
+          subscriptionName: `catalog.${projectionName}`,
+          sourceContextName: "catalog",
+          projectionName,
+          subscriptionVersion: 1,
+          handlers: { "catalog.item.published": async (event) => handle(event.globalPosition) },
+          eventTypes: ["catalog.item.published"],
+          checkpointBatchSize: 1,
+          order,
+        });
+      const items = subscription("catalog-item-projection", 1, (position) => {
+        if (options.stuck === "items" && position !== "1")
+          throw createProjectionDependencyWaitError("items stuck", "stuck");
+      });
+      const reaction = subscription("catalog-measure-resolution", 100, (position) => {
+        if (options.stuck === "reaction" && position !== "1") {
+          throw createProjectionDependencyWaitError("reaction stuck", "stuck");
+        }
+        if (checkpoint(itemKey) < Number(position)) {
+          throw createProjectionDependencyWaitError(`items have not applied evt_${position} yet.`, `evt_${position}`);
+        }
+        resolved.push(position);
+      });
+      const group = (projectionName: string, projectionRevision: number) => ({
+        projectionName,
+        projectionRevision,
+        sourceContextNames: ["catalog"],
+        ownedTables: [],
+        resetStrategy: "replay-only" as const,
+        requiredDuringBootstrap: true,
+      });
+      const runtime = createMountedRuntime(
+        "catalog",
+        pool,
+        [group("catalog-item-projection", 1), group("catalog-measure-resolution", options.reactionRevision ?? 1)],
+        [items, reaction],
+      );
+      // The import appends after the item group released its lease and before the reaction reads.
+      const appendBeforeReaction =
+        (times: number): ProjectionGroupLeaseRunner =>
+        async (leased, signal, work) => {
+          if (leased.projectionName === "catalog-measure-resolution" && times > 0) {
+            times -= 1;
+            append();
+          }
+          return work({ signal });
+        };
+      return { append, checkpoint, events, resolved, runtime, appendBeforeReaction };
+    }
+
+    it.each(["sync", "drain"] as const)("gives both groups another pass in a leased %s", async (path) => {
+      const catalog = liveCatalog();
+      const runWithLease = catalog.appendBeforeReaction(1);
+
+      if (path === "sync") await syncContextProjectionGroups(catalog.runtime, "catalog", { runWithLease });
+      else await drainProjectionGroups(catalog.runtime, undefined, runWithLease);
+
+      expect(catalog.resolved).toEqual(["1", "2"]);
+      expect(catalog.checkpoint(itemKey)).toBe(2);
+      expect(catalog.checkpoint(reactionKey)).toBe(2);
+    });
+
+    it("finishes a sync while the source keeps appending, once the first wait's facts are applied", async () => {
+      const catalog = liveCatalog();
+
+      await syncContextProjectionGroups(catalog.runtime, "catalog", {
+        runWithLease: catalog.appendBeforeReaction(Number.POSITIVE_INFINITY),
+      });
+
+      expect(catalog.events).toHaveLength(3);
+      expect(catalog.resolved).toEqual(["1", "2"]);
+    });
+
+    it.each(["sync", "drain"] as const)("fails a %s whose dependency never applies the event", async (path) => {
+      const catalog = liveCatalog({ stuck: "items" });
+      catalog.append();
+
+      await expect(
+        path === "sync"
+          ? syncContextProjectionGroups(catalog.runtime, "catalog")
+          : drainProjectionGroups(catalog.runtime),
+      ).rejects.toThrow("items stuck");
+      expect(catalog.resolved).not.toContain("2");
+    });
+
+    it.each(["sync", "drain"] as const)(
+      "fails a %s held twice on one event while another group progresses",
+      async (path) => {
+        const catalog = liveCatalog({ stuck: "reaction" });
+        const runWithLease = catalog.appendBeforeReaction(5);
+
+        await expect(
+          path === "sync"
+            ? syncContextProjectionGroups(catalog.runtime, "catalog", { runWithLease })
+            : drainProjectionGroups(catalog.runtime, undefined, runWithLease),
+        ).rejects.toThrow("reaction stuck");
+        expect(catalog.checkpoint(itemKey)).toBe(2);
+        expect(catalog.events).toHaveLength(3);
+      },
+    );
+
+    it("fails a rebuild that a second attempt leaves unfinished, without recording its revision", async () => {
+      const catalog = liveCatalog({ reactionRevision: 2 });
+
+      await expect(
+        syncContextProjectionGroups(catalog.runtime, "catalog", {
+          runWithLease: catalog.appendBeforeReaction(Number.POSITIVE_INFINITY),
+        }),
+      ).rejects.toThrow("items have not applied evt_3 yet.");
+
+      await refreshProjectionGroupStatuses(catalog.runtime);
+      expect(catalog.runtime.projectionGroups[1]!.getStatus().revisionStale).toBe(true);
+    });
+  });
 
   it("resetting a projection group clears every contributing checkpoint", async () => {
     const identitySourcePool = createMockPool();

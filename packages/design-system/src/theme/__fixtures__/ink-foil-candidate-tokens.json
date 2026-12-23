@@ -144,7 +144,7 @@
     },
     "--color-text-tertiary": {
       "shipped": "#64748b",
-      "candidate": "#7d7791"
+      "candidate": "#666079"
     },
     "--control-md-px": {
       "shipped": "1rem",
@@ -228,7 +228,7 @@
     },
     "--muted-foreground": {
       "shipped": "#64748b",
-      "candidate": "#7d7791"
+      "candidate": "#666079"
     },
     "--overlay": {
       "shipped": "rgba(29, 27, 24, 0.35)",
@@ -356,7 +356,7 @@
     },
     "--text-muted": {
       "shipped": "#64748b",
-      "candidate": "#7d7791"
+      "candidate": "#666079"
     },
     "--text-primary": {
       "shipped": "#0f172a",
@@ -518,7 +518,7 @@
     },
     "--color-text-tertiary": {
       "shipped": "#94a3b8",
-      "candidate": "#857e9c"
+      "candidate": "#9d96b3"
     },
     "--control-md-px": {
       "shipped": "1rem",
@@ -602,7 +602,7 @@
     },
     "--muted-foreground": {
       "shipped": "#94a3b8",
-      "candidate": "#857e9c"
+      "candidate": "#9d96b3"
     },
     "--overlay": {
       "shipped": "rgba(29, 27, 24, 0.35)",
@@ -730,7 +730,7 @@
     },
     "--text-muted": {
       "shipped": "#94a3b8",
-      "candidate": "#857e9c"
+      "candidate": "#9d96b3"
     },
     "--text-primary": {
       "shipped": "#f8fafc",

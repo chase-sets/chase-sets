@@ -52,7 +52,9 @@ describe("Corten admin staging deployment", () => {
       // Then for pooled production query URLs outside the landing profile (#12534).
       // Promotion verifies registry manifests without starting a builder.
       // Then for giving the worker production's tax-provider requirement (#13447).
-      "deploy-production": "7bb6b089033398976cae71c97794a9aa1253759bc71968b7709f40f558ac23c0",
+      // Then for resolving the release record's metadata in one script shared with staging.
+      // Then for checking its configuration through one tested script shared with preview and staging.
+      "deploy-production": "cd752e7ff715150e46f5bb6e471727eb6dbd921995b1bbbc538d0a0d86729b43",
       "notify-production-deploy-incident": "5dc71a8ede89c4398c474610a6649d85999bc9318febeef75fd77630035c40b7",
       "notify-production-rollback-incident": "1e0678d269ac8786b26137cfe55aff92a8b044ba54346b8fba9ca4658a599616",
     };
@@ -79,7 +81,8 @@ describe("Corten admin staging deployment", () => {
       // Then for giving the bootstrap Jobs the worker's marketplace indexing decision.
       // Then for lowering the disabled worker autoscaler's maximum to staging's two workers.
       // Then for giving the worker production's tax-provider requirement (#13447).
-      "values.yaml": "8297e90530d019908705315d137d7f42edefcad79675c4fa9467b559b93e556b",
+      // Then for running node in place of the worker's container shell, so a pod's SIGTERM starts the drain.
+      "values.yaml": "aff6a9b0e9c06cf12117f8903610c2c8d726fa3dfe8525d70cc271d6649934b6",
       // Then for retiring admin-web: production keeps no admin-web resources and disables it.
       // Then for retiring public-web: production keeps no public-web resources and disables it.
       // Then for removing public-web from the base values: production no longer needs to disable it.

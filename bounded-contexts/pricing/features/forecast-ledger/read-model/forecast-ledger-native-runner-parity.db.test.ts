@@ -34,7 +34,6 @@ import {
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import { module as pricingModule } from "../../../index";
-import { createPricingMaintenanceRunners } from "../../../support/runtime-support/worker-jobs";
 import { insertForecastLedgerEntries } from "./queries";
 
 const name = "pricing_forecast_ledger_runner_parity";
@@ -170,7 +169,7 @@ const pricing = (target: PgTransactionalPool) =>
   });
 /** The worker's own scheduled runner of the forecast grading, over this target and control plane. */
 function incumbentGrading(target: PgTransactionalPool, control: PgTransactionalPool) {
-  const runners = createPricingMaintenanceRunners({
+  const runners = pricingModule.workerJobFactories.createPricingMaintenanceRunners({
     services: { pricing: pricing(target) },
     config: { marketRollupsCloserIntervalMs: gradingIntervalMs },
     controlPlane: createPostgresPlatformControlPlane(control),

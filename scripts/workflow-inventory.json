@@ -39,6 +39,15 @@
       "secretReferences": []
     },
     {
+      "file": ".github/actions/publish-playwright-flake-report/action.yml",
+      "name": "Publish Playwright flake report",
+      "triggers": [],
+      "permissions": null,
+      "concurrency": null,
+      "jobs": [],
+      "secretReferences": []
+    },
+    {
       "file": ".github/actions/report-scheduled-workflow-alert/action.yml",
       "name": "Report scheduled workflow alert",
       "triggers": [],
@@ -9861,11 +9870,20 @@
               "artifact": null
             },
             {
-              "id": null,
+              "id": "specs",
               "name": "Run the spec's synthetic tests",
               "uses": null,
               "run": true,
               "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Publish Playwright flake report",
+              "uses": "./.github/actions/publish-playwright-flake-report",
+              "run": false,
+              "if": "${{ !cancelled() && steps.specs.outcome != 'skipped' }}",
               "outputReferences": [],
               "artifact": null
             }
@@ -10153,6 +10171,15 @@
             },
             {
               "id": null,
+              "name": "Publish Playwright flake report",
+              "uses": "./.github/actions/publish-playwright-flake-report",
+              "run": false,
+              "if": "${{ !cancelled() && steps.specs.outcome != 'skipped' }}",
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
               "name": "Print the failed tests' page snapshots",
               "uses": null,
               "run": true,
@@ -10293,6 +10320,15 @@
               "run": true,
               "if": null,
               "outputReferences": ["steps.browser-cache.outputs.path"],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Publish Playwright flake report",
+              "uses": "./.github/actions/publish-playwright-flake-report",
+              "run": false,
+              "if": "${{ !cancelled() && steps.specs.outcome != 'skipped' }}",
+              "outputReferences": [],
               "artifact": null
             },
             {
@@ -10473,6 +10509,15 @@
               "run": true,
               "if": null,
               "outputReferences": ["steps.browser-cache.outputs.path"],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Publish Playwright flake report",
+              "uses": "./.github/actions/publish-playwright-flake-report",
+              "run": false,
+              "if": "${{ !cancelled() && steps.specs.outcome != 'skipped' }}",
+              "outputReferences": [],
               "artifact": null
             },
             {
@@ -10874,28 +10919,12 @@
             },
             {
               "id": null,
-              "name": "Ensure Playwright flake report",
-              "uses": null,
-              "run": true,
-              "if": "${{ always() && !cancelled() && steps.e2e-producer.outcome != 'skipped' }}",
+              "name": "Publish Playwright flake report",
+              "uses": "./.github/actions/publish-playwright-flake-report",
+              "run": false,
+              "if": "${{ !cancelled() && steps.e2e-producer.outcome != 'skipped' }}",
               "outputReferences": [],
               "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Upload Playwright flake report",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": "${{ always() && !cancelled() && steps.e2e-producer.outcome != 'skipped' }}",
-              "outputReferences": [],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "playwright-flake-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}",
-                "path": "artifacts/playwright-flake/report.json",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
             },
             {
               "id": "operator-evidence",

@@ -35,7 +35,6 @@ import { createProjectionGroupWorkerRunner } from "@chase-sets/platform-runtime/
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import { module as pricingModule } from "../../../index";
-import { createPricingMaintenanceRunners } from "../../../support/runtime-support/worker-jobs";
 import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE } from "../domain/policy";
 
 const name = "pricing_repricing_signal_runner_parity";
@@ -196,7 +195,7 @@ const engine = (target: PgTransactionalPool, sources: Sources) =>
   });
 /** The worker's own scheduled runner of the daily sweep, over this target and control plane. */
 function incumbentSweep(target: PgTransactionalPool, control: PgTransactionalPool, sources: Sources) {
-  const runners = createPricingMaintenanceRunners({
+  const runners = pricingModule.workerJobFactories.createPricingMaintenanceRunners({
     services: { pricing: engine(target, sources) },
     config: { marketRollupsCloserIntervalMs: sweepIntervalMs },
     controlPlane: createPostgresPlatformControlPlane(control),

@@ -397,7 +397,7 @@ jobs:
       fail-fast: false
       matrix:
         # Only an explicit negative selection omits the independent proof.
-        db-workspace-group: ${{ fromJSON(needs['change-scope'].outputs.discovery_parity == 'false' && '["api","other"]' || '["api","other","discovery-parity"]') }}
+        db-workspace-group: ${{ fromJSON(needs['change-scope'].outputs.discovery_parity == 'false' && '["api","other-1","other-2"]' || '["api","other-1","other-2","discovery-parity"]') }}
     services:
       postgres:
         image: ghcr.io/chase-sets/ci-mirror-pgvector-18:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
@@ -414,11 +414,9 @@ jobs:
           --health-retries 5
     env:
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
-      # Keep API's isolated capacity at two workers; the hang-free other
-      # matrix needs one additional workspace slot to finish its full sweep
-      # inside the 45-minute job budget. Workspace test settings and
-      # failure propagation remain unchanged.
-      DB_WORKSPACE_CONCURRENCY: ${{ matrix.db-workspace-group == 'other' && '3' || '2' }}
+      # API keeps two workers on its own database. Every other workspace runs
+      # on one of two shards, three at a time, each shard with its own database.
+      DB_WORKSPACE_CONCURRENCY: ${{ matrix.db-workspace-group == 'api' && '2' || '3' }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
@@ -513,7 +511,21 @@ jobs:
 
       - name: Run DB-profile tests
         if: matrix.db-workspace-group != 'discovery-parity'
-        run: node ./scripts/run-workspaces.mjs "test:db*" --concurrency="$DB_WORKSPACE_CONCURRENCY" --workspace-list="${{ needs['change-scope'].outputs.affected_workspaces }}" --db-workspace-group=${{ matrix.db-workspace-group }} --command-timeout-ms=${{ matrix.db-workspace-group == 'api' && 600000 || 900000 }}
+        env:
+          AFFECTED_WORKSPACES: ${{ needs['change-scope'].outputs.affected_workspaces }}
+          DB_WORKSPACE_GROUP: ${{ matrix.db-workspace-group }}
+        run: |
+          set -euo pipefail
+          case "$DB_WORKSPACE_GROUP" in
+            api) selection=(--db-workspace-group=api --command-timeout-ms=600000) ;;
+            other-1) selection=(--db-workspace-group=other --shard=1/2 --command-timeout-ms=900000) ;;
+            other-2) selection=(--db-workspace-group=other --shard=2/2 --command-timeout-ms=900000) ;;
+            *)
+              echo "Unknown DB workspace group: $DB_WORKSPACE_GROUP" >&2
+              exit 1
+              ;;
+          esac
+          node ./scripts/run-workspaces.mjs "test:db*" --concurrency="$DB_WORKSPACE_CONCURRENCY" --workspace-list="$AFFECTED_WORKSPACES" "${selection[@]}"
 
       - name: Test Discovery's Rust suggestion parity
         if: matrix.db-workspace-group == 'discovery-parity'
@@ -704,6 +716,7 @@ jobs:
         run: node scripts/playwright-chromium-install.mjs
 
       - name: Run the spec's synthetic tests
+        id: specs
         timeout-minutes: 15
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/catalog-uat-playwright
@@ -714,6 +727,15 @@ jobs:
           set -euo pipefail
           unset CATALOG_STAGING_PROVIDER_UAT CATALOG_STAGING_PROVIDER_UAT_SCOPE CATALOG_PREVIEW_PROBE_TRACE_CONTROL
           pnpm exec playwright test deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts --project=admin-web-chromium
+
+      - name: Publish Playwright flake report
+        if: ${{ !cancelled() && steps.specs.outcome != 'skipped' }}
+        # Advisory telemetry: an artifact service error must not fail a passing required job.
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/publish-playwright-flake-report
+        with:
+          lane: catalog-uat-synthetic
 
   # marketplace-web's kept browser specs against the Corten pilot's marketplace, which serves
   # production: the seeded browser sandbox with the pilot's binary behind an ingress on the marketplace
@@ -813,7 +835,16 @@ jobs:
             deployables/corten-pilot/e2e/search-scroll-restoration.spec.ts \
             --project=marketplace-chromium --project=marketplace-mobile
 
-      # The job uploads no Playwright artifacts (scripts/playwright-artifact-upload-fence.mjs), so a
+      - name: Publish Playwright flake report
+        if: ${{ !cancelled() && steps.specs.outcome != 'skipped' }}
+        # Advisory telemetry: an artifact service error must not fail a passing required job.
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/publish-playwright-flake-report
+        with:
+          lane: corten-marketplace
+
+      # The job uploads no raw Playwright artifacts (scripts/playwright-artifact-upload-fence.mjs), so a
       # failed run prints each failed test's page snapshot instead: what the pilot drew, by role and text.
       - name: Print the failed tests' page snapshots
         if: failure() && steps.specs.outcome == 'failure'
@@ -948,7 +979,16 @@ jobs:
             deployables/corten-pilot/e2e/admin/support-requests.spec.ts \
             --project=admin-web-chromium --project=admin-web-tablet --shard=${{ matrix.shard }}/3
 
-      # The job uploads no Playwright artifacts (scripts/playwright-artifact-upload-fence.mjs), so a
+      - name: Publish Playwright flake report
+        if: ${{ !cancelled() && steps.specs.outcome != 'skipped' }}
+        # Advisory telemetry: an artifact service error must not fail a passing required job.
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/publish-playwright-flake-report
+        with:
+          lane: corten-admin-${{ matrix.shard }}
+
+      # The job uploads no raw Playwright artifacts (scripts/playwright-artifact-upload-fence.mjs), so a
       # failed run prints each failed test's page snapshot instead: what the pilot drew, by role and text.
       - name: Print the failed tests' page snapshots
         if: failure() && steps.specs.outcome == 'failure'
@@ -1054,7 +1094,16 @@ jobs:
             deployables/corten-pilot/e2e/public/public-shell-gutter.spec.ts \
             --project=public-web-chromium
 
-      # The job uploads no Playwright artifacts (scripts/playwright-artifact-upload-fence.mjs), so a
+      - name: Publish Playwright flake report
+        if: ${{ !cancelled() && steps.specs.outcome != 'skipped' }}
+        # Advisory telemetry: an artifact service error must not fail a passing required job.
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/publish-playwright-flake-report
+        with:
+          lane: corten-public
+
+      # The job uploads no raw Playwright artifacts (scripts/playwright-artifact-upload-fence.mjs), so a
       # failed run prints each failed test's page snapshot instead: what the pilot drew, by role and text.
       - name: Print the failed tests' page snapshots
         if: failure() && steps.specs.outcome == 'failure'
@@ -1166,18 +1215,14 @@ jobs:
           set -o pipefail
           pnpm run test:e2e:suite "${{ matrix.suite_batch }}" 2>&1 | tee "${RUNNER_TEMP}/responsive-evidence-producer.log"
 
-      - name: Ensure Playwright flake report
-        if: ${{ always() && !cancelled() && steps.e2e-producer.outcome != 'skipped' }}
-        run: node scripts/ensure-playwright-flake-report.mjs
-
-      - name: Upload Playwright flake report
-        if: ${{ always() && !cancelled() && steps.e2e-producer.outcome != 'skipped' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - name: Publish Playwright flake report
+        if: ${{ !cancelled() && steps.e2e-producer.outcome != 'skipped' }}
+        # Advisory telemetry: an artifact service error must not fail a passing required job.
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/publish-playwright-flake-report
         with:
-          name: playwright-flake-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
-          path: artifacts/playwright-flake/report.json
-          if-no-files-found: error
-          retention-days: 14
+          lane: e2e-${{ strategy.job-index }}
 
       - name: Prepare sanitized operator extension evidence
         id: operator-evidence
@@ -2107,58 +2152,7 @@ jobs:
           TF_VAR_ses_from_email: ${{ vars.SES_FROM_EMAIL || '' }}
           TF_VAR_ses_configuration_set_name: ${{ vars.SES_CONFIGURATION_SET_NAME || '' }}
           TF_VAR_ses_source_arn: ${{ secrets.SES_SOURCE_ARN || '' }}
-        run: |
-          set -euo pipefail
-          missing=()
-          for name in \
-            AWS_ACCESS_KEY_ID \
-            AWS_SECRET_ACCESS_KEY \
-            DIGITALOCEAN_ACCESS_TOKEN \
-            TF_VAR_platform_internal_auth_secret \
-            TF_VAR_platform_admin_email \
-            TF_VAR_platform_admin_password \
-            TF_VAR_discord_invite_url \
-            TF_VAR_stripe_secret_key \
-            TF_VAR_stripe_publishable_key \
-            TF_VAR_stripe_webhook_secret \
-            TF_VAR_stripe_connect_webhook_secret \
-            TF_VAR_easypost_api_key
-          do
-            if [ -z "${!name:-}" ]; then
-              missing+=("$name")
-            fi
-          done
-
-          if [ "${#missing[@]}" -gt 0 ]; then
-            printf 'Missing required preview configuration: %s\n' "${missing[*]}" >&2
-            exit 1
-          fi
-
-          if ! node scripts/stripe-key-mode.mjs require-unrestricted-pair --mode test --secret-var TF_VAR_stripe_secret_key --publishable-var TF_VAR_stripe_publishable_key; then
-            echo "Preview deployments require Stripe test-mode keys. Use staging for complete Stripe-delivered webhook proof and production only for approved live proof." >&2
-            exit 1
-          fi
-
-          if [ "${TF_VAR_notification_email_provider:-}" = "amazon-ses" ]; then
-            ses_missing=()
-            for name in \
-              TF_VAR_ses_aws_region \
-              TF_VAR_ses_aws_access_key_id \
-              TF_VAR_ses_aws_secret_access_key \
-              TF_VAR_ses_from_email \
-              TF_VAR_ses_configuration_set_name \
-              TF_VAR_ses_source_arn
-            do
-              if [ -z "${!name:-}" ]; then
-                ses_missing+=("$name")
-              fi
-            done
-
-            if [ "${#ses_missing[@]}" -gt 0 ]; then
-              printf 'Missing required preview SES configuration: %s\n' "${ses_missing[*]}" >&2
-              exit 1
-            fi
-          fi
+        run: node ./scripts/deployment-configuration.mjs --environment preview
 
       - uses: ./.github/actions/setup-pnpm-workspace
         with:

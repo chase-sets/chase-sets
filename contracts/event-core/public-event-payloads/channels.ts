@@ -8,6 +8,32 @@ export type ChannelOrderFulfillmentIdentity = Readonly<{
   providerKey: string;
   externalOrderReference: string;
 }>;
+/**
+ * One card or product of an accepted order. `inventoryItemId` is null when the sale took no stock
+ * here: the seller settled it by hand, or the card is not linked to anything the seller stocks here.
+ * A card that is not linked has no Catalog Item or Product either, only what its channel listing says.
+ */
+export type ChannelOrderFulfillmentLinePayload = Readonly<{
+  saleKey: ExternalChannelSaleKeyV1Payload;
+  storageLocationId: string;
+  itemTitle: string;
+  quantity: number;
+  unitPriceAmount: string;
+}> &
+  (
+    | Readonly<{ inventoryItemId: string | null; catalogItemId: string; productId: string; listing?: undefined }>
+    | Readonly<{
+        inventoryItemId: null;
+        catalogItemId: null;
+        productId: null;
+        listing: Readonly<{
+          /** The channel's own words, such as "Near Mint Foil". */
+          condition: string | null;
+          /** One card of ordinary size. False when its size is not known. */
+          singleCard: boolean;
+        }>;
+      }>
+  );
 export type ChannelOrderFulfillmentAcceptedPayload = ChannelOrderFulfillmentIdentity &
   Readonly<{
     status: ChannelOrderFulfillmentStatus;
@@ -27,16 +53,7 @@ export type ChannelOrderFulfillmentAcceptedPayload = ChannelOrderFulfillmentIden
     }> | null;
     /** `tracked`: never an untracked letter. `channel`: only the channel sells this order's label. */
     label?: "tracked" | "channel";
-    lines: readonly Readonly<{
-      saleKey: ExternalChannelSaleKeyV1Payload;
-      inventoryItemId: string;
-      storageLocationId: string;
-      catalogItemId: string;
-      productId: string;
-      itemTitle: string;
-      quantity: number;
-      unitPriceAmount: string;
-    }>[];
+    lines: readonly ChannelOrderFulfillmentLinePayload[];
     productAmount: string;
     shippingAmount: string;
     currencyCode: string;

@@ -96,7 +96,7 @@ async fn history(handler: &Handler<'_>, stream: &str) -> Result<Vec<Stored>, Err
 
 /// What the package plan needs of Ordering, Catalog and Inventory.
 async fn reads(handler: &Handler<'_>, data: &Map<String, Value>) -> Result<Reads, Error> {
-    let products = crate::distinct(data, "productId").map_err(stopped)?;
+    let products = crate::products(data).map_err(stopped)?;
     let locations = crate::distinct(data, "storageLocationId").map_err(stopped)?;
     let account = data["accountId"].as_str().ok_or(Error::State)?;
     let at = append::now()?;
@@ -107,27 +107,26 @@ async fn reads(handler: &Handler<'_>, data: &Map<String, Value>) -> Result<Reads
             policy.map_err(|_| Error::Source)
         })
         .await?;
-    if products.is_empty() {
-        return Ok(Reads {
-            policy,
-            ..Reads::default()
-        });
-    }
-    let measures = handler
-        .read_context("catalog", async |catalog| {
-            pairs(&catalog.rows(MEASURES, &[&products]).await?)
-        })
-        .await?;
-    let origins = handler
-        .read_context("inventory", async |inventory| {
-            pairs(&inventory.rows(ORIGINS, &[&locations, &account]).await?)
-        })
-        .await?;
-    Ok(Reads {
+    let mut reads = Reads {
         policy,
-        measures,
-        origins,
-    })
+        ..Reads::default()
+    };
+    // An order whose cards are linked to no product still ships from somewhere.
+    if !products.is_empty() {
+        reads.measures = handler
+            .read_context("catalog", async |catalog| {
+                pairs(&catalog.rows(MEASURES, &[&products]).await?)
+            })
+            .await?;
+    }
+    if !locations.is_empty() {
+        reads.origins = handler
+            .read_context("inventory", async |inventory| {
+                pairs(&inventory.rows(ORIGINS, &[&locations, &account]).await?)
+            })
+            .await?;
+    }
+    Ok(reads)
 }
 
 fn pairs<T: for<'r> tokio_postgres::types::FromSql<'r>>(

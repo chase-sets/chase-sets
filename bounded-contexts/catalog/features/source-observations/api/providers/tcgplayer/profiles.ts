@@ -527,7 +527,7 @@ export const tcgplayerMtgSealedProductProviderProfile = {
   },
   catalogFieldMapping: {
     blueprintKey: "magic-sealed-product",
-    categoryKey: "magic-booster-packs",
+    categoryKey: "magic-sealed-products",
     fieldKeys: {
       cardNumber: "card-number",
       cardName: "card-name",

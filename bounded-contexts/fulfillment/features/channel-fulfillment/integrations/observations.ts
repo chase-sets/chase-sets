@@ -14,6 +14,7 @@ import type { TypedTransportEvent } from "@chase-sets/event-core/transport";
 import type { ChannelPackagePlanPorts } from "../api/package-plan-ports";
 import {
   channelFulfillmentRecordId,
+  channelPlanLines,
   createChannelRecord,
   statusDecision,
   type ChannelRecordState,
@@ -26,7 +27,7 @@ async function plan(data: ChannelOrderFulfillmentAcceptedPayload, ports: Partial
   const { postagePolicyResolver, productMeasureResolver, storageLocationShipFromResolver } = ports;
   if (!postagePolicyResolver || !productMeasureResolver || !storageLocationShipFromResolver)
     throw createTransientProjectionError("Channel package plan resolvers unavailable.");
-  const productIds = [...new Set(data.lines.map((line) => line.productId))];
+  const productIds = [...new Set(data.lines.flatMap((line) => line.productId ?? []))];
   const locations = new Set(data.lines.map((line) => line.storageLocationId));
   try {
     const [policy, rows] = await Promise.all([postagePolicyResolver(), productMeasureResolver(productIds)]);
@@ -36,16 +37,7 @@ async function plan(data: ChannelOrderFulfillmentAcceptedPayload, ports: Partial
       const location = await storageLocationShipFromResolver(storageLocationId, data.accountId);
       origins.push({ storageLocationId, shipFrom: location?.ship_from_address ?? null });
     }
-    return createChannelRecord(
-      data,
-      policy,
-      data.lines.map(({ productId, quantity }) => ({
-        productId,
-        quantity,
-        measure: measures.get(productId) ?? null,
-      })),
-      origins,
-    );
+    return createChannelRecord(data, policy, channelPlanLines(data.lines, measures), origins);
   } catch {
     throw createTransientProjectionError("Channel package plan lookup failed.");
   }

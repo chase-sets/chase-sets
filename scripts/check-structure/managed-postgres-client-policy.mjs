@@ -1417,7 +1417,20 @@ function scanDowngrades(text, facts, origin) {
 // ---------------------------------------------------------------------------
 // Shell text: CLI invocations, package scripts and file references.
 
-function analyzeShell(node, text, context, cwd) {
+// A container command that enters one directory and replaces its shell with that directory's built program.
+// No other node flag is accepted: --require or --import could load a client from outside the package.
+const PACKAGE_NODE_LAUNCH =
+  /^(?:sh -lc )?cd ([\w-]+(?:\/[\w-]+)*) && exec node (?:--enable-source-maps )?dist\/[\w-]+(?:\/[\w-]+)*\.js$/u;
+
+// Only a tracked package's own directory is entered; any other command is read from the caller's directory.
+function launchDirectory(text, context, cwd) {
+  const entered = PACKAGE_NODE_LAUNCH.exec(text)?.[1];
+  const directory = entered && joinPath(cwd, entered);
+  return directory && context.manifests.has(directory) ? directory : cwd;
+}
+
+function analyzeShell(node, text, context, callerDirectory) {
+  const cwd = launchDirectory(text, context, callerDirectory);
   const facts = node.facts;
   const logical = text.replace(/\\\r?\n/gu, " ");
   const commands = logical
