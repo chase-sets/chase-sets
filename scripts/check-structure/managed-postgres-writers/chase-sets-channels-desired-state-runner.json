@@ -4,14 +4,14 @@
   "manifest": "728b4c41d87388ba1136d7068070278bd2b627d673fc1a9cb6c3709a96afdd95",
   "consumers": {
     "examples/channel_desired_state_runner_parity.rs": "6a45a57637b9dc784f5d494874d58083f21779fce735e2faf44d106c1bca9ed2",
-    "src/compose.rs": "8afbfac4b7201c37e6125d67f8c3a28ead9de3e86c5fbdd769300c7b29faa713",
+    "src/compose.rs": "e9373713fc1d3e3d833857d270e96e6568ece7e05ce9b5cdb1528fd1f67e30e3",
     "src/lib.rs": "8c57d3f3765c69ebd2fe4fbd143d031070428db0675f49a24dd0b7fab30c7a5c",
-    "src/link.rs": "99af889404c0464c3b3976b3afa849ae9f8d16606dea329260b95be877f91061",
+    "src/link.rs": "e0ae66330ee0cbca6397a74724a4609b11355109e0b4a0f98c6d4489d2c1805b",
     "src/outbound.rs": "87c18dfbce6b178178c265f5f6921c36658c9a9d96e3595e6e44ea122d675eeb",
     "src/policy.rs": "021e5ec69cc6885972e2c325f7991f693a0d22f4b5a9a91e90430e4a2942f47d",
     "src/postgres.rs": "6bc88e797c9af0be30d601d41a001db0d2948333a3343ccc6aeea2de2c9e6a05",
     "src/run.rs": "0b4725b01b6687b650e95d5c915165527f79980fce32e93f6e9d5960b5c8dd60",
     "src/shape.rs": "8ad2c6b7af644ca7ab252d3f55087e202c8558cde36c105db635b09102560c88",
-    "src/tests.rs": "9183bb31f641f584974b82c61038ffe93267a8c518d8079e18c84a0c22269b62"
+    "src/tests.rs": "46a4c61940b8b73f6e78b822673eb85425b8f364ff32c04ac56914bd1724df01"
   }
 }
