@@ -140,10 +140,15 @@ helpers, the fold and the sweep to their source text.
 
 It differs from the incumbent in these ways:
 
-- all six lists are read before the first append. The pages come from the
-  projection, which a pass does not run, so both read the same rows;
-- a case that moves between its read and its append ends the pass, and the next
-  pass serves it. The incumbent decides it again at once;
+- all six lists are read before the first append, where the incumbent reads each
+  just before it serves it. The page group may move a page in between, so an
+  overdue case and a decision to close are looked up again in their turn: only
+  the page holds the deadline and whether a case may close. The other steps
+  decide again from the stream alone;
+- a pass starts no case once half of its 60 seconds have gone. What is left
+  waits for the next interval, and always comes from the later lists, so a long
+  run of silent sellers delays closes and refund releases. The incumbent serves
+  all six lists every pass;
 - a page whose flow is unknown ends the pass at that case, in its turn. The
   incumbent does the same, outside its per-case guard;
 - a stored remedy proposal, approval, effect or waiver is not read, since none
@@ -162,6 +167,9 @@ The target role needs SELECT on `support_request_pages`, SELECT and INSERT on
 the events sequence. The control role needs the lease tables and
 `platform_scheduled_runners`.
 
+A case that moves between its read and its append ends the pass on both sides,
+and the next pass serves it.
+
 Before a cutover, time the six lists against the job's 15 second statement
-limit, and confirm that both runtimes' roles share a `TimeZone` and
+limit, check that a full pass fits in 30 seconds, and confirm that both runtimes' roles share a `TimeZone` and
 `DateStyle`: the reminder times are computed from the lists' rendered text.

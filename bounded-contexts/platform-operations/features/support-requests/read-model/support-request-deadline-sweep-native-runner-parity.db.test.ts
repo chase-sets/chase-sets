@@ -764,6 +764,25 @@ it.skipIf(!config)(
         await gone();
         console.info("j: a case that moved meanwhile");
 
+        // The page group moves a page while an earlier list is served, so its case
+        // is no longer due when its turn comes.
+        await open("m_silent");
+        await open("m_overdue", { status: "waiting-on-buyer" });
+        await decided("m_close", 200);
+        await project();
+        await onBoth(`CREATE FUNCTION move_pages() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+          BEGIN
+            UPDATE support_request_pages SET seller_response_due_at=NULL, support_review_due_at=NULL WHERE support_request_id='sup_m_overdue';
+            UPDATE support_request_pages SET auto_close_due_at=NULL WHERE support_request_id='sup_m_close';
+            RETURN NULL;
+          END $$;
+          CREATE TRIGGER move_pages AFTER INSERT ON event_store_events
+            FOR EACH ROW WHEN (NEW.stream_id='${stream("m_silent")}') EXECUTE FUNCTION move_pages()`);
+        await again("m-left");
+        await onBoth("DROP TRIGGER move_pages ON event_store_events; DROP FUNCTION move_pages()");
+        await gone();
+        console.info("m: a case that left its list meanwhile");
+
         // A host given Platform Operations as a wake context notifies as the
         // incumbent does.
         await open("k");
@@ -848,6 +867,7 @@ const RECEIPTS = [
   "i-rest=ran 1 1 1 | processed 1 | i_101 escalated overdue",
   "j-raced=database refused | failed | ",
   "j-again=ran 1 1 1 | processed 1 | j resolved return-for-refund 15.15",
+  "m-left=ran 3 3 1 | processed 1 | m_silent resolved return-for-refund 15.15",
   "k-woke=ran 1 1 1",
   "l-native=ran 1 1 1",
   "l-incumbent-waits=processed 0",

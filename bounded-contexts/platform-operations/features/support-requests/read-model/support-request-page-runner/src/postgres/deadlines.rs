@@ -84,6 +84,26 @@ pub(crate) const RELEASABLE: &str = "SELECT support_request_id
      ORDER BY return_refund_release_due_at ASC, support_request_id ASC
      LIMIT $2";
 
+/// Whether a case is still on `OVERDUE` when its turn comes. The stream does not
+/// hold the deadlines, so `decide` cannot tell.
+pub(crate) const STILL_OVERDUE: &str = "SELECT 1
+     FROM support_request_pages
+     WHERE status NOT IN ('waiting-on-seller', 'ready-for-support', 'resolved', 'closed', 'cancelled')
+       AND (
+         seller_response_due_at <= $1::timestamptz
+         OR support_review_due_at <= $1::timestamptz
+       )
+       AND support_request_id = $2";
+
+/// The same for `CLOSABLE`: a remedy proposed since makes a case ineligible.
+pub(crate) const STILL_CLOSABLE: &str = "SELECT 1
+     FROM support_request_pages
+     WHERE status = 'resolved'
+       AND (closure_eligible = true OR remedy IS NULL)
+       AND auto_close_due_at IS NOT NULL
+       AND auto_close_due_at <= $1::timestamptz
+       AND support_request_id = $2";
+
 /// One leased pass of `platform-operations.support-request-deadline-sweep`.
 pub async fn run_deadlines(
     interval_ms: i32,
@@ -149,6 +169,20 @@ impl Job for Deadlines {
     }
 
     async fn run(&self, handler: &mut Handler<'_>, due: &Due) -> Result<bool, Error> {
+        let still = match due.step {
+            Step::Overdue => Some(STILL_OVERDUE),
+            Step::Close => Some(STILL_CLOSABLE),
+            _ => None,
+        };
+        if let Some(sql) = still {
+            let statement = handler.prepare(sql).await?;
+            let rows = handler
+                .query(&statement, &[&TextBind(Some(&due.now)), &due.id])
+                .await?;
+            if rows.is_empty() {
+                return Ok(false);
+            }
+        }
         let stream = format!("support.support-request-{}", due.id);
         let history = handler.target_stream(&stream).await?;
         let events = decide(&history, &due.step, &due.now).map_err(stopped)?;
@@ -191,5 +225,17 @@ mod tests {
             assert_eq!(queries.matches(&bound).count(), 1, "{sql}");
         }
         assert_eq!(LIMIT, 100);
+    }
+
+    #[test]
+    fn a_case_is_checked_again_by_its_list_s_own_condition() {
+        for (list, still) in [(OVERDUE, STILL_OVERDUE), (CLOSABLE, STILL_CLOSABLE)] {
+            let condition = still
+                .strip_prefix("SELECT 1\n")
+                .and_then(|sql| sql.strip_suffix("\n       AND support_request_id = $2"))
+                .unwrap();
+            let listed = list.strip_prefix("SELECT support_request_id\n").unwrap();
+            assert!(listed.starts_with(&format!("{condition}\n     ORDER BY")));
+        }
     }
 }
