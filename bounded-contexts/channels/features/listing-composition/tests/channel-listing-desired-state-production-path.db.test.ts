@@ -591,6 +591,27 @@ describeDb("channel-listing-desired-state-production-path", () => {
     ]);
   });
 
+  it("takes a listing an operator removed off the channel and keeps it off", async () => {
+    const harness = await createClampPauseHarness();
+    await harness.applyFirstRun();
+    await harness.applyListingEvent("marketplace.listing.operator-unlisted", {}, 3);
+    const removed = await harness.linkEvents();
+    expect(removed.at(-1)).toMatchObject({
+      event_type: "channels.channel-listing.desired-state-changed",
+      payload: { intent: "delist", listingRevision: 3, delist: { delistReasons: ["listing-not-active"] } },
+    });
+    const pending = async () => (await harness.operations()).filter((row) => row.status === "pending");
+    expect(await pending()).toEqual([
+      { operation_kind: "delist", status: "pending", listing_revision: 3, target: null, link_write_state: "pending" },
+    ]);
+    await harness.applyListingEvent(
+      "marketplace.listing.price-updated",
+      { priceAmount: "0.31", priceCurrencyCode: "USD" },
+      4,
+    );
+    expect((await pending()).map((row) => row.operation_kind)).toEqual(["delist"]);
+  });
+
   it("applied-outcome-under-clamp-recomposes-draft", async () => {
     const harness = await createClampPauseHarness();
     await harness.applyFirstRun({
