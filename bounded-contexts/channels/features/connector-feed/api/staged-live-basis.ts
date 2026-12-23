@@ -90,7 +90,7 @@ export async function readStagedLiveBasis(
   );
   const uploads = await readStagedUploads(db, {
     connectionId: input.connectionId,
-    channelListingIds: listingIds,
+    listings: input.members,
     perListing: stagedLeftoverMaxUploads,
   });
   const result = new Map<string, StagedMemberBasis>();

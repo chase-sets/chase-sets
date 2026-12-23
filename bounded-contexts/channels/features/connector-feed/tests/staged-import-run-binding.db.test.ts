@@ -341,12 +341,12 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
 
   // Issue: https://github.com/chase-sets/chase-sets/issues/13387
   it("names what its own unconfirmed uploads left in Staged, and binds a finishing delta only over those", async () => {
-    const basis = async (work: ClaimedOperationReservation) => {
+    const basis = async (work: ClaimedOperationReservation, named = externalListingId) => {
       const { channelListingId } = work.operations[0]!;
       const read = await readStagedLiveBasis(h.db, {
         connectionId: target.connectionId,
         at: new Date().toISOString(),
-        members: [{ channelListingId, externalListingId }],
+        members: [{ channelListingId, externalListingId: named }],
       });
       const { stagedLeftovers, chaseSetsPriceAmountMinor } = read.get(channelListingId)!;
       return { stagedLeftovers, chaseSetsPriceAmountMinor };
@@ -373,6 +373,11 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
     // Proven in Staged and never moved: the row waits with exactly that change.
     const second = await claim();
     expect(await basis(second)).toEqual({ stagedLeftovers: [at100(-2)], chaseSetsPriceAmountMinor: 100 });
+    // Linked to another TCGplayer listing since: that one holds nothing of Chase Sets' own.
+    expect(await basis(second, tcgplayerExternalListingId("another-sku", null))).toEqual({
+      stagedLeftovers: [],
+      chaseSetsPriceAmountMinor: null,
+    });
     expect((await bind(second, -1)).status).toBe(400);
     expect(await runs()).toHaveLength(1);
     const unproven = await bind(second, -2);

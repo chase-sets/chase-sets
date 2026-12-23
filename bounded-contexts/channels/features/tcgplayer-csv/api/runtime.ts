@@ -458,7 +458,7 @@ export function createTcgplayerCsvRuntime(dependencies: TcgplayerCsvRuntimeDepen
     if (!operations) throw new ChannelSyncRunError("stale-fence");
     const uploads = await readStagedUploads(db, {
       connectionId: input.connectionId,
-      channelListingIds: operations.map((operation) => operation.channelListingId),
+      listings: operations,
       perListing: stagedLeftoverMaxUploads,
     });
     const bound = await composeConnectorReadbackRun({

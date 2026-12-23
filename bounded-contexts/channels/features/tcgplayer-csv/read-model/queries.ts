@@ -140,39 +140,50 @@ export type StagedUpload = Readonly<{
 
 /**
  * Each listing's newest uploads to Staged, newest first, with what their run proved. A move is only journaled after
- * the upload was proven in Staged, so a moved run proves its upload whatever its Live result was.
+ * the upload was proven in Staged, so a moved run proves its upload whatever its Live result was. Only uploads of
+ * the TCGplayer listing it names now count: a relinked listing left nothing of its own on the new one.
  * Issue: https://github.com/chase-sets/chase-sets/issues/13387
  */
 export async function readStagedUploads(
   db: PgQueryable,
-  input: Readonly<{ connectionId: string; channelListingIds: readonly string[]; perListing: number }>,
+  input: Readonly<{
+    connectionId: string;
+    listings: readonly Readonly<{ channelListingId: string; externalListingId: string | null }>[];
+    perListing: number;
+  }>,
 ): Promise<ReadonlyMap<string, readonly StagedUpload[]>> {
   const uploads = new Map<string, StagedUpload[]>();
-  if (!input.channelListingIds.length) return uploads;
+  const current = new Map(input.listings.map((listing) => [listing.channelListingId, listing.externalListingId]));
+  if (!current.size) return uploads;
   const found = await db.query<{
     channel_listing_id: string;
+    external_key: string;
+    condition_text: string | null;
     proven_on_live: boolean;
     proven_in_staged: boolean;
     basis_total_quantity: number;
     target_quantity: number;
     target_price_amount_minor: string;
   }>(
-    `SELECT channel_listing_id, proven_on_live, proven_in_staged, basis_total_quantity, target_quantity,
-            target_price_amount_minor
+    `SELECT channel_listing_id, external_key, condition_text, proven_on_live, proven_in_staged, basis_total_quantity,
+            target_quantity, target_price_amount_minor
      FROM (
-       SELECT r.channel_listing_id, s.state='applied' AS proven_on_live,
+       SELECT r.channel_listing_id, r.external_key, r.condition_text, s.state='applied' AS proven_on_live,
               (s.state='staged-applied' OR s.move_attempted_at IS NOT NULL) AS proven_in_staged,
               r.basis_total_quantity, r.target_quantity, r.target_price_amount_minor::text AS target_price_amount_minor,
-              row_number() OVER (PARTITION BY r.channel_listing_id ORDER BY s.sequence DESC, s.run_id DESC) AS newest
+              row_number() OVER (PARTITION BY r.channel_listing_id, r.external_key, r.condition_text
+                                 ORDER BY s.sequence DESC, s.run_id DESC) AS newest
        FROM channel_sync_run_rows r JOIN channel_sync_runs s ON s.run_id=r.run_id
        WHERE r.channel_listing_id = ANY($1::text[]) AND r.member_kind='composed' AND s.connection_id=$2
          AND s.basis_kind='connector-readback' AND s.upload_attempted_at IS NOT NULL
      ) AS uploads
      WHERE newest <= $3
      ORDER BY channel_listing_id, newest`,
-    [input.channelListingIds, input.connectionId, input.perListing],
+    [[...current.keys()], input.connectionId, input.perListing],
   );
   for (const row of found.rows) {
+    if (tcgplayerExternalListingId(row.external_key, row.condition_text) !== current.get(row.channel_listing_id))
+      continue;
     const listing = uploads.get(row.channel_listing_id) ?? [];
     listing.push({
       provenOnLive: row.proven_on_live,
