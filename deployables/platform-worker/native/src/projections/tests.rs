@@ -1981,6 +1981,41 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
     }
 }
 
+/// The host never starts with a line over the limit, so a group whose line does
+/// not fit with a deployed database's names could never be handed over.
+#[test]
+fn every_registered_group_attests_within_the_limit_with_long_database_names() {
+    let bound = |contexts: &[&str]| {
+        let names = contexts.iter().map(|context| {
+            let name = context.replace('-', "_");
+            let server = format!("{}.db.ondigitalocean.com:25060", "h".repeat(60));
+            format!("{context}=chase_sets_{name}.{name}.chase_sets_{name}_app@{server}")
+        });
+        names.collect::<Vec<_>>().join(" ")
+    };
+    let build = "b".repeat(64);
+    let mut longest = 0;
+    for group in shared::MULTI_GROUPS {
+        let mut contexts: Vec<&str> = group.members.iter().map(|m| m.replay.source).collect();
+        contexts.extend([group.members[0].replay.target, "control"]);
+        let line = group_fingerprint(
+            &build,
+            group.members,
+            group.reaction,
+            group.indexing.then_some(false),
+            &bound(&contexts),
+        );
+        longest = longest.max(line.expect(group.name).len());
+    }
+    for group in shared::GROUPS {
+        let setting = shared_setting(group, false).unwrap();
+        let binding = bound(&[group.replay.source, group.replay.target, "control"]);
+        let line = fingerprint(&build, group.replay, &setting, &binding);
+        longest = longest.max(line.expect(group.name).len());
+    }
+    assert!((4097..=FINGERPRINT_LIMIT).contains(&longest), "{longest}");
+}
+
 /// A reaction that reads several sources: every member is one, its host takes the
 /// wake decision of its target's appends, and its line attests that it is one
 /// after its members.

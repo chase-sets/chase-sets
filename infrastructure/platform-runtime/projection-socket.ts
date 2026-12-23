@@ -115,7 +115,7 @@ const BUILD = /^[A-Za-z0-9._-]{1,64}$/u;
 // A DNS name and nonzero port, as the host's connector accepts and formats them.
 const SERVER = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?:[1-9]\d{0,4}$/u;
 // Both sides bound the line; the host never starts with a longer one.
-const FINGERPRINT_LIMIT = 4096;
+const FINGERPRINT_LIMIT = 8192;
 const FINGERPRINT = /^fingerprint v1 [\x21-\x7e ]+\n$/u;
 
 /**

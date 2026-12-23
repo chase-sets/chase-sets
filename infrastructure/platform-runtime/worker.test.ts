@@ -720,9 +720,9 @@ describe("native projection transport", () => {
       connect.mockRestore();
     }
   });
-  it("attests one fingerprint frame of up to 4096 bytes and refuses anything else", async () => {
-    const line = "fingerprint v1 build=abc source=catalog " + "x".repeat(4096 - 41) + "\n";
-    expect(line).toHaveLength(4096);
+  it("attests one fingerprint frame of up to 8192 bytes and refuses anything else", async () => {
+    const line = "fingerprint v1 build=abc source=catalog " + "x".repeat(8192 - 41) + "\n";
+    expect(line).toHaveLength(8192);
     const { connect, peer, writes, port } = socket();
     try {
       const attested = port.attest(new AbortController().signal);
@@ -737,7 +737,7 @@ describe("native projection transport", () => {
     }
   });
   it.each([
-    "fingerprint v1 build=abc source=catalog " + "x".repeat(4096 - 40) + "\n",
+    "fingerprint v1 build=abc source=catalog " + "x".repeat(8192 - 40) + "\n",
     "fingerprint v2 build=abc\n",
     "fingerprint v1 build=abc",
     "fingerprint v1 build=\u00e9\n",
