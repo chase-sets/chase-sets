@@ -10,6 +10,7 @@ export type CatalogProductMeasureProfileRow = Readonly<{
   match_blueprint_id: string | null;
   match_category_ids: readonly string[];
   match_selected_options: readonly { dimensionId: string; optionId: string }[];
+  match_field_values: readonly { fieldId: string; value: string }[];
   measure_snapshot: ProductMeasureSnapshot;
   precedence: number;
   updated_at: string;
@@ -33,6 +34,7 @@ export async function listProductMeasureProfiles(db: PgQueryable) {
     match_blueprint_id: string | null;
     match_category_ids: unknown;
     match_selected_options: unknown;
+    match_field_values: unknown;
     measure_snapshot: unknown;
     precedence: number;
     updated_at: string;
@@ -49,6 +51,7 @@ export async function listProductMeasureProfiles(db: PgQueryable) {
     ...row,
     match_category_ids: Array.isArray(row.match_category_ids) ? row.match_category_ids.map(String) : [],
     match_selected_options: selectedOptionsFromUnknown(row.match_selected_options),
+    match_field_values: fieldValuesFromUnknown(row.match_field_values),
     measure_snapshot: row.measure_snapshot as ProductMeasureSnapshot,
   }));
 }
@@ -95,6 +98,15 @@ export async function listResolvedProductMeasures(db: PgQueryable, catalogItemId
         ? (row.measure_snapshot as ProductMeasureSnapshot)
         : null,
   }));
+}
+
+/** The Fields that hold one text, which are the only ones a profile can match. */
+export function fieldValuesFromUnknown(value: unknown): { fieldId: string; value: string }[] {
+  return (Array.isArray(value) ? value : []).flatMap((entry: { fieldId?: unknown; value?: unknown } | null) =>
+    typeof entry?.fieldId === "string" && typeof entry.value === "string"
+      ? [{ fieldId: entry.fieldId, value: entry.value }]
+      : [],
+  );
 }
 
 function selectedOptionsFromUnknown(value: unknown) {

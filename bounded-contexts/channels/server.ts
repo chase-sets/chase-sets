@@ -82,6 +82,7 @@ export {
 } from "./features/tcgplayer-csv/domain/derived-snapshot";
 export { connectorAuditMiddleware } from "./features/connector-feed/api/routes";
 export { recordConnectorAudit } from "./features/connector-feed/read-model/audit";
+export { reserveReadyToShipCanary } from "./features/outbound-sync/api/ready-to-ship-canary";
 export type {
   ConnectorAuditEntry,
   ConnectorAuditReason,
