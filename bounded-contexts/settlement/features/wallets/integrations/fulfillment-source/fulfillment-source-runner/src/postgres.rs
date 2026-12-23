@@ -1,7 +1,7 @@
 use crate::{
     ACTIVATION_SQL, Label, Outcome, REPLAY, Refund, SOURCE_SQL, Settled, Statement, Step, Stop,
     activated, bind, plan,
-    wallet::{self, Posting, Wallet},
+    wallet::{self, Event, Posting, Wallet},
 };
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
@@ -53,9 +53,19 @@ type DriverError = Box<dyn std::error::Error + Sync + Send>;
 #[derive(Debug)]
 struct TextBind<'a>(Option<&'a str>);
 
+/// The types a planned statement's placeholders infer.
+const BOUND: [Type; 6] = [
+    Type::TEXT,
+    Type::BOOL,
+    Type::TIMESTAMPTZ,
+    Type::INT4,
+    Type::NUMERIC,
+    Type::JSONB,
+];
+
 impl ToSql for TextBind<'_> {
     fn accepts(ty: &Type) -> bool {
-        [Type::TEXT, Type::BOOL, Type::TIMESTAMPTZ, Type::INT4].contains(ty)
+        BOUND.contains(ty)
     }
     fn encode_format(&self, _: &Type) -> Format {
         Format::Text
@@ -74,7 +84,7 @@ impl ToSql for TextBind<'_> {
 
 /// A throw in the incumbent quarantines the stream on both sides. A fact the
 /// incumbent reads and this port does not stalls the group instead.
-fn stopped(stop: Stop) -> Error {
+pub fn stopped(stop: Stop) -> Error {
     match stop {
         Stop::Poison => Error::Handler,
         Stop::Data | Stop::Coercion | Stop::Time => Error::State,
@@ -164,7 +174,7 @@ async fn refunded(handler: &mut Handler<'_>, refund: &Refund<'_>) -> Result<(), 
         Settled::Status(update) => update,
         Settled::Linked(posting, update) => {
             let loaded = load(handler, &posting.account).await?;
-            loaded.wallet.holds(&posting).map_err(stopped)?;
+            loaded.wallet.matches(&posting).map_err(stopped)?;
             update
         }
         Settled::Credit(posting, update) => {
@@ -176,14 +186,51 @@ async fn refunded(handler: &mut Handler<'_>, refund: &Refund<'_>) -> Result<(), 
     run(handler, &update).await.map(drop)
 }
 
-/// A seller's wallet and the version of its stream it was read at.
-struct Loaded {
+/// An account's wallet and the version of its stream it stands at.
+pub struct Loaded {
     stream: String,
     version: i64,
-    wallet: Wallet,
+    pub wallet: Wallet,
 }
 
-async fn load(handler: &Handler<'_>, account: &str) -> Result<Loaded, Error> {
+impl Loaded {
+    /// Appends what a command decided from this wallet, with the applied fact's
+    /// tenant, audit and trace.
+    pub async fn append(
+        &mut self,
+        handler: &mut Handler<'_>,
+        decided: impl IntoIterator<Item = Event>,
+    ) -> Result<(), Error> {
+        let events: Vec<_> = decided.into_iter().collect();
+        if events.is_empty() {
+            return Ok(());
+        }
+        self.wallet.record(&events).map_err(stopped)?;
+        let events: Vec<_> = events
+            .into_iter()
+            .map(|(kind, payload)| Decided { kind, payload })
+            .collect();
+        let context = handler.source_context().await?;
+        handler
+            .append(&context, &self.stream, self.version, &events)
+            .await?;
+        self.version += events.len() as i64;
+        Ok(())
+    }
+
+    /// `ensureWallet`: a wallet nobody opened is opened by an append of its own.
+    pub async fn open(
+        &mut self,
+        handler: &mut Handler<'_>,
+        account: &str,
+        at: Option<&Value>,
+    ) -> Result<(), Error> {
+        let opened = self.wallet.open(account, at).map_err(stopped)?;
+        self.append(handler, opened).await
+    }
+}
+
+pub async fn load(handler: &Handler<'_>, account: &str) -> Result<Loaded, Error> {
     let stream = wallet::stream(account);
     let history = handler.target_stream(&stream).await?;
     Ok(Loaded {
@@ -193,30 +240,20 @@ async fn load(handler: &Handler<'_>, account: &str) -> Result<Loaded, Error> {
     })
 }
 
-/// `postEntry`: a wallet nobody opened is opened by an append of its own, then
-/// the entry is appended. The incumbent's two commands do the same.
+/// `postEntry`: the wallet is open, then the entry is appended. The incumbent's
+/// two commands do the same.
 async fn post(
     handler: &mut Handler<'_>,
     mut loaded: Loaded,
     posting: &Posting<'_>,
 ) -> Result<(), Error> {
-    let context = handler.source_context().await?;
-    let decided = |(kind, payload)| Decided { kind, payload };
-    if let Some(opened) = loaded.wallet.open(posting).map_err(stopped)? {
-        handler
-            .append(&context, &loaded.stream, loaded.version, &[decided(opened)])
-            .await?;
-        loaded.version += 1;
-    }
-    let events: Vec<_> = loaded.wallet.post(posting).map_err(stopped)?;
-    let events: Vec<_> = events.into_iter().map(decided).collect();
-    handler
-        .append(&context, &loaded.stream, loaded.version, &events)
-        .await
+    loaded.open(handler, &posting.account, posting.at).await?;
+    let events = loaded.wallet.post_exactly_once(posting).map_err(stopped)?;
+    loaded.append(handler, events).await
 }
 
 /// The statement's first row, as node-postgres renders it.
-async fn first(
+pub async fn first(
     handler: &Handler<'_>,
     planned: &Statement,
 ) -> Result<Option<Map<String, Value>>, Error> {
@@ -228,7 +265,7 @@ async fn first(
 }
 
 /// Runs a planned statement in the pass's transaction.
-async fn run(
+pub async fn run(
     handler: &Handler<'_>,
     planned: &Statement,
 ) -> Result<Vec<tokio_postgres::Row>, Error> {
@@ -260,10 +297,10 @@ mod tests {
             TextBind(None).to_sql(&Type::TEXT, &mut out),
             Ok(IsNull::Yes)
         ));
-        for ty in [Type::TEXT, Type::BOOL, Type::TIMESTAMPTZ, Type::INT4] {
+        for ty in BOUND {
             assert!(TextBind::accepts(&ty));
         }
-        for ty in [Type::INT8, Type::JSONB, Type::TIMESTAMP] {
+        for ty in [Type::INT8, Type::JSON, Type::TIMESTAMP] {
             assert!(!TextBind::accepts(&ty));
         }
     }

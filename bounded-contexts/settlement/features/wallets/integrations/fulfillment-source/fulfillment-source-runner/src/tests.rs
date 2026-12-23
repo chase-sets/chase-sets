@@ -138,13 +138,18 @@ fn posting(at: &Value) -> Posting<'_> {
     Posting {
         account: "acc_s".into(),
         entry: "led_1".into(),
+        kind: "platform-purchase",
         credit: false,
         cents: 512,
-        order: "ord_1".into(),
+        pending: false,
+        order: Some("ord_1".into()),
+        payment: None,
         description: "Postage ".into(),
+        overdraw: true,
         at: Some(at),
     }
 }
+
 #[test]
 fn the_replay_matches_the_worker_graph_contract_and_the_context() {
     let contract: Value = serde_json::from_str(CONTRACT).unwrap();
@@ -575,7 +580,7 @@ fn an_attached_label_is_recorded_with_its_outcome() {
             "acc_s".into(),
             entry,
             false,
-            "ord_1".into(),
+            s("ord_1"),
             "Marketplace label postage for shipment shp_1".into()
         ))
     );
@@ -637,7 +642,8 @@ fn a_refund_is_credited_once_and_linked() {
         assert_eq!(posting.account, "acc_s");
         assert_eq!(posting.entry, entry);
         assert!(posting.credit);
-        assert_eq!((posting.cents, posting.order.as_str()), (512, "ord_1"));
+        assert_eq!((posting.cents, posting.order.as_deref()),
+            (512, Some("ord_1")));
         assert_eq!(
             posting.description,
             format!(
@@ -760,14 +766,16 @@ fn a_posting_opens_the_wallet_and_moves_its_standing() {
     let mut wallet = fold(&[]).unwrap();
     assert_eq!(wallet.currency(), "usd");
     assert_eq!(wallet.post(&posting), Err(Stop::Poison));
+    let opening = wallet.open("acc_s", posting.at).unwrap().unwrap();
     assert_eq!(
-        wallet.open(&posting),
-        Ok(Some((
+        opening,
+        (
             wallet::OPENED,
             json!({ "accountId": "acc_s", "currencyCode": "usd", "openedAt": at })
-        )))
+        )
     );
-    assert_eq!(wallet.open(&posting), Ok(None));
+    wallet.record(&[opening]).unwrap();
+    assert_eq!(wallet.open("acc_s", posting.at), Ok(None));
     let posted = json!({
         "accountId": "acc_s", "ledgerEntryId": "led_1", "kind": "platform-purchase",
         "direction": "debit", "amount": "5.12", "currencyCode": "usd",
@@ -805,7 +813,7 @@ fn a_posting_opens_the_wallet_and_moves_its_standing() {
     }
     // Posted already, it is left alone if it is the same entry.
     let same = fold(&[opened("usd"), (wallet::POSTED, posted.clone())]).unwrap();
-    assert_eq!(same.post(&posting), Ok(vec![]));
+    assert_eq!(same.post_exactly_once(&posting), Ok(vec![]));
     for other in [
         json!({ "kind": "sale" }),
         json!({ "direction": "credit" }),
@@ -816,7 +824,9 @@ fn a_posting_opens_the_wallet_and_moves_its_standing() {
         json!({ "orderId": null }),
     ] {
         let held = [opened("usd"), (wallet::POSTED, with(posted.clone(), other))];
-        assert_eq!(fold(&held).unwrap().post(&posting), Err(Stop::Poison));
+        let held = fold(&held).unwrap();
+        assert_eq!(held.post_exactly_once(&posting), Err(Stop::Poison));
+        assert_eq!(held.post(&posting), Ok(vec![]));
     }
     // Another currency, a total past the largest amount and a time that is none.
     let eur = fold(&[opened("eur")]).unwrap();
@@ -833,7 +843,7 @@ fn a_posting_opens_the_wallet_and_moves_its_standing() {
     ] {
         let posting = self::posting(&at);
         assert_eq!(covered.post(&posting), Err(stop));
-        assert_eq!(fold(&[]).unwrap().open(&posting), Err(stop));
+        assert_eq!(fold(&[]).unwrap().open("acc_s", posting.at), Err(stop));
     }
 }
 

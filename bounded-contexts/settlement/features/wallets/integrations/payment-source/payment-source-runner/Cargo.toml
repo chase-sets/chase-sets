@@ -1,0 +1,25 @@
+[package]
+name = "chase-sets-settlement-payment-source-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = ["chase-sets-projection-runner/native-postgres", "chase-sets-settlement-fulfillment-source-runner/native-postgres", "chase-sets-settlement-coverage-command-runner/native-postgres", "dep:tokio", "dep:url"]
+
+[dependencies]
+chase-sets-projection-runner = { path = "../../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+# The wallet a payment moves money in, and the statements' binds.
+chase-sets-settlement-fulfillment-source-runner = { path = "../../fulfillment-source/fulfillment-source-runner" }
+# The protection reserve a platform-funded refund consumes.
+chase-sets-settlement-coverage-command-runner = { path = "../../../../protection-coverage/integrations/coverage-command-runner" }
+# A new payment refreshes its sellers' countable reviews.
+chase-sets-settlement-account-risk-runner = { path = "../../account-risk-source/account-risk-runner" }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tokio = { version = "1", features = ["rt", "macros", "time"], optional = true }
+url = { version = "2", optional = true }
+
+[[example]]
+name = "settlement_payment_source_runner_parity"
+required-features = ["native-postgres"]
