@@ -279,9 +279,10 @@ export const doksProductionWorkerNativeGroupsEnv = [
 // group's, but the CSAT invitation group reads the policy group's documents, so the policy group comes first.
 //
 // Last come the remaining groups of Discovery, Marketplace, Authenticity, Catalog, Checkout, Collections, Pricing,
-// Identity and Inventory that only keep read models. Their censuses came back clean in staging by 2026-12-23. Some
-// read several contexts: a market trades pass opens the most, one session for each of its six sources. Every worker
-// already binds Settlement for its own startup step.
+// Identity and Inventory that only keep read models; the ones that also queue notifications are left out. Their
+// censuses came back clean in staging by 2026-12-23. Some read several contexts: a pass of the market or the market
+// trades group opens the most, one session for each of its six sources. Every worker already binds Settlement for its
+// own startup step.
 export const doksStagingNativeProjectionGroups = [
   ...doksProductionNativeProjectionGroups,
   "auth-user",
@@ -313,14 +314,10 @@ export const doksStagingNativeProjectionGroups = [
   "discovery-offer",
   "listing-photo",
   "alert-page",
-  "alert-notify",
   "policy-market",
   "listing-catalog",
   "account-page",
   "review-account",
-  "review-orders",
-  "review-ships",
-  "review-support",
   "metrics-orders",
   "metrics-ships",
   "metrics-support",
@@ -330,7 +327,6 @@ export const doksStagingNativeProjectionGroups = [
   "offer",
   "review-hold",
   "review",
-  "review-notice",
   "listing-page",
   "authenticity",
   "product-contents",
