@@ -133,17 +133,24 @@ export function createInventorySavedListImportBatchCreator(
   };
 }
 
+function channelSkuLinksOf(services: unknown): InventoryChannelSkuLinkServices {
+  if (services && typeof services === "object" && "channelSkuLinks" in services && services.channelSkuLinks)
+    return services.channelSkuLinks as InventoryChannelSkuLinkServices;
+  throw new Error("Inventory channel SKU links are unavailable.");
+}
+
+/** What TCGplayer calls a seller's own products, bound lazily to the mounted Inventory services. */
+export function createInventoryChannelSkuNameReader(getInventoryServices: () => unknown) {
+  return async (input: Parameters<InventoryChannelSkuLinkServices["readMatchedNames"]>[0]) =>
+    channelSkuLinksOf(getInventoryServices()).readMatchedNames(input);
+}
+
 /**
  * The paired connector's SKU reads, bound lazily to the mounted Inventory services: Channels opens
  * links from a listed export, hands due SKUs to the seller's connector and records what it read.
  */
 export function createInventoryChannelSkuReadPort(getInventoryServices: () => unknown) {
-  function links(): InventoryChannelSkuLinkServices {
-    const services = getInventoryServices();
-    if (services && typeof services === "object" && "channelSkuLinks" in services && services.channelSkuLinks)
-      return services.channelSkuLinks as InventoryChannelSkuLinkServices;
-    throw new Error("Inventory channel SKU links are unavailable.");
-  }
+  const links = () => channelSkuLinksOf(getInventoryServices());
   return {
     noteListed: (input: Parameters<InventoryChannelSkuLinkServices["noteListedSkus"]>[0]) =>
       links().noteListedSkus(input),
