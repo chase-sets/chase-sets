@@ -53,7 +53,9 @@ impl Hygiene {
         };
         let lookback = &value["lookbackDays"];
         let hygiene = Self {
-            minimum_sample: whole(&value["minimumTradeSample"], 1, 50)?.try_into().ok()?,
+            minimum_sample: whole(&value["minimumTradeSample"], 1, 50)?
+                .try_into()
+                .ok()?,
             short_days: whole(&lookback["short"], 1, 365)?,
             long_days: whole(&lookback["long"], 1, 365)?,
             trim_percentile: whole(&value["outlierTrimPercentile"], 0, 25)?

@@ -1,7 +1,8 @@
 use super::*;
 
 const ROLLUPS_TS: &str = include_str!("../../rollup-maintenance.ts");
-const QUEUE_TS: &str = include_str!("../../../../market-trades/read-model/rollup-rederive-queue.ts");
+const QUEUE_TS: &str =
+    include_str!("../../../../market-trades/read-model/rollup-rederive-queue.ts");
 const REVISION_TS: &str = include_str!("../../stat-hygiene-policy-revision.ts");
 const HYGIENE_TS: &str = include_str!("../../../../market-trades/domain/stat-hygiene-policy.ts");
 const PATCHES_TS: &str = include_str!("../../realtime-patches.ts");
@@ -9,8 +10,10 @@ const TOPICS_TS: &str = include_str!("../../realtime-topics.ts");
 const READS_TS: &str = include_str!("../../queries.ts");
 const RUNTIME_TS: &str = include_str!("../../../api/runtime.ts");
 const JOBS_TS: &str = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
-const POLICY_TS: &str = include_str!("../../../../../../../infrastructure/platform-policy/queries.ts");
-const RESOLVER_TS: &str = include_str!("../../../../../../../infrastructure/platform-policy/resolver.ts");
+const POLICY_TS: &str =
+    include_str!("../../../../../../../infrastructure/platform-policy/queries.ts");
+const RESOLVER_TS: &str =
+    include_str!("../../../../../../../infrastructure/platform-policy/resolver.ts");
 
 fn product(name: &str) -> Product {
     Product {
@@ -146,7 +149,10 @@ fn an_aggregate_gates_its_medians_and_rounds_its_rate_as_javascript_does() {
         });
         row.as_object().unwrap().clone()
     };
-    let (short, long) = ([window("USD", 2, 2)], [window("EUR", 9, 9), window("USD", 3, 7)]);
+    let (short, long) = (
+        [window("USD", 2, 2)],
+        [window("EUR", 9, 9), window("USD", 3, 7)],
+    );
     assert_eq!(
         aggregate(last("USD"), &short, &long, 1, 3),
         json!({

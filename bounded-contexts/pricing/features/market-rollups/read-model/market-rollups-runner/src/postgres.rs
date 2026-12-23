@@ -70,7 +70,8 @@ pub(crate) const POLICY: &str = "SELECT value FROM platform_policy_documents
      LIMIT 1";
 
 /// The revision a stored rollup of the day is bound to.
-pub(crate) const BOUND: &str = "SELECT stat_hygiene_policy_revision_id FROM pricing_daily_product_rollups
+pub(crate) const BOUND: &str =
+    "SELECT stat_hygiene_policy_revision_id FROM pricing_daily_product_rollups
      WHERE catalog_catalog_item_id = $1 AND product_id = $2 AND day = $3::text::date
      ORDER BY currency_code LIMIT 1";
 
@@ -252,7 +253,8 @@ pub(crate) const WINDOW: &str = "WITH included_trades AS (
      JOIN trim_bounds AS bounds ON bounds.currency_code = trade.currency_code
      GROUP BY trade.currency_code, bounds.lower_price_amount, bounds.upper_price_amount";
 
-pub(crate) const ON_SALE: &str = "SELECT COALESCE(SUM(quantity_cap), 0)::integer AS active_listing_quantity
+pub(crate) const ON_SALE: &str =
+    "SELECT COALESCE(SUM(quantity_cap), 0)::integer AS active_listing_quantity
        FROM pricing_market_listing_inputs
        WHERE catalog_catalog_item_id = $1 AND product_id = $2 AND status = 'active'";
 
@@ -412,7 +414,9 @@ impl Job for MarketRollups {
         let pass = Pass { now, at, hygiene };
         let since = pass.before(hygiene.trailing_days)?;
         let queued = rows(handler, QUEUED, &[&QUEUE_LIMIT]).await?;
-        let queued = queued.iter().map(|row| Ok((product_day(row)?, get(row, 3)?)));
+        let queued = queued
+            .iter()
+            .map(|row| Ok((product_day(row)?, get(row, 3)?)));
         let queued = queued.collect::<Result<_, Error>>()?;
         let recent = rows(handler, RECENT, &[&since, &LIMIT]).await?;
         let recent = recent.iter().map(product_day).collect::<Result<_, _>>()?;
@@ -446,12 +450,8 @@ impl Job for MarketRollups {
                     catalog_item,
                     product,
                 } = product;
-                let read = execute(
-                    handler,
-                    ACKNOWLEDGE,
-                    &[catalog_item, product, day, generation],
-                );
-                return Ok(read.await? > 0);
+                let row: [&(dyn ToSql + Sync); 4] = [catalog_item, product, day, generation];
+                return Ok(execute(handler, ACKNOWLEDGE, &row).await? > 0);
             }
         }
         Ok(true)
@@ -513,7 +513,13 @@ async fn refresh(handler: &Handler<'_>, product: &Product, pass: &Pass) -> Resul
     let aggregates = sold.iter().map(|row| {
         let last = node_row(row)?;
         let (short, long) = (&windows[0], &windows[1]);
-        Ok(aggregate(last, short, long, on_sale, hygiene.minimum_sample))
+        Ok(aggregate(
+            last,
+            short,
+            long,
+            on_sale,
+            hygiene.minimum_sample,
+        ))
     });
     let aggregates = Value::Array(aggregates.collect::<Result<_, Error>>()?);
     execute(handler, AGGREGATE, &[item, product, &aggregates, &pass.now]).await?;
@@ -524,7 +530,9 @@ async fn refresh(handler: &Handler<'_>, product: &Product, pass: &Pass) -> Resul
 async fn publish(handler: &Handler<'_>, product: &Product, pass: &Pass) -> Result<(), Error> {
     let of = [&product.catalog_item, &product.product];
     let aggregates = rows(handler, AGGREGATES, &[of[0], of[1]]).await?;
-    let aggregates = aggregates.iter().map(|row| node_row(row).map(Value::Object));
+    let aggregates = aggregates
+        .iter()
+        .map(|row| node_row(row).map(Value::Object));
     let aggregates = Value::Array(aggregates.collect::<Result<_, _>>()?);
     let state = rows(handler, STATE, &[of[0], of[1]]).await?;
     let state = state.first().map(node_row).transpose()?;
