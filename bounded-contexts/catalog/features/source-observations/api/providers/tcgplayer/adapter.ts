@@ -740,11 +740,12 @@ function tcgplayerCatalogHashMaterial(detail: TcgplayerSealedProductDetail): Jso
   };
 }
 
-// Only the printed name says what the product is: TCGplayer's product type calls theme decks and fat packs packs too.
+// The printed name alone decides: reading the product type too stored theme decks and fat packs as booster packs.
 function tcgplayerSealedProductForm(detail: TcgplayerSealedProductDetail) {
   const normalized = detail.productName.trim().toLowerCase();
   if (/\bcase\b/u.test(normalized)) return "sealed-product";
-  if (normalized.includes("booster box")) return "booster-box";
+  // A booster box is also sold as a booster display.
+  if (/\bbooster (?:box|display)\b/u.test(normalized)) return "booster-box";
   if (/\bdisplay\b/u.test(normalized)) return "sealed-product";
   if (normalized.includes("booster pack")) return "booster-pack";
   // Magic sold its bundles as fat packs until 2016.

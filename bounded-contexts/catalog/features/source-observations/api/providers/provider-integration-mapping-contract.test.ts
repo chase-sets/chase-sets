@@ -85,6 +85,8 @@ describe("TCGplayer Lorcana sealed mapping", () => {
     ["Time Spiral Tournament Pack", "sealed-product"],
     ["Time Spiral Tournament Pack Display", "sealed-product"],
     ["Time Spiral - Booster Box Case", "sealed-product"],
+    ["Bloomburrow - Play Booster Display", "booster-box"],
+    ["Bloomburrow - Play Booster Display Case", "sealed-product"],
   ])("names the form of %s from its printed name, not its product type", async (productName, sealedProductForm) => {
     const detail = (await fixture("normal")).sourcePayload as TcgplayerSealedProductDetail;
     for (const productTypeName of ["Sealed Products", "Magic Booster Pack", "Magic Deck Pack"]) {
