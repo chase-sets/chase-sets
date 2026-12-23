@@ -52,14 +52,7 @@ jobs:
             exit 1
           fi
 
-          node - "$record" <<'NODE'
-          const fs = require("node:fs");
-          const record = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
-          if (record.result !== "success") {
-            console.error(`Merge queue posture drifted in ${record.drift?.length ?? 0} setting(s).`);
-            process.exitCode = 1;
-          }
-          NODE
+          node scripts/release-health-queue-posture.mjs --enforce "$record"
 
   reporter:
     name: Report Merge Queue Posture Failure
