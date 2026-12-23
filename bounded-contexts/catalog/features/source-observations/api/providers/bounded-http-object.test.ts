@@ -42,6 +42,26 @@ describe("readBoundedHttpObject", () => {
     });
   });
 
+  it("names itself to hosts that refuse a runtime's default User-Agent", async () => {
+    const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) =>
+      new Headers(init?.headers).get("User-Agent")?.startsWith("ChaseSets/")
+        ? responseFromChunks([[1]])
+        : new Response("generic_user_agent", { status: 400 }),
+    );
+
+    await expect(read(fetcher as typeof globalThis.fetch, 4)).resolves.toMatchObject({ body: new Uint8Array([1]) });
+  });
+
+  it.each([
+    [404, "not-found"],
+    [400, "response-invalid"],
+  ])("keeps the HTTP status of a %i refusal", async (httpStatus, code) => {
+    await expect(read(async () => new Response("refused", { status: httpStatus }), 4)).rejects.toMatchObject({
+      code,
+      httpStatus,
+    });
+  });
+
   it("actively times out a partial response whose body never completes", async () => {
     vi.useFakeTimers();
     const body = new ReadableStream<Uint8Array>({
