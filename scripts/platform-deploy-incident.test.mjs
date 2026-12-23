@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import {
+  DEPLOY_INCIDENT_JOBS,
   DEPLOY_ROOT_CAUSE_CODES,
   STAGING_VERIFICATION_STEPS,
   buildDeployIncidentBody,
@@ -609,6 +610,20 @@ describe("incident named by the failed step", () => {
     expect(firstFailedDeployStep([cancelled])).toEqual({ job: "Build Release Image", step: "Build and push" });
   });
 
+  it("names the job the incident is attributed to when several failed, whatever their order", () => {
+    const other = (name) => ({ name, conclusion: "failure", steps: [failed(`${name} step`)] });
+    const jobs = [
+      other("Notify Staging Advisory Dispatch Failure"),
+      other("Record Staging Release Health"),
+      ...convergenceFailure,
+    ];
+    expect(firstFailedDeployStep(jobs)?.job).toBe("Deploy Staging");
+    expect(firstFailedDeployStep([...jobs].reverse())?.job).toBe("Deploy Staging");
+    expect(firstFailedDeployStep([other("Notify Staging Advisory Dispatch Failure")])).toBeNull();
+    const buildFailed = [{ ...convergenceFailure[1], conclusion: "cancelled" }, other("Build Release Image")];
+    expect(firstFailedDeployStep(buildFailed)?.job).toBe("Build Release Image");
+  });
+
   it.each([[[]], [undefined], [[{ name: "Deploy Staging", conclusion: "failure" }]], [[{ conclusion: "failure" }]]])(
     "names nothing when the jobs do not show a failed step (%j)",
     (jobs) => {
@@ -666,6 +681,18 @@ describe("incident named by the failed step", () => {
   describe("in the notifier's own step", () => {
     const { jobs } = parse(readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8"));
     const notifier = jobs["notify-production-deploy-incident"];
+
+    it("watches every job that files an incident except the Corten image jobs", () => {
+      const names = notifier.needs.flatMap((id) => {
+        const { name, strategy } = jobs[id];
+        const environments = strategy?.matrix?.environment ?? [];
+        return environments.length === 0
+          ? [name]
+          : environments.map((environment) => name.replace("${{ matrix.environment }}", environment));
+      });
+      expect(names.filter((name) => !name.includes("Corten")).sort()).toEqual([...DEPLOY_INCIDENT_JOBS].sort());
+    });
+
     const { run } = notifier.steps.find(({ id }) => id === "classify_deploy_outcome");
     const runStep = (gh) => {
       const directory = mkdtempSync(join(tmpdir(), "deploy-incident-step-"));
@@ -706,8 +733,11 @@ describe("incident named by the failed step", () => {
       expect(output).toContain('provider_reason=Deploy Staging failed at "Await staging projection convergence".\n');
     });
 
-    it("still files the incident when the jobs cannot be read", () => {
-      const { status, stdout, stderr, output } = runStep("echo '{\"message\":'; return 1");
+    it.each([
+      ["nothing usable", "echo '{\"message\":'; return 1"],
+      ["a complete first page", 'cat "$RUNNER_TEMP/jobs.jsonl"; return 1'],
+    ])("still files the incident without a step when reading the jobs fails after %s", (_case, gh) => {
+      const { status, stdout, stderr, output } = runStep(gh);
       expect(status, stderr).toBe(0);
       expect(stdout).toContain("::warning title=Failed step not read::");
       expect(output).toContain("action=create-or-update\n");

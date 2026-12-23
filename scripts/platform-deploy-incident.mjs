@@ -172,12 +172,26 @@ export const STAGING_VERIFICATION_STEPS = Object.freeze([
   "Staging account-cart freshness canary",
 ]);
 
+// The jobs whose failure files an incident, in the order classifyPlatformDeployRun attributes one. The
+// Corten image jobs report their own cause there, and other jobs never explain a failed release.
+export const DEPLOY_INCIDENT_JOBS = Object.freeze([
+  "Deploy Staging",
+  "Deploy Production",
+  "Build Release Image",
+  "Resolve Release",
+  "Preflight Deployment Contract (staging)",
+  "Preflight Deployment Contract (production)",
+  "Record Staging Release Health",
+]);
+
 /**
- * Names the first step that failed in a run's jobs, or null when the jobs do not show one. Later
- * failed steps are usually evidence uploads that fail because the first one did.
+ * Names the first step that failed in the job an incident is about, or null when the jobs do not show
+ * one. Later failed steps are usually evidence uploads that fail because the first one did. A
+ * cancelled job counts only when no job failed.
  */
 export function firstFailedDeployStep(jobs) {
-  const ended = (conclusion) => (jobs ?? []).find((job) => job?.name && job.conclusion === conclusion);
+  const watched = DEPLOY_INCIDENT_JOBS.flatMap((name) => (jobs ?? []).filter((job) => job?.name === name));
+  const ended = (conclusion) => watched.find((job) => job.conclusion === conclusion);
   const job = ended("failure") ?? ended("cancelled");
   const step = job?.steps?.find(({ conclusion }) => conclusion === job.conclusion);
   return step?.name ? { job: job.name, step: step.name } : null;

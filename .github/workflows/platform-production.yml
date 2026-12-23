@@ -5838,8 +5838,10 @@ jobs:
           jobs_path="${RUNNER_TEMP}/deploy-jobs.jsonl"
           gh api --paginate \
             "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100" \
-            --jq '.jobs[] | {name, conclusion, steps: [.steps[]? | {name, conclusion}]}' > "$jobs_path" ||
+            --jq '.jobs[] | {name, conclusion, steps: [.steps[]? | {name, conclusion}]}' > "$jobs_path" || {
+            : > "$jobs_path"
             echo "::warning title=Failed step not read::The incident falls back to the diagnostics."
+          }
           node ./scripts/platform-deploy-incident.mjs \
             --command classify-run \
             --jobs "$jobs_path" \
