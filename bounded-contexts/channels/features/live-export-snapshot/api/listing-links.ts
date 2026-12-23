@@ -126,12 +126,13 @@ export function createLiveExportListingLinks(deps: Dependencies) {
         } catch (error) {
           failures.push(error);
         }
-        if (finished)
-          await deps.db.query(
-            `INSERT INTO channel_live_export_consumer (connection_id,listings_linked_at) VALUES ($1,now())
-             ON CONFLICT (connection_id) DO UPDATE SET listings_linked_at=EXCLUDED.listings_linked_at`,
-            [row.connection_id],
-          );
+        // A store with more to link is due again at once, behind the stores already waiting.
+        await deps.db.query(
+          `INSERT INTO channel_live_export_consumer (connection_id,listings_linked_at)
+           VALUES ($1,now()-CASE WHEN $2::boolean THEN interval '0' ELSE interval '5 minutes' END)
+           ON CONFLICT (connection_id) DO UPDATE SET listings_linked_at=EXCLUDED.listings_linked_at`,
+          [row.connection_id, finished],
+        );
       }
       if (failures.length) throw failures[0];
       return changed;

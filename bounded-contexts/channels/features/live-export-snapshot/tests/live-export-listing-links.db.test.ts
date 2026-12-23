@@ -183,6 +183,24 @@ describeDb("managing the TCGplayer listings a seller already has", () => {
         blocking_reason_codes: ["provider-catalog-item-reference-unlinked"],
       },
     ]);
+
+    // The change sent before it was let go finishes late, and must not link it again.
+    const sent = (await listingEvents()).find((row) => row.event_type.endsWith("desired-state-changed"))!.payload;
+    expect(
+      await services.listingComposition.recordChannelListingPublicationOutcome(
+        {
+          connectionId,
+          channelListingId: String(sent.channelListingId),
+          operationId: "operation-late",
+          reportedDesiredStateSequence: Number(sent.desiredStateSequence),
+          reportedListingRevision: Number(sent.listingRevision),
+          reportedDesiredStateHash: String(sent.desiredStateHash),
+          outcome: { kind: "succeeded", externalListingId: rowId("Near Mint") },
+          expectedStreamVersion: Number(sent.desiredStateSequence),
+        },
+        context as never,
+      ),
+    ).toMatchObject({ kind: "unchanged" });
   });
 
   it("follows the newest export's condition, and one of two simultaneous changes is refused", async () => {

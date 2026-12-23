@@ -113,6 +113,7 @@ type Connection = Readonly<{ id: string; skus: readonly string[]; listings: read
 /** Each listing `n` is the product whose SKU is `n`. */
 function harness(connections: readonly Connection[]) {
   const stamped: string[] = [];
+  const unfinished: string[] = [];
   const query = async (sql: string, values: readonly unknown[] = []) => {
     if (sql.includes("FROM channel_connections AS connection"))
       return {
@@ -141,7 +142,8 @@ function harness(connections: readonly Connection[]) {
           })),
       };
     if (sql.includes("INSERT INTO channel_live_export_consumer")) {
-      stamped.push(String(values[0]));
+      if (values[1]) stamped.push(String(values[0]));
+      else unfinished.push(String(values[0]));
       return { rows: [] };
     }
     throw new Error(`unexpected query: ${sql}`);
@@ -165,7 +167,7 @@ function harness(connections: readonly Connection[]) {
       linkListing: linkListing as never,
       context,
     });
-  return { stamped, readSkuProducts, linkListing, links };
+  return { stamped, unfinished, readSkuProducts, linkListing, links };
 }
 const skus = (count: number) => Array.from({ length: count }, (_, index) => String(index + 1));
 
@@ -222,6 +224,8 @@ describe("linking the listings a Live export names", () => {
     expect(await links.linkDueListings()).toBe(200);
     expect(h.readSkuProducts.mock.calls.map(([input]) => input.skuIds.length)).toEqual([1_000, 500]);
     expect(h.stamped).toEqual([]);
+    // Recorded as looked at, so a large store takes turns with the others.
+    expect(h.unfinished).toEqual(["one"]);
   });
 
   it("does not count a listing that moved meanwhile, and links nothing without Inventory's matches", async () => {
