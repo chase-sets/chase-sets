@@ -2836,6 +2836,42 @@ describe("managed Postgres client policy inventory (#7313)", () => {
     });
   });
 
+  it("reads a container's `cd <package> && exec node` launch as that package's own build output", () => {
+    const launch = "cd services/worker && exec node --enable-source-maps dist/main.js";
+    const worker = {
+      "services/worker/package.json": JSON.stringify({ name: "worker", scripts: { build: "tsc" } }),
+      "services/worker/src/main.ts": base["app/main.ts"].replace("../lib/", "../../../lib/"),
+      "deploy/values.yaml": `${base["deploy/values.yaml"]}\n  worker:\n    command: "${launch}"`,
+      "compose.yml": `services:\n  worker:\n    command: ["sh", "-lc", "${launch}"]`,
+    };
+    const raw = 'import pg from "pg";\nnew pg.Client({ connectionString: process.env.DATABASE_URL });';
+
+    // The root package's undeployed raw client stays outside the pod.
+    const { status, stderr, report } = runGuard(fixtureRepo(worker));
+    expect(status, stderr).toBe(0);
+    expect(member(report, "services/worker/src/main.ts")).toMatchObject({
+      class: "validated-seam-consumer",
+      locations: ["compose-container", "pod:managed-authority"],
+    });
+
+    // The launched package's own raw client is still refused.
+    const bypass = runGuard(fixtureRepo({ ...worker, "services/worker/src/raw.ts": raw }));
+    expect(bypass.status).toBe(1);
+    expect(member(bypass.report, "services/worker/src/raw.ts")).toMatchObject({
+      class: "unsafe",
+      reasons: ["seam-bypass-driver"],
+    });
+
+    // A directory that is no package, or a second command, is not narrowed.
+    for (const command of [launch.replace("worker", "worker/src"), `${launch}; node dist/other.js`]) {
+      const wide = runGuard(
+        fixtureRepo({ ...worker, "deploy/values.yaml": worker["deploy/values.yaml"].replace(launch, command) }),
+      );
+      expect(wide.status, command).toBe(1);
+      expect(member(wide.report, "tools/local-measure.mjs"), command).toMatchObject({ class: "unsafe" });
+    }
+  });
+
   it("fails instead of passing vacuously when a trust anchor disappears", () => {
     const withoutProducer = runGuard(fixtureRepo({}, { removals: ["lib/url-producer.mjs"] }));
     expect(withoutProducer.status).toBe(1);
