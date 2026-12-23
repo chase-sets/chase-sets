@@ -27594,7 +27594,7 @@ async fn ebay_listing_matches_show_listings_made_outside_chase_sets_and_move_onl
         "Not found in your inventory",
         "This item is already on another live eBay listing",
         "This exact card isn’t in your inventory",
-        "Your inventory doesn’t have this copy in the listed quantity and grade",
+        "Your inventory doesn’t have this copy in the listed quantity, condition and grade",
     ] {
         assert!(words.contains(expected), "{expected}: {words}");
     }
