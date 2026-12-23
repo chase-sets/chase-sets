@@ -207,7 +207,8 @@ export function createProjectionGroupLeasePort(
 
 /**
  * Names who holds a lease the seed is waiting for and what that group's runner last did. Without it
- * a wait that uses up the substep budget leaves no evidence. Reading it never affects the wait.
+ * a wait that uses up the substep budget leaves no evidence. Reading it never affects the wait. An error
+ * is reported as present only, because its text can carry identifiers that do not belong in a release log.
  */
 async function reportSeedLeaseWait(
   controlPlane: Pick<PlatformControlPlane, "listLeases" | "listRunnerStatuses">,
@@ -231,7 +232,7 @@ async function reportSeedLeaseWait(
         ownerId: status.owner_id,
         state: status.state,
         lastProcessed: status.last_processed,
-        lastError: typeof status.last_error === "string" ? status.last_error.slice(0, 300) : null,
+        lastErrorPresent: Boolean(status.last_error),
         lastRanAt: status.last_ran_at,
         updatedAt: status.updated_at,
       },

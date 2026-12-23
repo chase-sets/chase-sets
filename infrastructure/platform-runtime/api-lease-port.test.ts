@@ -122,7 +122,12 @@ describe("seed projection group lease port", () => {
           ]),
           listRunnerStatuses: vi.fn(async () => [
             { runner_name: "catalog.other", owner_id: "worker-other", state: "running" },
-            { runner_name: "catalog.catalog-items", owner_id: "worker-a", state: "error", last_error: "x".repeat(400) },
+            {
+              runner_name: "catalog.catalog-items",
+              owner_id: "worker-a",
+              state: "error",
+              last_error: "has not applied evt_private yet",
+            },
           ]),
         },
         "platform-api",
@@ -145,8 +150,9 @@ describe("seed projection group lease port", () => {
       expect(report).toContain(`still waiting for lease ${leaseName} after 15000ms: `);
       expect(JSON.parse(report!.slice(report!.indexOf("{")))).toEqual({
         holder: { ownerId: "worker-a", acquiredAt: "2026-12-23T22:11:40.000Z" },
-        runner: { ownerId: "worker-a", state: "error", lastError: "x".repeat(300) },
+        runner: { ownerId: "worker-a", state: "error", lastErrorPresent: true },
       });
+      expect(report).not.toContain("evt_private");
 
       abort.abort();
       await rejected;
