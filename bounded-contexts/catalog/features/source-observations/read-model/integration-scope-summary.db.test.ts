@@ -17,6 +17,7 @@ import { ygojsonYugiohSetReferenceSourceObservationMappingContract } from "../ap
 import { requireCatalogProviderSourceObservation } from "../api/promotion/provider-source-observation-normalizer";
 import { selectedImportScopeFor } from "../ui/primary-workbench-import-jobs";
 import { listSourceObservationIntegrationScopes } from "./queries";
+import { rebuildSourceObservationIntegrationScopeSummaries } from "./integration-scope-summary";
 import { buildSourceObservationProjectionHandlers } from "./projection";
 import { catalogSourceObservationSchemaMigrations } from "./schema";
 
@@ -43,7 +44,7 @@ describeDb("Source Observation integration scope summaries", () => {
 
   afterAll(async () => closeMultiContextTestPools({ catalog: pool }));
 
-  it("keys a YGOJSON set summary by normalized setId so importScope en:<uuid> resolves expected observations", async () => {
+  async function recordBeginnersEdition() {
     const handlers = buildSourceObservationProjectionHandlers(pool);
     const handler = handlers["catalog.source-observation.recorded"];
     await handler({
@@ -76,6 +77,10 @@ describeDb("Source Observation integration scope summaries", () => {
       },
       timing: { recordedAt: "2026-10-25T00:00:01.000Z" },
     } as never);
+  }
+
+  it("keys a YGOJSON set summary by normalized setId so importScope en:<uuid> resolves expected observations", async () => {
+    await recordBeginnersEdition();
 
     const rows = await listSourceObservationIntegrationScopes(pool, {
       provider: "ygojson",
@@ -115,6 +120,61 @@ describeDb("Source Observation integration scope summaries", () => {
     });
     expect(rows).toHaveLength(1);
     expect(selected?.expectedObservationVolume).toBeGreaterThan(0);
+  });
+
+  it("finds a scope's observations by index instead of reading every one of its provider and language", async () => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL enable_seqscan = off");
+      await client.query("DROP INDEX catalog_source_observations_provider_idx");
+      const plans: string[] = [];
+      const explain = {
+        query: async (sql: string, values: unknown[]) => {
+          const plan = await client.query<{ "QUERY PLAN": string }>("EXPLAIN " + sql, values);
+          plans.push(plan.rows.map((row) => row["QUERY PLAN"]).join("\n"));
+          return plan;
+        },
+      };
+      await rebuildSourceObservationIntegrationScopeSummaries(
+        explain as never,
+        [{ providerKey: "ygojson", languageCode: "en", productLineId: "yugioh", seriesId: "", expansionId: setId }],
+        "2026-12-23T00:00:00.000Z",
+      );
+      expect(plans).toHaveLength(2);
+      expect(plans[1]).toContain("catalog_source_observations_integration_scope_idx");
+      const condition = plans[1]!.split("\n").find((line) => line.includes("Index Cond:"));
+      for (const part of ["provider_key", "language_code", "productLineId", "seriesId", "expansionId"])
+        expect(condition).toContain(part);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  });
+
+  it("builds the scope index again when an earlier build was cut short", async () => {
+    const index = "catalog_source_observations_integration_scope_idx";
+    const valid = async () =>
+      (
+        await pool.query<{ indisvalid: boolean }>("SELECT indisvalid FROM pg_index WHERE indexrelid = $1::regclass", [
+          index,
+        ])
+      ).rows;
+    expect(await valid()).toEqual([{ indisvalid: true }]);
+    await recordBeginnersEdition();
+    await pool.query(`DROP INDEX ${index}`);
+    // A concurrent build that fails on a row leaves its index behind, marked invalid.
+    await expect(
+      pool.query(
+        `CREATE INDEX CONCURRENTLY ${index} ON catalog_source_observations ((1 / (length(provider_key) * 0)))`,
+      ),
+    ).rejects.toThrow("division by zero");
+    expect(await valid()).toEqual([{ indisvalid: false }]);
+    await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [
+      "20261223_catalog_source_observation_integration_scope_index",
+    ]);
+    await bootstrapContextDatabase(catalogModule, pool);
+    expect(await valid()).toEqual([{ indisvalid: true }]);
   });
 
   it("replays the real chunked YGOJSON fixture through both evidence assemblies", async () => {
