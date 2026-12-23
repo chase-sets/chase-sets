@@ -242,6 +242,9 @@ infrastructure/**/target
 !bounded-contexts/discovery/support/runtime-support/slug-backend/**/*.rs
 !bounded-contexts/discovery/support/runtime-support/slug-backend/**/Cargo.toml
 !bounded-contexts/discovery/support/runtime-support/slug-backend/**/Cargo.lock
+!bounded-contexts/fulfillment/features/channel-fulfillment/integrations/order-observation-runner/**/*.rs
+!bounded-contexts/fulfillment/features/channel-fulfillment/integrations/order-observation-runner/**/Cargo.toml
+!bounded-contexts/fulfillment/features/channel-fulfillment/integrations/order-observation-runner/**/Cargo.lock
 !bounded-contexts/fulfillment/features/channel-fulfillment/integrations/tracking-outcome-runner/**/*.rs
 !bounded-contexts/fulfillment/features/channel-fulfillment/integrations/tracking-outcome-runner/**/Cargo.toml
 !bounded-contexts/fulfillment/features/channel-fulfillment/integrations/tracking-outcome-runner/**/Cargo.lock
@@ -692,6 +695,7 @@ bounded-contexts/discovery/support/market-support/market-projection-runner/**/ta
 bounded-contexts/discovery/support/market-support/offer-standing-native/**/target
 bounded-contexts/discovery/support/market-support/offer-standing-runner/**/target
 bounded-contexts/discovery/support/runtime-support/slug-backend/**/target
+bounded-contexts/fulfillment/features/channel-fulfillment/integrations/order-observation-runner/**/target
 bounded-contexts/fulfillment/features/channel-fulfillment/integrations/tracking-outcome-runner/**/target
 bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner/**/target
 bounded-contexts/fulfillment/features/return-shipments/read-model/return-shipment-runner/**/target

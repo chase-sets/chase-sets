@@ -1828,6 +1828,7 @@ fn signalling_config(name: &str, contexts: &[&str], wakes: Option<&str>) -> Opti
 #[test]
 fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_more() {
     use chase_sets_fulfillment_fraud_source_runner as fraud;
+    use chase_sets_fulfillment_order_observation_runner as observations;
     use chase_sets_fulfillment_order_source_runner as orders;
     use chase_sets_fulfillment_tracking_outcome_runner as outcomes;
     use chase_sets_inventory_fulfillment_workflow_runner as returns;
@@ -1938,6 +1939,13 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             &["FULFILLMENT", "PAYMENTS"][..],
             "",
         ),
+        (
+            "channel-order",
+            &observations::REPLAY,
+            &[][..],
+            &["CHANNELS", "FULFILLMENT", "ORDERING", "INVENTORY"][..],
+            "",
+        ),
     ];
     assert_eq!(signalling.len(), expected.len());
     for (group, (name, replay, streams, contexts, attested)) in signalling.into_iter().zip(expected)
@@ -1969,16 +1977,30 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
         } else {
             bound(source)
         };
-        // A group that settles requests elsewhere binds and attests that context
-        // after its target, keeps its database, and is refused without it.
-        let settled = (name == "order-reserve").then_some("marketplace");
-        assert_eq!(group.terminals, settled);
-        assert_eq!(
-            on.terminals().map(|(context, e)| (context, e.role)),
-            settled.map(|context| (context, "marketplace_role"))
-        );
-        if settled.is_some() {
-            assert!(signalling_config(name, &contexts[..2], Some("on")).is_none());
+        // A group that opens further contexts binds and attests them after its
+        // target, keeps their databases, and is refused without any of them
+        // (Catalog's is always bound).
+        let further: &[&str] = match name {
+            "order-reserve" => &["marketplace"],
+            "channel-order" => &["ordering", "catalog", "inventory"],
+            _ => &[],
+        };
+        assert!(group.further().eq(further.iter().copied()));
+        let kept = on.further().unwrap();
+        assert_eq!(kept.len(), further.len());
+        for ((context, endpoint), expected) in kept.iter().zip(further) {
+            assert_eq!(context, expected);
+            assert_eq!(endpoint.role, format!("{context}_role"));
+            assert_eq!(endpoint.database, format!("{context}_db"));
+            let without: Vec<&str> = contexts
+                .iter()
+                .copied()
+                .filter(|bound| !bound.eq_ignore_ascii_case(context))
+                .collect();
+            assert_eq!(
+                signalling_config(name, &without, Some("on")).is_none(),
+                *context != "catalog"
+            );
         }
         let mut events = replay.event_types.to_vec();
         events.sort_unstable();
@@ -1995,7 +2017,7 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
                 replay.lease,
                 events.join(","),
                 bound(target),
-                settled.map(bound).unwrap_or_default(),
+                further.iter().copied().map(bound).collect::<String>(),
             )
         );
     }

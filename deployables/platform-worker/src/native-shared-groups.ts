@@ -431,6 +431,15 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "payments",
     signals: true,
   }),
+  // Signals: an order sold on another channel becomes a fulfillment record. Its package is planned from the
+  // postage policy, product measures and storage locations that the further contexts hold.
+  "channel-order": Object.freeze({
+    targetContextName: "fulfillment",
+    projectionName: "fulfillment-channel-observation-subscription",
+    sourceContextName: "channels",
+    furtherContextNames: Object.freeze(["ordering", "catalog", "inventory"] as const),
+    signals: true,
+  }),
   economics: Object.freeze({
     targetContextName: "pricing",
     projectionName: "pricing-economics-overrides-projection",

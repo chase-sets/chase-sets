@@ -3,7 +3,7 @@
   "holds": "The order reservation runner holds Inventory's mutation receipts and reads its holds and stock histories, and binds the order reservation commands to the shared runner, which appends to the hold, reservation, item and restock decision streams and settles Marketplace's exact requests.",
   "manifest": "f7f802eef7463d2809208d7fd28061d6762f4f889c3911bbc6e9ee5190e61cb9",
   "consumers": {
-    "examples/inventory_order_reservation_runner_parity.rs": "353165c9927f87a693b9898b407efbe54b9dae9f3071e3d57dc1f5541aaa6270",
+    "examples/inventory_order_reservation_runner_parity.rs": "4ec9b5ea87edfdc5efb83fd3a2bf38812d7b000864c5a86e59f1f2202afb8650",
     "src/lib.rs": "2706652600ba4d0acd18667ba92b686ffd6b27e83435143509d1b7d9a54f3b56",
     "src/postgres.rs": "d3d2699875d2e1a69af1f80b1cd6d60ec29e5218fc14bf7b81a5244a29689c6d",
     "src/receipt.rs": "293e6dd7d98c13f45877b3e58670af39f01aebd30442fc56a9a18e433a2ac959",

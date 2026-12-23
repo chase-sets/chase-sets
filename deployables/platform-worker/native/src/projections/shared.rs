@@ -358,6 +358,9 @@ groups! {
     "fraud-hold" => chase_sets_fulfillment_fraud_source_runner,
         signals: FraudSources,
         streams: &[];
+    "channel-order" => chase_sets_fulfillment_order_observation_runner,
+        signals: OrderObservations,
+        streams: &[];
     "economics" => chase_sets_pricing_economics_override_runner,
         streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;
     "forecast-ledger" => chase_sets_pricing_forecast_ledger_runner,

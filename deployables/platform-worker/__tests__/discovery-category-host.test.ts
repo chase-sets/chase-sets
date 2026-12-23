@@ -1187,6 +1187,7 @@ describe("Discovery category host configuration", () => {
       "order-reserve",
       "order-source",
       "fraud-hold",
+      "channel-order",
       "listing-supply",
       "repricing-signal",
     ]);
