@@ -310,7 +310,7 @@ pub(crate) fn calculate(
     }
 
     let days = |ms: i64| ms as f64 / DAY_MS as f64;
-    let hour = 1.0 / 24.0;
+    let hour: f64 = 1.0 / 24.0;
     let decay = LN_2 / policy.half_life_days;
     let observed = hour.max(days(now - start));
     let exposure = hour.max((1.0 - (-decay * observed).exp()) / decay);
