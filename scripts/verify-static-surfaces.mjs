@@ -570,6 +570,7 @@ export const VERIFY_STATIC_SURFACES = {
         "scripts/workflow-inventory.test.mjs",
         "scripts/workflow-inventory.json",
       ),
+      ...prefix(".github/workflows", ".github/actions"),
     ],
   },
   "check:no-legacy-forms": {
