@@ -601,7 +601,8 @@ export function loadConfig(): PlatformWorkerConfig {
     liabilityReconciliationIntervalMs: getOptionalPositiveNumberEnv("LIABILITY_RECONCILIATION_INTERVAL_MS", 3_600_000),
     // Daily rollup closer (pricing market rollups): frequent enough that
     // recently-closed days pick up a late refund/cancel exclusion within minutes, cheap
-    // enough (bounded per-pass tuple limit) to run that often.
+    // enough (bounded per-pass tuple limit) to run that often. Pricing's other
+    // maintenance passes share this interval.
     marketRollupsCloserIntervalMs: getOptionalPositiveNumberEnv("MARKET_ROLLUPS_CLOSER_INTERVAL_MS", 300_000),
     // Settlement's linkage closer drives an idempotent aggregate from already-
     // projected risk clusters. A five-minute cadence matches the async risk
