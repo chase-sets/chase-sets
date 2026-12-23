@@ -1550,7 +1550,7 @@ pub fn EbayNewListingsPage<'a>(
                 }
                 if listings.waiting.count > 0 {
                     <section class={Card}>
-                        <h2 class={PartTitle} role="status">{p.ebay_new_waiting(listings.waiting.count)}</h2>
+                        <div role="status"><h2 class={PartTitle}>{p.ebay_new_waiting(listings.waiting.count)}</h2></div>
                         <p class={Muted}>{p.ebay_new_waiting_hint()}</p>
                         <form method="get" action={&here} data-patch on:connect={js::poll(target, signal)}>
                             <button class={(Button, Secondary)} type="submit">{p.ebay_new_refresh()}</button>

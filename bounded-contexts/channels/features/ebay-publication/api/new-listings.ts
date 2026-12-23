@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable, PgTransactionalPool, PostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { ChannelCredentialEnvelope } from "../../credentials/domain/contracts";
@@ -89,6 +90,8 @@ function parseWanted(value: unknown): Wanted {
     throw new EbaySetupError("invalid-selection");
   return listings;
 }
+
+type Work = Readonly<{ inventoryItemId: string; judgement: NewListingJudgement }>;
 
 type Sent = Readonly<{
   listingId: string;
@@ -225,6 +228,31 @@ export function createEbayNewListings(deps: {
     });
   }
 
+  /** What these listings should say on eBay right now, or nothing while eBay may not be changed. */
+  async function readWork(
+    claim: NewListingClaim,
+    listingIds: readonly string[],
+    db: PgQueryable,
+    envelope: ChannelCredentialEnvelope,
+  ): Promise<ReadonlyMap<string, Work> | null> {
+    const { listing } = await readState(claim, db, envelope);
+    const hold = await deps.readHold(
+      {
+        connectionId: claim.connectionId,
+        providerIdentity: { providerKey: "ebay", environment: envelope.environment },
+      },
+      db,
+    );
+    if (!listing || hold.held) return null;
+    const facts = await readNewListingFacts(db, claim, listingIds, await deps.resolveBuffer(db));
+    return new Map(
+      facts.map((fact) => [
+        fact.listing.listingId,
+        { inventoryItemId: fact.inventoryItemId, judgement: judgeNewEbayListing(listing, fact) },
+      ]),
+    );
+  }
+
   /** Sends one seller's waiting listings to eBay. Returns how many were looked at. */
   async function processNewListings(): Promise<number> {
     const { environment } = deps.ebayConnection;
@@ -233,27 +261,13 @@ export function createEbayNewListings(deps: {
     if (!claim) return 0;
     const work = await deps.ebayConnection
       .withSellerSetupCredential(claim, async (db, envelope, material) => {
-        const { listing } = await readState(claim, db, envelope);
-        const hold = await deps.readHold(
-          { connectionId: claim.connectionId, providerIdentity: { providerKey: "ebay", environment } },
-          db,
-        );
-        if (!listing || hold.held) return null;
-        const facts = await readNewListingFacts(
-          db,
+        const facts = await readWork(
           claim,
           claim.listings.map(({ listingId }) => listingId),
-          await deps.resolveBuffer(db),
+          db,
+          envelope,
         );
-        return {
-          grant: { environment: envelope.environment, accessToken: material.accessToken },
-          facts: new Map(
-            facts.map((fact) => [
-              fact.listing.listingId,
-              { inventoryItemId: fact.inventoryItemId, judgement: judgeNewEbayListing(listing, fact) },
-            ]),
-          ),
-        };
+        return facts && { grant: { environment: envelope.environment, accessToken: material.accessToken }, facts };
       })
       .catch(unusable);
     if (!work) {
@@ -291,9 +305,10 @@ export function createEbayNewListings(deps: {
     claim: NewListingClaim,
     row: NewListingClaim["listings"][number],
     grant: EbayGrant,
-    { inventoryItemId, judgement }: Readonly<{ inventoryItemId: string; judgement: NewListingJudgement }>,
+    work: Work,
   ): Promise<Sent | null> {
     const { listingId, context } = row;
+    const { inventoryItemId, judgement } = work;
     const refuse = (reason: NewListingRefusal, message: string | null = null) =>
       refuseNewListing(deps.db, claim, listingId, { reason, message });
     // eBay may have published the listing without its answer arriving.
@@ -332,14 +347,26 @@ export function createEbayNewListings(deps: {
         row.photos,
         offers.find((offer) => offer.managedKind)?.offerId ?? null,
       );
-      const publishingAt = await startPublishing(deps.db, claim, listingId);
-      if (!publishingAt) return null;
+      // The card may have sold, changed price or been matched since it was read.
+      const publishingAt = await deps.ebayConnection
+        .withSellerSetupCredential(claim, async (db, envelope) => {
+          const now = (await readWork(claim, [listingId], db, envelope))?.get(listingId);
+          return isDeepStrictEqual(now, work) ? startPublishing(db, claim, listingId) : null;
+        })
+        .catch(unusable);
+      if (!publishingAt) {
+        // Looked at again from the start, which also settles why it changed.
+        await postponeNewListing(deps.db, claim, listingId, 0);
+        return null;
+      }
       unknown = true;
       const externalListingId = await publishEbayOffer(transport, grant, offerId);
       return { listingId, inventoryItemId, offerId, externalListingId, publishingAt, context };
     } catch (error) {
       if (!(error instanceof EbayPublicationRefusal)) throw error;
-      if (error.code !== "provider-unavailable" && error.code !== "rate-limited") await refuse("refused", error.detail);
+      const refused = error.code !== "provider-unavailable" && error.code !== "rate-limited";
+      // After an unanswered try, eBay may refuse because the listing is up but not shown to us yet.
+      if (refused && !(row.publishingAt && row.attempts < maximumAttempts)) await refuse("refused", error.detail);
       else if (!unknown && row.attempts >= maximumAttempts) await refuse("unanswered");
       else await postponeNewListing(deps.db, claim, listingId, Math.min(30 * 2 ** row.attempts, 1800));
       return null;
