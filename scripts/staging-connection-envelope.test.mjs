@@ -66,6 +66,8 @@ const fourGiB = () => ({
   // That tier's fleet scaled to four workers.
   workerPods: 4,
   workerMaxConcurrentStarts: 4,
+  // Its host ran groups of one source: a pass was that source, the target and control.
+  nativeProjectionGroups: "",
 });
 
 // The fleet before the native host: no host, and Kubernetes' default 30 s grace.
@@ -132,10 +134,10 @@ describe("staging aggregate direct backend envelope", () => {
       waiters: 8,
       bootstrap: 22,
       seed: 26,
-      categoryHost: 3,
+      categoryHost: 8,
       // Every quiesce stops waiting before a draining worker's 180 s grace ends, so its
       // Job can start beside that fleet's relays, dispatchers and admitted host pass.
-      drains: { advisory: 12, bootstrap: 12 },
+      drains: { advisory: 17, bootstrap: 17 },
       productionDrains: { bootstrap: 5 },
       trigger: 315,
       limit: 394,
@@ -143,11 +145,11 @@ describe("staging aggregate direct backend envelope", () => {
       productionWorkerMaxConcurrentStarts: 2,
       allowance: null,
       locks: { poolMax: 2, apiReplicas: 2, steady: 4, rolling: 8 },
-      // One admitted holder: a host pass's three sessions, or one starting worker's.
-      nonLockPhases: { steady: 60, rolling: 77, representative: 86, advisory: 82, bootstrap: 82 },
-      phases: { steady: 64, rolling: 85, representative: 90, advisory: 86, bootstrap: 86 },
-      headroom: { steady: 330, rolling: 309, representative: 304, advisory: 308, bootstrap: 308 },
-      rollingTriggerHeadroom: 230,
+      // One admitted holder: the widest host pass's sessions, or one starting worker's.
+      nonLockPhases: { steady: 65, rolling: 82, representative: 91, advisory: 87, bootstrap: 87 },
+      phases: { steady: 69, rolling: 90, representative: 95, advisory: 91, bootstrap: 91 },
+      headroom: { steady: 325, rolling: 304, representative: 299, advisory: 303, bootstrap: 303 },
+      rollingTriggerHeadroom: 225,
       productionLocks: { poolMax: 2, apiReplicas: 1, steady: 2, rolling: 4 },
       // Production relays only public-presence, and its one worker holds one dispatcher.
       productionRelays: 1,
@@ -293,7 +295,7 @@ describe("staging aggregate direct backend envelope", () => {
     // KEDA's maximum is the pod bound, so a third worker adds one more listener.
     expect(enforceStagingConnectionEnvelope({ ...input, workerPods: 3 })).toMatchObject({
       dispatchers: { steady: 3, rolling: 6 },
-      phases: { steady: 65, rolling: 87 },
+      phases: { steady: 70, rolling: 92 },
     });
     for (const [key, value] of [
       ["workerPods", 0],
@@ -315,6 +317,7 @@ describe("staging aggregate direct backend envelope", () => {
       ...loadStagingConnectionEnvelopeInputs(process.cwd(), { stagingValues: sevenSourceStagingValues() }),
       limit: 94,
       trigger: 75,
+      nativeProjectionGroups: "",
     };
     expect(input.relays).toBe(7);
     expect(() => enforceStagingConnectionEnvelope(input)).toThrow('"rolling":77');
@@ -366,9 +369,9 @@ describe("staging aggregate direct backend envelope", () => {
       enforceStagingConnectionEnvelope({ ...input, nativeCategoryHost: false, nativeCategoryHostAdmitted: false }),
     ).toThrow("one fleet-wide admission");
     // A starting worker's admitted Settlement bootstrap pool can be the larger holder.
-    expect(enforceStagingConnectionEnvelope({ ...input, workerSettlementBootstrapPoolMax: 3 })).toMatchObject({
-      categoryHost: 3,
-      phases: { rolling: 85 },
+    expect(enforceStagingConnectionEnvelope({ ...input, workerSettlementBootstrapPoolMax: 9 })).toMatchObject({
+      categoryHost: 9,
+      phases: { rolling: 91 },
     });
     // 75 non-lock + 8 locks = 83 exceeds the historical allowance's 82 rolling total.
     expect(() => enforceStagingConnectionEnvelope({ ...fourGiB(), workerSettlementBootstrapPoolMax: 9 })).toThrow(
@@ -376,19 +379,20 @@ describe("staging aggregate direct backend envelope", () => {
     );
     // Starting workers wait for the same admission, so more of them add no direct sessions.
     expect(enforceStagingConnectionEnvelope({ ...input, workerMaxConcurrentStarts: 6 })).toMatchObject({
-      nonLockPhases: { rolling: 77 },
-      phases: { rolling: 85 },
+      nonLockPhases: { rolling: 82 },
+      phases: { rolling: 90 },
     });
   });
 
   it("counts an admitted host pass by the widest shared group each worker hands the host", () => {
     const input = loadStagingConnectionEnvelopeInputs();
-    // Read from the rendered worker values: staging lists single-source groups of nine contexts
-    // and production those of Inventory, Identity and Catalog, so each pass still opens one source plus target and control.
+    // Read from the rendered worker values. Staging's widest group is market-trades: six sources, the
+    // target and control. Production lists only single-source groups, so a pass is one source plus those two.
     expect(input.nativeProjectionGroups).toBe(
       "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,alert-notify,policy-market,listing-catalog,account-page,review-account,review-orders,review-ships,review-support,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,review-notice,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub",
     );
-    expect(nativeHostPassSessions(input.nativeProjectionGroups, true)).toBe(3);
+    expect(nativeHostPassSessions(input.nativeProjectionGroups, true)).toBe(8);
+    expect(nativeHostPassSessions("market-trades", true)).toBe(8);
     expect(input.productionNativeProjectionGroups).toBe(
       "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row",
     );
@@ -411,7 +415,11 @@ describe("staging aggregate direct backend envelope", () => {
       "registered native groups",
     );
     // The wider pass replaces the three-session holder in every phase that counts it.
-    const base = enforceStagingConnectionEnvelope(input);
+    const base = enforceStagingConnectionEnvelope({
+      ...input,
+      nativeProjectionGroups: "",
+      productionNativeProjectionGroups: "",
+    });
     const wide = enforceStagingConnectionEnvelope({
       ...input,
       nativeProjectionGroups: "sell-list",
@@ -448,7 +456,7 @@ describe("staging aggregate direct backend envelope", () => {
       productionPhases: { bootstrap: 61 },
     });
     expect(enforceStagingConnectionEnvelope({ ...input, scenarioQuiesceTimeoutSeconds: 194 })).toMatchObject({
-      drains: { advisory: 12, bootstrap: 12 },
+      drains: { advisory: 17, bootstrap: 17 },
     });
     // The incumbent production worker's default 30 s grace ends inside the 45 s
     // quiesce, but a longer one does not.

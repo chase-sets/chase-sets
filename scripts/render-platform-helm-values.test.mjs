@@ -744,7 +744,13 @@ describe("render platform Helm values", () => {
         secret: true,
         secretKey: "BOOTSTRAP_DATABASE_URL_CUSTOMER_FEEDBACK",
       },
-      ...["BOOTSTRAP_DATABASE_URL_ORDERING","BOOTSTRAP_DATABASE_URL_FULFILLMENT","BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS","BOOTSTRAP_DATABASE_URL_AUTHENTICITY","BOOTSTRAP_DATABASE_URL_PRICING"].map((name) => ({ name, secret: true, secretKey: name })),
+      ...[
+        "BOOTSTRAP_DATABASE_URL_ORDERING",
+        "BOOTSTRAP_DATABASE_URL_FULFILLMENT",
+        "BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS",
+        "BOOTSTRAP_DATABASE_URL_AUTHENTICITY",
+        "BOOTSTRAP_DATABASE_URL_PRICING",
+      ].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
     // Staging hands the host every group production does, in the same order, before its own.
