@@ -158,12 +158,6 @@ export function createInventoryChannelSkuReadPort(getInventoryServices: () => un
       return services.channelSales as InventoryExternalChannelSaleServices;
     throw new Error("Inventory channel sales are unavailable.");
   }
-  function sales(): InventoryExternalChannelSaleServices {
-    const services = getInventoryServices();
-    if (services && typeof services === "object" && "channelSales" in services && services.channelSales)
-      return services.channelSales as InventoryExternalChannelSaleServices;
-    throw new Error("Inventory channel sales are unavailable.");
-  }
   return {
     noteListed: (input: Parameters<InventoryChannelSkuLinkServices["noteListedSkus"]>[0]) =>
       links().noteListedSkus(input),
