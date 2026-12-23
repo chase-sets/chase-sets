@@ -58,6 +58,8 @@ export function registeredExecutors(): readonly Readonly<{ key: string; kinds: r
 /** The background script exactly as the local build writes it, or the same build with one executor unregistered. */
 export async function buildConnectorArtifact(withoutExecutor?: string): Promise<string> {
   assertSyntheticEnvironment();
+  const position = registeredExecutors().findIndex(({ key }) => key === withoutExecutor);
+  if (withoutExecutor !== undefined && position < 0) throw new Error("connector-loop-executor-unknown");
   vi.stubEnv("VITE_PLATFORM_API_URL", undefined);
   vi.stubEnv("VITE_CONNECTOR_CLIENT_ID", synthetic.clientId);
   vi.stubEnv("NODE_ENV", "production");
@@ -74,7 +76,7 @@ export async function buildConnectorArtifact(withoutExecutor?: string): Promise<
         removed = true;
         return source.replace(
           anchor,
-          `executors: (ports) => connectorExecutors(ports).filter(({ key }) => key !== ${JSON.stringify(withoutExecutor)})`,
+          `executors: (ports) => connectorExecutors(ports).filter((_, index) => index !== ${position})`,
         );
       },
     };
