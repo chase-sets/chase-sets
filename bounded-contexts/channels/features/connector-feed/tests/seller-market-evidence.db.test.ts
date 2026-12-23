@@ -10,6 +10,7 @@ import {
 import { readMarketCoverage } from "../read-model/market-coverage";
 import { sellerMarketEvidencePosture } from "../domain/seller-market-evidence";
 import { parseSellerMarketEvidenceWork } from "../domain/seller-market-evidence-work";
+import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import { tcgplayerSellerBindingBackfill } from "../../tcgplayer-orders/read-model/seller-binding";
 import { sellerMarketEvidenceRetentionSweeps } from "../read-model/retention-policy";
 import { buildSellerMarketEvidenceErasureReactions } from "../integrations/seller-market-evidence-erasure";
@@ -491,6 +492,32 @@ describeDb("seller market evidence admission", () => {
         ["sku:" + skuId, catalogItemId],
       );
   }
+  /** One listing of a catalog item, matched to a TCGplayer SKU on a connection. */
+  async function listed(
+    listingId: string,
+    catalogItemId: string,
+    skuId: number,
+    owner: { accountId: string; connectionId: string } = target,
+  ) {
+    await h.db.query(
+      `INSERT INTO channels_listing_publication_facts
+         (listing_id,account_id,inventory_item_id,catalog_item_id,quantity_cap,selected_options,selected_option_key,
+          listing_status,updated_at,listing_stream_version)
+       VALUES ($1,$2,$3,$4,1,'[]','','active',now(),1)`,
+      [listingId, owner.accountId, "item_" + catalogItemId, catalogItemId],
+    );
+    await h.db.query(
+      `INSERT INTO channels_channel_listing_links
+         (connection_id,listing_id,channel_listing_id,external_listing_id,publish_state,updated_at,last_stream_version)
+       VALUES ($1,$2,$3,$4,'published',now(),1)`,
+      [
+        owner.connectionId,
+        listingId,
+        "channel_" + listingId,
+        tcgplayerExternalListingId("product:" + skuId, "Near Mint"),
+      ],
+    );
+  }
   async function claim(access: "required" | "granted") {
     const response = await h.request("claim", { marketEvidence: access, capabilities: ["publish"] });
     expect(response.status).toBe(200);
@@ -572,6 +599,30 @@ describeDb("seller market evidence admission", () => {
     // The answer bound the seller, so the connector can stop before reading as anyone else.
     expect(second.seller).toBe(sellerDigest);
     expect(await requestCount()).toBe(2);
+  });
+
+  it("reads the SKUs the seller's own listings carry, with or without a Catalog SKU", async () => {
+    const coverage = () => readMarketCoverage(h.db, target.accountId, target.connectionId, new Date());
+    await stock("cat_own", 101, []);
+    // Another seller's listing, another connection's link and an unusable SKU give this one nothing to read.
+    await listed("foreign", "cat_own", 1019, { ...target, accountId: "another-seller" });
+    await listed("elsewhere", "cat_own", 1018, { ...target, connectionId: "connection_other" });
+    await listed("unusable", "cat_own", 1_000_000_000_000_000);
+    expect(await coverage()).toMatchObject({ total: 1, notChecked: 0, unmatched: 1 });
+    expect(await claim("required")).toEqual({ work: null, access: null });
+    await listed("near_mint", "cat_own", 1012);
+    await listed("played", "cat_own", 1011);
+    await stock("cat_both", 202, [2021, 2023]);
+    await listed("same", "cat_both", 2021);
+    await listed("extra", "cat_both", 2022);
+    expect(await coverage()).toMatchObject({ total: 2, notChecked: 2, unmatched: 0 });
+    const { request } = (await claim("granted")).work!;
+    expect(request.products).toEqual([
+      { productId: 101, skuIds: [1011, 1012], skuTargetCount: 2 },
+      { productId: 202, skuIds: [2021, 2022, 2023], skuTargetCount: 3 },
+    ]);
+    expect((await ingest(evidenceSubmission(request))).status).toBe(202);
+    expect(await coverage()).toMatchObject({ fresh: 2, notChecked: 0 });
   });
 
   it("issues again after an unanswered request expires", async () => {
