@@ -657,9 +657,8 @@ it.skipIf(!config)(
 
       const owner = "fulfillment-group-admission-incumbent";
       const ts = async (db = inc, c = otherControl) =>
-        (
-          await leased(c, owner, (ctx) => incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }))
-        ).processed;
+        (await leased(c, owner, (ctx) => incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true })))
+          .processed;
       for (const [db, c] of [
         [inc, otherControl],
         [native, control],
@@ -787,7 +786,13 @@ it.skipIf(!config)(
 
         // Receipts a lost pass never wrote, or wrote in part: the next fact of
         // the lineage writes what is missing, and the shipment decides each.
-        const later = async (n: number, before: Said[], anchors = false, history: Receipt[] = [], rest: Named[] = []) => {
+        const later = async (
+          n: number,
+          before: Said[],
+          anchors = false,
+          history: Receipt[] = [],
+          rest: Named[] = [],
+        ) => {
           const group = grouping(n);
           await shipped(n, [...history.map((kind) => receipt(kind, group)), ...rest]);
           await say(group, before, anchors ? group.order : undefined);
@@ -825,11 +830,7 @@ it.skipIf(!config)(
         for (const group of [b5, b7])
           expect(await became(group)).toEqual(["reserved", "committed", "released", "cancelled"]);
         expect(await became(b8)).toEqual(["packing-started", "rejected"]);
-        expect((await became(b9)).slice(3)).toEqual([
-          "packing-started",
-          "cancellation-conflict-recorded",
-          "cancelled",
-        ]);
+        expect((await became(b9)).slice(3)).toEqual(["packing-started", "cancellation-conflict-recorded", "cancelled"]);
         expect(await became(b10)).toHaveLength(4);
         expect(await quarantined()).toEqual([]);
         console.info("b: a later fact writes the receipts before it");
@@ -1038,8 +1039,11 @@ it.skipIf(!config)(
         await say(await later(83, []), ["requested"], undefined, { anchorOrderVersion: 2 });
         await say(await later(84, ["requested"]), ["aborted"], undefined, { anchorShipmentId: q7.shipment });
         await say(await later(85, []), ["requested"], undefined, { requestedAt: "2026-02-30T00:00:00Z" });
-        // An earlier event of the order's stream has another tenant.
-        const q16 = await later(86, ["requested", "formed"]);
+        // An earlier event of the order's stream, of a type this projection leaves
+        // out, has another tenant. A request does not read it, and a group does.
+        const q16 = await shipped(86);
+        await tell(q16.order, placed(q16.order));
+        await say(q16, ["requested", "formed"]);
         await source.query(
           "UPDATE event_store_events SET tenant_id='tnt_other' WHERE stream_id=$1 AND stream_version=1",
           [orderStream(q16.order)],
@@ -1077,6 +1081,7 @@ it.skipIf(!config)(
         await retry("shipment", q0);
         note("q-retry-none", await probe({ retry: orderStream("none_blocked") }));
         expect(await became(q0)).toEqual(["reserved", "committed"]);
+        expect(await became(q16)).toEqual(["reserved"]);
         console.info("q: throws quarantine the same streams; a retry decides");
 
         // Generated lineages over shipments at every step their streams can hold.
@@ -1123,7 +1128,16 @@ it.skipIf(!config)(
           );
           // What this group's facts wrote before, or a group it was in before.
           const of = chance(0.6) ? group : grouping(n, 9);
-          const asks = pick<Receipt[]>([[], [], [], ["rejected"], ["reserved"], ["reserved", "aborted"], ended.slice(0, 2), ended]);
+          const asks = pick<Receipt[]>([
+            [],
+            [],
+            [],
+            ["rejected"],
+            ["reserved"],
+            ["reserved", "aborted"],
+            ended.slice(0, 2),
+            ended,
+          ]);
           let from = chance(0.7) ? 0 : index([...steps, 0]);
           for (const kind of asks) {
             steps.splice(from, 0, receipt(kind, of, pick([2, 2, 3])));
