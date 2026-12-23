@@ -174,7 +174,9 @@ fn the_rules_are_the_incumbent_text() {
             0,
         ),
         (
-            include_str!("../../../../../../ordering/features/postage-policies/read-model/queries.ts"),
+            include_str!(
+                "../../../../../../ordering/features/postage-policies/read-model/queries.ts"
+            ),
             "export async function getActivePostagePolicy",
             "\n}\n",
             0,
@@ -186,13 +188,17 @@ fn the_rules_are_the_incumbent_text() {
             0,
         ),
         (
-            include_str!("../../../../../../catalog/features/product-measures/read-model/queries.ts"),
+            include_str!(
+                "../../../../../../catalog/features/product-measures/read-model/queries.ts"
+            ),
             "export async function listResolvedProductMeasuresByProductIds",
             "\n}\n",
             0,
         ),
         (
-            include_str!("../../../../../../inventory/features/storage-locations/read-model/queries.ts"),
+            include_str!(
+                "../../../../../../inventory/features/storage-locations/read-model/queries.ts"
+            ),
             "export async function getStorageLocation",
             "\n}\n",
             0,
@@ -223,7 +229,10 @@ fn a_record_is_named_by_its_connection_provider_and_order() {
     let id = record_id(accepted().as_object().unwrap());
     assert_eq!(
         id,
-        format!("cfr_{}", hex(&Sha256::digest(r#"["con_1","tcgplayer","ord_1"]"#)))
+        format!(
+            "cfr_{}",
+            hex(&Sha256::digest(r#"["con_1","tcgplayer","ord_1"]"#))
+        )
     );
     let other = with(accepted(), json!({ "accountId": "acc_2" }));
     assert_eq!(id, record_id(other.as_object().unwrap()));
@@ -261,12 +270,24 @@ fn a_status_cancels_before_the_label_and_flags_after_it() {
         (vec![label.clone()], "cancelled", Some(FLAGGED)),
         (vec![label.clone(), dispatch], "refunded", Some(FLAGGED)),
         (vec![label.clone(), flag("cancelled")], "cancelled", None),
-        (vec![label.clone(), flag("cancelled")], "refunded", Some(FLAGGED)),
-        (vec![label.clone(), (DELIVERED, json!({}))], "refunded", None),
+        (
+            vec![label.clone(), flag("cancelled")],
+            "refunded",
+            Some(FLAGGED),
+        ),
+        (
+            vec![label.clone(), (DELIVERED, json!({}))],
+            "refunded",
+            None,
+        ),
         (vec![(CANCELLED, json!({})), label], "refunded", None),
     ] {
         let history = created(&accepted(), &after);
-        assert_eq!(appends(&status(reported), &history), kind, "{after:?} {reported}");
+        assert_eq!(
+            appends(&status(reported), &history),
+            kind,
+            "{after:?} {reported}"
+        );
     }
     let history = created(&accepted(), &[]);
     let id = record_id(accepted().as_object().unwrap());
@@ -302,9 +323,15 @@ fn an_order_that_is_not_the_records_own_quarantines_it_once() {
     assert_eq!(appends(&lines(json!({ "quantity": 2.0 })), &history), None);
     let elsewhere = lines(json!({ "saleKey": { "providerKey": "ebay" } }));
     assert_eq!(appends(&elsewhere, &[]), Some(QUARANTINED));
-    assert_eq!(decided(&lines(json!({ "saleKey": null })), &[]), Err(Stop::Poison));
+    assert_eq!(
+        decided(&lines(json!({ "saleKey": null })), &[]),
+        Err(Stop::Poison)
+    );
     let row = fact(1, ACCEPTED, accepted());
-    let tenant = Author { tenant: "tnt_2", ..AUTHOR };
+    let tenant = Author {
+        tenant: "tnt_2",
+        ..AUTHOR
+    };
     let decision = decide(&row, accepted().as_object().unwrap(), tenant, &history);
     assert!(matches!(decision, Ok(Decision::Append(QUARANTINED, _))));
     let ended = created(&accepted(), &[(QUARANTINED, json!({}))]);
@@ -321,7 +348,10 @@ fn large() -> Value {
             json!({ "productId": format!("prod_{n:040}"), "itemTitle": title }),
         )
     };
-    with(accepted(), json!({ "lines": (0..500).map(line).collect::<Vec<_>>() }))
+    with(
+        accepted(),
+        json!({ "lines": (0..500).map(line).collect::<Vec<_>>() }),
+    )
 }
 
 #[test]
@@ -390,14 +420,23 @@ fn the_record_keeps_the_order_and_drops_what_the_channel_need_not_send() {
         js::stringify(&record["shipTo"]),
         r#"{"name":"A","line1":"1 St","city":"C","state":"IL","postalCode":"60601","country":"US"}"#
     );
-    assert_eq!(record["packagePlan"]["packages"][0]["mailpieceClass"], "letter");
+    assert_eq!(
+        record["packagePlan"]["packages"][0]["mailpieceClass"],
+        "letter"
+    );
     assert_eq!(record["exceptions"], json!([]));
     // The channel keeps the address and asks for tracking.
     let mut kept = with(accepted(), json!({ "label": "tracked" }));
     kept["shipTo"] = Value::Null;
     let record = planned(&kept, &reads()).unwrap();
-    assert_eq!((&record["shipTo"], &record["label"]), (&Value::Null, &json!("tracked")));
-    assert_eq!(record["packagePlan"]["packages"][0]["mailpieceClass"], "parcel");
+    assert_eq!(
+        (&record["shipTo"], &record["label"]),
+        (&Value::Null, &json!("tracked"))
+    );
+    assert_eq!(
+        record["packagePlan"]["packages"][0]["mailpieceClass"],
+        "parcel"
+    );
 }
 
 #[test]
@@ -409,22 +448,33 @@ fn what_the_plan_misses_is_an_exception_and_a_known_flag_still_signs() {
     // A stored JSON null is no measure and no address.
     reads.measures.push(("prod_2".into(), Some(Value::Null)));
     reads.origins = vec![("loc_1".into(), None)];
-    let policy = |flags| json!({
-        "signatureRequiredShippingOptions": [], "signatureRequiredPhysicalFlags": flags,
-    });
+    let policy = |flags| {
+        json!({
+            "signatureRequiredShippingOptions": [], "signatureRequiredPhysicalFlags": flags,
+        })
+    };
     reads.policy = Some(policy(json!(["bendable"])));
     let record = planned(&data, &reads).unwrap();
     assert_eq!(
         record["exceptions"],
         json!(["ship-from-unresolved", "missing-product-measures"])
     );
-    assert_eq!(record["packagePlan"]["missingProductIds"], json!(["prod_2"]));
+    assert_eq!(
+        record["packagePlan"]["missingProductIds"],
+        json!(["prod_2"])
+    );
     let signed = &record["packagePlan"]["postagePolicySnapshot"];
-    assert_eq!(signed["signatureReasons"], json!(["product-type-requires-signature"]));
+    assert_eq!(
+        signed["signatureReasons"],
+        json!(["product-type-requires-signature"])
+    );
     assert_eq!(signed["shippingEvidenceTier"], "signature-confirmed");
     reads.policy = Some(policy(json!([])));
     let record = planned(&data, &reads).unwrap();
-    assert_eq!(record["packagePlan"]["postagePolicySnapshot"]["signatureRequired"], false);
+    assert_eq!(
+        record["packagePlan"]["postagePolicySnapshot"]["signatureRequired"],
+        false
+    );
     // A policy the incumbent's plan throws over is retried, not quarantined.
     reads.policy = Some(json!({}));
     assert_eq!(planned(&data, &reads), Err(Stop::Waiting));

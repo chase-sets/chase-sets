@@ -187,8 +187,13 @@ impl Projection for OrderObservations {
         // The incumbent's append runs the channel record projector in its own
         // transaction, so the record can be packed as soon as it exists.
         for event in &events {
-            channel_records::project(handler, event.kind, &event.payload, &context.audit.tenant_id)
-                .await?;
+            channel_records::project(
+                handler,
+                event.kind,
+                &event.payload,
+                &context.audit.tenant_id,
+            )
+            .await?;
         }
         Ok(())
     }

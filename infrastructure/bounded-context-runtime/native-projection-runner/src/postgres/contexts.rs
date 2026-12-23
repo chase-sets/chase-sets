@@ -69,11 +69,7 @@ pub struct Reader(Session);
 
 impl Reader {
     /// Every failure is `Error::Source`: the group retries the fact.
-    pub async fn rows(
-        &self,
-        sql: &str,
-        params: &[&(dyn ToSql + Sync)],
-    ) -> Result<Vec<Row>, Error> {
+    pub async fn rows(&self, sql: &str, params: &[&(dyn ToSql + Sync)]) -> Result<Vec<Row>, Error> {
         let client = self.0.db.client();
         client.query(sql, params).await.map_err(|_| Error::Source)
     }

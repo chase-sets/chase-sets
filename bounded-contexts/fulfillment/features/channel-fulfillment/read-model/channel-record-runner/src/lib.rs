@@ -217,11 +217,7 @@ pub fn plan(row: &Fact, tenant: &str) -> Result<Option<Vec<Statement>>, Stop> {
 }
 
 /// `plan` for an event another group of this context is appending.
-pub fn planned(
-    kind: &str,
-    payload: &Value,
-    tenant: &str,
-) -> Result<Option<Vec<Statement>>, Stop> {
+pub fn planned(kind: &str, payload: &Value, tenant: &str) -> Result<Option<Vec<Statement>>, Stop> {
     if !EVENT_TYPES.contains(&kind) {
         return Ok(None);
     }

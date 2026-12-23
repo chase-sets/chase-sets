@@ -124,9 +124,15 @@ impl Measure {
             width: number("unitWidthInches")?,
             height: number("unitHeightInches")?,
             weight: number("unitWeightOunces")?,
-            flags: value["physicalFlags"].as_array().cloned().ok_or(Unplanned)?,
+            flags: value["physicalFlags"]
+                .as_array()
+                .cloned()
+                .ok_or(Unplanned)?,
             non_stackable: value["stackBehavior"] == "non-stackable",
-            version: value["measureVersion"].as_str().ok_or(Unplanned)?.to_owned(),
+            version: value["measureVersion"]
+                .as_str()
+                .ok_or(Unplanned)?
+                .to_owned(),
         })
     }
 
@@ -210,10 +216,7 @@ fn letter_reasons(
             subtotal > policy.max_letter_value,
             "declared-value-requires-parcel",
         ),
-        (
-            !lines.iter().all(eligible),
-            "product-type-requires-parcel",
-        ),
+        (!lines.iter().all(eligible), "product-type-requires-parcel"),
     ]
     .into_iter()
     .filter_map(|(applies, reason)| applies.then_some(reason))
@@ -226,22 +229,20 @@ fn signature_reasons(
     subtotal: f64,
     policy: &Policy,
 ) -> Vec<&'static str> {
-    let flagged = |(_, measure): &Measured<'_>| {
-        policy.signature_flags.iter().any(|flag| measure.has(flag))
-    };
+    let flagged =
+        |(_, measure): &Measured<'_>| policy.signature_flags.iter().any(|flag| measure.has(flag));
     [
         (
             policy.signature_options.contains(option),
             "shipping-option-requires-signature",
         ),
         (
-            policy.signature_value.is_some_and(|value| subtotal >= value),
+            policy
+                .signature_value
+                .is_some_and(|value| subtotal >= value),
             "declared-value-requires-signature",
         ),
-        (
-            lines.iter().any(flagged),
-            "product-type-requires-signature",
-        ),
+        (lines.iter().any(flagged), "product-type-requires-signature"),
     ]
     .into_iter()
     .filter_map(|(applies, reason)| applies.then_some(reason))
@@ -249,7 +250,9 @@ fn signature_reasons(
 }
 
 fn snapshot(policy: &Policy, letter: &[&str], signature: &[&str], subtotal: f64) -> Value {
-    let insured = policy.insurance_value.is_some_and(|value| subtotal >= value);
+    let insured = policy
+        .insurance_value
+        .is_some_and(|value| subtotal >= value);
     let insurance: &[&str] = if insured {
         &["declared-value-requires-insurance"]
     } else {
@@ -356,7 +359,12 @@ fn round_up(value: f64, factor: f64) -> f64 {
 pub fn money(text: &str) -> f64 {
     let text = text.trim_start_matches(js::is_whitespace);
     let bytes = text.as_bytes();
-    let digits = |from: usize| bytes[from..].iter().take_while(|b| b.is_ascii_digit()).count();
+    let digits = |from: usize| {
+        bytes[from..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count()
+    };
     let mut end = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
     let whole = digits(end);
     end += whole;
@@ -377,7 +385,11 @@ pub fn money(text: &str) -> f64 {
             end = signed + exponent;
         }
     }
-    text[..end].parse().ok().filter(|n: &f64| n.is_finite()).unwrap_or(0.0)
+    text[..end]
+        .parse()
+        .ok()
+        .filter(|n: &f64| n.is_finite())
+        .unwrap_or(0.0)
 }
 
 /// `Number.prototype.toFixed(2)` of a value at or over a threshold: the exact

@@ -69,11 +69,25 @@ async fn probe(data: Value) -> Option<String> {
     }
     // The host names these once, before its first pass.
     if data.get("ordering").is_some() {
-        let further = |context, schema, role| Some((context, endpoint(&data, context, schema, role, &comment)?));
+        let further = |context, schema, role| {
+            Some((context, endpoint(&data, context, schema, role, &comment)?))
+        };
         let contexts = [
-            further("ordering", "fulfillment_order_observation_ordering", "fulfillment_order_observation_ordering_reader")?,
-            further("catalog", "fulfillment_order_observation_catalog", "fulfillment_order_observation_catalog_reader")?,
-            further("inventory", "fulfillment_order_observation_inventory", "fulfillment_order_observation_inventory_reader")?,
+            further(
+                "ordering",
+                "fulfillment_order_observation_ordering",
+                "fulfillment_order_observation_ordering_reader",
+            )?,
+            further(
+                "catalog",
+                "fulfillment_order_observation_catalog",
+                "fulfillment_order_observation_catalog_reader",
+            )?,
+            further(
+                "inventory",
+                "fulfillment_order_observation_inventory",
+                "fulfillment_order_observation_inventory_reader",
+            )?,
         ];
         if !keep(contexts) {
             return None;

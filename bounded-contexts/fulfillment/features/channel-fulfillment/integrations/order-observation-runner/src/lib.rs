@@ -21,8 +21,7 @@ mod tests;
 pub const SUBSCRIPTION: &str = "fulfillment.channel-observation-subscription";
 pub const PROJECTION: &str = "fulfillment-channel-observation-subscription";
 pub const CHECKPOINT: &str = "fulfillment-channel-observation-subscription:channels:v1";
-pub const LEASE: &str =
-    "projection-group:fulfillment.fulfillment-channel-observation-subscription";
+pub const LEASE: &str = "projection-group:fulfillment.fulfillment-channel-observation-subscription";
 pub const ACCEPTED: &str = "channels.order-fulfillment-observation.accepted";
 pub const STATUS_CHANGED: &str = "channels.order-fulfillment-observation.status-changed";
 pub const EVENT_TYPES: [&str; 2] = [ACCEPTED, STATUS_CHANGED];

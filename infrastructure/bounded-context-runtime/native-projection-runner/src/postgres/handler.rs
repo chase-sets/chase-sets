@@ -269,7 +269,7 @@ impl<'a> Handler<'a> {
         }
     }
 
-    fn guard(&self) -> Result<(), Error> {
+    pub(super) fn guard(&self) -> Result<(), Error> {
         if !(self.active)() {
             return Err(Error::Lease);
         }
