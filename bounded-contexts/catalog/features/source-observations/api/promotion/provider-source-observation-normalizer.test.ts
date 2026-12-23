@@ -258,7 +258,7 @@ describe("provider Source Observation normalizer", () => {
         oracleId: "44623693-51d6-49ad-8cd7-140505caf02f",
         releaseDate: "2006-10-06",
         cardVariantKey: "standard",
-        cardVariantLabel: "Standard",
+        cardVariantLabel: "Nonfoil",
         imageUrls: [
           "https://cards.scryfall.io/normal/front/0/0/0000579f-7b35-4ed3-b44c-db2a538066fe.jpg",
           "https://cards.scryfall.io/png/front/0/0/0000579f-7b35-4ed3-b44c-db2a538066fe.png",

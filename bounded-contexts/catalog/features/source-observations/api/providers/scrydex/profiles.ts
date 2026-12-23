@@ -916,6 +916,7 @@ export const scrydexScryfallCardProviderProfile = {
         fieldMatches: [
           { fieldKey: "cardNumber", valuePath: "cardNumber" },
           { fieldKey: "cardName", valuePath: "name", valueTransform: "localized-text" },
+          { fieldKey: "cardVariant", valuePath: "cardVariantLabel" },
         ],
       },
       {

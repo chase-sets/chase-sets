@@ -4,6 +4,7 @@ import {
   isCatalogFixtureTransport,
 } from "../catalog-fixture-transports";
 import { sendCatalogProviderRequest } from "../provider-send-admission";
+import { magicCardFinishes, type MagicCardFinish } from "../magic-finishes";
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -60,13 +61,23 @@ const diagnosticTransportCodes = new Set([
 ]);
 const retryDelayMs = 100;
 
+type ScryfallFinish = MagicCardFinish &
+  Readonly<{
+    /** The TCGplayer printing that tells this finish apart when another finish shares its product. */
+    tcgplayerPrinting?: "foil";
+  }>;
+
 export type ScryfallProviderPayload =
   | Readonly<{
       kind: "single-card";
+      /** Carries the finish's own TCGplayer product id, when it has one. */
       card: ScryfallCard;
+      /** The foil finish this print is; absent for the nonfoil. */
+      finish?: ScryfallFinish;
     }>
   | Readonly<{
       kind: "image-evidence";
+      finish?: ScryfallFinish;
       card: ScryfallCard;
       imageUris: Readonly<Record<string, string>>;
     }>;
@@ -127,6 +138,7 @@ type ScryfallCard = Readonly<{
   artist?: string;
   finishes?: readonly string[];
   tcgplayer_id?: string | number;
+  tcgplayer_etched_id?: string | number;
   prices?: Readonly<Record<string, string | null>>;
 }>;
 
@@ -210,71 +222,39 @@ function createScryfallAdapter(options: ScryfallProviderAdapterOptions = {}): Pr
     async *fetchPayloads(plan, fetchOptions) {
       assertScryfallUnit(plan.unitKey);
       const fetchedAt = (options.now ?? (() => new Date()))().toISOString();
-      if (plan.scope.scopeKey === "set") {
-        const setCode = requireString(plan.scope.values.setCode, "Scryfall set import requires setCode.");
-        const cards = await fetchAllScryfallSearch(`set:${setCode}`, options);
+      const cards =
+        plan.scope.scopeKey === "set"
+          ? await fetchAllScryfallSearch(
+              `set:${requireString(plan.scope.values.setCode, "Scryfall set import requires setCode.")}`,
+              options,
+            )
+          : [await fetchScryfallCard(plan.scope.values, options)];
 
-        for (let index = 0; index < cards.length; index += 1) {
-          const card = cards[index] ?? {};
-          const sanitizedCard = sanitizeScryfallCard(card);
-          const cardId = requireString(sanitizedCard.id, "Scryfall card payload is missing id.");
+      for (const [index, rawCard] of cards.entries()) {
+        const card = sanitizeScryfallCard(rawCard);
+        const cardId = requireString(card.id, "Scryfall card payload is missing id.");
+        for (const print of scryfallFinishPrints(card)) {
+          const printKey = `${cardId}${print.finish ? `:${print.finish.key}` : ""}`;
           yield scryfallEnvelope({
             unitKey: plan.unitKey,
-            externalKey: plan.unitKey === SCRYFALL_MTG_IMAGE_EVIDENCE_UNIT_KEY ? `image:${cardId}` : `card:${cardId}`,
-            payload:
-              plan.unitKey === SCRYFALL_MTG_IMAGE_EVIDENCE_UNIT_KEY
-                ? { kind: "image-evidence", card: sanitizedCard, imageUris: sanitizedCard.image_uris ?? {} }
-                : { kind: "single-card", card: sanitizedCard },
-            sourceUrl: sanitizedCard.uri ?? scryfallCardUrl(cardId, options),
-            sourceUpdatedAt: sanitizedCard.released_at,
+            ...(plan.unitKey === SCRYFALL_MTG_IMAGE_EVIDENCE_UNIT_KEY
+              ? {
+                  externalKey: `image:${printKey}`,
+                  payload: { kind: "image-evidence", ...print, imageUris: card.image_uris ?? {} },
+                }
+              : { externalKey: `card:${printKey}`, payload: { kind: "single-card", ...print } }),
+            sourceUrl: card.uri ?? scryfallCardUrl(cardId, options),
+            sourceUpdatedAt: card.released_at,
             fetchedAt,
           });
-          await fetchOptions?.onProgress?.({
-            phase: "fetching",
-            completed: index + 1,
-            total: cards.length,
-            currentLabel: sanitizedCard.name ?? cardId,
-          });
         }
-        return;
-      }
-
-      const card = await fetchScryfallCard(plan.scope.values, options);
-      const sanitizedCard = sanitizeScryfallCard(card);
-      const cardId = requireString(sanitizedCard.id, "Scryfall card payload is missing id.");
-
-      if (plan.unitKey === SCRYFALL_MTG_IMAGE_EVIDENCE_UNIT_KEY) {
-        yield scryfallEnvelope({
-          unitKey: plan.unitKey,
-          externalKey: `image:${cardId}`,
-          payload: { kind: "image-evidence", card: sanitizedCard, imageUris: sanitizedCard.image_uris ?? {} },
-          sourceUrl: sanitizedCard.uri ?? scryfallCardUrl(cardId, options),
-          sourceUpdatedAt: sanitizedCard.released_at,
-          fetchedAt,
-        });
         await fetchOptions?.onProgress?.({
           phase: "fetching",
-          completed: 1,
-          total: 1,
-          currentLabel: sanitizedCard.name ?? cardId,
+          completed: index + 1,
+          total: cards.length,
+          currentLabel: card.name ?? cardId,
         });
-        return;
       }
-
-      yield scryfallEnvelope({
-        unitKey: plan.unitKey,
-        externalKey: `card:${cardId}`,
-        payload: { kind: "single-card", card: sanitizedCard },
-        sourceUrl: sanitizedCard.uri ?? scryfallCardUrl(cardId, options),
-        sourceUpdatedAt: sanitizedCard.released_at,
-        fetchedAt,
-      });
-      await fetchOptions?.onProgress?.({
-        phase: "fetching",
-        completed: 1,
-        total: 1,
-        currentLabel: sanitizedCard.name ?? cardId,
-      });
     },
     async getCredentialReadiness() {
       return [
@@ -648,6 +628,26 @@ function scryfallEnvelope(input: {
 function sanitizeScryfallCard(card: ScryfallCard): ScryfallCard {
   const { prices: _prices, ...catalogSafeCard } = card;
   return catalogSafeCard;
+}
+
+/**
+ * The card once per finish. Nonfoil and foil share a TCGplayer product, so only the first of them
+ * keeps it plain. TCGplayer sells most etched cards as their own product.
+ */
+function scryfallFinishPrints(
+  card: ScryfallCard,
+): readonly Readonly<{ card: ScryfallCard; finish?: ScryfallFinish }>[] {
+  const finishes = magicCardFinishes(card.finishes);
+  return finishes.map((finish, index) => {
+    if (!finish) return { card };
+    const { tcgplayer_id: productId, tcgplayer_etched_id: etchedProductId, ...print } = card;
+    const ownProductId =
+      finish.key === "etched" ? (etchedProductId ?? (finishes.length === 1 ? productId : undefined)) : productId;
+    return {
+      card: ownProductId === undefined ? print : { ...print, tcgplayer_id: ownProductId },
+      finish: finish.key === "foil" && index > 0 ? { ...finish, tcgplayerPrinting: "foil" } : finish,
+    };
+  });
 }
 
 function assertScryfallUnit(unitKey: string): void {

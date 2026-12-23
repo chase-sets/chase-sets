@@ -206,6 +206,7 @@ export const mtgjsonMtgCardReferenceProviderProfile = {
         fieldMatches: [
           { fieldKey: "cardNumber", valuePath: "cardNumber" },
           { fieldKey: "cardName", valuePath: "name", valueTransform: "localized-text" },
+          { fieldKey: "cardVariant", valuePath: "cardVariantLabel" },
         ],
       },
       {

@@ -37,6 +37,10 @@ export type {
 export type { OrderingOrderServices, ReconcileOrderPaymentBeforeDeadline } from "./features/orders/api/runtime";
 export { shippingRatesPolicy } from "./features/orders/domain/shipping-rates";
 export { createLocalTaxQuoteResolver, zeroTaxQuoteResolver } from "./features/tax-quotes/domain/tax-quote";
+export {
+  createTaxQuoteHostPort,
+  productionTaxQuoteProviderMissingMessage,
+} from "./features/tax-quotes/domain/required-tax-quotes";
 export type {
   LocalTaxRule,
   TaxDestinationAddress,

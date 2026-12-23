@@ -5,14 +5,15 @@
 //! it, and a later status cancels it, flags it or changes nothing. See the
 //! README for what it does not cover.
 use base64::{Engine, engine::general_purpose::STANDARD};
-use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
-use package_plan::{Line, Measure, Policy, Unplanned};
+use chase_sets_projection_runner::{
+    Cascades, Fact, Replay, js,
+    package_plan::{self, Line, Measure, Policy, Unplanned},
+};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
-pub mod package_plan;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 #[cfg(test)]
@@ -373,7 +374,7 @@ pub fn distinct<'a>(
 pub fn record(data: &Map<String, Value>, reads: &Reads) -> Result<Value, Stop> {
     let label = data.get("label").filter(|label| truthy(label));
     let tracked = label.is_some_and(|label| label == "tracked");
-    let policy = Policy::stored(given(&reads.policy))?.for_record(tracked);
+    let policy = Policy::stored(given(&reads.policy))?.for_record(tracked)?;
     let lines = data["lines"].as_array().ok_or(Stop::Poison)?;
     let lines: Vec<Line> = lines
         .iter()
