@@ -114,6 +114,7 @@ mod lease;
 #[cfg(feature = "measures")]
 pub mod measures;
 mod member;
+mod policy;
 pub mod predicate;
 pub mod realtime;
 mod recovery;

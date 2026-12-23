@@ -290,6 +290,8 @@ const projectionRunner = {
     "src/postgres/contexts.rs": "f54fda5c58443aa8ae997c15d1ed33886fcb2785d3e6aa6f65a2b32461ccda75",
     // Reads and settles the reservation an append to a listing must respect.
     "src/postgres/predicate.rs": "1a0a6a430af8acc94cfb8d13e029fe121959f9837a8e497737bbcfc74f969f3c",
+    // Reads the platform policy document a job's dials come from.
+    "src/postgres/policy.rs": "005c64545e53ac98d6ae597741570bed029c16c0daadb0daddc3c15a85742519",
     "src/postgres/handler.rs": "f04266e8a2cd87d6462a6fd7439b53b7d2e3b7c0040ad38cf1152ac6e7aa968f",
   },
 };

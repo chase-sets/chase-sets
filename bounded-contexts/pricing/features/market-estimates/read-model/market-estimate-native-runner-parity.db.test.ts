@@ -27,16 +27,25 @@ import {
 } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import type { JsonObject } from "@chase-sets/primitives/json";
-import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
+import {
+  createPostgresPlatformControlPlane,
+  platformControlPlaneSchemaSql,
+} from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import { module as pricingModule } from "../../../index";
+import { createPricingMaintenanceRunners } from "../../../support/runtime-support/worker-jobs";
+import { MARKET_ESTIMATE_LAUNCH_POLICY_VALUE } from "../domain/estimate-policy";
+import { buildPricingMarketEstimateProjectionHandlers } from "./projection";
 
 const name = "market_estimate_runner_parity";
 const identity = "pricing-market-price-estimate-projection";
 const key = identity + ":pricing:v1";
 const leaseName = "projection-group:pricing." + identity;
 const eventTypes = ["pricing.market-price.estimated"];
+const closer = "pricing.market-estimates-closer";
+const closerIntervalMs = 300_000;
+const dayMs = 86_400_000;
 const roles = [
   "market_estimate_source_reader",
   "market_estimate_target_writer",
@@ -138,25 +147,43 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO market_estimate_source_reader",
   );
   // A pass upserts estimates; the group's reset truncates nothing.
-  // The reset clears the subscription's ledger, checkpoint and marker.
+  // The reset clears the subscription's ledger, checkpoint and marker. The
+  // closer reads sales, signals and its policy, moves its cursor and appends.
   await native.query(`GRANT SELECT,INSERT,UPDATE ON pricing_market_price_estimates TO market_estimate_target_writer;
+        GRANT SELECT ON pricing_market_trades,pricing_tcgplayer_price_signals,platform_policy_documents TO market_estimate_target_writer;
+        GRANT SELECT,INSERT,UPDATE,DELETE ON pricing_market_estimate_closer_cursors TO market_estimate_target_writer;
+        GRANT SELECT,INSERT,UPDATE ON event_store_streams TO market_estimate_target_writer;
+        GRANT SELECT,INSERT ON event_store_events TO market_estimate_target_writer;
+        GRANT USAGE,SELECT ON SEQUENCE event_store_events_global_position_seq TO market_estimate_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_cascade_progress TO market_estimate_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_poison_events,event_projection_blocked_streams TO market_estimate_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO market_estimate_target_writer`);
-  await control.query(
-    "GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO market_estimate_lease_writer",
-  );
+  await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO market_estimate_lease_writer;
+        GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO market_estimate_lease_writer`);
   return { source, native, control, inc, otherControl, passwords };
 }
 
+const pricing = (target: PgTransactionalPool) =>
+  pricingModule.createServices(createProjectionAwarePool(target), {
+    commercialTermsResolver: createNoopCommercialTermsResolver(),
+    channelConnectionIdentityReader: { resolve: async () => null },
+  });
+/** The worker's own scheduled runner of the closer, over this target and control plane. */
+function incumbentCloser(target: PgTransactionalPool, control: PgTransactionalPool) {
+  const runners = createPricingMaintenanceRunners({
+    services: { pricing: pricing(target) },
+    config: { marketRollupsCloserIntervalMs: closerIntervalMs },
+    controlPlane: createPostgresPlatformControlPlane(control),
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+  } as never).filter((runner) => runner.name === closer);
+  expect(runners.map(({ kind, leaseName }) => ({ kind, leaseName }))).toEqual([{ kind: "job", leaseName: undefined }]);
+  return runners[0]!;
+}
 // The worker builds Pricing's own market price estimate subscription from its
 // handler set; the runner reads its source from a separate schema here so the
 // native side can hold a read-only source role.
 function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
-  const services = pricingModule.createServices(createProjectionAwarePool(target), {
-    commercialTermsResolver: createNoopCommercialTermsResolver(),
-    channelConnectionIdentityReader: { resolve: async () => null },
-  });
+  const services = pricing(target);
   const sets = pricingModule.projectionHandlerSets!(services).filter((s) => s.projectionName === identity);
   expect(sets).toHaveLength(1);
   const set = sets[0]!;
@@ -208,10 +235,15 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
   return { runner, group: group! };
 }
 
-async function leased<T>(control: PgQueryable, owner: string, work: (context: ProjectionRunContext) => Promise<T>) {
+async function leased<T>(
+  control: PgQueryable,
+  owner: string,
+  work: (context: ProjectionRunContext) => Promise<T>,
+  lease = leaseName,
+) {
   const result = await tryRunWithRenewedLease(
     createPostgresWorkerLeasePort(control),
-    { leaseName, ownerId: owner, ttlMs: 20000, renewIntervalMs: 1500 },
+    { leaseName: lease, ownerId: owner, ttlMs: 20000, renewIntervalMs: 1500 },
     work,
   );
   if (!result.acquired) throw new Error("incumbent could not acquire the market price estimate lease");
@@ -280,7 +312,41 @@ async function generation(db: PgQueryable) {
   ).rows[0];
 }
 
-type ProbeInput = { step?: "recover" | "rebuild"; retry?: string };
+const all = async (db: PgQueryable, sql: string) => (await db.query<Record<string, unknown>>(sql)).rows;
+// What the closer records and keeps. Times are the pass's own, so each is
+// compared with its neighbours.
+async function closed(db: PgQueryable) {
+  const recent = (column: string, as: string) =>
+    `${column} BETWEEN now()-interval '30 minutes' AND now() AS ${as}`;
+  const time = (member: string) => `(payload#>>'{${member}}')::timestamptz`;
+  return {
+    estimates: await all(
+      db,
+      `SELECT catalog_catalog_item_id,product_id,estimate_version,amount,currency_code,band_low_amount,band_high_amount,confidence,
+        platform_verified_trade_count,platform_trade_count,external_comp_count,previous_amount,disclosure,
+        (window_ended_at-window_started_at)::text AS lookback,window_ended_at=estimated_at AS ended_now,${recent("estimated_at", "estimated")},
+        CASE WHEN fresh_until>now() THEN (fresh_until-estimated_at)::text ELSE 'expired' END AS fresh,
+        updated_at=estimated_at AS untouched,updated_at=fresh_until AS moved_to_expiry,${recent("updated_at", "updated")}
+        FROM pricing_market_price_estimates ORDER BY 1,2`,
+    ),
+    facts: await all(
+      db,
+      `SELECT to_jsonb(e)-'event_id'-'occurred_at'-'recorded_at'-'payload' AS event,payload-'window'-'estimatedAt'-'freshUntil' AS payload,
+        event_id LIKE 'evt\\_%' AS own_id,${recent("occurred_at", "occurred")},${recent("recorded_at", "recorded")},
+        ${recent(time("estimatedAt"), "estimated")},${time("estimatedAt")}<=occurred_at AS estimated_before,
+        (${time("freshUntil")}-${time("estimatedAt")})::text AS fresh,(${time("window,endedAt")}-${time("window,startedAt")})::text AS lookback,
+        ARRAY(SELECT char_length(payload#>>path::text[]) FROM unnest(ARRAY['{estimatedAt}','{freshUntil}','{window,startedAt}','{window,endedAt}']) AS path) AS spelled
+        FROM event_store_events e ORDER BY global_position`,
+    ),
+    streams: await all(db, "SELECT stream_id,current_version FROM event_store_streams ORDER BY 1"),
+    cursors: await all(
+      db,
+      `SELECT closer_name,after_catalog_item_id,after_product_id,${recent("updated_at", "updated")} FROM pricing_market_estimate_closer_cursors`,
+    ),
+  };
+}
+
+type ProbeInput = { step?: "recover" | "rebuild"; retry?: string; closer?: number };
 
 /** The file the managed client trusts under RUNNER_TEMP in CI mode. */
 const fixtureCaPath = (dir: string) => join(dir, "digitalocean-managed-postgres-ca.pem");
@@ -347,7 +413,7 @@ async function withProbe(
 
 const config = configuration();
 it.skipIf(!config)(
-  "replays stored market price estimate facts natively with the incumbent's rows, ledger, quarantine, replay and handback",
+  "replays stored market price estimate facts natively and publishes estimates with the incumbent's rows, ledger, quarantine, facts, replay and handback",
   async () => {
     if (!config) throw new Error("missing market price estimate fixture");
     const pools = createMultiContextTestPools({ admin: config.url.href });
@@ -594,6 +660,287 @@ it.skipIf(!config)(
         expect(await rows(native)).toEqual(await rows(inc));
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
         console.info("e: replay with blocked streams settles the same on both");
+
+        // The scheduled closer, over sales and signals of its own on each side.
+        const onBoth = async (sql: string, values: readonly unknown[] = []) => {
+          for (const db of [native, inc]) await db.query(sql, values);
+        };
+        const start = Date.now();
+        const ago = (days: number) => new Date(start - days * dayMs).toISOString();
+        let order = 0;
+        type Sale = readonly [
+          buyer: string,
+          price: number | string,
+          daysAgo: number,
+          over?: { seller?: string; verified?: boolean; excluded?: boolean; at?: string },
+        ];
+        const traded = async (product: string, sales: readonly Sale[], catalogItem = "cat_m") => {
+          for (const [buyer, price, daysAgo, over = {}] of sales)
+            await onBoth(
+              `INSERT INTO pricing_market_trades
+                (order_id,line_id,seller_account_id,buyer_account_id,catalog_catalog_item_id,product_id,unit_price_amount,currency_code,quantity,sale_channel,sold_at,verified,excluded,exclusion_reason,updated_at)
+                VALUES ($1,'line_1',$2,$3,$4,$5,$6,'USD',1,'listing',$7,$8,$9,CASE WHEN $9 THEN 'refunded' END,now())`,
+              [
+                `ord_m${++order}`,
+                over.seller ?? "acc_seller",
+                buyer,
+                catalogItem,
+                product,
+                price,
+                over.at ?? ago(daysAgo),
+                over.verified ?? false,
+                over.excluded ?? false,
+              ],
+            );
+        };
+        const signalled = (
+          product: string,
+          reference: string,
+          price: number | null,
+          daysAgo: number,
+          status = "current",
+          staleInDays = 5,
+        ) =>
+          onBoth(
+            `INSERT INTO pricing_tcgplayer_price_signals
+              (signal_id,external_key,catalog_item_id,catalog_product_key,status,market_price_amount,observed_at,stale_after,source_payload,updated_at)
+              VALUES ($1,$2,'cat_m',$3,$4,$5,$6,$7,'{}',now())`,
+            [`sig_m${++order}`, reference, product, status, price, ago(daysAgo), ago(-staleInDays)],
+          );
+        /** What Pricing's own projection makes of the facts a side has recorded. */
+        const project = async (db: PgTransactionalPool) => {
+          const [type] = eventTypes as [string];
+          const project = buildPricingMarketEstimateProjectionHandlers(db)[type]!;
+          for (const { payload } of await all(db, "SELECT payload FROM event_store_events ORDER BY global_position"))
+            await project({ data: payload } as never);
+        };
+        const closedBy = async (db = inc, c = otherControl) => {
+          const started = () => all(c, "SELECT last_started_at::text FROM platform_scheduled_runners");
+          const before = JSON.stringify(await started());
+          const run = () => incumbentCloser(db, c).runOnce({} as never);
+          try {
+            const { processed } = await leased(c, "closer-incumbent", run, "job:" + closer);
+            return JSON.stringify(await started()) === before ? "not due" : String(processed);
+          } catch {
+            return "threw";
+          }
+        };
+        const closeNatively = () => probe({ closer: closerIntervalMs });
+        const comeDue = async () => {
+          for (const c of [control, otherControl])
+            await c.query("UPDATE platform_scheduled_runners SET next_run_at=now()");
+        };
+        const closerParity = async () => {
+          for (const db of [native, inc]) await project(db);
+          expect(await closed(native)).toEqual(await closed(inc));
+          const schedules = (db: PgQueryable) =>
+            all(
+              db,
+              `SELECT runner_name,interval_ms,next_run_at-last_started_at=interval_ms*interval '1 millisecond' AS on_interval
+                FROM platform_scheduled_runners ORDER BY 1`,
+            );
+          expect(await schedules(control)).toEqual(await schedules(otherControl));
+        };
+        const stored = async () => {
+          const { estimates, facts, cursors } = await closed(native);
+          const fresh = estimates.filter((row) => row.fresh !== "expired").length;
+          const cursor = cursors.map((row) => ` after ${row.after_product_id}`).join("");
+          return `fresh ${fresh} of ${estimates.length} facts ${facts.length}${cursor}`;
+        };
+        const passes = async (tag: string) => {
+          await comeDue();
+          note(tag, [await closeNatively(), await closedBy(), await stored()].join(" | "));
+          await closerParity();
+        };
+        const published = async (product: string) =>
+          JSON.stringify(
+            (
+              await all(
+                native,
+                `SELECT product_id,concat_ws(' ','v'||estimate_version,amount,'in',band_low_amount||'-'||band_high_amount,confidence,
+                  platform_verified_trade_count||'/'||platform_trade_count||'/'||external_comp_count,'was',previous_amount) AS estimate
+                  FROM pricing_market_price_estimates ORDER BY catalog_catalog_item_id,product_id`,
+              )
+            )
+              .filter((row) => String(row.product_id).startsWith(product))
+              .map((row) => `${row.product_id}: ${row.estimate}`),
+          );
+        const dials = async (value?: unknown) => {
+          await onBoth("DELETE FROM platform_policy_documents");
+          if (value !== undefined)
+            await onBoth(
+              `INSERT INTO platform_policy_documents (document_id,policy_key,context_name,schema_summary,status,value,effective_from,created_at,updated_at)
+                VALUES ('dials','pricing.market-estimate','pricing','fixture','active',$1::text::jsonb,'2026-12-01Z','2026-12-01Z','2026-12-01Z')`,
+              [JSON.stringify(value)],
+            );
+        };
+
+        await onBoth("DELETE FROM pricing_market_price_estimates");
+        // Sales of every source: a pair's repeated trades, of which the latest
+        // stands, and the verified one of two at one time; one buyer of several
+        // sellers past the share cap; an outlier; a sale to come and one whose
+        // price is not a number.
+        await traded("p_mixed", [
+          ["acc_a", 10, 3],
+          ["acc_a", 11.25, 1],
+          ["acc_a", 99, 5],
+          ["acc_b", 12, 2, { verified: true }],
+          ["acc_b", 13, 2],
+          ["acc_c", 9.5, 0.5, { seller: "acc_s1" }],
+          ["acc_c", 9.75, 0.25, { seller: "acc_s2" }],
+          ["acc_c", 9.8, 0.1, { seller: "acc_s3", verified: true }],
+          ["acc_d", 4000, 4],
+          ["acc_e", 11.5, -0.05],
+          ["acc_f", "NaN", 1],
+          ["acc_g", 500, 1, { excluded: true }],
+          ["acc_h", 500, 91],
+        ]);
+        await signalled("p_mixed", "ref_1", 10.4, 1);
+        await signalled("p_mixed", "ref_2", 14.99, 6);
+        // Enough buyers for high confidence.
+        await traded(
+          "p_many",
+          Array.from({ length: 24 }, (_, i): Sale => [`acc_m${i}`, 5 + i * 0.37, i / 2 + 0.1, { verified: i % 3 === 0 }]),
+        );
+        // Signals alone: one superseded by a newer price of its reference.
+        await signalled("p_signals", "ref_3", 3.1, 1);
+        await signalled("p_signals", "ref_4", 3.4, 2);
+        await signalled("p_signals", "ref_5", 8.8, 4);
+        await signalled("p_signals", "ref_5", 3.7, 3);
+        // Below the gate: a reference that turned stale, one that lost its
+        // price, one past its own time, and too few of the rest.
+        await signalled("p_stale", "ref_6", 7, 5);
+        await signalled("p_stale", "ref_6", 7, 1, "stale");
+        await signalled("p_stale", "ref_7", 7, 5);
+        await signalled("p_stale", "ref_7", null, 1, "missing-price");
+        await signalled("p_stale", "ref_8", 7, 9, "current", -1);
+        await signalled("p_stale", "ref_9", 7, 1);
+        await traded("p_stale", [["acc_a", 7, 1]]);
+        await traded("p_free", [
+          ["acc_a", 0, 1],
+          ["acc_b", 0, 1],
+          ["acc_c", 0, 1],
+        ]);
+        // Three buyers whose sales weigh next to nothing beside the newest.
+        await traded("p_faded", [
+          ["acc_a", 20, 0],
+          ["acc_b", 21, 85],
+          ["acc_c", 22, 88],
+        ]);
+        await traded("p_old", [["acc_a", 5, 91]]);
+        // The stream keeps an id's spaces; the fact, and so the row, does not.
+        const spaced: Sale[] = [
+          ["acc_a", 30, 1],
+          ["acc_b ", 31, 2],
+          ["acc_c", 33, 3],
+        ];
+        await traded(" p spaced ", spaced, "cat_m ");
+
+        const contended = async () => note("m-contended", await closeNatively());
+        await leased(control, "another-worker", contended, "job:" + closer);
+        await passes("m-first");
+        note("m-estimates", await published(""));
+        note("m-waits", [await closeNatively(), await closedBy()].join(" | "));
+
+        // The trimmed row has no sales under its own id, so it expires, and is
+        // no candidate after that. Nothing else changed.
+        await passes("m-unchanged");
+        await passes("m-unchanged-again");
+
+        // Shorter freshness republishes everything, with the members a policy
+        // stored before they existed left out; dials the policy refuses end
+        // the pass, and without any the launch values are back.
+        const {
+          minimumEffectiveSampleSize: _effective,
+          outlierPriceRatio: _outlier,
+          maximumParticipantWeightShare: _share,
+          ...early
+        } = MARKET_ESTIMATE_LAUNCH_POLICY_VALUE;
+        await dials({ ...early, freshForHours: 24 });
+        await passes("m-dials");
+        await dials({ ...early, estimatePercentile: 10 });
+        await passes("m-refused");
+        await dials({
+          ...early,
+          decayHalfLifeDays: 2,
+          estimatePercentile: 35,
+          sourceWeights: { platformVerifiedTrade: 0.9, platformTrade: 0.55, externalComp: 0.2 },
+          minimumEffectiveSampleSize: 1,
+          outlierPriceRatio: 2.5,
+          maximumParticipantWeightShare: 1,
+          confidenceSampleSizes: { medium: 3, high: 6 },
+        });
+        await passes("m-other-dials");
+        note("m-other-estimates", await published(""));
+        await dials();
+        await passes("m-launch-again");
+
+        // An estimate of the day before is published again as it is.
+        await passes("m-settled");
+        await onBoth(
+          `UPDATE event_store_events SET payload=payload||jsonb_build_object(
+            'estimatedAt',to_char(((payload->>'estimatedAt')::timestamptz-interval '1 day') AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+            'freshUntil',to_char(((payload->>'freshUntil')::timestamptz-interval '1 day') AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+            WHERE stream_id='pricing.market-price-estimate-p_many'`,
+        );
+        await passes("m-next-day");
+        await traded("p_signals", [["acc_a", 5.55, 0]]);
+        await passes("m-sale");
+        note("m-sale-estimate", await published("p_signals"));
+
+        // Without its sales an estimate expires once, then is left alone.
+        await onBoth("DELETE FROM pricing_market_trades WHERE product_id='p_many'");
+        await passes("m-gone");
+        await passes("m-gone-again");
+
+        // From a cursor, only the products after it.
+        await onBoth(
+          "INSERT INTO pricing_market_estimate_closer_cursors VALUES ('market-price-estimate-closer','cat_m','p_mixed',now())",
+        );
+        await traded("p_mixed", [["acc_i", 12, 0]]);
+        await passes("m-resumed");
+        await passes("m-restarted");
+
+        // More products than one pass considers.
+        await onBoth(
+          `INSERT INTO pricing_market_trades
+            (order_id,line_id,seller_account_id,buyer_account_id,catalog_catalog_item_id,product_id,unit_price_amount,quantity,sale_channel,sold_at,updated_at)
+            SELECT 'ord_n'||n,'line_1','acc_seller','acc_a','cat_n','p_n'||lpad(n::text,4,'0'),5,1,'listing',$1,now() FROM generate_series(1,520) AS n`,
+          [ago(1)],
+        );
+        await passes("m-page");
+        await passes("m-next-page");
+        await onBoth("DELETE FROM pricing_market_trades WHERE catalog_catalog_item_id='cat_n'");
+
+        // During a handover one of the two runs each interval, and each goes
+        // on from what the other recorded.
+        await traded("p_mixed", [["acc_j", 12.5, 0]]);
+        await comeDue();
+        note("m-handed-over", [await closedBy(native, control), await closeNatively(), await closedBy()].join(" | "));
+        await closerParity();
+        await traded("p_mixed", [["acc_k", 13.5, 0]]);
+        await comeDue();
+        note("m-handed-back", [await closeNatively(), await closedBy(native, control), await closedBy()].join(" | "));
+        await closerParity();
+
+        // A sale without its buyer, or of no date, ends the pass at its
+        // product; what came before it is published.
+        for (const [tag, sale] of [
+          ["m-no-buyer", [" ", 5, 1]],
+          ["m-no-date", ["acc_a", 5, 0, { at: "infinity" }]],
+        ] as const satisfies readonly (readonly [string, Sale])[]) {
+          await traded("p_mixed", [["acc_l" + tag, 14.5, 0]]);
+          await traded("p_z", [sale]);
+          await passes(tag);
+          await onBoth("DELETE FROM pricing_market_trades WHERE product_id='p_z'");
+        }
+
+        // Nothing left to consider.
+        await onBoth("DELETE FROM pricing_market_trades");
+        await onBoth("DELETE FROM pricing_tcgplayer_price_signals");
+        await passes("m-last");
+        await passes("m-empty");
+        console.info("m: the market estimates closer");
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused page is a stall.

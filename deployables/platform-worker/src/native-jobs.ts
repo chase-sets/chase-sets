@@ -79,6 +79,11 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "pricing",
     intervalKey: "marketRollupsCloserIntervalMs",
   }),
+  // Pricing: publishes a product's market price again when its sales, the policy or the day changed.
+  "pricing.market-estimates-closer": Object.freeze({
+    targetContextName: "pricing",
+    intervalKey: "marketRollupsCloserIntervalMs",
+  }),
 } as const);
 
 export type NativeJobName = keyof typeof NATIVE_JOBS;

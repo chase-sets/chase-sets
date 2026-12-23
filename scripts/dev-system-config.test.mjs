@@ -796,7 +796,7 @@ describe("native Discovery host in a development stack", () => {
       WORKER_DISCOVERY_PICKER_HOST: "native",
       WORKER_NATIVE_PROJECTION_GROUPS: "allocation",
       WORKER_NATIVE_JOBS:
-        "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading",
+        "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer",
       WORKER_DISCOVERY_HOST_BINARY: binary,
       CHASE_SETS_DEV_POSTGRES_CA: ca,
     });

@@ -2,14 +2,18 @@ use crate::{REPLAY, STREAM_PREFIXES, Statement, Stop, plan};
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
-    Recovered, Recovery, Request, Retried, STREAM_ID_LIMIT, StillBlocked,
+    Recovered, Recovery, Request, Retried, STREAM_ID_LIMIT, StillBlocked, job::JobPass,
 };
 use chase_sets_projection_runner::{
     Fact, Replay,
     postgres::{self, Handler, Projection},
     recovery::Reset,
 };
+pub use estimates_closer::{MarketEstimates, run_market_estimates};
 use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
+
+pub(crate) mod estimate;
+pub(crate) mod estimates_closer;
 
 pub async fn run_once(endpoints: Endpoints<'_>, owner: &str) -> Result<Receipt, Error> {
     postgres::run_once(Estimates, endpoints, owner).await
