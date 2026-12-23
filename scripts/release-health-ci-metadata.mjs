@@ -88,7 +88,7 @@ export async function writeReleaseHealthCiMetadata(options) {
   return { metadata, output };
 }
 
-function formatGitHubOutput(metadata) {
+export function formatGitHubOutput(metadata) {
   return [
     `ci_retry_count=${metadata.retryCount}`,
     `ci_flaky_failure_count=${metadata.flakyFailureCount}`,
