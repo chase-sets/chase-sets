@@ -847,7 +847,6 @@ it.skipIf(!config)(
         expect(await standing("A", "B", "C")).toEqual(["on", "on", "inventory-capacity"]);
         await moved("S", 1, {}, { trace: { traceId: "4bf92f3577b34da6a3ce929d0e0e4736", spanId: "00f067aa0ba902b7" } });
         await located("loc_2");
-        await located("loc_2", "updated", { name: "Back room", shipFromCode: "DAL", shipFromAddress: undefined });
         await located("loc_2", "updated", { name: "Back room", shipFromCode: "DAL" });
         await located("loc_2", "archived");
         await moved("T", 0);
@@ -1264,10 +1263,11 @@ it.skipIf(!config)(
         await parity();
         console.info("t: a value this port does not bind stalls without a quarantine");
 
-        // What PostgreSQL and the commands refuse, each on its own stream: an
-        // item without an account (deferring a later fact), a quantity that is
+        // What PostgreSQL and the commands refuse, each on its own stream: a
+        // location without an address, an item without an account (deferring a later fact), a quantity that is
         // not a number, a time that is none, a listing with an event it does not
         // know, and a seller with one. KK keeps moving.
+        await located("loc_3", "created", { shipFromAddress: undefined });
         await stocked("1Q", 1, { accountId: undefined });
         await moved("1Q", 1);
         await held("2Q", "S", 1, { quantity: "many" });
