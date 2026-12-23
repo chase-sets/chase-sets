@@ -19,17 +19,19 @@ import { connectorHostRegistry } from "./host-registry";
  * Issues: https://github.com/chase-sets/chase-sets/issues/12625 and
  * https://github.com/chase-sets/chase-sets/issues/12495
  */
-function stagedImportExecutors(
+const stagedImportExecutor = (
   clock: Parameters<typeof createTcgplayerStagedImportExecutor>[0]["clock"],
-): readonly ConnectorExecutor[] {
+): ConnectorExecutor =>
+  createTcgplayerStagedImportExecutor({
+    clock,
+    settle: tcgplayerStagedImportRunSettlement,
+    moveToLive: createRecordedTcgplayerMoveToLiveStage(),
+  });
+
+/** The executor, or nothing when building it refuses one of the records it depends on. */
+export function registerWhenQualified(build: () => ConnectorExecutor): readonly ConnectorExecutor[] {
   try {
-    return [
-      createTcgplayerStagedImportExecutor({
-        clock,
-        settle: tcgplayerStagedImportRunSettlement,
-        moveToLive: createRecordedTcgplayerMoveToLiveStage(),
-      }),
-    ];
+    return [build()];
   } catch {
     return [];
   }
@@ -56,7 +58,7 @@ export const connectorExecutors = (
         ]
       : []),
     ...(orders ? [createTcgplayerShipWithoutTrackingExecutor({ ...ports, providerOrigin: orders.origin })] : []),
-    ...stagedImportExecutors(ports.clock),
+    ...registerWhenQualified(() => stagedImportExecutor(ports.clock)),
     createReadyToShipCanaryExecutor(),
   ];
 };
