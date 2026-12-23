@@ -462,4 +462,12 @@ it.skipIf(!config)(
   600_000,
 );
 
-const RECEIPTS: readonly string[] = [];
+const RECEIPTS: readonly string[] = [
+  "held=contended",
+  "first=ran 103 103 103 | processed 338",
+  "again=not due | processed 0",
+  "none-due=ran 0 0 0 | processed 0",
+  "failing=ran 103 95 0 pricing.pricing-seller-market-captures=42501 settlement.money-movement-webhook-events=- settlement.provider-idempotency-keys=- settlement.payout-request-idempotency=- settlement.wallet-spend-holds=- settlement.resolved-projection-poison-events=- settlement.resolved-projection-blocked-streams=- settlement.terminal-notification-outbox=- | processed 0",
+  "waiting=ran 2 0 0 catalog.stale-provider-option-query-cache=57014 catalog.terminal-item-alias-recompute-work=57014",
+  "handback=processed 12, 100 completed, 1 failed",
+];
