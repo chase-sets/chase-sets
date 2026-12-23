@@ -75,7 +75,7 @@ describe("inventory ordering cancellation subscription", () => {
     const services = {
       mutations: { execute: executeMutation },
       holds: {
-        getHold: vi.fn(async () => ({ status: "active" })),
+        getHoldState: vi.fn(async () => ({ status: "active" })),
         releaseHold,
       },
       reservations: {
@@ -137,7 +137,7 @@ describe("inventory ordering cancellation subscription", () => {
     const services = {
       mutations: { execute: executeMutation },
       holds: {
-        getHold: vi.fn(async () => ({ status: "consumed" })),
+        getHoldState: vi.fn(async () => ({ status: "consumed" })),
         releaseHold,
       },
       reservations: {

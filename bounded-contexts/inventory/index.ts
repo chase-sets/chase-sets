@@ -167,7 +167,7 @@ const baseModule = defineBoundedContextModule<InventoryServices, PgTransactional
                 continue;
               }
 
-              const hold = await services.holds.getHold(request.holdId, request.sellerAccountId);
+              const hold = await services.holds.getHoldState(request.holdId, request.sellerAccountId);
               if (hold?.status === "consumed") {
                 await services.restockDecisions.markPending(
                   {

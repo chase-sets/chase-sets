@@ -148,6 +148,11 @@ export type InventoryHoldServices = Readonly<{
     context: EventStoreContext,
   ) => Promise<{ holdId: string; version: number }>;
   getHold: (holdId: string, accountId: string) => ReturnType<typeof getInventoryHold>;
+  /**
+   * The account's hold as its own stream has it, or null when it was never placed. Decide from
+   * this, not `getHold`: the read model has no row while it rebuilds or is behind.
+   */
+  getHoldState: (holdId: string, accountId: string) => Promise<InventoryHoldState | null>;
   getCheckoutHold: (holdId: string, checkoutSessionId: string) => ReturnType<typeof getInventoryCheckoutHold>;
   projectors: readonly ProjectionHandlerSet[];
 }>;
@@ -332,6 +337,11 @@ export function createInventoryHoldRuntime(deps: InventoryRuntimeDeps): Inventor
     };
   };
 
+  const getHoldState: InventoryHoldServices["getHoldState"] = async (holdId, accountId) => {
+    const { state } = await repository.load(`inventory.hold-${holdId}`);
+    return state.id !== null && state.accountId === accountId ? state : null;
+  };
+
   return {
     commandHandler,
     planCreateHold,
@@ -371,8 +381,8 @@ export function createInventoryHoldRuntime(deps: InventoryRuntimeDeps): Inventor
       throw new InventoryDomainError("Inventory stock changed while placing the hold.");
     },
     releaseHold: async (params, context) => {
-      const hold = await getInventoryHold(deps.db, params.holdId, params.accountId);
-      if (!hold) {
+      const hold = await getHoldState(params.holdId, params.accountId);
+      if (!hold?.itemId) {
         throw new InventoryDomainError("Inventory hold not found.");
       }
       if (!hasSystemHoldReleaseAuthority(context) && hold.purpose !== "manual") {
@@ -383,7 +393,7 @@ export function createInventoryHoldRuntime(deps: InventoryRuntimeDeps): Inventor
         events: await readCompleteStream(deps.eventStore, { streamId }),
         streamId,
         accountId: params.accountId,
-        itemId: hold.item_id,
+        itemId: hold.itemId,
         tenantId: context.tenantId,
       });
 
@@ -471,6 +481,7 @@ export function createInventoryHoldRuntime(deps: InventoryRuntimeDeps): Inventor
       };
     },
     getHold: (holdId, accountId) => getInventoryHold(deps.db, holdId, accountId),
+    getHoldState,
     getCheckoutHold: (holdId, checkoutSessionId) => getInventoryCheckoutHold(deps.db, holdId, checkoutSessionId),
     projectors: [
       createProjectionHandlerSet({
