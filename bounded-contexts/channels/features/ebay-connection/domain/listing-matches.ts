@@ -149,6 +149,12 @@ function distinct(stock: readonly Stock[]) {
   return [...new Map(stock.map((item) => [key(item), item])).values()];
 }
 
+// A listing that states no card condition, such as a sealed box, matches only
+// stock whose condition needs no descriptor either.
+function sameCondition(stocked: string | null, listed: string | null) {
+  return stocked !== null && (listed === null ? !stocked.startsWith("[") : stocked === listed);
+}
+
 // The scan itself is the committed link. A publication identity is installed
 // on the listing stream only after the seller approves the management preview.
 export function matchEbayListings(
@@ -359,12 +365,14 @@ export function matchEbayListings(
   const adopt: string[] = [];
   const legacyFacts = legacy.map((listing) => {
     const identity = distinct(listing.items.flatMap((entry) => copies(stock, entry)));
-    // Only a single-item listing can name one copy: the same quantity, grade and certificate.
+    // Only a single-item listing can name one copy: the same quantity, condition,
+    // grade and certificate. A move is one way, so what could not be linked
+    // afterwards is not offered.
     const single = listing.items.length === 1 ? listing.items[0]! : null;
     const candidates = single
       ? identity.filter(
           (item) =>
-            item.condition !== null &&
+            sameCondition(item.condition, single.condition) &&
             item.quantity === single.quantity &&
             item.graded === (single.certificate !== null) &&
             item.certificate === single.certificate,

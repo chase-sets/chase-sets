@@ -9,6 +9,7 @@ export type EbayCondition = Readonly<{
 }>;
 
 // eBay's trading card scale (condition descriptor 40001) has four steps.
+const ungradedCondition = "USED_VERY_GOOD";
 const ungraded = "40001";
 const ungradedValues: Readonly<Record<string, string>> = {
   [condition.optionIds.pristine]: "400010",
@@ -19,6 +20,7 @@ const ungradedValues: Readonly<Record<string, string>> = {
   [condition.optionIds.poor]: "400017",
   [condition.optionIds.damaged]: "400017",
 };
+const gradedCondition = "LIKE_NEW";
 const grader = "27501";
 const graderValues: Readonly<Record<string, string>> = {
   [gradingCompany.optionIds.psa]: "275010",
@@ -58,7 +60,7 @@ export function ebayCondition(
     const awarded = gradeValues[chosen.get(grade.dimensionId) ?? ""];
     return company && awarded
       ? {
-          condition: "LIKE_NEW",
+          condition: gradedCondition,
           descriptors: [
             [grader, company],
             [gradeAwarded, awarded],
@@ -68,12 +70,20 @@ export function ebayCondition(
   }
   if (!chosen.size) return { condition: "NEW", descriptors: [] };
   const value = ungradedValues[chosen.get(condition.dimensionId) ?? ""];
-  return value ? { condition: "USED_VERY_GOOD", descriptors: [[ungraded, value]] } : null;
+  return value ? { condition: ungradedCondition, descriptors: [[ungraded, value]] } : null;
 }
 
 // One comparable value for a condition and its descriptors, whichever side states it.
 export function ebayConditionKey({ condition, descriptors }: EbayCondition) {
   return descriptors.length ? JSON.stringify([condition, ...descriptors.map((entry) => [...entry]).sort()]) : condition;
+}
+
+// The same value for a card listing that states only its descriptors, which eBay
+// allows with one condition each. Null when it states none.
+export function ebayCardConditionKey(descriptors: EbayCondition["descriptors"]) {
+  if (!descriptors.length) return null;
+  const graded = descriptors.some(([id]) => id === grader || id === gradeAwarded);
+  return ebayConditionKey({ condition: graded ? gradedCondition : ungradedCondition, descriptors });
 }
 
 // A slab's certificate as a comparable value. Text without a real number

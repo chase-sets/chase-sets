@@ -16,6 +16,7 @@ import {
   type LegacyCensus,
   type LegacyProgress,
 } from "../domain/legacy-listings";
+import { ebayConditionKey } from "../domain/condition";
 import { matchEbayListings, parseMatchCommand, type EbayOffer, type Scan, type Stock } from "../domain/listing-matches";
 import { grant } from "./setup-fixtures";
 
@@ -98,6 +99,7 @@ describe("listing census of listings made outside the Inventory API", () => {
           product: "epid-1",
           quantity: 1,
           priceUsd: "12.50",
+          condition: JSON.stringify(["USED_VERY_GOOD", ["40001", "400010"]]),
           certificate: null,
           graded: "none",
         },
@@ -231,6 +233,21 @@ describe("listing census of listings made outside the Inventory API", () => {
         },
       },
     });
+    const raw = (id: string, values: string[]) =>
+      graphListing(id, {
+        sellerProduct: {
+          title: "Raw",
+          itemCondition: {
+            conditionDescriptors: [
+              {
+                conditionDescriptor: { conditionDescriptorId: "40001" },
+                conditionDescriptorValues: values.map((value) => ({ conditionDescriptorValueId: value })),
+                additionalInformation: null,
+              },
+            ],
+          },
+        },
+      });
     const auction = graphListing("auction", { listingTerms: { listingFormat: "AUCTION", lotSize: null } });
     const variations = {
       listingId: "multi",
@@ -242,12 +259,34 @@ describe("listing census of listings made outside the Inventory API", () => {
     };
     const label = graphListing("label", { items: [{ ...graphListing("label").listing.items[0], sku: null }] });
     const listings = await discoverLegacyListings(
-      poster([page([slab, partial, auction, variations, label], 5, null)]),
+      poster([
+        page(
+          [slab, partial, auction, variations, label, raw("raw", ["400015"]), raw("unclear", ["400015", "400016"])],
+          7,
+          null,
+        ),
+      ]),
       grant(),
       signal(),
     );
     const byId = new Map(listings.map((l) => [l.listingId, l]));
-    expect(byId.get("slab")!.items[0]).toMatchObject({ certificate: "12345678", graded: "complete" });
+    expect(byId.get("slab")!.items[0]).toMatchObject({
+      condition: ebayConditionKey({
+        condition: "LIKE_NEW",
+        descriptors: [
+          ["27501", "275010"],
+          ["27502", "275020"],
+        ],
+      }),
+      certificate: "12345678",
+      graded: "complete",
+    });
+    const conditionOf = (id: string) => byId.get(id)!.items[0]!.condition;
+    expect(conditionOf("raw")).toBe(JSON.stringify(["USED_VERY_GOOD", ["40001", "400015"]]));
+    // Two values for one descriptor name no condition any stock has.
+    expect(conditionOf("unclear")).toBe(JSON.stringify(["USED_VERY_GOOD", ["40001", ""]]));
+    // Descriptors on a listing with several variations describe no single card.
+    expect(conditionOf("multi")).toBeNull();
     expect(byId.get("partial")!.items[0]).toMatchObject({ certificate: null, graded: "partial" });
     expect(byId.get("auction")!.format).toBe("AUCTION");
     expect(byId.get("multi")!.items.map((i) => i.variation)).toEqual([sha("item-a"), null]);
@@ -516,6 +555,7 @@ const legacyListing = (listingId: string, change: Partial<EbayLegacyListing> = {
       product: "epid-" + listingId,
       quantity: 1,
       priceUsd: "10.00",
+      condition: null,
       certificate: null,
       graded: "none",
       ...item,
@@ -607,6 +647,30 @@ describe("matching listings made outside the Inventory API", () => {
     expect(scan([], [slab("777", { condition: null })], census(listing)).screen.legacy.rows).toMatchObject([
       { match: "matched", blocker: "stock", adoptKey: null },
     ]);
+  });
+
+  it("never moves a listing onto stock in another condition, grade or grader's slab", () => {
+    const graded = (company: string, grade: string) =>
+      JSON.stringify(["LIKE_NEW", ["27501", company], ["27502", grade]]);
+    const [psa10, bgs9] = [graded("275010", "275020"), graded("275013", "275022")];
+    const slab = (itemId: string, condition: string) =>
+      stock(itemId, null, { condition, certificate: "777", graded: true });
+    const listed = census(legacyListing("bgs", {}, { condition: bgs9, certificate: "777", graded: "complete" }));
+    const only = scan([], [slab("psa", psa10)], listed);
+    expect(only.screen.legacy.rows).toMatchObject([{ match: "matched", blocker: "stock", adoptKey: null }]);
+    // Either copy could be the one on eBay, so both stay held while the exact one can move.
+    const both = scan([], [slab("psa", psa10), slab("bgs", bgs9)], listed);
+    expect(both.scan.heldItems).toEqual(["bgs", "psa"]);
+    expect(both.screen.legacy).toMatchObject({ adoptable: 1, rows: [{ matches: 2, blocker: null }] });
+
+    const raw = (value: string) => JSON.stringify(["USED_VERY_GOOD", ["40001", value]]);
+    const blocker = (stocked: string, condition: string | null) =>
+      scan([], [stock("raw", "epid-raw", { condition: stocked })], census(legacyListing("raw", {}, { condition })))
+        .screen.legacy.rows[0]!.blocker;
+    expect(blocker(raw("400010"), raw("400010"))).toBeNull();
+    expect(blocker(raw("400010"), raw("400015"))).toBe("stock");
+    expect(blocker(raw("400010"), null)).toBe("stock");
+    expect(blocker("NEW", null)).toBeNull();
   });
 
   it("flags one slab listed both through the Inventory API and outside it", () => {

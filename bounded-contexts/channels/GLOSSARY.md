@@ -617,7 +617,7 @@ An **eBay Listing Move** is the seller's confirmed, one-way request that eBay's
 bulkMigrateListing convert an eligible legacy listing (fixed price, eBay US,
 one item with a custom label, not on hold) into Inventory API objects without
 relisting it. Chase Sets offers a move only when the listing names exact Catalog
-stock in the listed quantity and grade and no other live eBay listing carries the
+stock in the listed quantity, condition and grade and no other live eBay listing carries the
 same custom label, eBay product or copy. The scan records moved listing IDs so their offers can link
 despite the location eBay created for the move. A move whose outcome is
 uncertain is never repeated automatically; the next check shows what moved.
