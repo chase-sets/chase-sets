@@ -1169,6 +1169,7 @@ it.skipIf(!config)(
           "item.stock-authority-claimed itm_d",
           "hold.placed " + derived("d1"),
           "reservation.confirmed rsv_d1",
+          "hold.released " + derived("d1"),
           "reservation.released rsv_d1",
           "hold.converted hld_absent",
           "reservation.confirmed rsv_d2",
