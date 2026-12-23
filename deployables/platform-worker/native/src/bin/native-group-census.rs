@@ -5,7 +5,7 @@
 //! read-only for its whole life (`read_only_sources`), so the deployed
 //! environment is only read. stdin carries one JSON document:
 //! `{"groups": [...], "sources": {context: url}, "target": url, "control": url,
-//! "indexing": bool?, "stepLimit": n?}`. stdout carries one JSON document with
+//! "indexing": bool?, "stepLimit": n?, "timeLimitSeconds": n?}`. stdout carries one JSON document with
 //! each group's outcome, step count, processed events and checkpoints, each
 //! reference table it copied with its row count, and each kind of stream it
 //! copied with its event count and how many events the source has gained since
@@ -19,6 +19,7 @@ use serde_json::{Map, Value, json};
 use chase_sets_platform_worker::shared::{GROUPS, Group, MULTI_GROUPS, MultiGroup, Sources};
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 use url::Url;
 
 const INPUT_LIMIT: u64 = 64 * 1024;
@@ -26,6 +27,8 @@ const OWNER: &str = "native-census";
 /// The schema every deployed context role writes (the worker's host targets).
 const SCHEMA: &str = "public";
 const DEFAULT_STEP_LIMIT: u64 = 100_000;
+/// Longer than any job that runs a census.
+const TIME_LIMIT_MAX_SECONDS: u64 = 24 * 60 * 60;
 /// Tables a seed, the API or the worker writes outside any event stream that a
 /// group reads or its rows reference by foreign key, by group: the census copies
 /// them from the group's deployed target context, which it only reads, before it
@@ -39,6 +42,8 @@ const REFERENCE: &[(&str, &[&str])] = &[
             "catalog_product_content_inclusion_policies",
         ],
     ),
+    // Its items and their Blueprints come from their own groups, named first.
+    ("measure-publish", &["catalog_product_measure_profiles"]),
     // When the worker started label postage.
     (
         "label-postage",
@@ -336,6 +341,17 @@ async fn census(input: Value) -> Option<Value> {
             .as_u64()
             .filter(|n| (1..=DEFAULT_STEP_LIMIT).contains(n))?,
     };
+    // No step starts past it, so a slow rebuild still reports how far it came.
+    let deadline = match input.get("timeLimitSeconds") {
+        None => None,
+        Some(v) => Some(
+            Instant::now()
+                + Duration::from_secs(
+                    v.as_u64()
+                        .filter(|n| (1..=TIME_LIMIT_MAX_SECONDS).contains(n))?,
+                ),
+        ),
+    };
     // Before any session: every source session from here on refuses writes.
     read_only_sources();
     let mut results = Vec::new();
@@ -379,6 +395,9 @@ async fn census(input: Value) -> Option<Value> {
             }
             if steps == limit {
                 break json!({"outcome": "step-limit"});
+            }
+            if deadline.is_some_and(|at| Instant::now() >= at) {
+                break json!({"outcome": "time-limit"});
             }
             steps += 1;
             let step = match group {
@@ -544,6 +563,7 @@ mod tests {
         }
         assert_eq!(reference("product-contents").len(), 2);
         assert_eq!(reference("label-postage").len(), 1);
+        assert_eq!(reference("measure-publish").len(), 1);
         assert!(reference("catalog-item").is_empty());
     }
 }
