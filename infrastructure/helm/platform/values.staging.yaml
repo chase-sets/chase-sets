@@ -544,12 +544,12 @@ components:
         secret: true
         secretKey: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256"
   platform-worker:
-    # Keep one warm worker for health and deploy continuity; KEDA adds up to four pods when eligible wake intents accumulate.
-    # The cap preserves the staging database connection budget while covering representative wake and import bursts.
+    # Keep one warm worker for health and deploy continuity; KEDA adds a second when eligible wake intents accumulate.
+    # Two is what the larger node holds beside both API pods; a worker without room there is evicted mid-run.
     autoscaling:
       enabled: true
       minReplicaCount: 1
-      maxReplicaCount: 4
+      maxReplicaCount: 2
       pollingInterval: 15
       cooldownPeriod: 300
       triggers:
@@ -559,6 +559,15 @@ components:
             query: "SELECT COUNT(*)::integer FROM platform_projection_wake_intents WHERE state IN ('queued', 'failed') AND next_eligible_at <= now() AND expires_at > now()"
             targetQueryValue: "1"
             activationTargetQueryValue: "0"
+    resources:
+      requests:
+        cpu: "200m"
+        memory: "768Mi"
+      limits:
+        cpu: "1"
+        memory: "1Gi"
+    nodeSelector:
+      chase-sets.com/pool: "runtime-xl"
     terminationGracePeriodSeconds: 180
     env:
       - name: "CHASE_SETS_DEPLOYMENT_INSTANCE"
