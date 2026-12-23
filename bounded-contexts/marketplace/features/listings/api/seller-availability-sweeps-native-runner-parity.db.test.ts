@@ -175,8 +175,8 @@ const events = (db: PgQueryable) =>
     `SELECT stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,
         (CASE WHEN event_id LIKE 'evt_seed_%' THEN payload ELSE payload-'enabledAt' END)::text AS payload,metadata::text AS metadata,
         performed_by_user_id,for_account_id,trace_id,span_id,parent_span_id,trace_state,
-        event_id ~ '^evt_(seed_d+|moved|[0-9A-HJKMNP-TV-Z]{26})$' AS minted,occurred_at=recorded_at AS one_time,
-        event_id LIKE 'evt_seed_%' OR NOT payload ? 'enabledAt' OR (payload->>'enabledAt' ~ '^d{4}-dd-ddTdd:dd:dd.d{3}Z$'
+        event_id ~ '^evt_(seed_\\d+|moved|[0-9A-HJKMNP-TV-Z]{26})$' AS minted,occurred_at=recorded_at AS one_time,
+        event_id LIKE 'evt_seed_%' OR NOT payload ? 'enabledAt' OR (payload->>'enabledAt' ~ '^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$'
           AND (payload->>'enabledAt')::timestamptz BETWEEN recorded_at-interval '1 minute' AND recorded_at) AS stamped,
         recorded_at BETWEEN now()-interval '10 minutes' AND now()+interval '1 minute' AS recent
         FROM event_store_events ORDER BY global_position`,
