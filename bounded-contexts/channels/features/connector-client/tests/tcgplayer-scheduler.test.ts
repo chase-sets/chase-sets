@@ -187,16 +187,16 @@ describe("extension-wide TCGplayer scheduler", () => {
       indexedDB: f.indexedDB,
       now: f.now,
       wait: f.wait,
-      storeStandIn: "http://127.0.0.1:46175",
+      storeStandIn: "http://127.0.0.1:26175",
       request: f.request,
     });
     expect(retryAfterSeconds("Tue, 15 Dec 2026 12:05:00 GMT", Date.parse("Tue, 15 Dec 2026 12:00:00 GMT"))).toBe(300);
     await scheduler.run("seller", "orders", "store", signal, (forward) =>
-      forward(new Request("http://127.0.0.1:46175/export")),
+      forward(new Request("http://127.0.0.1:26175/export")),
     );
     await expect(
       scheduler.run("seller", "orders", "store", signal, (forward) =>
-        forward(new Request("http://127.0.0.1:46174/export")),
+        forward(new Request("http://127.0.0.1:26174/export")),
       ),
     ).rejects.toThrow("provider-origin-refused");
     expect(f.starts).toEqual(["127.0.0.1"]);
@@ -347,6 +347,93 @@ describe("extension-wide TCGplayer scheduler", () => {
     release();
     await expect(pending).rejects.toThrow("caller cancelled");
     expect(f.starts).toEqual([]);
+  });
+
+  const sendingTransport = (send: () => Promise<Response>) =>
+    vi.fn(async (_request: Request, options?: { beforeSend?: () => boolean | Promise<boolean> }) => {
+      if (options?.beforeSend && !(await options.beforeSend())) throw new Error("synthetic last check refused");
+      return send();
+    });
+
+  it.each([
+    {
+      refusal: "preparation",
+      run: (scheduler: ReturnType<typeof createTcgplayerScheduler>) =>
+        scheduler.run(
+          "seller",
+          "skus",
+          "product",
+          signal,
+          (forward) => forward(request("mp-search-api")),
+          async () => {
+            throw new Error("synthetic preparation refused");
+          },
+        ),
+    },
+    {
+      refusal: "the last check before the send",
+      run: (scheduler: ReturnType<typeof createTcgplayerScheduler>) =>
+        scheduler.run("seller", "skus", "product", signal, (forward) =>
+          forward(request("mp-search-api"), { beforeSend: () => false }),
+        ),
+    },
+  ])("does not hold the endpoint when $refusal refuses the read", async ({ run }) => {
+    const f = fixture();
+    const send = vi.fn(async () => new Response());
+    const port = sendingTransport(send);
+    const scheduler = createTcgplayerScheduler({ indexedDB: f.indexedDB, now: f.now, wait: f.wait, request: port });
+    await expect(run(scheduler)).rejects.toThrow(/synthetic/);
+    expect(send).not.toHaveBeenCalled();
+    expect(await scheduler.ready("seller", ["product"])).toBe(true);
+    await scheduler.run("seller", "skus", "product", signal, (forward) => forward(request("mp-search-api")));
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("does not hold the endpoint when the transport refuses the request itself", async () => {
+    const f = fixture();
+    const refused = vi.fn(async () => {
+      throw new Error("connector-transport-origin-refused");
+    });
+    const scheduler = createTcgplayerScheduler({ indexedDB: f.indexedDB, now: f.now, wait: f.wait, request: refused });
+    await expect(
+      scheduler.run("seller", "skus", "product", signal, (forward) => forward(request("mp-search-api"))),
+    ).rejects.toThrow("connector-transport-origin-refused");
+    expect(await scheduler.ready("seller", ["product"])).toBe(true);
+  });
+
+  it("holds the endpoint when a sent request fails on the network", async () => {
+    const f = fixture();
+    const port = sendingTransport(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    const scheduler = createTcgplayerScheduler({ indexedDB: f.indexedDB, now: f.now, wait: f.wait, request: port });
+    await expect(
+      scheduler.run("seller", "skus", "product", signal, (forward) => forward(request("mp-search-api"))),
+    ).rejects.toThrow("Failed to fetch");
+    expect(await scheduler.ready("seller", ["product"])).toBe(false);
+    f.advance(30_000);
+    expect(await scheduler.ready("seller", ["product"])).toBe(true);
+  });
+
+  it.each([400, 404])("reads the next product after TCGplayer answers %i for one", async (status) => {
+    const f = fixture();
+    const answers = [new Response(null, { status }), new Response()];
+    const port = vi.fn(async () => answers.shift()!);
+    const scheduler = createTcgplayerScheduler({ indexedDB: f.indexedDB, now: f.now, wait: f.wait, request: port });
+    const read = () =>
+      scheduler.run("seller", "skus", "product", signal, (forward) => forward(request("mp-search-api")));
+    expect((await read()).status).toBe(status);
+    expect(await scheduler.ready("seller", ["product"])).toBe(true);
+    expect((await read()).status).toBe(200);
+    expect(port).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([401, 403, 429, 500, 502, 503])("holds the endpoint after TCGplayer answers %i", async (status) => {
+    const f = fixture();
+    const port = vi.fn(async () => new Response(null, { status }));
+    const scheduler = createTcgplayerScheduler({ indexedDB: f.indexedDB, now: f.now, wait: f.wait, request: port });
+    await scheduler.run("seller", "skus", "product", signal, (forward) => forward(request("mp-search-api")));
+    expect(await scheduler.ready("seller", ["product"])).toBe(false);
   });
 
   it("applies server-clock Retry-After and doubles the adaptive floor", async () => {

@@ -133,16 +133,30 @@ export function createInventorySavedListImportBatchCreator(
   };
 }
 
+function channelSkuLinksOf(services: unknown): InventoryChannelSkuLinkServices {
+  if (services && typeof services === "object" && "channelSkuLinks" in services && services.channelSkuLinks)
+    return services.channelSkuLinks as InventoryChannelSkuLinkServices;
+  throw new Error("Inventory channel SKU links are unavailable.");
+}
+
+/** What TCGplayer calls a seller's own products, bound lazily to the mounted Inventory services. */
+export function createInventoryChannelSkuNameReader(getInventoryServices: () => unknown) {
+  return async (input: Parameters<InventoryChannelSkuLinkServices["readMatchedNames"]>[0]) =>
+    channelSkuLinksOf(getInventoryServices()).readMatchedNames(input);
+}
+
 /**
  * The paired connector's SKU reads, bound lazily to the mounted Inventory services: Channels opens
- * links from a listed export, hands due SKUs to the seller's connector and records what it read.
+ * links from a listed export, hands due SKUs to the seller's connector and records what it read. It
+ * also asks when a sold SKU's stock was last counted.
  */
 export function createInventoryChannelSkuReadPort(getInventoryServices: () => unknown) {
-  function links(): InventoryChannelSkuLinkServices {
+  const links = () => channelSkuLinksOf(getInventoryServices());
+  function sales(): InventoryExternalChannelSaleServices {
     const services = getInventoryServices();
-    if (services && typeof services === "object" && "channelSkuLinks" in services && services.channelSkuLinks)
-      return services.channelSkuLinks as InventoryChannelSkuLinkServices;
-    throw new Error("Inventory channel SKU links are unavailable.");
+    if (services && typeof services === "object" && "channelSales" in services && services.channelSales)
+      return services.channelSales as InventoryExternalChannelSaleServices;
+    throw new Error("Inventory channel sales are unavailable.");
   }
   return {
     noteListed: (input: Parameters<InventoryChannelSkuLinkServices["noteListedSkus"]>[0]) =>
@@ -153,6 +167,9 @@ export function createInventoryChannelSkuReadPort(getInventoryServices: () => un
       links().claimProductReadWork(input),
     record: (input: Parameters<InventoryChannelSkuLinkServices["recordEnrichment"]>[0]) =>
       links().recordEnrichment(input),
+    products: (input: Parameters<InventoryChannelSkuLinkServices["readDecidedProducts"]>[0]) =>
+      links().readDecidedProducts(input),
+    stockCount: (input: Parameters<InventoryExternalChannelSaleServices["stockCount"]>[0]) => sales().stockCount(input),
   };
 }
 

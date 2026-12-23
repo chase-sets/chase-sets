@@ -7,7 +7,7 @@ import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/stor
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
 import type { CatalogRuntimeDeps } from "../../../../support/authoring-support/runtime-support";
-import type { CatalogItemId, ReferenceRecordId } from "../../../../ids";
+import type { CatalogItemId, FieldId, ReferenceRecordId } from "../../../../ids";
 import { productAssetSetCompatibilityImageUrls } from "../../../../support/runtime-support/product-assets";
 import type { ReferenceDataServices } from "../../../reference-data/api/runtime";
 import {
@@ -73,7 +73,11 @@ import {
   catalogMergeCandidateStreamId,
   sourceObservationStreamId,
 } from "../source-observation-stream-identity";
-import { extractMergeCandidateFieldValue, mergeCandidateFieldValuesEqual } from "./catalog-merge-candidate-matcher";
+import {
+  extractMergeCandidateFieldValue,
+  identifiesSameProduct,
+  mergeCandidateFieldValuesEqual,
+} from "./catalog-merge-candidate-matcher";
 import {
   displayIdentityFailureCode,
   type CatalogMergeCandidateApplicationDiagnosticCode,
@@ -90,7 +94,8 @@ import {
   DISPLAY_IDENTITY_UNRESOLVABLE_CODE,
   type CatalogPromotionDisplayIdentityFailureEvidence,
 } from "./promotion-display-identity";
-import { guardPromotionMaterial } from "./promotion-material-guards";
+import { guardPromotionMaterial, readPromotionMaterial } from "./promotion-material-guards";
+import { CatalogPromotionReferenceTargetUnresolvedError } from "./provider-reference-hierarchy-provisioner";
 import {
   foldPromotionTargetSource,
   locatedPromotionSourceTargets,
@@ -199,7 +204,8 @@ type ResolvedMember = ItemAuthor &
  * target streams; projections only ever nominate reuse candidates.
  *
  * - applied: the initiating unit recovers its promoted result; later units may
- *   fill a missing picture, card back or card variant on the bound Item without replaying promotion.
+ *   fill a missing picture, card back or card variant on the bound Item, carry over a fact its
+ *   provider has since corrected, or point it at its scope's Set, without replaying promotion.
  * - planned, not applied: resume the bound plan under the original target.
  * - no item-producing member: skip as reference-only before any write.
  * - ready: preflight, approve at the checked version, then bind the plan.
@@ -219,7 +225,7 @@ export async function applyCatalogMergeCandidatePromotion(
     if (application.jobId === unit.jobId && application.unitId === unit.unitId)
       return promotedOutcome(unit.candidateId, state.snapshot, application, plan?.assetPlan);
     const backfill = plan
-      ? await backfillAppliedCandidateItem(ports, unit, state.snapshot, plan).catch((error: unknown) => {
+      ? await backfillAppliedCandidateItem(ports, unit, loaded, state.snapshot, plan).catch((error: unknown) => {
           if (isCandidateAssetReplayRefusal(error)) return null;
           throw error;
         })
@@ -242,7 +248,11 @@ export async function applyCatalogMergeCandidatePromotion(
     return unappliedOutcome(unit.candidateId, "skipped-not-eligible", `Catalog Merge Candidate is ${state.status}.`);
   }
 
-  const authors = await resolveItemAuthors(ports, state.snapshot);
+  const members = await resolveMemberRevisions(ports.deps.eventStore, state.snapshot);
+  const authors = await resolveItemAuthors(
+    ports,
+    members.map(({ approved }) => approved),
+  );
   if (authors.length === 0) return referenceOnlyOutcome(unit.candidateId);
   const approvalVersion = state.status === "promoted" ? loaded.approvalVersion! : loaded.version + 1;
   const prepared = await prepareApplicationPlan(
@@ -356,7 +366,7 @@ function checkpointCommand(checkpoint: ApplicationCheckpoint): CatalogMergeCandi
 }
 
 /**
- * The approved members that author the Catalog Item. A member is item-producing
+ * The member revisions that author the Catalog Item. A member is item-producing
  * only when the unit it was reviewed under (its own provider, profile key and
  * version in the membership tuple) promotes Catalog Items; every other member
  * supplies membership, provenance and references only. Candidate-wide
@@ -365,11 +375,11 @@ function checkpointCommand(checkpoint: ApplicationCheckpoint): CatalogMergeCandi
  */
 async function resolveItemAuthors(
   ports: CatalogMergeCandidateApplicationPorts,
-  snapshot: CatalogMergeCandidateReviewSnapshot,
+  revisions: readonly SourceObservationState[],
 ): Promise<readonly ItemAuthor[]> {
   const authors: ItemAuthor[] = [];
   let referenceOnly = false;
-  for (const revision of await resolveApprovedMemberRevisions(ports.deps.eventStore, snapshot)) {
+  for (const revision of revisions) {
     const normalized = promotableNormalized(revision);
     if (!normalized) {
       if (await isReferenceOnlyMember(ports.profileVersions, revision)) referenceOnly = true;
@@ -693,6 +703,7 @@ async function prepareApplicationPlan(
         referenceData: ports.referenceData,
         profile: member.version.profile,
         normalized: member.normalized,
+        scopeRecordId: snapshot.identity.scopeRecordId,
         context: unit.context,
       }),
     );
@@ -747,6 +758,7 @@ async function prepareApplicationPlan(
       profile: member.version.profile,
       mapping: primary.mapping,
       normalized: member.normalized,
+      scopeRecordId: snapshot.identity.scopeRecordId,
     });
   }
 
@@ -916,13 +928,15 @@ async function executeBoundPlan(
 }
 
 /**
- * Whole-game replay preserves terminal candidates. Fill only a missing picture,
- * card back or card variant on an already applied target; never change its
- * approval or retained plan.
+ * Whole-game replay preserves terminal candidates. On an already applied target,
+ * fill only a missing picture, card back or card variant, carry over facts its
+ * providers have since corrected, and point it at its scope's Set when promotion
+ * chose another record; never change its approval or retained plan.
  */
 async function backfillAppliedCandidateItem(
   ports: CatalogMergeCandidateApplicationPorts,
   unit: ApplicationUnit,
+  loaded: LoadedCandidate,
   snapshot: CatalogMergeCandidateReviewSnapshot,
   plan: CatalogMergeCandidatePromotionPlan,
 ): Promise<Readonly<{ changed: boolean; diagnosticCode?: "asset-processing-failed" }> | null> {
@@ -952,7 +966,9 @@ async function backfillAppliedCandidateItem(
     plan.mode === "link-existing" || plansCardVariant(plan)
       ? undefined
       : profiles.find((profile) => profile.normalizedObservationMapping.kind === "pokemon-card");
-  if (!canSupplyPicture && !fallback && !cardVariantProfile) return null;
+  const correctable = correctableFields(snapshot, plan, loaded.resolvedConflicts);
+  const scopeReference = scopeReferenceCorrection(snapshot, plan, loaded.resolvedConflicts);
+  if (!canSupplyPicture && !fallback && !cardVariantProfile && correctable.length === 0 && !scopeReference) return null;
 
   const streamId = `catalog.item-${plan.catalogItemId}`;
   const codec = createPassthroughDomainEventCodec<CatalogItemEvent>();
@@ -964,23 +980,58 @@ async function backfillAppliedCandidateItem(
     ? (await loadCatalogItemPromotionProfile(ports.deps, cardVariantProfile)).fieldIds.cardVariant
     : null;
   const needsCardVariant = cardVariantFieldId !== null && needsFieldValue(item, history, cardVariantFieldId);
-  if (!needsPicture && !needsCardBack && !needsCardVariant) return null;
+  const needsScopeReference =
+    scopeReference !== null && acceptsCorrection(item, history, plan, unit.candidateId, scopeReference);
+  if (
+    !needsPicture &&
+    !needsCardBack &&
+    !needsCardVariant &&
+    !needsScopeReference &&
+    (correctable.length === 0 || !acceptsBackfill(item))
+  )
+    return null;
 
-  const authors = await resolveItemAuthors(ports, snapshot);
+  const members = await resolveMemberRevisions(ports.deps.eventStore, snapshot);
+  // A record its provider has since given to another product says nothing about this Item.
+  const describing = members.filter(({ approved, current }) =>
+    identifiesSameProduct(approved.normalized, current.normalized),
+  );
+  const currentAuthors = describing.some(({ current }) => differsFromItem(current, correctable, snapshot, item))
+    ? await resolveCurrentAuthors(ports, describing)
+    : [];
+  const factCorrections = correctedFields(correctable, snapshot, currentAuthors).filter((correction) =>
+    acceptsCorrection(item, history, plan, unit.candidateId, correction),
+  );
+  if (!needsPicture && !needsCardBack && !needsCardVariant && !needsScopeReference && factCorrections.length === 0)
+    return null;
+  const authors = await resolveItemAuthors(
+    ports,
+    members.map(({ approved }) => approved),
+  );
+  const scopeMaterial = needsScopeReference
+    ? await readScopeMaterial(ports.deps, authors, snapshot.identity.scopeRecordId)
+    : null;
+  const corrections = scopeReference && scopeMaterial ? [...factCorrections, scopeReference] : factCorrections;
   const pictureAuthors = needsPicture
     ? authors.filter(({ normalized }) => isCatalogOwnedPromotionImageKind(normalized.kind))
     : [];
   const cardVariant = needsCardVariant
     ? authoredCardVariant(snapshot, authors, snapshot.proposedCatalogItemFacts, snapshot.fieldProvenance)
     : null;
-  if (authors.length === 0 || (!needsCardBack && !cardVariant && !pictureAuthors.some(imageEvidence))) return null;
+  if (
+    authors.length === 0 ||
+    (!needsCardBack && !cardVariant && corrections.length === 0 && !pictureAuthors.some(imageEvidence))
+  )
+    return null;
   const session = await acquireCandidateTarget(ports, {
     candidateId: unit.candidateId,
     snapshot,
     boundTargetId: plan.catalogItemId,
     reuseCandidates: [],
     blueprintId: String(plan.catalogMapping.blueprintId),
-    validateAuthority: pinnedProfileAuthority(uniqueProfiles(authors.map(({ version }) => version))),
+    validateAuthority: pinnedProfileAuthority(
+      uniqueProfiles([...authors, ...(corrections.length > 0 ? currentAuthors : [])].map(({ version }) => version)),
+    ),
     context: unit.context,
   });
   const target = session.evidence.items.get(plan.catalogItemId)!;
@@ -1014,16 +1065,198 @@ async function backfillAppliedCandidateItem(
         })
       : []),
   ];
-  if (events.length === 0) return { changed: false, ...diagnostic };
+  const accepted = corrections.filter((correction) =>
+    acceptsCorrection(target, baseline, plan, unit.candidateId, correction),
+  );
+  if (scopeMaterial && accepted.some((correction) => correction === scopeReference))
+    for (const [material, version] of scopeMaterial) session.guard(material, version);
+  const correctionEvents = accepted.flatMap(({ fieldId, value }) =>
+    decideCatalogItem(target, { type: "SetCatalogItemFieldValue", fieldId: fieldId as FieldId, value }),
+  );
+  if (events.length === 0 && correctionEvents.length === 0) return { changed: false, ...diagnostic };
   // Both projections advance from one fenced Item append. If another writer
   // changes the Item before this append, that version wins and this unit retries.
   await session.append({
     streamId,
     expectedVersion: baseline.at(-1)!.streamVersion,
-    events: events.map(codec.encode),
+    events: [
+      ...events.map(codec.encode),
+      ...correctionEvents.map((event) => ({
+        ...codec.encode(event),
+        metadata: { [correctionMetadataKey]: unit.candidateId },
+      })),
+    ],
     context: unit.context,
   });
   return { changed: true, ...diagnostic };
+}
+
+/** Facts a provider can correct after promotion without changing which product the Item is or how it is titled. */
+const correctableFactKeys = ["rarity", "productForm", "releaseYear"] as const;
+type CorrectableField = Readonly<{ factKey: (typeof correctableFactKeys)[number]; fieldId: string }>;
+type FieldCorrection = Readonly<{ fieldId: string; value: JsonValue }>;
+
+/** Marks a value this backfill wrote, so a later correction can tell it from an operator's edit. */
+const correctionMetadataKey = "correctedByCandidateId";
+
+/** The correctable facts this plan wrote from provider evidence alone. A reviewer's own value is never replaced. */
+function correctableFields(
+  snapshot: CatalogMergeCandidateReviewSnapshot,
+  plan: CatalogMergeCandidatePromotionPlan,
+  resolvedConflicts: readonly CatalogMergeCandidateConflictResolution[],
+): readonly CorrectableField[] {
+  // Promotion leaves a linked Item's own facts alone, so this does too.
+  if (plan.mode === "link-existing" || !Array.isArray(plan.catalogMapping.fields)) return [];
+  const mapped = plan.catalogMapping.fields.map(toJsonObject);
+  return correctableFactKeys.flatMap((factKey) => {
+    const fieldPath = `catalogItem.${factKey}`;
+    const fieldId = mapped.find((field) => field.fieldPath === fieldPath)?.fieldId;
+    const planned = planCommands(plan).some(
+      (command) => command.type === "SetCatalogItemFieldValue" && command.fieldId === fieldId,
+    );
+    return typeof fieldId === "string" && planned && !isReviewed(fieldPath, snapshot, resolvedConflicts)
+      ? [{ factKey, fieldId }]
+      : [];
+  });
+}
+
+function isReviewed(
+  fieldPath: unknown,
+  snapshot: CatalogMergeCandidateReviewSnapshot,
+  resolvedConflicts: readonly CatalogMergeCandidateConflictResolution[],
+): boolean {
+  return (
+    snapshot.fieldProvenance.some((entry) => entry.fieldPath === fieldPath && entry.confidence === "manual") ||
+    resolvedConflicts.some((resolution) => resolution.fieldPath === fieldPath)
+  );
+}
+
+/**
+ * The Set or Expansion this plan gave the Item, moved to the scope's own record.
+ * Promotion once found it again from the provider's values, which could miss the
+ * scope and create a duplicate Set.
+ */
+function scopeReferenceCorrection(
+  snapshot: CatalogMergeCandidateReviewSnapshot,
+  plan: CatalogMergeCandidatePromotionPlan,
+  resolvedConflicts: readonly CatalogMergeCandidateConflictResolution[],
+): FieldCorrection | null {
+  // Promotion leaves a linked Item's own facts alone, so this does too.
+  if (plan.mode === "link-existing" || !Array.isArray(plan.catalogMapping.fields)) return null;
+  const mapped = plan.catalogMapping.fields.map(toJsonObject).find((field) => field.valueKind === "reference-record");
+  const { scopeRecordId } = snapshot.identity;
+  return typeof mapped?.fieldId === "string" &&
+    mapped.referenceRecordId !== scopeRecordId &&
+    !isReviewed(mapped.fieldPath, snapshot, resolvedConflicts)
+    ? { fieldId: mapped.fieldId, value: { referenceId: scopeRecordId } }
+    : null;
+}
+
+function isUnresolvableReference(error: unknown): boolean {
+  return (
+    error instanceof CatalogPromotionReferenceTargetUnresolvedError ||
+    (error instanceof Error &&
+      (error.message.startsWith("promotion-reference-") ||
+        error.message.startsWith("YGOJSON sealed product promotion is blocked")))
+  );
+}
+
+/** The stream versions that show promotion would now give every author's Item the scope's own record, or null. */
+async function readScopeMaterial(
+  deps: CatalogRuntimeDeps,
+  authors: readonly ItemAuthor[],
+  scopeRecordId: string,
+): Promise<readonly (readonly [string, number])[] | null> {
+  const material: (readonly [string, number])[] = [];
+  for (const { version, normalized } of authors) {
+    try {
+      const { targetReferenceRecordId, versions } = await readPromotionMaterial({
+        deps,
+        profile: version.profile,
+        normalized,
+        scopeRecordId,
+      });
+      if (targetReferenceRecordId !== scopeRecordId) return null;
+      material.push(...versions);
+    } catch (error) {
+      // Evidence that no longer resolves moves nothing; the Item's other repairs still apply.
+      if (isUnresolvableReference(error)) return null;
+      throw error;
+    }
+  }
+  return material;
+}
+
+/** Whether a member's latest evidence states a correctable fact other than the Item does. */
+function differsFromItem(
+  { normalized }: SourceObservationState,
+  fields: readonly CorrectableField[],
+  snapshot: CatalogMergeCandidateReviewSnapshot,
+  item: CatalogItemState,
+): boolean {
+  return fields.some(({ factKey, fieldId }) => {
+    const held = item.fieldValues.find((entry) => entry.fieldId === fieldId);
+    const stated = normalized && extractMergeCandidateFieldValue(factKey, { normalized }, snapshot.identity);
+    return Boolean(held && stated && !stated.fromFallback && !mergeCandidateFieldValuesEqual(held.value, stated.value));
+  });
+}
+
+/** The item-producing members as last observed. */
+async function resolveCurrentAuthors(
+  ports: CatalogMergeCandidateApplicationPorts,
+  members: readonly MemberRevisions[],
+): Promise<readonly ItemAuthor[]> {
+  try {
+    return await resolveItemAuthors(
+      ports,
+      members.map(({ current }) => current).filter(({ status }) => status !== "rejected"),
+    );
+  } catch (error) {
+    // Newer evidence that cannot author the Item corrects nothing; the approved evidence still backfills it.
+    if (error instanceof CatalogMergeCandidateApplicationError) return [];
+    throw error;
+  }
+}
+
+/** The value every current author that carries the fact agrees on. */
+function correctedFields(
+  fields: readonly CorrectableField[],
+  snapshot: CatalogMergeCandidateReviewSnapshot,
+  currentAuthors: readonly ItemAuthor[],
+): readonly FieldCorrection[] {
+  return fields.flatMap(({ factKey, fieldId }) => {
+    const carried = currentAuthors.flatMap((author) => {
+      const extracted = extractMergeCandidateFieldValue(factKey, author, snapshot.identity);
+      return extracted && !extracted.fromFallback ? [extracted.value] : [];
+    });
+    const [value] = carried;
+    return value !== undefined && carried.every((entry) => mergeCandidateFieldValuesEqual(entry, value))
+      ? [{ fieldId, value }]
+      : [];
+  });
+}
+
+/** Only a value this candidate's promotion or an earlier correction of it wrote last may be corrected. */
+function acceptsCorrection(
+  item: CatalogItemState,
+  history: readonly StoredEvent[],
+  plan: CatalogMergeCandidatePromotionPlan,
+  candidateId: string,
+  { fieldId, value }: FieldCorrection,
+): boolean {
+  const held = item.fieldValues.find((entry) => entry.fieldId === fieldId);
+  if (!acceptsBackfill(item) || !held || mergeCandidateFieldValuesEqual(held.value, value)) return false;
+  const index = history
+    .map(
+      ({ eventType, payload }) =>
+        eventType === "catalog.catalog-item.field-value-set" && toJsonObject(payload).fieldId === fieldId,
+    )
+    .lastIndexOf(true);
+  const plannedEnd = verifyBoundTargetHistory(history, plan, "applied-prefix");
+  return (
+    (index >= plan.targetBaseline.streamVersion && index < plannedEnd) ||
+    history[index]?.metadata[correctionMetadataKey] === candidateId
+  );
 }
 
 function isCandidateAssetReplayRefusal(error: unknown): boolean {
@@ -1087,6 +1320,7 @@ function needsCandidatePicture(item: CatalogItemState, history: readonly { event
  * Validate the target stream against the plan's bound baseline: the baseline
  * state must be unchanged and every later event must be the plan's own exact
  * event sequence (a prefix while resuming, the whole sequence on completion).
+ * Returns the stream length once the plan is complete.
  */
 async function requireBoundTargetHistory(
   eventStore: EventStore,
@@ -1101,7 +1335,7 @@ function verifyBoundTargetHistory(
   history: readonly StoredEvent[],
   plan: CatalogMergeCandidatePromotionPlan,
   expectation: "prefix" | "complete" | "applied-prefix",
-): void {
+): number {
   const baseline = plan.targetBaseline.streamVersion;
   if (history.length < baseline)
     throw refused("target-history-conflict", "the target is shorter than its bound baseline");
@@ -1129,6 +1363,7 @@ function verifyBoundTargetHistory(
         ? "unrelated events follow the bound baseline"
         : "the target does not hold the bound plan's complete event sequence",
     );
+  return baseline + expected.length;
 }
 
 async function acquireCandidateTarget(
@@ -1306,12 +1541,14 @@ function candidateTargetKeys(snapshot: CatalogMergeCandidateReviewSnapshot): rea
   ];
 }
 
-/** The approved member revisions exactly as reviewed, folded from their streams; later revisions never substitute. */
-async function resolveApprovedMemberRevisions(
+/** A member exactly as reviewed, and as last observed. The later revision never substitutes for the approved one. */
+type MemberRevisions = Readonly<{ approved: SourceObservationState; current: SourceObservationState }>;
+
+async function resolveMemberRevisions(
   eventStore: EventStore,
   snapshot: CatalogMergeCandidateReviewSnapshot,
-): Promise<readonly SourceObservationState[]> {
-  const revisions: SourceObservationState[] = [];
+): Promise<readonly MemberRevisions[]> {
+  const revisions: MemberRevisions[] = [];
   for (const member of snapshot.membership) {
     const history = await readCompleteStream(eventStore, { streamId: sourceObservationStreamId(member.observationId) });
     if (history.length === 0) throw blocked("member-revision-missing", member.observationId);
@@ -1333,7 +1570,7 @@ async function resolveApprovedMemberRevisions(
           candidate.sourceMappingFingerprint === member.sourceMappingFingerprint,
       );
     if (!revision?.normalized) throw blocked("member-revision-missing", member.observationId);
-    revisions.push(revision);
+    revisions.push({ approved: revision, current: folded.state });
   }
   return revisions;
 }
@@ -1428,7 +1665,6 @@ async function prepareCandidateAssets(
       normalized,
       providerKey: revision.providerKey,
       providerProfile: version.profile,
-      sourceUpdatedAt: revision.sourceUpdatedAt,
       observedAt: revision.observedAt ?? new Date(0).toISOString(),
       currentProductAssetSets: target.productAssetSets,
     });
@@ -1457,12 +1693,7 @@ function imageEvidence({ normalized, revision }: ItemAuthor): JsonObject | null 
     normalized.imageUrls.length
   )
     return { imageUrls: [...normalized.imageUrls] };
-  const imageUrls = approvedPromotionImageUrls({
-    normalized,
-    providerKey: revision.providerKey,
-    observedAt: revision.observedAt ?? new Date(0).toISOString(),
-    sourceUpdatedAt: revision.sourceUpdatedAt,
-  });
+  const imageUrls = approvedPromotionImageUrls({ normalized, providerKey: revision.providerKey });
   return imageUrls.length ? { imageUrls } : null;
 }
 

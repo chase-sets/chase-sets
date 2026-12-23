@@ -26,7 +26,7 @@ import { createOperationJournal } from "../integrations/connector-indexeddb";
 import { retainedRows } from "./raw-retention-test-support";
 
 /** Labelled synthetic hosts only: a loopback provider stand-in and an invalid platform origin. */
-export const providerOrigin = "http://127.0.0.1:46175";
+export const providerOrigin = "http://127.0.0.1:26175";
 export const platformOrigin = "https://synthetic.invalid";
 export const sentinel = "SYNTHETIC_9288_PLAINTEXT_SENTINEL";
 export const connectionId = "connection_synthetic_9288";

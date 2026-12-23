@@ -7,13 +7,18 @@ export type BoundedHttpObjectErrorCode =
   | "deadline-exceeded"
   | "transport-failed";
 
+// Provider image hosts, Scryfall's among them, refuse a runtime's default User-Agent.
+const USER_AGENT = "ChaseSets/1.0 (+https://chasesets.com)";
+
 export class BoundedHttpObjectError extends Error {
   readonly code: BoundedHttpObjectErrorCode;
+  readonly httpStatus: number | null;
 
-  constructor(code: BoundedHttpObjectErrorCode) {
+  constructor(code: BoundedHttpObjectErrorCode, httpStatus: number | null = null) {
     super(code);
     this.name = "BoundedHttpObjectError";
     this.code = code;
+    this.httpStatus = httpStatus;
   }
 }
 
@@ -38,7 +43,7 @@ export async function readBoundedHttpObject(input: {
           method: "GET",
           redirect: "error",
           signal: controller.signal,
-          headers: { Accept: input.accept },
+          headers: { Accept: input.accept, "User-Agent": USER_AGENT },
         },
         input.category ?? "mirror",
       ),
@@ -46,11 +51,11 @@ export async function readBoundedHttpObject(input: {
     );
     if (response.status === 404) {
       await response.body?.cancel().catch(() => undefined);
-      throw new BoundedHttpObjectError("not-found");
+      throw new BoundedHttpObjectError("not-found", response.status);
     }
     if (!response.ok || !response.body) {
       await response.body?.cancel().catch(() => undefined);
-      throw new BoundedHttpObjectError("response-invalid");
+      throw new BoundedHttpObjectError("response-invalid", response.status);
     }
     const contentLength = response.headers.get("content-length");
     if (contentLength !== null) {

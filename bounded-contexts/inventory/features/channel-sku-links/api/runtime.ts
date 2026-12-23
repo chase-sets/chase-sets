@@ -20,10 +20,12 @@ import {
 } from "../domain/resolution";
 import { channelSkuHeldReason, type ChannelSkuHeldReason } from "../domain/seller-copy";
 import {
+  claimChannelSkuLinksWithFacts,
   claimDueChannelSkuLinks,
   claimDueChannelSkuLinksForOneProduct,
   countChannelSkuLinks,
   deferChannelSkuLink,
+  forgetChannelSkuFacts,
   hasChannelSkuLinks,
   hasMatchingChannelSkuLinks,
   holdsGradedChannelSkuUnit,
@@ -33,7 +35,9 @@ import {
   recordChannelSkuReviewLookPage,
   seesEveryHeldChannelSku,
   readChannelSkuLink,
+  readDecidedChannelSkuProducts,
   readMatchedChannelSkuLinks,
+  readMatchedChannelSkuNames,
   readTcgplayerProductIdsForSkus,
   refuseChannelSkuCandidate,
   setChannelSkuFormAssertion,
@@ -140,6 +144,8 @@ const OPEN_CHUNK = 5_000;
 const MAX_CLAIM = 500;
 const MAX_PAGE = 100;
 const LOOK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const REMATCH_BATCH = 50;
+const REMATCH_LEASE_SECONDS = 600;
 const RETRY_BASE_SECONDS = 60;
 const RETRY_CEILING_SECONDS = 6 * 60 * 60;
 const listingFields = ["productLine", "setName", "productName", "number", "condition"] as const;
@@ -570,6 +576,41 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       return counts;
     },
 
+    /**
+     * Matches reopened SKUs again from the facts already read for them, for every account, one
+     * bounded batch at a time; the count says whether there may be more. A SKU that fails is due
+     * again after its lease and never keeps the rest of the batch from being matched.
+     */
+    async rematchKnownFacts(): Promise<number> {
+      const at = now();
+      const rows = await claimChannelSkuLinksWithFacts(deps.db, {
+        limit: REMATCH_BATCH,
+        leaseUntil: new Date(Date.parse(at) + REMATCH_LEASE_SECONDS * 1000).toISOString(),
+        now: at,
+      });
+      const failures: unknown[] = [];
+      for (const row of rows) {
+        try {
+          const facts = readTcgplayerSkuFacts(row.facts);
+          if (facts && facts.skuId === row.skuId) {
+            await resolveAndWrite(row, facts, { claimGeneration: row.claimGeneration });
+          } else {
+            await forgetChannelSkuFacts(deps.db, {
+              accountId: row.accountId,
+              skuId: row.skuId,
+              revision: row.revision,
+              claimGeneration: row.claimGeneration,
+              now: now(),
+            });
+          }
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length > 0) throw failures[0];
+      return rows.length;
+    },
+
     /** The seller's one recovery action for a question: pick the option for the dimension asked about. */
     async answer(input: Readonly<{ accountId: string; skuId: string; revision: number; optionId: string }>) {
       const row = await readChannelSkuLink(deps.db, { accountId: input.accountId, skuId: input.skuId });
@@ -675,6 +716,10 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       return result;
     },
 
+    /** What each settled SKU is, for managing its listing; one still open is left out. */
+    readDecidedProducts: (input: Readonly<{ accountId: string; skuIds: readonly string[] }>) =>
+      readDecidedChannelSkuProducts(deps.db, input),
+
     /** Managed supply reads only matched, un-ignored links; every other SKU is held out. */
     async readMatchedProducts(input: Readonly<{ accountId: string; skuIds: readonly string[] }>) {
       const rows = await readMatchedChannelSkuLinks(deps.db, input);
@@ -685,6 +730,10 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         selectedOptions: row.selectedOptions,
       }));
     },
+
+    /** What TCGplayer calls the seller's products, from the SKUs already matched to them. */
+    readMatchedNames: (input: Parameters<typeof readMatchedChannelSkuNames>[1]) =>
+      readMatchedChannelSkuNames(deps.db, input),
   };
 }
 

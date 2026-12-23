@@ -130,7 +130,7 @@ const productionIndex = {
 
 describe("release-tuple support deployment instance", () => {
   const nativeHelm = spawnSync("helm", ["version", "--short"], { encoding: "utf8" }).status === 0;
-  function render(
+  function renderPodSpec(
     release,
     namespace,
     extra = [],
@@ -188,8 +188,22 @@ describe("release-tuple support deployment instance", () => {
       .map((part) => parseYaml(part))
       .filter(Boolean);
     const rendered = deployments.find((item) => item.metadata.labels["app.kubernetes.io/component"] === component);
-    return rendered.spec.template.spec.containers[0].env;
+    return rendered.spec.template.spec;
   }
+  const render = (...args) => renderPodSpec(...args).containers[0].env;
+  it("keeps the preview pool selector on every component and lets one component add its own", () => {
+    const selector = (component, ...extra) =>
+      renderPodSpec("release-a", "preview-a", extra, undefined, component).nodeSelector;
+    const pool = (scope, value) => ["--set-string", `${scope}.nodeSelector.chase-sets\\.com/pool=${value}`];
+    const worker = "components.platform-worker";
+    expect(selector("platform-worker")).toBeUndefined();
+    expect(selector("platform-worker", ...pool("global", "preview"))).toEqual({ "chase-sets.com/pool": "preview" });
+    expect(selector("platform-worker", ...pool(worker, "runtime-xl"))).toEqual({ "chase-sets.com/pool": "runtime-xl" });
+    expect(selector("platform-api", ...pool(worker, "runtime-xl"))).toBeUndefined();
+    expect(selector("platform-worker", ...pool("global", "preview"), ...pool(worker, "runtime-xl"))).toEqual({
+      "chase-sets.com/pool": "runtime-xl",
+    });
+  });
   it("kills the fullname-derived and override/secret bypass mutants through actual Helm rendering", () => {
     const a = render("release-a", "preview-a");
     const instance = (env) => env.find((item) => item.name === "CHASE_SETS_DEPLOYMENT_INSTANCE");

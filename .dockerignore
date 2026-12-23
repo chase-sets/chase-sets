@@ -113,9 +113,15 @@ infrastructure/**/target
 !bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/*.rs
 !bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/Cargo.toml
 !bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/Cargo.lock
+!bounded-contexts/channels/features/listing-composition/integrations/desired-state-runner/**/*.rs
+!bounded-contexts/channels/features/listing-composition/integrations/desired-state-runner/**/Cargo.toml
+!bounded-contexts/channels/features/listing-composition/integrations/desired-state-runner/**/Cargo.lock
 !bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner/**/*.rs
 !bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner/**/Cargo.toml
 !bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner/**/Cargo.lock
+!bounded-contexts/channels/features/order-fulfillment-observations/integrations/observation-retry-runner/**/*.rs
+!bounded-contexts/channels/features/order-fulfillment-observations/integrations/observation-retry-runner/**/Cargo.toml
+!bounded-contexts/channels/features/order-fulfillment-observations/integrations/observation-retry-runner/**/Cargo.lock
 !bounded-contexts/channels/features/order-fulfillment-observations/read-model/item-facts-runner/**/*.rs
 !bounded-contexts/channels/features/order-fulfillment-observations/read-model/item-facts-runner/**/Cargo.toml
 !bounded-contexts/channels/features/order-fulfillment-observations/read-model/item-facts-runner/**/Cargo.lock
@@ -242,6 +248,9 @@ infrastructure/**/target
 !bounded-contexts/discovery/support/runtime-support/slug-backend/**/*.rs
 !bounded-contexts/discovery/support/runtime-support/slug-backend/**/Cargo.toml
 !bounded-contexts/discovery/support/runtime-support/slug-backend/**/Cargo.lock
+!bounded-contexts/fulfillment/features/channel-fulfillment/integrations/order-observation-runner/**/*.rs
+!bounded-contexts/fulfillment/features/channel-fulfillment/integrations/order-observation-runner/**/Cargo.toml
+!bounded-contexts/fulfillment/features/channel-fulfillment/integrations/order-observation-runner/**/Cargo.lock
 !bounded-contexts/fulfillment/features/channel-fulfillment/integrations/tracking-outcome-runner/**/*.rs
 !bounded-contexts/fulfillment/features/channel-fulfillment/integrations/tracking-outcome-runner/**/Cargo.toml
 !bounded-contexts/fulfillment/features/channel-fulfillment/integrations/tracking-outcome-runner/**/Cargo.lock
@@ -254,6 +263,9 @@ infrastructure/**/target
 !bounded-contexts/fulfillment/features/shipments/integrations/source/fraud-source-runner/**/*.rs
 !bounded-contexts/fulfillment/features/shipments/integrations/source/fraud-source-runner/**/Cargo.toml
 !bounded-contexts/fulfillment/features/shipments/integrations/source/fraud-source-runner/**/Cargo.lock
+!bounded-contexts/fulfillment/features/shipments/integrations/source/group-admission-runner/**/*.rs
+!bounded-contexts/fulfillment/features/shipments/integrations/source/group-admission-runner/**/Cargo.toml
+!bounded-contexts/fulfillment/features/shipments/integrations/source/group-admission-runner/**/Cargo.lock
 !bounded-contexts/fulfillment/features/shipments/integrations/source/order-source-runner/**/*.rs
 !bounded-contexts/fulfillment/features/shipments/integrations/source/order-source-runner/**/Cargo.toml
 !bounded-contexts/fulfillment/features/shipments/integrations/source/order-source-runner/**/Cargo.lock
@@ -329,6 +341,9 @@ infrastructure/**/target
 !bounded-contexts/inventory/features/recovered-items/read-model/recovered-item-runner/**/*.rs
 !bounded-contexts/inventory/features/recovered-items/read-model/recovered-item-runner/**/Cargo.toml
 !bounded-contexts/inventory/features/recovered-items/read-model/recovered-item-runner/**/Cargo.lock
+!bounded-contexts/inventory/features/reservations/integrations/order-reservation-runner/**/*.rs
+!bounded-contexts/inventory/features/reservations/integrations/order-reservation-runner/**/Cargo.toml
+!bounded-contexts/inventory/features/reservations/integrations/order-reservation-runner/**/Cargo.lock
 !bounded-contexts/inventory/features/reservations/read-model/reservation-runner/**/*.rs
 !bounded-contexts/inventory/features/reservations/read-model/reservation-runner/**/Cargo.toml
 !bounded-contexts/inventory/features/reservations/read-model/reservation-runner/**/Cargo.lock
@@ -359,6 +374,9 @@ infrastructure/**/target
 !bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner/**/*.rs
 !bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner/**/Cargo.lock
+!bounded-contexts/marketplace/features/listings/integrations/supply/inventory-supply-runner/**/*.rs
+!bounded-contexts/marketplace/features/listings/integrations/supply/inventory-supply-runner/**/Cargo.toml
+!bounded-contexts/marketplace/features/listings/integrations/supply/inventory-supply-runner/**/Cargo.lock
 !bounded-contexts/marketplace/features/listings/read-model/listing-runner/**/*.rs
 !bounded-contexts/marketplace/features/listings/read-model/listing-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/listings/read-model/listing-runner/**/Cargo.lock
@@ -652,7 +670,9 @@ bounded-contexts/catalog/features/source-observations/read-model/source-observat
 bounded-contexts/channels/features/connections/read-model/connection-runner/**/target
 bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner/**/target
 bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/target
+bounded-contexts/channels/features/listing-composition/integrations/desired-state-runner/**/target
 bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner/**/target
+bounded-contexts/channels/features/order-fulfillment-observations/integrations/observation-retry-runner/**/target
 bounded-contexts/channels/features/order-fulfillment-observations/read-model/item-facts-runner/**/target
 bounded-contexts/channels/features/outbound-sync/read-model/tracking-writeback-runner/**/target
 bounded-contexts/channels/features/tcgplayer-csv/read-model/sync-run-runner/**/target
@@ -695,10 +715,12 @@ bounded-contexts/discovery/support/market-support/market-projection-runner/**/ta
 bounded-contexts/discovery/support/market-support/offer-standing-native/**/target
 bounded-contexts/discovery/support/market-support/offer-standing-runner/**/target
 bounded-contexts/discovery/support/runtime-support/slug-backend/**/target
+bounded-contexts/fulfillment/features/channel-fulfillment/integrations/order-observation-runner/**/target
 bounded-contexts/fulfillment/features/channel-fulfillment/integrations/tracking-outcome-runner/**/target
 bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner/**/target
 bounded-contexts/fulfillment/features/return-shipments/read-model/return-shipment-runner/**/target
 bounded-contexts/fulfillment/features/shipments/integrations/source/fraud-source-runner/**/target
+bounded-contexts/fulfillment/features/shipments/integrations/source/group-admission-runner/**/target
 bounded-contexts/fulfillment/features/shipments/integrations/source/order-source-runner/**/target
 bounded-contexts/fulfillment/features/shipments/read-model/shipment-page-runner/**/target
 bounded-contexts/fulfillment/features/shipments/integrations/source/account-runner/**/target
@@ -724,6 +746,7 @@ bounded-contexts/inventory/features/inventory-items/integrations/catalog/catalog
 bounded-contexts/inventory/features/inventory-items/read-model/item-ledger-runner/**/target
 bounded-contexts/inventory/features/inventory-items/read-model/item-runner/**/target
 bounded-contexts/inventory/features/recovered-items/read-model/recovered-item-runner/**/target
+bounded-contexts/inventory/features/reservations/integrations/order-reservation-runner/**/target
 bounded-contexts/inventory/features/reservations/read-model/reservation-runner/**/target
 bounded-contexts/inventory/features/restock-decisions/integrations/fulfillment-workflow-runner/**/target
 bounded-contexts/inventory/features/restock-decisions/read-model/restock-decision-runner/**/target
@@ -734,6 +757,7 @@ bounded-contexts/marketplace/features/listings/integrations/moderation/listing-m
 bounded-contexts/marketplace/features/listings/integrations/settlement/collections-pause-runner/**/target
 bounded-contexts/marketplace/features/listings/integrations/supply/account-page-runner/**/target
 bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner/**/target
+bounded-contexts/marketplace/features/listings/integrations/supply/inventory-supply-runner/**/target
 bounded-contexts/marketplace/features/listings/read-model/listing-runner/**/target
 bounded-contexts/marketplace/features/offer-payment-authorization/read-model/offer-payment-authorization-runner/**/target
 bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runner/**/target

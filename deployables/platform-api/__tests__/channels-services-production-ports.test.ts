@@ -120,7 +120,13 @@ describe("channels-services-production-ports", () => {
     const channelSaleRecorder = createServices.mock.calls[0]?.[1]?.channelSaleRecorder;
     if (!channelSaleRecorder) throw new Error("Expected the mounted Channels sale recorder port.");
     expect(createServices.mock.calls[0]?.[1]).toMatchObject({
-      channelSkuReads: { noteListed: expect.any(Function), claim: expect.any(Function), record: expect.any(Function) },
+      channelSkuReads: {
+        noteListed: expect.any(Function),
+        claim: expect.any(Function),
+        record: expect.any(Function),
+        products: expect.any(Function),
+        stockCount: expect.any(Function),
+      },
       readInventoryCutoverHold: expect.any(Function),
     });
     expect(bindRecorder).not.toHaveBeenCalled();

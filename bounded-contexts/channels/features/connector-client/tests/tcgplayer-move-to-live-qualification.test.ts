@@ -244,11 +244,13 @@ describe("Live move readback verdict", () => {
     rows: ReturnType<typeof row>[],
     sales: ReadonlyMap<string, number> | null = null,
     auth: typeof authority | Record<string, unknown> = authority,
+    acknowledged = false,
   ) =>
     deriveTcgplayerLiveMoveReadbackVerdict({
       expected: deriveTcgplayerLiveMoveExpectedState(members)!,
       post: { kind: "read", rows },
       sales,
+      acknowledged,
       authority: auth as typeof authority,
     });
 
@@ -300,6 +302,16 @@ describe("Live move readback verdict", () => {
     expect(isTcgplayerLiveMoveReadbackVerdict(result)).toBe(true);
   });
 
+  it("proves an acknowledged lowering at the same price once Live shows exactly the target", () => {
+    const lowering = [member(1, [3, 100], [1, 100])];
+    const judge = (rows: ReturnType<typeof row>[]) => verdict(lowering, rows, null, authority, true);
+    expect(judge([row(1, 1, 100)])).toMatchObject({ kind: "applied" });
+    // The acknowledgement accounts for no sale, and Live is still what decides.
+    expect(judge([row(1, 0, 100)])).toMatchObject({ reason: "sales-unaccounted" });
+    expect(judge([row(1, 3, 100)])).toMatchObject({ reason: "quantity-mismatch" });
+    expect(judge([row(1, 1, 150)])).toMatchObject({ reason: "price-mismatch" });
+  });
+
   it("never proves a move from another authority or an unread export", () => {
     const members = [member(1, [1, 100], [3, 100])];
     for (const auth of [
@@ -315,6 +327,7 @@ describe("Live move readback verdict", () => {
           expected: deriveTcgplayerLiveMoveExpectedState(members)!,
           post: { kind: "unread", reason },
           sales: null,
+          acknowledged: true,
           authority,
         }),
       ).toMatchObject({ kind: "outcome-unknown", reason });

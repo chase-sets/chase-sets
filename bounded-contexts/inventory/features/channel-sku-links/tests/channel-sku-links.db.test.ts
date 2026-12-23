@@ -517,6 +517,15 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
         ],
       },
     ]);
+    // The reopened SKU names nothing until it is matched again; the matched one names its product for its seller only.
+    const product = { catalogItemId: "cat_eevee", productId: "cat_eevee::dim_condition:opt_nm|dim_printing:opt_holo" };
+    const products = [product, { catalogItemId: "cat_eevee", productId: "cat_eevee::other" }];
+    const { condition, printing, language } = facts("7001002");
+    expect(await service.readMatchedNames({ accountId: "acc_seller", products })).toEqual([
+      { ...product, condition, printing, language },
+    ]);
+    expect(await service.readMatchedNames({ accountId: "acc_other", products })).toEqual([]);
+    expect(await service.readMatchedNames({ accountId: "acc_seller", products: [] })).toEqual([]);
   });
 
   it("retries incomplete work after a backoff and after a lapsed lease", async () => {
@@ -710,6 +719,22 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     expect(
       (await service.readMatchedProducts({ accountId: "acc_seller", skuIds: skus })).map((row) => row.skuId).sort(),
     ).toEqual(["7001001", "7001002"]);
+    // An ignored SKU is settled as none; one Catalog can't place yet is left out, so nothing is undone for it.
+    const decided = await service.readDecidedProducts({ accountId: "acc_seller", skuIds: [...skus, "9999999"] });
+    const matched = await service.readMatchedProducts({ accountId: "acc_seller", skuIds: skus });
+    expect(new Map(decided.map((row) => [row.skuId, row.product]))).toEqual(
+      new Map<string, unknown>([
+        ...matched.map(
+          (row) =>
+            [row.skuId, { catalogItemId: row.catalogItemId, selectedOptions: row.selectedOptions }] as [
+              string,
+              unknown,
+            ],
+        ),
+        [ignoredItem.skuId, null],
+      ]),
+    );
+    expect(await service.readDecidedProducts({ accountId: "acc_other", skuIds: skus })).toEqual([]);
   });
 
   it("keeps links account scoped and drops results for changed or unknown evidence", async () => {
@@ -1006,14 +1031,24 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
         }),
       ).toEqual({ kind: "saved", revision: 2, moved: 0 });
       expect(await service.readMatchedProducts({ accountId: "acc_seller", skuIds: skus })).toEqual([]);
-      // Enriched again against the foil variant, the Normal SKUs are held out.
-      expect((await enrichDue(service)).counts).toMatchObject({ matched: 0, excluded: 3 });
+      // Their facts are known, so nothing is read from TCGplayer again to match them.
+      expect(await claimAll()).toEqual([]);
+      expect(await service.hasEnrichmentWork({ accountId: "acc_seller" })).toBe(false);
+      expect((await service.readReview({ accountId: "acc_seller" })).counts).toMatchObject({
+        matching: 3,
+        excluded: 0,
+      });
+      // Matched again against the foil variant, the Normal SKUs are held out.
+      expect(await service.rematchKnownFacts()).toBe(3);
+      expect((await service.readReview({ accountId: "acc_seller" })).counts).toMatchObject({ matched: 0, excluded: 3 });
 
       // An unchanged variant reopens nothing; Catalog correcting it back matches them again.
       await setCardVariant("Standard Set Foil");
-      expect(await claimAll()).toEqual([]);
+      expect(await service.rematchKnownFacts()).toBe(0);
       await setCardVariant("Standard Set");
-      expect((await enrichDue(service)).counts).toMatchObject({ matched: 3, excluded: 0 });
+      expect(await service.rematchKnownFacts()).toBe(3);
+      expect((await service.readReview({ accountId: "acc_seller" })).counts).toMatchObject({ matched: 3, excluded: 0 });
+      expect(await claimAll()).toEqual([]);
       expect(await service.readMatchedProducts({ accountId: "acc_seller", skuIds: skus })).toHaveLength(3);
     });
 
@@ -1043,8 +1078,88 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
         stale: 3,
       });
       // With no variant nothing proves the Normal printing: each SKU asks the seller instead.
-      expect((await enrichDue(service)).counts).toMatchObject({ matched: 0, needsYou: 3 });
+      expect(await service.rematchKnownFacts()).toBe(3);
+      expect((await service.readReview({ accountId: "acc_seller" })).counts).toMatchObject({ matched: 0, needsYou: 3 });
       expect(await service.readMatchedProducts({ accountId: "acc_seller", skuIds: skus })).toEqual([]);
+    });
+
+    it("matches SKUs a raw answer reopens from the facts already read, without reading them again", async () => {
+      const service = links();
+      await setCardVariant(null);
+      await listAndEnrich(service);
+      // Nothing proves the printing, so the held SKUs have no raw Product to become.
+      expect(await linkRow("7002001")).toMatchObject({ reason: "confirm-raw-listings", raw_candidate: null });
+      expect(
+        await service.setFormAssertion({
+          accountId: "acc_seller",
+          actorId: "usr_1",
+          assertion: "all-raw",
+          revision: 1,
+        }),
+      ).toEqual({ kind: "saved", revision: 2, moved: 3 });
+      expect(await claimAll()).toEqual([]);
+      expect((await service.readReview({ accountId: "acc_seller" })).counts).toMatchObject({
+        matching: 3,
+        excluded: 0,
+      });
+      // A SKU set aside meanwhile waits until the seller includes it again.
+      const revision = async (skuId: string) =>
+        Number(
+          (
+            await pools.inventory.query<{ revision: string }>(
+              "SELECT revision FROM inventory_channel_sku_links WHERE account_id = 'acc_seller' AND sku_id = $1",
+              [skuId],
+            )
+          ).rows[0]!.revision,
+        );
+      const ignore = async (ignored: boolean) =>
+        service.setIgnored({
+          accountId: "acc_seller",
+          skuId: "7002003",
+          revision: await revision("7002003"),
+          ignored,
+        });
+      expect(await ignore(true)).toMatchObject({ kind: "saved" });
+      expect(await service.rematchKnownFacts()).toBe(2);
+      expect(await service.rematchKnownFacts()).toBe(0);
+      expect(await ignore(false)).toMatchObject({ kind: "saved" });
+      expect(await service.rematchKnownFacts()).toBe(1);
+      expect((await service.readReview({ accountId: "acc_seller" })).counts).toMatchObject({
+        needsYou: 3,
+        matching: 0,
+      });
+      expect(await linkRow("7002001")).toMatchObject({ state: "needs-you", reason: "choose-printing" });
+    });
+
+    it("reads a SKU again when its stored facts are unreadable, and one failure keeps no other SKU waiting", async () => {
+      const service = links();
+      await listAndEnrich(service);
+      await setCardVariant("Standard Set Foil");
+      await pools.inventory.query(
+        `UPDATE inventory_channel_sku_links SET facts = '{"skuId":"7002002"}'::jsonb WHERE sku_id = '7002002'`,
+      );
+      const catalogItems = createInventoryCatalogItemRuntime({ db: pools.inventory } as never);
+      const failing = createInventoryChannelSkuLinkRuntime({
+        db: pools.inventory,
+        catalogItems: {
+          getCatalogItem: catalogItems.getCatalogItem,
+          getExternalCatalogItemReference: catalogItems.getExternalCatalogItemReference,
+          getExternalProductReference: async (provider, key) => {
+            if (key === "sku:7002001") throw new Error("synthetic catalog failure");
+            return catalogItems.getExternalProductReference(provider, key);
+          },
+        },
+        now,
+      });
+      await expect(failing.rematchKnownFacts()).rejects.toThrow("synthetic catalog failure");
+      expect(await linkRow("7002001")).toMatchObject({ state: "matching" });
+      expect(await linkRow("7002003")).toMatchObject({ state: "excluded" });
+      expect((await claimAll()).map((work) => work.skuId)).toEqual(["7002002"]);
+      // The failed SKU is leased, then due again by itself.
+      expect(await service.rematchKnownFacts()).toBe(0);
+      clock += 601_000;
+      expect(await service.rematchKnownFacts()).toBe(1);
+      expect(await linkRow("7002001")).toMatchObject({ state: "excluded" });
     });
 
     it("holds every SKU on one question until the seller says their listings are raw cards", async () => {

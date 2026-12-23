@@ -649,6 +649,25 @@ describe("ordering order domain", () => {
     expect(releaseAgain(released.reduce(evolveOrderingOrder, cancelled))).toEqual([]);
   });
 
+  it("records nothing when Inventory releases a hold a cancelled order never recorded", () => {
+    const release = (state: OrderingOrderState) =>
+      decideOrderingOrder(state, {
+        type: "RecordReservationReleased",
+        reservationRequestId: "rsv_1",
+        holdId: "hld_1",
+        releasedAt: "2026-04-02T00:00:00.000Z",
+      });
+    const pending = pendingReservationState();
+    const cancelled = decideOrderingOrder(pending, {
+      type: "CancelOrder",
+      cancelledAt: "2026-04-01T00:00:00.000Z",
+      reason: "buyer-cancelled",
+    }).reduce(evolveOrderingOrder, pending);
+
+    expect(release(cancelled)).toEqual([]);
+    expect(() => release(pending)).toThrow("Only confirmed reservation requests can be released.");
+  });
+
   it("still waits for the other reservations when the first is confirmed again", () => {
     const command = createOrderCommand("cart-checkout");
     const created = decideOrderingOrder(initialOrderingOrderState, {

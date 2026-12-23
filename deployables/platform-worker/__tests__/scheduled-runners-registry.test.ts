@@ -32,6 +32,11 @@ const ebayOrdersRunner = {
   lease: "job:channels-ebay-orders",
   intervalMs: 60_000,
 };
+const supportReturnLabelRunner = {
+  name: "fulfillment.support-return-labels",
+  lease: "job:fulfillment.support-return-labels",
+  intervalMs: 5_000,
+};
 type RunnerCensus = Record<
   keyof (typeof baseline.profiles)["proof:enabled"],
   { name: string; lease: string; intervalMs: number | null }[]
@@ -45,6 +50,11 @@ function expectedCensus(profile: "landing" | "proof" | "public", enabled = true)
       intervalMs: null,
     });
   if (profile !== "landing") {
+    expected["inventory-jobs"].push({
+      name: "job:inventory.channel-sku-rematch.lane-1",
+      lease: "job:job:inventory.channel-sku-rematch.lane-1",
+      intervalMs: null,
+    });
     expected.jobs.push({
       name: "job:channels.ebay-listing-checks.lane-1",
       lease: "job:job:channels.ebay-listing-checks.lane-1",
@@ -56,6 +66,10 @@ function expectedCensus(profile: "landing" | "proof" | "public", enabled = true)
     expected.scheduled.splice(setupPredecessor + 1, 0, sellerSetupRunner);
     const ordersPredecessor = expected.scheduled.findIndex(({ name }) => name === "channels-tcgplayer-orders");
     expected.scheduled.splice(ordersPredecessor + 1, 0, ebayOrdersRunner);
+    const labelsPredecessor = expected.scheduled.findIndex(
+      ({ name }) => name === "fulfillment.return-label-purchase-reconciliation",
+    );
+    expected.scheduled.splice(labelsPredecessor + 1, 0, supportReturnLabelRunner);
     const afterRollups = expected.scheduled.findIndex(({ name }) => name === "pricing.market-rollups-closer") + 1;
     if (afterRollups) expected.scheduled.splice(afterRollups, 0, recoveryRunner);
     else {
@@ -75,6 +89,7 @@ async function census(input: ReturnType<typeof censusInput>, entries: Registry =
   expectedIntervals.add(recoveryRunner.name);
   expectedIntervals.add(sellerSetupRunner.name);
   expectedIntervals.add(ebayOrdersRunner.name);
+  expectedIntervals.add(supportReturnLabelRunner.name);
   for (const runner of groups.scheduled) if (expectedIntervals.has(runner.name)) await runner.runOnce();
   const schedules = new Map(input.claims.map((claim) => [claim.runnerName, claim.intervalMs]));
   for (const entry of entries)

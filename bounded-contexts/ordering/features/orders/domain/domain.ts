@@ -984,6 +984,16 @@ export const decideOrderingOrder: AggregateDecider<OrderingOrderState, OrderingO
       ) {
         return [];
       }
+      // Cancelling ignores a confirmation still on its way, so Inventory can release
+      // a hold this order never recorded.
+      if (
+        state.status === "cancelled" &&
+        state.reservationRequests.some(
+          (request) => request.reservationRequestId === command.reservationRequestId && request.status === "pending",
+        )
+      ) {
+        return [];
+      }
       const updated = updateReservationRequest(state, command.reservationRequestId, (request) => {
         assert(request.status === "confirmed", "Only confirmed reservation requests can be released.");
         assert(request.holdId === holdId, "Reservation release must reference the confirmed hold id.");

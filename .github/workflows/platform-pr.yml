@@ -112,36 +112,16 @@ jobs:
 
       - name: Resolve changed surface
         id: scope
+        env:
+          CHANGE_SCOPE_EVENT_NAME: ${{ github.event_name }}
+          CHANGE_SCOPE_PR_BASE: ${{ github.event.pull_request.base.sha }}
+          CHANGE_SCOPE_MERGE_BASE: ${{ github.event.merge_group.base_sha }}
+          CHANGE_SCOPE_MERGE_HEAD: ${{ github.event.merge_group.head_sha }}
+          CHANGE_SCOPE_BEFORE: ${{ github.event.before }}
+          CHANGE_SCOPE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            base="${{ github.event.pull_request.base.sha }}"
-            head="${{ github.sha }}"
-          elif [ "${{ github.event_name }}" = "merge_group" ]; then
-            base="${{ github.event.merge_group.base_sha }}"
-            head="${{ github.event.merge_group.head_sha }}"
-          else
-            base="${{ github.event.before }}"
-            head="${{ github.sha }}"
-          fi
-
-          if [ -z "$head" ]; then
-            head="${{ github.sha }}"
-          fi
-          if [ -z "$base" ]; then
-            base="$(git rev-parse origin/main)"
-          fi
-
-          if [[ "$base" =~ ^0+$ ]]; then
-            base="$(git rev-list --max-parents=0 "$head")"
-          fi
-
-          first_parent=""
-          if [ "${{ github.event_name }}" = "pull_request" ] || [ "${{ github.event_name }}" = "merge_group" ]; then
-            first_parent="--first-parent"
-          fi
-
-          node ./scripts/change-scope.mjs github-output --base="${base}" --head="${head}" $first_parent
+          node ./scripts/change-scope.mjs hosted-github-output
 
       - name: Select Discovery suggestion parity
         id: discovery-parity
@@ -537,7 +517,9 @@ jobs:
 
       - name: Test Discovery's Rust suggestion parity
         if: matrix.db-workspace-group == 'discovery-parity'
-        timeout-minutes: 20
+        # Keep a hung git dependency fetch from consuming the whole DB job and
+        # delaying the merge group. The job-level timeout remains the final cap.
+        timeout-minutes: 15
         env:
           CHANGED_FILES_JSON: ${{ needs['change-scope'].outputs.changed_files_json }}
           # Keep a transient git-host outage from consuming the merge-group budget.
@@ -1285,6 +1267,7 @@ jobs:
           DIGITALOCEAN_REGISTRY_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN || secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           NODE_OPTIONS: --no-deprecation
         with:
+          version: 2.19.0
           token: ${{ env.DIGITALOCEAN_REGISTRY_TOKEN }}
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
@@ -2191,6 +2174,7 @@ jobs:
         env:
           NODE_OPTIONS: --no-deprecation
         with:
+          version: 2.19.0
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0

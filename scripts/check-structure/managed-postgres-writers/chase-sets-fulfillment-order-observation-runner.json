@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/fulfillment/features/channel-fulfillment/integrations/order-observation-runner",
+  "holds": "Binds Fulfillment's channel order observations to the shared runner, which appends each order's Channel Fulfillment Record, and reads the policy, measures and locations its package is planned from on the shared runner's read-only sessions.",
+  "manifest": "b3a7273c7d406b46f5243baa0984b6a93ad6932309974d8327d661361457ff29",
+  "consumers": {
+    "examples/fulfillment_order_observation_runner_parity.rs": "ed9551bdc7a247e85600d2c63ff1882fe4b153e0fee1fd49a319e175e65a66d9",
+    "src/lib.rs": "e4ea89804bc6f0861534eb9cef76b567f5a9f1a90569c71a857b066ae9614e54",
+    "src/package_plan.rs": "c1b86ff244341c4bb29eb3f14fa81ad2c328c55761804b9abdf0d40b56e64739",
+    "src/postgres.rs": "b066c91e381a40e44a71b5d3454863882c847d3058743ed7a4a9e62681b2386e",
+    "src/tests.rs": "b7d4314b3e3b9bda330a8798a5f4207652b16ff1e9a1800c8661d9ecc41f5a61"
+  }
+}

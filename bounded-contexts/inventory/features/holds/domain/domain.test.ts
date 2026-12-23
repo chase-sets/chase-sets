@@ -160,6 +160,29 @@ describe("inventory holds", () => {
     });
   });
 
+  it("refuses a cancelled checkout's release once the hold belongs to an order", () => {
+    const placedState = checkoutHoldState();
+    const release = (state: typeof placedState, releaseReason: "checkout-cancelled" | "order-cancelled") =>
+      decideInventoryHold(state, {
+        type: "ReleaseInventoryHold",
+        releasedAt: "2026-04-29T00:06:00.000Z",
+        releaseReason,
+      });
+    const [converted] = decideInventoryHold(placedState, {
+      type: "ConvertInventoryHold",
+      convertedAt: "2026-04-29T00:05:00.000Z",
+      orderId: "ord_1" as never,
+      reservationRequestId: "rsv_1" as never,
+    });
+    const orderState = evolveInventoryHold(placedState, converted!);
+
+    expect(release(placedState, "checkout-cancelled")).toHaveLength(1);
+    expect(() => release(orderState, "checkout-cancelled")).toThrow(
+      "Only checkout inventory holds can be released by a cancelled checkout.",
+    );
+    expect(release(orderState, "order-cancelled")).toHaveLength(1);
+  });
+
   it("expires checkout holds only after their expiry time", () => {
     const placedState = checkoutHoldState();
 

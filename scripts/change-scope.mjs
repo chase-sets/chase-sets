@@ -281,7 +281,9 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/channels/features/connections/read-model/connection-runner",
   "bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner",
   "bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner",
+  "bounded-contexts/channels/features/listing-composition/integrations/desired-state-runner",
   "bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner",
+  "bounded-contexts/channels/features/order-fulfillment-observations/integrations/observation-retry-runner",
   "bounded-contexts/channels/features/order-fulfillment-observations/read-model/item-facts-runner",
   "bounded-contexts/channels/features/outbound-sync/read-model/tracking-writeback-runner",
   "bounded-contexts/channels/features/tcgplayer-csv/read-model/sync-run-runner",
@@ -324,10 +326,12 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/discovery/support/market-support/offer-standing-native",
   "bounded-contexts/discovery/support/market-support/offer-standing-runner",
   "bounded-contexts/discovery/support/runtime-support/slug-backend",
+  "bounded-contexts/fulfillment/features/channel-fulfillment/integrations/order-observation-runner",
   "bounded-contexts/fulfillment/features/channel-fulfillment/integrations/tracking-outcome-runner",
   "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner",
   "bounded-contexts/fulfillment/features/return-shipments/read-model/return-shipment-runner",
   "bounded-contexts/fulfillment/features/shipments/integrations/source/fraud-source-runner",
+  "bounded-contexts/fulfillment/features/shipments/integrations/source/group-admission-runner",
   "bounded-contexts/fulfillment/features/shipments/integrations/source/order-source-runner",
   "bounded-contexts/fulfillment/features/shipments/read-model/shipment-page-runner",
   "bounded-contexts/fulfillment/features/shipments/integrations/source/account-runner",
@@ -353,6 +357,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/inventory/features/inventory-items/read-model/item-ledger-runner",
   "bounded-contexts/inventory/features/inventory-items/read-model/item-runner",
   "bounded-contexts/inventory/features/recovered-items/read-model/recovered-item-runner",
+  "bounded-contexts/inventory/features/reservations/integrations/order-reservation-runner",
   "bounded-contexts/inventory/features/reservations/read-model/reservation-runner",
   "bounded-contexts/inventory/features/restock-decisions/integrations/fulfillment-workflow-runner",
   "bounded-contexts/inventory/features/restock-decisions/read-model/restock-decision-runner",
@@ -363,6 +368,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/marketplace/features/listings/integrations/settlement/collections-pause-runner",
   "bounded-contexts/marketplace/features/listings/integrations/supply/account-page-runner",
   "bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner",
+  "bounded-contexts/marketplace/features/listings/integrations/supply/inventory-supply-runner",
   "bounded-contexts/marketplace/features/listings/read-model/listing-runner",
   "bounded-contexts/marketplace/features/offer-payment-authorization/read-model/offer-payment-authorization-runner",
   "bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runner",
@@ -1224,13 +1230,42 @@ function parseArgs(argv) {
     }
   }
 
-  if (!options.base || !options.head) {
+  if (command !== "hosted-github-output" && (!options.base || !options.head)) {
     throw new Error(
       "Usage: node ./scripts/change-scope.mjs <json|github-output> --base=<commit> --head=<commit> [--first-parent] [--output=<path>]",
     );
   }
 
   return { command, options };
+}
+
+export function resolveHostedChangeScopeArgs({
+  eventName,
+  pullRequestBase,
+  mergeGroupBase,
+  mergeGroupHead,
+  before,
+  sha,
+  execGit = (args) => execFileSync("git", args, { encoding: "utf8" }).trim(),
+}) {
+  let base;
+  let head;
+  if (eventName === "pull_request") {
+    base = pullRequestBase;
+    head = sha;
+  } else if (eventName === "merge_group") {
+    base = mergeGroupBase;
+    head = mergeGroupHead;
+  } else {
+    base = before;
+    head = sha;
+  }
+
+  if (!head) head = sha;
+  if (!base) base = execGit(["rev-parse", "origin/main"]);
+  if (/^0+$/.test(base)) base = execGit(["rev-list", "--max-parents=0", head]);
+
+  return { base, head, firstParent: eventName === "pull_request" || eventName === "merge_group" };
 }
 
 export function toOutputMap(scope) {
@@ -1279,8 +1314,19 @@ function writeGithubOutputs(outputPath, scope) {
 
 function main() {
   const { command, options } = parseArgs(process.argv.slice(2));
-  const { scope, fallbackReason } = resolveChangeScope(options.base, options.head, {
-    firstParent: options.firstParent,
+  const resolved =
+    command === "hosted-github-output"
+      ? resolveHostedChangeScopeArgs({
+          eventName: process.env.CHANGE_SCOPE_EVENT_NAME,
+          pullRequestBase: process.env.CHANGE_SCOPE_PR_BASE,
+          mergeGroupBase: process.env.CHANGE_SCOPE_MERGE_BASE,
+          mergeGroupHead: process.env.CHANGE_SCOPE_MERGE_HEAD,
+          before: process.env.CHANGE_SCOPE_BEFORE,
+          sha: process.env.CHANGE_SCOPE_SHA,
+        })
+      : options;
+  const { scope, fallbackReason } = resolveChangeScope(resolved.base, resolved.head, {
+    firstParent: resolved.firstParent,
     baseDir: repoRoot,
   });
   if (fallbackReason) {
@@ -1292,7 +1338,7 @@ function main() {
     return;
   }
 
-  if (command === "github-output") {
+  if (command === "github-output" || command === "hosted-github-output") {
     const outputPath = options.output ?? process.env.GITHUB_OUTPUT;
     if (!outputPath) {
       throw new Error("GITHUB_OUTPUT is not set. Pass --output=<path> when running outside GitHub Actions.");

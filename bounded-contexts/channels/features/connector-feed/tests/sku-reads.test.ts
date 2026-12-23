@@ -179,6 +179,8 @@ function harness(options: HarnessOptions = {}) {
     linked: vi.fn<ChannelSkuReadPort["linked"]>().mockResolvedValue(true),
     claim: vi.fn<ChannelSkuReadPort["claim"]>().mockResolvedValue([]),
     record: vi.fn<ChannelSkuReadPort["record"]>().mockResolvedValue({}),
+    products: vi.fn<ChannelSkuReadPort["products"]>().mockResolvedValue([]),
+    stockCount: vi.fn<ChannelSkuReadPort["stockCount"]>().mockResolvedValue(null),
   };
   const services = createConnectorTransport({
     db,
@@ -384,9 +386,16 @@ describe("connector SKU reads", () => {
     expect(former.port.claim).not.toHaveBeenCalled();
     const failing = harness();
     failing.port.claim.mockRejectedValueOnce(new Error("inventory down"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const claimed = await failing.services.claim(failing.input, granted, failing.identify, true);
     expect(claimed).toMatchObject({ reservation: null });
     expect(claimed).not.toHaveProperty("skuReads");
+    expect(warn).toHaveBeenCalledExactlyOnceWith("[channels] a connector claim went without its SKU reads", {
+      connectionId: failing.input.connectionId,
+      access: "granted",
+      error: "inventory down",
+    });
+    warn.mockRestore();
   });
 
   it("puts the work or the access request on the claim response headers", async () => {

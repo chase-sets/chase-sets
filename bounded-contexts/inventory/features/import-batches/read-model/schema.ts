@@ -324,6 +324,15 @@ export const inventoryImportBatchSchemaMigrations: readonly BcSchemaMigration[] 
     ],
   },
   {
+    migrationId: "20261228_inventory_import_committed_item",
+    description: "Find the import rows that set an item's stock, to tell when it was last counted.",
+    statements: [
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS inventory_import_batch_rows_committed_item_idx
+  ON inventory_import_batch_rows (committed_inventory_item_id)
+  WHERE committed_inventory_item_id IS NOT NULL`,
+    ],
+  },
+  {
     migrationId: "20260908_inventory_import_acquisition_occurrence",
     description: "Preserve import-supplied acquisition occurrence through staged Inventory rows.",
     statements: [

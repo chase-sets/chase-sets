@@ -235,7 +235,7 @@ pub const REOPEN: &str = r#"WITH fenced AS MATERIALIZED (
        FOR UPDATE OF fence
      )
      UPDATE inventory_channel_sku_links AS link SET
-       state = 'matching', reason = NULL, facts = NULL, catalog_item_id = NULL, dimension_id = NULL,
+       state = 'matching', reason = NULL, catalog_item_id = NULL, dimension_id = NULL,
        question_options = '[]'::jsonb, selected_options = '[]'::jsonb, product_id = NULL,
        seller_selection = '[]'::jsonb, form_evidence = NULL, raw_candidate = NULL,
        attempts = 0, claim_generation = link.claim_generation + 1,

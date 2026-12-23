@@ -53,6 +53,7 @@ export type {
  * capability; Ordering never imports Inventory code.
  */
 export {
+  createInventoryChannelSkuNameReader,
   createInventoryChannelSkuReadPort,
   createInventoryConnectorShadowImportPort,
   createInventoryExternalChannelSaleRecorderForPool,
@@ -93,6 +94,7 @@ export { inventorySeedIds } from "./support/seed-support/ids";
 export { createInventoryRepresentativeSeedServices } from "./support/seed-support/representative-services";
 
 export {
+  createInventoryChannelSkuRematchRunners,
   createInventoryProductResolutionMaintenanceRunners,
   createInventoryJobRunners,
   type InventoryJobRunnerConfig,

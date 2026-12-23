@@ -4,8 +4,12 @@ import {
   stagedImportMaxBatchRows,
 } from "../../connector-feed/domain/staged-import-dispatch-policy";
 import {
+  decodeStagedLeftovers,
   decodeStagedLiveBasis,
+  isStagedLeftover,
   stagedLiveBasisMaxEncodedBytes,
+  stagedPendingOf,
+  type StagedLeftover,
   type StagedLiveBasis,
 } from "../../connector-feed/domain/staged-live-basis";
 import type { ChannelListingDelistDirective } from "../../listing-composition/domain/contracts";
@@ -62,7 +66,9 @@ export type StagedBasisRun = Readonly<{
   members: readonly (Target &
     Readonly<{
       externalKey: string;
+      /** What Live holds: the Staged total less the quantity still pending in the member's Staged row. */
       basisTotalQuantity: number;
+      /** The price the Staged row shows, or Live's for a member Staged does not hold. */
       basisPriceAmountMinor: number;
       csvRow: Readonly<Record<string, string>> | null;
     }>)[];
@@ -73,6 +79,22 @@ export type StagedBasisRun = Readonly<{
    * with exactly the composed change, after it. Like `seller`, it is not part of the batch digest the server binds.
    */
   absentFromStaged: readonly string[];
+}>;
+
+/** How a composed member's Staged row must read before the write: its total includes what already waits in it. */
+export function stagedRowBasisOf(member: StagedBasisRun["members"][number]) {
+  const pending = stagedPendingOf(member) ?? 0;
+  return {
+    basisTotalQuantity: member.basisTotalQuantity + pending,
+    basisPriceAmountMinor: member.basisPriceAmountMinor,
+    ...(pending === 0 ? {} : { basisPendingAddToQuantity: pending }),
+  };
+}
+
+type MemberBasis = Readonly<{
+  basis: StagedLiveBasis;
+  chaseSetsPriceAmountMinor: number | null;
+  leftovers: readonly StagedLeftover[];
 }>;
 
 type Held = Readonly<{
@@ -127,7 +149,11 @@ async function boundedText(response: Response, maxBytes: number): Promise<string
 async function current(ports: Ports) {
   const { reservation, members } = ports.unit;
   const requestNonce = crypto.randomUUID().replaceAll("-", "");
-  const query = new URLSearchParams({ reservationId: reservation.reservationId, requestNonce, basis: "sparse-staged" });
+  const query = new URLSearchParams({
+    reservationId: reservation.reservationId,
+    requestNonce,
+    basis: "staged-leftovers",
+  });
   const response = await ports.request(
     new Request(`${ports.platformOrigin}/channel-connector/oauth/tcgplayer-staged-import-dispatch-policy?${query}`, {
       redirect: "error",
@@ -165,7 +191,7 @@ async function current(ports: Ports) {
   if (members.length > body.maxRows) return held("batch");
   if (!Array.isArray(body.members) || body.members.length !== members.length) return changed();
   const targets: Target[] = [];
-  const live = new Map<string, Readonly<{ basis: StagedLiveBasis; chaseSetsPriceAmountMinor: number | null }>>();
+  const live = new Map<string, MemberBasis>();
   const links = new Map<string, string>();
   const unlinked: string[] = [];
   const invalid: string[] = [];
@@ -184,13 +210,16 @@ async function current(ports: Ports) {
       "current",
       "liveBasis",
       "chaseSetsPriceAmountMinor",
+      "stagedLeftovers",
     ]);
     const member = members.find((item) => item.operationId === row.operationId);
     const own = row.chaseSetsPriceAmountMinor;
     if (own !== null && !(typeof own === "number" && Number.isSafeInteger(own) && own >= 0)) return changed();
     let basis: StagedLiveBasis;
+    let leftovers: readonly StagedLeftover[];
     try {
       basis = decodeStagedLiveBasis(row.liveBasis);
+      leftovers = decodeStagedLeftovers(row.stagedLeftovers);
     } catch {
       return changed();
     }
@@ -209,7 +238,7 @@ async function current(ports: Ports) {
       return changed();
     if (seen.has(member.operationId)) return changed();
     seen.add(member.operationId);
-    live.set(member.operationId, { basis, chaseSetsPriceAmountMinor: own as number | null });
+    live.set(member.operationId, { basis, chaseSetsPriceAmountMinor: own as number | null, leftovers });
     if (row.externalListingId === null) {
       unlinked.push(member.operationId);
       continue;
@@ -360,22 +389,29 @@ type StagedListing = Readonly<{
 
 /**
  * Why a member that TCGplayer's sparse Staged list already holds cannot be composed, or null when its staged row
- * may be replaced. A row is someone else's pending change when it carries a quantity delta, or a price that is
+ * may be replaced. A row that reads exactly as one of Chase Sets' own unfinished uploads left it is Chase Sets' to
+ * finish. Any other row is someone else's pending change when it carries a quantity delta, or a price that is
  * neither Live's (from a fresh stored Live export) nor the price Chase Sets itself last proved for the listing.
  * Without a fresh Live export such a price cannot be told apart from a foreign edit, so the member waits for one.
  *
  * After a Move to Live the moved row leaves Staged, as the recorded qualification's `stagedAfterMove` states, so
  * the member is absent and its Live basis waits for an export captured after the move. Chase Sets' own proven price
  * still has to be accepted for a row whose upload was proven in Staged and then not moved.
- * Issue: https://github.com/chase-sets/chase-sets/issues/12495
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12495, https://github.com/chase-sets/chase-sets/issues/13387
  */
 function foreignPending(
   staged: StagedListing,
-  live: StagedLiveBasis,
-  chaseSetsPriceAmountMinor: number | null,
+  { basis: live, chaseSetsPriceAmountMinor, leftovers }: MemberBasis,
 ): StagedHoldReason | null {
-  if (staged.pendingQuantityDelta !== 0) return "pending";
-  if (staged.priceAmountMinor === null) return "invalid";
+  const { pendingQuantityDelta, priceAmountMinor } = staged;
+  if (
+    priceAmountMinor !== null &&
+    isStagedLeftover(leftovers, { addToQuantity: pendingQuantityDelta, priceAmountMinor }) &&
+    staged.totalQuantity >= pendingQuantityDelta
+  )
+    return null;
+  if (pendingQuantityDelta !== 0) return "pending";
+  if (priceAmountMinor === null) return "invalid";
   if (chaseSetsPriceAmountMinor !== null && staged.priceAmountMinor === chaseSetsPriceAmountMinor) return null;
   if (live.state === "fresh") return live.priceAmountMinor === staged.priceAmountMinor ? null : "pending";
   // Staged holds the listing while Live does not: a staged change Chase Sets did not make.
@@ -422,12 +458,14 @@ async function compose(
     const staged = links.get(target.externalListingId);
     let row: Readonly<{
       externalKey: string;
+      /** The total an upload adds to: the Staged row's, or Live's when Staged does not hold the member. */
       totalQuantity: number;
+      pendingQuantityDelta: number;
       priceAmountMinor: number;
       referenceColumns: Readonly<Record<string, string>>;
     }>;
     if (staged) {
-      const reason = foreignPending(staged, live.basis, live.chaseSetsPriceAmountMinor);
+      const reason = foreignPending(staged, live);
       if (reason || staged.priceAmountMinor === null) {
         memberReasons.set(target.operationId, reason ?? "invalid");
         continue;
@@ -461,11 +499,24 @@ async function compose(
       row = {
         externalKey,
         totalQuantity: basis.totalQuantity,
+        pendingQuantityDelta: 0,
         priceAmountMinor: basis.priceAmountMinor,
         referenceColumns: { ...shaped.sellerColumns, ...shaped.marketColumns },
       };
       absentFromStaged.push(target.operationId);
     }
+    const unchanged =
+      row.pendingQuantityDelta === 0 &&
+      row.totalQuantity === target.targetQuantity &&
+      row.priceAmountMinor === target.targetPriceAmountMinor;
+    // A Staged row equal to the target is done only when Live shows the price too; otherwise it still has to be moved.
+    if (staged && unchanged && live.basis.state === "stale") {
+      memberReasons.set(target.operationId, "liveSnapshot");
+      continue;
+    }
+    const satisfied =
+      unchanged &&
+      (!staged || (live.basis.state === "fresh" && live.basis.priceAmountMinor === target.targetPriceAmountMinor));
     const csvRow = {
       ...row.referenceColumns,
       "Add to Quantity": String(target.targetQuantity - row.totalQuantity),
@@ -473,13 +524,17 @@ async function compose(
     };
     const before = {
       externalKey: row.externalKey,
-      basisTotalQuantity: row.totalQuantity,
+      basisTotalQuantity: row.totalQuantity - row.pendingQuantityDelta,
       basisPriceAmountMinor: row.priceAmountMinor,
     };
-    projections.push({ ...before, ...(staged ? {} : { basisAbsentFromStaged: true as const }), csvRow });
-    const satisfied =
-      row.totalQuantity === target.targetQuantity && row.priceAmountMinor === target.targetPriceAmountMinor;
-    members.push({ ...target, ...before, csvRow: satisfied ? null : csvRow });
+    const member = { ...target, ...before, csvRow: satisfied ? null : csvRow };
+    projections.push({
+      externalKey: row.externalKey,
+      ...stagedRowBasisOf({ ...member, csvRow }),
+      ...(staged ? {} : { basisAbsentFromStaged: true as const }),
+      csvRow,
+    });
+    members.push(member);
   }
   const firstReason = memberReasons.values().next().value;
   if (firstReason) return { ...held(firstReason, [...memberReasons.keys()]), memberReasons };

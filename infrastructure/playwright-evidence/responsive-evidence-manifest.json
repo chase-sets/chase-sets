@@ -6,14 +6,14 @@
       "kind": "claim",
       "id": "mobile-buy-cart-quantity",
       "file": "deployables/corten-pilot/e2e/buyer-purchase-journey.spec.ts",
-      "testTitle": "phone buyer searches, adds a product and reaches payment review @marketplace-checkout @mobile @browser-e2e-seed",
+      "testTitle": "Corten cart steps write once per tap and stop at one @marketplace-checkout @mobile @browser-e2e-staging-safe",
       "route": { "name": "Marketplace Buy Cart", "path": "/account/cart" },
       "fixture": { "identity": "marketplace-browser-e2e-seed:charizard" },
       "viewport": { "width": 390, "height": 844 },
       "target": {
         "identity": "buy-cart-line",
-        "selector": "[data-marketplace-cart-line]",
-        "populatedSelector": "input[role='spinbutton']"
+        "selector": "li[data-cart-line]",
+        "populatedSelector": "[data-quantity]"
       },
       "measurements": [
         {

@@ -18,6 +18,8 @@ export function buildChannelMarketplaceFactsProjectionHandlers(db: PgQueryable):
     "marketplace.listing.paused": async (event) =>
       projectListingStatus(db, event, "paused", textOrNull(record(event.data).reason)),
     "marketplace.listing.auto-unlisted": async (event) => projectListingStatus(db, event, "auto-unlisted", null),
+    // Removed by an operator rather than by reports: channels treat both as taken down.
+    "marketplace.listing.operator-unlisted": async (event) => projectListingStatus(db, event, "auto-unlisted", null),
     "marketplace.listing.withdrawn": async (event) => projectListingStatus(db, event, "withdrawn", null),
     "marketplace.seller-listing-availability.disabled": async (event) => projectAvailability(db, event, "unavailable"),
     "marketplace.seller-listing-availability.enabled": async (event) => projectAvailability(db, event, "available"),

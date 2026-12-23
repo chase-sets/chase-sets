@@ -71,6 +71,7 @@ const groups = {
       "marketplace.listing.published",
       "marketplace.listing.paused",
       "marketplace.listing.auto-unlisted",
+      "marketplace.listing.operator-unlisted",
       "marketplace.listing.withdrawn",
       "marketplace.seller-listing-availability.enabled",
       "marketplace.seller-listing-availability.disabled",
@@ -709,6 +710,9 @@ it.skipIf(!config)(
         await listing("lst_3", "auto-unlisted");
         await created("lst_4", { gradedCard: false });
         await listing("lst_4", "withdrawn");
+        await created("lst_6");
+        await listing("lst_6", "published");
+        await listing("lst_6", "operator-unlisted");
         await listing("lst_none", "published");
         await created("lst_5");
         await append("other.marketplace.listing-lst_5", "marketplace.listing.published", {});
@@ -862,6 +866,7 @@ it.skipIf(!config)(
           ["lst_3", "auto-unlisted", "4.50"],
           ["lst_4", "withdrawn", "4.50"],
           ["lst_5", "draft", "4.50"],
+          ["lst_6", "auto-unlisted", "4.50"],
           ["other.lst_5", "active", "4.50"],
         ]);
         const state = (await rows("channels", native)).map((table) =>

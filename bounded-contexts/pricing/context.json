@@ -698,6 +698,11 @@
       "purpose": "Resolve the pseudonym in seller market evidence events to its seller; erased on disconnect and account closure, so replays project nothing."
     },
     {
+      "portName": "sellerMarketNames",
+      "providedBy": "inventory",
+      "purpose": "Name a seller's own matched TCGplayer SKUs, so their market evidence prices cards that no shared sale names."
+    },
+    {
       "portName": "pricingPredicateConsumerPool",
       "providedBy": "composition root",
       "purpose": "Route Pricing predicate invalidation to the original Marketplace request terminal."

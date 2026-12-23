@@ -38,6 +38,18 @@ export const contextManifest = {
       runtimeProfiles: ["proof", "public"],
       lockScope: "job:job:inventory.import-product-resolution-maintenance.lane-{lane}",
     },
+    {
+      id: "inventory.channel-sku-rematch",
+      schedule: {
+        kind: "durable",
+        laneCount: 1,
+      },
+      runnerExport: "createInventoryChannelSkuRematchRunners",
+      group: "inventory-jobs",
+      order: 1,
+      runtimeProfiles: ["proof", "public"],
+      lockScope: "job:job:inventory.channel-sku-rematch.lane-{lane}",
+    },
   ],
   contextName: "inventory",
   packageName: "@chase-sets/inventory",

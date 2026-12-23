@@ -136,7 +136,7 @@ describe("tcgplayer-live-export-authority-contract", () => {
       { method: "GET", url: `${url}#fragment` },
     ])
       expect(isLiveExportAuthorityRequest(request)).toBe(false);
-    for (const origin of ["https://tcgplayer.com", "http://store.tcgplayer.com", "http://localhost:46175"])
+    for (const origin of ["https://tcgplayer.com", "http://store.tcgplayer.com", "http://localhost:26175"])
       expect(() => liveExportAuthorityUrl(origin)).toThrow("live-export-authority-origin-refused");
   });
   it("a foreign parser profile digest refuses before any network or storage call; the bypass mutant prepares", async () => {

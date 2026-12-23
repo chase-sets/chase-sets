@@ -24,6 +24,19 @@ async fn connect(path: &Path) -> UnixStream {
     UnixStream::connect(path).await.unwrap()
 }
 
+/// The Auth groups lowercase emails with Rust's case tables and stall on any
+/// character V8 would change differently, which holds only while Rust's tables
+/// are at least as new as the incumbent's Node (24.x, Unicode 17). The image
+/// build runs these tests with the toolchain it ships the host from.
+#[test]
+fn the_toolchains_case_tables_are_at_least_the_incumbents() {
+    assert!(
+        char::UNICODE_VERSION >= (17, 0, 0),
+        "{:?}",
+        char::UNICODE_VERSION
+    );
+}
+
 /// Every instance may be taken for a moment; a busy pipe is retried.
 #[cfg(windows)]
 async fn connect(path: &Path) -> tokio::net::windows::named_pipe::NamedPipeClient {
@@ -1815,10 +1828,14 @@ fn signalling_config(name: &str, contexts: &[&str], wakes: Option<&str>) -> Opti
 #[test]
 fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_more() {
     use chase_sets_fulfillment_fraud_source_runner as fraud;
+    use chase_sets_fulfillment_group_admission_runner as group_admission;
+    use chase_sets_fulfillment_order_observation_runner as observations;
     use chase_sets_fulfillment_order_source_runner as orders;
     use chase_sets_fulfillment_tracking_outcome_runner as outcomes;
     use chase_sets_inventory_fulfillment_workflow_runner as returns;
+    use chase_sets_inventory_order_reservation_runner as reservations;
     use chase_sets_marketplace_collections_pause_runner as pauses;
+    use chase_sets_marketplace_inventory_supply_runner as supply;
     use chase_sets_ordering_order_page_runner as runner;
     use chase_sets_settlement_coverage_command_runner as coverage;
     use chase_sets_settlement_fulfillment_source_runner as postage;
@@ -1854,6 +1871,13 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             &pauses::REPLAY,
             &[][..],
             &["SETTLEMENT", "MARKETPLACE"][..],
+            "",
+        ),
+        (
+            "inventory-supply",
+            &supply::REPLAY,
+            &[][..],
+            &["INVENTORY", "MARKETPLACE"][..],
             "",
         ),
         (
@@ -1906,6 +1930,20 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             "",
         ),
         (
+            "order-reserve",
+            &reservations::REPLAY,
+            &[][..],
+            &["ORDERING", "INVENTORY", "MARKETPLACE"][..],
+            "",
+        ),
+        (
+            "group-admission",
+            &group_admission::REPLAY,
+            &[][..],
+            &["FULFILLMENT", "ORDERING"][..],
+            "",
+        ),
+        (
             "order-source",
             &orders::REPLAY,
             &[][..],
@@ -1917,6 +1955,13 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             &fraud::REPLAY,
             &[][..],
             &["FULFILLMENT", "PAYMENTS"][..],
+            "",
+        ),
+        (
+            "channel-order",
+            &observations::REPLAY,
+            &[][..],
+            &["CHANNELS", "FULFILLMENT", "ORDERING", "INVENTORY"][..],
             "",
         ),
         (
@@ -1964,13 +2009,38 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
         } else {
             bound(source)
         };
+        // A group that opens further contexts binds and attests them after its
+        // target, keeps their databases, and is refused without any of them
+        // (Catalog's is always bound).
+        let further: &[&str] = match name {
+            "order-reserve" => &["marketplace"],
+            "channel-order" => &["ordering", "catalog", "inventory"],
+            _ => &[],
+        };
+        assert!(group.further().eq(further.iter().copied()));
+        let kept = on.further().unwrap();
+        assert_eq!(kept.len(), further.len());
+        for ((context, endpoint), expected) in kept.iter().zip(further) {
+            assert_eq!(context, expected);
+            assert_eq!(endpoint.role, format!("{context}_role"));
+            assert_eq!(endpoint.database, format!("{context}_db"));
+            let without: Vec<&str> = contexts
+                .iter()
+                .copied()
+                .filter(|bound| !bound.eq_ignore_ascii_case(context))
+                .collect();
+            assert_eq!(
+                signalling_config(name, &without, Some("on")).is_none(),
+                *context != "catalog"
+            );
+        }
         let mut events = replay.event_types.to_vec();
         events.sort_unstable();
         assert_eq!(
             fingerprint("build-1", group.replay, &setting, &binding).unwrap(),
             format!(
                 "fingerprint v1 build=build-1 source={source} target={target} \
-                 subscription={}@{} projection={}@1 checkpoint={} lease={} events={} {attested}{read}{}\
+                 subscription={}@{} projection={}@1 checkpoint={} lease={} events={} {attested}{read}{}{}\
                  control=control_db.control.control_role@localhost:5433\n",
                 replay.subscription,
                 replay.version,
@@ -1979,8 +2049,48 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
                 replay.lease,
                 events.join(","),
                 bound(target),
+                further.iter().copied().map(bound).collect::<String>(),
             )
         );
+    }
+}
+
+/// The host never starts with a line over the limit, so a group whose line does
+/// not fit with production's database names could never be handed over.
+#[test]
+fn every_registered_group_attests_within_the_limit_with_production_names() {
+    let bound = |mut contexts: Vec<&str>| {
+        let mut seen = Vec::new();
+        contexts.retain(|context| {
+            let first = !seen.contains(context);
+            seen.push(*context);
+            first
+        });
+        let names = contexts.iter().map(|context| {
+            let name = context.replace('-', "_");
+            let server = format!("{}:25060", "h".repeat(70));
+            format!("{context}=chase_sets_production_{name}.public.cs_production_{name}@{server}")
+        });
+        names.collect::<Vec<_>>().join(" ")
+    };
+    let build = "b".repeat(64);
+    for group in shared::MULTI_GROUPS {
+        let mut contexts: Vec<&str> = group.members.iter().map(|m| m.replay.source).collect();
+        contexts.extend([group.members[0].replay.target, "control"]);
+        let line = group_fingerprint(
+            &build,
+            group.members,
+            group.reaction,
+            group.indexing.then_some(false),
+            &bound(contexts),
+        );
+        line.expect(group.name);
+    }
+    for group in shared::GROUPS {
+        let setting = shared_setting(group, false).unwrap();
+        let binding = bound(vec![group.replay.source, group.replay.target, "control"]);
+        let line = fingerprint(&build, group.replay, &setting, &binding);
+        line.expect(group.name);
     }
 }
 
@@ -1996,7 +2106,10 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
         .filter(|g| g.reaction)
         .map(|g| g.name)
         .collect();
-    assert_eq!(reactions, ["repricing-signal"]);
+    assert_eq!(
+        reactions,
+        ["repricing-signal", "observe-retry", "desired-state"]
+    );
     let group = shared::MULTI_GROUPS.iter().find(|g| g.reaction).unwrap();
     assert!(<runner::postgres::CompetingAsks as Projection>::REACTION);
     assert!(<runner::postgres::MarketPrices as Projection>::REACTION);
@@ -2048,6 +2161,88 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
         group_fingerprint("build-1", group.members, true, Some(true), &binding)
             .unwrap()
             .contains(" handler=reaction indexing=on marketplace=")
+    );
+
+    // The other one reads its own target beside another context.
+    use chase_sets_channels_observation_retry_runner as retry;
+    let group = shared::MULTI_GROUPS
+        .iter()
+        .find(|g| g.name == "observe-retry")
+        .unwrap();
+    assert!(<retry::postgres::Sales as Projection>::REACTION);
+    assert!(<retry::postgres::Listings as Projection>::REACTION);
+    assert!(group.appends() && !group.signals && !group.indexing);
+    assert_eq!(
+        group
+            .members
+            .iter()
+            .map(|m| (m.replay.source, m.replay.checkpoint, m.order))
+            .collect::<Vec<_>>(),
+        [
+            ("inventory", retry::INVENTORY_KEY, retry::SALE_ORDER),
+            ("channels", retry::CHANNELS_KEY, retry::LISTING_ORDER)
+        ]
+    );
+    let contexts = &["INVENTORY", "CHANNELS"][..];
+    let on = signalling_config(group.name, contexts, Some("on")).unwrap();
+    assert_eq!(on.commit_wakes(), ["channels"]);
+    assert!(signalling_config(group.name, contexts, None).is_none());
+    let binding = on.multi_binding(group).unwrap();
+    assert!(
+        group_fingerprint("build-1", group.members, group.reaction, None, &binding)
+            .unwrap()
+            .contains(
+                " handler=reaction inventory=inventory_db.inventory.inventory_role@localhost:5433 \
+                 channels=channels_db.channels.channels_role@localhost:5433 "
+            )
+    );
+
+    // The third reads three contexts beside its own.
+    use chase_sets_channels_desired_state_runner as desired;
+    let group = shared::MULTI_GROUPS
+        .iter()
+        .find(|g| g.name == "desired-state")
+        .unwrap();
+    assert!(<desired::postgres::Marketplace as Projection>::REACTION);
+    assert!(<desired::postgres::Catalog as Projection>::REACTION);
+    assert!(<desired::postgres::Inventory as Projection>::REACTION);
+    assert!(<desired::postgres::Channels as Projection>::REACTION);
+    assert!(group.appends() && !group.signals && !group.indexing);
+    assert_eq!(
+        group
+            .members
+            .iter()
+            .map(|m| (m.replay.source, m.replay.checkpoint, m.order))
+            .collect::<Vec<_>>(),
+        [
+            (
+                "marketplace",
+                desired::MARKETPLACE_KEY,
+                desired::MARKETPLACE_ORDER
+            ),
+            ("catalog", desired::CATALOG_KEY, desired::CATALOG_ORDER),
+            (
+                "inventory",
+                desired::INVENTORY_KEY,
+                desired::INVENTORY_ORDER
+            ),
+            ("channels", desired::CHANNELS_KEY, desired::CHANNELS_ORDER)
+        ]
+    );
+    let contexts = &["MARKETPLACE", "CATALOG", "INVENTORY", "CHANNELS"][..];
+    let on = signalling_config(group.name, contexts, Some("on")).unwrap();
+    assert_eq!(on.commit_wakes(), ["channels"]);
+    assert!(signalling_config(group.name, contexts, None).is_none());
+    let binding = on.multi_binding(group).unwrap();
+    assert!(
+        group_fingerprint("build-1", group.members, group.reaction, None, &binding)
+            .unwrap()
+            .contains(
+                " handler=reaction marketplace=marketplace_db.marketplace.marketplace_role@localhost:5433 \
+                 catalog=catalog_db.catalog.catalog_role@localhost:5433 \
+                 inventory=inventory_db.inventory.inventory_role@localhost:5433 \
+                 channels=channels_db.channels.channels_role@localhost:5433 "
+            )
     );
 }
 

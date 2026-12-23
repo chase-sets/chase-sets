@@ -413,7 +413,7 @@ describe("native projection transport", () => {
         build: "0123abc",
         binding: {
           ...binding,
-          eventTypes: Array.from({ length: 40 }, (_, i) => "catalog.event-" + "e".repeat(60) + i),
+          eventTypes: Array.from({ length: 90 }, (_, i) => "catalog.event-" + "e".repeat(60) + i),
         },
         databases: { catalog: long, discovery: long, control: long },
       }),
@@ -466,15 +466,21 @@ describe("native projection transport", () => {
         binding: { ...binding, sourceContextName: "inventory" },
         databases: { ...databases, collections: named("collections") },
       }),
-    ).toThrow("unavailable"); // Never Discovery or control as a source, an inherited key, or a malformed name.
-    for (const sourceContextName of [
-      "discovery",
-      "control",
-      "toString",
-      "constructor",
-      "Collections",
-      "collections ",
-    ]) {
+    ).toThrow("unavailable");
+    // Discovery is a source for its own groups, named once, and for no other context's.
+    const own = { ...binding, sourceContextName: "discovery" };
+    expect(categoryHostFingerprint({ build: "0123abc", binding: own, databases })).toContain(
+      ".line-added discovery=discovery_db.discovery.discovery_role@localhost:5433 control=control_db.",
+    );
+    expect(() =>
+      categoryHostFingerprint({
+        build: "0123abc",
+        binding: { ...own, targetContextName: "catalog" },
+        databases: { ...databases, catalog: named("catalog") },
+      }),
+    ).toThrow("unavailable");
+    // Never control as a source, an inherited key, or a malformed name.
+    for (const sourceContextName of ["control", "toString", "constructor", "Collections", "collections "]) {
       const all = { ...databases, collections: named("collections"), catalog: named("catalog") };
       expect(() =>
         categoryHostFingerprint({ build: "0123abc", binding: { ...binding, sourceContextName }, databases: all }),
@@ -712,7 +718,7 @@ describe("native projection transport", () => {
         "ready\n",
         hostLine.trimEnd(),
         hostLine + hostLine,
-        "fingerprint v1 " + "x".repeat(4082) + "\n",
+        "fingerprint v1 " + "x".repeat(8178) + "\n",
       ])
         await expect(port.run(bad, new AbortController().signal)).rejects.toThrow("unavailable");
       expect(writes).toEqual([]);
@@ -720,9 +726,9 @@ describe("native projection transport", () => {
       connect.mockRestore();
     }
   });
-  it("attests one fingerprint frame of up to 4096 bytes and refuses anything else", async () => {
-    const line = "fingerprint v1 build=abc source=catalog " + "x".repeat(4096 - 41) + "\n";
-    expect(line).toHaveLength(4096);
+  it("attests one fingerprint frame of up to 8192 bytes and refuses anything else", async () => {
+    const line = "fingerprint v1 build=abc source=catalog " + "x".repeat(8192 - 41) + "\n";
+    expect(line).toHaveLength(8192);
     const { connect, peer, writes, port } = socket();
     try {
       const attested = port.attest(new AbortController().signal);
@@ -737,7 +743,7 @@ describe("native projection transport", () => {
     }
   });
   it.each([
-    "fingerprint v1 build=abc source=catalog " + "x".repeat(4096 - 40) + "\n",
+    "fingerprint v1 build=abc source=catalog " + "x".repeat(8192 - 40) + "\n",
     "fingerprint v2 build=abc\n",
     "fingerprint v1 build=abc",
     "fingerprint v1 build=\u00e9\n",

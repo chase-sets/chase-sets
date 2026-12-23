@@ -129,11 +129,10 @@ describe("tcgplayer-staged-import-compensation-basis", () => {
       "member-projection-mismatch",
     ],
     [
-      "inverse-check-deleted / composed delta not inverse",
+      "merged-difference / a readback that shows another sum",
       pre("-1"),
       compensationMembers.map((member) => ({
         ...member,
-        basisPendingAddToQuantity: -1,
         csvRow: { ...member.csvRow, "Add to Quantity": "2" },
       })),
       compensationPost,
@@ -169,7 +168,10 @@ describe("tcgplayer-staged-import-compensation-basis", () => {
     const preflight = preflightTcgplayerStagedImport(preReadback, members);
     const verdict = deriveTcgplayerStagedImportReadbackVerdict({ pre: preReadback, post, members, authority });
     if (reason === "basis-diverged") expect(preflight).toMatchObject({ kind: reason });
-    else if (reason === "member-projection-mismatch" && _name !== "compensation-projects-delta")
+    else if (
+      reason === "member-projection-mismatch" &&
+      !["compensation-projects-delta", "merged-difference / a readback that shows another sum"].includes(_name)
+    )
       expect(preflight).toMatchObject({ kind: "outcome-unknown", reason });
     else expect(preflight).toMatchObject({ kind: "proceed" });
     expect(verdict).toMatchObject(reason === "basis-diverged" ? { kind: reason } : { kind: "outcome-unknown", reason });
@@ -207,7 +209,39 @@ describe("tcgplayer-staged-import-compensation-basis", () => {
     expect(preflightTcgplayerStagedImport(pre("0"), members)).toMatchObject({ kind: "proceed" });
   });
 
-  it.each(["01", "+1", "1.0", "-1"])("rejects a non-canonical inverse %s", (delta) => {
+  // An upload adds to what already waits in the row. Issue: https://github.com/chase-sets/chase-sets/issues/13387
+  it.each([
+    { pending: "-1", delta: "2", total: "7", sum: "1" },
+    { pending: "-1", delta: "-1", total: "4", sum: "-2" },
+    { pending: "3", delta: "0", total: "5", sum: "3" },
+  ])("proves a pending $pending finished by $delta only at their sum", ({ pending, delta, total, sum }) => {
+    const members = compensationMembers.map((member) => ({
+      ...member,
+      basisPendingAddToQuantity: Number(pending),
+      csvRow: { ...member.csvRow, "Add to Quantity": delta },
+    }));
+    const post = (addToQuantity: string) =>
+      readback(
+        compensationPost.rows.map((row) => ({
+          ...row,
+          sellerColumns: { ...row.sellerColumns, "Total Quantity": total, "Add to Quantity": addToQuantity },
+        })),
+      );
+    const verdict = (addToQuantity: string) =>
+      deriveTcgplayerStagedImportReadbackVerdict({
+        pre: pre(pending),
+        post: post(addToQuantity),
+        members,
+        authority,
+      });
+    expect(preflightTcgplayerStagedImport(pre(pending), members)).toMatchObject({ kind: "proceed" });
+    expect(verdict(sum)).toMatchObject({ kind: "applied" });
+    // A row that shows the uploaded delta alone means TCGplayer replaced what waited: nothing is proven.
+    if (delta !== sum)
+      expect(verdict(delta)).toMatchObject({ kind: "outcome-unknown", reason: "member-projection-mismatch" });
+  });
+
+  it.each(["01", "+1", "1.0", "-0"])("rejects a non-canonical delta %s", (delta) => {
     const members = compensationMembers.map((member) => ({
       ...member,
       csvRow: { ...member.csvRow, "Add to Quantity": delta },

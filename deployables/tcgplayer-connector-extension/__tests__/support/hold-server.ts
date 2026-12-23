@@ -1,7 +1,7 @@
 import { createServer, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 
-export const holdOrigin = "http://127.0.0.1:46173";
+export const holdOrigin = "http://127.0.0.1:26173";
 
 export async function startHoldServer() {
   const requests: { at: string; closedAt: string | null; released: boolean }[] = [];
@@ -9,7 +9,7 @@ export async function startHoldServer() {
   const sockets = new Set<Socket>();
   const violations: string[] = [];
   const server = createServer((request, response) => {
-    if (request.method !== "GET" || request.url !== "/hold" || request.headers.host !== "127.0.0.1:46173") {
+    if (request.method !== "GET" || request.url !== "/hold" || request.headers.host !== "127.0.0.1:26173") {
       violations.push("Unexpected request to synthetic hold server");
       response.writeHead(403).end();
       return;
@@ -28,7 +28,7 @@ export async function startHoldServer() {
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(46173, "127.0.0.1", () => {
+    server.listen(26173, "127.0.0.1", () => {
       server.off("error", reject);
       resolve();
     });

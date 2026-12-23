@@ -461,6 +461,67 @@ describe("provider Source Observation normalizer", () => {
     });
   });
 
+  describe("Magic basic land rarity", () => {
+    const observe = (source: "mtgjson" | "scryfall" | "scrydex", card: JsonObject, setCode = "TSP") => {
+      const typed = (payload: JsonObject) => ({ ...payload, ...card, set: setCode.toLowerCase() });
+      const mtgjson = mtgjsonWrappedCardPayload();
+      const { type_line: type, ...rest } = card;
+      const result = normalizeCatalogProviderSourceObservation({
+        observedAt: "2026-12-23T00:00:00.000Z",
+        ...{
+          mtgjson: {
+            contract: mtgjsonMtgCardReferenceSourceObservationMappingContract,
+            payload: {
+              ...mtgjson,
+              set: { ...(mtgjson.set as JsonObject), code: setCode },
+              card: { ...(mtgjson.card as JsonObject), ...rest, ...(type === undefined ? {} : { type }) },
+            },
+          },
+          scryfall: {
+            contract: scryfallMtgCardPrintSourceObservationMappingContract,
+            payload: { kind: "single-card", card: typed(scryfallWrappedCardPayload().card as JsonObject) },
+          },
+          scrydex: {
+            contract: scrydexScryfallCardSourceObservationMappingContract,
+            payload: typed(scrydexScryfallCardPayload()),
+          },
+        }[source],
+      });
+      expect(result.diagnostics).toEqual([]);
+      return result.observation!;
+    };
+    const rarityOf = (observation: ReturnType<typeof observe>) =>
+      (observation.normalized as { rarity?: string | null }).rarity;
+
+    it.each(["mtgjson", "scryfall", "scrydex"] as const)(
+      "records the publisher's land rarity for a %s basic land and keeps the provider's value as evidence",
+      (source) => {
+        const swamp = observe(source, { name: "Swamp", rarity: "common", type_line: "Basic Land \u2014 Swamp" });
+        expect(rarityOf(swamp)).toBe("land");
+        expect(JSON.stringify(swamp.sourcePayload)).toContain('"rarity":"common"');
+      },
+    );
+
+    it.each([
+      ["a snow basic from a recent set", "MH1", "Basic Snow Land \u2014 Forest", "common", "land"],
+      ["a Coldsnap snow basic", "CSP", "Basic Snow Land \u2014 Forest", "common", "common"],
+      ["Wastes", "OGW", "Basic Land", "common", "common"],
+      ["a basic the provider files as rare", "SLD", "Basic Land \u2014 Island", "rare", "rare"],
+      ["a nonbasic with a basic land type", "TSP", "Land \u2014 Swamp Forest", "common", "common"],
+      ["a common creature", "TSP", "Creature \u2014 Sliver", "common", "common"],
+    ])("gives %s its own rarity", (_name, setCode, type_line, rarity, expected) => {
+      expect(rarityOf(observe("mtgjson", { type_line, rarity }, setCode))).toBe(expected);
+      expect(rarityOf(observe("scryfall", { type_line, rarity }, setCode))).toBe(expected);
+    });
+
+    it("changes the record hash only for the lands it corrects, so the next import records them as changed", () => {
+      const hash = (card: JsonObject) => observe("scryfall", { name: "Swamp", ...card }).sourceRecordHash;
+      const untyped = hash({ rarity: "common" });
+      expect(hash({ rarity: "common", type_line: "Basic Land \u2014 Swamp" })).not.toBe(untyped);
+      expect(hash({ rarity: "common", type_line: "Land \u2014 Swamp Forest" })).toBe(untyped);
+    });
+  });
+
   it("normalizes redacted One Piece fixtures without retaining provider imagery or commerce payloads", () => {
     const scrydexResult = normalizeCatalogProviderSourceObservation({
       contract: scrydexOnePieceCardPrintSourceObservationMappingContract,

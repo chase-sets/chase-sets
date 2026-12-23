@@ -1,4 +1,4 @@
-export const holdOrigin = "http://127.0.0.1:46173";
+export const holdOrigin = "http://127.0.0.1:26173";
 
 export function admitOrigin(candidate) {
   if (candidate !== holdOrigin) throw new Error("Only the exact synthetic hold origin is admitted");

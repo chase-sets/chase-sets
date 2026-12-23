@@ -16,6 +16,7 @@ import {
 import { buildScenarioSeedJobManifest } from "./platform-kubernetes-deployment.mjs";
 import {
   loadNativeProjectionGroups,
+  sharedGroupFurtherContexts,
   sharedGroupSources,
 } from "../deployables/platform-worker/src/native-shared-groups.ts";
 
@@ -124,12 +125,16 @@ export function deriveWorkerWakeListeners({ baseValues, environmentValues, regis
  * The direct sessions one admitted native host pass opens: three for the category,
  * search and picker projections and a single-source shared group (a source, the
  * target and control), and for a multi-source shared group one per source plus the
- * target and control. Groups are parsed as the worker parses them, so an unknown,
+ * target and control. A group that opens further contexts' databases opens one of
+ * them at a time, so it counts one more. Groups are parsed as the worker parses them, so an unknown,
  * repeated or host-less group is refused rather than counted as three.
  */
 export function nativeHostPassSessions(groups, native) {
   const names = loadNativeProjectionGroups(groups, native ? "native" : "off");
-  return Math.max(3, ...names.map((name) => sharedGroupSources(name).length + 2));
+  return Math.max(
+    3,
+    ...names.map((name) => sharedGroupSources(name).length + 2 + (sharedGroupFurtherContexts(name).length ? 1 : 0)),
+  );
 }
 
 export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), options = {}) {

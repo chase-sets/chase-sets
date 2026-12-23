@@ -26,6 +26,7 @@ import {
   type SourceObservationYugiohCardPrintNormalized,
   type SourceObservationPromotionProfileEvidence,
 } from "../domain/domain";
+import { BoundedHttpObjectError } from "./providers/bounded-http-object";
 import { ProviderSendStoppedError } from "./providers/provider-send-admission";
 import { normalizeTcgdexImageAsset } from "./providers/tcgdex-client";
 import {
@@ -90,7 +91,6 @@ export async function createCatalogDraftFromObservation(input: {
   providerProfile: CatalogProviderIntegrationProfile;
   providerProfileVersion: CatalogProviderIntegrationProfileVersionRecord;
   catalogMapping: CatalogProviderPromotionResolvedCatalogMapping;
-  sourceUpdatedAt: string | null;
   observedAt: string;
   productAssetSource?: RepresentativeCatalogProductAssetSource | null;
   context: EventStoreContext;
@@ -182,7 +182,6 @@ export async function refreshCatalogItemFromObservation(input: {
   providerProfile: CatalogProviderIntegrationProfile;
   providerProfileVersion: CatalogProviderIntegrationProfileVersionRecord;
   catalogMapping: CatalogProviderPromotionResolvedCatalogMapping;
-  sourceUpdatedAt: string | null;
   observedAt: string;
   productAssetSource?: RepresentativeCatalogProductAssetSource | null;
   context: EventStoreContext;
@@ -563,10 +562,28 @@ export async function normalizePromotionProductAssetSet(
     ) {
       throw error;
     }
+    logPictureFailure(input, error);
     throw new CatalogAssetStorageError(error instanceof Error ? error.message : "Catalog asset processing failed.", {
       cause: error,
     });
   }
+}
+
+// A promotion without its picture still counts as promoted, so this line is the only record of why.
+// Identifiers and codes only: messages can carry a source URL.
+function logPictureFailure(
+  { catalogItemId, providerKey }: Parameters<typeof storePromotionProductAssetSet>[0],
+  error: unknown,
+) {
+  console.warn(
+    JSON.stringify({
+      operation: "catalog.promotion-picture.failed",
+      catalogItemId,
+      providerKey,
+      errorName: error instanceof Error ? error.name : null,
+      ...(error instanceof BoundedHttpObjectError ? { code: error.code, httpStatus: error.httpStatus } : {}),
+    }),
+  );
 }
 
 async function storePromotionProductAssetSet(input: {
@@ -575,7 +592,6 @@ async function storePromotionProductAssetSet(input: {
   normalized: CatalogItemPromotableSourceObservationNormalized | SourceObservationYugiohCardPrintNormalized;
   providerKey: string;
   providerProfile: CatalogProviderIntegrationProfile;
-  sourceUpdatedAt: string | null;
   observedAt: string;
   productAssetSource?: RepresentativeCatalogProductAssetSource | null;
   currentProductAssetSets?: readonly ProductAssetSet[];
@@ -617,8 +633,6 @@ async function storePromotionProductAssetSet(input: {
     const evidence = extractApprovedLorcanaImageEvidence({
       providerKey: input.providerKey,
       imageUrls: input.normalized.imageUrls,
-      sourceUpdatedAt: input.sourceUpdatedAt,
-      observedAt: input.observedAt,
     });
     if (evidence.status !== "current") {
       return null;
@@ -627,7 +641,6 @@ async function storePromotionProductAssetSet(input: {
     return normalizeLorcanaImageAsset({
       providerKey: input.providerKey,
       imageUrls: evidence.imageUrls,
-      sourceUpdatedAt: input.sourceUpdatedAt,
       observedAt: input.observedAt,
       storageBaseKey: catalogItemAssetObjectBaseKey(input.catalogItemId),
       fetcher: globalThis.fetch,

@@ -43,7 +43,9 @@ export const NATIVE_GROUP_CENSUS_VERSION = "native-group-census/v1";
 const TARGET_ROLE = "native_census_target";
 const CONTROL_ROLE = "native_census_control";
 const REPORT_LIMIT = 1 << 20;
-const OUTCOMES = new Set(["completed", "failed", "contended", "step-limit", "indexing-required"]);
+/** Longer than the slowest group's pass and the counts that follow it. */
+const FINAL_STEP_MS = 5 * 60_000;
+const OUTCOMES = new Set(["completed", "failed", "contended", "step-limit", "time-limit", "indexing-required"]);
 const ERRORS = new Set([
   "identity",
   "session",
@@ -329,7 +331,9 @@ export type CensusOptions = Readonly<{
   binary: string;
   out: string;
   env: Readonly<Record<string, string | undefined>>;
+  /** When the binary is killed. It starts no step in the last five minutes before that, or in the last half of a shorter limit. */
   timeoutMs?: number;
+  timeLimitSeconds?: number;
 }>;
 
 export async function runNativeGroupCensus(options: CensusOptions) {
@@ -398,8 +402,13 @@ export async function runNativeGroupCensus(options: CensusOptions) {
       }).toString();
       return tls.href;
     };
+    const timeoutMs = options.timeoutMs ?? 75 * 60_000;
     const input = {
       groups: plan.groups,
+      // The last step still ends, and the report is written, before the binary would be killed.
+      timeLimitSeconds:
+        options.timeLimitSeconds ??
+        Math.max(1, Math.floor((timeoutMs - Math.min(FINAL_STEP_MS, timeoutMs / 2)) / 1000)),
       sources: Object.fromEntries(
         plan.sources.map((context) => [
           context,
@@ -411,7 +420,7 @@ export async function runNativeGroupCensus(options: CensusOptions) {
       ...(plan.indexing === undefined ? {} : { indexing: plan.indexing }),
     };
     const { groups, reference, history } = parseBinaryReport(
-      await runBinary(options.binary, runnerTemp, input, options.timeoutMs ?? 50 * 60_000),
+      await runBinary(options.binary, runnerTemp, input, timeoutMs),
       plan,
     );
     const counts = await targetCounts(target);

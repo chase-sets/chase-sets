@@ -454,10 +454,7 @@ CREATE TABLE IF NOT EXISTS catalog_merge_candidates (
   CONSTRAINT catalog_merge_candidates_status_check
     CHECK (status IN ('ready', 'has-conflicts', 'stale', 'deferred', 'rejected', 'promoted')),
   CONSTRAINT catalog_merge_candidates_promotion_intent_check
-    CHECK (promotion_intent IN ('create-catalog-item', 'update-catalog-item', 'link-existing-catalog-item')),
-  CONSTRAINT catalog_merge_candidates_scope_record_fk
-    FOREIGN KEY (scope_record_id)
-    REFERENCES catalog_scope_records (scope_record_id)
+    CHECK (promotion_intent IN ('create-catalog-item', 'update-catalog-item', 'link-existing-catalog-item'))
 );
 
 ALTER TABLE catalog_merge_candidates
@@ -905,6 +902,35 @@ END $$;`,
       "SET LOCAL lock_timeout = '5s';",
       catalogMergeCandidateApplicationColumnsSql,
       catalogMergeCandidateApplicationBackfillSql,
+    ],
+  },
+  {
+    // The two migrations of July 2026 that add this key run before this one, also on a fresh database.
+    migrationId: "20261223_catalog_merge_candidate_scope_record_key",
+    description:
+      "Drop the Merge Candidates' foreign key to Scope Records, which another projection group writes, so each group can rebuild its own table.",
+    statements: [
+      "SET LOCAL lock_timeout = '5s';",
+      "ALTER TABLE catalog_merge_candidates DROP CONSTRAINT IF EXISTS catalog_merge_candidates_scope_record_fk;",
+    ],
+  },
+  {
+    // Every observation write counts its scope again. Without this index that reads each observation of the
+    // provider and language, so replaying the observations takes longer the more there are. A concurrent build that
+    // is cut short leaves an invalid index, so a retried migration drops it and builds again.
+    migrationId: "20261223_catalog_source_observation_integration_scope_index",
+    description: "Index Source Observations by the integration scope their summary counts.",
+    statements: [
+      "SET lock_timeout = '5s';",
+      "DROP INDEX CONCURRENTLY IF EXISTS catalog_source_observations_integration_scope_idx;",
+      `CREATE INDEX CONCURRENTLY catalog_source_observations_integration_scope_idx
+  ON catalog_source_observations (
+    provider_key,
+    language_code,
+    (coalesce(${sourceObservationProductLineIdExpression()}, '')),
+    (${sourceObservationSeriesIdExpression()}),
+    (${sourceObservationExpansionIdExpression()})
+  );`,
     ],
   },
 ];

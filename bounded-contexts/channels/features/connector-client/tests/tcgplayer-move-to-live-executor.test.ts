@@ -12,6 +12,7 @@ import {
   deriveClaimedOperationOutcomes,
 } from "../../tcgplayer-csv/domain/lifecycle";
 import type { ChannelSyncRun } from "../../tcgplayer-csv/domain/contracts";
+import type { StagedLeftover } from "../../connector-feed/domain/staged-live-basis";
 import type { ClaimedReservationRunSettlement } from "../../outbound-sync/domain/contracts";
 import { assertConnectorRunSettlement } from "../../connector-feed/domain/run-settlement";
 import { recordedTcgplayerMoveToLiveQualification } from "../domain/tcgplayer-move-to-live-qualification";
@@ -86,6 +87,13 @@ async function serverLaw(f: Fixture) {
         .externalListingId,
       claimedUntil: "2099-01-01T00:00:00.000Z",
     })),
+    // The server reads the same leftovers again when it binds.
+    leftovers: new Map(
+      claimed.flatMap((operation) => {
+        const own = f.settings.leftovers.get(operation.operationId);
+        return own ? [[operation.channelListingId, own as readonly StagedLeftover[]]] : [];
+      }),
+    ),
     sequence: 1,
     boundAt: "2026-12-16T00:00:00.000Z",
   });
@@ -373,6 +381,84 @@ describe("Move to Live after a proven Staged bracket", () => {
       expect(() =>
         assertChannelSyncRunSettlement(moved, { ...report.runSettlement, context: null, toState: "applied" }),
       ).toThrow();
+  });
+
+  // Each member's target is 1 at 1.00. Issue: https://github.com/chase-sets/chase-sets/issues/13387
+  describe("after an earlier change was uploaded but not confirmed on Live", () => {
+    type Cells = readonly [total: string, pending: string, price: string];
+    const wait = ([total, pending, price]: Cells) =>
+      Object.assign(provider.state.rows[0]!, {
+        "Total Quantity": total,
+        "Add to Quantity": pending,
+        "TCG Marketplace Price": price,
+      });
+
+    it.each([
+      ["a quantity it still has to change", ["3", "1.15"], ["2", "-1", "1.30"], [-1, 130], "-1"],
+      ["a quantity it has to turn around", ["0", "1.15"], ["4", "4", "1.15"], [4, 115], "-3"],
+      ["a quantity that already equals the target", ["3", "1.15"], ["1", "-2", "1.00"], [-2, 100], "0"],
+      ["a price that already equals the target", ["1", "1.15"], ["1", "0", "1.00"], [0, 100], "0"],
+    ] as const)("finishes %s and proves the exact target on Live", async (_name, live, staged, left, delta) => {
+      const f = await moving();
+      Object.assign(provider.state.live[0]!, { "Total Quantity": live[0], "TCG Marketplace Price": live[1] });
+      wait(staged);
+      f.settings.leftovers.set("operation-1", [{ addToQuantity: left[0], priceAmountMinor: left[1] }]);
+      expect((await f.run()).outcome).toBe("ok");
+      expect(provider.state.log).toEqual([...bracket, move, liveRead]);
+      expect(provider.state.uploads[0]!.get("data[0][AddToQuantity]")).toBe(delta);
+      expect(provider.state.live[0]).toMatchObject({ "Total Quantity": "1", "TCG Marketplace Price": "1.00" });
+      expect(f.decisions).toMatchObject([{ kind: "live", liveReadback: { kind: "applied" } }]);
+      const [report] = settlements(f);
+      expect(report.runSettlement).toMatchObject({ toState: "applied" });
+      const { run } = await serverLaw(f);
+      // The run records what Live held, so the next leftover is read off the same way.
+      expect(run.members.find((member) => member.operationId === "operation-1")).toMatchObject({
+        memberKind: "composed",
+        basisTotalQuantity: Number(live[0]),
+      });
+      const moved = admitted(
+        run,
+        (f.admissions[0] as { liveMove: { stagedReadback: unknown } }).liveMove.stagedReadback,
+      );
+      expect(() => assertChannelSyncRunSettlement(moved, { ...report.runSettlement, context: null })).not.toThrow();
+    });
+
+    it("writes nothing over a pending change Chase Sets did not make", async () => {
+      const f = await moving();
+      wait(["2", "-1", "1.30"]);
+      f.settings.leftovers.set("operation-1", [
+        { addToQuantity: -1, priceAmountMinor: 115 },
+        { addToQuantity: -2, priceAmountMinor: 130 },
+      ]);
+      await f.run();
+      expect(provider.state.log).toEqual([read]);
+      expect(provider.state.rows[0]).toMatchObject({ "Add to Quantity": "-1", "TCG Marketplace Price": "1.30" });
+    });
+
+    it.each([
+      ["was moved", ["3", "0", "1.15"]],
+      ["was edited", ["1", "-2", "1.30"]],
+    ] as const)("writes nothing when the leftover %s before the upload", async (_name, changed) => {
+      const f = await moving();
+      wait(["2", "-1", "1.30"]);
+      f.settings.leftovers.set("operation-1", [{ addToQuantity: -1, priceAmountMinor: 130 }]);
+      provider.state.beforeRead.set(2, () => wait(changed));
+      await f.run();
+      expect(provider.state.log).toEqual([read, read]);
+      expect(provider.state.uploads).toHaveLength(0);
+    });
+
+    it("moves nothing if TCGplayer replaced what waited instead of adding to it", async () => {
+      const f = await moving();
+      wait(["2", "-1", "1.30"]);
+      f.settings.leftovers.set("operation-1", [{ addToQuantity: -1, priceAmountMinor: 130 }]);
+      provider.state.beforeRead.set(3, () => wait(["2", "-1", "1.00"]));
+      expect((await f.run()).outcome).toBe("unknown");
+      expect(provider.state.log).toEqual(bracket);
+      expect(f.admissions).toEqual([]);
+      expect(provider.state.moves).toHaveLength(0);
+      expect(provider.state.live[0]).toMatchObject({ "Total Quantity": "3", "TCG Marketplace Price": "1.15" });
+    });
   });
 
   describe("on the recorded founder qualification", () => {

@@ -130,6 +130,8 @@ async function fixture(rows = records, invalidTargets = false, create = createCo
     liveBasis: new Map<string, unknown>(),
     /** The price Chase Sets last proved for each member's listing, by operation id; by default none. */
     chaseSetsPrice: new Map<string, number>(),
+    /** What Chase Sets' own unfinished uploads may have left in Staged for each member, by operation id. */
+    leftovers: new Map<string, unknown>(),
     /** Every Live export row as `TCGplayer Id,Condition,Title,Total Quantity,Add to Quantity,TCG Marketplace Price`. */
     live: rows,
     /** Each member's Live basis once the paced wait has passed, by operation id, as if a new export landed. */
@@ -189,6 +191,7 @@ async function fixture(rows = records, invalidTargets = false, create = createCo
               ? settings.liveBasis.get(member.operationId)
               : liveBasisOf(settings.live, String(101 + i)),
         chaseSetsPriceAmountMinor: settings.chaseSetsPrice.get(member.operationId) ?? null,
+        stagedLeftovers: settings.leftovers.get(member.operationId) ?? [],
       }));
       if (settings.oversizedAuthority)
         return new Response(
@@ -675,6 +678,74 @@ describe("a basis over a sparse Staged list", () => {
     f.settings.chaseSetsPrice.set("operation-1", 150);
     expect(await f.run()).toMatchObject({ outcome: "ok" });
     expect(f.prepare.mock.calls[0]![1]!.members[0]).toMatchObject({ basisPriceAmountMinor: 150 });
+  });
+
+  // Each member's target is 1 at 1.00. Issue: https://github.com/chase-sets/chase-sets/issues/13387
+  it("finishes Chase Sets' own leftover by uploading only the rest of the change", async () => {
+    // Live holds 3; an earlier upload left -1 waiting, so Staged totals 2, and a sale took one more since.
+    const f = await fixture(["101,Near Mint,a,1,-1,1.50", ...foreign]);
+    f.settings.live = ["101,Near Mint,a,3,0,1.15", live102];
+    f.settings.leftovers.set("operation-1", [{ addToQuantity: -1, priceAmountMinor: 150 }]);
+    expect(await f.run()).toMatchObject({ outcome: "ok" });
+    const run = f.prepare.mock.calls[0]![1]!;
+    // Live holds the Staged total less what waits, and the upload adds only what the total still lacks.
+    expect(run.members[0]).toMatchObject({ basisTotalQuantity: 2, basisPriceAmountMinor: 150, targetQuantity: 1 });
+    expect(run.composedRows[0]).toMatchObject({ "Add to Quantity": "0", "TCG Marketplace Price": "1.00" });
+  });
+
+  it("moves a leftover that already equals the target, with a pending quantity or a price alone", async () => {
+    for (const [staged, leftover, basisTotalQuantity] of [
+      ["101,Near Mint,a,1,-2,1.00", { addToQuantity: -2, priceAmountMinor: 100 }, 3],
+      ["101,Near Mint,a,1,0,1.00", { addToQuantity: 0, priceAmountMinor: 100 }, 1],
+    ] as const) {
+      const f = await fixture([staged, ...foreign]);
+      f.settings.live = [`101,Near Mint,a,${basisTotalQuantity},0,1.15`, live102];
+      f.settings.leftovers.set("operation-1", [leftover]);
+      expect(await f.run()).toMatchObject({ outcome: "ok" });
+      const run = f.prepare.mock.calls[0]![1]!;
+      expect(run.members[0]).toMatchObject({ basisTotalQuantity, basisPriceAmountMinor: 100 });
+      expect(run.composedRows[0]).toMatchObject({ "TCGplayer Id": "101", "Add to Quantity": "0" });
+    }
+  });
+
+  it("sends nothing for a staged row equal to the target once Live shows the same price", async () => {
+    const f = await fixture(["101,Near Mint,a,1,0,1.00", ...foreign]);
+    f.settings.live = ["101,Near Mint,a,1,0,1.00", live102];
+    f.settings.leftovers.set("operation-1", [{ addToQuantity: 0, priceAmountMinor: 100 }]);
+    expect(await f.run()).toMatchObject({ outcome: "ok" });
+    expect(f.prepare.mock.calls[0]![1]!.members[0]!.csvRow).toBeNull();
+  });
+
+  it.each([
+    ["a quantity nobody at Chase Sets uploaded", "101,Near Mint,a,4,1,1.50", null, "pending"],
+    ["its own quantity at someone else's price", "101,Near Mint,a,2,-1,1.60", null, "pending"],
+    ["someone else's units on top of its own", "101,Near Mint,a,3,0,1.60", null, "pending"],
+    ["a total smaller than what it says was added", "101,Near Mint,a,0,2,1.50", null, "pending"],
+    ["the target already staged and no recent Live export", "101,Near Mint,a,1,0,1.00", "stale", "liveSnapshot"],
+  ] as const)("holds a leftover with %s", async (_label, staged, state, reason) => {
+    const f = await fixture([staged, ...foreign]);
+    f.settings.live = ["101,Near Mint,a,3,0,1.15", live102];
+    if (state) f.settings.liveBasis.set("operation-1", { state });
+    f.settings.leftovers.set("operation-1", [
+      { addToQuantity: -1, priceAmountMinor: 150 },
+      { addToQuantity: 2, priceAmountMinor: 150 },
+      { addToQuantity: 0, priceAmountMinor: 100 },
+    ]);
+    expect((await f.run()).stagedHold).toMatchObject({ heldListings: 1 });
+    expect(reasons(f)).toEqual([`staged-${reason}`, "claimant-cancelled"]);
+    expect(f.prepare).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no list", null],
+    ["too many", Array.from({ length: 9 }, () => ({ addToQuantity: 1, priceAmountMinor: 1 }))],
+    ["a fraction", [{ addToQuantity: 0.5, priceAmountMinor: 1 }]],
+    ["an extra field", [{ addToQuantity: 1, priceAmountMinor: 1, runId: "x" }]],
+  ])("treats leftovers with %s as a changed contract and reads nothing", async (_label, leftovers) => {
+    const f = await fixture(sparse);
+    f.settings.leftovers.set("operation-1", leftovers === null ? "none" : leftovers);
+    expect((await f.run()).stagedHold?.summary).toContain("seller or listing details changed");
+    expect(calls).toEqual([]);
   });
 
   it.each([

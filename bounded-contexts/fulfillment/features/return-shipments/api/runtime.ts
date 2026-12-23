@@ -50,6 +50,7 @@ import { loadReturnShipmentLinkageSource } from "../read-model/linkage";
 import { processReturnShipmentTrackingEvent, type ReturnShipmentTrackingIngestionResult } from "./tracking-ingestion";
 import type { PostageProviderWebhookEvent } from "@chase-sets/postage-labels";
 import { createSupportReturnLabelWorkflow, loadSupportReturnLabelSource } from "./support-return-label-workflow";
+import { createSupportReturnLabelWorker } from "./support-return-label-work";
 
 export const FULFILLMENT_RETURN_SHIPMENT_PROJECTION = "fulfillment-return-shipment-projection";
 
@@ -80,7 +81,8 @@ export type FulfillmentReturnShipmentServices = Readonly<{
   >;
   streamIdFor: (returnShipmentId: string) => string;
   labelPurchase: ReturnShipmentLabelPurchaseService;
-  supportReturnLabels: ReturnType<typeof createSupportReturnLabelWorkflow>;
+  /** Asks the carrier for the return labels and voids that support cases queued. */
+  runSupportReturnLabelWork: ReturnType<typeof createSupportReturnLabelWorker>;
   getCustomerReturnShipment: (returnShipmentId: string) => ReturnType<typeof getCustomerReturnShipment>;
   listCustomerReturnShipmentsForRemedy: (remedyId: string) => ReturnType<typeof listCustomerReturnShipmentsForRemedy>;
   getOperatorReturnShipment: (returnShipmentId: string) => ReturnType<typeof getOperatorReturnShipment>;
@@ -186,13 +188,14 @@ export function createFulfillmentReturnShipmentRuntime(
     issueReturnLabel: labelPurchase.issueReturnLabel,
     voidReturnLabel: labelPurchase.voidReturnLabel,
   });
+  const runSupportReturnLabelWork = createSupportReturnLabelWorker({ db: deps.db, workflow: supportReturnLabels });
 
   return {
     commandHandler,
     unidentifiedPackageCommandHandler,
     streamIdFor: returnShipmentStreamId,
     labelPurchase,
-    supportReturnLabels,
+    runSupportReturnLabelWork,
     getCustomerReturnShipment: (returnShipmentId) => getCustomerReturnShipment(deps.db, returnShipmentId),
     listCustomerReturnShipmentsForRemedy: (remedyId) => listCustomerReturnShipmentsForRemedy(deps.db, remedyId),
     getOperatorReturnShipment: (returnShipmentId) => getOperatorReturnShipment(deps.db, returnShipmentId),

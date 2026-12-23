@@ -10,11 +10,13 @@ import {
   hostContexts,
   isMultiSourceGroup,
   sharedGroupCascadeBudget,
+  sharedGroupFurtherContexts,
   sharedGroupMemberCascadeBudget,
   isNativeSharedGroupName,
   NATIVE_SHARED_GROUPS,
   sharedGroupIndexingVariable,
   sharedGroupAppends,
+  sharedGroupAppliesInline,
   sharedGroupReacts,
   sharedGroupReadsIndexing,
   sharedGroupSocketVariable,
@@ -177,7 +179,8 @@ export const DISCOVERY_PICKER_PROJECTION_BINDING: ProjectionBinding = Object.fre
  * the native runner refuses rather than misapplies. A shared group reads its one
  * registered source through one subscription, cascades only by the budget its
  * registry entry declares, which the subscription's chunk size must equal, and is
- * a reaction exactly when its entry says so.
+ * a reaction, or also applied by the API as it commits, exactly when its entry
+ * says so.
  */
 export function sharedGroupBinding(
   projectionGroups: readonly ContextProjectionGroup[],
@@ -188,6 +191,8 @@ export function sharedGroupBinding(
   const source = sources.length === 1 ? sources[0] : undefined;
   const cascadeBudget = sharedGroupCascadeBudget(name);
   const reacts = sharedGroupReacts(name);
+  const further = sharedGroupFurtherContexts(name);
+  const inline = sharedGroupAppliesInline(name);
   const found = projectionGroups.filter(
     (group) =>
       group.targetContextName === registered.targetContextName && group.projectionName === registered.projectionName,
@@ -205,6 +210,7 @@ export function sharedGroupBinding(
     subscription.projectionName !== registered.projectionName ||
     subscription.projectionCascadeChunkSize !== cascadeBudget ||
     subscription.handlerKind !== (reacts ? "reaction" : "projection") ||
+    (subscription.inlineApply === true) !== inline ||
     !subscription.eventTypes?.length
   )
     throw new Error("Native shared group binding refused.");
@@ -221,6 +227,8 @@ export function sharedGroupBinding(
     eventTypes: Object.freeze([...subscription.eventTypes]),
     ...(subscription.streamPrefixes ? { streamPrefixes: Object.freeze([...subscription.streamPrefixes]) } : {}),
     ...(reacts ? { handlerKind: "reaction" as const } : {}),
+    ...(inline ? { inlineApply: true as const } : {}),
+    ...(further.length ? { furtherContextNames: further } : {}),
   });
 }
 
@@ -304,8 +312,22 @@ const STOP_GRACE_MS = 85_000;
 export const DISCOVERY_CATEGORY_HOST_STOP_TIMEOUT_MS = STOP_GRACE_MS + 5_000;
 /** The host verifies its three bindings (with retries) before it binds its socket. */
 const READY_TIMEOUT_MS = 90_000;
-/** A ready host answers its fingerprint at once; a shared group's boot check waits no longer. */
-const SHARED_ATTEST_TIMEOUT_MS = 10_000;
+/**
+ * A ready host answers its fingerprint at once, but a worker short of CPU or
+ * memory can miss the answer. A shared group's boot check asks again while it has
+ * no valid answer, for as long as all the groups' checks together have left; a
+ * group reached after that is asked once, briefly. Those brief checks count too:
+ * with 60 groups they add 15 s, which still fits beside
+ * STARTUP_ADMISSION_DEADLINE_MS and READY_TIMEOUT_MS in the startup probe's 300 s.
+ * The socket itself ends an unanswered request after 5 s.
+ */
+const SHARED_ATTEST: SharedAttestTiming = Object.freeze({
+  attemptMs: 5_000,
+  budgetMs: 40_000,
+  leastMs: 250,
+  retryMs: 500,
+});
+type SharedAttestTiming = Readonly<{ attemptMs: number; budgetMs: number; leastMs: number; retryMs: number }>;
 const RESTART_MIN_MS = 1_000;
 const RESTART_MAX_MS = 60_000;
 // A host that ran this long before exiting starts its backoff over.
@@ -409,7 +431,7 @@ export function previewHostUrl(url: string | undefined, inherited: Readonly<Reco
 /**
  * The host's bindings: Catalog, Discovery and control, Collections only when it
  * also serves the picker projection, and the contexts each selected shared group
- * reads and writes.
+ * reads, writes and settles requests on.
  */
 export function categoryHostTargets(
   urls: DiscoveryCategoryHostUrls,
@@ -1597,6 +1619,27 @@ export async function admitDiscoveryCategoryStartup(
 }
 
 /**
+ * The fingerprint a shared group's socket attests, or undefined when it has given
+ * no valid one by `deadline` (on the monotonic clock). Only that is asked for
+ * again: whatever the host does attest is its answer.
+ */
+async function attestSharedGroup(
+  socket: Pick<ProjectionPort, "attest">,
+  deadline: number,
+  timing: SharedAttestTiming,
+): Promise<string | undefined> {
+  for (;;) {
+    const left = deadline - performance.now();
+    try {
+      return await socket.attest(AbortSignal.timeout(Math.max(timing.leastMs, Math.min(timing.attemptMs, left))));
+    } catch {
+      if (performance.now() + timing.retryMs >= deadline) return undefined;
+      await new Promise((resolve) => setTimeout(resolve, timing.retryMs));
+    }
+  }
+}
+
+/**
  * Starts the native host and its dispatcher when selected. When the host cannot
  * start or verify its bindings, or the live projection groups refuse the
  * category or search dispatcher, it stops the host and fails the worker's
@@ -1641,7 +1684,7 @@ export async function startDiscoveryCategoryNative(
       DiscoveryCategoryHostOptions,
       "buildFile" | "spawnProcess" | "socketRoot" | "environment" | "platform"
     > &
-      Readonly<{ readyTimeoutMs?: number }>;
+      Readonly<{ readyTimeoutMs?: number; sharedAttest?: SharedAttestTiming }>;
   }>,
 ): Promise<DiscoveryCategoryNative> {
   const startup = input.startup;
@@ -1772,9 +1815,12 @@ export async function startDiscoveryCategoryNative(
     }
     // Each shared group likewise keeps its TypeScript runner when its dispatcher refuses.
     const sharedDispatches: Partial<Record<NativeSharedGroupName, ProjectionDispatch>> = {};
+    const attestTiming = input.launch?.sharedAttest ?? SHARED_ATTEST;
+    const attestDeadline = performance.now() + attestTiming.budgetMs;
     for (const name of shared) {
       stage = name;
       const served = host.shared[name];
+      let reason: "binding" | "contract" | "unanswered" = "binding";
       try {
         const dispatch = createSharedGroupDispatch(name, {
           projectionGroups: input.projectionGroups,
@@ -1794,14 +1840,18 @@ export async function startDiscoveryCategoryNative(
               sharedGroupSources(name).map((source) => sharedGroupMemberCascadeBudget(name, source) ?? 0),
             )
           : createProjectionSocket(() => served!.socket, name, sharedGroupCascadeBudget(name) ?? 0);
-        const attested = await socket.attest(AbortSignal.timeout(SHARED_ATTEST_TIMEOUT_MS));
-        if (attested !== dispatch.fingerprint) throw new Error("Native group attestation refused.");
+        const attested = await attestSharedGroup(socket, attestDeadline, attestTiming);
+        if (attested !== dispatch.fingerprint) {
+          reason = attested === undefined ? "unanswered" : "contract";
+          throw new Error("Native group attestation refused.");
+        }
         sharedDispatches[name] = dispatch;
       } catch (error) {
         if (input.local) throw error;
         input.logger.error("Native group dispatcher refused at boot; the TypeScript runner keeps the group.", {
           type: `discovery-${name}-host.boot_refused`,
           stage: "dispatcher",
+          reason,
         });
       }
     }

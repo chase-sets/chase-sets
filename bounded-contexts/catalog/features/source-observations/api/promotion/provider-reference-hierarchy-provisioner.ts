@@ -45,6 +45,13 @@ export type CatalogProviderReferenceRecordLanguageEdition = Readonly<{
   unqualified: boolean;
 }>;
 
+/** The Reference Record an accepted Provider Scope Mapping already chose for the target rule. */
+export type CatalogProviderReferenceScopeRecord = Readonly<{
+  referenceRecordId: ReferenceRecordId;
+  typeKey: string;
+  attributes: Readonly<Record<string, JsonValue>>;
+}>;
+
 export type CatalogProviderReferenceHierarchyProvisioningResult = Readonly<{
   targetReferenceRecordId: ReferenceRecordId;
   referenceRecordIdsByRuleKey: ReadonlyMap<string, ReferenceRecordId>;
@@ -58,6 +65,7 @@ export async function provisionCatalogProviderReferenceHierarchy(input: {
   profile: CatalogProviderIntegrationProfile;
   payload: JsonValue;
   provisioner: CatalogProviderReferenceHierarchyProvisioner;
+  scopeRecord?: CatalogProviderReferenceScopeRecord | null;
 }): Promise<CatalogProviderReferenceHierarchyProvisioningResult> {
   for (const referenceType of input.profile.referenceHierarchyMapping.referenceTypes) {
     await input.provisioner.ensureReferenceType({
@@ -71,6 +79,15 @@ export async function provisionCatalogProviderReferenceHierarchy(input: {
 
   const referenceRecordIdsByRuleKey = new Map<string, ReferenceRecordId>();
   for (const recordRule of input.profile.referenceHierarchyMapping.referenceRecords) {
+    if (
+      input.scopeRecord &&
+      recordRule.ruleKey === input.profile.referenceHierarchyMapping.targetRecordRuleKey &&
+      representsScopeRecord(recordRule, input.payload, input.scopeRecord)
+    ) {
+      referenceRecordIdsByRuleKey.set(recordRule.ruleKey, input.scopeRecord.referenceRecordId);
+      continue;
+    }
+
     if (!requiredPathsPresent(input.payload, recordRule.requiredPaths ?? [])) {
       continue;
     }
@@ -97,6 +114,18 @@ export async function provisionCatalogProviderReferenceHierarchy(input: {
     targetReferenceRecordId,
     referenceRecordIdsByRuleKey,
   };
+}
+
+/** A scope can be another kind of record (a product line) or another language edition; the provider's own record then stands. */
+function representsScopeRecord(
+  recordRule: CatalogProviderReferenceHierarchyRecordRule,
+  payload: JsonValue,
+  scopeRecord: CatalogProviderReferenceScopeRecord,
+): boolean {
+  if (recordRule.typeKey !== scopeRecord.typeKey) return false;
+  if (!recordRule.languageEdition) return true;
+  const languageEdition = languageEditionForRule(recordRule.languageEdition, payload);
+  return languageEdition !== null && holdsLanguageEdition(scopeRecord.attributes, languageEdition);
 }
 
 function referenceRecordProvision(

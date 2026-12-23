@@ -163,7 +163,8 @@ export const doksStagingWorkerAutoscaling = {
   // shared work-signal database are intentionally not part of the estate.
   enabled: false,
   minReplicaCount: 1,
-  maxReplicaCount: 4,
+  // Two is what fits: see doksStagingWorkerResources.
+  maxReplicaCount: 2,
   pollingInterval: 15,
   cooldownPeriod: 300,
   triggers: [
@@ -247,6 +248,11 @@ export const doksWorkerInventoryHostEnv = [
 // come before the groups whose rows reference them: Catalog's categories, blueprints and components before the
 // admin page groups, and catalog items before product measures. No Identity read model references another
 // group's table.
+//
+// Then come the single-source groups of Auth and Commercial Terms (from Identity), Collections and Checkout
+// (from their own facts and from Catalog, Inventory, Marketplace and Payments) and Customer Feedback. Their
+// censuses came back clean in staging and production by 2026-12-22. None of their tables references another
+// group's, but the CSAT invitation group reads the policy group's documents, so the policy group comes first.
 export const doksStagingNativeProjectionGroups = [
   ...doksInventoryNativeProjectionGroups,
   "identity-user",
@@ -274,6 +280,29 @@ export const doksStagingNativeProjectionGroups = [
   "catalog-item",
   "measures",
   "feed-row",
+  "auth-user",
+  "auth-account",
+  "auth-membership",
+  "auth-invitation",
+  "auth-capability",
+  "auth-session",
+  "terms-account",
+  "saved-list",
+  "list-picker",
+  "shared-page",
+  "list-catalog",
+  "cart",
+  "checkout-session",
+  "checkout-supply",
+  "checkout-offer",
+  "pay-affordance",
+  "payment-summary",
+  "cart-catalog",
+  "policy-feedback",
+  "csat-invitation",
+  "feedback-case",
+  "case-attention",
+  "csat-analytics",
 ];
 export const doksStagingWorkerNativeGroupsEnv = [
   ...doksWorkerInventoryHostEnv.map((entry) =>
@@ -281,7 +310,16 @@ export const doksStagingWorkerNativeGroupsEnv = [
       ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") }
       : entry,
   ),
-  { name: "BOOTSTRAP_DATABASE_URL_IDENTITY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_IDENTITY" },
+  // The databases the listed groups read or write that no earlier host entry binds.
+  ...[
+    "BOOTSTRAP_DATABASE_URL_IDENTITY",
+    "BOOTSTRAP_DATABASE_URL_AUTH",
+    "BOOTSTRAP_DATABASE_URL_COMMERCIAL_TERMS",
+    "BOOTSTRAP_DATABASE_URL_CHECKOUT",
+    "BOOTSTRAP_DATABASE_URL_MARKETPLACE",
+    "BOOTSTRAP_DATABASE_URL_PAYMENTS",
+    "BOOTSTRAP_DATABASE_URL_CUSTOMER_FEEDBACK",
+  ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
@@ -335,12 +373,14 @@ export const doksStagingApiOverrides = {
   // The cutover-evidence battery fans authenticated setup across many
   // clients. Keep one API available while another is briefly busy or rolling,
   // and give the scheduler enough information to avoid memory-pressure churn.
-  // Requests reserve a conservative baseline that lets the scheduler place
-  // both. The 1536Mi limit (production stays at 1 GiB) leaves room for the
-  // deploy's representative-commerce-state seed, which runs through tsx
-  // inside this container beside the live API: at 1 GiB it was OOM-killed
-  // (exit 137) while loading modules in Platform Deploy 48823804794 and
-  // 48833647408.
+  // The 1536Mi limit (production stays at 1 GiB) leaves room for the deploy's
+  // representative-commerce-state seed, which runs through tsx inside this
+  // container beside the live API: at 1 GiB it was OOM-killed (exit 137) while
+  // loading modules in Platform Deploy 48823804794 and 48833647408.
+  // The memory request equals that limit so the node cannot run short under
+  // the pod. At the earlier 512Mi request the pod was evicted mid-seed while
+  // using 1152Mi (Platform Deploy 51249764459). Both replicas and a rollout's
+  // third pod fit on the two staging nodes.
   //
   // Tolerant process liveness (startupPath/livenessPath/livenessProbe) is now
   // a base-chart default for platform-api (see componentsWithStartupProbe /
@@ -354,7 +394,7 @@ export const doksStagingApiOverrides = {
   resources: {
     requests: {
       cpu: "250m",
-      memory: "512Mi",
+      memory: "1536Mi",
     },
     limits: {
       cpu: "1",
@@ -363,6 +403,26 @@ export const doksStagingApiOverrides = {
   },
   rollout: rolloutValues(true, true, "/health/ready"),
 };
+
+// Staging workers had no request, so KEDA's extra pods landed on the small node
+// and were evicted there mid-run, one of them while using 558Mi. A worker with
+// no limit was measured at 1168Mi, so the limit is 2Gi rather than production's
+// 1Gi.
+//
+// The request stays under that peak on purpose. A larger one could leave a
+// rollout's third API pod with nowhere to schedule, and the API pods used about
+// 500Mi of the 1536Mi each requests, which left the node about 1.5Gi spare with
+// two workers at that peak. Both workers growing towards 2Gi would use that up.
+//
+// Both workers belong on the larger node (6414Mi allocatable, about 1714Mi
+// requested by the rest of the estate). Two of them (1536Mi) and both API pods
+// (3072Mi) fit there, and a rollout's third API pod (1536Mi) then always has room
+// on one node or the other. A third worker could leave a release waiting on it.
+const doksStagingWorkerResources = {
+  requests: { cpu: "200m", memory: "768Mi" },
+  limits: { cpu: "1", memory: "2Gi" },
+};
+const doksStagingWorkerNodeSelector = { "chase-sets.com/pool": "runtime-xl" };
 
 export function platformHelmFullname(options = {}) {
   const fullnameOverride = options.fullnameOverride ?? "";
@@ -628,6 +688,8 @@ export function buildPlatformHelmStagingValues(options = {}) {
       },
       "platform-worker": {
         autoscaling: doksStagingWorkerScalerAutoscaling,
+        resources: doksStagingWorkerResources,
+        nodeSelector: doksStagingWorkerNodeSelector,
         terminationGracePeriodSeconds: doksWorkerTerminationGracePeriodSeconds,
         // Helm replaces lists, so the overlay carries the whole worker env with the scaler value.
         env: stagingApiValues.components["platform-worker"].env,
@@ -720,7 +782,7 @@ export function buildDiscoverySuggestionStagingReleaseValues({
 // cert-manager and the observability collector, while the limits stay above
 // them (Burstable) so a traffic burst can still take a whole vCPU. Requests
 // are the only number the scheduler reads; the limits keep the same
-// 1 vCPU / 1 GiB envelope the staging API has run on (doksStagingApiOverrides).
+// 1 vCPU / 1 GiB envelope the staging API started on.
 // platform-bootstrap is a short pre-rollout hook and is deliberately absent.
 const productionAppComponentRequests = {
   "platform-api": { cpu: "250m", memory: "512Mi" },
@@ -823,8 +885,8 @@ export function renderPlatformHelmStagingValues() {
     "  platform-worker:\n",
     [
       "  platform-worker:",
-      "    # Keep one warm worker for health and deploy continuity; KEDA adds up to four pods when eligible wake intents accumulate.",
-      "    # The cap preserves the staging database connection budget while covering representative wake and import bursts.",
+      "    # Keep one warm worker for health and deploy continuity; KEDA adds a second when eligible wake intents accumulate.",
+      "    # Two is what the larger node holds beside both API pods; a worker without room there is evicted mid-run.",
     ].join("\n") + "\n",
   );
 }

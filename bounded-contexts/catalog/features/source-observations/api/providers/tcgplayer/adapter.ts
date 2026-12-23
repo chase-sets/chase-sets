@@ -740,11 +740,16 @@ function tcgplayerCatalogHashMaterial(detail: TcgplayerSealedProductDetail): Jso
   };
 }
 
+// The printed name alone decides: reading the product type too stored theme decks and fat packs as booster packs.
 function tcgplayerSealedProductForm(detail: TcgplayerSealedProductDetail) {
-  const normalized = `${detail.productTypeName} ${detail.productName}`.trim().toLowerCase();
-  if (normalized.includes("booster box")) return "booster-box";
-  if (normalized.includes("booster pack") || normalized.includes(" pack")) return "booster-pack";
-  if (normalized.includes("bundle")) {
+  const normalized = detail.productName.trim().toLowerCase();
+  if (/\bcase\b/u.test(normalized)) return "sealed-product";
+  // A booster box is also sold as a booster display.
+  if (/\bbooster (?:box|display)\b/u.test(normalized)) return "booster-box";
+  if (/\bdisplay\b/u.test(normalized)) return "sealed-product";
+  if (normalized.includes("booster pack")) return "booster-pack";
+  // Magic sold its bundles as fat packs until 2016.
+  if (normalized.includes("bundle") || normalized.includes("fat pack")) {
     return ["lorcana", "disney lorcana"].includes(normalizeTcgName(detail.productLineName))
       ? "sealed-product"
       : "bundle";
@@ -763,9 +768,16 @@ function tcgplayerPackCount(detail: TcgplayerSealedProductDetail): number {
   return normalized.includes("booster box") ? 36 : 1;
 }
 
+// The release date belongs to the set, and some sets collect products from several years, so a year printed in the
+// name wins. Magic core sets are the exception: they are named for the year after they came out.
 function tcgplayerReleaseYear(detail: TcgplayerSealedProductDetail): number | null {
-  const year = detail.customAttributes.releaseDate?.trim().match(/^(\d{4})/)?.[1];
-  return year ? Number(year) : null;
+  const setYear = Number(detail.customAttributes.releaseDate?.trim().match(/^(\d{4})/)?.[1] ?? 0);
+  if (!setYear) return null;
+  const printedYears = new Set(detail.productName.match(/\b(?:199\d|20[0-4]\d)\b/gu)?.map(Number));
+  const [printedYear] = printedYears;
+  if (printedYears.size !== 1 || !printedYear) return setYear;
+  const namedForNextYear = normalizeTcgName(detail.productLineName) === "magic" && printedYear === setYear + 1;
+  return namedForNextYear ? setYear : printedYear;
 }
 
 function tcgplayerProductBarcode(detail: TcgplayerSealedProductDetail): string | null {

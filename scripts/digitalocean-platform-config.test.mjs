@@ -265,7 +265,8 @@ function keptSpecsStepRun() {
 
 // The invocation each Corten browser gate in platform-pr.yml makes, as the advisory must repeat it: the
 // gate's system flag, its ordered spec list and its desktop project, reported as JSON. The advisory adds
-// only its progress reporter, so a list stopped by its budget still shows what ran.
+// its progress reporter, so a list stopped by its budget still shows what ran, and an output directory of
+// its own, because a Playwright run empties the directory the previous list wrote its evidence to.
 function keptSpecGateInvocations() {
   const gates = [
     ["corten-marketplace", "marketplace-chromium", "Run the kept marketplace specs against the Corten marketplace"],
@@ -280,7 +281,13 @@ function keptSpecGateInvocations() {
     expect(gate.env?.CHASE_SETS_BROWSER_E2E_SYSTEM, name).toBe(system);
     expect(gate.run, name).toContain(`--project=${project}`);
     const specs = [...gate.run.matchAll(/^\s+(deployables\/\S+\.spec\.ts)(?:\s+\\)?$/gmu)].map(([, path]) => path);
-    return [system, ...specs, `--project=${project}`, "--reporter=json,./scripts/lib/playwright-progress-reporter.ts"];
+    return [
+      system,
+      ...specs,
+      `--project=${project}`,
+      `--output=artifacts/playwright/test-results/${system}`,
+      "--reporter=json,./scripts/lib/playwright-progress-reporter.ts",
+    ];
   });
 }
 
@@ -294,7 +301,10 @@ function executeKeptSpecsStep(run, { modes = {}, marker = "SYNTHETIC_MARKER" } =
     mkdirSync(bin, { recursive: true });
     mkdirSync(cwd, { recursive: true });
     mkdirSync(join(root, "scripts"), { recursive: true });
-    writeFileSync(join(root, "scripts", "validate-responsive-evidence-artifacts.mjs"), "process.exit(0);\n");
+    writeFileSync(
+      join(root, "scripts", "validate-responsive-evidence-artifacts.mjs"),
+      'console.log(process.argv.filter((arg) => arg.startsWith("--artifact-root=")).join("\\n"));\n',
+    );
     const calls = join(root, "calls.jsonl");
     writeFileSync(
       join(bin, "stub-playwright.mjs"),
@@ -4030,6 +4040,15 @@ describe("DigitalOcean platform configuration", () => {
     for (const step of doctlSteps) expect(step.with?.version).toBe("2.19.0");
   });
 
+  it("pins doctl in PR jobs that inspect DigitalOcean state", () => {
+    const workflow = parse(platformPrWorkflow);
+    const doctlSteps = Object.values(workflow.jobs)
+      .flatMap((job) => job.steps ?? [])
+      .filter((step) => String(step.uses ?? "").startsWith("digitalocean/action-doctl@"));
+    expect(doctlSteps.length).toBe(2);
+    for (const step of doctlSteps) expect(step.with?.version).toBe("2.19.0");
+  });
+
   it("classifies invited marketplace state independently from public launch", () => {
     const invitedState = {
       resources: [
@@ -5363,7 +5382,7 @@ cat "$GITHUB_OUTPUT"`,
     const parity = job.steps.filter((step) => step.name === "Test Discovery's Rust suggestion parity");
     expect(parity).toHaveLength(1);
     expect(parity[0].if).toBe("matrix.db-workspace-group == 'discovery-parity'");
-    expect(parity[0]["timeout-minutes"]).toBe(20);
+    expect(parity[0]["timeout-minutes"]).toBe(15);
     expect(parity[0]["continue-on-error"]).toBeUndefined();
     expect(parity[0].env.CHANGED_FILES_JSON).toBe("${{ needs['change-scope'].outputs.changed_files_json }}");
     expect(parity[0].env.CARGO_HTTP_TIMEOUT).toBe("30");
@@ -7329,6 +7348,7 @@ cat "$GITHUB_OUTPUT"`,
     );
     expect(stagingCriticalFlowStep).toContain("--prepare-hosted-artifact --suite-batch=staging-advisory");
     expect(stagingCriticalFlowStep).toContain("RESPONSIVE_EVIDENCE_PRODUCER_REPORTS");
+    expect(stagingCriticalFlowStep).toContain("export RESPONSIVE_EVIDENCE_JOB_INDEX=0");
     expect(stagingMoneySmokeStep).not.toContain("continue-on-error");
     expect(platformStagingAdvisoryEvidenceWorkflow).toContain("staging-advisory-evidence");
     expect(stagingBuyNowProbesStep).toContain("GUEST_BUY_NOW_PROBE_SEARCH_QUERY");
@@ -8088,6 +8108,10 @@ cat "$GITHUB_OUTPUT"`,
     expect(result.status, result.output).toBe(0);
     expect(result.output).not.toContain("SYNTHETIC_MARKER");
     expect(result.calls).toEqual(expected);
+    // The evidence check reads exactly the directories the three lists wrote.
+    expect([...result.output.matchAll(/^--artifact-root=(\S+)$/gmu)].map(([, root]) => root)).toEqual(
+      expected.map((call) => call.find((arg) => arg.startsWith("--output=")).slice("--output=".length)),
+    );
     expect(stagingRun).not.toContain("test:e2e:deployed");
 
     // Each mutation must change the invocations the stubbed step actually makes.
@@ -8104,6 +8128,7 @@ cat "$GITHUB_OUTPUT"`,
         '--project="$project" \\\n',
         '--project="$project" --project=admin-web-tablet \\\n',
       ),
+      "shared output directory": stagingRun.replace("test-results/${system}", "test-results"),
       "dropped progress reporter": stagingRun.replace(
         "--reporter=json,./scripts/lib/playwright-progress-reporter.ts",
         "--reporter=json",

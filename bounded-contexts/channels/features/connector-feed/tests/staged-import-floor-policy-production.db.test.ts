@@ -183,6 +183,12 @@ describeDb("staged-import-floor-policy-production", () => {
     const current = (await (await read(reservationId, "&basis=current")).json()).members[0];
     expect(current).not.toHaveProperty("liveBasis");
     expect(current).not.toHaveProperty("chaseSetsPriceAmountMinor");
+    // What Chase Sets' own uploads left in Staged is answered only to an extension that asks for it.
+    const withLeftovers = (await (await read(reservationId, "&basis=staged-leftovers")).json()).members[0];
+    const { stagedLeftovers, ...known } = withLeftovers;
+    expect(stagedLeftovers).toEqual([]);
+    expect(known).toEqual((await sparse()).members[0]);
+    expect(known).not.toHaveProperty("stagedLeftovers");
     expect((await read(reservationId, "&basis=mirror")).status).toBe(400);
     expect((await read(reservationId, "&basis=sparse-staged&basis=current")).status).toBe(400);
   });
