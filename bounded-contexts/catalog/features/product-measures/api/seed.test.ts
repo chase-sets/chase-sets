@@ -22,7 +22,7 @@ describe("product measure seed", () => {
 
     await seedProductMeasureProfiles(services);
 
-    expect(productMeasures.upsertProfile).toHaveBeenCalledTimes(13);
+    expect(productMeasures.upsertProfile).toHaveBeenCalledTimes(18);
     const profiles = productMeasures.upsertProfile.mock.calls.map(([profile]) => profile);
     expect(profiles.find((profile) => profile.key === "one-piece-raw-single")).toEqual({
       ...profiles.find((profile) => profile.key === "pokemon-raw-single"),
@@ -39,18 +39,32 @@ describe("product measure seed", () => {
       matchBlueprintId: catalogSeedIds.blueprints.onePieceSealedProduct,
       matchCategoryIds: [catalogSeedIds.categories.onePieceBoosterBoxes],
     });
-    expect(productMeasures.upsertProfile).toHaveBeenCalledWith(
-      expect.objectContaining({
-        key: "pokemon-graded-slab",
-        matchSelectedOptions: [
-          expect.objectContaining({
-            dimensionId: expect.any(String),
-            optionId: expect.any(String),
-          }),
-        ],
-        precedence: 25,
-      }),
-    );
+  });
+
+  it("measures the raw and graded copies of every game's cards alike", async () => {
+    const { services, productMeasures } = createSeedServices();
+
+    await seedProductMeasureProfiles(services);
+
+    const { form } = catalogSeedIds.dimensions;
+    const profiles = productMeasures.upsertProfile.mock.calls.map(([profile]) => profile);
+    const measuresOf = (blueprintId: string, optionId: string) =>
+      profiles
+        .filter(
+          ({ matchBlueprintId, matchCategoryIds, matchSelectedOptions }) =>
+            matchBlueprintId === blueprintId &&
+            !matchCategoryIds?.length &&
+            JSON.stringify(matchSelectedOptions) === JSON.stringify([{ dimensionId: form.dimensionId, optionId }]),
+        )
+        .map(({ profileId, key, name, matchBlueprintId, ...measure }) => measure);
+    const { pokemonCardSingle, ...others } = catalogSeedIds.blueprints;
+    const cards = Object.entries(others).filter(([name]) => !name.endsWith("SealedProduct"));
+    expect(cards.map(([name]) => name)).toContain("yugiohCardPrint");
+    for (const optionId of [form.optionIds.raw, form.optionIds.graded]) {
+      const expected = measuresOf(pokemonCardSingle, optionId);
+      expect(expected).toHaveLength(1);
+      for (const [name, blueprintId] of cards) expect(measuresOf(blueprintId, optionId), name).toEqual(expected);
+    }
   });
 
   it("flags seeded profiles with physical properties only", async () => {
@@ -74,7 +88,12 @@ describe("product measure seed", () => {
       "magic-booster-pack": [],
       "magic-booster-box": ["rigid"],
       "one-piece-raw-single": ["bendable"],
+      "one-piece-graded-slab": ["rigid"],
       "one-piece-booster-box": ["rigid"],
+      "lorcana-raw-single": ["bendable"],
+      "lorcana-graded-slab": ["rigid"],
+      "yugioh-raw-single": ["bendable"],
+      "yugioh-graded-slab": ["rigid"],
     });
   });
 });
