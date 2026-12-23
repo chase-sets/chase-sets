@@ -17,10 +17,12 @@ const marketplaceBaseUrl = process.env.MARKETPLACE_WEB_URL ?? sandbox.urls.marke
 const publicWebBaseUrl = process.env.PUBLIC_WEB_URL ?? sandbox.urls.publicWeb;
 const isCi = Boolean(process.env.CI);
 const skipWebServer = process.env.PLAYWRIGHT_SKIP_WEB_SERVER === "true";
+const stagingAdvisoryEvidence = process.env.PLAYWRIGHT_STAGING_ADVISORY_EVIDENCE === "true";
 const deployedProfile = {
   grepInvert: skipWebServer ? /@browser-e2e-(?:seed|dev-source)/ : undefined,
 };
 const mobile = /(?:^|\s)@mobile(?:\s|$)/;
+const deployedMobile = /(?=.*@mobile)(?!.*@browser-e2e-staging-safe)/;
 const tablet = /(?:^|\s)@tablet(?:\s|$)/;
 const includeAdminWebProject = !skipWebServer || Boolean(process.env.ADMIN_WEB_URL);
 const browserE2eSystemTarget = resolveBrowserE2eSystemTarget();
@@ -59,7 +61,9 @@ const adminWebDesktop = {
 const projects = [
   {
     ...marketplaceDesktop,
-    grepInvert: deployedProfile.grepInvert ? [mobile, deployedProfile.grepInvert] : mobile,
+    grepInvert: deployedProfile.grepInvert
+      ? [stagingAdvisoryEvidence ? deployedMobile : mobile, deployedProfile.grepInvert]
+      : mobile,
   },
   ...(includeAdminWebProject
     ? [
