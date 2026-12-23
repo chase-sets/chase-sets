@@ -19,7 +19,7 @@ const quoteInput = {
 } as const;
 
 describe("platform api tax readiness", () => {
-  it("refuses production tax quotes when collection requires a provider-backed resolver", async () => {
+  it("blocks production tax quotes when collection requires a provider-backed resolver", async () => {
     const port = createTaxQuoteHostPort({
       deploymentEnvironment: "production",
       taxProviderBackedQuotesRequired: true,
