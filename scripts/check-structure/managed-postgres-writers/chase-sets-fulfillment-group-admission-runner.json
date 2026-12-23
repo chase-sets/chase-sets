@@ -6,7 +6,7 @@
     "examples/fulfillment_group_admission_runner_parity.rs": "5f515901fd31e35990b771185346726c9e41737d9844a44fbcc66d083da62116",
     "src/decide.rs": "e154b0baa80285dd304834d6ea9a39158cce11a14c138da31994603d3ebbba0e",
     "src/lib.rs": "b9a47052542e08220be3796497b9c2c5860862b8efa8c1e531ced3b8766e1e33",
-    "src/postgres.rs": "7ea9b75dee527dc3706270c28371848d3976634711b0b512cf2cf1c88e833de5",
+    "src/postgres.rs": "fc37c6decafd99de4c176ca66243010a072cbf3171f35d467cd7c114a0e2f22f",
     "src/tests.rs": "97894cca18eb402eec9b6f62a4830d2e44886e061c93b7be5cdb7ec9b572286e"
   }
 }

@@ -85,7 +85,7 @@ impl Projection for GroupAdmissions {
                 kind: event.kind,
                 payload: event.payload,
             };
-            // The incumbent appends each on its own, so each wakes the relay.
+            // The incumbent issues a command for each, so each wakes the relay.
             handler
                 .append_with(&context, &stream, version, &caused, &[event])
                 .await?;

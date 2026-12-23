@@ -46,17 +46,19 @@ Fulfillment, which the wake registry does not today.
 
 Each of these stalls the group at its fact, so it needs a handback to pass:
 
-- a payload that is not an object, which the incumbent's page read refuses itself.
-  In an earlier event of the order's stream, the incumbent quarantines the fact
+- a payload that is not an object, which the incumbent's page read refuses itself
+- such a payload in an earlier event of the order's stream, where the incumbent
+  quarantines the fact instead
 - a value in the shipment's own history that the order source runner's fold does
   not evaluate: an array or object for a scalar, or a time outside the ISO forms
   `toISOString` writes
 
 Ordering and Fulfillment write none of these.
 
-The incumbent appends each receipt in a transaction of its own and decides again
-when the shipment moves. Here a pass that loses that race, or fails after an append,
-rolls the whole fact back and decides it again.
+Both write a fact's receipts in the transaction that records the fact, so a later
+failure rolls all of them back. When the shipment moves in between, the incumbent
+returns to its savepoint and decides again there. Here the whole fact rolls back
+and is decided again.
 
 ## Order beside the order source projection
 
