@@ -2799,7 +2799,15 @@ fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
         }
         let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
         let (group, key) = rest.rsplit_once('_')?;
-        if !["CATALOG", "DISCOVERY", "CONTROL", "MARKETPLACE", "SETTLEMENT"].contains(&group) {
+        if ![
+            "CATALOG",
+            "DISCOVERY",
+            "CONTROL",
+            "MARKETPLACE",
+            "SETTLEMENT",
+        ]
+        .contains(&group)
+        {
             return None;
         }
         let name = group.to_ascii_lowercase();

@@ -1845,6 +1845,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-native-fresh-policy-window"
+version = "0.1.0"
+dependencies = [
+ "time",
+]
+
+[[package]]
 name = "chase-sets-notification-source-facts-runner"
 version = "0.1.0"
 dependencies = [
@@ -2326,6 +2333,7 @@ dependencies = [
  "chase-sets-settlement-protection-coverage-runner",
  "chase-sets-settlement-support-hold-facts-runner",
  "chase-sets-settlement-support-hold-runner",
+ "chase-sets-settlement-wallet-sweeps-runner",
  "chase-sets-support-affected-line-amount-runner",
  "chase-sets-support-cleanup-locator-runner",
  "chase-sets-support-hold-collision-runner",
@@ -2646,6 +2654,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-settlement-clearance-window"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-native-fresh-policy-window",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-settlement-coverage-command-runner"
 version = "0.1.0"
 dependencies = [
@@ -2759,6 +2775,18 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-settlement-wallet-sweeps-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-clearance-window",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "serde_json",
+ "tokio",
  "url",
 ]
 

@@ -169,7 +169,9 @@ export function devDiscoveryHostWorkerEnv({ binary, ca, sandbox }) {
   };
   const { catalog, collections, discovery, inventory, marketplace, settlement } = sandbox.contextDatabaseUrls;
   if (!catalog || !collections || !discovery || !inventory || !marketplace || !settlement)
-    throw new Error("The sandbox has no Catalog, Collections, Discovery, Inventory, Marketplace or Settlement database.");
+    throw new Error(
+      "The sandbox has no Catalog, Collections, Discovery, Inventory, Marketplace or Settlement database.",
+    );
   return {
     WORKER_DISCOVERY_CATEGORY_HOST: "native",
     WORKER_DISCOVERY_SEARCH_HOST: "native",
