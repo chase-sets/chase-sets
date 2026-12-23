@@ -838,9 +838,12 @@ it.skipIf(!config)(
         for (let i = 0; i < 101; i++) await admit("h", status("h-more" + i, "Ready to Ship"));
         await listed("h");
         await both("h-more");
-        await onBoth(
-          "DELETE FROM channel_connector_inbound_events WHERE provider_event_id=(SELECT min(provider_event_id) FROM channel_connector_inbound_events WHERE connection_id='h')",
+        const [lost] = await all(
+          native,
+          "SELECT min(provider_event_id) AS id FROM channel_connector_inbound_events WHERE connection_id='h'",
         );
+        for (const table of ["payloads", "events"])
+          await onBoth(`DELETE FROM channel_connector_inbound_${table} WHERE provider_event_id=$1`, [lost!.id]);
         await listed("h");
         await both("h-miscounted");
         note("h-kept", await consumer());
