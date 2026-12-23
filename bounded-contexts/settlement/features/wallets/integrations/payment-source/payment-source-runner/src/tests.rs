@@ -320,8 +320,18 @@ fn the_rules_are_the_incumbent_text() {
             "\n",
             0xf8e0_c1a5_7b32_ff5e,
         ),
-        (DOMAIN, "export function balanceCreditHoldId(", "\n}\n", 0x5177_0cb8_4216_bfc6),
-        (COMMON, "export function normalizeCurrencyCode(", "\n}\n", 0x502f_d309_1830_cd94),
+        (
+            DOMAIN,
+            "export function balanceCreditHoldId(",
+            "\n}\n",
+            0x5177_0cb8_4216_bfc6,
+        ),
+        (
+            COMMON,
+            "export function normalizeCurrencyCode(",
+            "\n}\n",
+            0x502f_d309_1830_cd94,
+        ),
         (
             MONEY,
             "",

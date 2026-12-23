@@ -204,7 +204,12 @@ fn the_rules_are_the_incumbent_text() {
             "export function normalizeSupportRequestRemedyCompletedV1(",
             0x43f9_91e1_2007_577d,
         ),
-        (facts, "function normalizeAllocationFact(", "/**", 0x0865_26bc_5e41_f741),
+        (
+            facts,
+            "function normalizeAllocationFact(",
+            "/**",
+            0x0865_26bc_5e41_f741,
+        ),
         (
             include_str!("../../../../../../../contracts/primitives/platform-coverage.ts"),
             "export function classifyLiabilityFundingKind(",
