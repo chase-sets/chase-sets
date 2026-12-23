@@ -11,7 +11,6 @@ native-postgres = ["chase-sets-projection-runner/native-postgres", "chase-sets-f
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 chase-sets-fulfillment-channel-record-runner = { path = "../../read-model/channel-record-runner" }
 base64 = "0.23"
-ryu-js = "1"
 # JSON.parse reads each number as the nearest double; the default parser can miss by one bit. A split
 # snapshot is hashed as its text, so its members keep the order they are stored in.
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }

@@ -216,11 +216,13 @@ const projectionRunner = {
   manifest: "2d6fe26210c32731faf9e21c71e41153eeb8ba097ee5675b7c1d4b80fd448f8b",
   statements: {
     "src/recovery.rs": "fb670ff5d30a85ec06214a5a127c42873c5969af40b2f21313e1a1048f8fd784",
-    "src/lib.rs": "84a51f464c59c8b8e3e95f1797075356f070eb0d70367a047379583b6bfe8e29",
+    "src/lib.rs": "d66bee71720c8a90d6b29b8604f1f0e276bd56189931b41dc92ee87370e513c3",
     // Product Measure Publication checks, assembly and digest.
     "src/measures.rs": "590593e69b16eb3efbbf0e78d0334cf12dfc7ecc17d2c5d34222a6c69f1e13c0",
     // Decides stored realtime payload text and topic normalization.
     "src/js.rs": "03e421a9d9a51e848af8d329aec57c824eab1fe12e2470c980087a1094126142",
+    // Decides the package plan an order or a shipment stores.
+    "src/package_plan.rs": "c146990f70fd67e6dbfadb4a9899dc3ce6ebd32915aee2d3f99609f158d7e5af",
     // Reads and renders stored times as JavaScript does.
     "src/time.rs": "ac5d1091c6b4a435a8ec1d7eade888f885beb036a8e7a80c7c99845943965f8c",
     "../../event-core-postgres/native-read-model/Cargo.toml":
@@ -317,19 +319,24 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "7140a49ae80fc65287e6ebb839485dc62bbd795f6b7a2f7d1329cb09699697ff",
+  manifest: "87076de18ff5adc49a60ff2f9d781a87009ffc40812ed4f8fe3d7528c124a67a",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "00d37bc360ff749d8e6160f1d3798a92217759ba3ba122a3ed7a5c79677a4eff",
     "src/bin/discovery-projections.rs": "ebc895899808f59f9a564f4607287ec98d004461650bbcae9104d5041425efaa",
     "src/projections/config.rs": "d1ddf289aff761480aa2d0016952150bf2fff9e7ed5806f0307471bce90f0c91",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "71f50855410cd0407ae317833cabd723c68f4b978b6dbbe0d27a14c51fbc4c9a",
+<<<<<<< HEAD
+    "src/projections/shared.rs": "46276f26321ed93373aa6d0f23575b3a97dd0af6b7bda70f5e9a9b6fb15d5409",
     // The registry of scheduled jobs served through the shared runner's job pass.
     "src/projections/jobs.rs": "d9664ffb8dab412f7c21b615ce91507769165550aa4e3c0d455090817b9b30df",
-    "src/projections/tests.rs": "a878a59618d9b314ee3d82a41879b5256a3d24636e39de5806d7684dc8d4ff8f",
+    "src/projections/tests.rs": "2e7fab2810dd3d1ed3bb5fc1663411ff62a957dc7af5db8a06ec306320c56ee4",
+=======
+    "src/projections/shared.rs": "46276f26321ed93373aa6d0f23575b3a97dd0af6b7bda70f5e9a9b6fb15d5409",
+    "src/projections/tests.rs": "ae7620701f872fddfa985755a6525a4f558a7cd7bf9d5f75d1b3004169b99b08",
+>>>>>>> codex/native-support-returns
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
-    "src/bin/native-group-census.rs": "a8e6b5728508ab943c96216e145fdbf1303e431d1246c99336620abc489adeaf",
+    "src/bin/native-group-census.rs": "d2d3dd373864ea8b28036ef7f843e8622473b6e25930baf78694a758f6b3a553",
   },
 };
 const searchWriter = {

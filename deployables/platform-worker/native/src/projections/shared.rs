@@ -301,6 +301,9 @@ groups! {
         group: Payment, replay: PAYMENT_REPLAY,
         reaction: PaymentCapture,
         streams: &[];
+    "offer-accept" => chase_sets_ordering_offer_acceptance_runner,
+        reaction: OfferAcceptance,
+        streams: &[];
     "offer-work" => chase_sets_marketplace_managed_offer_request_runner,
         reaction: ManagedOfferRequest,
         streams: &[];
@@ -445,6 +448,8 @@ groups! {
     "listing-photo" => chase_sets_discovery_listing_photo_runner,
         streams: &[];
     "fulfill-account" => chase_sets_fulfillment_account_runner,
+        streams: &[];
+    "support-return" => chase_sets_fulfillment_support_return_runner,
         streams: &[];
     "shipment-email" => chase_sets_fulfillment_shipment_email_runner,
         streams: chase_sets_fulfillment_shipment_email_runner::STREAM_PREFIXES;

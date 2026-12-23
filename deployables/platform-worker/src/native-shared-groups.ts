@@ -319,6 +319,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "payments",
     reaction: true,
   }),
+  // A reaction: an accepted offer, or a batch of them, becomes the orders its commands decide.
+  "offer-accept": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-marketplace-offer-acceptance",
+    sourceContextName: "marketplace",
+    reaction: true,
+  }),
   "offer-work": Object.freeze({
     targetContextName: "marketplace",
     projectionName: "marketplace-managed-offer-reaction",
@@ -645,6 +652,12 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "fulfillment",
     projectionName: "fulfillment-account-projection",
     sourceContextName: "identity",
+  }),
+  // It queues return label work. The worker's label job asks the carrier.
+  "support-return": Object.freeze({
+    targetContextName: "fulfillment",
+    projectionName: "fulfillment-support-return-source-projection",
+    sourceContextName: "platform-operations",
   }),
   "shipment-email": Object.freeze({
     targetContextName: "fulfillment",
