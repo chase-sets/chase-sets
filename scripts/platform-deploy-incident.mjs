@@ -18,6 +18,7 @@ export const DEPLOY_ROOT_CAUSE_CODES = Object.freeze([
   "terraform-provider-or-state",
   "staging-dns",
   "staging-database-writability",
+  "staging-worker-capacity-or-eviction",
   "staging-advisory-seed-or-e2e",
   "staging-browser-install",
   "blocking-staging-verification",
@@ -56,6 +57,13 @@ const ROOT_CAUSES = Object.freeze({
       "Inspect the redacted PostgreSQL writability reason and provider state, restore a writable staging database, then let the normal protected release run verify it before Helm or production.",
     phase: "staging-database-writability",
     affectedComponent: "staging-postgres",
+  },
+  "staging-worker-capacity-or-eviction": {
+    summary: "Staging worker pods were evicted or became unknown during deployment.",
+    remediation:
+      "Inspect node pressure, worker resource requests and KEDA scaling evidence; correct capacity before retrying the protected staging release.",
+    phase: "staging-worker-capacity",
+    affectedComponent: "staging-platform-worker",
   },
   "staging-advisory-seed-or-e2e": {
     summary: "A staging advisory seed or end-to-end check failed.",
@@ -396,6 +404,8 @@ export function classifyDeploymentRootCause(input = {}) {
     /DomainZoneInvalid|DomainCNAMEMismatch|domain (?:name )?.{0,40}(?:already exists|conflict|collision)|CNAME.{0,40}(?:mismatch|conflict)|staging-dns/i;
   const stagingDatabaseWritabilityPattern =
     /Staging PostgreSQL writability is not verified|read-only-transaction|database-recovery|database-create-privilege|database-not-ready/i;
+  const stagingWorkerCapacityPattern =
+    /(?:platform-worker|worker)[^\n]{0,240}\b(?:Evicted|ContainerStatusUnknown|OOMKilled)\b|\b(?:Evicted|ContainerStatusUnknown|OOMKilled)\b[^\n]{0,240}(?:platform-worker|worker)/i;
   const terraformPattern =
     /Error acquiring the state lock|Failed to (?:load|save|persist) state|errored\.tfstate|terraform provider|Provider produced inconsistent|Backend initialization required/i;
   const doksBootstrapPattern =
@@ -448,6 +458,15 @@ export function classifyDeploymentRootCause(input = {}) {
         diagnosticReason ||
         (phaseHint === "staging-database-writability" ? "staging-postgres-writability-preflight-failed" : ""),
     });
+  }
+  if (/staging-worker-capacity/.test(phaseHint) || stagingWorkerCapacityPattern.test(allText)) {
+    return rootCauseRecord(
+      "staging-worker-capacity-or-eviction",
+      input,
+      steps,
+      text,
+      providerOverridesForMatch(steps, text, stagingWorkerCapacityPattern),
+    );
   }
   if (/terraform-provider-or-state/.test(phaseHint) || terraformPattern.test(allText)) {
     return rootCauseRecord(
