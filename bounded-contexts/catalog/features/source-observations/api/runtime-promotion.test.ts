@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { createProductContentRuntime } from "../../product-contents/api/runtime";
+import type { ReferenceRecordId } from "../../../ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import type { SourceObservationYugiohSealedProductNormalized } from "../domain/domain";
 import { decideSourceObservation, evolveSourceObservation, initialSourceObservationState } from "../domain/domain";
@@ -181,6 +182,22 @@ describe("source observation runtime: promotion and reapply", () => {
         normalized,
       }),
     ).rejects.toThrow("is ambiguous (2 matches)");
+  });
+
+  it("gives a YGOJSON sealed product without boxed Set evidence its accepted scope's Set", async () => {
+    const referenceRecordId = "ref_scope_set" as ReferenceRecordId;
+    const resolve = (typeKey: string) =>
+      resolveYugiohSealedProductSetReference({
+        deps: yugiohReferenceResolutionDeps([]),
+        normalized: yugiohSealedProductObservation({ boxOfSetEvidence: [] }),
+        scopeRecord: { referenceRecordId, typeKey, attributes: {} },
+      });
+
+    await expect(resolve("set")).resolves.toEqual({
+      targetReferenceRecordId: referenceRecordId,
+      referenceRecordIdsByTypeKey: { set: referenceRecordId },
+    });
+    await expect(resolve("product-line")).rejects.toThrow("no Yu-Gi-Oh! Set Reference Record id was observed");
   });
 
   it("preloads and reuses TCGdex reference records by provider attributes", async () => {

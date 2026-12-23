@@ -35,7 +35,9 @@ import {
   recordChannelSkuReviewLookPage,
   seesEveryHeldChannelSku,
   readChannelSkuLink,
+  readDecidedChannelSkuProducts,
   readMatchedChannelSkuLinks,
+  readMatchedChannelSkuNames,
   readTcgplayerProductIdsForSkus,
   refuseChannelSkuCandidate,
   setChannelSkuFormAssertion,
@@ -714,6 +716,10 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       return result;
     },
 
+    /** What each settled SKU is, for managing its listing; one still open is left out. */
+    readDecidedProducts: (input: Readonly<{ accountId: string; skuIds: readonly string[] }>) =>
+      readDecidedChannelSkuProducts(deps.db, input),
+
     /** Managed supply reads only matched, un-ignored links; every other SKU is held out. */
     async readMatchedProducts(input: Readonly<{ accountId: string; skuIds: readonly string[] }>) {
       const rows = await readMatchedChannelSkuLinks(deps.db, input);
@@ -724,6 +730,10 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         selectedOptions: row.selectedOptions,
       }));
     },
+
+    /** What TCGplayer calls the seller's products, from the SKUs already matched to them. */
+    readMatchedNames: (input: Parameters<typeof readMatchedChannelSkuNames>[1]) =>
+      readMatchedChannelSkuNames(deps.db, input),
   };
 }
 

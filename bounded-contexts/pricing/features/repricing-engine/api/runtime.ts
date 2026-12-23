@@ -59,6 +59,7 @@ import {
   type RepricingRoundListing,
 } from "../read-model/queries";
 import type { SellerMarketCurvePolicies } from "../read-model/seller-market-curve";
+import type { OwnMarketNamesReader } from "../read-model/seller-market-names";
 
 const REPRICING_EVALUATION_JOB_KIND = "repricing-evaluation";
 const DAILY_SWEEP_NAME = "assigned-products";
@@ -142,6 +143,7 @@ type RepricingEngineRuntimeDeps = Readonly<{
   db: PgTransactionalPool;
   pricingPredicateConsumerPool?: PgTransactionalPool | undefined;
   economics: Pick<EconomicsServices, "resolve">;
+  sellerMarketNames?: OwnMarketNamesReader | undefined;
 }>;
 
 export type RepricingEngineServices = ReturnType<typeof createRepricingDryRunServices> &
@@ -360,6 +362,7 @@ export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): 
       capturedAt,
       policy,
       sellerMarketPolicies: await resolveSellerMarketPolicies(),
+      ...(deps.sellerMarketNames ? { sellerMarketNames: deps.sellerMarketNames } : {}),
       economics: deps.economics,
     });
     return planRepricingRound(round, capturedAt, policy);
@@ -462,7 +465,7 @@ export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): 
   };
 
   return {
-    ...createRepricingDryRunServices(deps.db, resolvePolicy, deps.economics),
+    ...createRepricingDryRunServices(deps.db, resolvePolicy, deps.economics, deps.sellerMarketNames),
     enqueueMarketPriceSignal,
     enqueueCompetingAskSignal,
     enqueueDailyDriftSweep,
@@ -575,6 +578,7 @@ async function executeAdmittedProductRound(
     capturedAt: nowIso,
     policy,
     sellerMarketPolicies,
+    ...(deps.sellerMarketNames ? { sellerMarketNames: deps.sellerMarketNames } : {}),
     economics: deps.economics,
   });
   // Forecasts are fixed from the curve and the provider weeks as read now; a week's count changes later.

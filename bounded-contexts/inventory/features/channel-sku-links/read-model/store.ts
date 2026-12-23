@@ -1245,6 +1245,32 @@ export async function listChannelSkuLinks(
   return result.rows.map(toRow);
 }
 
+/**
+ * The product each settled SKU is matched to, or null for one the seller ignored. A SKU that is open
+ * or that Catalog cannot place yet is left out, because either may still settle.
+ */
+export async function readDecidedChannelSkuProducts(
+  db: PgQueryable,
+  input: Readonly<{ accountId: string; skuIds: readonly string[] }>,
+) {
+  if (input.skuIds.length === 0) return [];
+  const result = await db.query<{
+    sku_id: string;
+    ignored: boolean;
+    catalog_item_id: string;
+    selected_options: InventorySelectedOptionEntry[];
+  }>(
+    `SELECT sku_id, ignored, catalog_item_id, selected_options FROM inventory_channel_sku_links
+     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
+       AND (ignored OR state = 'matched')`,
+    [input.accountId, [...input.skuIds]],
+  );
+  return result.rows.map((row) => ({
+    skuId: row.sku_id,
+    product: row.ignored ? null : { catalogItemId: row.catalog_item_id, selectedOptions: row.selected_options },
+  }));
+}
+
 /** Only matched, un-ignored links count as managed supply; every other state is held out. */
 export async function readMatchedChannelSkuLinks(
   db: PgQueryable,
@@ -1258,6 +1284,42 @@ export async function readMatchedChannelSkuLinks(
     [input.accountId, [...input.skuIds]],
   );
   return result.rows.map(toRow);
+}
+
+/**
+ * What TCGplayer calls each product, from the seller's own matched SKUs: one row per distinct
+ * condition, printing and language, so a product matched by differing SKUs has more than one.
+ */
+export async function readMatchedChannelSkuNames(
+  db: PgQueryable,
+  input: Readonly<{
+    accountId: string;
+    products: readonly Readonly<{ catalogItemId: string; productId: string }>[];
+  }>,
+) {
+  if (input.products.length === 0) return [];
+  const result = await db.query<{
+    catalog_item_id: string;
+    product_id: string;
+    condition: string;
+    printing: string;
+    language: string;
+  }>(
+    `SELECT DISTINCT link.catalog_item_id, link.product_id, link.facts->>'condition' AS condition,
+       link.facts->>'printing' AS printing, link.facts->>'language' AS language
+     FROM unnest($2::text[], $3::text[]) AS wanted(catalog_item_id, product_id)
+     JOIN inventory_channel_sku_links AS link USING (catalog_item_id, product_id)
+     WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.state = 'matched'
+       AND NOT link.ignored AND link.facts IS NOT NULL`,
+    [input.accountId, input.products.map((row) => row.catalogItemId), input.products.map((row) => row.productId)],
+  );
+  return result.rows.map((row) => ({
+    catalogItemId: row.catalog_item_id,
+    productId: row.product_id,
+    condition: row.condition,
+    printing: row.printing,
+    language: row.language,
+  }));
 }
 
 function compareSku(left: string, right: string): number {

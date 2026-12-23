@@ -30,6 +30,7 @@ import { createPublicMarketPagesRuntime } from "../../features/public-market-pag
 import { createBulkRepriceIngestionRuntime } from "../../features/bulk-reprice-ingestion/api/runtime";
 import { createRepricingEngineRuntime } from "../../features/repricing-engine/api/runtime";
 import { repricingEnginePolicy } from "../../features/repricing-engine/domain/policy";
+import type { OwnMarketNamesReader } from "../../features/repricing-engine/read-model/seller-market-names";
 import { createRepricingActivityDigestRunner } from "../../features/repricing-engine/api/activity-digest";
 import { createForecastLedgerRuntime } from "../../features/forecast-ledger/api/runtime";
 import { pricingGoalDefinitions } from "../../features/repricing-policies/domain/domain";
@@ -53,6 +54,8 @@ export type PricingHostPorts = Readonly<{
   channelConnectionIdentityReader: ChannelConnectionIdentityReader;
   /** Channels resolves seller market evidence pseudonyms; without it that projection refuses to run. */
   sellerMarketEvidenceSubjects?: SellerMarketEvidenceSubjectResolver;
+  /** Inventory's names for a seller's own TCGplayer SKUs, so their evidence prices cards no shared sale names. */
+  sellerMarketNames?: OwnMarketNamesReader;
 }>;
 
 export type PricingServices = Readonly<{
@@ -216,6 +219,7 @@ export function createPricingServices(pool: PgTransactionalPool, ports: PricingH
     db: pool,
     economics,
     pricingPredicateConsumerPool,
+    ...(ports.sellerMarketNames ? { sellerMarketNames: ports.sellerMarketNames } : {}),
   });
   const runRepricingActivityDigest = createRepricingActivityDigestRunner({ pool, eventStore, policies });
   const forecastLedger = createForecastLedgerRuntime({

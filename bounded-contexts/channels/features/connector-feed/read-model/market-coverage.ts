@@ -1,29 +1,26 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { sellerMarketEvidenceRequestRetentionSeconds } from "../domain/seller-market-evidence";
+import { marketSkusSql } from "./market-skus";
 
 // A rolling-day activity report, not a pricing or publication eligibility rule.
 const windowHours = 24;
 
 // Count every in-stock product. The refresh queue can only check those with
-// both a usable product link and a linked SKU; report the difference separately.
+// both a usable product link and a SKU to read; report the difference separately.
 export async function readMarketCoverage(db: PgQueryable, accountId: string, connectionId: string, now: Date) {
   const { rows } = await db.query<{ total: number; fresh: number; unmatched: number; latest: Date | null }>(
     `WITH stock AS (
        SELECT DISTINCT catalog_item_id FROM channels_inventory_item_facts
        WHERE account_id=$1 AND total_quantity > 0
      ), eligible AS (
-       -- Keep these link checks in step with readDueProducts in seller-market-evidence.ts.
+       -- Keep the product link check in step with readDueProducts in seller-market-evidence.ts.
        SELECT stock.catalog_item_id, ref.external_key
        FROM stock JOIN channels_external_catalog_item_reference_facts ref USING (catalog_item_id)
        WHERE ref.provider_key='tcgplayer' AND ref.link_state='linked'
          AND stock.catalog_item_id ~ '^[A-Za-z0-9_:-]{1,128}$'
          AND CASE WHEN ref.external_key ~ '^product:[1-9][0-9]{0,9}$'
                   THEN substring(ref.external_key FROM 9)::bigint <= 2147483647 ELSE false END
-         AND EXISTS (
-           SELECT 1 FROM channels_external_product_reference_facts sku
-           WHERE sku.provider_key='tcgplayer' AND sku.catalog_item_id=stock.catalog_item_id
-             AND sku.link_state='linked' AND sku.external_key ~ '^sku:[1-9][0-9]{0,14}$'
-         )
+         AND EXISTS (${marketSkusSql({ catalogItemId: "stock.catalog_item_id", connectionId: "$2", accountId: "$1" })})
      ), observations AS (
        SELECT r.catalog_items->>c.key AS catalog_item_id, 'product:' || c.key AS external_key,
          c.value::timestamptz AS observed_at

@@ -112,36 +112,16 @@ jobs:
 
       - name: Resolve changed surface
         id: scope
+        env:
+          CHANGE_SCOPE_EVENT_NAME: ${{ github.event_name }}
+          CHANGE_SCOPE_PR_BASE: ${{ github.event.pull_request.base.sha }}
+          CHANGE_SCOPE_MERGE_BASE: ${{ github.event.merge_group.base_sha }}
+          CHANGE_SCOPE_MERGE_HEAD: ${{ github.event.merge_group.head_sha }}
+          CHANGE_SCOPE_BEFORE: ${{ github.event.before }}
+          CHANGE_SCOPE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            base="${{ github.event.pull_request.base.sha }}"
-            head="${{ github.sha }}"
-          elif [ "${{ github.event_name }}" = "merge_group" ]; then
-            base="${{ github.event.merge_group.base_sha }}"
-            head="${{ github.event.merge_group.head_sha }}"
-          else
-            base="${{ github.event.before }}"
-            head="${{ github.sha }}"
-          fi
-
-          if [ -z "$head" ]; then
-            head="${{ github.sha }}"
-          fi
-          if [ -z "$base" ]; then
-            base="$(git rev-parse origin/main)"
-          fi
-
-          if [[ "$base" =~ ^0+$ ]]; then
-            base="$(git rev-list --max-parents=0 "$head")"
-          fi
-
-          first_parent=""
-          if [ "${{ github.event_name }}" = "pull_request" ] || [ "${{ github.event_name }}" = "merge_group" ]; then
-            first_parent="--first-parent"
-          fi
-
-          node ./scripts/change-scope.mjs github-output --base="${base}" --head="${head}" $first_parent
+          node ./scripts/change-scope.mjs hosted-github-output
 
       - name: Select Discovery suggestion parity
         id: discovery-parity

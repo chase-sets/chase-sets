@@ -154,7 +154,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   );
   await native.query(`GRANT SELECT ON channel_connector_inbound_events,channel_connector_inbound_payloads,channel_connections,
           channels_connection_facts,channels_listing_publication_facts,channels_inventory_item_facts,channels_channel_listing_links,
-          channel_order_lines,channel_order_observations,channel_fulfillment_item_facts,channels_ebay_order_lines TO retry_target_writer;
+          channel_tcgplayer_row_handovers,channel_order_lines,channel_order_observations,channel_fulfillment_item_facts,channels_ebay_order_lines TO retry_target_writer;
         GRANT SELECT,INSERT,UPDATE ON channel_fulfillment_consumer,channel_fulfillment_observations,channel_fulfillment_orders,
           channel_order_attention TO retry_target_writer;
         GRANT SELECT,INSERT ON event_store_events TO retry_target_writer;
@@ -460,19 +460,17 @@ it.skipIf(!config)(
           ["listing-" + connection, "item-" + connection],
         );
       };
-      const linked = async (connection: string) =>
+      const linked = async (
+        connection: string,
+        listing = connection,
+        external: string | null = tcgplayerExternalListingId("101", "Near Mint"),
+      ) =>
         onBoth(
           `INSERT INTO channels_channel_listing_links
             (connection_id,listing_id,channel_listing_id,external_listing_id,last_desired_state_sequence,last_desired_listing_revision,
               last_desired_state_hash,last_desired_intent,last_desired_payload,publish_state,updated_at,last_stream_version)
             VALUES ($1,$2,$3,$4,1,1,$5,'update','{}','published','2026-12-01Z',1)`,
-          [
-            connection,
-            "listing-" + connection,
-            "link-" + connection,
-            tcgplayerExternalListingId("101", "Near Mint"),
-            "1".repeat(64),
-          ],
+          [connection, "listing-" + listing, "link-" + listing, external, "1".repeat(64)],
         );
       /** The first read of an order that is ready to ship. */
       const full = (connection: string, reference: string, over: Partial<FullRead> = {}): FullRead => {
@@ -743,6 +741,38 @@ it.skipIf(!config)(
         note("e-issues", await issues("e"));
         console.info("e: each reason a read is refused for");
 
+        // A row passed on since the sale: the listing that gave it up first
+        // after an order sold it. Two that gave it up together leave nobody to
+        // say, and an order at the moment of a handover belongs to the next holder.
+        await connected("p");
+        await linked("p");
+        for (const holder of ["p-first", "p-second", "p-third"]) {
+          await connected(holder);
+          await linked("p", holder, null);
+        }
+        for (const [at, holder] of [
+          ["2026-09-10T00:00:00Z", "p-first"],
+          ["2026-09-11T00:00:00Z", "p-second"],
+          ["2026-09-11T00:00:00Z", "p-third"],
+        ] as const)
+          await onBoth("INSERT INTO channel_tcgplayer_row_handovers VALUES ('p','101',$1,$2)", [
+            at,
+            "listing-" + holder,
+          ]);
+        const holderSale = async (reference: string, orderedAt: string, item: string) => {
+          const observation = full("p", reference, { orderedAt });
+          await admit("p", observation);
+          await recorded("p", observation, { inventoryItemId: item });
+        };
+        await holderSale("p1", "2026-09-09T23:59:59.999Z", "item-p-first");
+        await holderSale("p2", "2026-09-09T12:00:00.000Z", "item-p");
+        await holderSale("p3", "2026-09-10T00:00:00.000Z", "item-p-second");
+        await holderSale("p4", "2026-09-11T00:00:00.000Z", "item-p");
+        await sold("p");
+        await both("p");
+        note("p-reads", await read("p"));
+        console.info("p: a sale belongs to the listing that held its row at the time");
+
         // Two reads of one order wait together: the first is accepted once the
         // sale is recorded, and the other says something else. A read that no
         // sale matches is superseded by a newer one that does. A read whose
@@ -1010,37 +1040,39 @@ const RECEIPTS = [
   "e=applied 6:1:0 1007:0:0",
   "e-reads=e1:refused:sale-facts-mismatch e2:refused:ambiguous-sale e3:awaiting-sale:sale-not-found e4:refused:settled-by-seller e5:accepted e5:refused:accepted-content-changed",
   "e-issues=e4:channel-order-sale-absent:1:resolved e5:tcgplayer-order-recording-refused:1:open",
-  "f-waits=applied 6:0:0 1008:1:0",
+  "p=applied 7:1:0 1007:0:0",
+  "p-reads=p1:accepted p2:refused:sale-facts-mismatch p3:awaiting-sale:unmapped p4:accepted",
+  "f-waits=applied 7:0:0 1008:1:0",
   "f-waiting=f1:awaiting-sale:sale-not-found f1:awaiting-sale:sale-not-found f5:awaiting-sale:sale-not-found f5:awaiting-sale:sale-not-found f2:awaiting-sale:sale-not-found f4:sale-absent:sale-not-found",
-  "f-settles=applied 7:1:0 1008:0:0",
+  "f-settles=applied 8:1:0 1008:0:0",
   "f-settled=f1:accepted f1:refused:accepted-content-changed f5:refused:superseded f5:accepted f2:expired:input-unavailable f4:expired:input-unavailable",
-  "f-again=applied 7:0:0 1009:1:0",
+  "f-again=applied 8:0:0 1009:1:0",
   "f-remembered=f1:accepted f1:refused:accepted-content-changed f5:refused:superseded f5:refused:superseded f2:expired:input-unavailable f4:expired:input-unavailable",
-  "g=applied 7:0:0 1010:1:0",
+  "g=applied 8:0:0 1010:1:0",
   "g-issues=g1:tcgplayer-order-other:1:open g1:tcgplayer-order-unmapped:1:open",
   "g-lines=line_1 line-10 line-2 line-a/z line-B/A line-B/b line-é",
-  "h-first=applied 7:0:0 1011:1:0",
-  "h-second=applied 7:0:0 1012:1:0",
-  "h-third=applied 7:0:0 1013:1:0",
-  "h-fourth=applied 7:0:0 1014:1:0",
+  "h-first=applied 8:0:0 1011:1:0",
+  "h-second=applied 8:0:0 1012:1:0",
+  "h-third=applied 8:0:0 1013:1:0",
+  "h-fourth=applied 8:0:0 1014:1:0",
   "h-swept=within,within,start,within",
-  "h-more=applied 7:0:0 1015:1:0",
-  "h-miscounted=applied 7:0:0 1016:1:0",
+  "h-more=applied 8:0:0 1015:1:0",
+  "h-miscounted=applied 8:0:0 1016:1:0",
   "h-kept=within",
   "i-incumbent=2",
-  "i-native=applied 9:1:0 1018:1:0",
+  "i-native=applied 10:1:0 1018:1:0",
   "i-reads=i1:accepted i1:accepted",
-  "j=applied 13:4:0 1019:1:0",
+  "j=applied 14:4:0 1019:1:0",
   "k-stall=page refused",
-  "k-settles=applied 13:0:0 1020:1:0",
+  "k-settles=applied 14:0:0 1020:1:0",
   "l-stall=source refused",
-  "l-settles=applied 14:1:0 1020:0:0",
-  "m-steps=reset,completed 14:14:0 1020:20:0",
+  "l-settles=applied 15:1:0 1020:0:0",
+  "m-steps=reset,completed 15:15:0 1020:20:0",
   "m-incumbent=completed",
   "m-current=current",
-  "m-rebuild=reset,completed 14:14:0 1020:20:0",
-  "m-events=10",
-  "n=applied 17:3:2",
+  "m-rebuild=reset,completed 15:15:0 1020:20:0",
+  "m-events=12",
+  "n=applied 18:3:2",
   'n-blocked=[["inventory.external-channel-sale-empty","blocked",0],["inventory.external-channel-sale-sale-n","blocked",1]]',
   "n-retry=still blocked",
   "n-retry-incumbent=still-blocked",

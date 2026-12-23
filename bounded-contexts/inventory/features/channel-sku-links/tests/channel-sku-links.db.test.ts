@@ -517,6 +517,15 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
         ],
       },
     ]);
+    // The reopened SKU names nothing until it is matched again; the matched one names its product for its seller only.
+    const product = { catalogItemId: "cat_eevee", productId: "cat_eevee::dim_condition:opt_nm|dim_printing:opt_holo" };
+    const products = [product, { catalogItemId: "cat_eevee", productId: "cat_eevee::other" }];
+    const { condition, printing, language } = facts("7001002");
+    expect(await service.readMatchedNames({ accountId: "acc_seller", products })).toEqual([
+      { ...product, condition, printing, language },
+    ]);
+    expect(await service.readMatchedNames({ accountId: "acc_other", products })).toEqual([]);
+    expect(await service.readMatchedNames({ accountId: "acc_seller", products: [] })).toEqual([]);
   });
 
   it("retries incomplete work after a backoff and after a lapsed lease", async () => {
@@ -710,6 +719,22 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     expect(
       (await service.readMatchedProducts({ accountId: "acc_seller", skuIds: skus })).map((row) => row.skuId).sort(),
     ).toEqual(["7001001", "7001002"]);
+    // An ignored SKU is settled as none; one Catalog can't place yet is left out, so nothing is undone for it.
+    const decided = await service.readDecidedProducts({ accountId: "acc_seller", skuIds: [...skus, "9999999"] });
+    const matched = await service.readMatchedProducts({ accountId: "acc_seller", skuIds: skus });
+    expect(new Map(decided.map((row) => [row.skuId, row.product]))).toEqual(
+      new Map<string, unknown>([
+        ...matched.map(
+          (row) =>
+            [row.skuId, { catalogItemId: row.catalogItemId, selectedOptions: row.selectedOptions }] as [
+              string,
+              unknown,
+            ],
+        ),
+        [ignoredItem.skuId, null],
+      ]),
+    );
+    expect(await service.readDecidedProducts({ accountId: "acc_other", skuIds: skus })).toEqual([]);
   });
 
   it("keeps links account scoped and drops results for changed or unknown evidence", async () => {
