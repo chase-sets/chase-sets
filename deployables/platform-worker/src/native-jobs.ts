@@ -17,6 +17,16 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "marketplace",
     intervalKey: "sellerAwayWindowStartSweepIntervalMs",
   }),
+  // Marketplace: reveals reviews both parties have written or whose window has passed.
+  "marketplace.review-window-sweep": Object.freeze({
+    targetContextName: "marketplace",
+    intervalKey: "reviewWindowSweepIntervalMs",
+  }),
+  // Marketplace: reminds a party who has not reviewed an order.
+  "marketplace.review-opportunity-reminder-sweep": Object.freeze({
+    targetContextName: "marketplace",
+    intervalKey: "reviewOpportunityReminderSweepIntervalMs",
+  }),
 } as const);
 
 export type NativeJobName = keyof typeof NATIVE_JOBS;

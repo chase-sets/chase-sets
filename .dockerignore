@@ -398,6 +398,9 @@ infrastructure/**/target
 !bounded-contexts/marketplace/features/offers/read-model/offer-runner/**/*.rs
 !bounded-contexts/marketplace/features/offers/read-model/offer-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/offers/read-model/offer-runner/**/Cargo.lock
+!bounded-contexts/marketplace/features/reviews/api/review-sweeps-runner/**/*.rs
+!bounded-contexts/marketplace/features/reviews/api/review-sweeps-runner/**/Cargo.toml
+!bounded-contexts/marketplace/features/reviews/api/review-sweeps-runner/**/Cargo.lock
 !bounded-contexts/marketplace/features/reviews/integrations/moderation/review-moderation-runner/**/*.rs
 !bounded-contexts/marketplace/features/reviews/integrations/moderation/review-moderation-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/reviews/integrations/moderation/review-moderation-runner/**/Cargo.lock
@@ -765,6 +768,7 @@ bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runne
 bounded-contexts/marketplace/features/offers/integrations/managed-offer-request-runner/**/target
 bounded-contexts/marketplace/features/offers/read-model/managed-offer-runner/**/target
 bounded-contexts/marketplace/features/offers/read-model/offer-runner/**/target
+bounded-contexts/marketplace/features/reviews/api/review-sweeps-runner/**/target
 bounded-contexts/marketplace/features/reviews/integrations/moderation/review-moderation-runner/**/target
 bounded-contexts/marketplace/features/reviews/integrations/notifications/review-notice-runner/**/target
 bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner/**/target

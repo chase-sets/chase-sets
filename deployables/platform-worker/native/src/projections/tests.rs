@@ -2809,6 +2809,7 @@ fn job_socket(index: usize) -> String {
 
 #[test]
 fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
+    use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
     use chase_sets_projection_runner::postgres::job::Job;
     assert!(jobs::registry_valid());
@@ -2825,6 +2826,14 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <sweeps::AwayStarts as Job>::SCHEDULE.name,
                 "marketplace.seller-away-window-start-sweep.run"
+            ),
+            (
+                <reviews::Window as Job>::SCHEDULE.name,
+                "marketplace.review-window-sweep.run"
+            ),
+            (
+                <reviews::Reminders as Job>::SCHEDULE.name,
+                "marketplace.review-opportunity-reminder-sweep.run"
             ),
         ]
     );

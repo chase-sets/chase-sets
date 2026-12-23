@@ -2,6 +2,7 @@
 //! own. A job is off unless the worker configures its socket together with its
 //! interval, whether its appends notify the wake relay, and the binding of the
 //! context it reads and writes.
+use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
 use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as seller_availability;
 use chase_sets_projection_runner::postgres::{
     Endpoint, Error,
@@ -42,6 +43,8 @@ macro_rules! jobs {
 jobs! {
     "marketplace.seller-availability-restore-sweep" => seller_availability::run_restores, Restores;
     "marketplace.seller-away-window-start-sweep" => seller_availability::run_away_starts, AwayStarts;
+    "marketplace.review-window-sweep" => reviews::run_window, Window;
+    "marketplace.review-opportunity-reminder-sweep" => reviews::run_reminders, Reminders;
 }
 
 /// The environment variable that carries one of a job's settings: its socket

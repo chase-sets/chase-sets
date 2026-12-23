@@ -6,10 +6,10 @@
     "examples/review_source_runner_parity.rs": "220444d1d12f08e06ed6aeb42d893f9aaa67f4a84e6899ca1fca1f10afb149af",
     "src/eligibility.rs": "d169072d1dd86cb9b1b05cfeedacabfb4f76b3a2d6479b61e679295571110c92",
     "src/lib.rs": "c9356200de5440fc5a2642a3767af129888b7cb540de3415174044a8b9f8947f",
-    "src/notify.rs": "601450962c97b948c5a8d3b9870bc254c223f242c485611aa0aa69ab2fdc182b",
-    "src/postgres.rs": "14384123563fb77fa09117ed2faea7336b789f71bf8df675fd1a4b5203ba4e4f",
+    "src/notify.rs": "8a05175dd744447cf3dd45e42c15306a72ecce1f184253e77aae3ee3a585c857",
+    "src/postgres.rs": "b76fe7435a359c9d59e59ca22e708740875034b69aae32e62c5c1f6f3fc7cb01",
     "src/remedy.rs": "0d6fd41badcee5630fcf5c749536c0123e230c24086416e7d0036cefac17150c",
     "src/sql.rs": "17fccefcd15ab7e0f3a554376016e0b41be650369f155a068588832499bc47e3",
-    "src/tests.rs": "ed0195d4eb2217b1625dd12f877a5b49cb1482c4d798602dbddba96b90850e08"
+    "src/tests.rs": "86b5ff3a133c2e1d6345e64c343de1a976366de6bf934a6b997fe8dde6814d24"
   }
 }

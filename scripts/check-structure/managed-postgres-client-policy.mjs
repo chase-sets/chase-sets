@@ -277,7 +277,7 @@ const projectionRunner = {
     "src/postgres/target.rs": "9a718be741eb289c5315a2d364233e25ae29a21fa397e2dfc7f321cd65633480",
     "src/postgres/lease.rs": "292fd7fc5615c9d5cbabd20aa93fd197133ba3b78a213dd55981bef43dcd4820",
     // Runs a scheduled job's due items under its lease and schedule row.
-    "src/postgres/job.rs": "643a9ce5a0fd2bc31cb6a4044679bce5f5315541bab54d5ff1f4ebefdb103156",
+    "src/postgres/job.rs": "6df9ce483039d07905117474ed4bebb21a19b0ca253a59bf2af48e681fc78556",
     // Runs a group's member subscriptions under its one lease.
     "src/postgres/group.rs": "2ba89ea8d6e02896d4a696f4bd50cd20e60f807660d87eec22e1fcae26647f53",
     // Recovers and retries a group's member subscriptions under its one lease.
@@ -317,7 +317,7 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "0a8a75855d3115f184cc34c23b5a14960867c8ea6a3e37b8c1b2c59a9b8176ac",
+  manifest: "bac911d9df2918e719d3ac6048500c0cd9bba854196729fe25c2523e2266b59b",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "00d37bc360ff749d8e6160f1d3798a92217759ba3ba122a3ed7a5c79677a4eff",
@@ -326,8 +326,8 @@ const categoryHost = {
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "71f50855410cd0407ae317833cabd723c68f4b978b6dbbe0d27a14c51fbc4c9a",
     // The registry of scheduled jobs served through the shared runner's job pass.
-    "src/projections/jobs.rs": "9e3e720b03142ffbe0e564e34dd4b1a321e23261cf18f3b3a521a86d212a295b",
-    "src/projections/tests.rs": "76045740bda8fc5eaa8e32684d254a97ff54262c3b93bea6957eb48eb406fe17",
+    "src/projections/jobs.rs": "3874d70de495b3e2286f97f4f82a7e33ee365c9c2dee3db6d5b26d974547ca7d",
+    "src/projections/tests.rs": "aa295d888067f67fc7f259685afbac7f5a9ba986336d61fbc477fdf0c211956c",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "a8e6b5728508ab943c96216e145fdbf1303e431d1246c99336620abc489adeaf",
   },
