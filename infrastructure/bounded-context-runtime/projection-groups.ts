@@ -4,6 +4,7 @@ import type {
   BcSubscriptionHandlerKind,
 } from "@chase-sets/bounded-context-module";
 import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
+import { compareGlobalPosition, type GlobalPosition } from "@chase-sets/event-core/storage";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { withProjectionTransaction } from "./projection-transactions";
 import { PROJECTION_GROUP_GENERATIONS_TABLE, PROJECTION_GROUP_REVISIONS_TABLE, SQL_IDENTIFIER_RE } from "./schema";
@@ -16,6 +17,7 @@ import type {
 import {
   drainContextProcesses,
   NativeHostSubscriptionError,
+  projectionDependencyWaitEventId,
   resolveDeferredProjectionNames,
   resolveModuleSubscriptions,
   sortSubscriptionRunners,
@@ -1305,6 +1307,82 @@ async function resolveTruncateResetGroups(
   return sortProjectionGroups([...selected.values()]);
 }
 
+/**
+ * Syncs groups one after another. A source can append while this runs, so a group may read an event that
+ * the group it depends on finished too early to see. Such a dependency wait gives every group another
+ * pass. A group held twice on one event has a dependency that is not catching up, and that fails. A live
+ * source can hold a group on newer events forever, so a held group is done once it has applied what its
+ * sources held at its first wait; its runner applies the rest. A rebuild gets one more attempt only.
+ */
+async function syncProjectionGroupsInOrder(
+  groups: readonly ContextProjectionGroup[],
+  sync: (group: ContextProjectionGroup) => Promise<void>,
+): Promise<void> {
+  const targets = new Map<ContextProjectionGroup, ReadonlyMap<string, GlobalPosition>>();
+  let previousHolds: ReadonlyMap<ContextProjectionGroup, string> = new Map();
+  for (;;) {
+    const holds = new Map<ContextProjectionGroup, string>();
+    let settled = true;
+    for (const group of groups) {
+      try {
+        await sync(group);
+      } catch (error) {
+        const eventId = projectionDependencyWaitEventId(error);
+        if (eventId === null || previousHolds.get(group) === eventId) throw error;
+        holds.set(group, eventId);
+        const { revisionStale, recoveryRequired } = group.getStatus();
+        const rebuilding = revisionStale || recoveryRequired === true;
+        if (rebuilding && previousHolds.has(group)) throw error;
+        const statuses = await Promise.all(group.subscriptionRunners.map((runner) => runner.refreshStatus()));
+        const target = targets.get(group);
+        if (!target) {
+          targets.set(
+            group,
+            new Map(statuses.map((status) => [status.checkpointKey, status.sourceHeadGlobalPosition])),
+          );
+        }
+        settled &&=
+          !rebuilding &&
+          target !== undefined &&
+          statuses.every(
+            (status) => compareGlobalPosition(status.lastGlobalPosition, target.get(status.checkpointKey)!) >= 0,
+          );
+      }
+    }
+    if (settled) return;
+    previousHolds = holds;
+  }
+}
+
+/**
+ * Drains groups in order until a pass applies nothing. A group held by a dependency wait gets another
+ * pass, because the group it waits on may have drained before the event was appended. A pass that
+ * applies nothing and leaves the same waits rethrows the first one.
+ */
+async function drainProjectionGroupsInOrder(
+  groups: readonly ContextProjectionGroup[],
+  drain: (group: ContextProjectionGroup) => Promise<number>,
+): Promise<void> {
+  let previousHolds = "";
+  for (;;) {
+    let processed = 0;
+    const holds: { readonly key: string; readonly error: unknown }[] = [];
+    for (const group of groups) {
+      try {
+        processed += await drain(group);
+      } catch (error) {
+        const eventId = projectionDependencyWaitEventId(error);
+        if (eventId === null) throw error;
+        holds.push({ key: `${group.targetContextName}.${group.projectionName} ${eventId}`, error });
+      }
+    }
+    if (processed === 0 && holds.length === 0) return;
+    const holdKey = holds.map((hold) => hold.key).join("\n");
+    if (processed === 0 && holdKey === previousHolds) throw holds[0]!.error;
+    previousHolds = holdKey;
+  }
+}
+
 export async function syncLocalProjectionGroups(
   entry: MountedContextRuntimeEntry,
   context?: ProjectionRunContext,
@@ -1324,13 +1402,11 @@ export async function syncLocalProjectionGroups(
     },
   };
   const runners = resolveModuleSubscriptions([localEntry]);
-  for (const group of resolveModuleProjectionGroups([localEntry], runners)) {
-    if (runWithLease) {
-      await runWithLease(group, context?.signal, (leaseContext) => syncProjectionGroup(group, leaseContext));
-    } else {
-      await syncProjectionGroup(group, context);
-    }
-  }
+  await syncProjectionGroupsInOrder(resolveModuleProjectionGroups([localEntry], runners), (group) =>
+    runWithLease
+      ? runWithLease(group, context?.signal, (leaseContext) => syncProjectionGroup(group, leaseContext))
+      : syncProjectionGroup(group, context),
+  );
 }
 
 export async function rebuildProjectionGroup(
@@ -1408,34 +1484,18 @@ export async function syncContextProjectionGroups(
         throw new Error(`Runtime has ungrouped subscriptions for '${contextName}'; refusing an unleased seed drain.`);
       }
     }
-    let processed: number;
-    do {
-      processed = 0;
-      for (const group of allContextGroups) {
-        if (options.runWithLease) {
-          processed += await options.runWithLease(group, options.context?.signal, (leaseContext) =>
-            drainContextProcesses(
-              { subscriptionRunners: group.subscriptionRunners },
-              mergeProjectionRunContexts(options.context, leaseContext),
-            ),
-          );
-        } else {
-          processed += await drainContextProcesses({ subscriptionRunners: group.subscriptionRunners }, options.context);
-        }
-      }
-    } while (processed > 0);
+    await drainProjectionGroupsInOrder(allContextGroups, (group) =>
+      drainProjectionGroup(group, options.context, options.runWithLease),
+    );
     return;
   }
 
-  for (const group of groups) {
-    if (options.runWithLease) {
-      await options.runWithLease(group, options.context?.signal, (leaseContext) =>
-        syncProjectionGroup(group, leaseContext),
-      );
-    } else {
-      await syncProjectionGroup(group, options.context);
-    }
-  }
+  const { context, runWithLease } = options;
+  await syncProjectionGroupsInOrder(groups, (group) =>
+    runWithLease
+      ? runWithLease(group, context?.signal, (leaseContext) => syncProjectionGroup(group, leaseContext))
+      : syncProjectionGroup(group, context),
+  );
 }
 
 /** Drain every declared projection group, optionally fencing each group. */
@@ -1458,22 +1518,22 @@ export async function drainProjectionGroups(
       throw new Error("Runtime has ungrouped subscriptions; refusing an unleased seed drain.");
     }
   }
-  let processed: number;
-  do {
-    processed = 0;
-    for (const group of sortProjectionGroups(runtime.projectionGroups)) {
-      const drain = (leaseContext: ProjectionRunContext) =>
-        drainContextProcesses(
-          { subscriptionRunners: group.subscriptionRunners },
-          mergeProjectionRunContexts(context, leaseContext),
-        );
-      if (runWithLease) {
-        processed += await runWithLease(group, context?.signal, drain);
-      } else {
-        processed += await drainContextProcesses({ subscriptionRunners: group.subscriptionRunners }, context);
-      }
-    }
-  } while (processed > 0);
+  await drainProjectionGroupsInOrder(sortProjectionGroups(runtime.projectionGroups), (group) =>
+    drainProjectionGroup(group, context, runWithLease),
+  );
+}
+
+function drainProjectionGroup(
+  group: ContextProjectionGroup,
+  context: ProjectionRunContext | undefined,
+  runWithLease: ProjectionGroupLeaseRunner | undefined,
+): Promise<number> {
+  const { subscriptionRunners } = group;
+  return runWithLease
+    ? runWithLease(group, context?.signal, (leaseContext) =>
+        drainContextProcesses({ subscriptionRunners }, mergeProjectionRunContexts(context, leaseContext)),
+      )
+    : drainContextProcesses({ subscriptionRunners }, context);
 }
 
 function mergeProjectionRunContexts(
