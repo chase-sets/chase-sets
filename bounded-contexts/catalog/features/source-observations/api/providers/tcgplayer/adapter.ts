@@ -740,11 +740,16 @@ function tcgplayerCatalogHashMaterial(detail: TcgplayerSealedProductDetail): Jso
   };
 }
 
+// The printed name alone decides: reading the product type too stored theme decks and fat packs as booster packs.
 function tcgplayerSealedProductForm(detail: TcgplayerSealedProductDetail) {
-  const normalized = `${detail.productTypeName} ${detail.productName}`.trim().toLowerCase();
-  if (normalized.includes("booster box")) return "booster-box";
-  if (normalized.includes("booster pack") || normalized.includes(" pack")) return "booster-pack";
-  if (normalized.includes("bundle")) {
+  const normalized = detail.productName.trim().toLowerCase();
+  if (/\bcase\b/u.test(normalized)) return "sealed-product";
+  // A booster box is also sold as a booster display.
+  if (/\bbooster (?:box|display)\b/u.test(normalized)) return "booster-box";
+  if (/\bdisplay\b/u.test(normalized)) return "sealed-product";
+  if (normalized.includes("booster pack")) return "booster-pack";
+  // Magic sold its bundles as fat packs until 2016.
+  if (normalized.includes("bundle") || normalized.includes("fat pack")) {
     return ["lorcana", "disney lorcana"].includes(normalizeTcgName(detail.productLineName))
       ? "sealed-product"
       : "bundle";

@@ -58,8 +58,8 @@ exempts the table from retention, and no other writer touches it.
   it records the fact, so stored emails carry none. A unit test requires
   Rust's tables to be at least Unicode 17, the version of the incumbent's
   Node; an image toolchain with older tables could otherwise keep a character
-  V8 lowercases. Hosted CI does not run this crate's unit tests, so the image
-  build must run them before cutover.
+  V8 lowercases. Hosted CI does not run this crate's unit tests, so the native
+  host's own tests, which the image build runs, make the same check.
 
 ## Evidence and cutover
 

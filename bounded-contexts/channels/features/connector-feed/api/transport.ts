@@ -182,7 +182,12 @@ export function createConnectorTransport(
       );
       // Unissued work stays leased in Inventory and is claimed again after the lease.
       return issued ? { expiresAt: leaseUntil.getTime(), items: work } : null;
-    } catch {
+    } catch (error) {
+      console.warn("[channels] a connector claim went without its SKU reads", {
+        connectionId: input.connectionId,
+        access,
+        error: error instanceof Error ? error.message : String(error),
+      });
       return null;
     }
   }

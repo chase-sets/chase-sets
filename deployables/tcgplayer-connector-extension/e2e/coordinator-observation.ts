@@ -98,7 +98,7 @@ export async function buildHarness(
   );
   retain("harness-staging", stageExtension(resolve(packageRoot, "dist-harness"), destination));
   const manifest = JSON.parse(readFileSync(join(destination, "manifest.json"), "utf8"));
-  expect(manifest.host_permissions).toEqual([`${platformOrigin}/*`, "http://127.0.0.1:46175/*"]);
+  expect(manifest.host_permissions).toEqual([`${platformOrigin}/*`, "http://127.0.0.1:26175/*"]);
   return destination;
 }
 
