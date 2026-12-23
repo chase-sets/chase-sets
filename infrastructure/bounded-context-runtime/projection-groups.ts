@@ -1356,30 +1356,28 @@ async function syncProjectionGroupsInOrder(
 
 /**
  * Drains groups in order until a pass applies nothing. A group held by a dependency wait gets another
- * pass, because the group it waits on may have drained before the event was appended. A pass that
- * applies nothing and leaves the same waits rethrows the first one.
+ * pass, because the group it waits on may have drained before the event was appended. A group held
+ * twice on one event fails, whatever the other groups applied in between.
  */
 async function drainProjectionGroupsInOrder(
   groups: readonly ContextProjectionGroup[],
   drain: (group: ContextProjectionGroup) => Promise<number>,
 ): Promise<void> {
-  let previousHolds = "";
+  let previousHolds: ReadonlyMap<ContextProjectionGroup, string> = new Map();
   for (;;) {
     let processed = 0;
-    const holds: { readonly key: string; readonly error: unknown }[] = [];
+    const holds = new Map<ContextProjectionGroup, string>();
     for (const group of groups) {
       try {
         processed += await drain(group);
       } catch (error) {
         const eventId = projectionDependencyWaitEventId(error);
-        if (eventId === null) throw error;
-        holds.push({ key: `${group.targetContextName}.${group.projectionName} ${eventId}`, error });
+        if (eventId === null || previousHolds.get(group) === eventId) throw error;
+        holds.set(group, eventId);
       }
     }
-    if (processed === 0 && holds.length === 0) return;
-    const holdKey = holds.map((hold) => hold.key).join("\n");
-    if (processed === 0 && holdKey === previousHolds) throw holds[0]!.error;
-    previousHolds = holdKey;
+    if (processed === 0 && holds.size === 0) return;
+    previousHolds = holds;
   }
 }
 

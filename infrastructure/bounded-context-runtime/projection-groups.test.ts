@@ -147,7 +147,7 @@ describe("bounded context projection groups", () => {
     const reactionKey = "catalog-measure-resolution:catalog:v1";
 
     /** The reaction applies an item event only once the item projection's checkpoint has reached it. */
-    function liveCatalog(options: Readonly<{ itemsStuck?: boolean; reactionRevision?: number }> = {}) {
+    function liveCatalog(options: Readonly<{ stuck?: "items" | "reaction"; reactionRevision?: number }> = {}) {
       const pool = createMockPool();
       const events = [createStoredEvent("1", "catalog.item.published", {})];
       sourceEventsByPool.set(pool, events);
@@ -169,9 +169,12 @@ describe("bounded context projection groups", () => {
           order,
         });
       const items = subscription("catalog-item-projection", 1, (position) => {
-        if (options.itemsStuck && position !== "1") throw createProjectionDependencyWaitError("items stuck", "stuck");
+        if (options.stuck === "items" && position !== "1") throw createProjectionDependencyWaitError("items stuck", "stuck");
       });
       const reaction = subscription("catalog-measure-resolution", 100, (position) => {
+        if (options.stuck === "reaction" && position !== "1") {
+          throw createProjectionDependencyWaitError("reaction stuck", "stuck");
+        }
         if (checkpoint(itemKey) < Number(position)) {
           throw createProjectionDependencyWaitError(`items have not applied evt_${position} yet.`, `evt_${position}`);
         }
@@ -228,7 +231,7 @@ describe("bounded context projection groups", () => {
     });
 
     it.each(["sync", "drain"] as const)("fails a %s whose dependency never applies the event", async (path) => {
-      const catalog = liveCatalog({ itemsStuck: true });
+      const catalog = liveCatalog({ stuck: "items" });
       catalog.append();
 
       await expect(
@@ -237,6 +240,19 @@ describe("bounded context projection groups", () => {
           : drainProjectionGroups(catalog.runtime),
       ).rejects.toThrow("items stuck");
       expect(catalog.resolved).not.toContain("2");
+    });
+
+    it.each(["sync", "drain"] as const)("fails a %s held twice on one event while another group progresses", async (path) => {
+      const catalog = liveCatalog({ stuck: "reaction" });
+      const runWithLease = catalog.appendBeforeReaction(5);
+
+      await expect(
+        path === "sync"
+          ? syncContextProjectionGroups(catalog.runtime, "catalog", { runWithLease })
+          : drainProjectionGroups(catalog.runtime, undefined, runWithLease),
+      ).rejects.toThrow("reaction stuck");
+      expect(catalog.checkpoint(itemKey)).toBe(2);
+      expect(catalog.events).toHaveLength(3);
     });
 
     it("fails a rebuild that a second attempt leaves unfinished, without recording its revision", async () => {
