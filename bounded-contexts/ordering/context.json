@@ -368,7 +368,7 @@
   "hostPorts": [
     {
       "portName": "taxQuoteResolver",
-      "providedBy": "platform-api",
+      "providedBy": "platform-api, platform-worker",
       "purpose": "Consume the provider-agnostic tax quote resolver owned by the Ordering tax-quotes slice when creating order tax snapshots."
     },
     {

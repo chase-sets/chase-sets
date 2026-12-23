@@ -60,6 +60,7 @@ export type PlatformWorkerConfig = Readonly<{
   ebayOAuthConfiguration: EbayOAuthConfiguration | null;
   runtimeProfile: PlatformWorkerRuntimeProfile;
   deploymentEnvironment: DeploymentEnvironment;
+  taxProviderBackedQuotesRequired: boolean;
   sharedDatabaseUrl: string | null;
   controlDatabaseUrl: string;
   workSignalDatabaseUrl: string | null;
@@ -386,6 +387,7 @@ export function loadConfig(): PlatformWorkerConfig {
   return {
     runtimeProfile,
     deploymentEnvironment,
+    taxProviderBackedQuotesRequired: getBooleanEnv("TAX_PROVIDER_BACKED_QUOTES_REQUIRED", false),
     ...databaseConfig,
     pool: loadPoolConfig(),
     catalogAssetStorage,

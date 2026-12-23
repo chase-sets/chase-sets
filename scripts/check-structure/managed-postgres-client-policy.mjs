@@ -279,7 +279,7 @@ const projectionRunner = {
     "src/postgres/target.rs": "9a718be741eb289c5315a2d364233e25ae29a21fa397e2dfc7f321cd65633480",
     "src/postgres/lease.rs": "292fd7fc5615c9d5cbabd20aa93fd197133ba3b78a213dd55981bef43dcd4820",
     // Runs a scheduled job's due items under its lease and schedule row.
-    "src/postgres/job.rs": "fa27b7d08b9fcc07502bdfb10e2c9c3750e5f8710d95fff675a4efb83f11ce83",
+    "src/postgres/job.rs": "ce9dcbf26da8cb678d291d5049d7943ce73d107f7d4aa120a289ebc16be60ecb",
     // Runs a group's member subscriptions under its one lease.
     "src/postgres/group.rs": "2ba89ea8d6e02896d4a696f4bd50cd20e60f807660d87eec22e1fcae26647f53",
     // Recovers and retries a group's member subscriptions under its one lease.

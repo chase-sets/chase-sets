@@ -40,10 +40,13 @@ commit together or not at all. The plan is `src/plan.rs`, `src/order.rs`,
 shared runner's, and the capacity statements are Ordering's order page runner's.
 
 Purchase limits are read and not claimed, and no order carries an Evidence
-Window check or sales tax: the incumbent does neither here. The worker mounts
-the zero-tax quote, which
-[#13447 Do not create untaxed orders from accepted offers once production requires sales tax](https://github.com/chase-sets/chase-sets/issues/13447)
-tracks. Whatever changes it there has to change here.
+Window check or sales tax. The incumbent quotes tax through the worker's port:
+zero, or a refusal once production requires provider-backed quotes
+(`TAX_PROVIDER_BACKED_QUOTES_REQUIRED`). This runner knows only the zero-tax
+quote, so a worker that would refuse it keeps the group on TypeScript, which
+stops each offer's stream as
+`bounded-contexts/ordering/docs/production-tax-readiness.md` describes. The
+incumbent cannot be removed before this runner refuses or quotes tax itself.
 
 ## Differences from the incumbent
 
