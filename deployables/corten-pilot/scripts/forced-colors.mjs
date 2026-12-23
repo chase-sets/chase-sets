@@ -7,10 +7,13 @@ export function axeRules(forced) {
   return forced ? { "color-contrast": { enabled: false } } : {};
 }
 
-/** The visible controls and headings in a region whose painted text falls below 4.5:1. */
+/**
+ * The visible text in a region painted below 4.5:1, prices and totals included. Disabled controls
+ * are exempt, as in WCAG. A color that is not `rgb()` cannot be measured here and is reported too.
+ */
 export async function paintedContrast(region) {
   return region.evaluate((root) => {
-    const channels = (value) => (value.match(/[\d.]+/g) ?? []).map(Number);
+    const channels = (value) => (/^rgba?\(/.test(value) ? value.match(/[\d.]+/g).map(Number) : null);
     const luminance = ([r, g, b]) => {
       const linear = (v) => (v <= 10 ? v / 3294.6 : ((v / 255 + 0.055) / 1.055) ** 2.4);
       return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
@@ -18,16 +21,23 @@ export async function paintedContrast(region) {
     const behind = (el) => {
       for (let node = el; node; node = node.parentElement) {
         const color = channels(getComputedStyle(node).backgroundColor);
-        if ((color[3] ?? 1) === 1 && color.length >= 3) return color;
+        if (color === null || (color[3] ?? 1) === 1) return color;
       }
       return [255, 255, 255];
     };
-    return Array.from(root.querySelectorAll("a, button:not(:disabled), h1, h2, h3, label, p"))
-      .filter((el) => el.checkVisibility() && el.textContent.trim())
+    const ownText = (el) =>
+      Array.from(el.childNodes, (node) => (node.nodeType === Node.TEXT_NODE ? node.data : ""))
+        .join("")
+        .trim();
+    return [root, ...root.querySelectorAll("*")]
+      .filter((el) => ownText(el) && el.checkVisibility() && !el.closest(":disabled, [aria-disabled='true'], svg"))
       .map((el) => {
-        const [text, back] = [luminance(channels(getComputedStyle(el).color)), luminance(behind(el))];
-        return [el.textContent.trim().slice(0, 40), (Math.max(text, back) + 0.05) / (Math.min(text, back) + 0.05)];
+        const label = ownText(el).slice(0, 40);
+        const [color, background] = [channels(getComputedStyle(el).color), behind(el)];
+        if (color === null || background === null) return [label, "unmeasured color"];
+        const [text, back] = [luminance(color), luminance(background)];
+        return [label, (Math.max(text, back) + 0.05) / (Math.min(text, back) + 0.05)];
       })
-      .filter(([, ratio]) => ratio < 4.5);
+      .filter(([, ratio]) => !(ratio >= 4.5));
   });
 }

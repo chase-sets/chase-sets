@@ -312,7 +312,10 @@ async function storefront(page, js, theme) {
   if (js) {
     await page.evaluate(() => window.navigation.transition?.finished);
     // Corten gives focus back to the link that was opened. After a tap it must not look like a keyboard stop.
-    assert(!(await detail.evaluate((el) => el.matches(":focus-visible"))), "a tapped result returns without a ring");
+    assert(
+      await page.evaluate(() => document.querySelector(":focus-visible") === null),
+      "a tap returns without a ring",
+    );
     await page.evaluate(() => scrollTo({ top: 160, behavior: "instant" }));
     await expect(detail).toBeInViewport({ ratio: 1 });
     await detail.focus();
