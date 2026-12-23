@@ -45,9 +45,11 @@ binary against the incumbent's own services on separate schemas of one
 disposable database and compares the stored events, the stream heads and the
 schedule rows.
 
-Both sides put PostgreSQL's text of an instant into the event, and that text
-follows the session's `TimeZone`. Before cutover, confirm that the native role
-and the incumbent's role have the same one.
+Both sides put PostgreSQL's text of the away window's start into the event that
+takes a seller's listings off sale (`disabledAt`), and that text follows the
+session's `TimeZone`. Before cutover, confirm that the native role and the
+incumbent's role have the same one. The event that puts them back carries the
+worker's own clock as an ISO UTC instant (`enabledAt`).
 
 The target role needs SELECT on
 `marketplace_seller_listing_availability_pages`, SELECT and INSERT on
