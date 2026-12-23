@@ -30,7 +30,6 @@ import {
 } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { module as platformOperations } from "../../../index";
-import { createPlatformOperationsSupportRequestDeadlineSweepRunners } from "../../../support/runtime-support/worker-jobs";
 import {
   decideSupportRequest,
   evolveSupportRequest,
@@ -150,7 +149,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
 
 /** The worker's own scheduled runner of the job, over this target and control plane. */
 function incumbent(target: PgTransactionalPool, control: PgTransactionalPool) {
-  const runners = createPlatformOperationsSupportRequestDeadlineSweepRunners({
+  const runners = platformOperations.workerJobFactories.createPlatformOperationsSupportRequestDeadlineSweepRunners({
     services: { "platform-operations": platformOperations.createServices(createProjectionAwarePool(target), {}) },
     config: { supportRequestDeadlineSweepIntervalMs: intervalMs },
     controlPlane: createPostgresPlatformControlPlane(control),
