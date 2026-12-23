@@ -43,7 +43,7 @@ import {
   type CatalogMergeCandidatePromotionPlan,
   type CatalogMergeCandidateReviewSnapshot,
 } from "../../domain/catalog-merge-candidate";
-import { decideSourceObservation, initialSourceObservationState } from "../../domain/domain";
+import { decideSourceObservation, evolveSourceObservation, initialSourceObservationState } from "../../domain/domain";
 import { getSourceObservationDetail } from "../../read-model/queries";
 import type { BlueprintId, CatalogItemId, FieldId, ReferenceRecordId } from "../../../../ids";
 import { createCatalogIntegrationRolloutControlPolicyFromEnv } from "../governance/catalog-integration-rollout-controls";
@@ -1059,7 +1059,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       createdAt: at,
     });
     let candidateState = created.reduce(evolveCatalogMergeCandidate, initialCatalogMergeCandidateState);
-    type Event = Readonly<{ type: string; data: unknown }>;
+    type Event = Readonly<{ type: string; data: unknown; metadata?: JsonObject }>;
     const streams = new Map<string, readonly Event[]>([
       [candidateStream, created],
       [itemStream, existing ?? []],
@@ -1076,12 +1076,15 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       actor: { userId: "usr_synthetic", accountId: "acc_synthetic" },
       promotedAt: at,
     });
-    for (const { observation } of members) {
-      streams.set(
-        sourceObservationStreamId(observation.observationId),
-        decideSourceObservation(initialSourceObservationState, { type: "RecordSourceObservation", ...observation }),
-      );
+    const observationStates = new Map<string, typeof initialSourceObservationState>();
+    function recordObservation(observation: CatalogProviderSourceObservationInput) {
+      const streamId = sourceObservationStreamId(observation.observationId);
+      const state = observationStates.get(streamId) ?? initialSourceObservationState;
+      const events = decideSourceObservation(state, { type: "RecordSourceObservation", ...observation });
+      streams.set(streamId, [...(streams.get(streamId) ?? []), ...events]);
+      observationStates.set(streamId, events.reduce(evolveSourceObservation, state));
     }
+    for (const { observation } of members) recordObservation(observation);
     let itemEvents = existing ?? [];
     let item = itemEvents.reduce(evolveCatalogItem, initialCatalogItemState);
     function recordItem(events: readonly CatalogItemEvent[]) {
@@ -1102,7 +1105,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
         forAccountId: context.audit.forAccountId,
         occurredAt: at as StoredEvent["occurredAt"],
         recordedAt: at as StoredEvent["recordedAt"],
-        metadata: {},
+        metadata: event.metadata ?? {},
       }));
     const readStream = vi.fn<EventStore["readStream"]>(async ({ streamId, fromVersion = 1, limit = 1000 }) =>
       rows(streamId).slice(fromVersion - 1, fromVersion - 1 + limit),
@@ -1132,12 +1135,13 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
             const previousLength = itemEvents.length;
             const codec = createPassthroughDomainEventCodec<CatalogItemEvent>();
             recordItem(
-              events.map((event, index) =>
-                codec.decode({
+              events.map((event, index) => ({
+                ...codec.decode({
                   ...event,
                   streamVersion: previousLength + index + 1,
                 } as Parameters<typeof codec.decode>[0]),
-              ),
+                ...(event.metadata ? { metadata: event.metadata } : {}),
+              })),
             );
             return rows(itemStream).slice(previousLength);
           },
@@ -1213,6 +1217,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       item: () => item,
       itemEvents: () => itemEvents,
       recordItem,
+      recordObservation,
       forgetPlannedBlueprintKey: () =>
         rewritePlan((plan) => {
           delete plan.catalogMapping.blueprintKey;
@@ -1804,6 +1809,146 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     expect(fixture.readStream).not.toHaveBeenCalledWith(
       expect.objectContaining({ streamId: sourceObservationStreamId(lorcana.observation.observationId) }),
     );
+  });
+
+  describe("facts a provider corrects after promotion", () => {
+    const swamp = (providerKey = "scryfall") =>
+      member(providerKey, "magic-card-print", "", { name: "Fury Sliver", rarity: "common" });
+    const reviewed = { proposedCatalogItemFacts: { name: "Fury Sliver", rarity: "common" } };
+    const restated = ({ observation }: ReturnType<typeof member>, rarity: string, revision = "2") =>
+      ({
+        ...observation,
+        sourceRecordHash: `${observation.sourceRecordHash}-${revision}`,
+        normalized: { ...observation.normalized, rarity },
+      }) as CatalogProviderSourceObservationInput;
+    const rarityOf = (item: CatalogItemState) =>
+      item.fieldValues.find(({ fieldId }) => String(fieldId) === "rarity")?.value;
+    const setRarity = (item: CatalogItemState, value: string) =>
+      decideCatalogItem(item, { type: "SetCatalogItemFieldValue", fieldId: "rarity" as FieldId, value });
+
+    async function arrangeApplied(
+      members: readonly ReturnType<typeof member>[],
+      overrides: Partial<CatalogMergeCandidateReviewSnapshot> = {},
+    ) {
+      const fixture = await arrange(members, null, undefined, { ...reviewed, ...overrides });
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      expect(rarityOf(fixture.item())).toBe("common");
+      return fixture;
+    }
+
+    it("carries each correction to the applied Item once and keeps its approval and plan", async () => {
+      const card = swamp();
+      const fixture = await arrangeApplied([card]);
+      const plan = fixture.plan();
+      const before = fixture.itemEvents().length;
+      fixture.recordObservation(restated(card, "land"));
+
+      await expect(fixture.apply("job_synthetic_correction")).resolves.toMatchObject({
+        status: "promoted",
+        planFingerprint: plan.planFingerprint,
+      });
+      expect(fixture.itemEvents().slice(before)).toEqual([
+        {
+          type: "catalog.catalog-item.field-value-set",
+          data: { fieldId: "rarity", value: "land" },
+          metadata: { correctedByCandidateId: "cand_synthetic_picture" },
+        },
+      ]);
+      expect(fixture.plan()).toEqual(plan);
+
+      await expect(fixture.apply("job_synthetic_correction_again")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(fixture.itemEvents()).toHaveLength(before + 1);
+
+      fixture.recordObservation(restated(card, "special", "3"));
+      await expect(fixture.apply("job_synthetic_second_correction")).resolves.toMatchObject({ status: "promoted" });
+      expect(rarityOf(fixture.item())).toBe("special");
+      expect(fixture.itemEvents()).toHaveLength(before + 2);
+    });
+
+    it.each(["before", "after"])("keeps an operator's own value set %s the first correction", async (when) => {
+      const card = swamp();
+      const fixture = await arrangeApplied([card]);
+      if (when === "after") {
+        fixture.recordObservation(restated(card, "land"));
+        await expect(fixture.apply("job_synthetic_correction")).resolves.toMatchObject({ status: "promoted" });
+      }
+      fixture.recordItem(setRarity(fixture.item(), "token"));
+      const before = fixture.itemEvents().length;
+      fixture.recordObservation(restated(card, "special", "3"));
+
+      await expect(fixture.apply("job_synthetic_later")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(rarityOf(fixture.item())).toBe("token");
+      expect(fixture.itemEvents()).toHaveLength(before);
+    });
+
+    it("does not restore a value an operator cleared", async () => {
+      const card = swamp();
+      const fixture = await arrangeApplied([card]);
+      fixture.recordItem(
+        decideCatalogItem(fixture.item(), {
+          type: "ClearCatalogItemFieldValue",
+          fieldId: "rarity" as FieldId,
+          requiredFieldIds: [],
+        }),
+      );
+      fixture.recordObservation(restated(card, "land"));
+
+      await expect(fixture.apply("job_synthetic_later")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(rarityOf(fixture.item())).toBeUndefined();
+    });
+
+    it("keeps a value the reviewer chose", async () => {
+      const card = swamp();
+      const fixture = await arrangeApplied([card], {
+        fieldProvenance: [
+          {
+            fieldPath: "catalogItem.rarity",
+            value: "common",
+            observationId: card.observation.observationId,
+            providerKey: "scryfall",
+            sourceProfileKey: card.observation.sourceProfileKey,
+            sourceProfileVersion: card.observation.sourceProfileVersion,
+            confidence: "manual",
+            evidence: {},
+          },
+        ],
+      });
+      fixture.recordObservation(restated(card, "land"));
+
+      await expect(fixture.apply("job_synthetic_later")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(rarityOf(fixture.item())).toBe("common");
+    });
+
+    it("takes nothing from a record its provider has since given to another product", async () => {
+      const card = swamp();
+      const fixture = await arrangeApplied([card]);
+      const renumbered = restated(card, "land");
+      fixture.recordObservation({
+        ...renumbered,
+        normalized: {
+          ...renumbered.normalized,
+          cardNumber: "999",
+          mergeIdentity: { ...renumbered.normalized.mergeIdentity, collectorNumber: "999" },
+        },
+      } as CatalogProviderSourceObservationInput);
+
+      await expect(fixture.apply("job_synthetic_later")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(rarityOf(fixture.item())).toBe("common");
+    });
+
+    it("waits until every provider that authors the Item states the same correction", async () => {
+      const [first, second] = [swamp(), swamp("scrydex")];
+      const fixture = await arrangeApplied([first, second]);
+      fixture.recordObservation(restated(first, "land"));
+      await expect(fixture.apply("job_synthetic_partial")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(rarityOf(fixture.item())).toBe("common");
+
+      fixture.recordObservation(restated(second, "land"));
+      await expect(fixture.apply("job_synthetic_agreed")).resolves.toMatchObject({ status: "promoted" });
+      expect(rarityOf(fixture.item())).toBe("land");
+    });
   });
 
   it("skips an applied Magic candidate's picture replay when its profile is inactive", async () => {

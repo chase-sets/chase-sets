@@ -748,6 +748,24 @@ export function catalogMergeCandidateFingerprint(
   })}`;
 }
 
+/**
+ * Whether two revisions of one observation still identify the same product. The set is left out, so
+ * a set its provider only renamed still matches, and so does a record moved to another set unchanged.
+ */
+export function identifiesSameProduct(
+  approved: SourceObservationNormalized | null,
+  current: SourceObservationNormalized | null,
+): boolean {
+  const fingerprint = (normalized: SourceObservationNormalized | null) => {
+    const identity = normalized && candidateIdentityFor(normalized, "");
+    return identity
+      ? catalogMergeCandidateFingerprint(identity, distinguishingSealedProductName(normalized, identity))
+      : null;
+  };
+  const approvedFingerprint = fingerprint(approved);
+  return approvedFingerprint !== null && approvedFingerprint === fingerprint(current);
+}
+
 /** The stream ID a matcher-generated candidate takes for its identity fingerprint. */
 export function catalogMergeCandidateIdForFingerprint(identityFingerprint: string): string {
   return `cand_${identityFingerprint.replace(/^sha256:/, "").slice(0, 24)}`;
