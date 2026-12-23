@@ -133,6 +133,23 @@ describe("native scheduled jobs", () => {
     }
   });
 
+  it("asks a frequent job's own question before it takes the host", () => {
+    const runner = readFileSync(
+      new URL(
+        "../../../bounded-contexts/marketplace/features/reviews/integrations/opportunity-publication/review-opportunity-publication-runner/src/postgres.rs",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const flat = (text: string | undefined) => text?.replace(/\s+/gu, " ");
+    const pending = flat(/const PENDING: &str = "([^"]+)";/u.exec(runner)?.[1]);
+    expect(pending).toMatch(/ LIMIT \$1$/u);
+    expect(NATIVE_JOBS[PUBLICATION].pendingSql).toBe(pending?.replace(/\$1$/u, "1"));
+    // Any other job due this often would hold the admission each time too.
+    for (const [name, job] of Object.entries(NATIVE_JOBS))
+      if ("intervalMs" in job && job.intervalMs < 60_000) expect(job, name).toHaveProperty("pendingSql");
+  });
+
   it("gives the host a job's socket, interval and wake decision with its context, or refuses", () => {
     const targets = categoryHostTargets({ ...urls, marketplace }, false, [], {}, jobs);
     expect(Object.keys(targets)).toEqual(["catalog", "discovery", "control", "marketplace"]);
@@ -235,6 +252,44 @@ describe("a native job's runner", () => {
       expect(lines).toHaveLength(1);
       expect(info, `${intervalMs} ${reply}`).toHaveBeenCalledTimes(reported);
     }
+  });
+
+  it("takes the host for a frequent job only while its own pool finds work waiting", async () => {
+    if (process.platform === "win32") return;
+    const { root } = await scratch();
+    const socket = join(root, "job.sock");
+    let runs = 0;
+    await listen(socket, () => {
+      runs += 1;
+      return "ran 1 1 1\n";
+    });
+    const pass = vi.fn(admitted.pass);
+    const waiting = vi.fn(async () => ({ rows: [] as unknown[] }));
+    const { runner } = createNativeJobDispatch(PUBLICATION, {
+      host: { build, databases, jobs: { [PUBLICATION]: { socket, intervalMs: 1_000 } } },
+      control: { query: async () => ({ rows: [] }) } as never,
+      target: { query: waiting } as never,
+      admission: { pass } as never,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+    await expect(runner.runOnce()).resolves.toMatchObject({ processed: 0 });
+    expect(waiting).toHaveBeenCalledExactlyOnceWith(NATIVE_JOBS[PUBLICATION].pendingSql);
+    expect([pass.mock.calls.length, runs]).toEqual([0, 0]);
+    waiting.mockResolvedValue({ rows: [{}] });
+    await expect(runner.runOnce()).resolves.toMatchObject({ processed: 1 });
+    expect([pass.mock.calls.length, runs]).toEqual([1, 1]);
+    // A job without such a question never asks its context's pool.
+    const target = vi.fn();
+    const other = createNativeJobDispatch(RESTORES, {
+      host: { build, databases, jobs: { [RESTORES]: { socket, intervalMs: 60_000 } } },
+      control: { query: async () => ({ rows: [] }) } as never,
+      target: { query: target } as never,
+      admission: { pass } as never,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+    await other.runner.runOnce();
+    expect(target).not.toHaveBeenCalled();
+    expect(runs).toBe(2);
   });
 
   it("asks nothing of the host while the job is not due or the host is not admitted", async () => {
@@ -426,6 +481,7 @@ describe("platform-worker native job wiring", () => {
     expect(checked).toBeGreaterThan(0);
     expect(checked).toBeLessThan(flat.indexOf("awaitadmitDiscoveryCategoryStartup("));
     expect(flat).toContain("...(nativeJobs.length>0?{jobs:nativeJobs}:{}),");
+    expect(flat).toContain("control:pools.control,pools,logger,");
   });
 
   it("runs a job in one lane only, apart from the TypeScript jobs and the pool budget", () => {

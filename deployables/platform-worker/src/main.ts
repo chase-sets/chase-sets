@@ -487,6 +487,7 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   projectionGroups: runtime.projectionGroups,
   urls: config.discoveryCategoryHostUrls,
   control: pools.control,
+  pools,
   logger,
   // A development stack runs the host it built, against its own TLS Postgres.
   ...(config.discoveryLocalHost ? { local: config.discoveryLocalHost } : {}),

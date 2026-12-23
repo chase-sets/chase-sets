@@ -1205,12 +1205,18 @@ export type NativeJobDispatch = Readonly<{ name: NativeJobName; fingerprint: str
  * claims its schedule, as the TypeScript runner does, so this runner leases
  * another name: it only keeps the fleet's workers from asking the host at once.
  * The admission's turn and the socket each bound their own wait.
+ *
+ * A job that is due every second also names what it waits for. This worker's own
+ * pool is asked for that first, so an idle second takes no admission; the host does
+ * not run then, and the schedule row stays due.
  */
 export function createNativeJobDispatch(
   name: NativeJobName,
   input: Readonly<{
     host: Pick<DiscoveryCategoryHost, "build" | "jobs" | "databases">;
     control: PgQueryable;
+    /** This worker's own pool for the job's context. */
+    target?: PgQueryable;
     admission: Pick<HostAdmission, "pass">;
     logger: HostLogger;
   }>,
@@ -1226,6 +1232,11 @@ export function createNativeJobDispatch(
   });
   const port = createJobSocket(() => served.socket, name);
   const due = createScheduledRunnerDueProbe(input.control);
+  const job = NATIVE_JOBS[name];
+  const pendingSql = "pendingSql" in job ? job.pendingSql : undefined;
+  const { target } = input;
+  const waiting = async () =>
+    pendingSql === undefined || !target || (await target.query(pendingSql)).rows.length > 0;
   const result = (processed: number) => ({ processed, lastGlobalPosition: "0" as never });
   return {
     name,
@@ -1235,7 +1246,7 @@ export function createNativeJobDispatch(
       kind: "job",
       leaseName: `native-job:${name}`,
       runOnce: async (context) => {
-        if (!(await due(name))) return result(0);
+        if (!(await due(name)) || !(await waiting())) return result(0);
         const signal = context?.signal ?? new AbortController().signal;
         const pass = await input.admission.pass(signal, async () => {
           const startedAt = performance.now();
@@ -1820,6 +1831,8 @@ export async function startDiscoveryCategoryNative(
      * context it works on. Category must be native for this.
      */
     jobs?: readonly NativeJobSchedule[];
+    /** This worker's own pool for a context, which a frequent job asks for work before the host. */
+    pools?: Readonly<Partial<Record<string, PgQueryable>>>;
     /**
      * The worker's marketplace indexing decision, attested by the host of a group
      * that reads it (the market group).
@@ -2036,9 +2049,11 @@ export async function startDiscoveryCategoryNative(
     for (const { name } of jobs) {
       stage = name;
       const served = host.jobs[name]!;
+      const target = input.pools?.[NATIVE_JOBS[name].targetContextName];
       const job = createNativeJobDispatch(name, {
         host,
         control: input.control,
+        ...(target ? { target } : {}),
         admission,
         logger: input.logger,
       });

@@ -2,7 +2,9 @@
  * The scheduled jobs the native host can run in place of their TypeScript
  * runners, by runner name: the context each works on, and the worker setting that
  * holds its interval or, where its context fixes one, the interval itself. The
- * host's registry is native/src/projections/jobs.rs.
+ * host's registry is native/src/projections/jobs.rs. A job due every second also
+ * has the query that finds a row while anything waits for it: the worker asks it
+ * before it takes the host.
  *
  * Both runtimes take the same lease and claim the same schedule row, so while a
  * job moves between them only one runs it for each interval.
@@ -32,6 +34,10 @@ export const NATIVE_JOBS = Object.freeze({
   "marketplace.review-opportunity-publication": Object.freeze({
     targetContextName: "marketplace",
     intervalMs: 1_000,
+    pendingSql:
+      "SELECT 1 FROM marketplace_review_opportunity_work AS work WHERE generation > published_generation" +
+      " AND (last_fact IS NOT NULL OR EXISTS (SELECT 1 FROM marketplace_review_order_sources AS source" +
+      " WHERE source.order_id = work.order_id)) LIMIT 1",
   }),
   // Marketplace: marks every order for publication again after a source rebuild.
   "marketplace.review-opportunity-backfill": Object.freeze({

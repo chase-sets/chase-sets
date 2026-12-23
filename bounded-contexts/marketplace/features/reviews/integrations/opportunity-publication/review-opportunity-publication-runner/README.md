@@ -41,6 +41,14 @@ generation changes.
 - Each turn reads the proof again, and a turn that publishes nothing (the order
   was taken, or it moved) does not end the pass. The incumbent stops at the
   first such turn. What remains is still due a second later on both sides.
+- Each statement may run for 5 seconds; the incumbent sets no limit. While a
+  source projection's reset holds one of the three tables, a pass that has work
+  fails after that time instead of waiting, and the next second tries again.
+- The incumbent takes any serialization failure as "moved, try later". Here only
+  the read that picks an order does. The later writes cannot raise one while this
+  job is the only writer of an order's opportunity stream, which it is.
+- The publication reports the turns it took and the backfill one page, where the
+  incumbent reports the facts published and the orders in the page.
 - A pass stops starting orders once it has used half its 40 seconds.
 - A snapshot the fact's own guard, `isReviewOpportunityChangedV1`, would refuse
   fails the pass, as it does in the incumbent. A stored time this port does not
@@ -58,8 +66,10 @@ database and compares the stored facts, the acknowledgements, the stream heads,
 the backfill's place, the wakes and the schedule rows.
 
 The publication is due every second, and each pass opens a target and a control
-session and holds the host's fleet-wide admission while it runs. Before
-selecting it, measure how long an idle pass holds the admission against the
+session and holds the host's fleet-wide admission while it runs. The worker
+therefore asks its own pool first whether an order waits, so an idle second takes
+neither. While the proof fails, orders wait and every second takes a pass: before
+selecting the job, measure how long that holds the admission against the
 projections that wait for it. Time the head query (`HEAD` in
 `src/postgres.rs`) against the 5 second statement limit on a copy the size of
 the deployed event store.
