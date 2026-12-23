@@ -199,7 +199,7 @@ type ResolvedMember = ItemAuthor &
  * target streams; projections only ever nominate reuse candidates.
  *
  * - applied: the initiating unit recovers its promoted result; later units may
- *   fill a missing picture or card back on the bound Item without replaying promotion.
+ *   fill a missing picture, card back or card variant on the bound Item without replaying promotion.
  * - planned, not applied: resume the bound plan under the original target.
  * - no item-producing member: skip as reference-only before any write.
  * - ready: preflight, approve at the checked version, then bind the plan.
@@ -219,7 +219,7 @@ export async function applyCatalogMergeCandidatePromotion(
     if (application.jobId === unit.jobId && application.unitId === unit.unitId)
       return promotedOutcome(unit.candidateId, state.snapshot, application, plan?.assetPlan);
     const backfill = plan
-      ? await backfillAppliedCandidatePictures(ports, unit, state.snapshot, plan).catch((error: unknown) => {
+      ? await backfillAppliedCandidateItem(ports, unit, state.snapshot, plan).catch((error: unknown) => {
           if (isCandidateAssetReplayRefusal(error)) return null;
           throw error;
         })
@@ -488,6 +488,13 @@ const promotionFacts = [
     required: false,
   },
   {
+    fieldPath: "catalogItem.cardVariant",
+    fieldIdKey: "cardVariant",
+    valueKind: "raw",
+    factKey: "cardVariant",
+    required: false,
+  },
+  {
     fieldPath: "catalogItem.releaseYear",
     fieldIdKey: "releaseYear",
     valueKind: "raw",
@@ -531,10 +538,14 @@ export function snapshotWithAuthoredFacts(
     delete facts[fact.factKey];
     fieldProvenance = fieldProvenance.filter((entry) => entry.fieldPath !== fact.fieldPath);
   }
-  const ink = authoredInkColor(snapshot, authors, facts, fieldProvenance);
-  if (ink) {
-    facts.inkColor = ink.value;
-    fieldProvenance = [...fieldProvenance, ...ink.provenance];
+  for (const [factKey, authored] of [
+    ["inkColor", authoredInkColor],
+    ["cardVariant", authoredCardVariant],
+  ] as const) {
+    const fact = authored(snapshot, authors, facts, fieldProvenance);
+    if (!fact) continue;
+    facts[factKey] = fact.value;
+    fieldProvenance = [...fieldProvenance, ...fact.provenance];
   }
   return { ...snapshot, proposedCatalogItemFacts: facts, fieldProvenance };
 }
@@ -545,24 +556,57 @@ export function snapshotWithAuthoredFacts(
  * reviewer set it. Promotion takes it from the item-producing members' own
  * reviewed card-print revisions. Prefer nonblank Scrydex ink, then consider
  * other authors only if no Scrydex author supplied ink. Disagreement within the
- * chosen group supplies nothing. A key already in the snapshot (including a
- * reviewer's blank) or any ink provenance wins.
+ * chosen group supplies nothing.
  */
-function authoredInkColor(
-  snapshot: CatalogMergeCandidateReviewSnapshot,
-  authors: readonly ItemAuthor[],
-  facts: JsonObject,
-  fieldProvenance: readonly CatalogMergeCandidateFieldProvenance[],
-): Readonly<{ value: string; provenance: readonly CatalogMergeCandidateFieldProvenance[] }> | null {
-  const fieldPath = "catalogItem.inkColor";
-  if (Object.hasOwn(facts, "inkColor")) return null;
-  if (fieldProvenance.some((entry) => entry.fieldPath === fieldPath)) return null;
+const authoredInkColor: AuthoredFactReader = (snapshot, authors, facts, fieldProvenance) => {
   const authored = authors.flatMap((author) => {
     const value = author.normalized.kind === "lorcana-card-print" ? author.normalized.inkColor?.trim() : undefined;
     return value ? [{ author, value }] : [];
   });
   const scrydex = authored.filter(({ author }) => sameKey(author.version.providerKey, "scrydex"));
-  const carried = scrydex.length > 0 ? scrydex : authored;
+  return authoredFact(snapshot, scrydex.length > 0 ? scrydex : authored, facts, fieldProvenance, "inkColor");
+};
+
+/**
+ * Each Pokemon printing (normal, holofoil, reverse foil) is its own candidate
+ * and Catalog Item, but the matcher projects only the variant's key into the
+ * identity. Without its label the Items of one card look the same to buyers,
+ * and a seller's SKU cannot be matched to one of them.
+ */
+const authoredCardVariant: AuthoredFactReader = (snapshot, authors, facts, fieldProvenance) =>
+  authoredFact(
+    snapshot,
+    authors.flatMap((author) => {
+      const value = author.normalized.kind === "pokemon-card" ? author.normalized.cardVariantLabel.trim() : "";
+      return value ? [{ author, value }] : [];
+    }),
+    facts,
+    fieldProvenance,
+    "cardVariant",
+  );
+
+type AuthoredFact = Readonly<{ value: string; provenance: readonly CatalogMergeCandidateFieldProvenance[] }>;
+type AuthoredFactReader = (
+  snapshot: CatalogMergeCandidateReviewSnapshot,
+  authors: readonly ItemAuthor[],
+  facts: JsonObject,
+  fieldProvenance: readonly CatalogMergeCandidateFieldProvenance[],
+) => AuthoredFact | null;
+
+/**
+ * The value the carrying members agree on. A key already in the snapshot
+ * (including a reviewer's blank) or any provenance for the field wins.
+ */
+function authoredFact(
+  snapshot: CatalogMergeCandidateReviewSnapshot,
+  carried: readonly Readonly<{ author: ItemAuthor; value: string }>[],
+  facts: JsonObject,
+  fieldProvenance: readonly CatalogMergeCandidateFieldProvenance[],
+  factKey: "inkColor" | "cardVariant",
+): AuthoredFact | null {
+  const fieldPath = `catalogItem.${factKey}`;
+  if (Object.hasOwn(facts, factKey)) return null;
+  if (fieldProvenance.some((entry) => entry.fieldPath === fieldPath)) return null;
   const first = carried[0];
   if (!first || carried.some((entry) => entry.value !== first.value)) return null;
   return {
@@ -872,11 +916,11 @@ async function executeBoundPlan(
 }
 
 /**
- * Whole-game replay preserves terminal candidates. Fill only a missing picture
- * or card back on an already applied target; never change its approval or
- * retained plan.
+ * Whole-game replay preserves terminal candidates. Fill only a missing picture,
+ * card back or card variant on an already applied target; never change its
+ * approval or retained plan.
  */
-async function backfillAppliedCandidatePictures(
+async function backfillAppliedCandidateItem(
   ports: CatalogMergeCandidateApplicationPorts,
   unit: ApplicationUnit,
   snapshot: CatalogMergeCandidateReviewSnapshot,
@@ -903,7 +947,12 @@ async function backfillAppliedCandidatePictures(
     plan.mode === "link-existing" || !cardBackBlueprint || blueprintKeys.size !== 1
       ? null
       : promotionImageFallbackCommand(cardBackBlueprint, snapshot.identity.languageCode);
-  if (!canSupplyPicture && !fallback) return null;
+  // A plan whose mapping lists the card variant already had its chance to set it.
+  const cardVariantProfile =
+    plan.mode === "link-existing" || plansCardVariant(plan)
+      ? undefined
+      : profiles.find((profile) => profile.normalizedObservationMapping.kind === "pokemon-card");
+  if (!canSupplyPicture && !fallback && !cardVariantProfile) return null;
 
   const streamId = `catalog.item-${plan.catalogItemId}`;
   const codec = createPassthroughDomainEventCodec<CatalogItemEvent>();
@@ -911,13 +960,20 @@ async function backfillAppliedCandidatePictures(
   const item = history.map(codec.decode).reduce(evolveCatalogItem, initialCatalogItemState);
   const needsPicture = canSupplyPicture && needsCandidatePicture(item, history);
   const needsCardBack = fallback !== null && needsImageFallback(item, history);
-  if (!needsPicture && !needsCardBack) return null;
+  const cardVariantFieldId = cardVariantProfile
+    ? (await loadCatalogItemPromotionProfile(ports.deps, cardVariantProfile)).fieldIds.cardVariant
+    : null;
+  const needsCardVariant = cardVariantFieldId !== null && needsFieldValue(item, history, cardVariantFieldId);
+  if (!needsPicture && !needsCardBack && !needsCardVariant) return null;
 
   const authors = await resolveItemAuthors(ports, snapshot);
   const pictureAuthors = needsPicture
     ? authors.filter(({ normalized }) => isCatalogOwnedPromotionImageKind(normalized.kind))
     : [];
-  if (authors.length === 0 || (!needsCardBack && !pictureAuthors.some(imageEvidence))) return null;
+  const cardVariant = needsCardVariant
+    ? authoredCardVariant(snapshot, authors, snapshot.proposedCatalogItemFacts, snapshot.fieldProvenance)
+    : null;
+  if (authors.length === 0 || (!needsCardBack && !cardVariant && !pictureAuthors.some(imageEvidence))) return null;
   const session = await acquireCandidateTarget(ports, {
     candidateId: unit.candidateId,
     snapshot,
@@ -950,6 +1006,13 @@ async function backfillAppliedCandidatePictures(
         ]
       : []),
     ...(fallback && needsImageFallback(target, baseline) ? decideCatalogItem(target, fallback) : []),
+    ...(cardVariant && cardVariantFieldId && needsFieldValue(target, baseline, cardVariantFieldId)
+      ? decideCatalogItem(target, {
+          type: "SetCatalogItemFieldValue",
+          fieldId: cardVariantFieldId,
+          value: cardVariant.value,
+        })
+      : []),
   ];
   if (events.length === 0) return { changed: false, ...diagnostic };
   // Both projections advance from one fenced Item append. If another writer
@@ -975,13 +1038,36 @@ function isCandidateAssetReplayRefusal(error: unknown): boolean {
   );
 }
 
-function acceptsPictures(item: CatalogItemState): boolean {
+function acceptsBackfill(item: CatalogItemState): boolean {
   return item.id !== null && (item.status === "draft" || item.status === "active");
+}
+
+function plansCardVariant({ catalogMapping }: CatalogMergeCandidatePromotionPlan): boolean {
+  const { fields } = catalogMapping;
+  return (
+    Array.isArray(fields) &&
+    fields.some((field) => isDeepStrictEqual(toJsonObject(field).fieldPath, "catalogItem.cardVariant"))
+  );
+}
+
+function needsFieldValue(
+  item: CatalogItemState,
+  history: readonly Pick<StoredEvent, "eventType" | "payload">[],
+  fieldId: string,
+): boolean {
+  return (
+    acceptsBackfill(item) &&
+    // Covers a value the Item holds and one an operator cleared.
+    !history.some(
+      ({ eventType, payload }) =>
+        eventType === "catalog.catalog-item.field-value-set" && toJsonObject(payload).fieldId === fieldId,
+    )
+  );
 }
 
 function needsImageFallback(item: CatalogItemState, history: readonly { eventType: string }[]): boolean {
   return (
-    acceptsPictures(item) &&
+    acceptsBackfill(item) &&
     item.imageFallback === null &&
     // Do not restore a card back an operator cleared.
     !history.some(({ eventType }) => eventType === "catalog.catalog-item.image-fallback-set")
@@ -990,7 +1076,7 @@ function needsImageFallback(item: CatalogItemState, history: readonly { eventTyp
 
 function needsCandidatePicture(item: CatalogItemState, history: readonly { eventType: string }[]): boolean {
   return (
-    acceptsPictures(item) &&
+    acceptsBackfill(item) &&
     item.productAssetSets.length === 0 &&
     // Do not undo an earlier asset removal (for example a takedown).
     !history.some(({ eventType }) => eventType === "catalog.catalog-item.product-asset-sets-set")
@@ -1273,7 +1359,11 @@ function candidateCatalogMapping(
     referenceField === "expansion" ? fieldIds.expansion : referenceField === "set" ? fieldIds.set : null;
   if (referenceField && !referenceFieldId) throw blocked("missing-reference-record-target", referenceField);
   const fields: CatalogMergeCandidatePromotionFieldMapping[] = promotionFacts
-    .filter((fact) => fact.factKey !== "productForm" || "sealedProductForm" in primary.normalized)
+    .filter(
+      ({ factKey }) =>
+        (factKey !== "productForm" || "sealedProductForm" in primary.normalized) &&
+        (factKey !== "cardVariant" || primary.normalized.kind === "pokemon-card"),
+    )
     .flatMap(({ fieldPath, fieldIdKey, valueKind, factKey, required }) => {
       // Optional fields such as ink color exist only on the profiles that declare them.
       const fieldId = fieldIds[fieldIdKey];
