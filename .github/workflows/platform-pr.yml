@@ -2152,58 +2152,7 @@ jobs:
           TF_VAR_ses_from_email: ${{ vars.SES_FROM_EMAIL || '' }}
           TF_VAR_ses_configuration_set_name: ${{ vars.SES_CONFIGURATION_SET_NAME || '' }}
           TF_VAR_ses_source_arn: ${{ secrets.SES_SOURCE_ARN || '' }}
-        run: |
-          set -euo pipefail
-          missing=()
-          for name in \
-            AWS_ACCESS_KEY_ID \
-            AWS_SECRET_ACCESS_KEY \
-            DIGITALOCEAN_ACCESS_TOKEN \
-            TF_VAR_platform_internal_auth_secret \
-            TF_VAR_platform_admin_email \
-            TF_VAR_platform_admin_password \
-            TF_VAR_discord_invite_url \
-            TF_VAR_stripe_secret_key \
-            TF_VAR_stripe_publishable_key \
-            TF_VAR_stripe_webhook_secret \
-            TF_VAR_stripe_connect_webhook_secret \
-            TF_VAR_easypost_api_key
-          do
-            if [ -z "${!name:-}" ]; then
-              missing+=("$name")
-            fi
-          done
-
-          if [ "${#missing[@]}" -gt 0 ]; then
-            printf 'Missing required preview configuration: %s\n' "${missing[*]}" >&2
-            exit 1
-          fi
-
-          if ! node scripts/stripe-key-mode.mjs require-unrestricted-pair --mode test --secret-var TF_VAR_stripe_secret_key --publishable-var TF_VAR_stripe_publishable_key; then
-            echo "Preview deployments require Stripe test-mode keys. Use staging for complete Stripe-delivered webhook proof and production only for approved live proof." >&2
-            exit 1
-          fi
-
-          if [ "${TF_VAR_notification_email_provider:-}" = "amazon-ses" ]; then
-            ses_missing=()
-            for name in \
-              TF_VAR_ses_aws_region \
-              TF_VAR_ses_aws_access_key_id \
-              TF_VAR_ses_aws_secret_access_key \
-              TF_VAR_ses_from_email \
-              TF_VAR_ses_configuration_set_name \
-              TF_VAR_ses_source_arn
-            do
-              if [ -z "${!name:-}" ]; then
-                ses_missing+=("$name")
-              fi
-            done
-
-            if [ "${#ses_missing[@]}" -gt 0 ]; then
-              printf 'Missing required preview SES configuration: %s\n' "${ses_missing[*]}" >&2
-              exit 1
-            fi
-          fi
+        run: node ./scripts/deployment-configuration.mjs --environment preview
 
       - uses: ./.github/actions/setup-pnpm-workspace
         with:

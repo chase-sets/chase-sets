@@ -53,9 +53,10 @@ describe("Corten admin staging deployment", () => {
       // Promotion verifies registry manifests without starting a builder.
       // Then for giving the worker production's tax-provider requirement (#13447).
       // Then for resolving the release record's metadata in one script shared with staging.
-      "deploy-production": "daf9f1514263c3e062a5d49a42695c4ad7907ce8321f01b804d37d58a5c5214a",
+      // Then for checking its configuration through one tested script shared with preview and staging.
+      "deploy-production": "cd752e7ff715150e46f5bb6e471727eb6dbd921995b1bbbc538d0a0d86729b43",
       // Moved for naming the failed step in an incident with no known root cause.
-      "notify-production-deploy-incident": "e1ed52663d92cc56f2efcd7606d573305ff4cfe7c3a4cd258cf65a8d2cb1c5c1",
+      "notify-production-deploy-incident": "f516f1e3a5068de2680393a39853ad87ee7c0cd83505a3b81ec26643b9054e11",
       "notify-production-rollback-incident": "1e0678d269ac8786b26137cfe55aff92a8b044ba54346b8fba9ca4658a599616",
     };
     const headings = [...workflowText.matchAll(/^  ([a-z][a-z0-9-]*):\n/gm)];
