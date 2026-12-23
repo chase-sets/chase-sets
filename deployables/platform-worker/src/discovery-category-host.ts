@@ -2051,10 +2051,10 @@ export async function startDiscoveryCategoryNative(
       const target = input.pools?.[NATIVE_JOBS[name].targetContextName];
       const job = createNativeJobDispatch(name, {
         host,
+        ...(target ? { target } : {}),
         control: input.control,
         admission,
         logger: input.logger,
-        ...(target ? { target } : {}),
       });
       const attested = await attestSharedGroup(
         createJobSocket(() => served.socket, name),
