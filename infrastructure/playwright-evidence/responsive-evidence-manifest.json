@@ -12,7 +12,7 @@
       "viewport": { "width": 390, "height": 844 },
       "target": {
         "identity": "buy-cart-line",
-        "selector": "[data-marketplace-cart-line]",
+        "selector": "li[data-cart-line]",
         "populatedSelector": "input[role='spinbutton']"
       },
       "measurements": [
