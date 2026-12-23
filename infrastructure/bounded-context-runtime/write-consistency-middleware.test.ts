@@ -66,6 +66,59 @@ describe("bounded context write consistency middleware", () => {
     expect(response.headers.get("Chase-Sets-Commit-Receipt")).toBeNull();
   });
 
+  it("answers a write of any size with headers a proxy accepts", async () => {
+    const app = new Hono();
+
+    attachWriteConsistencyMiddleware(app, [{ mountPath: "/api/marketplace" }]);
+    app.post("/api/marketplace/account/listings", (context) => {
+      recordCommittedEvents(
+        Array.from({ length: 129 }, (_, index) =>
+          storedEvent({
+            id: `evt_${String(index).padStart(26, "0")}`,
+            streamId: `marketplace.listing-lst_${index}`,
+            globalPosition: String(index + 1),
+          }),
+        ),
+      );
+
+      return context.json({ status: "accepted" }, 202);
+    });
+
+    const response = await app.request("/api/marketplace/account/listings", { method: "POST" });
+
+    expect(response.status).toBe(202);
+    const headerLength = [...response.headers].reduce((total, [name, value]) => total + name.length + value.length, 0);
+    expect(headerLength).toBeLessThan(3_200);
+    expect(response.headers.get("Chase-Sets-Commit-Position")).toBe("129");
+    expect(response.headers.get("Chase-Sets-Commit-Event-Ids")).toBeNull();
+    expect(decodeCommitReceipt(response.headers.get(CHASE_SETS_COMMIT_RECEIPT_HEADER))).toEqual([
+      { sourceContextName: "marketplace", maxGlobalPosition: "129", eventIds: [] },
+    ]);
+  });
+
+  it("does not list only its own events when an upstream receipt left a source's events out", async () => {
+    const app = new Hono();
+
+    attachWriteConsistencyMiddleware(app, [{ mountPath: "/api/marketplace" }]);
+    app.post("/api/marketplace/account/listings", (context) => {
+      recordCommittedEvents([
+        storedEvent({ id: "evt_last", streamId: "marketplace.listing-lst_1", globalPosition: "130" }),
+      ]);
+
+      return context.json({ status: "accepted" }, 202, {
+        [CHASE_SETS_COMMIT_RECEIPT_HEADER]: encodeCommitReceipt([
+          { sourceContextName: "marketplace", maxGlobalPosition: "129", eventIds: [] },
+        ]),
+      });
+    });
+
+    const response = await app.request("/api/marketplace/account/listings", { method: "POST" });
+
+    expect(decodeCommitReceipt(response.headers.get(CHASE_SETS_COMMIT_RECEIPT_HEADER))).toEqual([
+      { sourceContextName: "marketplace", maxGlobalPosition: "130", eventIds: [] },
+    ]);
+  });
+
   it("merges existing upstream commit receipts with local mutation metadata", async () => {
     const app = new Hono();
 

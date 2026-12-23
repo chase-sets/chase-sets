@@ -440,8 +440,35 @@ function isFreshWriteReceipt(value: unknown): value is FreshWriteReceipt {
   );
 }
 
+/**
+ * The longest receipt sent. A receipt is a response header, then part of the
+ * redirect after the write, then a request header of the next read. Nginx
+ * answers 502 for a finished write whose response headers pass 4 KB.
+ */
+const MAX_COMMIT_RECEIPT_LENGTH = 2_000;
+
+/**
+ * A write with too many events to list keeps each source's position and leaves
+ * the ids of its largest sources out. A source without ids is waited for by
+ * position alone.
+ */
+function encodeReceiptSources(
+  sources: readonly SourceCommitPosition[],
+  encode: (kept: readonly SourceCommitPosition[]) => string,
+): string {
+  let kept = sources;
+  let encoded = encode(kept);
+  while (encoded.length > MAX_COMMIT_RECEIPT_LENGTH) {
+    const most = Math.max(...kept.map((source) => source.eventIds.length));
+    if (most === 0) break;
+    kept = kept.map((source) => (source.eventIds.length === most ? { ...source, eventIds: [] } : source));
+    encoded = encode(kept);
+  }
+  return encoded;
+}
+
 export function encodeCommitReceipt(sources: readonly SourceCommitPosition[]): string {
-  return encodeURIComponent(JSON.stringify(sources));
+  return encodeReceiptSources(sources, (kept) => encodeURIComponent(JSON.stringify(kept)));
 }
 
 export function decodeCommitReceipt(value: string | null | undefined): readonly SourceCommitPosition[] {
@@ -458,7 +485,9 @@ export function decodeCommitReceipt(value: string | null | undefined): readonly 
 }
 
 export function encodeFreshWriteReceipt(receipt: FreshWriteReceipt): string {
-  return encodeURIComponent(JSON.stringify(receipt));
+  return encodeReceiptSources(receipt.sources, (sources) =>
+    encodeURIComponent(JSON.stringify({ ...receipt, sources })),
+  );
 }
 
 function normalizeFreshWriteReceipt(receipt: FreshWriteReceipt): FreshWriteReceipt {
@@ -554,8 +583,18 @@ function maxCommitPosition(left: string | undefined, right: string | undefined) 
   return BigInt(right) > BigInt(left) ? right : left;
 }
 
-function mergeEventIds(left: readonly string[], right: readonly string[]) {
-  return [...new Set([...left, ...right])];
+/** With the receipt's own limit, keeps a write's response headers under nginx's 4 KB. */
+const MAX_COMMIT_EVENT_IDS_LENGTH = 1_000;
+
+/** The `Chase-Sets-Commit-Event-Ids` value, or null when there are none or too many to list. */
+export function encodeCommitEventIds(eventIds: Iterable<string>): string | null {
+  const encoded = [...new Set(eventIds)].join(",");
+  return encoded.length > 0 && encoded.length <= MAX_COMMIT_EVENT_IDS_LENGTH ? encoded : null;
+}
+
+/** The event ids of one source in two receipts: none when either left them out, never only some of them. */
+export function mergeCommitEventIds(left: readonly string[], right: readonly string[]): readonly string[] {
+  return left.length === 0 || right.length === 0 ? [] : [...new Set([...left, ...right])];
 }
 
 function freshWriteReceiptFromMetadataSources(sources: readonly unknown[], nowMs: number): FreshWriteReceipt | null {
@@ -577,7 +616,7 @@ function freshWriteReceiptFromMetadataSources(sources: readonly unknown[], nowMs
       commitPositions.set(position.sourceContextName, {
         sourceContextName: position.sourceContextName,
         maxGlobalPosition: maxGlobalPosition ?? position.maxGlobalPosition,
-        eventIds: mergeEventIds(current.eventIds, position.eventIds),
+        eventIds: mergeCommitEventIds(current.eventIds, position.eventIds),
       });
     }
   }

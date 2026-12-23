@@ -108,6 +108,42 @@ describe("reaction output freshness", () => {
     await expect(waitForProjectionFreshness(input)).resolves.toMatchObject({ wakeRequestCount: 0 });
   });
 
+  it("waits for everything a reaction had written when the receipt leaves out a large write's events", async () => {
+    const { input, reaction, destination } = fixture();
+    const large = {
+      ...input,
+      receipt: {
+        ...input.receipt,
+        sources: [{ sourceContextName: "marketplace", maxGlobalPosition: "1000", eventIds: [] }],
+      },
+    };
+    const at = (lastGlobalPosition: string, sourceHeadGlobalPosition: string) => ({
+      lastGlobalPosition,
+      sourceHeadGlobalPosition,
+      state: "behind",
+      lastError: null,
+    });
+
+    reaction.refreshStatus.mockResolvedValue({ lastGlobalPosition: "999", state: "behind", lastError: "private" });
+    destination.refreshStatus.mockResolvedValue(at("40", "40"));
+    await expect(waitForProjectionFreshness(large)).rejects.toMatchObject({
+      details: { pending: [expect.objectContaining({ projectionName: "reaction" })] },
+    });
+
+    reaction.refreshStatus.mockResolvedValue({ lastGlobalPosition: "1000", state: "caught-up", lastError: "private" });
+    destination.refreshStatus.mockResolvedValue(at("39", "40"));
+    await expect(waitForProjectionFreshness(large)).rejects.toMatchObject({
+      details: { pending: [expect.objectContaining({ projectionName: "orders", requiredGlobalPosition: "40" })] },
+    });
+
+    // The head keeps moving under other people's writes; the read waits only for where it first stood.
+    destination.refreshStatus.mockReset();
+    destination.refreshStatus.mockResolvedValueOnce(at("39", "40")).mockResolvedValue(at("40", "75"));
+    await expect(waitForProjectionFreshness({ ...large, timeoutMs: 100 })).resolves.toBeDefined();
+    expect(reaction.readReceiptApplicationOutputs).not.toHaveBeenCalled();
+    expect(destination.readOutputApplicationStatus).not.toHaveBeenCalled();
+  });
+
   it("freezes exact outputs and adds only one newly pending destination wake batch", async () => {
     const { input, reaction, destination } = fixture();
     reaction.refreshStatus.mockResolvedValueOnce({ lastGlobalPosition: "0", state: "behind", lastError: "private" });
