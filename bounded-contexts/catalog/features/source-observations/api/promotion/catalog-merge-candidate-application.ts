@@ -1028,9 +1028,12 @@ async function backfillAppliedCandidateItem(
     ? await readScopeMaterial(ports.deps, authors, snapshot.identity.scopeRecordId)
     : null;
   const corrections = scopeReference && scopeMaterial ? [...factCorrections, scopeReference] : factCorrections;
-  const pictureAuthors = needsPicture
-    ? authors.filter(({ normalized }) => isCatalogOwnedPromotionImageKind(normalized.kind))
-    : [];
+  const approvedPictureAuthors = needsPicture ? authors.filter(authorsCatalogOwnedPicture) : [];
+  // Evidence approved without any picture takes the one its provider has supplied since.
+  const pictureAuthors =
+    needsPicture && !approvedPictureAuthors.some(imageEvidence)
+      ? (await resolveCurrentAuthors(ports, describing)).filter(authorsCatalogOwnedPicture)
+      : approvedPictureAuthors;
   const cardVariant = needsCardVariant
     ? authoredCardVariant(snapshot, authors, snapshot.proposedCatalogItemFacts, snapshot.fieldProvenance)
     : null;
@@ -1046,7 +1049,11 @@ async function backfillAppliedCandidateItem(
     reuseCandidates: [],
     blueprintId: String(plan.catalogMapping.blueprintId),
     validateAuthority: pinnedProfileAuthority(
-      uniqueProfiles([...authors, ...(corrections.length > 0 ? currentAuthors : [])].map(({ version }) => version)),
+      uniqueProfiles(
+        [...authors, ...pictureAuthors, ...(corrections.length > 0 ? currentAuthors : [])].map(
+          ({ version }) => version,
+        ),
+      ),
     ),
     context: unit.context,
   });
@@ -1700,6 +1707,10 @@ async function prepareCandidateAssets(
     }
     throw new CatalogMergeCandidateApplicationError("asset-processing-failed", errorText(error));
   }
+}
+
+function authorsCatalogOwnedPicture({ normalized }: ItemAuthor): boolean {
+  return isCatalogOwnedPromotionImageKind(normalized.kind);
 }
 
 function imageEvidence({ normalized, revision }: ItemAuthor): JsonObject | null {
