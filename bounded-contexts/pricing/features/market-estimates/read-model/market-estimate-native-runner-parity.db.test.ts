@@ -1019,8 +1019,10 @@ it.skipIf(!config)(
         "m-handed-back=ran 6 6 1 | not due | 1",
         "m-no-buyer=closer refused | threw | fresh 3 of 5 facts 26",
         "m-no-date=closer refused | threw | fresh 3 of 5 facts 27",
-        "m-last=ran 3 3 0 | 0 | fresh 0 of 5 facts 27",
-        "m-empty=ran 0 0 0 | 0 | fresh 0 of 5 facts 27",
+        "m-cut-short=ran 6 4 3 | fresh 3 of 5 facts 30 after p_signals",
+        "m-the-rest=ran 2 2 1 | 4",
+        "m-last=ran 4 4 0 | 0 | fresh 0 of 5 facts 31",
+        "m-empty=ran 0 0 0 | 0 | fresh 0 of 5 facts 31",
       ]);
     } finally {
       await closeMultiContextTestPools(pools);
