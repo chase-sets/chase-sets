@@ -3,6 +3,7 @@ import {
   compactRuntimeSubscriptionLedgers,
   createProjectionAwarePool,
   cleanupRuntimeProjectionGenerations,
+  projectionDependencyWaitEventId,
   rebuildAllContextProjectionGroups,
   rebuildContextProjectionGroup,
   resetProjectionGroup,
@@ -1148,6 +1149,11 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
           attempt,
           eligibleAt: Date.now() + backoffMs,
         });
+        // A pass held by another projection has nothing to protect while it backs off. Keeping its lease
+        // would shut out the consumer that drains both projections in order, such as a release's seed.
+        if (acquiredLease && runner.kind === "projection-group" && projectionDependencyWaitEventId(error) !== null) {
+          retainedProjectionLeases.add(acquiredLease);
+        }
         options.onError?.(error, runner);
       })
       .finally(() => {
