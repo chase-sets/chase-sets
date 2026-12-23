@@ -8,24 +8,30 @@ import {
 } from "../../listing-composition/domain/allocation";
 import { applyChannelPriceIncrease } from "../../listing-composition/domain/price-increase";
 
+import { ebayCertificate, ebayCondition, ebayConditionKey, identifyingCertificate } from "../domain/condition";
 import { EbaySetupError } from "../domain/setup-material";
 import type { Stock, Scan, EbayOffer } from "../domain/listing-matches";
 import type { SetupSelection } from "../domain/setup-selection";
 
 // An ePID must resolve to an accepted Catalog printing and its exact options.
-// Without one, a SKU may only identify this seller's own item ID, never a title.
+// Without one, a SKU may only identify this seller's own item ID, and a slab's
+// certificate its own graded card, never a title. eBay's condition follows from
+// the item's options unless the seller mapped one.
 export async function matchingStock(
   db: PgQueryable,
   accountId: string,
   setup: SetupSelection,
-  // Inventory offers and listing census items: an ePID or a hashed seller SKU.
-  offers: readonly Pick<EbayOffer, "product" | "variation">[],
+  // Inventory offers and listing census items: an ePID, a hashed seller SKU or a certificate.
+  offers: readonly Pick<EbayOffer, "product" | "variation" | "certificate">[],
   buffer: ChannelStockAllocationBufferPolicyValue = CHANNEL_STOCK_ALLOCATION_BUFFER_POLICY_FALLBACK,
 ) {
   const products = offers.flatMap((o) => (o.product ? [o.product] : []));
   const skus = offers.filter((o) => !o.product).map((o) => o.variation);
+  const certificates = offers.flatMap((o) => identifyingCertificate(o.certificate) ?? []);
   const { rows } = await db.query<
-    Stock & {
+    Omit<Stock, "condition"> & {
+      target: string | null;
+      options: { dimensionId: string; optionId: string }[];
       mode: ChannelStockAllocationFacts["mode"] | null;
       partitions: ChannelStockAllocationFacts["partitions"] | null;
       cap: number | null;
@@ -35,7 +41,7 @@ export async function matchingStock(
   >(
     `SELECT l.listing_id AS "listingId", i.item_id AS "itemId", r.external_key AS product,
        concat_ws(':', l.listing_stream_version, i.item_stream_version, r.reference_stream_version, m.last_stream_version) AS revision,
-       pairs."merchantLocationKey" AS location, m.target_key AS condition, l.graded_card IS NOT NULL AS graded,
+       pairs."merchantLocationKey" AS location, m.target_key AS target, l.selected_options AS options, l.graded_card IS NOT NULL AS graded,
        l.graded_card->>'certificationNumber' AS certificate,
        i.total_quantity AS quantity, CASE WHEN l.price_currency_code='USD' THEN l.price_amount END AS "priceUsd",
        l.item_title AS title, l.item_subtitle AS subtitle, a.mode, a.partitions, settings.publish_quantity_cap AS cap, settings.low_stock_withhold_units AS withhold,
@@ -50,37 +56,43 @@ export async function matchingStock(
      LEFT JOIN channels_external_product_reference_facts r ON r.provider_key='ebay' AND r.external_key=ANY($4::text[]) AND r.link_state='linked'
        AND r.catalog_item_id=l.catalog_item_id AND r.selected_option_key=l.selected_option_key
        AND r.selected_options @> l.selected_options AND l.selected_options @> r.selected_options
-     JOIN channels_channel_mappings m ON m.connection_id=$2 AND m.dimension='condition'
+     LEFT JOIN channels_channel_mappings m ON m.connection_id=$2 AND m.dimension='condition'
        AND m.review_status IN ('accepted','auto-accepted') AND m.target_key IS NOT NULL AND
        (CASE WHEN l.graded_card IS NOT NULL THEN
            m.source_key=concat('graded-condition:',l.graded_card->>'gradingCompany','|',l.graded_card->>'grade')
          ELSE EXISTS (SELECT 1 FROM jsonb_array_elements(l.selected_options) opt
            WHERE m.source_key=concat('selected-option:', opt->>'dimensionId', ':', opt->>'optionId')) END)
-     WHERE l.account_id=$1 AND (r.external_key IS NOT NULL OR encode(sha256(convert_to(i.item_id,'UTF8')),'hex')=ANY($5::text[])) AND l.listing_status IN ('active','draft')
+     WHERE l.account_id=$1 AND (r.external_key IS NOT NULL OR encode(sha256(convert_to(i.item_id,'UTF8')),'hex')=ANY($5::text[])
+         OR regexp_replace(regexp_replace(upper(normalize(l.graded_card->>'certificationNumber',NFKC)),'\\s','','g'),'^#','')=ANY($6::text[]))
+       AND l.listing_status IN ('active','draft')
        AND i.total_quantity>0 AND l.quantity_cap>=i.total_quantity AND l.item_title IS NOT NULL
        AND NOT EXISTS (SELECT 1 FROM channels_inventory_hold_facts h WHERE h.item_id=i.item_id AND h.status='active')
-     ORDER BY l.listing_id,r.external_key,location,m.target_key LIMIT 5001 FOR SHARE OF l,i,m`,
-    [accountId, setup.connectionId, JSON.stringify(setup.locationPairs), products, skus],
+     ORDER BY l.listing_id,r.external_key,location,m.target_key LIMIT 5001 FOR SHARE OF l,i`,
+    [accountId, setup.connectionId, JSON.stringify(setup.locationPairs), products, skus, certificates],
   );
   if (rows.length > 5000) throw new EbaySetupError("incomplete");
-  return rows.map(({ mode, partitions, cap, withhold, increase, ...row }) => ({
-    ...row,
-    // What the listing would be published at here, so the review counts a raised price as a change.
-    priceUsd:
-      row.priceUsd === null || increase === null
-        ? row.priceUsd
-        : centsToMoneyAmount(applyChannelPriceIncrease(Number(moneyToCents(row.priceUsd)), increase)),
-    publishQuantity: deriveChannelPublishQuantity({
-      available: row.quantity,
-      listingQuantityCap: row.quantity,
-      channelConnectionId: setup.connectionId,
-      connectionPublishQuantityCap: cap,
-      connectionLowStockWithholdUnits: withhold,
-      allocation: { mode: mode ?? "shared-pool", partitions: partitions ?? [] },
-      buffer,
-    }),
-    certificate: row.certificate?.normalize("NFKC").toUpperCase().replace(/\s/gu, "").replace(/^#/u, "") ?? null,
-  }));
+  return rows.map(({ target, options, mode, partitions, cap, withhold, increase, ...row }) => {
+    const standard = ebayCondition(options, row.graded);
+    return {
+      ...row,
+      condition: target ?? (standard && ebayConditionKey(standard)),
+      // What the listing would be published at here, so the review counts a raised price as a change.
+      priceUsd:
+        row.priceUsd === null || increase === null
+          ? row.priceUsd
+          : centsToMoneyAmount(applyChannelPriceIncrease(Number(moneyToCents(row.priceUsd)), increase)),
+      publishQuantity: deriveChannelPublishQuantity({
+        available: row.quantity,
+        listingQuantityCap: row.quantity,
+        channelConnectionId: setup.connectionId,
+        connectionPublishQuantityCap: cap,
+        connectionLowStockWithholdUnits: withhold,
+        allocation: { mode: mode ?? "shared-pool", partitions: partitions ?? [] },
+        buffer,
+      }),
+      certificate: ebayCertificate(row.certificate),
+    };
+  });
 }
 
 // The stable seller binding survives reconnects. A new connection must still
