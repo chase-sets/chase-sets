@@ -364,7 +364,10 @@ fn a_shipment_fact_writes_its_row() {
         (json!({ "trackingIdentifier": null }), None),
         (json!({}), None),
     ] {
-        let data = with(json!({ "shipmentId": "shp_1", "deliveredAt": AT }), tracking);
+        let data = with(
+            json!({ "shipmentId": "shp_1", "deliveredAt": AT }),
+            tracking,
+        );
         assert_eq!(
             values(DELIVERED, data),
             (DELIVERED_SQL, vec![s("shp_1"), bound, s(AT), s("7")])
@@ -382,7 +385,10 @@ fn a_void_does_nothing_and_a_payload_that_is_no_object_stalls() {
         plan(&fact(LABEL_VOIDED, json!({ "shipmentId": [] }))),
         Ok(Some(Step::Nothing))
     );
-    assert_eq!(plan(&fact("fulfillment.shipment.packed", json!([]))), Ok(None));
+    assert_eq!(
+        plan(&fact("fulfillment.shipment.packed", json!([]))),
+        Ok(None)
+    );
     for kind in EVENT_TYPES {
         assert_eq!(plan(&fact(kind, json!([]))), Err(Stop::Data), "{kind}");
     }
@@ -545,7 +551,13 @@ fn an_attached_label_is_recorded_with_its_outcome() {
     let debit = label(attached(), |label| {
         let posting = label.debit(512).unwrap();
         assert_eq!(posting.at, Some(&json!("2026-12-01T09:00:00+02:00")));
-        (posting.account, posting.entry, posting.credit, posting.order, posting.description)
+        (
+            posting.account,
+            posting.entry,
+            posting.credit,
+            posting.order,
+            posting.description,
+        )
     });
     assert_eq!(
         debit,
@@ -580,10 +592,7 @@ fn a_repeated_label_changes_nothing_and_a_conflicting_one_is_marked() {
         json!({ "policy_version": "v0" }),
     ] {
         let row = with(recorded(), changed);
-        assert_eq!(
-            conflict(attached(), row, posted),
-            Ok(Some(marked.clone()))
-        );
+        assert_eq!(conflict(attached(), row, posted), Ok(Some(marked.clone())));
     }
     // A null amount equals the stored NULL, and a missing one never does.
     let skipped = |outcome: Outcome| {
@@ -599,7 +608,11 @@ fn a_repeated_label_changes_nothing_and_a_conflicting_one_is_marked() {
     );
     let missing = without(attached(), "postageAmountCents");
     assert_eq!(
-        conflict(missing, skipped(Outcome::InvalidAmount), Outcome::InvalidAmount),
+        conflict(
+            missing,
+            skipped(Outcome::InvalidAmount),
+            Outcome::InvalidAmount
+        ),
         Ok(Some(marked))
     );
     let lost = label(attached(), |label| label.conflict(None, posted)).unwrap();
@@ -671,7 +684,7 @@ fn a_refund_is_credited_once_and_linked() {
     }
     // A label that is not the fact's, a second outcome, or a refund whose basis
     // or link is not what was recorded.
-    let refused = |data: Value, row: Option<Value>| settle(data, row, drop).unwrap_err();
+    let refused = |data: Value, row: Option<Value>| settle(data, row, |_| ()).unwrap_err();
     assert_eq!(refused(refund(), None), Stop::Poison);
     for data in [
         json!({ "refundStatus": null }),
@@ -689,10 +702,7 @@ fn a_refund_is_credited_once_and_linked() {
         json!({ "postage_currency": "eur" }),
         json!({ "postage_provider_label_id": null }),
     ] {
-        assert_eq!(
-            refused(refund(), Some(with(recorded(), row))),
-            Stop::Poison
-        );
+        assert_eq!(refused(refund(), Some(with(recorded(), row))), Stop::Poison);
     }
     for row in [
         json!({ "refund_ledger_entry_id": "led_other" }),
@@ -820,7 +830,7 @@ fn a_posting_opens_the_wallet_and_moves_its_standing() {
 #[test]
 fn a_wallet_is_its_whole_history() {
     let at = json!(AT);
-    let balance = |history: &[(&str, Value)]| {
+    let balance = |history: &[(&str, Value)]| -> Result<usize, Stop> {
         let wallet = fold(history)?;
         // The entry's effect shows the balance it was decided from.
         let debit = Posting {
@@ -830,7 +840,12 @@ fn a_wallet_is_its_whole_history() {
         Ok(wallet.post(&debit)?.len())
     };
     // Pending funds do not cover a debit until they are available.
-    let pending = entry("led_0", "credit", "5.00", json!({ "fundsStatus": "pending" }));
+    let pending = entry(
+        "led_0",
+        "credit",
+        "5.00",
+        json!({ "fundsStatus": "pending" }),
+    );
     let cleared = (
         wallet::AVAILABLE,
         json!({ "ledgerEntryId": "led_0", "amount": "5.00" }),
@@ -858,7 +873,10 @@ fn a_wallet_is_its_whole_history() {
     for (event, stop) in [
         (("settlement.wallet.closed", json!({})), Stop::Poison),
         ((wallet::OPENED, json!([])), Stop::Poison),
-        ((wallet::OPENED, json!({ "accountId": "acc_s" })), Stop::Data),
+        (
+            (wallet::OPENED, json!({ "accountId": "acc_s" })),
+            Stop::Data,
+        ),
         (entry("led_2", "credit", "five", json!({})), Stop::Poison),
         (entry("led_2", "debit", "-1.00", json!({})), Stop::Poison),
         (
@@ -873,7 +891,10 @@ fn a_wallet_is_its_whole_history() {
             entry("led_2", "credit", "1.00", json!({ "orderId": 1 })),
             Stop::Data,
         ),
-        ((wallet::AVAILABLE, json!({ "ledgerEntryId": "led_0" })), Stop::Data),
+        (
+            (wallet::AVAILABLE, json!({ "ledgerEntryId": "led_0" })),
+            Stop::Data,
+        ),
         ((wallet::HOLD_PLACED, hold("-")), Stop::Poison),
         ((wallet::HOLD_RELEASED, hold("")), Stop::Poison),
     ] {

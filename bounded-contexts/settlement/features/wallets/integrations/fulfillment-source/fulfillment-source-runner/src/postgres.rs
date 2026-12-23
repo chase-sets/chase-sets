@@ -204,12 +204,7 @@ async fn post(
     let decided = |(kind, payload)| Decided { kind, payload };
     if let Some(opened) = loaded.wallet.open(posting).map_err(stopped)? {
         handler
-            .append(
-                &context,
-                &loaded.stream,
-                loaded.version,
-                &[decided(opened)],
-            )
+            .append(&context, &loaded.stream, loaded.version, &[decided(opened)])
             .await?;
         loaded.version += 1;
     }
