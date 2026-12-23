@@ -618,6 +618,48 @@ async function largeCatalog(page, width, theme, js) {
   );
 }
 
+// The screens whose status or next step sits in a raised panel: text reads in both themes, and
+// nothing in a bordered panel touches its border.
+async function panels(width, theme) {
+  const context = await browser.newContext({
+    baseURL: origin,
+    viewport: { width, height: width < 600 ? 844 : 920 },
+    colorScheme: theme,
+    serviceWorkers: "block",
+  });
+  await context.route("**/*", (route) =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+  );
+  const page = await context.newPage();
+  for (const [name, session, path] of [
+    ["payment", "payer", "/account/payments/pay_1"],
+    ["pricing-health", "pricer", "/account/desk/pricing-health?policyId=rpp_busy"],
+    ["import-check", "seller", imports + "/imb_check"],
+  ]) {
+    await context.addCookies([
+      { name: "chase_sets_session", value: session, url: origin },
+      { name: "chase_sets_color_mode", value: theme, url: origin },
+    ]);
+    await visit(page, path);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    const touching = await page.locator("main [data-surface-role]").evaluateAll((panels) =>
+      panels
+        .filter((panel) => panel.checkVisibility() && getComputedStyle(panel).borderLeftWidth !== "0px")
+        .filter((panel) => {
+          const edge = panel.getBoundingClientRect();
+          return Array.from(panel.children, (child) => child.getBoundingClientRect()).some(
+            (box) => box.width && (box.left - edge.left < 8 || edge.right - box.right < 8 || box.top - edge.top < 8),
+          );
+        })
+        .map((panel) => panel.dataset.surfaceRole),
+    );
+    assert.deepEqual(touching, [], `${name} panels inset their contents at ${width}`);
+    await audit(page, page.locator("main"), theme);
+    await capture(page, name, theme);
+  }
+  await context.close();
+}
+
 // Move the second listing into first place using the real server's next window of
 // fixture rows. A live patch must not transfer keyboard focus to a different offer.
 async function liveListingFocus() {
@@ -658,6 +700,9 @@ try {
   await seller(390, "dark", true, "active");
   for (const width of [390, 1280, 320, 768]) {
     for (const theme of ["dark", "light"]) await seller(width, theme, true);
+  }
+  for (const width of [390, 1280]) {
+    for (const theme of ["dark", "light"]) await panels(width, theme);
   }
   assert.deepEqual(errors, []);
   assert.deepEqual(violations, []);
