@@ -3537,16 +3537,26 @@ describe("Discovery category host supervisor", () => {
       shared: ["offer-accept"],
       commitWakes: () => false,
       ...(allowed === undefined ? {} : { zeroTaxOrders: allowed }),
-      launch: { spawnProcess, socketRoot: root, buildFile: await buildFile(root), readyTimeoutMs: 5_000 },
+      launch: {
+        spawnProcess,
+        socketRoot: root,
+        buildFile: await buildFile(root),
+        readyTimeoutMs: 5_000,
+        sharedAttest: { attemptMs: 250, budgetMs: 1_000, leastMs: 50, retryMs: 10 },
+      },
     });
     await waitFor(() => children.length === 1, 5_000);
-    expect("NATIVE_HOST_OFFER_ACCEPT_SOCKET" in children[0]!.env).toBe(allowed === true);
-    const server = createServer();
-    await new Promise<void>((resolve) => server.listen(children[0]!.env.DISCOVERY_CATEGORY_SOCKET, resolve));
+    const offers = children[0]!.env.NATIVE_HOST_OFFER_ACCEPT_SOCKET;
+    expect(offers !== undefined).toBe(allowed === true);
+    const servers = [children[0]!.env.DISCOVERY_CATEGORY_SOCKET, ...(offers ? [offers] : [])].map((socket) => {
+      const server = createServer((client) => client.on("error", () => {}).end());
+      return { server, listening: new Promise<void>((resolve) => server.listen(socket, resolve)) };
+    });
+    await Promise.all(servers.map(({ listening }) => listening));
     const native = await starting;
     if (native.state !== "native") throw new Error("expected native");
     expect(Object.keys(native.sharedDispatches)).toEqual([]);
-    // Where it is allowed, the host serves it and only this fixture's missing worker group refuses it.
+    // Where it is allowed the host is given the group, and only this fixture's silent socket refuses it.
     expect(errors).toEqual([
       [
         expect.stringContaining("TypeScript runner keeps the group"),
@@ -3556,7 +3566,7 @@ describe("Discovery category host supervisor", () => {
         }),
       ],
     ]);
-    await new Promise((resolve) => server.close(resolve));
+    for (const { server } of servers) await new Promise((resolve) => server.close(resolve));
     const stopping = native.host.stop();
     children[0]!.exit(0);
     await expect(stopping).resolves.toBe(true);
