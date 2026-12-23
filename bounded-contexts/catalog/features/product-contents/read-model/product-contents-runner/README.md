@@ -86,9 +86,9 @@ handback in both directions, truncate and replay, operator rebuild, the
 throws, PostgreSQL rejections and retries, and the stalls. Before wiring,
 census the stored resolved facts for the stalling shapes above: one such fact
 stalls the group until a handback.
-A census proves less here than for most groups. Its disposable target's event
-store holds none of the source's streams, so the version guard never finds an
-older fact and every fact writes, in stored order. The content types and
+The version guard reads the container's stream, so the census copies every
+Product Contents stream into its disposable target's event store before it
+rebuilds this group. The content types and
 inclusion policies the lines reference are written by the seed and the API
 directly, and no group owns them, so the census copies both tables from the
 deployed Catalog database (over its read-only source session) into the target
