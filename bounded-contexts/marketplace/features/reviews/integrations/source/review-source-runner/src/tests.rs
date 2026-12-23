@@ -1,6 +1,6 @@
 use super::*;
 use crate::eligibility::{Clock, Direction, Refused, Support, decide, transition};
-use crate::notify::{Role, display_reference, message};
+use crate::notify::{OPPORTUNITY, REMINDER, Role, display_reference, message};
 use serde_json::json;
 
 const AT: &str = "2026-12-01T10:00:00.000Z";
@@ -281,6 +281,7 @@ fn constants_and_templates_are_the_incumbent_text() {
     // The incumbent's `t()` reads the aggregated catalog, not the feature file.
     let catalog = include_str!("../../../../../../../../contracts/localization/locales/en.ts");
     let key = "reputation.features.reviews.integrations.notifications.notificationIntents.reviewOpportunity";
+    let reminder = "reputation.features.reviews.integrations.notifications.notificationIntents.reviewReminder";
     let coverage =
         include_str!("../../../../../../../../contracts/primitives/platform-coverage.ts");
     let money = include_str!("../../../../../../../../contracts/primitives/money.ts");
@@ -302,10 +303,26 @@ fn constants_and_templates_are_the_incumbent_text() {
                 eligibility::RESUME_MINIMUM_MS / 86_400_000
             ),
         ),
-        (locale, format!("    {:?},", notify::TITLE)),
-        (locale, format!("    {:?},", notify::BODY)),
-        (catalog, format!("  \"{key}.title\": {:?},", notify::TITLE)),
-        (catalog, format!("  \"{key}.body\": {:?},", notify::BODY)),
+        (locale, format!("    {:?},", OPPORTUNITY.title)),
+        (locale, format!("    {:?},", OPPORTUNITY.body)),
+        (
+            catalog,
+            format!("  \"{key}.title\": {:?},", OPPORTUNITY.title),
+        ),
+        (
+            catalog,
+            format!("  \"{key}.body\": {:?},", OPPORTUNITY.body),
+        ),
+        (locale, format!("    {:?},", REMINDER.title)),
+        (locale, format!("    {:?},", REMINDER.body)),
+        (
+            catalog,
+            format!("  \"{reminder}.title\": {:?},", REMINDER.title),
+        ),
+        (
+            catalog,
+            format!("  \"{reminder}.body\": {:?},", REMINDER.body),
+        ),
         (
             coverage,
             format!(
@@ -964,6 +981,7 @@ fn the_clock_transitions_as_the_incumbent_does() {
 fn the_message_is_the_incumbent_json() {
     let order = "ord_01jabcdefghjkmnpqrstvwxyz0";
     let m = message(
+        &OPPORTUNITY,
         order,
         "acc_b\u{e9}",
         Role::Buyer,
@@ -1008,6 +1026,7 @@ fn the_message_is_the_incumbent_json() {
     );
     // A seller is web-only with the buyer default; a blank email is none.
     let seller = message(
+        &OPPORTUNITY,
         "ord_1",
         "acc_s",
         Role::Seller,
@@ -1034,6 +1053,7 @@ fn the_message_is_the_incumbent_json() {
     );
     assert!(seller.deliveries[0].delivery_id.ends_with(":web:1"));
     let blank = message(
+        &OPPORTUNITY,
         "ord_1",
         "acc_b",
         Role::Buyer,
@@ -1049,12 +1069,35 @@ fn the_message_is_the_incumbent_json() {
         "", ".", "..", "a/b", "a b", "a%b", "a?b", "a#b", "a\\b", "a\u{7f}",
     ] {
         assert!(
-            message(unsafe_id, "acc_b", Role::Buyer, None, None, AT).is_none(),
+            message(&OPPORTUNITY, unsafe_id, "acc_b", Role::Buyer, None, None, AT).is_none(),
             "{unsafe_id:?}"
         );
     }
     assert!(message(&"a".repeat(257), "acc_b", Role::Buyer, None, None, AT).is_none());
     assert!(message(&"a".repeat(256), "acc_b", Role::Buyer, None, None, AT).is_some());
+}
+
+#[test]
+fn a_reminder_is_told_from_its_opportunity() {
+    let m = message(
+        &REMINDER,
+        "ord_1",
+        "acc_b",
+        Role::Buyer,
+        None,
+        None,
+        "2026-12-01 10:00:00+00",
+    )
+    .unwrap();
+    assert_eq!(
+        m.message_json,
+        r#"{"messageType":"marketplace.review.opportunity-reminder","criticality":"operational","title":"Reminder: review order ord_1","body":"You still have time to leave a review for the seller.","actionHref":"/account/purchases/ord_1/review","templateId":"review_opportunity_reminder","templateVersion":1,"locale":"en","templateData":{"orderId":"ord_1","orderReference":"ord_1","authorRole":"buyer","actionHref":"/account/purchases/ord_1/review"},"channels":[{"channel":"web","recipient":{"accountId":"acc_b"},"actionHref":"/account/purchases/ord_1/review"}],"idempotencyKey":"notifications:marketplace:review_opportunity_reminder:ord_1:acc_b:2026-12-01 10:00:00+00","correlationId":"marketplace-review-opportunity-reminder-sweep:ord_1:acc_b","actor":{"userId":null,"accountId":"acc_b"}}"#
+    );
+    assert_eq!(m.source_event_id, m.correlation_id);
+    assert_eq!(
+        m.deliveries[0].delivery_id,
+        "notification-delivery:v1:notifications%3Amarketplace%3Areview_opportunity_reminder%3Aord_1%3Aacc_b%3A2026-12-01%2010%3A00%3A00%2B00:web:1"
+    );
 }
 
 /// `deriveDisplayReferenceOrRaw` results from the incumbent.

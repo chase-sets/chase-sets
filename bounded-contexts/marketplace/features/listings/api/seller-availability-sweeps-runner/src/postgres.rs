@@ -1,8 +1,8 @@
-use crate::{AwayStart, Decided, LIMIT, Restore, Side, Stop, restore, start, stream};
+use crate::{AwayStart, LIMIT, Restore, Side, Stop, restore, start, stream};
 use chase_sets_projection_runner::postgres::{
-    Audit, Handler,
-    append::{self, Context, now},
-    job::{Job, run_job_fenced},
+    Handler,
+    append::now,
+    job::{Job, Write, run_job_fenced},
 };
 pub use chase_sets_projection_runner::postgres::{
     Endpoint, Error,
@@ -107,8 +107,12 @@ impl Job for Restores {
         let (command, now) = item;
         let stream = stream(&command.account);
         let history = handler.target_stream(&stream).await?;
-        let events = restore(&history, command, now).map_err(stopped)?;
-        store(handler, &stream, history.len(), events).await
+        let write = Write {
+            events: restore(&history, command, now).map_err(stopped)?,
+            length: history.len(),
+            stream,
+        };
+        handler.append_as_system(vec![write]).await
     }
 }
 
@@ -137,38 +141,13 @@ impl Job for AwayStarts {
     async fn run(&self, handler: &mut Handler<'_>, command: &AwayStart) -> Result<bool, Error> {
         let stream = stream(&command.account);
         let history = handler.target_stream(&stream).await?;
-        let events = start(&history, command).map_err(stopped)?;
-        store(handler, &stream, history.len(), events).await
+        let write = Write {
+            events: start(&history, command).map_err(stopped)?,
+            length: history.len(),
+            stream,
+        };
+        handler.append_as_system(vec![write]).await
     }
-}
-
-/// Appends what a command decided from a stream of `length` events, as the
-/// worker's system context. Whether it decided anything.
-async fn store(
-    handler: &mut Handler<'_>,
-    stream: &str,
-    length: usize,
-    events: Decided,
-) -> Result<bool, Error> {
-    let events: Vec<_> = events
-        .into_iter()
-        .map(|(kind, payload)| append::Decided { kind, payload })
-        .collect();
-    let context = Context {
-        audit: Audit {
-            performed_by_user_id: "usr_identity_system".into(),
-            for_account_id: "acc_identity_system".into(),
-            tenant_id: "tnt_identity".into(),
-        },
-        trace_id: None,
-        span_id: None,
-        parent_span_id: None,
-        trace_state: None,
-    };
-    // `target_stream` has checked that the versions run from 1 without a gap.
-    let loaded = i64::try_from(length).map_err(|_| Error::State)?;
-    handler.append(&context, stream, loaded, &events).await?;
-    Ok(!events.is_empty())
 }
 
 fn stopped(stop: Stop) -> Error {

@@ -1,17 +1,51 @@
-//! `mapReviewOpportunityToNotification` and the outbox's per-channel rows,
-//! rendered as the incumbent's `JSON.stringify` writes them.
+//! `mapReviewOpportunityToNotification`, `mapReviewReminderToNotification` and
+//! the outbox's per-channel rows, rendered as the incumbent's
+//! `JSON.stringify` writes them.
 use chase_sets_projection_runner::js;
 use serde_json::Value;
 
-/// `MarketplaceReviewEligibilityNotify`'s source projection name.
-pub const SOURCE_PROJECTION: &str = "marketplace-review-eligibility-notify";
-pub const MESSAGE_TYPE: &str = "marketplace.review.opportunity";
 pub const CRITICALITY: &str = "operational";
 /// `DEFAULT_MAX_ATTEMPTS`.
 pub const MAX_ATTEMPTS: &str = "5";
-/// The English templates of the opportunity title and body.
-pub const TITLE: &str = "You can now review order {orderReference}";
-pub const BODY: &str = "Your order is delivered -- leave a review for {subjectLabel}.";
+
+/// What asks an account to review its counterpart, and what it is filed under.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub message_type: &'static str,
+    /// The template's id, which also names the notice in its idempotency key.
+    pub template: &'static str,
+    /// The English templates.
+    pub title: &'static str,
+    pub body: &'static str,
+    /// The outbox row's source projection.
+    pub projection: &'static str,
+    /// What its source event and correlation ids start with.
+    source: &'static str,
+    /// Whether the correlation id also carries the idempotency key's time.
+    timed: bool,
+}
+
+/// `mapReviewOpportunityToNotification` as `MarketplaceReviewEligibilityNotify`
+/// files it.
+pub const OPPORTUNITY: Notice = Notice {
+    message_type: "marketplace.review.opportunity",
+    template: "review_opportunity",
+    title: "You can now review order {orderReference}",
+    body: "Your order is delivered -- leave a review for {subjectLabel}.",
+    projection: "marketplace-review-eligibility-notify",
+    source: "marketplace-review-eligibility",
+    timed: true,
+};
+/// `mapReviewReminderToNotification` as the reminder sweep files it.
+pub const REMINDER: Notice = Notice {
+    message_type: "marketplace.review.opportunity-reminder",
+    template: "review_opportunity_reminder",
+    title: "Reminder: review order {orderReference}",
+    body: "You still have time to leave a review for {subjectLabel}.",
+    projection: "marketplace-review-opportunity-reminder-sweep",
+    source: "marketplace-review-opportunity-reminder-sweep",
+    timed: false,
+};
 /// `DISPLAY_REFERENCE_PREFIX_BY_TYPED_ID_PREFIX`.
 pub const DISPLAY_PREFIXES: [(&str, &str); 5] = [
     ("ord", "ORD"),
@@ -107,15 +141,17 @@ pub fn display_reference(id: &str) -> String {
     format!("{display}-{}", &upper[18..])
 }
 
-/// The notification for a newly allowed direction, or `None` where the link
-/// builder refuses the order id (the incumbent throws).
+/// The notification for a direction its author may review, or `None` where the
+/// link builder refuses the order id (the incumbent throws). `at` is the time
+/// that tells one notice of the same kind from the next.
 pub fn message(
+    notice: &Notice,
     order_id: &str,
     author: &str,
     role: Role,
     subject_display_name: Option<&str>,
     buyer_email: Option<&str>,
-    armed_at: &str,
+    at: &str,
 ) -> Option<Message> {
     if !safe_value(order_id) {
         return None;
@@ -129,11 +165,18 @@ pub fn message(
         Role::Buyer => "the seller",
         Role::Seller => "the buyer",
     });
-    let title = TITLE.replace("{orderReference}", &reference);
-    let body = BODY.replace("{subjectLabel}", subject);
-    let idempotency_key =
-        format!("notifications:marketplace:review_opportunity:{order_id}:{author}:{armed_at}");
-    let correlation_id = format!("marketplace-review-eligibility:{order_id}:{author}:{armed_at}");
+    let title = notice.title.replace("{orderReference}", &reference);
+    let body = notice.body.replace("{subjectLabel}", subject);
+    let idempotency_key = format!(
+        "notifications:marketplace:{}:{order_id}:{author}:{at}",
+        notice.template
+    );
+    let source_event_id = format!("{}:{order_id}:{author}", notice.source);
+    let correlation_id = if notice.timed {
+        format!("{source_event_id}:{at}")
+    } else {
+        source_event_id.clone()
+    };
     let web = object(&[
         ("channel", text("web")),
         ("recipient", object(&[("accountId", text(author))])),
@@ -155,12 +198,12 @@ pub fn message(
     }
     channels.push(("web", web));
     let message_json = object(&[
-        ("messageType", text(MESSAGE_TYPE)),
+        ("messageType", text(notice.message_type)),
         ("criticality", text(CRITICALITY)),
         ("title", text(&title)),
         ("body", text(&body)),
         ("actionHref", text(&href)),
-        ("templateId", text("review_opportunity")),
+        ("templateId", text(notice.template)),
         ("templateVersion", "1".into()),
         ("locale", text("en")),
         (
@@ -206,7 +249,7 @@ pub fn message(
         })
         .collect();
     Some(Message {
-        source_event_id: format!("marketplace-review-eligibility:{order_id}:{author}"),
+        source_event_id,
         idempotency_key,
         correlation_id,
         message_json,

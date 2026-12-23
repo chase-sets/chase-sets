@@ -5,8 +5,13 @@
 //!
 //! The lease name and the schedule row are the incumbent's, so while both
 //! workers know a job only one of them runs it for each interval.
-use super::{Endpoint, Error, Handler, Session, lease::held};
+use super::{
+    Audit, Endpoint, Error, Handler, Session,
+    append::{Append, Context, Decided},
+    lease::held,
+};
 use chase_sets_platform_runtime::WorkerLeaseWork;
+use serde_json::Value;
 use std::future::Future;
 use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
@@ -73,6 +78,57 @@ pub trait Job {
         handler: &mut Handler<'_>,
         item: &Self::Item,
     ) -> impl Future<Output = Result<bool, Error>>;
+}
+
+/// What a job's command decided from one stream of `length` events, which
+/// `Handler::target_stream` has checked run from version 1 without a gap.
+pub struct Write {
+    pub stream: String,
+    pub length: usize,
+    pub events: Vec<(&'static str, Value)>,
+}
+
+impl Handler<'_> {
+    /// Appends what a job decided, together, as the worker's `SYSTEM_CONTEXT`.
+    /// A stream it decided nothing for is not written. Whether any was.
+    pub async fn append_as_system(&mut self, writes: Vec<Write>) -> Result<bool, Error> {
+        let mut decided = Vec::new();
+        for write in writes {
+            let loaded = i64::try_from(write.length).map_err(|_| Error::State)?;
+            let events: Vec<_> = write
+                .events
+                .into_iter()
+                .map(|(kind, payload)| Decided { kind, payload })
+                .collect();
+            if !events.is_empty() {
+                decided.push((write.stream, loaded, events));
+            }
+        }
+        if decided.is_empty() {
+            return Ok(false);
+        }
+        let context = Context {
+            audit: Audit {
+                performed_by_user_id: "usr_identity_system".into(),
+                for_account_id: "acc_identity_system".into(),
+                tenant_id: "tnt_identity".into(),
+            },
+            trace_id: None,
+            span_id: None,
+            parent_span_id: None,
+            trace_state: None,
+        };
+        let writes: Vec<_> = decided
+            .iter()
+            .map(|(stream, loaded, events)| Append {
+                stream,
+                loaded: *loaded,
+                events,
+            })
+            .collect();
+        self.append_all(&context, &writes).await?;
+        Ok(true)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
