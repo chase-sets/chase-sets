@@ -937,6 +937,19 @@ it.skipIf(!config)(
           await onBoth("DELETE FROM pricing_market_trades WHERE product_id='p_z'");
         }
 
+        // A pass that uses up its time leaves the cursor on the last product it
+        // finished, and the next one takes the rest. The incumbent has no such
+        // limit.
+        await dials({ ...early, freshForHours: 24 });
+        await native.query(`CREATE FUNCTION slow_fact() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(11); RETURN NEW; END';
+          CREATE TRIGGER slow_fact BEFORE INSERT ON event_store_events FOR EACH ROW EXECUTE FUNCTION slow_fact()`);
+        await comeDue();
+        note("m-cut-short", [await closeNatively(), await stored()].join(" | "));
+        await native.query("DROP TRIGGER slow_fact ON event_store_events; DROP FUNCTION slow_fact()");
+        await control.query("UPDATE platform_scheduled_runners SET next_run_at=now()");
+        note("m-the-rest", [await closeNatively(), await closedBy()].join(" | "));
+        await closerParity();
+
         // Nothing left to consider.
         await onBoth("DELETE FROM pricing_market_trades");
         await onBoth("DELETE FROM pricing_tcgplayer_price_signals");

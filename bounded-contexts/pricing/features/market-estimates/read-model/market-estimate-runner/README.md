@@ -53,8 +53,12 @@ a current signal or a fresh estimate, and gives each a transaction of its own:
 
 It differs from the incumbent in these ways:
 
+- It reads its policy from the table at each pass. The incumbent's resolver may
+  serve one it read up to a second ago, or its last one when the read fails.
 - It reads only the newest event of a product's stream, which holds the whole
-  state the incumbent folds. An event of another type ends the pass.
+  state the incumbent folds. An event of another type ends the pass. One without
+  its window, inputs or time counts as changed, and the pass publishes over it,
+  where the incumbent throws. Neither side writes one.
 - A power is computed by the host's C library, and by Node for the incumbent.
   The two differ in the last bits for some inputs. Prices are rounded to cents,
   so this shows only where a blend falls on half a cent.
@@ -100,7 +104,7 @@ sales and signals: the facts with their streams, the rows Pricing's projection
 makes of them, and the cursor. It goes through every source and gate, unchanged
 estimates, changed, refused and removed dials, an estimate of the day before, a
 new sale, an estimate whose sales are gone, a stored cursor, a full page,
-handover both ways and a product that fails. The unit tests reproduce blends
+handover both ways, a product that fails and a pass cut short. The unit tests reproduce blends
 recorded from the incumbent. Before the closer's cutover, time its candidates
 statement on the target against its 15 seconds.
 
