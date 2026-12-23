@@ -102,35 +102,37 @@ describe("parseBinaryReport", () => {
   it("accepts the closed shape in plan order", () => {
     const parsed = parseBinaryReport(
       report(
-        [entry("allocation", { checkpoints: [12, 40] }), entry("hold", { outcome: "failed", error: "stalled" })],
+        [entry("allocation", { checkpoints: [12, 40] }), entry("hold", { outcome: "failed", error: "unsettled" })],
         "inventory",
         [{ table: "inventory_reference", rows: 3 }],
-        [{ streams: "inventory.channel-stock-allocation-", events: 40 }],
+        [{ streams: "inventory.channel-stock-allocation-", events: 40, later: 1 }],
       ),
       plan,
     );
     expect(parsed.groups.map((g) => [g.group, g.outcome, g.error])).toEqual([
       ["allocation", "completed", undefined],
-      ["hold", "failed", "stalled"],
+      ["hold", "failed", "unsettled"],
     ]);
     expect(parsed.reference).toEqual([{ table: "inventory_reference", rows: 3 }]);
-    expect(parsed.history).toEqual([{ streams: "inventory.channel-stock-allocation-", events: 40 }]);
+    expect(parsed.history).toEqual([{ streams: "inventory.channel-stock-allocation-", events: 40, later: 1 }]);
   });
 
-  it("refuses a history entry other than a distinct stream prefix and its event count", () => {
+  it("refuses a history entry other than a distinct stream prefix and its event counts", () => {
     const groups = [entry("allocation"), entry("hold")];
     expect(() => parseBinaryReport(JSON.stringify({ target: "inventory", groups, reference: [] }), plan)).toThrow(
       "unexpected report",
     );
     for (const bad of [
-      [{ streams: "inventory.item-inv_1", events: 1 }],
-      [{ streams: "inventory.item", events: 1 }],
-      [{ streams: "inventory.item-", events: -1 }],
-      [{ streams: "inventory.item-", events: 1, stream: "x" }],
+      [{ streams: "inventory.item-inv_1", events: 1, later: 0 }],
+      [{ streams: "inventory.item", events: 1, later: 0 }],
+      [{ streams: "inventory.item-", events: -1, later: 0 }],
+      [{ streams: "inventory.item-", events: 1, later: -1 }],
+      [{ streams: "inventory.item-", events: 1 }],
+      [{ streams: "inventory.item-", events: 1, later: 0, stream: "x" }],
       [{ streams: "inventory.item-" }],
       [
-        { streams: "inventory.item-", events: 1 },
-        { streams: "inventory.item-", events: 2 },
+        { streams: "inventory.item-", events: 1, later: 0 },
+        { streams: "inventory.item-", events: 2, later: 0 },
       ],
       ["inventory.item-"],
     ])

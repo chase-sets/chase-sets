@@ -53,6 +53,7 @@ const ERRORS = new Set([
   "stalled",
   "handler",
   "transaction-budget",
+  "unsettled",
   "database",
   "cursor",
   "drain",
@@ -126,7 +127,8 @@ type GroupReport = Readonly<{
 
 type ReferenceReport = Readonly<{ table: string; rows: number }>;
 
-type HistoryReport = Readonly<{ streams: string; events: number }>;
+/** `later`: events the source gained after the copy, which a rebuild may have refused; null if not counted. */
+type HistoryReport = Readonly<{ streams: string; events: number; later: number | null }>;
 
 /** `<context>.<aggregate>-`, never a whole stream identifier. */
 const streamPrefix = /^[a-z][a-z-]{0,62}\.[a-z][a-z-]{0,62}-$/u;
@@ -172,11 +174,12 @@ export function parseBinaryReport(
     if (
       !entry ||
       typeof entry !== "object" ||
-      Object.keys(entry).sort().join() !== "events,streams" ||
+      Object.keys(entry).sort().join() !== "events,later,streams" ||
       typeof entry.streams !== "string" ||
       !streamPrefix.test(entry.streams) ||
       all.findIndex((other) => other?.streams === entry.streams) !== i ||
-      !count(entry.events)
+      !count(entry.events) ||
+      (entry.later !== null && !count(entry.later))
     )
       throw new Error("The census binary returned an unexpected history entry.");
     return entry as HistoryReport;

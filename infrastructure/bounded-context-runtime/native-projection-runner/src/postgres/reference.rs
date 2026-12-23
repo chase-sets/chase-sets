@@ -30,6 +30,10 @@ pub(crate) const HISTORY_WRITE: &str = "INSERT INTO event_store_events SELECT fa
 /// census that appends.
 pub(crate) const HISTORY_POSITION: &str = "SELECT setval('event_store_events_global_position_seq', max(global_position)) FROM event_store_events";
 
+/// The stored facts of every stream with a prefix, without reading a payload.
+pub(crate) const HISTORY_COUNT: &str =
+    "SELECT count(*) FROM event_store_events WHERE stream_id LIKE $1";
+
 /// A stream prefix as the contexts write them, `<context>.<aggregate>-`. It
 /// holds no character LIKE reads as a wildcard or an escape.
 fn stream_prefix(prefix: &str) -> bool {
@@ -39,6 +43,12 @@ fn stream_prefix(prefix: &str) -> bool {
                 && part.bytes().all(|b| b == b'-' || b.is_ascii_lowercase())
         }) && aggregate.ends_with('-')
     })
+}
+
+/// Whether a copy reads one database role and writes another, so it can never
+/// write the deployed context it reads.
+fn apart(source: &Endpoint<'_>, target: &Endpoint<'_>) -> bool {
+    source.role != target.role && source.url != target.url
 }
 
 /// A plain lowercase identifier starting with a letter, the only table name
@@ -82,7 +92,7 @@ pub async fn copy_reference_rows(
     if !sources_read_only() {
         return Err(Error::Session);
     }
-    if !plain(table) {
+    if !plain(table) || !apart(&source, &target) {
         return Err(Error::Identity);
     }
     let (count, rows) = {
@@ -119,7 +129,8 @@ pub async fn copy_reference_rows(
 
 /// Copies every stored fact of the streams with `prefix` from `source` into
 /// `target`'s event store, with its position, and returns how many. A fact
-/// appended to the source after its page was read is not copied.
+/// committed to the source after its page was read is not copied;
+/// [`count_stream_history`] shows how many were not.
 /// Offline census only, as [`copy_reference_rows`].
 pub async fn copy_stream_history(
     source: Endpoint<'_>,
@@ -129,7 +140,7 @@ pub async fn copy_stream_history(
     if !sources_read_only() {
         return Err(Error::Session);
     }
-    if !stream_prefix(prefix) {
+    if !stream_prefix(prefix) || !apart(&source, &target) {
         return Err(Error::Identity);
     }
     let from = Session::open(source).await?;
@@ -176,6 +187,29 @@ pub async fn copy_stream_history(
         .await
         .map_err(|_| Error::Database)?;
     Ok(copied)
+}
+
+/// The stored facts of the streams with `prefix` in `source` now. More than
+/// were copied means a rebuild may have read a fact whose stream the copy did
+/// not hold up to it.
+/// Offline census only, as [`copy_reference_rows`].
+pub async fn count_stream_history(source: Endpoint<'_>, prefix: &str) -> Result<u64, Error> {
+    if !sources_read_only() {
+        return Err(Error::Session);
+    }
+    if !stream_prefix(prefix) {
+        return Err(Error::Identity);
+    }
+    let session = Session::open(source).await?;
+    session.read_only().await?;
+    let count: i64 = session
+        .db
+        .client()
+        .query_one(HISTORY_COUNT, &[&format!("{prefix}%")])
+        .await
+        .and_then(|row| row.try_get(0))
+        .map_err(|_| Error::Source)?;
+    u64::try_from(count).map_err(|_| Error::Source)
 }
 
 #[cfg(test)]
@@ -230,6 +264,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_copy_never_writes_what_it_reads() {
+        let at = |url, role| Endpoint {
+            url,
+            database: "x",
+            role,
+            schema: "public",
+            database_comment: None,
+        };
+        assert!(apart(&at("a", "source"), &at("b", "target")));
+        assert!(!apart(&at("a", "source"), &at("b", "source")));
+        assert!(!apart(&at("a", "source"), &at("a", "target")));
+    }
+
     #[tokio::test]
     async fn refuses_unless_every_source_session_is_read_only() {
         let endpoint = Endpoint {
@@ -246,6 +294,10 @@ mod tests {
         );
         assert_eq!(
             copy_stream_history(endpoint, endpoint, "a.b-").await,
+            Err(Error::Session)
+        );
+        assert_eq!(
+            count_stream_history(endpoint, "a.b-").await,
             Err(Error::Session)
         );
     }

@@ -361,9 +361,9 @@ it.skipIf(!config)(
             { table: "catalog_product_content_inclusion_policies", rows: 1 },
           ],
           history: [
-            { streams: "catalog.item-", events: 2 },
-            { streams: "catalog.reference-record-", events: 0 },
-            { streams: "catalog.product-contents-", events: 1 },
+            { streams: "catalog.item-", events: 2, later: 0 },
+            { streams: "catalog.reference-record-", events: 0, later: 0 },
+            { streams: "catalog.product-contents-", events: 1, later: 0 },
           ],
           blocked: [],
           poison: [],

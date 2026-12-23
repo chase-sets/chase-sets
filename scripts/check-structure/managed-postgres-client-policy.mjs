@@ -264,9 +264,9 @@ const projectionRunner = {
     "src/postgres/recovery.rs": "35f39e3beb554bf3fc09312056c136dcf6983c7d5718270de13b84a3d322481a",
     "src/postgres/retry.rs": "9039639cfbf79b680c96260b566994b995a7662a97d38a536e457dee211a6b98",
     "src/pass.rs": "03ed364dbed78eca289a07cc81f8741490d28af5cf356191dd623dbd3428898d",
-    "src/postgres.rs": "1da32e575bf65409aa7d3e38ec529e8a7d75a3e668c6465a0af92ab29b0aa7f2",
+    "src/postgres.rs": "815586c4e428c7abf0c14f61f29a869012fa88ee2167f329e1e65eb5159d608c",
     // Census only: copies a group's reference tables from a read-only source into the target.
-    "src/postgres/reference.rs": "02e30544f14ce91bd1b87d34a3c184e66c66afec90464ee961b85f41e9a5566d",
+    "src/postgres/reference.rs": "804d729eb91b6d193a5165c6ab0e485b8e2e8c731c3d67ca97d690d8f34fc3c0",
     "src/postgres/row.rs": "f69e4ffc24f9bd412e7b0ef05548bb7cf227fcfc4c393927f91dea8f6af00ea2",
     // Stages and assembles Product Measure Publications for a consumer.
     "src/postgres/measures.rs": "cfbb4870c477e639bc22452a2042080c614ff66208d30d24a5331c2eebe28d13",
@@ -323,7 +323,7 @@ const categoryHost = {
     "src/projections/shared.rs": "655bb6a6e30bf0c574d9525b304ca7c17c3b2645d8446a8bd87d89fe3e06281f",
     "src/projections/tests.rs": "1e3e2593564e818da01941c01cdfb2574e870c04fcdb4c73aacfc706176a5e1d",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
-    "src/bin/native-group-census.rs": "52af9ba1a826d19809e75bc7bfecca246053f713888a7e19bad616b6e667cad3",
+    "src/bin/native-group-census.rs": "43c696dc50fb295eac9d27057d78d06a932bf0be8cfdbe62109010854fe78629",
   },
 };
 const searchWriter = {
