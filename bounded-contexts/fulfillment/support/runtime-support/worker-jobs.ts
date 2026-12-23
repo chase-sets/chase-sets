@@ -185,3 +185,28 @@ export function createFulfillmentReturnLabelPurchaseReconciliationRunners({
   }
   return runners;
 }
+
+type CreateFulfillmentSupportReturnLabelRunnersConfig = Readonly<{}>;
+export function createFulfillmentSupportReturnLabelRunners({
+  services,
+  controlPlane,
+  logger,
+}: Pick<
+  WorkerJobInput<CreateFulfillmentSupportReturnLabelRunnersConfig>,
+  "services" | "controlPlane" | "logger"
+>): readonly WorkerRunner[] {
+  const returnShipments = (services.fulfillment as FulfillmentServices | undefined)?.returnShipments;
+  if (!returnShipments?.runSupportReturnLabelWork) return [];
+  return [
+    createScheduledJobRunner("fulfillment.support-return-labels", 5_000, controlPlane, async () => {
+      const result = await returnShipments.runSupportReturnLabelWork();
+      for (const problem of result.problems) {
+        logger.warn("A support case's return label was not settled.", {
+          type: "fulfillment.support-return-labels",
+          ...problem,
+        });
+      }
+      return result.checked;
+    }),
+  ];
+}
