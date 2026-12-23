@@ -3,8 +3,12 @@ import { describe, expect, it } from "vitest";
 import type { SourceObservationMagicCardPrintNormalized, SourceObservationNormalized } from "../../domain/domain";
 import type { SourceObservationListRow } from "../../read-model/queries";
 import type { ProviderScopeMappingRow } from "../../../provider-scope-mapping/read-model/queries";
-import { buildCatalogMergeCandidatesFromObservations } from "./catalog-merge-candidate-matcher";
+import {
+  buildCatalogMergeCandidatesFromObservations,
+  providerSetOptionCoordinates,
+} from "./catalog-merge-candidate-matcher";
 import { TCGPLAYER_POKEMON_SEALED_PRODUCT_SOURCE_OBSERVATION_IMPORT_UNIT_KEY } from "../provider-adapters/tcgplayer";
+import { catalogProviderIntegrationProfileVersions } from "../provider-integration-profiles";
 
 describe("Catalog Merge Candidate matcher", () => {
   it("merges aligned provider observations into one ready candidate with provenance", () => {
@@ -397,6 +401,120 @@ describe("Catalog Merge Candidate matcher", () => {
     });
     expect(mtgjsonResult.exclusions).toEqual([]);
     expect(mtgjsonResult.candidates).toHaveLength(1);
+  });
+
+  describe("mappings set discovery accepted", () => {
+    const discoveredSets = [
+      ["scrydex", "OP01", { setId: "OP01", setCode: null }],
+      ["ygojson", "0f2c1d6e-set", { setId: "0f2c1d6e-set", setCode: "LOB" }],
+      ["mtgjson", "TSP", { setId: null, setCode: "TSP" }],
+      ["scryfall", "tsp", { setId: "c1d109bc-ffd8-428f-8d7d-3f8d7e648046", setCode: "tsp" }],
+      ["lorcanajson", "1", { setId: "1", setCode: "1" }],
+      ["lorcast", "1", { setId: "set_7ecb0e0c71af496a9e0110e23824e0a5", setCode: "1" }],
+    ] as const;
+    const matchDiscovered = (
+      providerKey: string,
+      setName: string | null,
+      coordinates: Readonly<{ setId: string | null; setCode: string | null; boxOfSetEvidence?: readonly string[] }>,
+      mapping: Partial<ProviderScopeMappingRow> = {},
+    ) => {
+      const observation = magicCardObservationRow(`obs_${providerKey}`, providerKey, "card:1", {
+        setName: "Printed Set Name",
+        expansionName: "Printed Set Name",
+        ...(coordinates as Partial<SourceObservationMagicCardPrintNormalized>),
+      });
+      return buildCatalogMergeCandidatesFromObservations([observation], {
+        addedAt: "2026-07-14T12:00:00.000Z",
+        acceptedScopeMappings: [
+          mappingRow({
+            provider_key: providerKey,
+            unit_key: "unit",
+            scope_record_id: "scope_set",
+            set_id: null,
+            set_name: setName,
+            ...mapping,
+          }),
+        ],
+        providerUnitKeyByObservationId: { [observation.observation_id]: "unit" },
+      });
+    };
+
+    it.each(discoveredSets)("matches %s cards to the set option %s", (providerKey, optionValue, coordinates) => {
+      const result = matchDiscovered(providerKey, optionValue, coordinates);
+
+      expect(result.exclusions).toEqual([]);
+      expect(result.candidates.map((candidate) => candidate.snapshot.identity.scopeRecordId)).toEqual(["scope_set"]);
+    });
+
+    it.each(discoveredSets)("leaves %s cards from another set out", (providerKey, _optionValue, coordinates) => {
+      const result = matchDiscovered(providerKey, "other", coordinates);
+
+      expect(result.candidates).toEqual([]);
+      expect(result.exclusions).toEqual([expect.objectContaining({ code: "unmapped-provider-scope" })]);
+    });
+
+    it("does not match an option to a set identifier the provider does not list sets by", () => {
+      const cases = [
+        ["scrydex", "OP-01", { setId: "OP01", setCode: "OP-01" }],
+        ["scryfall", "c1d109bc", { setId: "c1d109bc", setCode: "tsp" }],
+        ["tcgplayer", "TSP", { setId: "TSP", setCode: "TSP" }],
+        ["ygoprodeck", "LOB-001", { setId: null, setCode: "LOB-001" }],
+      ] as const;
+      for (const [providerKey, optionValue, coordinates] of cases) {
+        expect(matchDiscovered(providerKey, optionValue, coordinates).candidates, providerKey).toEqual([]);
+      }
+    });
+
+    it("places a boxed Yu-Gi-Oh! product by the one set it boxes, and refuses several", () => {
+      const boxed = (boxOfSetEvidence: readonly string[], mapping?: Partial<ProviderScopeMappingRow>) =>
+        matchDiscovered("ygojson", mapping ? null : "set-a", { setId: null, setCode: null, boxOfSetEvidence }, mapping)
+          .candidates;
+
+      expect(boxed(["set-a"])).toHaveLength(1);
+      expect(boxed(["set-a"], { set_id: "set-a" })).toHaveLength(1);
+      expect(boxed(["set-b"])).toEqual([]);
+      expect(boxed(["set-a", "set-b"])).toEqual([]);
+      expect(boxed([])).toEqual([]);
+    });
+
+    it("still requires the set name to agree when the mapping also names a set id", () => {
+      const result = matchDiscovered("scrydex", "OP01", { setId: "OP01", setCode: null }, { set_id: "OP01" });
+
+      expect(result.candidates).toEqual([]);
+    });
+
+    it("refuses a card two sets claim, one by option and one by name", () => {
+      const observation = magicCardObservationRow("obs_scrydex", "scrydex", "card:1", { setId: "OP01" });
+      const mapping = mappingRow({ provider_key: "scrydex", unit_key: "unit", set_id: null, set_name: "OP01" });
+      const result = buildCatalogMergeCandidatesFromObservations([observation], {
+        addedAt: "2026-07-14T12:00:00.000Z",
+        acceptedScopeMappings: [
+          { ...mapping, mapping_id: "map_option", scope_record_id: "scope_option" },
+          { ...mapping, mapping_id: "map_name", scope_record_id: "scope_name", set_name: "Time Spiral" },
+        ],
+        providerUnitKeyByObservationId: { [observation.observation_id]: "unit" },
+      });
+
+      expect(result.candidates).toEqual([]);
+      expect(result.exclusions).toEqual([expect.objectContaining({ code: "ambiguous-provider-scope" })]);
+    });
+
+    it("knows every provider whose set options are ids or codes instead of names", () => {
+      const listedBy = new Map(
+        catalogProviderIntegrationProfileVersions.flatMap((version) =>
+          version.profile.optionQueries
+            .filter((query) => query.scope === "set-name")
+            .map((query) => [version.providerKey, query.output.valuePath] as const),
+        ),
+      );
+
+      expect(Object.fromEntries(listedBy)).toEqual({
+        ...providerSetOptionCoordinates,
+        scrydex: "expansionId",
+        tcgplayer: "cleanSetName",
+        ygoprodeck: "setName",
+      });
+    });
   });
 
   it("merges different provider set names through accepted mappings to one canonical scope record", () => {

@@ -144,7 +144,7 @@ describe("Catalog integration dry-run proof registry", () => {
       observations: [
         expect.objectContaining({
           providerKey: "ygoprodeck",
-          externalKey: "card:46986414:SDY-006",
+          externalKey: "card:46986414:SDY-006:starter-deck-yugi:ultra-rare",
         }),
       ],
     });
