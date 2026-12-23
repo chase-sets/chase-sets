@@ -136,12 +136,12 @@ function lorcanajsonSourceObservationContract(
   externalValuePath: string,
 ): CatalogProviderSourceObservationContract {
   return {
-    observationId: templateExpression(observationTemplate, {
+    observationId: finishKeyExpression(observationTemplate, "_", {
       languageCode: pathExpression("languageCode", "catalog-truth", ["normalized-observation", "hash-material"]),
       cardId: pathExpression(externalValuePath, "external-reference", ["external-reference"]),
       setId: pathExpression(externalValuePath, "external-reference", ["external-reference"]),
     }),
-    externalKey: templateExpression(`${externalKeyPrefix}:{externalValue}`, {
+    externalKey: finishKeyExpression(`${externalKeyPrefix}:{externalValue}`, ":", {
       externalValue: pathExpression(externalValuePath, "external-reference", ["external-reference"]),
     }),
     sourceUrl: pathExpression("sourceUrl", "operations", ["source-payload"]),
@@ -167,6 +167,8 @@ function lorcanajsonCardNormalizedObservation(): CatalogProviderExecutableMappin
         "merge-identity",
       ]),
       rarity: optionalPathExpression("rarity", "catalog-truth", ["normalized-observation", "hash-material"]),
+      cardVariantKey: optionalPathExpression("cardVariantKey", "catalog-truth", ["normalized-observation"]),
+      cardVariantLabel: optionalPathExpression("cardVariantLabel", "catalog-truth", ["normalized-observation"]),
       cardType: optionalPathExpression("cardType", "catalog-truth", ["normalized-observation", "hash-material"]),
       inkColor: optionalPathExpression("inkColor", "catalog-truth", ["normalized-observation", "hash-material"]),
       releaseDate: optionalPathExpression("releaseDate", "catalog-truth", ["normalized-observation", "hash-material"]),
@@ -317,16 +319,32 @@ function constantExpression(
   };
 }
 
+/** A record's plain key, or that key ended with the finish's own when the record is a card's separate foil. */
+function finishKeyExpression(
+  template: string,
+  separator: ":" | "_",
+  values: Readonly<Record<string, CatalogProviderMappingValueExpression>>,
+): CatalogProviderMappingValueExpression {
+  const cardVariantKey = optionalPathExpression("cardVariantKey", "external-reference", ["external-reference"]);
+  const plain = templateExpression(template, values);
+  const finish = templateExpression(`${template}${separator}{cardVariantKey}`, { ...values, cardVariantKey }, false);
+  return {
+    ...plain,
+    selector: { kind: "coalesce", selectors: [finish.selector, plain.selector], required: true },
+  };
+}
+
 function templateExpression(
   template: string,
   values: Readonly<Record<string, CatalogProviderMappingValueExpression>>,
+  required = true,
 ): CatalogProviderMappingValueExpression {
   return {
     selector: {
       kind: "template",
       template,
       values,
-      required: true,
+      required,
     },
     owner: "external-reference",
     uses: ["external-reference"],
