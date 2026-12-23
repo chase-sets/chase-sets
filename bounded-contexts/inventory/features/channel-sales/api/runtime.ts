@@ -13,6 +13,7 @@ import {
   releaseInventoryAdjustmentIdempotency,
 } from "../../../support/runtime-support/inventory-adjustment-idempotency";
 import type { InventoryHoldCollisionServices } from "../../hold-collisions/api/runtime";
+import { readInventoryStockCount, type InventoryStockCount } from "../read-model/stock-count";
 import { externalChannelSaleEventCodec } from "../domain/codec";
 import {
   EXTERNAL_CHANNEL_SALE_COLLISION_MODE,
@@ -49,6 +50,8 @@ export type InventoryExternalChannelSaleServices = Readonly<{
     context: EventStoreContext,
   ) => Promise<RecordExternalChannelSaleOutcome>;
   bind: (context: EventStoreContext) => RecordExternalChannelSale;
+  /** When the item's stock was last counted; null while Inventory does not show the item yet. */
+  stockCount: (input: Readonly<{ accountId: string; inventoryItemId: string }>) => Promise<InventoryStockCount | null>;
 }>;
 
 type RehydratedSale = Readonly<{
@@ -201,6 +204,7 @@ export function createInventoryExternalChannelSaleRuntime(
   return {
     record,
     bind: (context) => (command) => record(command, context),
+    stockCount: (input) => readInventoryStockCount(deps.db, input),
   };
 }
 

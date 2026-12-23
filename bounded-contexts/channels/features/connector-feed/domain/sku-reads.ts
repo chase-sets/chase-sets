@@ -45,7 +45,7 @@ export type SkuListing = Readonly<{
   condition: string;
 }>;
 
-/** Inventory's channel SKU links, as Channels' connector transport uses them. */
+/** Inventory's channel SKU links, as Channels' connector transport uses them, and their stock's last count. */
 export type ChannelSkuReadPort = Readonly<{
   noteListed(
     input: Readonly<{
@@ -63,6 +63,13 @@ export type ChannelSkuReadPort = Readonly<{
     input: Readonly<{ accountId: string; limit: number; leaseSeconds: number }>,
   ): Promise<readonly Readonly<{ skuId: string; evidenceDigest: string; claim: number; productId: string | null }>[]>;
   record(input: Readonly<{ accountId: string; results: readonly SkuReadResult[] }>): Promise<unknown>;
+  /**
+   * When an item's stock was last counted: `countedAt` by a file or by coming into stock,
+   * `correctedAt` by the seller's own correction. Null while Inventory does not show the item yet.
+   */
+  stockCount(
+    input: Readonly<{ accountId: string; inventoryItemId: string }>,
+  ): Promise<Readonly<{ countedAt: string; correctedAt: string | null }> | null>;
 }>;
 
 const ID = /^[1-9]\d{0,15}$/;

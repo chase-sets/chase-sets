@@ -53,6 +53,7 @@ import {
 } from "../domain/job-kinds";
 import {
   getInventoryImportSourceAdapter,
+  importAdjustmentReasons,
   type InventoryImportExternalReference,
   type InventoryImportQuantityMode,
   type InventoryImportSourceKey,
@@ -1666,7 +1667,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
             accountId: params.accountId,
             itemId: existingItem.item_id,
             quantityDelta,
-            reason: row.quantity_mode === "replace" ? "Import exact quantity" : "Import quantity adjustment",
+            reason: importAdjustmentReasons[row.quantity_mode],
             reasonCode: row.quantity_mode === "replace" || quantityDelta < 0 ? "correction" : "intake",
             ...(recoveredRowPath ? {} : { idempotencyKey: importRowInventoryAdjustmentKey(row.row_id) }),
             ...(quantityDelta > 0
@@ -1874,7 +1875,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
               accountId: params.accountId,
               itemId: existingItem.item_id,
               quantityDelta,
-              reason: row.quantity_mode === "replace" ? "Import exact quantity" : "Import quantity adjustment",
+              reason: importAdjustmentReasons[row.quantity_mode],
               reasonCode: row.quantity_mode === "replace" || quantityDelta < 0 ? "correction" : "intake",
               idempotencyKey: importRowInventoryAdjustmentKey(row.row_id),
               ...(quantityDelta > 0
