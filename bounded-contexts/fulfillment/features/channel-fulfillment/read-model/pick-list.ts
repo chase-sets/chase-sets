@@ -5,12 +5,13 @@ import type {
   ChannelPickRow,
   PickAllocation,
   PickCount,
-  PickProduct,
-  PickVariant,
+  PickDetails,
+  PickedCard,
   ReadyPickOrder,
 } from "../api/pick-contract";
 
-export type PickLine = PickVariant &
+export type PickLine = PickedCard &
+  PickDetails &
   Readonly<{
     storageLocationId: string;
     locationCode: string;
@@ -21,7 +22,7 @@ export type PickLine = PickVariant &
 
 export type PickOrder = Readonly<{ order: ReadyPickOrder; lines: readonly PickLine[] }>;
 
-export function productKey(product: PickProduct) {
+export function productKey(product: Pick<PickedCard, "providerKey" | "sku" | "catalogItemId" | "productId">) {
   return JSON.stringify([product.providerKey, product.sku, product.catalogItemId, product.productId]);
 }
 
@@ -38,7 +39,7 @@ function compare(left: ChannelPickRow, right: ChannelPickRow) {
   );
 }
 
-export function variantBlock(product: PickVariant) {
+export function variantBlock(product: PickDetails) {
   return product.printing !== null && product.language !== null
     ? null
     : {

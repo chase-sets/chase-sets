@@ -360,14 +360,60 @@ pub fn distinct<'a>(
     data: &'a Map<String, Value>,
     name: &'static str,
 ) -> Result<Vec<&'a str>, Stop> {
+    names(data, name, |_| false)
+}
+
+/// Each distinct product of the order's lines but those not linked to one.
+pub fn products(data: &Map<String, Value>) -> Result<Vec<&str>, Stop> {
+    names(data, "productId", unlinked)
+}
+
+/// Whether a line says it has no product, as one that says nothing does not.
+fn unlinked(line: &Value) -> bool {
+    line.get("productId").is_some_and(Value::is_null)
+}
+
+fn names<'a>(
+    data: &'a Map<String, Value>,
+    name: &'static str,
+    skipped: fn(&Value) -> bool,
+) -> Result<Vec<&'a str>, Stop> {
     let mut named: Vec<&str> = Vec::new();
-    for line in data["lines"].as_array().ok_or(Stop::Poison)? {
+    let lines = data["lines"].as_array().ok_or(Stop::Poison)?;
+    for line in lines.iter().filter(|line| !skipped(line)) {
         let value = line[name].as_str().ok_or(Stop::Coercion(name))?;
         if !named.contains(&value) {
             named.push(value);
         }
     }
     Ok(named)
+}
+
+/// A line that is not linked to a product. A single card measures as any does;
+/// anything else has no known size.
+fn unlinked_line(line: &Value, quantity: f64) -> Result<Line, Stop> {
+    let product = line["saleKey"]["orderLineIdentity"]
+        .as_str()
+        .ok_or(Stop::Coercion("orderLineIdentity"))?;
+    // The incumbent's plan throws over a line with no listing.
+    let listing = line.get("listing").filter(|listing| !listing.is_null());
+    let single = listing.ok_or(Stop::Waiting)?.get("singleCard");
+    let measure = single.is_some_and(truthy).then(|| {
+        Measure::stored(&json!({
+            "unitLengthInches": 3.5,
+            "unitWidthInches": 2.5,
+            "unitHeightInches": 0.012,
+            "unitWeightOunces": 0.064,
+            "physicalFlags": ["bendable"],
+            "stackBehavior": "stackable-thickness",
+            "measureVersion": "unlinked-single-card-v1",
+        }))
+    });
+    Ok(Line {
+        product: product.to_owned(),
+        quantity,
+        measure: measure.transpose()?,
+    })
 }
 
 /// `createChannelRecord`.
@@ -379,12 +425,15 @@ pub fn record(data: &Map<String, Value>, reads: &Reads) -> Result<Value, Stop> {
     let lines: Vec<Line> = lines
         .iter()
         .map(|line| {
-            let product = line["productId"]
-                .as_str()
-                .ok_or(Stop::Coercion("productId"))?;
             let quantity = line["quantity"]
                 .as_f64()
                 .ok_or(Stop::Coercion("quantity"))?;
+            if unlinked(line) {
+                return unlinked_line(line, quantity);
+            }
+            let product = line["productId"]
+                .as_str()
+                .ok_or(Stop::Coercion("productId"))?;
             let stored = reads.measures.iter().rfind(|(id, _)| id == product);
             let measure = stored.and_then(|(_, measure)| given(measure));
             Ok(Line {

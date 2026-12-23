@@ -3,7 +3,7 @@ import { buildTransportEvent, createInMemoryEventStore } from "@chase-sets/event
 import { defaultPostagePolicy } from "@chase-sets/product-measures";
 import { buildChannelObservationHandlers } from "../integrations/observations";
 import { channelFulfillmentRecordId, statusDecision } from "../domain/record";
-import { accepted, largeObservation, ports } from "./fixtures";
+import { accepted, largeObservation, ports, unlinkedLine } from "./fixtures";
 import { EVENT_STORE_MAX_PAYLOAD_BYTES } from "@chase-sets/event-core-postgres";
 import type {
   ChannelFulfillmentRecordSnapshot,
@@ -135,6 +135,32 @@ describe("accepted channel orders", () => {
     expect(letter!.packagePlan.packages[0]?.mailpieceClass).toBe("letter");
     expect(tracked).toMatchObject({ shipTo: null, label: "tracked", exceptions: [] });
     expect(tracked!.packagePlan.packages[0]?.mailpieceClass).toBe("parcel");
+  });
+
+  it("plans a card that is not linked to a Product as one card, and never guesses the size of anything else", async () => {
+    const { accept, resolvers, store } = setup();
+    const unlinked = (externalOrderReference: string, singleCard: boolean) =>
+      accept({
+        ...accepted,
+        externalOrderReference,
+        productAmount: "10.00",
+        lines: [unlinkedLine({ condition: "Near Mint", singleCard })],
+      });
+    await unlinked("card", true);
+    await unlinked("sealed", false);
+    const [card, sealed] = (await store.readAll()).map(
+      (event) => readChannelRecordSnapshot([event]) as ChannelFulfillmentRecordSnapshot,
+    );
+    expect(resolvers.productMeasureResolver.mock.calls).toEqual([[[]], [[]]]);
+    expect(card).toMatchObject({
+      exceptions: [],
+      lines: [{ inventoryItemId: null, catalogItemId: null, productId: null }],
+      packagePlan: { packageCount: 1, packages: [{ mailpieceClass: "letter" }], missingProductIds: [] },
+    });
+    expect(sealed).toMatchObject({
+      exceptions: ["missing-product-measures"],
+      packagePlan: { packages: [], missingProductIds: ["unlinked"] },
+    });
   });
 
   it("keeps the measured line's physical signature requirement when another product lacks measures", async () => {

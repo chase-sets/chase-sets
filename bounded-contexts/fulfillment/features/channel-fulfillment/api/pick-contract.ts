@@ -6,15 +6,19 @@ type SaleLine = Pick<ChannelOrderFulfillmentAcceptedPayload, "connectionId" | "e
     "saleKey" | "inventoryItemId" | "storageLocationId" | "quantity"
   >;
 export type PickProduct = Readonly<{ providerKey: string; sku: string; catalogItemId: string; productId: string }>;
+/** What a row picks: a Product, or a card known only by what its channel listing says. */
+export type PickedCard =
+  | (PickProduct & Readonly<{ unlinked?: undefined }>)
+  | Readonly<{ providerKey: string; sku: string; catalogItemId: null; productId: null; unlinked: true }>;
 /** A null printing or language is not confirmed yet. Blank text means the item has no such detail. */
-export type PickVariant = PickProduct &
-  Readonly<{
-    condition: string;
-    printing: string | null;
-    language: string | null;
-    imageUrl?: string | null;
-    evidenceVersion?: string | null;
-  }>;
+export type PickDetails = Readonly<{
+  condition: string;
+  printing: string | null;
+  language: string | null;
+  imageUrl?: string | null;
+  evidenceVersion?: string | null;
+}>;
+export type PickVariant = PickProduct & PickDetails;
 
 export type ChannelPickPorts = Readonly<{
   channelPickReadyResolver: (
@@ -56,10 +60,11 @@ export type ReadyPickOrder = Readonly<{
 }>;
 export type PickAllocation = ReadyPickOrder &
   Readonly<{
-    inventoryItemId: string;
+    inventoryItemId: string | null;
     refusedQuantity: number;
   }>;
-export type ChannelPickRow = Omit<PickVariant, "evidenceVersion"> &
+export type ChannelPickRow = PickedCard &
+  Omit<PickDetails, "evidenceVersion"> &
   PickCount &
   Readonly<{
     storageLocationId: string;
