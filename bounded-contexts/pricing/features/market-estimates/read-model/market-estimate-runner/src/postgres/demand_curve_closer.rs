@@ -488,23 +488,32 @@ async fn close(handler: &mut Handler<'_>, item: &Candidate) -> Result<bool, Erro
     let Some(curve) = calculate(&pass.dials, &sales, &siblings, target, &supply, pass.at) else {
         return supersede(handler, item).await;
     };
-    let fingerprint = sha256(&object([
-        ("currencyCode", text(currency)),
-        ("sales", list(sales.iter().map(|sale| sale_json(sale, &item.variant, &item.language)))),
-        ("weekly", json_rows(&weekly, &WEEKLY_MEMBERS)?),
-        ("snapshots", json_rows(&snapshots, &SNAPSHOT_MEMBERS)?),
-        (
-            "capture",
-            match capture {
-                Some(row) => capture_json(row)?,
-                None => "null".into(),
-            },
-        ),
-        ("supply", supply_json(&supply)),
-    ]
-    .map(|(name, value)| member(name, &value))
-    .into_iter()
-    .chain([pass.fingerprint.clone()])));
+    let fingerprint = sha256(&object(
+        [
+            ("currencyCode", text(currency)),
+            (
+                "sales",
+                list(
+                    sales
+                        .iter()
+                        .map(|sale| sale_json(sale, &item.variant, &item.language)),
+                ),
+            ),
+            ("weekly", json_rows(&weekly, &WEEKLY_MEMBERS)?),
+            ("snapshots", json_rows(&snapshots, &SNAPSHOT_MEMBERS)?),
+            (
+                "capture",
+                match capture {
+                    Some(row) => capture_json(row)?,
+                    None => "null".into(),
+                },
+            ),
+            ("supply", supply_json(&supply)),
+        ]
+        .map(|(name, value)| member(name, &value))
+        .into_iter()
+        .chain([pass.fingerprint.clone()]),
+    ));
     write(handler, item, &curve, &supply, currency, &fingerprint).await
 }
 
@@ -526,8 +535,7 @@ async fn supersede(handler: &Handler<'_>, item: &Candidate) -> Result<bool, Erro
 async fn provider_sales(handler: &Handler<'_>, item: &Candidate) -> Result<Vec<Sale>, Error> {
     let pass = &item.pass;
     let limit = pass.dials.curve.sales_limit;
-    let read: [&(dyn ToSql + Sync); 4] =
-        [&PROVIDER, &item.catalog_item, &pass.since, &pass.until];
+    let read: [&(dyn ToSql + Sync); 4] = [&PROVIDER, &item.catalog_item, &pass.since, &pass.until];
     let observed = rows(handler, PROVIDER_SALES, &read).await?;
     // The first observation of a sale stands for it.
     let mut places: HashMap<&str, usize> = HashMap::new();
@@ -586,7 +594,10 @@ async fn provider_sales(handler: &Handler<'_>, item: &Candidate) -> Result<Vec<S
     }
     let total: usize = relevant.iter().map(|(_, count, _)| count).sum();
     relevant.sort_by_key(|(fingerprint, _, sale)| {
-        (Reverse(if total > limit { sale.at } else { 0 }), *fingerprint)
+        (
+            Reverse(if total > limit { sale.at } else { 0 }),
+            *fingerprint,
+        )
     });
     Ok(relevant
         .into_iter()
@@ -770,12 +781,7 @@ async fn write(
             "supply_status": supply.status,
         })
     }));
-    execute(
-        handler,
-        POINTS,
-        &[catalog_item, product, &version, &points],
-    )
-    .await?;
+    execute(handler, POINTS, &[catalog_item, product, &version, &points]).await?;
 
     let middle = curve.points.iter().find(|point| point.percentile == 50.0);
     let middle = middle.unwrap_or(&curve.points[curve.points.len() / 2]);
@@ -986,10 +992,16 @@ pub(crate) fn shared_members(policy: &Policy, revisions: &[String; 4]) -> String
     let percentiles = policy.percentiles.iter().map(|at| number_to_string(*at));
     let dials = object([
         member("conditionOrder", &list(conditions)),
-        member("decayHalfLifeDays", &number_to_string(policy.half_life_days)),
+        member(
+            "decayHalfLifeDays",
+            &number_to_string(policy.half_life_days),
+        ),
         member("historyDays", &policy.history_days.to_string()),
         member("salesLimit", &policy.sales_limit.to_string()),
-        member("hopelessHorizonDays", &number_to_string(policy.hopeless_days)),
+        member(
+            "hopelessHorizonDays",
+            &number_to_string(policy.hopeless_days),
+        ),
         member("freshForHours", &policy.fresh_for_hours.to_string()),
         member(
             "minimumObservationsPerCondition",

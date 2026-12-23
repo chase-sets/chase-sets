@@ -768,7 +768,8 @@ it.skipIf(!config)(
             await project({ data: payload } as never);
         };
         const closedBy = async (db = inc, c = otherControl, name = closer) => {
-          const started = () => all(c, `SELECT last_started_at::text FROM platform_scheduled_runners WHERE runner_name='${name}'`);
+          const started = () =>
+            all(c, `SELECT last_started_at::text FROM platform_scheduled_runners WHERE runner_name='${name}'`);
           const before = JSON.stringify(await started());
           const run = () => incumbentCloser(db, c, name).runOnce({} as never);
           try {
@@ -1255,7 +1256,9 @@ it.skipIf(!config)(
         await captured("cap_d", "v_d", 1);
         await bound("v_d", "cap_d", "vp_capped");
         for (let i = 0; i < 9; i++)
-          await observed("cap_d", `sale_d${(i * 4) % 9}`, 8 + i / 4, 1 + i, nearMint, { observed_occurrence_count: 14 });
+          await observed("cap_d", `sale_d${(i * 4) % 9}`, 8 + i / 4, 1 + i, nearMint, {
+            observed_occurrence_count: 14,
+          });
         // No curve: two currencies, asks of another than the sales', an unknown
         // condition, too few sales, and two products under one tuple.
         await captured("cap_e1", "v_e1", 1, { currency: "eur" });
@@ -1510,6 +1513,39 @@ it.skipIf(!config)(
         "m-the-rest=ran 2 2 1 | 4",
         "m-last=ran 4 4 0 | 0 | fresh 0 of 5 facts 31",
         "m-empty=ran 0 0 0 | 0 | fresh 0 of 5 facts 31",
+        // The curves: ran with its due, finished and changed items, the incumbent's changes, then what is stored.
+        "v-contended=contended",
+        "v-first=ran 15 15 11 | 11 | served 11 of 11 facts 11",
+        'v-curves=["vp_ladder: v1 time history-window truncated observed without own 19.00/16/0 20.00/13/2 21.94/1/2","vp_ladder_lp: v1 time history-window truncated observed without own 9.98/13/2 10.10/12/2 10.25/3/2","vp_sibling: v1 sibling Lightly Played history-window complete truncated 4.99/4/- 5.41/3/- 6.44/1/-","vp_sibling_nm: v1 sibling history-window complete truncated 7.98/4/- 8.66/3/- 10.31/1/-","vp_disabled: v1 neutral history-window complete disabled 10.00/3/- 10.42/2/- 11.84/1/-","vp_unread: v1 neutral history-window complete unavailable 10.00/3/- 10.42/2/- 11.84/1/-","vp_unasked: v1 neutral history-window complete unavailable 10.00/3/- 10.42/2/- 11.84/1/-","vp_foil: v1 neutral history-window complete unavailable 10.00/3/- 10.42/2/- 11.84/1/-","vp_partial: v1 neutral history-window complete truncated 10.00/3/- 10.42/2/- 11.84/1/-","vp_empty: v1 neutral history-window complete observed 10.00/3/0 10.42/2/0 11.84/1/0","vp_capped: v1 neutral sales-cap complete observed 8.00/98/0 8.50/70/0 9.50/14/0"]',
+        "v-waits=not due | not due",
+        "v-unchanged=ran 15 15 0 | 0 | served 11 of 11 facts 11",
+        // Two curves built again and one ended.
+        "v-changed=ran 15 15 3 | 3 | served 10 of 13 facts 13",
+        "v-returned=ran 15 15 1 | 1 | served 11 of 14 facts 14",
+        'v-returned-curves=["vp_empty: v2 neutral history-window complete observed 10.00/3/0 10.42/2/0 11.84/1/0"]',
+        "v-renamed-before=ran 16 16 1 | 1 | served 11 of 15 facts 15",
+        "v-renamed-settled=ran 15 15 0 | 0 | served 11 of 15 facts 15",
+        // The old tuple ends its curve before the new one builds.
+        "v-renamed-after=ran 16 16 2 | 2 | served 11 of 16 facts 16",
+        "v-renamed-settled-again=ran 15 15 0 | 0 | served 11 of 16 facts 16",
+        'v-renamed-curve=["vp_disabled: v3 neutral history-window complete disabled 10.00/3/- 10.42/2/- 11.84/1/-"]',
+        // The lower minimum lets one more product have a curve.
+        "v-ruled=ran 15 15 12 | 12 | served 12 of 28 facts 28",
+        'v-ruled-curves=["vp_ladder: v3 time history-window truncated observed without own 16.86/8/1 19.37/4/1 20.00/4/2","vp_ladder_lp: v3 time history-window truncated observed without own 10.01/7/1 11.89/4/2 11.89/4/2","vp_sibling: v2 sibling Lightly Played history-window complete truncated 5.50/4/- 5.81/3/- 6.43/1/-","vp_sibling_nm: v2 sibling history-window complete truncated 8.80/4/- 9.29/3/- 10.29/1/-","vp_disabled: v4 neutral history-window complete disabled 10.00/3/- 10.75/2/- 11.89/1/-","vp_unread: v2 neutral history-window complete unavailable 10.00/3/- 10.75/2/- 11.89/1/-","vp_unasked: v2 neutral history-window complete unavailable 10.00/3/- 10.75/2/- 11.89/1/-","vp_foil: v2 neutral history-window complete unavailable 10.00/3/- 10.75/2/- 11.89/1/-","vp_partial: v2 neutral history-window complete truncated 10.00/3/- 10.75/2/- 11.89/1/-","vp_empty: v3 neutral history-window complete observed 10.00/3/0 10.75/2/0 11.89/1/0","vp_capped: v2 neutral sales-cap complete observed 8.00/20/0 8.00/20/0 8.25/6/0","vp_thin: v1 neutral history-window complete observed 11.00/2/0 11.17/1/0 11.92/1/0"]',
+        "v-ruled-again=ran 15 15 12 | 12 | served 12 of 40 facts 40",
+        "v-refused=closer refused | threw | served 12 of 40 facts 40",
+        "v-short-lived=ran 15 15 12 | 12 | served 11 of 51 facts 51",
+        "v-page=ran 500 500 0 | 0 | served 11 of 51 facts 51 after 1wp_0085",
+        "v-next-page=ran 15 15 0 | 0 | served 11 of 51 facts 51 after 0",
+        "v-handed-over=1 | not due | 1",
+        "v-handed-back=ran 15 15 1 | not due | 1",
+        // The products before the refused one keep their curves.
+        "v-orphan=closer refused | threw | served 11 of 55 facts 54 after 0",
+        // The offered and stocked products, which come first.
+        "v-cut-short=ran 16 3 3 | served 11 of 57 facts 57 after 0vp_capped",
+        "v-the-rest=ran 13 13 9 | 12",
+        "v-last=ran 12 12 12 | 12 | served 0 of 66 facts 66",
+        "v-empty=ran 0 0 0 | 0 | served 0 of 66 facts 66",
       ]);
     } finally {
       await closeMultiContextTestPools(pools);

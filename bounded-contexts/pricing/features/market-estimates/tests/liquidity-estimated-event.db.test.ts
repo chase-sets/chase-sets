@@ -171,6 +171,19 @@ describeDb("Demand Curve immutable versions and LiquidityEstimated", () => {
     expect(await store.readStream({ streamId: demandCurveStreamId({ catalogItemId, productId }) })).toHaveLength(1);
   });
 
+  it.each([{ condition: "Lightly Played" }, { variant: "Foil" }, { language: "Japanese" }])(
+    "a provider tuple that did not build the served curve cannot end it: %o",
+    async (other) => {
+      const store = createPostgresEventStore({ pool });
+      await writeDemandCurve(pool, store, version());
+      const later = "2026-09-01T16:00:00.000Z";
+      expect(await supersedeDemandCurve(pool, { ...servedTuple, ...other }, later)).toBe(false);
+      expect(await getDemandCurve(pool, { catalogItemId, productId, asOf: later })).toMatchObject({ version: 1 });
+      expect(await supersedeDemandCurve(pool, servedTuple, later)).toBe(true);
+      expect(await getDemandCurve(pool, { catalogItemId, productId, asOf: later })).toBeNull();
+    },
+  );
+
   it.each(["supersede", "replace", "newer-verification"] as const)(
     "fences an unchanged refresh against an interleaved %s",
     async (interleaving) => {

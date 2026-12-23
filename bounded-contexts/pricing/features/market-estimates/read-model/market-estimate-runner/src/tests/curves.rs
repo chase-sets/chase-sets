@@ -180,7 +180,11 @@ fn the_other_policies_give_the_members_the_curve_reads() {
         (json!(3), json!(26)),
         (json!(3), json!("five")),
     ] {
-        assert_eq!(hygiene(sample.clone(), trim.clone()), None, "{sample} {trim}");
+        assert_eq!(
+            hygiene(sample.clone(), trim.clone()),
+            None,
+            "{sample} {trim}"
+        );
     }
     let threshold = |value: Value| free_shipping(&json!({ "freeShippingThreshold": value }));
     assert_eq!(threshold(json!("5.00")), Some(5.0));
@@ -281,7 +285,11 @@ impl Case {
             curve.method,
             curve.anchor.as_deref().unwrap_or("-"),
             curve.exposure_start,
-            if curve.complete { "complete" } else { TRUNCATED },
+            if curve.complete {
+                "complete"
+            } else {
+                TRUNCATED
+            },
         );
         for point in curve.points {
             text += &format!(
@@ -317,7 +325,15 @@ fn the_curve_is_the_incumbents() {
             ('x', price, i64::from(10 + i * 31), (i % 3) as usize, "")
         })
         .collect();
-    let asks = || vec![(0, 11.0, 1), (0, 11.5, 1), (0, 12.0, 2), (1, 9.0, 3), (9, 1.0, 4)];
+    let asks = || {
+        vec![
+            (0, 11.0, 1),
+            (0, 11.5, 1),
+            (0, 12.0, 2),
+            (1, 9.0, 3),
+            (9, 1.0, 4),
+        ]
+    };
     let asked = || Case {
         asks: asks(),
         ..Case::default()
@@ -508,9 +524,7 @@ fn the_evidence_is_the_incumbents_text() {
     for (excluded, text) in [(None, "null"), (Some(true), "true")] {
         assert_eq!(
             supply_json(&supply(excluded)),
-            format!(
-                r#"{{"status":"observed","asks":{asks},"ownSellerExclusionApplied":{text}}}"#
-            )
+            format!(r#"{{"status":"observed","asks":{asks},"ownSellerExclusionApplied":{text}}}"#)
         );
     }
     let revisions = ["[1]", "[2]", "[3]", "[4]"].map(String::from);

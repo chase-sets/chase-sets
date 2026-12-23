@@ -72,18 +72,16 @@ async fn probe(data: Value) -> Option<String> {
         } else {
             run_demand_curves(interval, target, control, owner).await
         };
-        return Some(
-            match pass {
-                Ok(JobPass::Contended) => "contended".into(),
-                Ok(JobPass::NotDue) => "not due".into(),
-                Ok(JobPass::Ran { due, ran, acted }) => format!("ran {due} {ran} {acted}"),
-                Err(Error::Identity) => "identity refused".into(),
-                Err(Error::Lease) => "lease lost".into(),
-                Err(Error::Database) => "database refused".into(),
-                Err(Error::Drain) => "drain unconfirmed".into(),
-                Err(_) => "closer refused".into(),
-            },
-        );
+        return Some(match pass {
+            Ok(JobPass::Contended) => "contended".into(),
+            Ok(JobPass::NotDue) => "not due".into(),
+            Ok(JobPass::Ran { due, ran, acted }) => format!("ran {due} {ran} {acted}"),
+            Err(Error::Identity) => "identity refused".into(),
+            Err(Error::Lease) => "lease lost".into(),
+            Err(Error::Database) => "database refused".into(),
+            Err(Error::Drain) => "drain unconfirmed".into(),
+            Err(_) => "closer refused".into(),
+        });
     }
     if let Some(stream) = data.get("retry").and_then(Value::as_str) {
         let receipt = match retry_fenced(endpoints()?, owner, stream).await {

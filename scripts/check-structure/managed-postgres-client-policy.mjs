@@ -266,7 +266,7 @@ const projectionRunner = {
     "src/postgres/recovery.rs": "35f39e3beb554bf3fc09312056c136dcf6983c7d5718270de13b84a3d322481a",
     "src/postgres/retry.rs": "9039639cfbf79b680c96260b566994b995a7662a97d38a536e457dee211a6b98",
     "src/pass.rs": "03ed364dbed78eca289a07cc81f8741490d28af5cf356191dd623dbd3428898d",
-    "src/postgres.rs": "8e41a265188ea778c16b8689e8e4a8eef8fb09ac392b35d4f0c508c7be815189",
+    "src/postgres.rs": "feb6982f372a20bba9b368989815cc46ed5d8436db2c77a1aec9414adedf31fd",
     // Census only: copies a group's reference tables from a read-only source into the target.
     "src/postgres/reference.rs": "49dc4da361152ec8097627951d3bf197ece6ddd69ed66febaba5e6cd74332cf6",
     "src/postgres/row.rs": "f69e4ffc24f9bd412e7b0ef05548bb7cf227fcfc4c393927f91dea8f6af00ea2",
@@ -291,7 +291,7 @@ const projectionRunner = {
     // Reads and settles the reservation an append to a listing must respect.
     "src/postgres/predicate.rs": "1a0a6a430af8acc94cfb8d13e029fe121959f9837a8e497737bbcfc74f969f3c",
     // Reads the platform policy document a job's dials come from.
-    "src/postgres/policy.rs": "005c64545e53ac98d6ae597741570bed029c16c0daadb0daddc3c15a85742519",
+    "src/postgres/policy.rs": "b52a759f11d044dc0c9be5e4befbf8ec8dc4e9115d62de58d367a6250df88196",
     "src/postgres/handler.rs": "f04266e8a2cd87d6462a6fd7439b53b7d2e3b7c0040ad38cf1152ac6e7aa968f",
   },
 };
@@ -330,8 +330,8 @@ const categoryHost = {
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "21070230587930c36e1f0b51b7c2f486394b7899f14be6a5bb3a6f5baa7f6e22",
     // The registry of scheduled jobs served through the shared runner's job pass.
-    "src/projections/jobs.rs": "41021eee00ae517ce5e4a2446b3d98568ab111f326741245c1e70068e1de9f8e",
-    "src/projections/tests.rs": "f9d28d2e7468f0601f7ee2c9359747c7cf00c6ff471bcc0012df0b063ef0a47c",
+    "src/projections/jobs.rs": "a5b7219fbc726696b10ebe006ee4d5c3e99d289da6749036be78e37a29b08dc0",
+    "src/projections/tests.rs": "057ae754882e20c8a090cab1380bef95b6ccbb1c70045dac83a00f2d7bd31cc8",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "6fab1d8225f485f758d0daef5189b008a65c90fe3f34715c2df18d28cd92b9f9",
   },

@@ -581,11 +581,7 @@ fn solve(mut rows: [[f64; 4]; 3]) -> Option<[f64; 3]> {
 /// The provider's market prices of the other conditions. One without a price
 /// takes that of the nearest better condition, or else the nearest worse one,
 /// and none is worth more than a better one. None: no condition has a price.
-fn sibling_ladder(
-    prices: &HashMap<String, f64>,
-    target: usize,
-    policy: &Policy,
-) -> Option<Ladder> {
+fn sibling_ladder(prices: &HashMap<String, f64>, target: usize, policy: &Policy) -> Option<Ladder> {
     let count = policy.conditions.len();
     let listed = |rank: usize| {
         let price = prices.get(&policy.conditions[rank]).copied();

@@ -1,4 +1,4 @@
-# Pricing market price estimate projection and closer runner
+# Pricing market price estimate projection and closers runner
 
 The opt-in `native-postgres` feature runs one leased pass of
 `pricing-market-price-estimate-projection` (source and target Pricing,
@@ -77,6 +77,59 @@ on `pricing_market_price_estimates`; SELECT, INSERT, UPDATE and DELETE on
 position sequence. Its control role needs SELECT, INSERT and UPDATE on
 `platform_scheduled_runners` beside the lease grants.
 
+## The demand curve closer
+
+`postgres::run_demand_curves` is one leased pass of the scheduled job
+`pricing.demand-curve-closer`, with the lease and schedule row of its name as
+above. A pass reads the active policies `pricing.demand-curve`,
+`pricing.market-estimate`, `pricing.market-stat-hygiene` and
+`pricing.provider-observation`, and lists up to 500 products after the stored
+cursor: those a provider's condition, variant and language name alone, and those
+with a served curve. Products that are offered, stocked or held come first. Each
+has a transaction of its own:
+
+1. It reads the weekly sales, the latest capture with its asks, the provider's
+   sales and the platform's trades, and calculates the curve as
+   `calculateDemandCurve` does.
+2. Without a curve, it ends the served one, if the same condition, variant and
+   language built it.
+3. A curve of the fingerprint already served only stays fresh for longer.
+   Otherwise it ends the served version, writes the next one with its points,
+   and appends `pricing.liquidity-estimated`.
+4. The last product of the pass moves the cursor as the estimates closer does.
+
+It differs from the incumbent in these ways:
+
+- It reads its policies from the table at each pass, as the estimates closer
+  does. Of the hygiene and observation policies it checks only the members that
+  a curve takes, so another member out of its range does not end the pass.
+- It reads only the newest event of a product's stream, whose version and
+  fingerprint are all that the incumbent takes of it.
+- A power is computed by the host's C library. A sale that lies on a curve's own
+  price up to the last bit can count on one side and not on the other. The Linux
+  C library and Node on Linux agreed on every one of 600 random curves.
+- Provider sales are ordered by the bytes of their fingerprints. The incumbent
+  uses `localeCompare`, which is the same order for lowercase hexadecimal text.
+- A pass has 60 seconds and starts no product after 30, and a statement has 15
+  seconds. The cursor then stays at the last product it finished.
+
+A stored time enters the fingerprint as PostgreSQL's text for it. The role that
+runs this job must therefore have the `TimeZone` of the incumbent's, or the
+first pass after a handover builds every curve again.
+
+A version that its stream does not know, a refused policy or any other failure
+ends the pass, as it does for the incumbent.
+
+Its Pricing target needs SELECT on `platform_policy_documents`,
+`pricing_market_trades`, `pricing_external_market_captures`,
+`pricing_external_weekly_sale_buckets`, `pricing_external_sale_observations`,
+`pricing_external_listing_snapshots`, `pricing_external_listing_ask_depth`,
+`pricing_market_listing_inputs`, `pricing_inventory_item_inputs` and
+`pricing_inventory_hold_inputs`; SELECT, INSERT and UPDATE on
+`pricing_demand_curve_versions` and `pricing_demand_curve_closer_cursors`;
+INSERT on `pricing_demand_curve_points`; and the event store and control grants
+of the estimates closer.
+
 ## Differences from the incumbent's projection
 
 - A payload that is not an object stalls the group without writing, as the
@@ -102,9 +155,19 @@ sales and signals: the facts with their streams, the rows Pricing's projection
 makes of them, and the cursor. It goes through every source and gate, unchanged
 estimates, changed, refused and removed dials, an estimate of the day before, a
 new sale, an estimate whose sales are gone, a stored cursor, a full page,
-handover both ways, a product that fails and a pass cut short. The unit tests reproduce blends
-recorded from the incumbent. Before the closer's cutover, time its candidates
-statement on the target against its 15 seconds.
+handover both ways, a product that fails and a pass cut short. The unit tests
+reproduce blends recorded from the incumbent.
+
+The demand curve closer is compared in the same way: its versions, points, facts
+and cursor. It goes through each way to weigh conditions, each state of the
+provider's listings, products without a curve, unchanged, changed and ended
+curves, a renamed provider variant, every dial of the four policies, a refused
+policy, a full page, handover both ways, a version unknown to its stream and a
+pass cut short. The unit tests reproduce twelve recorded curves and the digest
+of 600 random ones.
+
+Before the cutover of either closer, time its candidates statement on the target
+against its 15 seconds.
 
 Before wiring, census the stored
 estimates for array or object members, because one such fact stalls the
