@@ -973,7 +973,11 @@ export function buildDeliveryHealth(input) {
   const mergeTime = normalized.mergeTime;
   const matchingMergeWindow = mergeTime?.start === windows.rolling7d.start && mergeTime?.end === windows.rolling7d.end;
   if (matchingMergeWindow && mergeTime.timing) summaries.rolling7d.prs.creationToMergeSeconds = mergeTime.timing;
-  const completeness = buildCompleteness(normalized, input.apiStatus, matchingMergeWindow ? mergeTime : null);
+  const completeness = buildCompleteness(normalized, input.apiStatus, {
+    mergeTime: matchingMergeWindow ? mergeTime : null,
+    lastN: windows.lastN,
+    workflows: input.policy.collection.workflowSources,
+  });
   const record = {
     schemaVersion: DELIVERY_HEALTH_VERSION,
     generatedAt,
@@ -2013,13 +2017,45 @@ export function evaluateSlis(record, policy) {
   return evaluations;
 }
 
+// The evidence each target reads. A target not listed here still needs the whole report.
+const SLI_EVIDENCE = {
+  "pull-request-ci-success": "platformPr",
+  "merge-group-success": "platformPr",
+  "pr-ci-p90": "platformPr",
+  "actual-release-success": "actualReleases",
+  "creation-to-merge-p90": "mergeTime",
+  "open-mutation-circuit": "mutationCircuits",
+};
+
 function completenessForSli(record, id) {
-  if (id === "open-mutation-circuit") return record.completeness.mutationCircuits;
-  if (id === "creation-to-merge-p90") return record.completeness.mergeTime;
-  return record.completeness;
+  return Object.hasOwn(SLI_EVIDENCE, id) ? record.completeness[SLI_EVIDENCE[id]] : record.completeness;
 }
 
-function buildCompleteness(source, apiStatus = {}, mergeTime) {
+function evidenceStatus(reasons) {
+  return { status: reasons.length === 0 ? "complete" : "partial", reasons };
+}
+
+// Gaps that can change which releases fill the last-N window, or how one of them ended.
+// Once the window is full, a run older than its oldest release can do neither.
+function lastNReleaseGaps(source, lastN, gapsByRun) {
+  const releases = selectMetricSeries(
+    source.deployRuns.filter((run) => platformDeployRunScope(run) === "full" && isActualReleaseRun(run)),
+    lastN,
+    deployAttemptTimestamp,
+  );
+  const oldest = releases.length === lastN.limit ? Date.parse(deployAttemptTimestamp(releases.at(-1))) : null;
+  const older = new Set(
+    source.deployRuns
+      .filter((run) => oldest !== null && Date.parse(deployAttemptTimestamp(run) ?? "") < oldest)
+      .map((run) => String(run.id)),
+  );
+  const deployRunIds = new Set(source.deployRuns.map((run) => String(run.id)));
+  return gapsByRun
+    .filter(([runId]) => deployRunIds.has(String(runId)) && !older.has(String(runId)))
+    .map(([, reason]) => reason);
+}
+
+function buildCompleteness(source, apiStatus = {}, { mergeTime, lastN, workflows }) {
   const truncated = Array.isArray(apiStatus.truncated) ? apiStatus.truncated : [];
   const errors = Array.isArray(apiStatus.errors) ? apiStatus.errors : [];
   const missingReleaseArtifacts = source.deployRuns
@@ -2060,34 +2096,43 @@ function buildCompleteness(source, apiStatus = {}, mergeTime) {
     ...(source.pulls.some((pull) => pull.nestedDataTruncated) ? ["truncated:pull-request-nested-data"] : []),
     ...source.qualification.reasons,
   ];
+  const failedSources = source.sourceFailures.map((entry) => entry.source);
+  const deadlineReasons = failedSources
+    .filter((entry) => ["collection-deadline", "publication-deadline"].includes(entry))
+    .map((entry) => `source:${entry}`);
+  const workflowReasons = (sourceName, workflow) => [
+    ...truncated.filter((entry) => entry === `workflow:${workflow}`).map((entry) => `truncated:${entry}`),
+    ...failedSources.filter((entry) => entry === sourceName).map((entry) => `source:${entry}`),
+    ...deadlineReasons,
+  ];
+  const jobGaps = (entries, kind) =>
+    entries.filter((entry) => entry.startsWith("jobs:")).map((entry) => [entry.slice(5), `${kind}:${entry}`]);
+  const actualReleaseReasons = [
+    ...workflowReasons("platform-deploy-runs", workflows.platformDeploy),
+    ...lastNReleaseGaps(source, lastN, [
+      ...source.artifactFailures.map((entry) => [entry.runId, `artifact:${entry.runId}`]),
+      ...jobGaps(truncated, "truncated"),
+      ...jobGaps(failedSources, "source"),
+      ...missingReleaseArtifacts.map((runId) => [runId, `missing-release-health:${runId}`]),
+      ...unresolvedReleaseScope.map((runId) => [runId, `unresolved-release-scope:${runId}`]),
+    ]),
+  ];
   const mutationCircuitReasons = [
     ...(Array.isArray(source.mutationCircuitReasons) ? source.mutationCircuitReasons : ["circuit-snapshot-missing"]),
     ...truncated.filter(isMutationCircuitSource).map((entry) => `truncated:${entry}`),
-    ...source.sourceFailures
-      .map(({ source }) => source)
-      .filter(
-        (entry) => isMutationCircuitSource(entry) || ["collection-deadline", "publication-deadline"].includes(entry),
-      )
-      .map((entry) => `source:${entry}`),
+    ...failedSources.filter(isMutationCircuitSource).map((entry) => `source:${entry}`),
+    ...deadlineReasons,
   ];
   const mergeTimeReasons = [
     ...(!mergeTime ? ["pull-request-history-missing"] : !mergeTime.timing ? ["invalid-pr-merge-timestamps"] : []),
-    ...source.sourceFailures
-      .map(({ source }) => source)
-      .filter((entry) => ["collection-deadline", "publication-deadline"].includes(entry))
-      .map((entry) => `source:${entry}`),
+    ...deadlineReasons,
   ];
   return {
-    status: reasons.length === 0 ? "complete" : "partial",
-    reasons,
-    mutationCircuits: {
-      status: mutationCircuitReasons.length === 0 ? "complete" : "partial",
-      reasons: mutationCircuitReasons,
-    },
-    mergeTime: {
-      status: mergeTimeReasons.length === 0 ? "complete" : "partial",
-      reasons: mergeTimeReasons,
-    },
+    ...evidenceStatus(reasons),
+    platformPr: evidenceStatus(workflowReasons("platform-pr-runs", workflows.platformPr)),
+    actualReleases: evidenceStatus(actualReleaseReasons),
+    mutationCircuits: evidenceStatus(mutationCircuitReasons),
+    mergeTime: evidenceStatus(mergeTimeReasons),
     api: {
       truncated,
       rateLimited: Boolean(apiStatus.rateLimited),
@@ -2243,8 +2288,13 @@ export function renderDeliveryHealthMarkdown(record) {
       `Incomplete report evidence: ${record.completeness.reasons.join(", ")}. Suppression is shown per SLI above.`,
     );
   }
-  if (record.completeness.mutationCircuits?.reasons.length > 0) {
-    lines.push("", `Incomplete mutation-circuit evidence: ${record.completeness.mutationCircuits.reasons.join(", ")}.`);
+  for (const [label, evidence] of [
+    ["PR workflow", record.completeness.platformPr],
+    ["last-N release", record.completeness.actualReleases],
+    ["merge-time", record.completeness.mergeTime],
+    ["mutation-circuit", record.completeness.mutationCircuits],
+  ]) {
+    if (evidence?.reasons.length > 0) lines.push("", `Incomplete ${label} evidence: ${evidence.reasons.join(", ")}.`);
   }
   return lines.join("\n");
 }

@@ -1520,13 +1520,13 @@ describe("canonical advisory collection", () => {
       mutate(mixed);
       const malformed = qualifiedHealth(mixed);
       expect(malformed.record.completeness.reasons).toEqual([reason]);
-      expect(malformed.record.slis.every((sli) => sli.status === "insufficient-data")).toBe(true);
+      expect(malformed.record.slis).toEqual(withWholeReportTargetsSuppressed(qualifiedLegacy.record.slis));
       restore(mixed);
       expect(qualifiedHealth(mixed).record.slis).toEqual(qualifiedLegacy.record.slis);
     }
     const malformed = health(invalid.record.qualification);
     expect(malformed.record.completeness.reasons).toEqual(["qualification:5000/1:invalid"]);
-    expect(malformed.record.slis.every((sli) => sli.status === "insufficient-data")).toBe(true);
+    expect(malformed.record.slis).toEqual(withWholeReportTargetsSuppressed(legacy.record.slis));
     expect(JSON.stringify(invalid)).not.toContain("PRIVATE_SECRET_MARKER");
     expect(health(valid.record.qualification).record.slis).toEqual(legacy.record.slis);
   });
@@ -1552,7 +1552,7 @@ describe("canonical advisory collection", () => {
     mixed.stagingEvidence.push(malformed);
     const refused = health(mixed);
     expect(refused.record.completeness.reasons).toEqual(["qualification:record-invalid"]);
-    expect(refused.record.slis.every((sli) => sli.status === "insufficient-data")).toBe(true);
+    expect(refused.record.slis).toEqual(withWholeReportTargetsSuppressed(baseline.record.slis));
     expect(JSON.stringify(refused)).not.toContain("PRIVATE_SECRET_MARKER");
     mixed.stagingEvidence.pop();
     expect(health(mixed).record.slis).toEqual(baseline.record.slis);
@@ -3474,6 +3474,67 @@ describe("delivery-health/v1", () => {
     expect(record.slis.every((sli) => sli.status === "insufficient-data")).toBe(true);
   });
 
+  it.each([
+    ["PR file enrichment", { truncated: ["pull-files:9904"] }, []],
+    ["PR workflow history", { truncated: ["workflow:platform-pr.yml"] }, ["platformPr"]],
+    ["PR workflow request", { failed: ["platform-pr-runs"] }, ["platformPr"]],
+    ["deploy workflow history", { truncated: ["workflow:platform-production.yml"] }, ["actualReleases"]],
+    ["deploy workflow request", { failed: ["platform-deploy-runs"] }, ["actualReleases"]],
+    ["collection deadline", { failed: ["collection-deadline"] }, ["platformPr", "actualReleases"]],
+    ["release with an unknown scope, before the last-N window", { gap: "scope", startedAt: iso(600) }, []],
+    [
+      "release with an unknown scope, inside the last-N window",
+      { gap: "scope", startedAt: iso(48) },
+      ["actualReleases"],
+    ],
+    ["release with an unknown scope and no attempt start", { gap: "scope", startedAt: null }, ["actualReleases"]],
+    ["release without its record, before the last-N window", { gap: "record", startedAt: iso(600) }, []],
+    ["release without its record, inside the last-N window", { gap: "record", startedAt: iso(48) }, ["actualReleases"]],
+    ["unread jobs before the last-N window", { gap: "jobs", startedAt: iso(600) }, []],
+    ["unread jobs inside the last-N window", { gap: "jobs", startedAt: iso(48) }, ["actualReleases"]],
+    ["unread artifacts inside the last-N window", { gap: "artifacts", startedAt: iso(48) }, ["actualReleases"]],
+    ["unread artifacts of a verification run", { artifactRunId: 500 }, []],
+    ["old gap while the last-N window is short", { gap: "scope", startedAt: iso(600), lastN: 20 }, ["actualReleases"]],
+  ])("suppresses only the targets that read the incomplete evidence: %s", (_label, control, partial) => {
+    const source = representativeSource();
+    source.sourceFailures = (control.failed ?? []).map((entry) => ({ source: entry, error: "refused" }));
+    if (control.gap) {
+      source.deployRuns.push(
+        deployRun(450, "success", {
+          run_attempt: control.startedAt ? 1 : 2,
+          run_started_at: control.startedAt,
+          head_branch: control.gap === "scope" ? "synthetic-untrusted" : "main",
+          jobs: control.gap === "jobs" ? [] : [stageJob("Deploy Production", "success", 0)],
+          releaseArtifacts: control.gap === "record" ? [] : [releaseRecord("success")],
+        }),
+      );
+      if (control.gap === "jobs") source.sourceFailures.push({ source: "jobs:450", error: "refused" });
+      if (control.gap === "artifacts") source.artifactFailures.push({ runId: 450, error: "refused" });
+    }
+    if (control.artifactRunId) source.artifactFailures.push({ runId: control.artifactRunId, error: "refused" });
+    const { record, markdown } = buildDeliveryHealth({
+      checkedAt: "2026-07-18T12:00:00.000Z",
+      repository: "chase-sets/chase-sets",
+      // The fixture holds eleven actual releases, so ten fills the window.
+      policy: { ...policy, windows: { ...policy.windows, lastN: control.lastN ?? 10 } },
+      source,
+      apiStatus: { truncated: control.truncated ?? [] },
+    });
+    expect(record.completeness.status).toBe("partial");
+    for (const [evidence, label, ids] of [
+      ["platformPr", "PR workflow", ["pull-request-ci-success", "merge-group-success"]],
+      ["actualReleases", "last-N release", ["actual-release-success"]],
+    ]) {
+      const complete = !partial.includes(evidence);
+      expect(record.completeness[evidence].status, evidence).toBe(complete ? "complete" : "partial");
+      expect(markdown.includes(`Incomplete ${label} evidence`)).toBe(!complete);
+      for (const target of record.slis.filter(({ id }) => ids.includes(id))) {
+        expect(target.sample, target.id).toBeGreaterThanOrEqual(target.target.minimumSample);
+        expect(target.status === "insufficient-data", target.id).toBe(!complete);
+      }
+    }
+  });
+
   it("keeps the artifact support-safe and never copies logs or pull request titles", () => {
     const source = representativeSource();
     source.platformPrRuns[0].logs = "Authorization: Bearer secret-value";
@@ -3997,6 +4058,15 @@ describe("canonical SLI issues", () => {
     });
   });
 });
+
+// Advisory qualification evidence feeds no target, so only the targets that need the whole report hold.
+function withWholeReportTargetsSuppressed(slis) {
+  return slis.map((target) =>
+    ["ephemeral-verification-success", "repeated-failure-detection"].includes(target.id)
+      ? { ...target, status: "insufficient-data" }
+      : target,
+  );
+}
 
 function canonicalSliIssue(id, number) {
   return {
