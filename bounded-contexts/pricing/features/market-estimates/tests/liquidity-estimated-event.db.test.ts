@@ -304,9 +304,9 @@ describeDb("Demand Curve immutable versions and LiquidityEstimated", () => {
       [catalogItemId, productId, at],
     );
     const page = async (after: Parameters<typeof listDemandCurveCandidates>[1]["after"]) =>
-      (await listDemandCurveCandidates(pool, { since: "2026-08-01T00:00:00Z", asOf: at, limit: 1, after })).candidates.map(
-        (candidate) => candidate.variant,
-      );
+      (
+        await listDemandCurveCandidates(pool, { since: "2026-08-01T00:00:00Z", asOf: at, limit: 1, after })
+      ).candidates.map((candidate) => candidate.variant);
     expect(await page(null)).toEqual(["Foil", "Normal", "Reverse"]);
     await createDemandCurveCloser({
       pool,
