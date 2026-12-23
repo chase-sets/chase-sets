@@ -262,7 +262,11 @@ describe("responsive evidence artifact validation", () => {
         producerReportPaths: [await jsonReport(root, status)],
         excuseReportedSkips,
       });
-    expect(await prepare("skipped")).toMatchObject({ violations: [], expectedClaimIds: [], skippedClaimIds: ["claim"] });
+    expect(await prepare("skipped")).toMatchObject({
+      violations: [],
+      expectedClaimIds: [],
+      skippedClaimIds: ["claim"],
+    });
     const missing = [expect.stringContaining("claim 'claim' is missing after the complete run")];
     expect((await prepare("skipped", false)).violations).toEqual(missing);
     expect((await prepare("expected")).violations).toEqual(missing);
