@@ -560,6 +560,18 @@ export const VERIFY_STATIC_SURFACES = {
       ...exact("scripts/workflow-canonical-artifacts-baseline.json"),
     ],
   },
+  "check:workflow-inventory": {
+    classification: MAY_NARROW,
+    rule: "workflow inventory generator, its fixture, or the generated inventory artifact",
+    evidence: ["scripts/workflow-inventory.mjs:1-150", "scripts/workflow-inventory.test.mjs:1-55"],
+    include: [
+      ...exact(
+        "scripts/workflow-inventory.mjs",
+        "scripts/workflow-inventory.test.mjs",
+        "scripts/workflow-inventory.json",
+      ),
+    ],
+  },
   "check:no-legacy-forms": {
     classification: MAY_NARROW,
     rule: "bounded-contexts/**, deployables/**, or packages/**",
