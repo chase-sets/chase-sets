@@ -438,7 +438,7 @@ fn a_cursor_is_the_incumbents_text() {
     // A character over holds no byte, which Node ignores.
     let whole = ["con", "con_", "con_1"]
         .into_iter()
-        .find(|name| cursor.encode(name).len() % 4 == 0)
+        .find(|name| cursor.encode(name).len().is_multiple_of(4))
         .unwrap();
     let over = format!("{}A", cursor.encode(whole));
     assert_eq!(Cursor::decode(&over, whole), Ok(cursor));
