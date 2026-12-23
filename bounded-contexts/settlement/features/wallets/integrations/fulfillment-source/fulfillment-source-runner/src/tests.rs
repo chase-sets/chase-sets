@@ -1,4 +1,4 @@
-use super::wallet::{Wallet, amount, signed_cents};
+use super::wallet::{Capture, Proceeds, Wallet, amount, signed_cents};
 use super::*;
 use serde_json::json;
 
@@ -231,7 +231,7 @@ fn the_rules_are_the_incumbent_text() {
         (
             RUNTIME,
             "  async function ensureWallet(",
-            "  async function releaseSpendHoldImpl(",
+            "  async function commitSpendHoldChange(",
             0xd8d7_29b9_0f7f_5e15,
         ),
         (
@@ -242,7 +242,7 @@ fn the_rules_are_the_incumbent_text() {
         ),
         (
             RUNTIME,
-            "    async postEntry(params, context) {",
+            "    async creditSellerCapture(params, context) {",
             "Wallet ledger entry posting did not converge.",
             0x665c_ce31_dd95_ca24,
         ),
@@ -261,7 +261,7 @@ fn the_rules_are_the_incumbent_text() {
         (
             DOMAIN,
             "    case \"OpenWallet\":",
-            "    case \"CreditSellerCapture\": {",
+            "    case \"PostLedgerEntry\":",
             0x4349_0732_ae2f_9357,
         ),
         (
@@ -269,6 +269,12 @@ fn the_rules_are_the_incumbent_text() {
             "    case \"PostLedgerEntry\":",
             "    case \"MarkLedgerEntryAvailable\": {",
             0x74e7_1790_feee_0ae2,
+        ),
+        (
+            DOMAIN,
+            "    case \"ReleaseSpendHold\": {",
+            "    case \"RetireSpendHold\": {",
+            0,
         ),
         (
             DOMAIN,
@@ -925,4 +931,163 @@ fn a_wallet_is_its_whole_history() {
         let history = [opened("usd"), credit, event];
         assert_eq!(fold(&history).err(), Some(stop), "{kind}");
     }
+}
+
+fn proceeds(at: &Value, proceeds: Proceeds, cents: i64) -> Capture<'_> {
+    Capture {
+        proceeds,
+        cents,
+        order: "ord_1",
+        payment: "pay_1",
+        at: Some(at),
+    }
+}
+
+const SALE: &str = "led_sale_pay_1_ord_1";
+const SALE_PENDING: &str = "led_sale_pay_1_ord_1_pending";
+
+/// One leg of a captured sale, as its wallet records it.
+fn leg(id: &str, amount: &str, funds: &str, extra: Value) -> (&'static str, Value) {
+    let data = json!({
+        "fundsStatus": funds, "orderId": "ord_1", "paymentId": "pay_1",
+        "description": "Item sale proceeds for order ord_1",
+    });
+    entry(id, "credit", amount, with(data, extra))
+}
+
+/// The leg that offsets what the wallet owed.
+fn offset(id: &str, amount: &str, kind: &str, from: &str) -> (&'static str, Value) {
+    let description = format!("Negative balance offset from {from} for order ord_1");
+    let extra = json!({ "kind": kind, "description": description });
+    leg(id, amount, "available", extra)
+}
+
+/// An 88.00 sale captured by a wallet that owed 20.00.
+fn split() -> Vec<(&'static str, Value)> {
+    vec![
+        leg(SALE_PENDING, "68.00", "pending", json!({})),
+        offset(SALE, "20.00", "sale", "item sale proceeds"),
+        (
+            wallet::RECOVERED,
+            json!({ "accountId": "acc_s", "balanceAmount": "0.00", "recoveredAt": AT }),
+        ),
+    ]
+}
+
+#[test]
+fn a_capture_is_pending_once_what_the_wallet_owes_is_offset() {
+    let at = json!(AT);
+    let sale = proceeds(&at, Proceeds::Sale, 8800);
+    let empty = fold(&[opened("usd")]).unwrap();
+    let whole = leg(SALE, "88.00", "pending", json!({}));
+    assert_eq!(empty.capture(&sale), Ok(vec![whole]));
+    let owing = |amount: &str| {
+        let debit = entry("led_0", "debit", amount, json!({}));
+        fold(&[opened("usd"), debit, (wallet::ENTERED, json!({}))]).unwrap()
+    };
+    assert_eq!(owing("20.00").capture(&sale), Ok(split()));
+    // A wallet that owes more takes all of it.
+    let rebate = "led_shipping_allowance_pay_1_ord_1";
+    assert_eq!(
+        owing("100.00").capture(&proceeds(&at, Proceeds::Rebate, 500)),
+        Ok(vec![offset(rebate, "5.00", "rebate", "shipping allowance")])
+    );
+    let none = proceeds(&at, Proceeds::Sale, 0);
+    assert_eq!(empty.capture(&none), Ok(vec![]));
+    let refused = |wallet: &Wallet, capture: Capture<'_>| wallet.capture(&capture).unwrap_err();
+    assert_eq!(refused(&fold(&[]).unwrap(), sale), Stop::Poison);
+    let eur = fold(&[opened("eur")]).unwrap();
+    assert_eq!(refused(&eur, sale), Stop::Poison);
+    assert_eq!(refused(&empty, Capture { cents: -1, ..sale }), Stop::Poison);
+    // A time is read even when there is nothing to post.
+    assert_eq!(refused(&empty, Capture { at: None, ..none }), Stop::Poison);
+}
+
+#[test]
+fn a_capture_already_credited_has_to_be_the_whole_of_it() {
+    let at = json!(AT);
+    let after = |legs: Vec<(&'static str, Value)>, cents: i64| {
+        let history = [vec![opened("usd")], legs].concat();
+        let sale = proceeds(&at, Proceeds::Sale, cents);
+        fold(&history).unwrap().capture(&sale)
+    };
+    let available = |at: Value| {
+        let data = json!({ "ledgerEntryId": SALE_PENDING, "amount": "68.00", "availableAt": at });
+        (wallet::AVAILABLE, data)
+    };
+    let whole = |extra: Value| vec![leg(SALE, "88.00", "pending", extra)];
+    for legs in [
+        whole(json!({})),
+        vec![leg(SALE, "88.00", "available", json!({}))],
+        split(),
+        [split(), vec![available(json!(AT))]].concat(),
+    ] {
+        assert_eq!(after(legs, 8800), Ok(vec![]));
+    }
+    // What is there has to match even when there is nothing to credit.
+    assert_eq!(after(whole(json!({})), 0), Err(Stop::Poison));
+    let [rest, taken] = [0, 1].map(|index| split()[index].clone());
+    for legs in [
+        vec![rest.clone()],
+        vec![taken.clone()],
+        [split(), vec![available(json!(null))]].concat(),
+        vec![rest.clone(), leg(SALE, "20.00", "pending", json!({}))],
+        vec![rest.clone(), rest, taken],
+        vec![leg(SALE, "87.99", "pending", json!({}))],
+        whole(json!({ "kind": "rebate" })),
+        whole(json!({ "orderId": "ord_2" })),
+        whole(json!({ "paymentId": null })),
+        whole(json!({ "payoutId": "po_1" })),
+        whole(json!({ "direction": "debit" })),
+        whole(json!({ "currencyCode": "eur" })),
+    ] {
+        assert_eq!(after(legs.clone(), 8800), Err(Stop::Poison), "{legs:?}");
+    }
+}
+
+#[test]
+fn a_debit_that_may_not_overdraw_needs_the_funds() {
+    let at = json!(AT);
+    let spend = Posting {
+        overdraw: false,
+        payment: Some("pay_1".into()),
+        order: None,
+        ..posting(&at)
+    };
+    let holding = |amount: &str| {
+        let credit = entry("led_0", "credit", amount, json!({}));
+        fold(&[opened("usd"), credit]).unwrap()
+    };
+    assert_eq!(holding("5.11").post(&spend), Err(Stop::Poison));
+    let events = holding("5.12").post(&spend).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].1["paymentId"], "pay_1");
+    assert_eq!(events[0].1["orderId"], Value::Null);
+}
+
+#[test]
+fn a_hold_is_released_once() {
+    let at = json!(AT);
+    let hold = |id: &str| {
+        json!({ "accountId": "acc_s", "holdId": id, "paymentId": "pay_1", "amount": "20.00" })
+    };
+    let placed = |id: &str| (wallet::HOLD_PLACED, hold(id));
+    let release = |history: &[(&str, Value)]| {
+        let wallet = fold(history)?;
+        wallet.release("hold_1", "payment-captured", Some(&at))
+    };
+    let said = json!({ "reason": "payment-captured", "releasedAt": AT });
+    let released = (wallet::HOLD_RELEASED, with(hold("hold_1"), said));
+    let mut history = vec![opened("usd"), placed("hold_2"), placed("hold_1")];
+    assert_eq!(release(&history), Ok(Some(released.clone())));
+    history.push(released);
+    assert_eq!(release(&history), Ok(None));
+    // One nobody placed, and one retired before it was.
+    assert_eq!(release(&[opened("usd")]), Ok(None));
+    let retired = (wallet::HOLD_RETIRED, hold("hold_1"));
+    assert_eq!(release(&[opened("usd"), retired]), Ok(None));
+    assert_eq!(release(&[]), Err(Stop::Poison));
+    let held = fold(&[opened("usd"), placed("hold_1")]).unwrap();
+    let never = held.release("hold_1", "payment-failed", None);
+    assert_eq!(never, Err(Stop::Poison));
 }

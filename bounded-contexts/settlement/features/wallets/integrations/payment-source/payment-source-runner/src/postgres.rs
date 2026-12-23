@@ -151,7 +151,7 @@ async fn refunded(
         .map(Reservation::read)
         .transpose()
         .map_err(stopped)?;
-    let (completed, currency, at) = refund.completed().map_err(stopped)?;
+    let (completed, currency) = refund.completed().map_err(stopped)?;
     let decided = liability::decide(id, &by, completed, currency, reservation.as_ref());
     let decided = decided.map_err(stopped)?.shared(payouts);
     let (seller, platform, settled, shares) = match decided {
@@ -179,7 +179,7 @@ async fn refunded(
             currency,
             policy: &held.policy,
             causation: &refund.payment.event.id,
-            at,
+            at: refund.at().map_err(stopped)?,
         };
         let refused = |_| Error::Handler;
         let stream = reserve_stream(currency).map_err(refused)?;

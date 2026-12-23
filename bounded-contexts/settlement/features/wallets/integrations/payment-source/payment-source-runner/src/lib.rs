@@ -801,22 +801,22 @@ impl<'a> Refund<'a> {
                 payment: Some(id.into()),
                 description: format!("Refund debit for payment {id}"),
                 overdraw: true,
-                at: Some(posted(self.of("refundedAt"))?),
+                at: Some(self.at()?),
             }))
         });
         debits.collect()
     }
 
-    /// The refund in cents, its currency as the fact gives it, and when it
-    /// completed.
-    pub fn completed(&self) -> Result<(i64, &'a Value, &'a Value), Stop> {
+    /// The refund in cents, and its currency as the fact gives it.
+    pub fn completed(&self) -> Result<(i64, &'a Value), Stop> {
         let cents = cents(self.of("amount").ok_or(Stop::Poison)?)?;
         let currency = self.of("currencyCode").ok_or(Stop::Poison)?;
-        Ok((
-            cents,
-            currency,
-            self.of("refundedAt").unwrap_or(&Value::Null),
-        ))
+        Ok((cents, currency))
+    }
+
+    /// When the refund completed.
+    pub fn at(&self) -> Result<&'a Value, Stop> {
+        posted(self.of("refundedAt"))
     }
 
     /// The liability record's columns both outcomes write.
