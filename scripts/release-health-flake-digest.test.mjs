@@ -16,7 +16,7 @@ import {
   summarizeWorkflowRuns,
   writeReleaseHealthFlakeDigest,
 } from "./release-health-flake-digest.mjs";
-import { PLAYWRIGHT_FLAKE_LANES } from "./lib/playwright-flake-report.mjs";
+import { PLAYWRIGHT_FLAKE_LANES, PLAYWRIGHT_FLAKE_OUTCOMES } from "./lib/playwright-flake-report.mjs";
 import { renderCircuitMarker } from "./release-health-merge-group-failure-signatures.mjs";
 
 const REPOSITORY = "chase-sets/chase-sets";
@@ -86,9 +86,26 @@ describe("release health flake digest", () => {
     expect(requests.filter((path) => path.endsWith("/zip"))).toHaveLength(2);
     // One listing per lane and outcome, and no request that grows with the number of workflow runs.
     expect(requests.filter((path) => path.endsWith("/actions/artifacts"))).toHaveLength(
-      PLAYWRIGHT_FLAKE_LANES.length * 3,
+      PLAYWRIGHT_FLAKE_LANES.length * PLAYWRIGHT_FLAKE_OUTCOMES.length,
     );
     expect(requests.some((path) => /\/actions\/runs\/\d+/u.test(path))).toBe(false);
+  });
+
+  it("reports a lane's unreadable reports as a gap", async () => {
+    const digest = await collectReleaseHealthFlakeDigest(
+      collectorOptions(
+        playwrightFetch([], {
+          "playwright-flake-corten-admin-3-unreadable": [flakeArtifact(1, "2026-07-07T00:00:00.000Z")],
+        }),
+      ),
+    );
+    expect(digest.playwrightSpecTelemetry).toMatchObject({
+      status: "partial",
+      reasons: ["corten-admin-3-unreadable-reports"],
+      retained: { unreadable: 1 },
+    });
+    expect(digest.markdown).toContain("Spec telemetry gaps: corten-admin-3-unreadable-reports.");
+    expect(digest.collection.status).toBe("complete");
   });
 
   it("caps report downloads per window and says so", async () => {

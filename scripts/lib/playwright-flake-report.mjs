@@ -20,6 +20,8 @@ export const PLAYWRIGHT_FLAKE_LANES = Object.freeze([
   "e2e-3",
 ]);
 
+export const PLAYWRIGHT_FLAKE_OUTCOMES = Object.freeze(["findings", "clean", "empty", "unreadable"]);
+
 const FAILED_STATUSES = new Set(["failed", "timedOut", "interrupted"]);
 
 export function playwrightFlakeArtifactName(lane, outcome) {
@@ -37,7 +39,7 @@ export function playwrightFlakeTestFinding(test) {
 
 // The outcome is part of the artifact name, so the digest downloads only the reports that hold a finding.
 export function classifyPlaywrightFlakeReport(report) {
-  if (report?.schemaVersion !== PLAYWRIGHT_FLAKE_SCHEMA_VERSION || !Array.isArray(report.tests)) return "empty";
+  if (report?.schemaVersion !== PLAYWRIGHT_FLAKE_SCHEMA_VERSION || !Array.isArray(report.tests)) return "unreadable";
   if (report.tests.length === 0) return "empty";
   // A truncated report cannot prove that the tests it left out were clean.
   if (report.truncated) return "findings";
@@ -55,14 +57,15 @@ export async function preparePlaywrightFlakeReport({
   githubOutputPath = process.env.GITHUB_OUTPUT,
 }) {
   if (!PLAYWRIGHT_FLAKE_LANES.includes(lane)) throw new Error("Unknown Playwright flake report lane.");
-  let report = null;
+  let outcome;
   try {
-    report = JSON.parse(await readFile(path, "utf8"));
-  } catch {
-    // No reporter ran, or it was killed while writing. Both publish as an empty report.
+    outcome = classifyPlaywrightFlakeReport(JSON.parse(await readFile(path, "utf8")));
+  } catch (error) {
+    // A suite without the Playwright reporter writes no file. Anything else means a report was lost.
+    outcome = error?.code === "ENOENT" ? "empty" : "unreadable";
   }
-  const outcome = classifyPlaywrightFlakeReport(report);
-  if (outcome === "empty") {
+  if (outcome === "empty" || outcome === "unreadable") {
+    // Never upload contents that are not a sanitized report. The artifact name still records the loss.
     await mkdir(dirname(path), { recursive: true });
     await writeFile(
       path,

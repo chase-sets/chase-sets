@@ -44,8 +44,9 @@ describe("Playwright flake report", () => {
     ["findings", report([{ status: "timedOut", retry: 0 }])],
     ["findings", report([passed], { truncated: true })],
     ["empty", EMPTY],
-    ["empty", { ...report([failed]), schemaVersion: "other/v1" }],
-    ["empty", null],
+    ["unreadable", { ...report([failed]), schemaVersion: "other/v1" }],
+    ["unreadable", { schemaVersion: "playwright-flake/v1" }],
+    ["unreadable", null],
   ])("classifies a %s report", (outcome, value) => {
     expect(classifyPlaywrightFlakeReport(value)).toBe(outcome);
   });
@@ -59,13 +60,17 @@ describe("Playwright flake report", () => {
   });
 
   it.each([
-    ["missing", undefined],
-    ["half-written", '{"schemaVersion":"playwright-fl'],
-  ])("publishes an empty report when the job's report is %s", async (_name, contents) => {
-    const { written, output } = await prepare("e2e-0", contents);
-    expect(JSON.parse(written)).toEqual(EMPTY);
-    expect(output).toBe("artifact-name=playwright-flake-e2e-0-empty\n");
-  });
+    ["missing", undefined, "empty"],
+    ["half-written", '{"schemaVersion":"playwright-fl', "unreadable"],
+    ["another schema", '{"schemaVersion":"other/v1","secret":"x"}', "unreadable"],
+  ])(
+    "replaces a %s report with an empty body and records the outcome in the name",
+    async (_name, contents, outcome) => {
+      const { written, output } = await prepare("e2e-0", contents);
+      expect(JSON.parse(written)).toEqual(EMPTY);
+      expect(output).toBe(`artifact-name=playwright-flake-e2e-0-${outcome}\n`);
+    },
+  );
 
   it("refuses a lane the digest does not read", async () => {
     await expect(prepare("e2e-99", JSON.stringify(EMPTY))).rejects.toThrow("Unknown Playwright flake report lane.");

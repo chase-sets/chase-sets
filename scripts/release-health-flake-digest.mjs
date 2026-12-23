@@ -8,6 +8,7 @@ import { readEnv, readOption } from "./lib/cli-options.mjs";
 import {
   classifyPlaywrightFlakeReport,
   PLAYWRIGHT_FLAKE_LANES,
+  PLAYWRIGHT_FLAKE_OUTCOMES,
   PLAYWRIGHT_FLAKE_SCHEMA_VERSION,
   playwrightFlakeArtifactName,
   playwrightFlakeTestFinding,
@@ -286,7 +287,7 @@ export function renderFlakeDigestMarkdown(digest) {
   if (digest.playwrightSpecTelemetry) {
     const { status, current, retained, silentLanes, reasons } = digest.playwrightSpecTelemetry;
     lines.push(
-      `Playwright spec telemetry (${status}): ${current.readReports} reports with findings read, ${current.skippedReports} skipped, ${current.invalidReports} invalid. Retained reports: ${retained.findings} with findings, ${retained.clean} clean, ${retained.empty} empty.`,
+      `Playwright spec telemetry (${status}): ${current.readReports} reports with findings read, ${current.skippedReports} skipped, ${current.invalidReports} invalid. Retained reports: ${retained.findings} with findings, ${retained.clean} clean, ${retained.empty} empty, ${retained.unreadable} unreadable.`,
     );
     if (silentLanes.length > 0) lines.push(`Lanes with no retained report: ${silentLanes.join(", ")}.`);
     if (reasons.length > 0) lines.push(`Spec telemetry gaps: ${reasons.join(", ")}.`);
@@ -421,7 +422,7 @@ async function fetchWorkflowRunsForWindow(options, window) {
 // counted, from one request each. Nothing here can change the digest's completeness or classification.
 async function collectPlaywrightSpecTelemetry(options, windows) {
   const reasons = [];
-  const retained = { findings: 0, clean: 0, empty: 0 };
+  const retained = Object.fromEntries(PLAYWRIGHT_FLAKE_OUTCOMES.map((outcome) => [outcome, 0]));
   const silentLanes = [];
   const found = { current: [], previous: [] };
   const counts = {
@@ -433,7 +434,7 @@ async function collectPlaywrightSpecTelemetry(options, windows) {
   await forEachConcurrently(PLAYWRIGHT_FLAKE_LANES, PLAYWRIGHT_REQUEST_CONCURRENCY, async (lane) => {
     let laneReports = 0;
     let complete = true;
-    for (const outcome of ["findings", "clean", "empty"]) {
+    for (const outcome of PLAYWRIGHT_FLAKE_OUTCOMES) {
       const listing = await listPlaywrightArtifacts(options, lane, outcome, windows.previous.start);
       retained[outcome] += listing.totalCount;
       laneReports += listing.totalCount;
@@ -441,6 +442,7 @@ async function collectPlaywrightSpecTelemetry(options, windows) {
         complete = false;
         reasons.push(`${lane}-${outcome}:${listing.reason}`);
       }
+      if (outcome === "unreadable" && listing.totalCount > 0) reasons.push(`${lane}-unreadable-reports`);
       if (outcome !== "findings") continue;
       for (const artifact of listing.artifacts) {
         const createdAt = Date.parse(artifact.created_at);
