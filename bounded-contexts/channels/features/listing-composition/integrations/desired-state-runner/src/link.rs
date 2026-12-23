@@ -372,7 +372,9 @@ impl Link {
         let (intent, content, hash) = match composed {
             Composed::Blocked(reasons) => {
                 let listing_only = !reasons.is_empty()
-                    && reasons.iter().all(|reason| LISTING_REASONS.contains(reason));
+                    && reasons
+                        .iter()
+                        .all(|reason| LISTING_REASONS.contains(reason));
                 let said = match self.state {
                     State::Delisted => listing_only,
                     State::Blocked => self.reasons == reasons,
@@ -390,7 +392,10 @@ impl Link {
                 hash,
             } => (intent, content, hash),
         };
-        let same = self.last.as_ref().is_some_and(|l| *l == (hash.clone(), intent));
+        let same = self
+            .last
+            .as_ref()
+            .is_some_and(|l| *l == (hash.clone(), intent));
         if exists && same && matches!(self.state, State::Pending | State::Failed) {
             return None;
         }
@@ -433,7 +438,11 @@ fn published(outcome: &Fields) -> Result<Option<[Option<String>; 3]>, Stop> {
             let offer = optional(outcome, "externalOfferId")?;
             let revision = optional(outcome, "providerRevision")?;
             let own = |text: &str| text.to_owned();
-            Ok(Some([Some(own(listing)), offer.map(own), revision.map(own)]))
+            Ok(Some([
+                Some(own(listing)),
+                offer.map(own),
+                revision.map(own),
+            ]))
         }
         "rejected" => {
             closed(outcome, &["kind", "code"])?;

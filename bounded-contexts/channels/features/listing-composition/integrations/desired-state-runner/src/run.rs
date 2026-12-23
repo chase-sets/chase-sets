@@ -1,8 +1,6 @@
 //! One reconciliation of a connection's listings: `reconciliation.ts` over the
 //! events `codecs.ts` admits, and the ids of a run and its stream.
-use crate::shape::{
-    self, TEXT, check, closed, count, is_digest, member, nullable, record, text,
-};
+use crate::shape::{self, TEXT, check, closed, count, is_digest, member, nullable, record, text};
 use crate::{Stop, id};
 use chase_sets_projection_runner::{Fact, js};
 use serde_json::{Value, json};

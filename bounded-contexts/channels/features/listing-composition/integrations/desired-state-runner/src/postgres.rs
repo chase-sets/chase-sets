@@ -35,12 +35,12 @@ use tokio_postgres::{
 pub(crate) const LISTING_CONNECTIONS: &str = "SELECT connection.connection_id FROM channels_connection_facts AS connection
        JOIN channels_listing_publication_facts AS listing ON listing.account_id=connection.account_id
        WHERE listing.listing_id=$1 ORDER BY connection.connection_id";
-pub(crate) const ACCOUNT_CONNECTIONS: &str =
-    "SELECT connection_id FROM channels_connection_facts WHERE account_id=$1 ORDER BY connection_id";
+pub(crate) const ACCOUNT_CONNECTIONS: &str = "SELECT connection_id FROM channels_connection_facts WHERE account_id=$1 ORDER BY connection_id";
 pub(crate) const CATALOG_ITEM_CONNECTIONS: &str = "SELECT DISTINCT connection.connection_id FROM channels_connection_facts AS connection
        JOIN channels_listing_publication_facts AS listing ON listing.account_id=connection.account_id
        WHERE listing.catalog_item_id=$1 ORDER BY connection.connection_id";
-pub(crate) const INVENTORY_ITEM_CONNECTIONS: &str = "SELECT DISTINCT connection.connection_id FROM channels_connection_facts AS connection
+pub(crate) const INVENTORY_ITEM_CONNECTIONS: &str =
+    "SELECT DISTINCT connection.connection_id FROM channels_connection_facts AS connection
      JOIN channels_listing_publication_facts AS listing ON listing.account_id=connection.account_id
      WHERE listing.inventory_item_id=$1 ORDER BY connection.connection_id";
 pub(crate) const HOLD_ITEM: &str =
@@ -108,7 +108,8 @@ pub(crate) const AFFECTED_COUNT: &str = "SELECT COUNT(*) AS total FROM channels_
      JOIN channels_connection_facts AS connection ON connection.connection_id=$1 AND connection.account_id=listing.account_id
      WHERE ($2='connection' AND connection.connection_id=$3 OR $2='account' AND listing.account_id=$3
        OR $2='catalog-item' AND listing.catalog_item_id=$3 OR $2='inventory-item' AND listing.inventory_item_id=$3)";
-pub(crate) const LANE: &str = "INSERT INTO channel_outbound_lanes (connection_id, channel_listing_id)
+pub(crate) const LANE: &str =
+    "INSERT INTO channel_outbound_lanes (connection_id, channel_listing_id)
            VALUES ($1, $2)
            ON CONFLICT (connection_id, channel_listing_id) DO NOTHING";
 pub(crate) const LANE_LOCK: &str = "SELECT revision FROM channel_outbound_lanes
@@ -468,7 +469,10 @@ impl Session<'_, '_> {
         }
         let found = self.listing(seller, settings.as_ref(), listing).await?;
         let reference = match &found {
-            Some(found) => self.reference(&seller.provider, &found.catalog_item).await?,
+            Some(found) => {
+                self.reference(&seller.provider, &found.catalog_item)
+                    .await?
+            }
             None => Reference::Unlinked,
         };
         let current = ebay && {
@@ -569,7 +573,8 @@ impl Session<'_, '_> {
         let Some(total) = get(row, "total_quantity")? else {
             return Ok(Quantity::Unavailable);
         };
-        let shared = get::<Option<&str>>(row, "allocation_mode")?.is_none_or(|m| m == "shared-pool");
+        let shared =
+            get::<Option<&str>>(row, "allocation_mode")?.is_none_or(|m| m == "shared-pool");
         let partitions: Option<Value> = get(row, "allocation_partitions")?;
         // One with no list has no units for any connection.
         let partitions = partitions.unwrap_or(Value::Null);
@@ -590,7 +595,9 @@ impl Session<'_, '_> {
         if let Some(buffer) = self.buffer {
             return Ok(buffer);
         }
-        let found = self.rows(policy::ACTIVE_SQL, &[&policy::POLICY_KEY]).await?;
+        let found = self
+            .rows(policy::ACTIVE_SQL, &[&policy::POLICY_KEY])
+            .await?;
         let candidates = found.iter().map(candidate).collect::<Result<Vec<_>, _>>()?;
         let buffer = policy::resolve(&candidates, now_ms()?).map_err(stopped)?;
         self.buffer = Some(buffer);
@@ -702,7 +709,10 @@ fn settled(row: &Row) -> Result<Settings, Error> {
             get(row, "title_suffix")?,
             get(row, "description_footer")?,
         ],
-        categories: allowed.filter(|allowed| !allowed.is_null()).as_ref().map(strings),
+        categories: allowed
+            .filter(|allowed| !allowed.is_null())
+            .as_ref()
+            .map(strings),
         excluded: excluded.as_ref().map(strings).unwrap_or_default(),
         units: [
             get(row, "publish_quantity_cap")?,

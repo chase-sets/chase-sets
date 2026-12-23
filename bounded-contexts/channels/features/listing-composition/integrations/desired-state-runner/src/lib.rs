@@ -112,12 +112,7 @@ const fn replay(
     }
 }
 
-pub const MARKETPLACE: Replay = replay(
-    "marketplace",
-    1,
-    MARKETPLACE_KEY,
-    &MARKETPLACE_EVENT_TYPES,
-);
+pub const MARKETPLACE: Replay = replay("marketplace", 1, MARKETPLACE_KEY, &MARKETPLACE_EVENT_TYPES);
 pub const CATALOG: Replay = replay("catalog", 1, CATALOG_KEY, &CATALOG_EVENT_TYPES);
 pub const INVENTORY: Replay = replay("inventory", 2, INVENTORY_KEY, &INVENTORY_EVENT_TYPES);
 pub const CHANNELS: Replay = replay("channels", 1, CHANNELS_KEY, &CHANNELS_EVENT_TYPES);

@@ -207,7 +207,10 @@ pub fn compose(facts: &Facts<'_>) -> Result<Composed, Stop> {
         Some([_, id, _]) => id.clone(),
         None => channel_listing(&facts.connection.id, facts.listing_id),
     };
-    let kept = format!("chase-sets:snapshot-preserved:{}", facts.connection.provider);
+    let kept = format!(
+        "chase-sets:snapshot-preserved:{}",
+        facts.connection.provider
+    );
     let draft = json!({
         "channelListingId": id,
         "listingRevision": listing.revision,
@@ -287,8 +290,8 @@ impl Facts<'_> {
         when(!self.connection.active, "connection-not-active");
         // A pause Channels made itself, while it cannot hear of sales, does not
         // take the listing off the channel.
-        let clamped = listing.status == "paused"
-            && listing.pause.as_deref() == Some("channel-inbound-dark");
+        let clamped =
+            listing.status == "paused" && listing.pause.as_deref() == Some("channel-inbound-dark");
         when(listing.status != "active" && !clamped, "listing-not-active");
         when(!listing.available, "seller-unavailable");
         match listing.quantity {
