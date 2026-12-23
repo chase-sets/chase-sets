@@ -78,6 +78,16 @@ pub trait Job {
         handler: &mut Handler<'_>,
         item: &Self::Item,
     ) -> impl Future<Output = Result<bool, Error>>;
+    /// Runs in a transaction of its own when the pass's time ends it with items
+    /// left, after `last`. A job that keeps its place in a list saves it here,
+    /// or a list too long for one pass would never be served past the same item.
+    fn cut_short(
+        &self,
+        _handler: &mut Handler<'_>,
+        _last: &Self::Item,
+    ) -> impl Future<Output = Result<(), Error>> {
+        async { Ok(()) }
+    }
 }
 
 /// What a job's command decided from one stream of `length` events, which
@@ -229,13 +239,20 @@ async fn claimed<J: Job>(
         .run(async |handler: &mut Handler<'_>| job.due(handler).await)
         .await?;
     let (mut ran, mut acted) = (0, 0);
+    let mut last = None;
     for item in &items {
         if started.elapsed() >= schedule.pass_timeout / 2 {
+            if let Some(last) = last {
+                target
+                    .run(async |handler: &mut Handler<'_>| job.cut_short(handler, last).await)
+                    .await?;
+            }
             break;
         }
         let changed = target
             .run(async |handler: &mut Handler<'_>| job.run(handler, item).await)
             .await?;
+        last = Some(item);
         ran += 1;
         acted += u64::from(changed);
     }

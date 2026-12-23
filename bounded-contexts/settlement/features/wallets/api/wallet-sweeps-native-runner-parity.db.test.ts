@@ -1098,6 +1098,23 @@ it.skipIf(!config)(
         await close("p-unshared");
         console.info("p: a cluster the closer cannot flag");
 
+        // A pass that uses up its time leaves its cursor on the last cluster it
+        // served, and the next one serves the rest. The incumbent has no such limit.
+        for (const key of ["s_1", "s_2", "s_3", "s_4"]) await share("shared-instrument", key, ["acc_1", "acc_2"]);
+        await native.query(`CREATE FUNCTION slow_cluster() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(11); RETURN NEW; END';
+          CREATE TRIGGER slow_cluster BEFORE UPDATE OF flagged ON settlement_account_linkage_clusters FOR EACH ROW EXECUTE FUNCTION slow_cluster()`);
+        await comeDue();
+        note("s-cut-short", [await probe("links"), await cursor(native)].join(" | "));
+        await native.query(
+          "DROP TRIGGER slow_cluster ON settlement_account_linkage_clusters; DROP FUNCTION slow_cluster()",
+        );
+        await control.query("UPDATE platform_scheduled_runners SET next_run_at=now()");
+        note("s-the-rest", [await probe("links"), await ts("links"), await linkNews()].join(" | "));
+        await linkageParity();
+        await unshared();
+        await close("s-unshared");
+        console.info("s: a pass cut short");
+
         // A pass serves five hundred clusters, and the next starts behind them.
         await onBoth(
           `INSERT INTO settlement_account_instrument_risk_sources (account_id,instrument_id,instrument_cluster_key,active,updated_at)
@@ -1213,6 +1230,9 @@ const RECEIPTS = [
   "p-refused=item refused | failed | p_first flagged acc_1,acc_2",
   "p-mended=ran 3 3 2 | processed 2 | p_padded flagged acc_1,acc_3; p_rest flagged acc_1,acc_2 | none",
   "p-unshared=ran 3 3 3 | processed 0 | p_first cleared acc_1,acc_2; p_padded cleared acc_1,acc_3; p_rest cleared acc_1,acc_2 | none",
+  "s-cut-short=ran 4 3 3 | account-linkage-closer shared-instrument s_3 true",
+  "s-the-rest=ran 1 1 1 | processed 4 | s_1 flagged acc_1,acc_2; s_2 flagged acc_1,acc_2; s_3 flagged acc_1,acc_2; s_4 flagged acc_1,acc_2",
+  "s-unshared=ran 4 4 4 | processed 0 | s_1 cleared acc_1,acc_2; s_2 cleared acc_1,acc_2; s_3 cleared acc_1,acc_2; s_4 cleared acc_1,acc_2 | none",
   "q-five-hundred=ran 500 500 500 | processed 500 | 500 events | account-linkage-closer shared-instrument q_500 true",
   "q-behind=ran 1 1 1 | processed 1 | q_501 flagged acc_1,acc_2 | none",
   "q-around=ran 500 500 0 | processed 0 |  | account-linkage-closer shared-instrument q_500 true",

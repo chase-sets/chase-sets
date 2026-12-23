@@ -54,8 +54,9 @@ that does not decode leaves the launch policy.
 - The linkage closer marks a cluster as flagged together with the fact it
   appends. The incumbent marks it first, so a cluster it then fails on stays
   marked, with no fact, until a later pass serves it.
-- The linkage closer moves its cursor with the last cluster of a pass. A pass
-  that ends before that one starts from the same place next time.
+- The linkage closer moves its cursor with the last cluster of a page, or to the
+  last one it served when its time ends the pass first. A pass that fails starts
+  from the same place next time, as the incumbent's does.
 - A pass of the linkage closer counts every cluster it changed. The incumbent
   counts only those it flagged.
 - A linkage policy that cannot be read ends the closer's pass. The incumbent

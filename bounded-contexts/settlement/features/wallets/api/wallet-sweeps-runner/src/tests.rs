@@ -270,6 +270,18 @@ fn a_linkage_policy_that_does_not_decode_is_the_launch_policy() {
 
 #[cfg(feature = "native-postgres")]
 #[test]
+fn only_the_last_cluster_of_a_page_moves_the_cursor() {
+    use postgres::linkage::{After, after};
+    assert_eq!(after(0, 500), After::Keep);
+    assert_eq!(after(498, 500), After::Keep);
+    assert_eq!(after(499, 500), After::Save);
+    assert_eq!(after(0, 2), After::Keep);
+    assert_eq!(after(1, 2), After::Reset);
+    assert_eq!(after(498, 499), After::Reset);
+}
+
+#[cfg(feature = "native-postgres")]
+#[test]
 fn the_linkage_statements_are_the_incumbent_text() {
     use postgres::linkage::{BRANCHES, CREATE, CURSOR, MARK, RESET, SAVE, listing};
     let source = LINKAGE_QUERIES_TS.replace('\r', "");

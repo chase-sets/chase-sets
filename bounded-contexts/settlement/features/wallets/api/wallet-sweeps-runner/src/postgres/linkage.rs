@@ -150,13 +150,23 @@ pub struct Candidate {
 }
 
 /// What the pass does with its cursor once it has served a candidate. Only the
-/// last one moves it, so a pass that ends early starts again where it did.
-enum After {
+/// last one moves it, so a pass that fails starts again where it did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum After {
     Keep,
     /// There may be more: the next pass starts behind this candidate.
     Save,
     /// It was the last of all.
     Reset,
+}
+
+/// For the candidate at `index` of a page of `length`.
+pub(crate) fn after(index: usize, length: usize) -> After {
+    match (index + 1 == length, length as i64 == LIMIT) {
+        (false, _) => After::Keep,
+        (true, true) => After::Save,
+        (true, false) => After::Reset,
+    }
 }
 
 /// Public so the host's registry reads its schedule.
@@ -183,7 +193,6 @@ impl Job for AccountLinkage {
         let rows = handler
             .query(&statement, &[&minimum, &signal, &key, &LIMIT])
             .await?;
-        let full = rows.len() as i64 == LIMIT;
         if rows.is_empty() {
             let statement = handler.prepare(RESET).await?;
             handler.execute(&statement, &[&CLOSER]).await?;
@@ -194,11 +203,7 @@ impl Job for AccountLinkage {
                 key: row.try_get(1).map_err(|_| Error::State)?,
                 hash: row.try_get(2).map_err(|_| Error::State)?,
                 accounts: row.try_get(3).map_err(|_| Error::State)?,
-                after: match (index + 1 == rows.len(), full) {
-                    (false, _) => After::Keep,
-                    (true, true) => After::Save,
-                    (true, false) => After::Reset,
-                },
+                after: after(index, rows.len()),
             })
         });
         candidates.collect()
@@ -246,12 +251,7 @@ impl Job for AccountLinkage {
             .await?;
         match due.after {
             After::Keep => {}
-            After::Save => {
-                let statement = handler.prepare(SAVE).await?;
-                handler
-                    .execute(&statement, &[&CLOSER, &due.signal, &due.key, &now])
-                    .await?;
-            }
+            After::Save => save(handler, due).await?,
             After::Reset => {
                 let statement = handler.prepare(RESET).await?;
                 handler.execute(&statement, &[&CLOSER]).await?;
@@ -259,4 +259,16 @@ impl Job for AccountLinkage {
         }
         Ok(changed)
     }
+
+    async fn cut_short(&self, handler: &mut Handler<'_>, last: &Candidate) -> Result<(), Error> {
+        save(handler, last).await
+    }
+}
+
+async fn save(handler: &mut Handler<'_>, last: &Candidate) -> Result<(), Error> {
+    let statement = handler.prepare(SAVE).await?;
+    handler
+        .execute(&statement, &[&CLOSER, &last.signal, &last.key, &now()?])
+        .await?;
+    Ok(())
 }
