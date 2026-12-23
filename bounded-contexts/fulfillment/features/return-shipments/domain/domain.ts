@@ -699,8 +699,8 @@ export const decideReturnShipment: AggregateDecider<ReturnShipmentState, ReturnS
       assert(state.remedyId !== null, "Return shipment must reference a remedy.");
       // A failure fact is only meaningful while a label is still being sought: once
       // a label is ready or voided, or the shipment has left the requested stage, a
-      // purchase failure cannot apply. Retried purchases record a fresh failure each
-      // time, so Support sees every actionable attempt.
+      // purchase failure cannot apply. The label workflow records a failed purchase
+      // once and does not buy again under its key.
       assert(
         state.status === "requested" && state.labelStatus !== "ready" && state.labelStatus !== "voided",
         "A return label purchase failure can only be recorded while the shipment is awaiting a label.",

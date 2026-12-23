@@ -1,0 +1,111 @@
+# Channels listing desired-state runner
+
+The opt-in `native-postgres` feature runs one leased pass, one leased recovery
+step or an operator's blocked-stream retry of the
+`channel-listing-desired-state-reaction` group (target Channels, revision 1). It
+has four subscriptions, in manifest order: Marketplace (60), Catalog (61),
+Inventory (62, version 2) and Channels (63), all under the group lease
+`projection-group:channels.channel-listing-desired-state-reaction` on the shared
+runner's `run_group_fenced`, `recover_group_fenced` and `retry_group_fenced`. Its
+settings are checked against the worker graph and `context.json`, and the
+incumbent's statements and decisions are pinned. The native host registers the
+group as `desired-state`, off unless a worker selects it, and serves it only with
+the commit wake decision for Channels. This crate has no grant, readiness,
+session or serving change.
+
+A fact that can change what a seller's channel should show either composes the
+listing on each of the seller's connections, or enqueues a reconciliation run of
+every listing it touches. A run composes a hundred listings for each of its own
+events, starts over when another fact arrives meanwhile, and ends complete or
+failed. A composition appends `channels.channel-listing.desired-state-changed` or
+`...publication-blocked` to the listing's link when it says something new, and a
+changed desired state becomes the next operation of the listing's outbound lane.
+Everything commits with the fact's checkpoint and ledger row. Nothing here
+contacts a channel: the outbound worker claims the operations.
+
+Both registered composition profiles (eBay and TCGplayer) keep the channel's own
+title, description, category, condition and attributes, so no mapping is read.
+
+## Grants
+
+- Marketplace, Catalog, Inventory and Channels sources: SELECT on the event store
+  and its position sequence.
+- Channels target:
+  - SELECT on `channels_connection_facts`,
+    `channels_connection_publication_settings`,
+    `channels_listing_publication_facts`, `channels_seller_availability_facts`,
+    `channels_inventory_item_facts`, `channels_inventory_hold_facts`,
+    `channels_catalog_item_category_facts`,
+    `channels_external_catalog_item_reference_facts`,
+    `channels_external_product_reference_facts`,
+    `channels_channel_listing_links` and `platform_policy_documents`.
+  - SELECT on three columns of `channels_ebay_seller_bindings` (`binding_id`,
+    `account_id`, `current_connection_id`), of `channels_ebay_seller_setup`
+    (`connection_id`, `account_id`, `setup_generation`) and four of
+    `channels_ebay_listing_checks` (`binding_id`, `connection_id`, `account_id`,
+    `state`). The rest of a binding holds the seller's encrypted identity, which
+    this group does not read.
+  - SELECT, INSERT and UPDATE on `channels_inventory_allocation_facts`,
+    `channel_outbound_lanes` and `channel_outbound_operations`.
+  - The event store's append grants, and the group's lease, checkpoint, ledger,
+    quarantine, generation and marker tables.
+
+## Differences from the incumbent
+
+- When a stream this group appends to moves between its read and the append, the
+  runner fails the pass and applies the fact again. The incumbent drops a refused
+  composition or enqueue without a trace, and quarantines a run whose own event
+  another writer beat.
+- A fact's work commits whole or not at all. The incumbent commits each append of
+  a run's page by itself, so an unfinished page keeps the listings it reached.
+  Here the page holds the link streams it wrote until it commits, a writer of one
+  of them waits for it, and a page that cannot finish within the pass deadline
+  is applied again from its start.
+- An eBay listing that is not linked yet stops before its other facts are read, so
+  a stored value the incumbent would refuse there does not quarantine the stream.
+- The channel's product reference, the mappings and the stored link row are not
+  read, because neither registered profile uses them.
+- The stock buffer policy is read in each fact's transaction. The incumbent may
+  use a value it cached earlier.
+- An id that is an array or an object, and a stored value of a type its column's
+  writer never writes, stall the member instead of being read as text.
+- A payload that is not an object stalls the member without writing, as the
+  incumbent's page read refuses it itself.
+- Recovery is the incumbent's `replay-only` rebuild over all four subscriptions.
+
+## Replay
+
+A replay enqueues a run again for each past fact, as the incumbent's does, and
+composes every listing those runs reach with today's facts. A listing whose
+desired state is unchanged appends nothing, and one that changed is offered to its
+channel. Confirm that the group's generation is `active` before cutover, because a
+missing row starts a replay.
+
+## Evidence and cutover
+
+`channel-desired-state-native-runner-parity.db.test.ts` runs the example binary
+against the incumbent's group runner on separate schemas of one disposable
+database. It compares every appended event with its stream, the outbound lanes
+and operations, the allocation facts, the four checkpoints, the ledger, the
+quarantine and the counts of every other table through:
+
+- a listing published, repriced, held, raised, sold out, taken off and put back
+- each setting and stored fact a composition reads, the stock buffer, and
+  partitions
+- an eBay listing before and after it is linked, and each reason its last scan
+  does not cover it
+- a TCGplayer row the seller already had, linked without an offer, which stops
+  once sold out unless the seller left it out. No listing the channel already
+  names needs a Catalog reference
+- a lane with operations that give way, one in flight and a newer one
+- runs of more than two pages, restarted runs and a run whose count is off
+- handback in both directions, the stalling payload, a replay, a refused fact of
+  each source with its retry, and a reset with a blocked stream that leaves both
+  rebuilds unfinished
+
+Commit wakes are proven by the shared runner's own tests, not by this spec.
+Cutover still needs the runbook's readiness fingerprint, a census of stored facts
+and a handback rehearsal, a check that no stream is blocked, and a timed pass over
+the largest seller's hundred listings while the outbound worker records outcomes
+on them. The census cannot judge an eBay listing: it stores no eBay binding or
+listing scan, so every linked one reports `provider-scope-not-current`.

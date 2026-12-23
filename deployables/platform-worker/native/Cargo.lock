@@ -543,6 +543,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-channels-desired-state-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chrono",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-channels-ebay-setup-runner"
 version = "0.1.0"
 dependencies = [
@@ -2102,6 +2115,7 @@ dependencies = [
  "chase-sets-channel-publication-facts-runner",
  "chase-sets-channel-tracking-writeback-runner",
  "chase-sets-channels-connection-runner",
+ "chase-sets-channels-desired-state-runner",
  "chase-sets-channels-ebay-setup-runner",
  "chase-sets-channels-observation-retry-runner",
  "chase-sets-channels-sync-run-runner",
