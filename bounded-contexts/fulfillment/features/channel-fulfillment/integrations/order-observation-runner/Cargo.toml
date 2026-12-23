@@ -1,0 +1,25 @@
+[package]
+name = "chase-sets-fulfillment-order-observation-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = ["chase-sets-projection-runner/native-postgres", "chase-sets-fulfillment-channel-record-runner/native-postgres", "dep:tokio", "dep:tokio-postgres", "dep:url"]
+
+[dependencies]
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+chase-sets-fulfillment-channel-record-runner = { path = "../../read-model/channel-record-runner" }
+base64 = "0.22"
+ryu-js = "1"
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit. A split
+# snapshot is hashed as its text, so its members keep the order they are stored in.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+sha2 = "0.11"
+tokio = { version = "1", features = ["rt", "macros", "time"], optional = true }
+tokio-postgres = { version = "0.7", optional = true }
+url = { version = "2", optional = true }
+
+[[example]]
+name = "fulfillment_order_observation_runner_parity"
+required-features = ["native-postgres"]

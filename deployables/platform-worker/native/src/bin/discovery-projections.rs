@@ -1188,9 +1188,7 @@ async fn host() -> Result<(), ()> {
     if !chase_sets_projection_runner::postgres::append::commit_wakes(config.commit_wakes()) {
         return Err(());
     }
-    if let Some((context, endpoint)) = config.terminals()
-        && !chase_sets_projection_runner::postgres::predicate::terminals(context, endpoint)
-    {
+    if !chase_sets_projection_runner::postgres::contexts::keep(config.further().ok_or(())?) {
         return Err(());
     }
     let mut paths = vec![path];

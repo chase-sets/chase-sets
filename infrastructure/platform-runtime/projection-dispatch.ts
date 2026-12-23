@@ -39,10 +39,11 @@ export type ProjectionBinding = Readonly<{
    */
   handlerKind?: "projection" | "reaction";
   /**
-   * The context whose request terminals the host settles on a session of their
-   * own, when it is neither the source nor the target. The host attests it.
+   * The contexts the host opens further sessions on, one at a time: the one whose
+   * request terminals it settles, and those its handler reads. None is the source
+   * or the target, and the host attests each after them, in this order.
    */
-  terminalsContextName?: string;
+  furtherContextNames?: readonly string[];
 }>;
 
 /**

@@ -14,9 +14,10 @@
  * that is a reaction declares `reaction`, and one whose handlers also append
  * events to its target declares `signals`; the host of either also takes the
  * worker's decision whether those appends notify the wake relay. A single-source
- * group whose runner settles requests on a database it neither reads nor writes
- * otherwise names that context in `terminalsContextName`; its host binds and
- * attests it, and opens one more session while it settles.
+ * group whose runner opens sessions on other databases names their contexts in
+ * `furtherContextNames`, in the order the host's registry holds them: first the
+ * one whose request terminals its writes settle, then those its handler reads.
+ * Its host binds and attests each, and opens one more session at a time for them.
  */
 export const NATIVE_SHARED_GROUPS = Object.freeze({
   allocation: Object.freeze({
@@ -413,7 +414,7 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "inventory",
     projectionName: "inventory-order-reservation-workflow",
     sourceContextName: "ordering",
-    terminalsContextName: "marketplace",
+    furtherContextNames: Object.freeze(["marketplace"] as const),
     signals: true,
   }),
   // Signals: an order that is ready creates its shipment, and a cancelled one cancels it.
@@ -1165,10 +1166,10 @@ export function sharedGroupAppends(name: NativeSharedGroupName) {
   return sharedGroupReacts(name) || "signals" in NATIVE_SHARED_GROUPS[name];
 }
 
-/** The context whose request terminals a registered group settles on a session of their own, if it does. */
-export function sharedGroupTerminals(name: NativeSharedGroupName): string | undefined {
+/** The contexts a registered group's host opens further sessions on, one at a time. */
+export function sharedGroupFurtherContexts(name: NativeSharedGroupName): readonly string[] {
   const group: NativeSharedGroup = NATIVE_SHARED_GROUPS[name];
-  return "terminalsContextName" in group ? group.terminalsContextName : undefined;
+  return "furtherContextNames" in group ? group.furtherContextNames : [];
 }
 
 /** The host's environment variable for whether a group's appends notify the wake relay, `on` or `off`. */
@@ -1208,11 +1209,10 @@ const BASE_CONTEXTS: readonly string[] = ["catalog", "discovery", "control"];
 export function hostContexts(picker: boolean, groups: readonly NativeSharedGroupName[]): string[] {
   const contexts: string[] = picker ? ["collections"] : [];
   for (const name of groups) {
-    const terminals = sharedGroupTerminals(name);
     for (const context of [
       ...sharedGroupSources(name),
       NATIVE_SHARED_GROUPS[name].targetContextName,
-      ...(terminals === undefined ? [] : [terminals]),
+      ...sharedGroupFurtherContexts(name),
     ]) {
       if (!BASE_CONTEXTS.includes(context) && !contexts.includes(context)) contexts.push(context);
     }

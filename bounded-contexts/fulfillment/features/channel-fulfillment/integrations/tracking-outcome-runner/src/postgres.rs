@@ -55,30 +55,6 @@ fn stopped(stop: Stop) -> Error {
 /// The tenant and account a stored fact of the package keeps.
 const KEPT: &str = "SELECT tenant_id, for_account_id FROM event_store_events WHERE event_id = $1";
 
-/// Whether the event store's own read of the package's stream would fail.
-const UNREADABLE: &str = "SELECT EXISTS (SELECT FROM event_store_events WHERE stream_id = $1 \
-    AND (jsonb_typeof(payload) <> 'object' OR jsonb_typeof(metadata) NOT IN ('object', 'null')))";
-
-/// The package's whole stream. The incumbent calls a read that fails transient,
-/// so its group retries the fact, and lets a gap in the versions quarantine.
-async fn package(handler: &Handler<'_>, stream: &str) -> Result<Vec<Fact>, Error> {
-    let history = handler.target_stream(stream).await;
-    if !matches!(history, Err(Error::Handler)) {
-        return history;
-    }
-    let unreadable = async {
-        let statement = handler.prepare(UNREADABLE).await?;
-        let rows = handler.query(&statement, &[&stream]).await?;
-        let row = rows.first().ok_or(Error::State)?;
-        row.try_get::<_, bool>(0).map_err(|_| Error::State)
-    };
-    match unreadable.await {
-        Ok(false) => history,
-        // Also when the database refused the read, and so this one.
-        _ => Err(Error::Source),
-    }
-}
-
 /// Public so the host's registry reads that this group signals.
 pub struct TrackingOutcome;
 impl Projection for TrackingOutcome {
@@ -94,7 +70,7 @@ impl Projection for TrackingOutcome {
             return Ok(());
         };
         let stream = stream(report).map_err(stopped)?;
-        let history = package(handler, &stream).await?;
+        let history = handler.stored_stream(&stream).await?;
         let Some(outcome) = decide(&history, report).map_err(stopped)? else {
             return Ok(());
         };

@@ -59,10 +59,10 @@ import {
   sharedGroupIndexingVariable,
   sharedGroupMemberCascadeBudget,
   sharedGroupAppends,
+  sharedGroupFurtherContexts,
   sharedGroupReacts,
   sharedGroupReadsIndexing,
   sharedGroupSources,
-  sharedGroupTerminals,
   sharedGroupWakesVariable,
   type NativeSharedGroupName,
 } from "../src/native-shared-groups";
@@ -1214,11 +1214,18 @@ describe("Discovery category host configuration", () => {
       ["order-reserve", "NATIVE_HOST_ORDER_RESERVE", ""],
       ["order-source", "NATIVE_HOST_ORDER_SOURCE", ""],
       ["fraud-hold", "NATIVE_HOST_FRAUD_HOLD", ""],
+      ["channel-order", "NATIVE_HOST_CHANNEL_ORDER", ""],
     ] as const) {
       const { projectionName, sourceContextName, targetContextName } = NATIVE_SHARED_GROUPS[name];
-      // The context whose request terminals its runner settles on a session of their own.
-      const terminals = sharedGroupTerminals(name);
-      expect(terminals).toBe(name === "order-reserve" ? "marketplace" : undefined);
+      // The contexts its runner opens further sessions on: request terminals to settle, or tables to read.
+      const further = sharedGroupFurtherContexts(name);
+      expect(further).toEqual(
+        name === "order-reserve"
+          ? ["marketplace"]
+          : name === "channel-order"
+            ? ["ordering", "catalog", "inventory"]
+            : [],
+      );
       const runners = graph(targetContextName).runners.filter((r) => r.projectionName === projectionName);
       expect(runners).toHaveLength(1);
       const runner = runners[0]!;
@@ -1234,12 +1241,12 @@ describe("Discovery category host configuration", () => {
         order: runner.order as number,
         eventTypes: Object.freeze([...runner.eventTypes]),
         ...(Array.isArray(runner.streamPrefixes) ? { streamPrefixes: runner.streamPrefixes } : {}),
-        ...(terminals === undefined ? {} : { terminalsContextName: terminals }),
+        ...(further.length ? { furtherContextNames: further } : {}),
       });
       expect(sharedGroupBinding([categoryGroup(), projectionGroup(b)], name)).toEqual(b);
       const read = [sourceContextName, targetContextName];
       const contexts = Object.fromEntries(
-        [...read, ...(terminals === undefined ? [] : [terminals])].map((c) => [
+        [...read, ...further].map((c) => [
           c,
           url(`cs_production_${identifier(c)}`, `chase_sets_production_${identifier(c)}`),
         ]),
@@ -1261,9 +1268,9 @@ describe("Discovery category host configuration", () => {
       expect(environment(true)).toMatchObject({
         [variable + "_SOCKET"]: "/tmp/x/group-0.sock",
         [variable + "_WAKES"]: "on",
-        ...(terminals === undefined
-          ? {}
-          : { [`DISCOVERY_CATEGORY_${contextEnvironmentToken(terminals)}_ROLE`]: targets[terminals]!.database.role }),
+        ...Object.fromEntries(
+          further.map((c) => [`DISCOVERY_CATEGORY_${contextEnvironmentToken(c)}_ROLE`, targets[c]!.database.role]),
+        ),
       });
       expect(environment(false)[variable + "_WAKES"]).toBe("off");
       expect(asked).toEqual([targetContextName, targetContextName]);
@@ -1275,13 +1282,17 @@ describe("Discovery category host configuration", () => {
         [sourceContextName]: named(sourceContextName),
         [targetContextName]: named(targetContextName),
       };
-      if (terminals !== undefined) {
-        // The host is never trusted with a terminals database the worker did not configure, or one named twice.
-        const refused = { build: "build-1", databases: { ...databases, [terminals]: named(terminals) } };
+      const all = { ...databases, ...Object.fromEntries(further.map((c) => [c, named(c)])) };
+      if (further.length) {
+        // The host is never trusted with a further database the worker did not configure, or one named twice.
         expect(() => categoryHostFingerprint({ build: "build-1", binding: b, databases })).toThrow("unavailable");
-        for (const context of [sourceContextName, targetContextName, "discovery", "control"])
+        for (const context of [sourceContextName, targetContextName, "discovery", "control", further[0]!])
           expect(() =>
-            categoryHostFingerprint({ ...refused, binding: { ...b, terminalsContextName: context } }),
+            categoryHostFingerprint({
+              build: "build-1",
+              binding: { ...b, furtherContextNames: [...further, context] },
+              databases: all,
+            }),
           ).toThrow("unavailable");
       }
       // Byte for byte the line the native host attests for these bindings (its signalling test).
@@ -1289,14 +1300,14 @@ describe("Discovery category host configuration", () => {
         categoryHostFingerprint({
           build: "build-1",
           binding: b,
-          databases: { ...databases, ...(terminals === undefined ? {} : { [terminals]: named(terminals) }) },
+          databases: all,
         }),
       ).toBe(
         `fingerprint v1 build=build-1 source=${sourceContextName} target=${targetContextName} ` +
           `subscription=${b.subscriptionName}@${b.subscriptionVersion} projection=${projectionName}@1 checkpoint=${b.checkpointKey} ` +
           `lease=projection-group:${targetContextName}.${projectionName} events=${[...b.eventTypes].sort().join(",")} ${streams}` +
           [...new Set(read)].map(bound).join("") +
-          (terminals === undefined ? "" : bound(terminals)) +
+          further.map(bound).join("") +
           "control=control_db.control.control_role@localhost:5433\n",
       );
     }

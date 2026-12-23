@@ -10,6 +10,7 @@ import {
   hostContexts,
   isMultiSourceGroup,
   sharedGroupCascadeBudget,
+  sharedGroupFurtherContexts,
   sharedGroupMemberCascadeBudget,
   isNativeSharedGroupName,
   NATIVE_SHARED_GROUPS,
@@ -19,7 +20,6 @@ import {
   sharedGroupReadsIndexing,
   sharedGroupSocketVariable,
   sharedGroupSources,
-  sharedGroupTerminals,
   sharedGroupWakesVariable,
   type NativeSharedGroupName,
 } from "./native-shared-groups";
@@ -189,7 +189,7 @@ export function sharedGroupBinding(
   const source = sources.length === 1 ? sources[0] : undefined;
   const cascadeBudget = sharedGroupCascadeBudget(name);
   const reacts = sharedGroupReacts(name);
-  const terminals = sharedGroupTerminals(name);
+  const further = sharedGroupFurtherContexts(name);
   const found = projectionGroups.filter(
     (group) =>
       group.targetContextName === registered.targetContextName && group.projectionName === registered.projectionName,
@@ -223,7 +223,7 @@ export function sharedGroupBinding(
     eventTypes: Object.freeze([...subscription.eventTypes]),
     ...(subscription.streamPrefixes ? { streamPrefixes: Object.freeze([...subscription.streamPrefixes]) } : {}),
     ...(reacts ? { handlerKind: "reaction" as const } : {}),
-    ...(terminals === undefined ? {} : { terminalsContextName: terminals }),
+    ...(further.length ? { furtherContextNames: further } : {}),
   });
 }
 

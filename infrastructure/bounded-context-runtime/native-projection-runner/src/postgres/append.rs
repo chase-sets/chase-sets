@@ -40,6 +40,8 @@ const RANDOM: &str = "SELECT gen_random_uuid()::text FROM generate_series(1, $1:
 const INSERT: &str = "INSERT INTO event_store_events (event_id, stream_id, stream_version, tenant_id, stream_context_name, stream_category, event_type, payload, metadata, occurred_at, recorded_at, performed_by_user_id, for_account_id, trace_id, span_id, parent_span_id, trace_state) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text::jsonb, $17::text::jsonb, COALESCE($16::text, $9::text)::timestamptz, $9::text::timestamptz, $10, $11, $12, $13, $14, $15) RETURNING global_position";
 const MOVE_HEAD: &str = "UPDATE event_store_streams SET current_version = $2, updated_at = $3::text::timestamptz WHERE stream_id = $1";
 const STAMPED: &str = "SELECT event_type, for_account_id, metadata FROM event_store_events WHERE stream_id = $1 AND starts_with(event_id, $2) ORDER BY stream_version";
+/// Whether the event store's own read of a stream would fail.
+const UNREADABLE: &str = "SELECT EXISTS (SELECT FROM event_store_events WHERE stream_id = $1 AND (jsonb_typeof(payload) <> 'object' OR jsonb_typeof(metadata) NOT IN ('object', 'null')))";
 const NOTIFY: &str = "SELECT pg_notify('platform_event_store_commits', $1)";
 
 static COMMIT_WAKES: OnceLock<Vec<String>> = OnceLock::new();
@@ -117,6 +119,26 @@ impl Handler<'_> {
                 next_version(&history)?;
                 return Ok(history);
             }
+        }
+    }
+
+    /// `target_stream` for a handler that calls a read that fails transient, so
+    /// its group retries the fact, and lets only a gap in the versions
+    /// quarantine.
+    pub async fn stored_stream(&self, stream: &str) -> Result<Vec<Fact>, Error> {
+        let history = self.target_stream(stream).await;
+        if !matches!(history, Err(Error::Handler)) {
+            return history;
+        }
+        let unreadable = async {
+            let rows = self.rows(UNREADABLE, &[&stream]).await?;
+            let row = rows.first().ok_or(Error::State)?;
+            row.try_get::<_, bool>(0).map_err(|_| Error::State)
+        };
+        match unreadable.await {
+            Ok(false) => history,
+            // Also when the database refused the read, and so this one.
+            _ => Err(Error::Source),
         }
     }
 
