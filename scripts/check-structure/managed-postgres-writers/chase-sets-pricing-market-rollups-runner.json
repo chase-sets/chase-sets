@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/pricing/features/market-rollups/read-model/market-rollups-runner",
+  "holds": "Runs Pricing's market rollups closer as a leased scheduled job, which derives daily rollups, platform days, today's market states and product aggregates from the Trades Tape and the listing and offer inputs, and drains the days queued to be derived again.",
+  "manifest": "0000000000000000000000000000000000000000000000000000000000000000",
+  "consumers": {
+    "examples/pricing_market_rollups_runner_parity.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/lib.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/postgres.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/tests.rs": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

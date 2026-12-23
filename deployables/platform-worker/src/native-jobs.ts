@@ -59,6 +59,11 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "settlement",
     intervalKey: "settlementAccountLinkageCloserIntervalMs",
   }),
+  // Pricing: derives daily rollups, market states and product aggregates from the Trades Tape.
+  "pricing.market-rollups-closer": Object.freeze({
+    targetContextName: "pricing",
+    intervalKey: "marketRollupsCloserIntervalMs",
+  }),
 } as const);
 
 export type NativeJobName = keyof typeof NATIVE_JOBS;
