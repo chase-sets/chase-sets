@@ -17,5 +17,5 @@ tokio = { version = "1", features = ["rt", "macros", "time"], optional = true }
 url = { version = "2", optional = true }
 
 [[example]]
-name = "fulfillment_fraud_source_runner_parity"
+name = "fulfillment_source_runners_parity"
 required-features = ["native-postgres"]

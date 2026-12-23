@@ -1,11 +1,12 @@
-//! Marked loopback fixture only. Never return connection fields, payloads or diagnostics.
-use chase_sets_fulfillment_order_source_runner::postgres::*;
+//! Both source runners' passes. Marked loopback fixture only. Never return connection fields, payloads or diagnostics.
+use chase_sets_fulfillment_fraud_source_runner::postgres::{self as fraud, *};
+use chase_sets_fulfillment_order_source_runner::postgres as orders;
 use chase_sets_projection_runner::postgres::append::commit_wakes;
 use serde_json::Value;
 use std::io::{self, Read, Write};
 use url::Url;
 
-const DB: &str = "fulfillment_order_source_runner_parity";
+const DB: &str = "fulfillment_source_runners_parity";
 fn endpoint<'a>(
     v: &'a Value,
     key: &str,
@@ -17,7 +18,7 @@ fn endpoint<'a>(
     let parsed = Url::parse(login).ok()?;
     if parsed.host_str() != Some("localhost")
         || !matches!(parsed.port(), Some(p) if p > 0 && p != 5432)
-        || parsed.path() != "/fulfillment_order_source_runner_parity"
+        || parsed.path() != "/fulfillment_source_runners_parity"
         || parsed.username() != role
     {
         return None;
@@ -35,40 +36,50 @@ async fn probe(data: Value) -> Option<String> {
     if marker.len() != 64 || !marker.bytes().all(|v| v.is_ascii_hexdigit()) {
         return None;
     }
-    let comment = format!("fulfillment-order-source-runner-parity:{marker}");
+    let comment = format!("fulfillment-source-runners-parity:{marker}");
     let endpoints = || {
         Some(Endpoints {
             source: endpoint(
                 &data,
                 "source",
-                "fulfillment_order_source_events",
-                "fulfillment_order_source_source_reader",
+                "fulfillment_sources_events",
+                "fulfillment_sources_source_reader",
                 &comment,
             )?,
             target: endpoint(
                 &data,
                 "target",
-                "fulfillment_order_source_native",
-                "fulfillment_order_source_target_writer",
+                "fulfillment_sources_native",
+                "fulfillment_sources_target_writer",
                 &comment,
             )?,
             control: endpoint(
                 &data,
                 "control",
-                "fulfillment_order_source_control",
-                "fulfillment_order_source_lease_writer",
+                "fulfillment_sources_control",
+                "fulfillment_sources_lease_writer",
                 &comment,
             )?,
         })
     };
-    let owner = "fulfillment-order-source-native";
+    let group = data.get("group")?.as_str()?;
+    if !["orders", "fraud"].contains(&group) {
+        return None;
+    }
+    let of_orders = group == "orders";
+    let owner = "fulfillment-sources-native";
     if data.get("wakes").and_then(Value::as_bool) == Some(true)
         && !commit_wakes(vec!["fulfillment".into()])
     {
         return None;
     }
     if let Some(stream) = data.get("retry").and_then(Value::as_str) {
-        let receipt = match retry_fenced(endpoints()?, owner, stream).await {
+        let retried = if of_orders {
+            orders::retry_fenced(endpoints()?, owner, stream).await
+        } else {
+            fraud::retry_fenced(endpoints()?, owner, stream).await
+        };
+        let receipt = match retried {
             Ok(None) => "contended",
             Ok(Some(Retried { retry, .. })) => match retry.state {
                 BlockedStreamRetryState::Resolved => "resolved",
@@ -85,7 +96,12 @@ async fn probe(data: Value) -> Option<String> {
         _ => None,
     };
     if let Some(request) = request {
-        let receipt = match recover_fenced(endpoints()?, owner, request).await {
+        let recovered = if of_orders {
+            orders::recover_fenced(endpoints()?, owner, request).await
+        } else {
+            fraud::recover_fenced(endpoints()?, owner, request).await
+        };
+        let receipt = match recovered {
             Ok(None) => "contended",
             Ok(Some(Recovered { step, .. })) => match step {
                 Recovery::Current => "current",
@@ -99,7 +115,12 @@ async fn probe(data: Value) -> Option<String> {
         };
         return Some(receipt.into());
     }
-    Some(match run_once(endpoints()?, owner).await {
+    let applied = if of_orders {
+        orders::run_once(endpoints()?, owner).await
+    } else {
+        fraud::run_once(endpoints()?, owner).await
+    };
+    Some(match applied {
         Ok(Receipt::Contended) => "contended".into(),
         Ok(Receipt::Applied {
             checkpoint,
