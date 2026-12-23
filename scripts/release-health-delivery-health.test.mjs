@@ -20,6 +20,7 @@ import {
   readBoundedQualificationArchive,
   readQualificationArchive,
   readStagingAdvisoryArchive,
+  renderSliIssue,
   renderSliMarker,
   unzipJsonEntries,
   validateEphemeralVerificationRecord,
@@ -33,6 +34,7 @@ import {
   resolveMergeQualificationTerminalReplay,
 } from "./merge-qualification.mjs";
 import { SUBCOMMANDS } from "./ops.mjs";
+import { renderCircuitMarker } from "./release-health-merge-group-failure-signatures.mjs";
 import { classifyDeploymentRootCause } from "./platform-deploy-incident.mjs";
 import { buildReleaseHealthReport } from "./release-health-report.mjs";
 import { parse } from "yaml";
@@ -1518,13 +1520,13 @@ describe("canonical advisory collection", () => {
       mutate(mixed);
       const malformed = qualifiedHealth(mixed);
       expect(malformed.record.completeness.reasons).toEqual([reason]);
-      expect(malformed.record.slis.every((sli) => sli.status === "insufficient-data")).toBe(true);
+      expect(malformed.record.slis).toEqual(withWholeReportTargetsSuppressed(qualifiedLegacy.record.slis));
       restore(mixed);
       expect(qualifiedHealth(mixed).record.slis).toEqual(qualifiedLegacy.record.slis);
     }
     const malformed = health(invalid.record.qualification);
     expect(malformed.record.completeness.reasons).toEqual(["qualification:5000/1:invalid"]);
-    expect(malformed.record.slis.every((sli) => sli.status === "insufficient-data")).toBe(true);
+    expect(malformed.record.slis).toEqual(withWholeReportTargetsSuppressed(legacy.record.slis));
     expect(JSON.stringify(invalid)).not.toContain("PRIVATE_SECRET_MARKER");
     expect(health(valid.record.qualification).record.slis).toEqual(legacy.record.slis);
   });
@@ -1550,7 +1552,7 @@ describe("canonical advisory collection", () => {
     mixed.stagingEvidence.push(malformed);
     const refused = health(mixed);
     expect(refused.record.completeness.reasons).toEqual(["qualification:record-invalid"]);
-    expect(refused.record.slis.every((sli) => sli.status === "insufficient-data")).toBe(true);
+    expect(refused.record.slis).toEqual(withWholeReportTargetsSuppressed(baseline.record.slis));
     expect(JSON.stringify(refused)).not.toContain("PRIVATE_SECRET_MARKER");
     mixed.stagingEvidence.pop();
     expect(health(mixed).record.slis).toEqual(baseline.record.slis);
@@ -2013,6 +2015,11 @@ describe("canonical advisory collection", () => {
             } else response = await fixture.fetchImpl(input, request);
             if (path.endsWith("/workflows/platform-pr.yml/runs") && defect !== "unknown-quota")
               response.headers.set("x-ratelimit-remaining", defect === "no-quota" ? "50" : "1000");
+            // Search has its own, much smaller quota and must not stand in for the core one.
+            if (path === "/search/issues") {
+              response.headers.set("x-ratelimit-remaining", "27");
+              response.headers.set("x-ratelimit-resource", "search");
+            }
             return response;
           },
         },
@@ -2530,20 +2537,13 @@ describe("first-attempt workflow success", () => {
                 : path.includes("/actions/workflows/")
                   ? { total_count: 0, workflow_runs: [] }
                   : path === "/search/issues"
-                    ? {
-                        total_count: 1,
-                        items: [
-                          {
-                            id: 2001,
-                            number: 2001,
-                            state: "open",
-                            body: renderSliMarker({
-                              sli: "pull-request-ci-success",
-                              schemaVersion: "delivery-health-sli/v1",
-                            }),
-                          },
-                        ],
-                      }
+                    ? /delivery-health-sli\/v1|\[Delivery health\]/.test(new URL(url).searchParams.get("q"))
+                      ? {
+                          total_count: 1,
+                          incomplete_results: false,
+                          items: [canonicalSliIssue("pull-request-ci-success", 2001)],
+                        }
+                      : { total_count: 0, incomplete_results: false, items: [] }
                     : path.includes("/jobs")
                       ? { total_count: 0, jobs: [] }
                       : path.includes("/contents/")
@@ -2793,6 +2793,60 @@ describe("GitHub collection conventions", () => {
     expect(result.record.windows.rolling7d.prs.created).toBe(8);
     expect(result.record.windows.rolling7d.prs.nonGeneratedChurn.p50).toBe(12);
     expect(result.record.windows.rolling7d.prs.creationToReadySeconds.p50).toBe(3600);
+  });
+
+  it.each([
+    ["breaching", "breaching", 7200, 10, "complete"],
+    ["passing", "passing", 600, 10, "complete"],
+    ["below minimum", "insufficient-data", 7200, 9, "complete"],
+    ["missing merge timestamp", "insufficient-data", null, 9, "partial"],
+    ["incomplete history", "insufficient-data", null, 0, "partial"],
+  ])("uses only the core merge history for the %s case", async (scenario, status, value, sample, completeness) => {
+    const pulls = Array.from({ length: scenario === "below minimum" ? 9 : 10 }, (_, index) => ({
+      number: index + 1,
+      state: "MERGED",
+      createdAt: scenario === "passing" ? "2026-07-14T11:50:00Z" : "2026-07-14T10:00:00Z",
+      mergedAt: "2026-07-14T12:00:00Z",
+      updatedAt: index === 0 ? "2026-07-22T12:00:00Z" : "2026-07-20T12:00:00Z",
+    }));
+    if (scenario === "missing merge timestamp") pulls[0].mergedAt = null;
+    const client = {
+      jsonPage: fixtureJsonPage,
+      json: async (path) => {
+        if (path === "https://api.github.com/graphql") {
+          return {
+            data: {
+              search: {
+                issueCount: pulls.length + (scenario === "incomplete history" ? 1 : 0),
+                pageInfo: { hasNextPage: false, endCursor: null },
+                nodes: pulls,
+              },
+            },
+          };
+        }
+        if (path.startsWith("/pulls/")) throw new Error("PR enrichment unavailable");
+        if (path.includes("/workflows/")) return { total_count: 0, workflow_runs: [] };
+        return {};
+      },
+      paginate: async () => [],
+      status: () => ({ truncated: [], errors: [] }),
+    };
+    const { record } = await collectDeliveryHealth(
+      {
+        repository: qualificationRepository,
+        checkedAt: qualificationCheckedAt,
+        publicationMode: "hourly",
+        updateIssues: false,
+        fetchImpl: async () => new Response("{}"),
+      },
+      { policy, client },
+    );
+    const sli = record.slis.find(({ id }) => id === "creation-to-merge-p90");
+    expect(record.completeness.status).toBe("partial");
+    if (completeness === "complete")
+      expect(record.completeness.reasons).toContain("truncated:pull-request-nested-data");
+    expect(sli).toMatchObject({ status, ...(value === null ? {} : { value }), sample });
+    expect(renderSliIssue(record, sli)).toContain(`Completeness: ${completeness}`);
   });
 
   it("paginates beyond one API page and reports the observed rate limit", async () => {
@@ -3152,6 +3206,7 @@ describe("delivery-health/v1", () => {
 
   it("separates workflow events and release stages with explicit denominators", () => {
     const source = representativeSource();
+    source.mutationCircuitReasons = [];
     const result = buildDeliveryHealth({
       checkedAt: "2026-07-18T12:00:00.000Z",
       publicationMode: "hourly",
@@ -3327,6 +3382,7 @@ describe("delivery-health/v1", () => {
   it("treats a complete empty mutation-circuit set as passing", () => {
     const source = representativeSource();
     source.circuits = [];
+    source.mutationCircuitReasons = [];
     const record = buildDeliveryHealth({
       checkedAt: "2026-07-18T12:00:00.000Z",
       publicationMode: "hourly",
@@ -3337,6 +3393,16 @@ describe("delivery-health/v1", () => {
     }).record;
     expect(record.slis).toContainEqual(
       expect.objectContaining({ id: "open-mutation-circuit", value: 0, sample: 0, status: "passing" }),
+    );
+    delete source.mutationCircuitReasons;
+    const withoutReceipt = buildDeliveryHealth({
+      checkedAt: "2026-07-18T12:00:00.000Z",
+      repository: "chase-sets/chase-sets",
+      policy,
+      source,
+    }).record;
+    expect(withoutReceipt.slis).toContainEqual(
+      expect.objectContaining({ id: "open-mutation-circuit", value: null, status: "insufficient-data" }),
     );
   });
 
@@ -3411,6 +3477,67 @@ describe("delivery-health/v1", () => {
     expect(record.completeness.reasons).toContain("truncated:workflow:platform-pr.yml");
     expect(record.completeness.reasons).toContain("truncated:pull-request-nested-data");
     expect(record.slis.every((sli) => sli.status === "insufficient-data")).toBe(true);
+  });
+
+  it.each([
+    ["PR file enrichment", { truncated: ["pull-files:9904"] }, []],
+    ["PR workflow history", { truncated: ["workflow:platform-pr.yml"] }, ["platformPr"]],
+    ["PR workflow request", { failed: ["platform-pr-runs"] }, ["platformPr"]],
+    ["deploy workflow history", { truncated: ["workflow:platform-production.yml"] }, ["actualReleases"]],
+    ["deploy workflow request", { failed: ["platform-deploy-runs"] }, ["actualReleases"]],
+    ["collection deadline", { failed: ["collection-deadline"] }, ["platformPr", "actualReleases"]],
+    ["release with an unknown scope, before the last-N window", { gap: "scope", startedAt: iso(600) }, []],
+    [
+      "release with an unknown scope, inside the last-N window",
+      { gap: "scope", startedAt: iso(48) },
+      ["actualReleases"],
+    ],
+    ["release with an unknown scope and no attempt start", { gap: "scope", startedAt: null }, ["actualReleases"]],
+    ["release without its record, before the last-N window", { gap: "record", startedAt: iso(600) }, []],
+    ["release without its record, inside the last-N window", { gap: "record", startedAt: iso(48) }, ["actualReleases"]],
+    ["unread jobs before the last-N window", { gap: "jobs", startedAt: iso(600) }, []],
+    ["unread jobs inside the last-N window", { gap: "jobs", startedAt: iso(48) }, ["actualReleases"]],
+    ["unread artifacts inside the last-N window", { gap: "artifacts", startedAt: iso(48) }, ["actualReleases"]],
+    ["unread artifacts of a verification run", { artifactRunId: 500 }, []],
+    ["old gap while the last-N window is short", { gap: "scope", startedAt: iso(600), lastN: 20 }, ["actualReleases"]],
+  ])("suppresses only the targets that read the incomplete evidence: %s", (_label, control, partial) => {
+    const source = representativeSource();
+    source.sourceFailures = (control.failed ?? []).map((entry) => ({ source: entry, error: "refused" }));
+    if (control.gap) {
+      source.deployRuns.push(
+        deployRun(450, "success", {
+          run_attempt: control.startedAt ? 1 : 2,
+          run_started_at: control.startedAt,
+          head_branch: control.gap === "scope" ? "synthetic-untrusted" : "main",
+          jobs: control.gap === "jobs" ? [] : [stageJob("Deploy Production", "success", 0)],
+          releaseArtifacts: control.gap === "record" ? [] : [releaseRecord("success")],
+        }),
+      );
+      if (control.gap === "jobs") source.sourceFailures.push({ source: "jobs:450", error: "refused" });
+      if (control.gap === "artifacts") source.artifactFailures.push({ runId: 450, error: "refused" });
+    }
+    if (control.artifactRunId) source.artifactFailures.push({ runId: control.artifactRunId, error: "refused" });
+    const { record, markdown } = buildDeliveryHealth({
+      checkedAt: "2026-07-18T12:00:00.000Z",
+      repository: "chase-sets/chase-sets",
+      // The fixture holds eleven actual releases, so ten fills the window.
+      policy: { ...policy, windows: { ...policy.windows, lastN: control.lastN ?? 10 } },
+      source,
+      apiStatus: { truncated: control.truncated ?? [] },
+    });
+    expect(record.completeness.status).toBe("partial");
+    for (const [evidence, label, ids] of [
+      ["platformPr", "PR workflow", ["pull-request-ci-success", "merge-group-success"]],
+      ["actualReleases", "last-N release", ["actual-release-success"]],
+    ]) {
+      const complete = !partial.includes(evidence);
+      expect(record.completeness[evidence].status, evidence).toBe(complete ? "complete" : "partial");
+      expect(markdown.includes(`Incomplete ${label} evidence`)).toBe(!complete);
+      for (const target of record.slis.filter(({ id }) => ids.includes(id))) {
+        expect(target.sample, target.id).toBeGreaterThanOrEqual(target.target.minimumSample);
+        expect(target.status === "insufficient-data", target.id).toBe(!complete);
+      }
+    }
   });
 
   it("keeps the artifact support-safe and never copies logs or pull request titles", () => {
@@ -3630,7 +3757,82 @@ describe("ephemeral verification release assurance", () => {
 
     const omitted = await collect(false);
     expect(omitted.record.completeness.reasons).toContain("missing-ephemeral-evidence:900");
-    expect(omitted.record.slis.every((sli) => sli.status === "insufficient-data")).toBe(true);
+    expect(omitted.record.slis.find((sli) => sli.id === "ephemeral-verification-success")?.status).toBe(
+      "insufficient-data",
+    );
+    expect(omitted.record.slis.find((sli) => sli.id === "open-mutation-circuit")?.status).toBe("passing");
+  });
+
+  it.each([
+    ["old valid hold", "valid", "breaching"],
+    ["malformed mutation marker", "malformed", "insufficient-data"],
+    ["marker missing from the body search", "missing", "insufficient-data"],
+    ["known open circuit absent from title results", "missing-title-hit", "insufficient-data"],
+    ["circuit search refused", "refused", "insufficient-data"],
+    ["open-circuit title search refused", "title-refused", "insufficient-data"],
+    ["source interval changed between searches", "changed", "insufficient-data"],
+    ["unknown state in a valid marker", "unknown", "insufficient-data"],
+    ["two markers on a candidate", "duplicate-marker", "insufficient-data"],
+    ["closed non-mutation history and documentation", "history", "passing"],
+  ])("evaluates mutation circuit evidence separately: %s", async (_label, scenario, expected) => {
+    const valid = {
+      number: 9010,
+      title: "[Delivery circuit] production: Deploy / Apply [0123456789ab]",
+      state: "open",
+      updated_at: "2026-07-16T09:00:00.000Z",
+      body: renderCircuitMarker({
+        schemaVersion: "delivery-failure-signature/v1",
+        lane: "production",
+        state: scenario === "unknown" ? "unrecognized" : "holding",
+        firstObservedAt: "2026-07-16T09:00:00.000Z",
+      }),
+    };
+    if (scenario === "duplicate-marker") valid.body += valid.body;
+    const malformed = { ...valid, body: "<!-- delivery-failure-signature/v1 {invalid} -->" };
+    const history = [
+      {
+        ...malformed,
+        state: "closed",
+        title: "[Delivery circuit] merge-group: E2E / Run [0123456789ab]",
+      },
+      { ...valid, number: 9011, title: "Circuit documentation", body: "Mentions delivery-failure-signature/v1." },
+    ];
+    const client = collectorClient({ archive: undefined, withArtifact: false });
+    const paginate = client.paginate;
+    client.paginate = async (path, select, paging) => {
+      if (paging?.source === "delivery-failure-signatures") {
+        if (scenario === "refused") throw new Error("collection_incomplete");
+        if (scenario === "missing") return [];
+        return scenario === "history" ? history : [scenario === "malformed" ? malformed : valid];
+      }
+      if (paging?.source === "open-delivery-circuit-titles") {
+        if (scenario === "title-refused") throw new Error("collection_incomplete");
+        if (scenario === "history" || scenario === "missing-title-hit") return [];
+        if (scenario === "missing") return [{ ...valid, body: "marker removed" }];
+        if (scenario === "changed") return [{ ...valid, updated_at: "2026-07-18T10:00:00.000Z" }];
+        return [scenario === "malformed" ? malformed : valid];
+      }
+      return paginate(path, select, paging);
+    };
+    const { record, markdown } = await collectDeliveryHealth(
+      {
+        repository: "chase-sets/chase-sets",
+        checkedAt: "2026-07-18T12:00:00.000Z",
+        publicationMode: "hourly",
+        updateIssues: false,
+        fetchImpl: async () => new Response(),
+      },
+      { policy, client },
+    );
+    expect(record.completeness.reasons).toContain("missing-ephemeral-evidence:900");
+    const target = record.slis.find(({ id }) => id === "open-mutation-circuit");
+    expect(target).toMatchObject({
+      status: expected,
+      value: expected === "insufficient-data" ? null : scenario === "valid" ? 1 : 0,
+    });
+    expect(record.windows.rolling24h.failureSignatures.sourceCount).toBe(0);
+    expect(record.completeness.mutationCircuits.status).toBe(expected === "insufficient-data" ? "partial" : "complete");
+    expect(markdown.includes("Incomplete mutation-circuit evidence")).toBe(expected === "insufficient-data");
   });
 
   it("reads the canonical record without rejecting a large sibling payload", () => {
@@ -3660,24 +3862,153 @@ describe("ephemeral verification release assurance", () => {
 
 describe("canonical SLI issues", () => {
   it.each([
+    ["missing total", "canonical-search-incomplete"],
+    ["missing completeness", "canonical-search-incomplete"],
+    ["explicitly incomplete", "canonical-search-incomplete"],
+    ["duplicate marker", "canonical-marker-duplicate"],
+    ["malformed marker", "canonical-marker-malformed"],
+    ["wrong repository", "canonical-issue-untrusted"],
+    ["untrusted author", "canonical-issue-untrusted"],
+    ["title without marker", "canonical-issue-snapshot-mismatch"],
+    ["issue edited between searches", "canonical-issue-snapshot-mismatch"],
+  ])("refuses %s before any canonical issue mutation", async (defect, reason) => {
+    const repository = "chase-sets/chase-sets";
+    const first = canonicalSliIssue("merge-group-success", 41);
+    const target = canonicalSliIssue("open-mutation-circuit", 42);
+    const items = [first, target];
+    if (defect === "duplicate marker") items.push({ ...target, id: 43, number: 43 });
+    if (defect === "malformed marker") target.body += "\n<!-- delivery-health-sli/v1 {invalid}";
+    if (defect === "wrong repository") target.repository_url = "https://api.github.com/repos/elsewhere/elsewhere";
+    if (defect === "untrusted author") target.user = { login: "other-user", type: "User" };
+    const payload = {
+      total_count: defect === "missing total" ? undefined : items.length,
+      incomplete_results: defect === "missing completeness" ? undefined : defect === "explicitly incomplete",
+      items,
+    };
+    const writes = [];
+    const client = createGitHubClient(
+      {
+        repository,
+        fetchImpl: async (url, request) => {
+          if (request.method !== "GET") writes.push(request.method);
+          if (request.method === "GET" && new URL(url).searchParams.get("q").endsWith("in:title")) {
+            if (defect === "title without marker") {
+              return Response.json({
+                ...payload,
+                total_count: 3,
+                items: [
+                  ...items,
+                  {
+                    ...canonicalSliIssue("actual-release-success", 46),
+                    body: "Canonical marker was removed.",
+                  },
+                ],
+              });
+            }
+            if (defect === "issue edited between searches") {
+              return Response.json({ ...payload, items: [first, { ...target, updated_at: "2026-07-18T12:30:00Z" }] });
+            }
+          }
+          return Response.json(payload);
+        },
+      },
+      { retries: 0 },
+    );
+    const record = {
+      generatedAt: "2026-07-18T12:00:00.000Z",
+      completeness: { status: "complete" },
+      slis: [sli("merge-group-success", "passing"), sli("open-mutation-circuit", "breaching")],
+    };
+    await expect(publishSliIssues({ client, repository, record })).rejects.toThrow(reason);
+    expect(writes).toEqual([]);
+  });
+
+  it.each([502, 201])("does not repeat a canonical create after an uncertain %s response", async (status) => {
+    const repository = "chase-sets/chase-sets";
+    const attempts = [];
+    const client = createGitHubClient(
+      {
+        repository,
+        sleep: async () => {},
+        fetchImpl: async (_url, request) => {
+          if (request.method === "GET") {
+            return Response.json({ total_count: 0, incomplete_results: false, items: [] });
+          }
+          attempts.push(request.method);
+          return new Response("unreadable reply", { status });
+        },
+      },
+      { retries: 2 },
+    );
+    const record = {
+      generatedAt: "2026-07-18T12:00:00.000Z",
+      completeness: { status: "complete" },
+      slis: [sli("open-mutation-circuit", "breaching")],
+    };
+    await expect(publishSliIssues({ client, repository, record })).rejects.toThrow();
+    expect(attempts).toEqual(["POST"]);
+  });
+
+  it("retains the report and fails the command when the issue lookup is ambiguous", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "delivery-health-canonical-"));
+    const out = join(directory, "health.json");
+    const summary = join(directory, "summary");
+    const entry = canonicalSliIssue("open-mutation-circuit", 44);
+    const client = {
+      paginate: async () => [entry, canonicalSliIssue("open-mutation-circuit", 45)],
+      json: vi.fn(),
+      status: () => ({}),
+    };
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(
+        await runDeliveryHealthCommand(
+          [
+            "--repository",
+            "chase-sets/chase-sets",
+            "--checked-at",
+            "2026-07-18T12:00:00.000Z",
+            "--out",
+            out,
+            "--github-summary",
+            summary,
+            "--update-issues",
+            "true",
+          ],
+          {},
+          { client, policy, source: { mutationCircuitReasons: [] } },
+        ),
+      ).toBe(2);
+      expect(client.json).not.toHaveBeenCalled();
+      const retained = JSON.parse(await readFile(out, "utf8"));
+      expect(retained.publication.issueUpdates).toEqual({ status: "blocked", reason: "canonical-marker-duplicate" });
+      expect(retained.slis).toContainEqual(expect.objectContaining({ id: "open-mutation-circuit", status: "passing" }));
+      expect(await readFile(summary, "utf8")).toContain("No issue changes made.");
+    } finally {
+      error.mockRestore();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
     ["holding", "production", [], "breaching", "updated"],
     ["repairing", "staging", [], "breaching", "updated"],
     ["recovered", "production", [], "passing", "closed"],
     ["holding", "merge-group", [], "passing", "closed"],
-    ["holding", "production", ["pull-files:9904"], "insufficient-data", "held-open-insufficient-data"],
+    ["holding", "production", ["pull-files:9904"], "breaching", "updated"],
     ["recovered", "production", ["delivery-failure-signatures"], "insufficient-data", "held-open-insufficient-data"],
   ])(
     "publishes the current %s %s mutation circuit with truncation %j",
     async (state, lane, truncated, status, action) => {
       const id = "open-mutation-circuit";
       const repository = "chase-sets/chase-sets";
-      const marker = renderSliMarker({ schemaVersion: "delivery-health-sli/v1", sli: id });
       const { record } = buildDeliveryHealth({
         checkedAt: "2026-07-18T12:00:00.000Z",
         repository,
         policy,
         source: {
           circuits: [{ state, lane, firstObservedAt: "2026-07-16T09:00:00.000Z" }],
+          mutationCircuitReasons: [],
         },
         apiStatus: { truncated },
       });
@@ -3685,7 +4016,7 @@ describe("canonical SLI issues", () => {
       expect(target).toMatchObject({ status, sample: 1, severity: "p0" });
       expect(record.windows.rolling24h.failureSignatures.sourceCount).toBe(0);
       const client = {
-        paginate: async () => [{ number: 55, state: "open", body: marker }],
+        paginate: async () => [canonicalSliIssue(id, 55)],
         json: vi.fn(async () => ({ number: 55 })),
       };
       const updates = await publishSliIssues({ client, repository, record: { ...record, slis: [target] } });
@@ -3703,7 +4034,7 @@ describe("canonical SLI issues", () => {
     const calls = [];
     const client = {
       paginate: async () => [
-        { number: 55, state: "open", body: marker },
+        canonicalSliIssue("merge-group-success", 55),
         { number: 56, state: "open", body: "not a machine issue" },
       ],
       json: async (path, request) => {
@@ -3732,6 +4063,29 @@ describe("canonical SLI issues", () => {
     });
   });
 });
+
+// Advisory qualification evidence feeds no target, so only the targets that need the whole report hold.
+function withWholeReportTargetsSuppressed(slis) {
+  return slis.map((target) =>
+    ["ephemeral-verification-success", "repeated-failure-detection"].includes(target.id)
+      ? { ...target, status: "insufficient-data" }
+      : target,
+  );
+}
+
+function canonicalSliIssue(id, number) {
+  return {
+    id: number,
+    number,
+    state: "open",
+    updated_at: "2026-07-18T11:00:00Z",
+    title: `[Delivery health] ${id === "open-mutation-circuit" ? "P0" : "P1"} ${id}`,
+    body: renderSliMarker({ schemaVersion: "delivery-health-sli/v1", sli: id }),
+    repository_url: "https://api.github.com/repos/chase-sets/chase-sets",
+    author_association: "NONE",
+    user: { login: "github-actions[bot]", type: "Bot" },
+  };
+}
 
 describe("release-health artifact archives", () => {
   it("reads only JSON entries from stored and deflated ZIP members", () => {

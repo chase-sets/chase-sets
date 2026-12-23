@@ -1763,6 +1763,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-marketplace-review-opportunity-publication-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-marketplace-review-runner"
 version = "0.1.0"
 dependencies = [
@@ -1790,6 +1800,29 @@ dependencies = [
 
 [[package]]
 name = "chase-sets-marketplace-review-support-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-marketplace-review-sweeps-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-marketplace-review-moderation-runner",
+ "chase-sets-marketplace-review-source-runner",
+ "chase-sets-marketplace-review-support-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-marketplace-seller-availability-sweeps-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
@@ -2229,9 +2262,12 @@ dependencies = [
  "chase-sets-marketplace-review-hold-runner",
  "chase-sets-marketplace-review-moderation-runner",
  "chase-sets-marketplace-review-notice-runner",
+ "chase-sets-marketplace-review-opportunity-publication-runner",
  "chase-sets-marketplace-review-runner",
  "chase-sets-marketplace-review-source-runner",
  "chase-sets-marketplace-review-support-runner",
+ "chase-sets-marketplace-review-sweeps-runner",
+ "chase-sets-marketplace-seller-availability-sweeps-runner",
  "chase-sets-marketplace-seller-metrics-runner",
  "chase-sets-notification-source-facts-runner",
  "chase-sets-ordering-account-runner",
