@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   bootstrapContextDatabase,
   countEventsWithPrefix,
@@ -26,6 +27,7 @@ import type {
   BcSeedOptions,
   EnvironmentDataProfile,
 } from "@chase-sets/bounded-context-module";
+import { isTransientProjectionError } from "@chase-sets/event-core/projector";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { buildAccountCapabilityRegistry, type AccountCapabilityRegistry } from "./account-capability-registry";
 import { runtimeProfileMatches, sourceRuntimeHostMatches } from "./host-runtime-selection";
@@ -494,6 +496,27 @@ export type ApiHostSeedOptions = BcSeedOptions &
     projectionGroupLeasePort?: ProjectionGroupLeasePort;
   }>;
 
+const SEED_PROJECTION_WAIT_MS = 60_000;
+const SEED_PROJECTION_RETRY_MS = 1_000;
+
+// Groups run one after another against a live store. A fact appended after an
+// earlier group finished (an import settling during a release, for example) can
+// leave a later group waiting for it. Another pass applies it, so that wait is
+// not a failed seed until it has lasted a while.
+async function applySeedProjections(signal: AbortSignal, apply: () => Promise<unknown>): Promise<void> {
+  const deadline = Date.now() + SEED_PROJECTION_WAIT_MS;
+  for (;;) {
+    try {
+      await apply();
+      return;
+    } catch (error) {
+      if (!isTransientProjectionError(error) || signal.aborted || Date.now() >= deadline) throw error;
+      console.warn(`[seed-api-host] projections are waiting; trying again. ${(error as Error).message}`);
+      await delay(SEED_PROJECTION_RETRY_MS, undefined, { signal });
+    }
+  }
+}
+
 async function runSeedSubstep<T>(
   label: string,
   timeoutMs: number | undefined,
@@ -641,6 +664,13 @@ async function seedApiHostIfEmptyWithHeldBootstrapLock(
     );
   }
 
+  const syncContext = (contextName: string, signal: AbortSignal) =>
+    applySeedProjections(signal, () =>
+      syncContextProjectionGroups(runtime, contextName, { context: { signal }, runWithLease }),
+    );
+  const drainAll = (signal: AbortSignal, settle: { settleIdleCheckpoints?: true } = {}) =>
+    applySeedProjections(signal, () => drainProjectionGroups(runtime, { signal, ...settle }, runWithLease));
+
   let catalogRecoveryDetected = false;
   if (options.catalogRecoveryTimeoutMs !== undefined) {
     const catalogStatuses = await refreshProjectionGroupStatuses(runtime, { contextName: "catalog" });
@@ -689,20 +719,24 @@ async function seedApiHostIfEmptyWithHeldBootstrapLock(
         isCatalogReplay,
       );
       await runSeedSubstep(`projection-drain:${contextName}`, contextSeedTimeoutMs, async (signal) => {
-        await syncLocalProjectionGroups(context, { signal }, runWithLease);
+        const syncLocal = () =>
+          applySeedProjections(signal, () => syncLocalProjectionGroups(context, { signal }, runWithLease));
+        await syncLocal();
         await seedApiModuleForHostBootstrap(context, options, lockAcquisition, runWithLease, signal);
-        await syncLocalProjectionGroups(context, { signal }, runWithLease);
+        await syncLocal();
       });
       continue;
     }
 
     if (runBootstrapDrain) {
       await runSeedSubstep(`projection-sync:${contextName}`, contextSeedTimeoutMs, (signal) =>
-        syncContextProjectionGroups(runtime, contextName, {
-          requiredOnly: !seedContextDrain,
-          context: { signal },
-          runWithLease,
-        }),
+        applySeedProjections(signal, () =>
+          syncContextProjectionGroups(runtime, contextName, {
+            requiredOnly: !seedContextDrain,
+            context: { signal },
+            runWithLease,
+          }),
+        ),
       );
     }
     await runSeedSubstep(
@@ -713,20 +747,18 @@ async function seedApiHostIfEmptyWithHeldBootstrapLock(
     );
     if (runBootstrapDrain) {
       await runSeedSubstep(`projection-drain:${contextName}`, contextSeedTimeoutMs, async (signal) => {
-        await syncContextProjectionGroups(runtime, contextName, { context: { signal }, runWithLease });
-        if (!seedContextDrain) await drainProjectionGroups(runtime, { signal }, runWithLease);
+        await syncContext(contextName, signal);
+        if (!seedContextDrain) await drainAll(signal);
         await seedApiModuleForHostBootstrap(context, options, lockAcquisition, runWithLease, signal);
-        await syncContextProjectionGroups(runtime, contextName, { context: { signal }, runWithLease });
-        if (!seedContextDrain) await drainProjectionGroups(runtime, { signal }, runWithLease);
+        await syncContext(contextName, signal);
+        if (!seedContextDrain) await drainAll(signal);
       });
     }
   }
 
   if (runBootstrapDrain) {
     if (!seedContextDrain) {
-      await runSeedSubstep("projection-drain:all", substepTimeoutMs, (signal) =>
-        drainProjectionGroups(runtime, { signal }, runWithLease),
-      );
+      await runSeedSubstep("projection-drain:all", substepTimeoutMs, (signal) => drainAll(signal));
     }
 
     // A final reconciliation pass lets seeds that depend on downstream facts
@@ -741,8 +773,8 @@ async function seedApiHostIfEmptyWithHeldBootstrapLock(
         contextName === "catalog" && catalogRecoveryDetected ? catalogRecoveryTimeoutMs : substepTimeoutMs;
       await runSeedSubstep(`seed-reconcile:${contextName}`, contextSeedTimeoutMs, async (signal) => {
         await seedApiModuleForHostBootstrap(context, options, lockAcquisition, runWithLease, signal);
-        await syncContextProjectionGroups(runtime, contextName, { context: { signal }, runWithLease });
-        if (!seedContextDrain) await drainProjectionGroups(runtime, { signal }, runWithLease);
+        await syncContext(contextName, signal);
+        if (!seedContextDrain) await drainAll(signal);
       });
     }
 
@@ -753,7 +785,7 @@ async function seedApiHostIfEmptyWithHeldBootstrapLock(
     // trailing non-subscribed events.
     if (!seedContextDrain) {
       await runSeedSubstep("projection-settle:all", substepTimeoutMs, (signal) =>
-        drainProjectionGroups(runtime, { signal, settleIdleCheckpoints: true }, runWithLease),
+        drainAll(signal, { settleIdleCheckpoints: true }),
       );
     }
   }

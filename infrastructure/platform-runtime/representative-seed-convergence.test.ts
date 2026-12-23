@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createTransientProjectionError } from "@chase-sets/event-core/projector";
 import {
   drainContextRuntime,
   drainProjectionGroups,
@@ -153,6 +154,51 @@ describe("representative seed-owner convergence", () => {
       });
     },
   );
+
+  it("takes another pass when a fact lands between two groups, and only for that", async () => {
+    vi.useRealTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const options = {
+      enabledDataProfiles: representativeCommerceStateDataProfiles,
+      seedContextDrain: true,
+      projectionGroupLeasePort: testProjectionGroupLeasePort,
+    };
+    const state = fixture();
+    vi.mocked(syncContextProjectionGroups).mockRejectedValueOnce(
+      createTransientProjectionError("an earlier group has not applied this fact yet"),
+    );
+    await seedApiHostIfEmpty(state.registry, "platform-api", state.runtime, options);
+    expect(state.operations).toEqual(["sync", "seed", "sync", "seed", "sync", "seed", "sync"]);
+    expect(syncContextProjectionGroups).toHaveBeenCalledTimes(5);
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    const broken = fixture();
+    vi.mocked(syncContextProjectionGroups).mockClear();
+    vi.mocked(syncContextProjectionGroups).mockRejectedValueOnce(new Error("synthetic handler defect"));
+    await expect(seedApiHostIfEmpty(broken.registry, "platform-api", broken.runtime, options)).rejects.toThrow(
+      "synthetic handler defect",
+    );
+    expect(syncContextProjectionGroups).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops waiting for a fact nothing applies", async () => {
+    vi.useRealTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const state = fixture();
+    const start = Date.now();
+    vi.mocked(syncContextProjectionGroups).mockImplementation(async () => {
+      vi.spyOn(Date, "now").mockReturnValue(start + 120_000);
+      throw createTransientProjectionError("nothing applies this fact");
+    });
+    await expect(
+      seedApiHostIfEmpty(state.registry, "platform-api", state.runtime, {
+        enabledDataProfiles: representativeCommerceStateDataProfiles,
+        seedContextDrain: true,
+        projectionGroupLeasePort: testProjectionGroupLeasePort,
+      }),
+    ).rejects.toThrow("nothing applies this fact");
+    expect(syncContextProjectionGroups).toHaveBeenCalledTimes(1);
+  });
 
   it("resumes a prerequisite committed before an interrupted seed's projection", async () => {
     const state = fixture();
