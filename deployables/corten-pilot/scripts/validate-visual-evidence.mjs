@@ -16,10 +16,22 @@ for (const entry of manifest.entries) {
   assert.ok(["reduce", "no-preference"].includes(entry.motion), "capture motion is invalid");
   assert.ok(["active", "none"].includes(entry.forcedColors), "capture forced-colors state is invalid");
   assert.ok(["loading", "ready", "empty", "error"].includes(entry.state), "capture state is invalid");
-  const cell = [entry.route, entry.viewport.width, entry.viewport.height, entry.theme, entry.motion, entry.forcedColors, entry.state].join("|");
+  const cell = [
+    entry.route,
+    entry.viewport.width,
+    entry.viewport.height,
+    entry.theme,
+    entry.motion,
+    entry.forcedColors,
+    entry.state,
+  ].join("|");
   assert(!cells.has(cell), `duplicate visual evidence cell: ${cell}`);
   cells.add(cell);
   const bytes = await readFile(entry.screenshot);
-  assert.equal(createHash("sha256").update(bytes).digest("hex"), entry.sha256, `screenshot hash mismatch: ${entry.screenshot}`);
+  assert.equal(
+    createHash("sha256").update(bytes).digest("hex"),
+    entry.sha256,
+    `screenshot hash mismatch: ${entry.screenshot}`,
+  );
 }
 console.log(`validated ${manifest.entries.length} visual evidence captures for ${manifest.commit ?? "unknown commit"}`);

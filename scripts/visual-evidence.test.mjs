@@ -34,7 +34,13 @@ describe("visual evidence recorder", () => {
         state: "ready",
         sha256: "69d0044d65bc72753132efe821effd54c8072b5f75703772caa15a13d400dc5a",
       });
-      await expect(run(process.execPath, [fileURLToPath(new URL("../deployables/corten-pilot/scripts/validate-visual-evidence.mjs", import.meta.url)), manifest, "abc123"])).resolves.toBeTruthy();
+      await expect(
+        run(process.execPath, [
+          fileURLToPath(new URL("../deployables/corten-pilot/scripts/validate-visual-evidence.mjs", import.meta.url)),
+          manifest,
+          "abc123",
+        ]),
+      ).resolves.toBeTruthy();
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

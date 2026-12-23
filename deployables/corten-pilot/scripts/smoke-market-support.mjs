@@ -31,7 +31,9 @@ function check(ok, what) {
 
 const browser = await chromium.launch();
 const visualEvidence = createVisualEvidenceRecorder({
-  output: fileURLToPath(new URL("../../../artifacts/corten-pilot/visual-evidence-market-support.json", import.meta.url)),
+  output: fileURLToPath(
+    new URL("../../../artifacts/corten-pilot/visual-evidence-market-support.json", import.meta.url),
+  ),
   producer: "smoke-market-support",
 });
 
@@ -201,7 +203,10 @@ for (const viewport of [
   if (viewport.width < 600) await inspectPhone(page, problems, viewport.name);
   check((await page.locator("main h1").count()) === 1, `${viewport.name}: one support landmark`);
   check(problems.length === 0, `${viewport.name}: no console errors (${problems.join(" | ")})`);
-  await capture(page, `../../../artifacts/corten-pilot/support-${viewport.name}.png`, { fullPage: true, state: "ready" });
+  await capture(page, `../../../artifacts/corten-pilot/support-${viewport.name}.png`, {
+    fullPage: true,
+    state: "ready",
+  });
   await ctx.close();
 }
 

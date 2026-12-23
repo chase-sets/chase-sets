@@ -27,10 +27,7 @@ export function createVisualEvidenceRecorder({ output, producer, commit = proces
 
   async function write() {
     await mkdir(dirname(output), { recursive: true });
-    await writeFile(
-      output,
-      `${JSON.stringify({ schemaVersion: 1, producer, commit, entries }, null, 2)}\n`,
-    );
+    await writeFile(output, `${JSON.stringify({ schemaVersion: 1, producer, commit, entries }, null, 2)}\n`);
   }
 
   return { capture, write, entries };

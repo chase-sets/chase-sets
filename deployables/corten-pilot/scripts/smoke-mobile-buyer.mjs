@@ -103,7 +103,13 @@ async function capture(page, name, theme) {
   const file = new URL(`../../../artifacts/corten-pilot/${name}-${theme}.png`, import.meta.url);
   await visualEvidence.capture(page, fileURLToPath(file), {
     theme,
-    state: /empty/i.test(name) ? "empty" : /error|not-found|missing/i.test(name) ? "error" : /loading/i.test(name) ? "loading" : "ready",
+    state: /empty/i.test(name)
+      ? "empty"
+      : /error|not-found|missing/i.test(name)
+        ? "error"
+        : /loading/i.test(name)
+          ? "loading"
+          : "ready",
   });
 }
 

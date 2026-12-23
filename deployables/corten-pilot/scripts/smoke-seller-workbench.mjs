@@ -14,7 +14,9 @@ const evidence = createRequire(new URL("../../../infrastructure/playwright-evide
 const axe = createRequire(evidence.resolve("@axe-core/playwright"))("axe-core");
 const violations = [];
 const visualEvidence = createVisualEvidenceRecorder({
-  output: fileURLToPath(new URL("../../../artifacts/corten-pilot/visual-evidence-seller-workbench.json", import.meta.url)),
+  output: fileURLToPath(
+    new URL("../../../artifacts/corten-pilot/visual-evidence-seller-workbench.json", import.meta.url),
+  ),
   producer: "smoke-seller-workbench",
 });
 const imports = "/account/inventory/imports";
@@ -32,7 +34,13 @@ async function capture(page, name, theme, forcedColors = "none") {
   await visualEvidence.capture(page, fileURLToPath(file), {
     theme,
     forcedColors,
-    state: /empty/i.test(name) ? "empty" : /error|missing/i.test(name) ? "error" : /loading/i.test(name) ? "loading" : "ready",
+    state: /empty/i.test(name)
+      ? "empty"
+      : /error|missing/i.test(name)
+        ? "error"
+        : /loading/i.test(name)
+          ? "loading"
+          : "ready",
   });
 }
 
