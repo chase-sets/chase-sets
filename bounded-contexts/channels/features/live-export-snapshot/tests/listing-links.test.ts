@@ -56,7 +56,7 @@ describe("which TCGplayer listing each of the seller's listings manages", () => 
   it("links nothing for a SKU still being matched, one the seller ignored, or a listing not for sale", () => {
     expect(plan([row("1")], [listing("a", "umbreon")], {})).toEqual([]);
     expect(plan([row("1")], [listing("a", "umbreon")], { "1": null })).toEqual([]);
-    for (const status of ["draft", "withdrawn"])
+    for (const status of ["draft", "withdrawn", "auto-unlisted"])
       expect(plan([row("1")], [listing("a", "umbreon", { status })], { "1": "umbreon" })).toEqual([]);
     // A paused listing is still the seller's one listing for the product.
     expect(plan([row("1")], [listing("a", "umbreon", { status: "paused" })], { "1": "umbreon" })).toHaveLength(1);
@@ -90,18 +90,21 @@ describe("which TCGplayer listing each of the seller's listings manages", () => 
     expect(plan([row("1", "Near Mint Foil")], held, { "1": "umbreon" })).toEqual([["a", rowId("1", "Near Mint Foil")]]);
   });
 
-  it("hands a withdrawn listing's row to the listing that replaced it once its removal is done", () => {
-    const old = (publishState: string) =>
-      listing("a", "umbreon", { externalListingId: rowId("1"), status: "withdrawn", publishState });
-    const next = listing("b", "umbreon");
-    for (const publishState of ["pending", "published"])
-      expect(plan([row("1")], [old(publishState), next], { "1": "umbreon" })).toEqual([]);
-    for (const publishState of ["delisted", "blocked", "failed"])
-      expect(plan([row("1")], [old(publishState), next], { "1": "umbreon" })).toEqual([
-        ["a", null],
-        ["b", rowId("1")],
-      ]);
-  });
+  it.each(["withdrawn", "auto-unlisted"])(
+    "hands a listing's row to the one that replaced it once its removal is done (%s)",
+    (status) => {
+      const old = (publishState: string) =>
+        listing("a", "umbreon", { externalListingId: rowId("1"), status, publishState });
+      const next = listing("b", "umbreon");
+      for (const publishState of ["pending", "published"])
+        expect(plan([row("1")], [old(publishState), next], { "1": "umbreon" })).toEqual([]);
+      for (const publishState of ["delisted", "blocked", "failed"])
+        expect(plan([row("1")], [old(publishState), next], { "1": "umbreon" })).toEqual([
+          ["a", null],
+          ["b", rowId("1")],
+        ]);
+    },
+  );
 
   it("leaves a link it cannot read alone", () => {
     const held = [listing("a", "umbreon", { externalListingId: "something-else" })];

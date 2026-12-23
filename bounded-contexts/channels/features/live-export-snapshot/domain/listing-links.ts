@@ -15,7 +15,7 @@ export type ListingLinkChange = Readonly<{
   externalListingId: string | null;
 }>;
 
-const notForSale = new Set(["draft", "withdrawn"]);
+const notForSale = new Set(["draft", "withdrawn", "auto-unlisted"]);
 /** A removal from the channel that has not finished: the listing still has to reach its own row. */
 const stillSending = new Set(["pending", "published"]);
 
