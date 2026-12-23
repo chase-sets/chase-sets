@@ -6,7 +6,7 @@ use chase_sets_projection_runner::{
     Replay,
     postgres::{
         Applied, Endpoint, Endpoints, Error, GroupApplied, GroupRecovered, Projection, Recovered,
-        Request, Retried,
+        Request, Retried, Terminals,
     },
 };
 use std::{future::Future, pin::Pin};
@@ -20,7 +20,10 @@ pub type Boxed<'a, T> = Pin<Box<dyn Future<Output = Result<Option<T>, Error>> + 
 /// it attests; every entry point takes it, and the others ignore it. A reaction
 /// attests that it is one, and is served only with the worker's decision whether
 /// its appends notify the wake relay (`wakes_variable`); so is a projection that
-/// signals, which appends too but attests nothing more.
+/// signals, which appends too but attests nothing more. A group whose runner
+/// settles requests on a database it neither reads nor writes otherwise
+/// (`Terminals::Context`) is served only with that context's binding, which it
+/// attests after its target's.
 pub struct Group {
     pub name: &'static str,
     pub replay: &'static Replay,
@@ -28,6 +31,7 @@ pub struct Group {
     pub indexing: bool,
     pub reaction: bool,
     pub signals: bool,
+    pub terminals: Option<&'static str>,
     /// Its run, recover, rebuild and retry verbs: `<name>.run` and so on.
     pub verbs: [&'static str; 4],
     pub run: for<'a> fn(Endpoints<'a>, &'a str, bool) -> Boxed<'a, Applied>,
@@ -114,6 +118,10 @@ macro_rules! groups {
             const INDEXING: &[&str] = &[$(stringify!($ty))?];
             const REACTION: &[bool] = &[$(<runner::postgres::$reaction as Projection>::REACTION)?];
             const SIGNALS: &[bool] = &[$(<runner::postgres::$signals as Projection>::SIGNALS)?];
+            const TERMINALS: &[Terminals] = &[
+                $(<runner::postgres::$reaction as Projection>::TERMINALS,)?
+                $(<runner::postgres::$signals as Projection>::TERMINALS,)?
+            ];
             Group {
                 name: $name,
                 replay: replay_of!(runner $($context)? $(replay $replay)? $(selects $select)?),
@@ -121,6 +129,10 @@ macro_rules! groups {
                 indexing: !INDEXING.is_empty(),
                 reaction: matches!(REACTION, [true]),
                 signals: matches!(SIGNALS, [true]),
+                terminals: match TERMINALS {
+                    [Terminals::Context(context)] => Some(context),
+                    _ => None,
+                },
                 verbs: [
                     concat!($name, ".run"),
                     concat!($name, ".recover"),
@@ -322,6 +334,9 @@ groups! {
         streams: &[];
     "shipment-source" => chase_sets_support_shipment_source_runner,
         signals: ShipmentSources,
+        streams: &[];
+    "order-reserve" => chase_sets_inventory_order_reservation_runner,
+        signals: OrderReservations,
         streams: &[];
     "economics" => chase_sets_pricing_economics_override_runner,
         streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;

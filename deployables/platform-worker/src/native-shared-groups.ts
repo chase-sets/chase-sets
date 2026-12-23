@@ -13,7 +13,10 @@
  * `memberCascadeBudgets`, by the source that member reads. A group of any arity
  * that is a reaction declares `reaction`, and one whose handlers also append
  * events to its target declares `signals`; the host of either also takes the
- * worker's decision whether those appends notify the wake relay.
+ * worker's decision whether those appends notify the wake relay. A single-source
+ * group whose runner settles requests on a database it neither reads nor writes
+ * otherwise names that context in `terminalsContextName`; its host binds and
+ * attests it, and opens one more session while it settles.
  */
 export const NATIVE_SHARED_GROUPS = Object.freeze({
   allocation: Object.freeze({
@@ -402,6 +405,15 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "support-shipment-source-projection",
     sourceContextName: "fulfillment",
+    signals: true,
+  }),
+  // Signals: an order's reservation requests hold its stock, and its cancellation gives the stock back. A stock
+  // write first settles any exact repricing request that reserved the item, whose terminals Marketplace holds.
+  "order-reserve": Object.freeze({
+    targetContextName: "inventory",
+    projectionName: "inventory-order-reservation-workflow",
+    sourceContextName: "ordering",
+    terminalsContextName: "marketplace",
     signals: true,
   }),
   economics: Object.freeze({
@@ -1139,6 +1151,12 @@ export function sharedGroupAppends(name: NativeSharedGroupName) {
   return sharedGroupReacts(name) || "signals" in NATIVE_SHARED_GROUPS[name];
 }
 
+/** The context whose request terminals a registered group settles on a session of their own, if it does. */
+export function sharedGroupTerminals(name: NativeSharedGroupName): string | undefined {
+  const group: NativeSharedGroup = NATIVE_SHARED_GROUPS[name];
+  return "terminalsContextName" in group ? group.terminalsContextName : undefined;
+}
+
 /** The host's environment variable for whether a group's appends notify the wake relay, `on` or `off`. */
 export function sharedGroupWakesVariable(name: NativeSharedGroupName) {
   return `NATIVE_HOST_${contextEnvironmentToken(name)}_WAKES`;
@@ -1176,7 +1194,12 @@ const BASE_CONTEXTS: readonly string[] = ["catalog", "discovery", "control"];
 export function hostContexts(picker: boolean, groups: readonly NativeSharedGroupName[]): string[] {
   const contexts: string[] = picker ? ["collections"] : [];
   for (const name of groups) {
-    for (const context of [...sharedGroupSources(name), NATIVE_SHARED_GROUPS[name].targetContextName]) {
+    const terminals = sharedGroupTerminals(name);
+    for (const context of [
+      ...sharedGroupSources(name),
+      NATIVE_SHARED_GROUPS[name].targetContextName,
+      ...(terminals === undefined ? [] : [terminals]),
+    ]) {
       if (!BASE_CONTEXTS.includes(context) && !contexts.includes(context)) contexts.push(context);
     }
   }

@@ -323,6 +323,9 @@ infrastructure/**/target
 !bounded-contexts/inventory/features/recovered-items/read-model/recovered-item-runner/**/*.rs
 !bounded-contexts/inventory/features/recovered-items/read-model/recovered-item-runner/**/Cargo.toml
 !bounded-contexts/inventory/features/recovered-items/read-model/recovered-item-runner/**/Cargo.lock
+!bounded-contexts/inventory/features/reservations/integrations/order-reservation-runner/**/*.rs
+!bounded-contexts/inventory/features/reservations/integrations/order-reservation-runner/**/Cargo.toml
+!bounded-contexts/inventory/features/reservations/integrations/order-reservation-runner/**/Cargo.lock
 !bounded-contexts/inventory/features/reservations/read-model/reservation-runner/**/*.rs
 !bounded-contexts/inventory/features/reservations/read-model/reservation-runner/**/Cargo.toml
 !bounded-contexts/inventory/features/reservations/read-model/reservation-runner/**/Cargo.lock
@@ -710,6 +713,7 @@ bounded-contexts/inventory/features/inventory-items/integrations/catalog/catalog
 bounded-contexts/inventory/features/inventory-items/read-model/item-ledger-runner/**/target
 bounded-contexts/inventory/features/inventory-items/read-model/item-runner/**/target
 bounded-contexts/inventory/features/recovered-items/read-model/recovered-item-runner/**/target
+bounded-contexts/inventory/features/reservations/integrations/order-reservation-runner/**/target
 bounded-contexts/inventory/features/reservations/read-model/reservation-runner/**/target
 bounded-contexts/inventory/features/restock-decisions/integrations/fulfillment-workflow-runner/**/target
 bounded-contexts/inventory/features/restock-decisions/read-model/restock-decision-runner/**/target

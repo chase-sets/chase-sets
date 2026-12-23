@@ -1,0 +1,13 @@
+{
+  "dir": "bounded-contexts/inventory/features/reservations/integrations/order-reservation-runner",
+  "holds": "The order reservation runner holds Inventory's mutation receipts and reads its holds and stock histories, and binds the order reservation commands to the shared runner, which appends to the hold, reservation, item and restock decision streams and settles Marketplace's exact requests.",
+  "manifest": "0000000000000000000000000000000000000000000000000000000000000000",
+  "consumers": {
+    "examples/inventory_order_reservation_runner_parity.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/lib.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/postgres.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/receipt.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/stock.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/tests.rs": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}
