@@ -8,11 +8,25 @@ export function createVisualEvidenceRecorder({ output, producer, commit = proces
   async function capture(page, screenshot, metadata = {}) {
     await page.screenshot({ path: screenshot, animations: "disabled", fullPage: metadata.fullPage ?? false });
     const bytes = await readFile(screenshot);
-    const browserState = await page.evaluate(() => ({
-      theme: document.documentElement.getAttribute("data-theme"),
-      motion: matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduce" : "no-preference",
-      forcedColors: matchMedia("(forced-colors: active)").matches ? "active" : "none",
-    }));
+    const browserState = await page.evaluate(() => {
+      const root = document.documentElement;
+      const explicitTheme = root.getAttribute("data-theme");
+      const colorScheme = getComputedStyle(root).colorScheme;
+      const theme = ["light", "dark"].includes(explicitTheme ?? "")
+        ? explicitTheme
+        : colorScheme.includes("dark")
+          ? "dark"
+          : colorScheme.includes("light")
+            ? "light"
+            : matchMedia("(prefers-color-scheme: dark)").matches
+              ? "dark"
+              : "light";
+      return {
+        theme,
+        motion: matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduce" : "no-preference",
+        forcedColors: matchMedia("(forced-colors: active)").matches ? "active" : "none",
+      };
+    });
     const viewport = page.viewportSize();
     if (!metadata.theme || !["light", "dark"].includes(metadata.theme)) {
       throw new Error("visual evidence requires an explicit light or dark theme");

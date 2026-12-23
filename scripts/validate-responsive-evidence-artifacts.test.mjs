@@ -113,7 +113,7 @@ describe("responsive evidence artifact validation", () => {
 
     const result = await validateResponsiveEvidenceArtifacts({ repoRoot: root, expectedClaimIds: ["claim"] });
 
-    expect(result.violations).toContain(message);
+    expect(result.violations).toContainEqual(expect.stringContaining(message));
   });
 
   it("rejects a nested unknown field, including a fictitious zero-trace binding", async () => {

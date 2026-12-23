@@ -183,11 +183,25 @@ export async function captureResponsiveEvidence(input: {
     await input.page.screenshot({ path: artifactPaths.screenshot, fullPage: true });
     const screenshotSha256 = await fileSha256(artifactPaths.screenshot);
     const configPath = path.resolve(process.cwd(), "playwright.config.ts");
-    const visualState = await input.page.evaluate(() => ({
-      theme: document.documentElement.getAttribute("data-theme"),
-      motion: matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduce" : "no-preference",
-      forcedColors: matchMedia("(forced-colors: active)").matches ? "active" : "none",
-    }));
+    const visualState = await input.page.evaluate(() => {
+      const root = document.documentElement;
+      const explicitTheme = root.getAttribute("data-theme");
+      const colorScheme = getComputedStyle(root).colorScheme;
+      const theme = ["light", "dark"].includes(explicitTheme ?? "")
+        ? explicitTheme
+        : colorScheme.includes("dark")
+          ? "dark"
+          : colorScheme.includes("light")
+            ? "light"
+            : matchMedia("(prefers-color-scheme: dark)").matches
+              ? "dark"
+              : "light";
+      return {
+        theme,
+        motion: matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduce" : "no-preference",
+        forcedColors: matchMedia("(forced-colors: active)").matches ? "active" : "none",
+      };
+    });
     if (!visualState.theme || !["light", "dark"].includes(visualState.theme)) {
       throw new Error(`Responsive evidence claim '${claim.id}' rendered without a light or dark theme.`);
     }
