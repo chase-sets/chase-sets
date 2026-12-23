@@ -1066,7 +1066,11 @@ async function backfillAppliedCandidateItem(
     return null;
   verifyBoundTargetHistory(baseline, plan, "applied-prefix");
   const assets = needsCandidatePicture(target, baseline)
-    ? await prepareCandidateAssets(ports.deps, pictureAuthors, target.id!, target)
+    ? await prepareCandidateAssets(ports.deps, pictureAuthors, target.id!, target).catch((error: unknown) => {
+        // Pictures that disagree add none; the Item's other repairs still apply.
+        if (isAmbiguousPicture(error)) return null;
+        throw error;
+      })
     : null;
   const diagnostic = assets?.diagnosticCode ? { diagnosticCode: assets.diagnosticCode } : {};
   const events = [
@@ -1707,6 +1711,13 @@ async function prepareCandidateAssets(
     }
     throw new CatalogMergeCandidateApplicationError("asset-processing-failed", errorText(error));
   }
+}
+
+function isAmbiguousPicture(error: unknown): boolean {
+  return (
+    error instanceof CatalogMergeCandidateApplicationError &&
+    error.code === "promotion-plan-blocked:asset-provenance-ambiguous"
+  );
 }
 
 function authorsCatalogOwnedPicture({ normalized }: ItemAuthor): boolean {

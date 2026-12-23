@@ -1843,6 +1843,23 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       expect(fixture.fetcher).not.toHaveBeenCalled();
     });
 
+    it("is left out when providers disagree, and the Item still gets its missing card back", async () => {
+      const first = member("scryfall", "magic-card-print", "");
+      const second = {
+        ...first,
+        observation: { ...first.observation, observationId: `${first.observation.observationId}_second` },
+      };
+      const fixture = await arrangeAppliedWithoutCardBack(first, second);
+      fixture.recordObservation(pictured(first));
+      fixture.recordObservation(
+        pictured(second, { imageUrls: ["https://cards.scryfall.io/normal/front/different.jpg?1790000000"] }),
+      );
+
+      await expect(fixture.apply("job_synthetic_disagreeing")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item()).toMatchObject({ productAssetSets: [], imageFallback: { usage: "permanent" } });
+      expect(fixture.fetcher).not.toHaveBeenCalled();
+    });
+
     it("is not used when an operator already removed the Item's picture", async () => {
       const card = yugiohCard();
       const fixture = await arrangeWithoutPicture(card);
