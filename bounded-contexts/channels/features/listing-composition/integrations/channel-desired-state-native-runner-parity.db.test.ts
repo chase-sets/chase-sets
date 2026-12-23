@@ -996,12 +996,12 @@ it.skipIf(!config)(
           });
         };
         const own = (over: Record<string, unknown> = {}) =>
-          listed("l-t", { account_id: "account-4", catalog_item_id: "catalog-t", ...over });
+          listed("l-t", { account_id: "account-9", catalog_item_id: "catalog-t", ...over });
         const told = async (tag: string) => {
           await marketplace("l-t", "price-updated");
           await both(tag);
         };
-        await connected("t", { account_id: "account-4" });
+        await connected("t", { account_id: "account-9" });
         await settings("t");
         await own();
         await stocked("item-l-t", 2);
