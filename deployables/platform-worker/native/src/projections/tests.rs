@@ -2989,7 +2989,11 @@ fn only_the_job_that_addresses_people_comes_with_whom() {
     assert!(job_config(&[(&other, Some("usr_a"))]).is_none());
     // They do not come without the job.
     let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::ADDRESSED, s));
-    let mut edits: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
+    // Nothing else here works on its context, so the binding goes too.
+    let binding = ["URL", "ROLE", "DATABASE", "SCHEMA"]
+        .map(|key| format!("DISCOVERY_CATEGORY_CUSTOMER_FEEDBACK_{key}"));
+    let off = off.iter().chain(&binding);
+    let mut edits: Vec<_> = off.map(|name| (name.as_str(), None)).collect();
     assert!(job_config(&edits).is_none());
     edits.push((&recipients, None));
     assert_eq!(job_config(&edits).unwrap().jobs.len(), jobs::JOBS.len() - 1);

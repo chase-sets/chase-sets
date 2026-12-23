@@ -296,19 +296,19 @@ impl Config {
                     if recipients.is_some() == (job.name() == jobs::ADDRESSED) =>
                 {
                     jobs.push(Scheduled {
-                    job,
-                    socket,
-                    interval_ms: jobs::interval(&interval)?,
-                    wakes: match wakes.as_str() {
-                        "on" => true,
-                        "off" => false,
-                        _ => return None,
-                    },
-                    recipients: match recipients {
-                        Some(text) => Some(jobs::recipients(&text)?),
-                        None => None,
-                    },
-                })
+                        job,
+                        socket,
+                        interval_ms: jobs::interval(&interval)?,
+                        wakes: match wakes.as_str() {
+                            "on" => true,
+                            "off" => false,
+                            _ => return None,
+                        },
+                        recipients: match recipients {
+                            Some(text) => Some(jobs::recipients(&text)?),
+                            None => None,
+                        },
+                    })
                 }
                 _ => return None,
             }
