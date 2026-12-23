@@ -685,7 +685,8 @@ describe("product reads", () => {
       (await readSkus(claim(work), { send: async () => response, permitted, now, retryNow })).results.map(
         (result) => result.outcome.kind,
       );
-    expect(await outcome(new Response(null, { status: 500 }))).toEqual(["incomplete", "incomplete"]);
+    for (const status of [400, 404, 500])
+      expect(await outcome(new Response(null, { status }))).toEqual(["incomplete", "incomplete"]);
     expect(await outcome(new Response("<html>", { headers: { "content-type": "text/html" } }))).toEqual([
       "unreadable",
       "unreadable",

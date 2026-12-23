@@ -4,6 +4,7 @@ import { vi } from "vitest";
 import { parseTcgplayerMoneyToMinorUnits } from "@chase-sets/tcgplayer-market-observations/live-export";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import { tcgplayerLiveExportHeader } from "../../tcgplayer-csv/domain/profile";
+import type { ConnectorRequestOptions } from "../domain/connector-background-contract";
 import { marketEvidenceSellerDigest } from "../domain/market-evidence";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
 import { createTcgplayerScheduler } from "../domain/tcgplayer-scheduler";
@@ -529,7 +530,7 @@ export async function executorFixture(
   const providerRequests: Request[] = [];
   /** The seller identity reads, which go to another host and are not counted among the store's requests. */
   const identityRequests: Request[] = [];
-  const request = vi.fn(async (req: Request) => {
+  const request = vi.fn(async (req: Request, options?: ConnectorRequestOptions) => {
     if (!req.url.startsWith(origin) && new URL(req.url).pathname.endsWith("/report")) {
       const body = await req.clone().json();
       if (Object.hasOwn(body, "stagedRun")) {
@@ -541,6 +542,9 @@ export async function executorFixture(
         return settings.admitResponse();
       }
     }
+    // As the extension's transport does: the caller's last check, then the request leaves.
+    if (req.url.startsWith(origin) && options?.beforeSend && !(await options.beforeSend()))
+      throw new Error("connector-transport-request-expired");
     if (req.url.startsWith(origin) && new URL(req.url).pathname === "/account/auth-detail") {
       identityRequests.push(req.clone());
       const replacement = settings.identity.get(identityRequests.length);

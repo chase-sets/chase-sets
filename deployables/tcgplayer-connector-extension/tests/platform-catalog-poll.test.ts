@@ -77,6 +77,22 @@ async function loadPlatform(answer: (request: Request) => Response) {
   return { sent, poll };
 }
 
+/** The throttle's stored state, shared by catalog and seller reads. */
+async function throttleState(): Promise<unknown> {
+  const [stored] = await indexedDB.databases();
+  const settled = <T>(request: IDBRequest<T>) =>
+    new Promise<T>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  const db = await settled(indexedDB.open(stored!.name!));
+  try {
+    return await settled(db.transaction("scheduler-state").objectStore("scheduler-state").get("platform"));
+  } finally {
+    db.close();
+  }
+}
+
 describe("platform-catalog-poll", () => {
   it("asks the paired admin host for catalog work on the poll alarm", async () => {
     const { sent, poll } = await loadPlatform(() => Response.json({ contractVersion: 2, request: null }));
@@ -113,5 +129,30 @@ describe("platform-catalog-poll", () => {
     ]);
     expect(sent.map(({ authorization }) => authorization)).toEqual([`Bearer ${grant}`, null, `Bearer ${grant}`]);
     expect(JSON.parse(sent[2]!.body)).toMatchObject({ productLineId: 71, sets: [{ setNameId: 1 }] });
+  });
+
+  it("holds the TCGplayer host after a catalog read fails on the network", async () => {
+    const { sent, poll } = await loadPlatform((request) => {
+      const url = new URL(request.url);
+      if (url.origin === "https://mpapi.tcgplayer.com") throw new TypeError("Failed to fetch");
+      return url.pathname.endsWith("/observation-requests/current")
+        ? Response.json({
+            contractVersion: 2,
+            request: {
+              kind: "set-names",
+              requestId: "synthetic_request",
+              expiresAt: new Date(Date.now() + 300_000).toISOString(),
+              productLineId: 71,
+            },
+          })
+        : Response.json({ outcome: "recorded" });
+    });
+    await poll();
+    await vi.waitFor(() => expect(sent.map(({ url }) => new URL(url).hostname)).toContain("mpapi.tcgplayer.com"));
+    await vi.waitFor(async () =>
+      expect(await throttleState()).toMatchObject({
+        lanes: { mpapi: { inFlight: [], retry: { mpapi: { failures: 1 } } } },
+      }),
+    );
   });
 });
