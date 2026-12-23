@@ -5247,9 +5247,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(dbProfileJob).toContain("name: bootstrap-db-evidence-${{ github.run_id }}-${{ github.run_attempt }}");
     expect(dbProfileJob).toContain("path: deployables/platform-api/artifacts/bootstrap-db-evidence");
     expect(dbProfileJob).toContain("if-no-files-found: error");
-    expect(dbProfileJob).toContain(
-      "DB_WORKSPACE_CONCURRENCY: ${{ matrix.db-workspace-group == 'api' && '2' || '3' }}",
-    );
+    expect(dbProfileJob).toContain("DB_WORKSPACE_CONCURRENCY: ${{ matrix.db-workspace-group == 'api' && '2' || '3' }}");
     expect(readFileSync(resolve("package.json"), "utf8")).toContain(
       '"verify:test-db": "node ./scripts/db-test-preflight.mjs && node ./scripts/run-workspaces.mjs \\"test:db*\\" --concurrency=2"',
     );
