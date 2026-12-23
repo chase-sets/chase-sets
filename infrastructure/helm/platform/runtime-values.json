@@ -1609,6 +1609,10 @@
           "secretKey": "STRIPE_WEBHOOK_SECRET"
         },
         {
+          "name": "TAX_PROVIDER_BACKED_QUOTES_REQUIRED",
+          "value": "false"
+        },
+        {
           "name": "VOYAGE_API_KEY",
           "secret": true,
           "secretKey": "VOYAGE_API_KEY"

@@ -8,7 +8,8 @@ Production marketplace order creation must fail closed until Tax readiness has a
 - Tax owns state-by-state nexus readiness tracking so launch can distinguish no-collection posture from provider-backed collection posture.
 - Ordering owns immutable order tax snapshots and consumes an injected Tax-owned `taxQuoteResolver` host port.
 - Local and test composition may use implicit zero-tax behavior so development remains lightweight.
-- Production Platform API composes a blocker resolver only when `TAX_PROVIDER_BACKED_QUOTES_REQUIRED=true`. If collection is required but no provider-backed resolver is composed, the quote request fails before an order can store an implicit zero-tax snapshot.
+- Production Platform API and Platform Worker both compose a blocker resolver through Ordering's `createTaxQuoteHostPort` only when `TAX_PROVIDER_BACKED_QUOTES_REQUIRED=true`. The API creates orders from checkout and the worker creates them from accepted offers. If collection is required but no provider-backed resolver is composed, the quote request fails before an order can store an implicit zero-tax snapshot.
+- The production deployment passes the environment's `TAX_PROVIDER_BACKED_QUOTES_REQUIRED` value to both hosts. A changed value takes effect on the next production deployment.
 - Terraform and the production deployment workflow require `PRODUCTION_TAX_READINESS_APPROVED=true` and a non-empty `PRODUCTION_TAX_READINESS_REFERENCE` before `PRODUCTION_MARKETPLACE_PUBLIC_ENABLED=true` can promote the public marketplace.
 - The Tax readiness record must encode the Tax posture as either `no_collection_required` or `provider_backed_quotes_required`, and the production environment's `TAX_PROVIDER_BACKED_QUOTES_REQUIRED` value must match that posture.
 
@@ -36,8 +37,8 @@ Use `pnpm run ops marketplace:tax-readiness-evidence` with the redacted Tax nexu
 
 ## Future Provider Delivery
 
-The provider integration should stay behind the Tax quote resolver contract. Do not make Ordering import provider SDKs, nexus rules, or remittance policy. The provider delivery should replace the production blocker resolver in Platform API composition when `TAX_PROVIDER_BACKED_QUOTES_REQUIRED=true`, add provider health or smoke checks, and keep order snapshots provider-neutral.
+The provider integration should stay behind the Tax quote resolver contract. Do not make Ordering import provider SDKs, nexus rules, or remittance policy. The provider delivery should replace the production blocker resolver in `createTaxQuoteHostPort`, which both Platform API and Platform Worker compose, when `TAX_PROVIDER_BACKED_QUOTES_REQUIRED=true`, add provider health or smoke checks, and keep order snapshots provider-neutral.
 
 ## Failure Posture
 
-If Tax readiness evidence is missing, keep `PRODUCTION_MARKETPLACE_PUBLIC_ENABLED=false`. If Tax nexus tracking shows collection is required, set `TAX_PROVIDER_BACKED_QUOTES_REQUIRED=true` until a provider-backed resolver is composed and verified. If production somehow reaches order creation with that flag enabled and no provider-backed resolver, the production blocker resolver rejects the quote request so no live order is created with implicit zero tax.
+If Tax readiness evidence is missing, keep `PRODUCTION_MARKETPLACE_PUBLIC_ENABLED=false`. If Tax nexus tracking shows collection is required, set `TAX_PROVIDER_BACKED_QUOTES_REQUIRED=true` until a provider-backed resolver is composed and verified. If production somehow reaches order creation with that flag enabled and no provider-backed resolver, the production blocker resolver rejects the quote request so no live order is created with implicit zero tax. An offer accepted in that state keeps its acceptance but gets no order: the worker's offer-acceptance reaction stops that offer's stream with this error, and an operator retries it once a provider is composed (see [Projection Operations](../../../docs/runbooks/projection-operations.md)).

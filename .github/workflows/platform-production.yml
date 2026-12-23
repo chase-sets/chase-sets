@@ -4950,6 +4950,7 @@ jobs:
             --runtime-env "NOTIFICATION_EMAIL_PROVIDER=${TF_VAR_notification_email_provider:-noop}" \
             --runtime-env "STRIPE_CONNECT_ACCOUNTS_API=${TF_VAR_stripe_connect_accounts_api:-v2}" \
             --runtime-env "EASYPOST_MODE=${TF_VAR_easypost_mode:-test}" \
+            --runtime-env "TAX_PROVIDER_BACKED_QUOTES_REQUIRED=${TF_VAR_tax_provider_backed_quotes_required:-false}" \
             --runtime-env "CATALOG_ASSET_PUBLIC_BASE_URL=${catalog_asset_public_base_url}" \
             --runtime-env "CATALOG_ASSET_S3_BUCKET=${catalog_asset_s3_bucket}" \
             --runtime-env "CATALOG_ASSET_S3_ENDPOINT=${catalog_asset_s3_endpoint}" \
