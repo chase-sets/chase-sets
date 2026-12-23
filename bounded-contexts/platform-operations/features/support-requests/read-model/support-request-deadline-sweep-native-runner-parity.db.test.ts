@@ -437,9 +437,7 @@ it.skipIf(!config)(
           status,
           sellerResponseDueAt: due(given.seller === undefined ? 48 + seeds / 3600 : given.seller),
           supportReviewDueAt: due(given.review ?? null),
-          ...(given.satisfied
-            ? { checklist: definition.checklist.map((item) => ({ ...item, satisfiedAt: at })) }
-            : {}),
+          ...(given.satisfied ? { checklist: definition.checklist.map((item) => ({ ...item, satisfiedAt: at })) } : {}),
         });
       };
       const resolve = (id: string, hours: number, resolutionType = "partial-refund") =>
@@ -512,7 +510,13 @@ it.skipIf(!config)(
             const detail = data.resolution
               ? [data.resolution.resolutionType, data.resolution.refundAmount]
               : data.reason
-                ? [data.reason.includes("could not") ? "unsafe" : data.reason.includes("requires") ? "person" : "overdue"]
+                ? [
+                    data.reason.includes("could not")
+                      ? "unsafe"
+                      : data.reason.includes("requires")
+                        ? "person"
+                        : "overdue",
+                  ]
                 : data.deadlineOutcome
                   ? [data.deadlineOutcome.resolutionType ?? "support"]
                   : [];
