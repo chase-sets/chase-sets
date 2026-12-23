@@ -1,0 +1,120 @@
+# Inventory order reservation runner
+
+The opt-in `native-postgres` feature runs one leased pass, one leased recovery
+step or an operator's blocked-stream retry of the
+`inventory-order-reservation-workflow` group (target Inventory, source Ordering,
+manifest order 20, reset `replay-only`), on the shared runner's `run_fenced`,
+`recover_fenced` and `retry_fenced`. It holds the group lease
+`projection-group:inventory.inventory-order-reservation-workflow` and the
+checkpoint `inventory-order-reservation-workflow:ordering:v1`. The native host
+registers the group as `order-reserve`, off unless a worker selects it.
+
+- A created order (`ordering.order.created`) resolves each reservation it asks
+  for. A request that names its checkout's hold converts that hold to the order.
+  Any other claims the item's stock and places a hold,
+  `hld_order_reservation_<request>`. Either confirms the reservation. Too little
+  stock, or an item the seller does not have, rejects it.
+- A cancelled order (`ordering.order.cancelled`) releases the hold and the
+  reservation of each request that was confirmed. Stock whose hold was consumed
+  has left, so the cancellation opens a restock decision
+  (`inventory.restock-decision.pending`) for the seller instead.
+- Each request writes the two receipts of the incumbent's mutation runtime to
+  `inventory_mutation_attempts`: one for the request and one for its reservation
+  or its hold. A repeated fact finds them and changes nothing.
+- What is available is counted from the item's and its holds' own streams, not
+  from a read model.
+
+Everything one fact writes commits with its ledger row and checkpoint, or not at
+all. The incumbent registers this as a projection whose handler appends, not as a
+reaction, so the group signals (`Projection::SIGNALS`) and its ledger records no
+output position.
+
+An append that changes an item's stock first closes the item's owner keys: its
+`repricing-stock` predicate and its item and channel allocation streams. An
+exact repricing request that reserved one of them gets its final outcome in
+Marketplace first. Neither the source nor the target is Marketplace, so the host
+gives the group a third database for that (`Projection::TERMINALS` is
+`Terminals::Context("marketplace")`). Its session opens only when a reservation
+has to be settled.
+
+`src/lib.rs` reads the facts and decides, `src/stock.rs` counts stock,
+`src/receipt.rs` writes the receipts' identities and `src/postgres.rs` applies a
+fact. `src/tests.rs` pins the incumbent rules by the hash of their text.
+
+## Grants
+
+- Ordering source: SELECT on the event store and its position sequence.
+- Inventory target: SELECT and INSERT on `event_store_events`; SELECT, INSERT and
+  UPDATE on `event_store_streams`; USAGE on the events' position sequence;
+  SELECT, INSERT and UPDATE on `inventory_mutation_attempts`; SELECT on
+  `inventory_holds`; SELECT and UPDATE on `event_owner_stream_reservations`;
+  SELECT, INSERT and UPDATE on `event_owner_stream_invalidations`; and the
+  group's checkpoint, ledger, cascade progress, quarantine, generation and marker
+  tables.
+- Marketplace: SELECT on `event_configuration_store_identity`, and SELECT and
+  UPDATE on `event_request_terminals`.
+
+## Differences from the incumbent
+
+- A stream that moves between the read and the append is transient: the page
+  rolls back, nothing is quarantined, and the same pass decides again over what
+  the stream holds by then. The incumbent quarantines the order on the first such
+  race.
+- A request that holds an item's stock but has no terminal in Marketplace leaves
+  the fact unapplied. The incumbent quarantines the order at once. This runner
+  tries again for a minute and then quarantines it. Either way the order needs an
+  operator's retry once the request has its terminal.
+- An order, request, account, item or hold id that is not text is quarantined.
+  The incumbent turns some of them into text. So is a `reservationRequests` that
+  is text with characters in it, which the incumbent reads one at a time.
+  Ordering writes none of these.
+- A stored hold's time that names a day its month does not have stalls the group
+  when that hold's item is ordered. The incumbent reads it as a day of the next
+  month. Handing the group back applies the order.
+- The item's holds are listed in one read and their histories 250 streams at a
+  time. The incumbent pages the list too.
+- The commit notification for the wake relay is sent only when the worker says
+  its own Inventory event store would send one. The host takes that decision
+  beside the group's socket as `NATIVE_HOST_ORDER_RESERVE_WAKES`. It is not
+  attested: it changes when a consumer hears of an event, never what is stored.
+
+One thing is the same and wrong on both sides. A cancellation looks its hold up
+in `inventory_holds`. While that projection rebuilds or is behind, the hold looks
+absent: the reservation is released and the hold keeps its stock. Change both
+sides together.
+
+## Evidence and cutover
+
+`order-reservation-native-runner-parity.db.test.ts` runs the example binary
+against the incumbent's own subscription runner and Inventory services on
+separate schemas of one disposable database, with two Marketplace schemas because
+settling writes there. It compares the target's events except the ids, positions
+and times each appender makes for itself, the stream heads, the receipts, the
+owner keys' reservations and invalidations, Marketplace's request outcomes, the
+row count of every Inventory table, the ledger, the checkpoint and the quarantine
+through:
+
+- holds placed and converted, and requests rejected for too little stock, an
+  unknown item and another seller's
+- the same requests asked twice, and an order that asks for nothing
+- handback in both directions, and the commit notifications each side sends
+- cancellations of held, consumed, rejected and unknown reservations, one for a
+  missed payment, one told twice, and one before the hold's projection has it
+- a lost recovery marker, with and without the stored receipts, and an operator's
+  rebuild
+- repricing requests that are open, committed or without an outcome, on each kind
+  of owner key, and a host that was given no Marketplace
+- an item that moves under the command, and a ledger write that fails after the
+  appends and rolls them back
+- a fact that is no object, a hold time this port does not read, and their repair
+- the rejections, a retry that is still blocked, and ones that decide once the
+  fact, the hold or the stock is right, with the fact deferred behind one
+
+A replay reserves nothing twice: each request finds its receipt, or the
+reservation its own stream already resolved. A request that was never resolved is
+decided over today's stock, on both sides. A missing generation row starts a
+replay, so confirm the group's generation is `active` before cutover, and that no
+stream is blocked.
+
+A census into an empty target proves nothing about stock, because the items, the
+holds and the reservations the commands read are missing there.
