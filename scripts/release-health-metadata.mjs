@@ -10,7 +10,9 @@ import { collectReleaseHealthGithubMetadata, formatGithubOutput } from "./releas
 
 export async function resolveReleaseMetadata(options, dependencies) {
   const { git, now, warn, collect = collectReleaseHealthGithubMetadata } = dependencies;
-  const completedAt = now().toISOString().replace(/\.\d{3}Z$/, "Z");
+  const completedAt = now()
+    .toISOString()
+    .replace(/\.\d{3}Z$/, "Z");
   const committedAt = git(["show", "-s", "--format=%cI", options.releaseCommit]);
   let github;
   try {

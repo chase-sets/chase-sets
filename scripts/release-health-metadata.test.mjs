@@ -199,7 +199,9 @@ describe("CI metadata", () => {
 });
 
 describe("release workflow", () => {
-  const workflow = parse(readFileSync(new URL("../.github/workflows/platform-production.yml", import.meta.url), "utf8"));
+  const workflow = parse(
+    readFileSync(new URL("../.github/workflows/platform-production.yml", import.meta.url), "utf8"),
+  );
 
   it.each(["record-staging-release-health", "deploy-production"])("resolves both sections in %s", (job) => {
     const command = (section) =>
