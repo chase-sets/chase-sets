@@ -223,9 +223,10 @@ const baseModule = defineBoundedContextModule<InventoryServices, PgTransactional
                   },
                 );
               } catch (error) {
-                // Another writer can end the hold after it was read; the retry decides from its new state.
+                // Another writer can end either one after it was read; the retry decides from their new state.
                 const current = await services.holds.getHoldState(holdId, sellerAccountId);
-                if (current?.status === hold?.status) throw error;
+                const { status } = await services.reservations.getReservationState(request.reservationRequestId);
+                if (current?.status === hold?.status && status === "confirmed") throw error;
                 throw createTransientProjectionError("The hold ended while its order was being cancelled.", {
                   cause: error,
                 });

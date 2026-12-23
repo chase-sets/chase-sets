@@ -171,13 +171,20 @@ describe("inventory ordering cancellation subscription", () => {
     },
   );
 
-  function releasingServices(getHoldState: () => Promise<unknown>, reservation: object = confirmedReservation) {
+  function releasingServices(
+    getHoldState: () => Promise<unknown>,
+    ...reservations: readonly [object, ...object[]] | readonly []
+  ) {
+    const remaining = [...reservations];
     const releaseHold = vi.fn(async () => ({ holdId: "hld_1", version: 2 }));
     const commandHandler = vi.fn(async () => ({ version: 2, storedEvents: [] }));
     const services = {
       mutations: { execute: createMutationExecutor() },
       holds: { getHoldState: vi.fn(getHoldState), releaseHold },
-      reservations: { getReservationState: vi.fn(async () => reservation), commandHandler },
+      reservations: {
+        getReservationState: vi.fn(async () => remaining.shift() ?? confirmedReservation),
+        commandHandler,
+      },
       restockDecisions: { markPending: vi.fn() },
       appendToStreams: vi.fn(),
       db: { query: vi.fn(async () => ({ rows: [] })) },
@@ -233,6 +240,20 @@ describe("inventory ordering cancellation subscription", () => {
       expect(isTransientProjectionError(error)).toBe(transient);
       expect(transient ? (error as Error).cause : error).toBe(failure);
     }
+  });
+
+  it("retries when a hold collision released the reservation between the two reads", async () => {
+    const { services, releaseHold, commandHandler } = releasingServices(
+      async () => ({ status: "released" }),
+      confirmedReservation,
+      { ...confirmedReservation, status: "released" },
+    );
+    commandHandler.mockRejectedValue(new Error("Only confirmed inventory reservations can be released."));
+
+    await expect(
+      getOrderingCancellationHandler(services)(createCancellationEvent("buyer-cancelled")),
+    ).rejects.toSatisfy(isTransientProjectionError);
+    expect(releaseHold).not.toHaveBeenCalled();
   });
 
   it("routes consumed holds to a restock decision instead of releasing stock", async () => {
