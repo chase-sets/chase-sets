@@ -137,7 +137,11 @@ test.describe("marketplace buyer purchase journey", () => {
 
     await page.goto("/");
     const origin = new URL(page.url()).origin;
-    await signInWithPassword(page, origin, marketplaceBrowserE2eBuyerCredentials());
+    if (onDeployedMarketplace) {
+      await signInWithPassword(page, origin, marketplaceBrowserE2eBuyerCredentials());
+    } else {
+      await registerSyntheticAccount(page, origin, syntheticAccountFor(testInfo), { freshReadRoute: "/account" });
+    }
     const line = page.locator("li[data-cart-line]");
     // The configured staging account is shared with other read-only checks. Start from an
     // empty cart so this evidence is deterministic, and clean the line up again below.

@@ -77,6 +77,8 @@ describe("deployed browser E2E profile", () => {
     );
     expect(deployedViolations(specs, ["@browser-e2e-seed", devSourceTag])).toEqual([]);
     expect(config).toMatch(/grepInvert:\s*skipWebServer\s*\?\s*\/@browser-e2e-\(\?:seed\|dev-source\)\//);
+    expect(config).toContain("PLAYWRIGHT_STAGING_ADVISORY_EVIDENCE");
+    expect(config).toContain("deployedMobile");
     const cart = specs.find(([file]) => file.endsWith("buyer-purchase-journey.spec.ts"));
     expect(cart?.[1]).toContain(stagingEvidenceTag);
     expect(cart?.[1]).toContain("signInWithPassword(page, origin, marketplaceBrowserE2eBuyerCredentials())");
