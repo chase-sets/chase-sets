@@ -73,6 +73,7 @@ export {
   localProjectionCheckpointKey,
   LocalProjectorSubscriptionDeclarationError,
   NativeHostSubscriptionError,
+  projectionDependencyWaitEventId,
   resolveModuleSubscriptions,
   retryLocalProjectionBlockedStream,
   retryProjectionBlockedStream,
