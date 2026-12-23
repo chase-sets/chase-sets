@@ -325,7 +325,7 @@ const categoryHost = {
     "src/projections/shared.rs": "0c3c41b9937057ebe3283bec8a4355ff5e8ac73c74de395cfff4b0c17953a52c",
     "src/projections/tests.rs": "056fcd00a3cf11b05175aedb63952a6550145cc06a8044b3455b006e21251eb9",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
-    "src/bin/native-group-census.rs": "d8d482182d290dc8e70a49bc1c4183811f389851c3d7515f60cd225f166739d8",
+    "src/bin/native-group-census.rs": "8b916d1ade1e19bf4ba6136cab50f3116150088329fdfe5768d30d086a82ed97",
   },
 };
 const searchWriter = {

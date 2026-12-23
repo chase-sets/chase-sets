@@ -185,6 +185,8 @@ describe("parseBinaryReport", () => {
     expect(() => parseBinaryReport(report([entry("allocation", { outcome: "done" }), entry("hold")]), plan)).toThrow(
       "unexpected group entry",
     );
+    const late = report([entry("allocation", { outcome: "time-limit" }), entry("hold")]);
+    expect(parseBinaryReport(late, plan).groups[0]!.outcome).toBe("time-limit");
     expect(() =>
       parseBinaryReport(
         report([entry("allocation", { outcome: "failed", error: "postgres said x" }), entry("hold")]),
