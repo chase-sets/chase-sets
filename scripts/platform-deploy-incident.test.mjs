@@ -640,8 +640,7 @@ describe("incident named by the failed step", () => {
   });
 
   it("gives another failed step its own incident without claiming a cause", () => {
-    const at = (step) =>
-      classifyPlatformDeployRun({ ...stagingFailure, failedStep: { job: "Deploy Staging", step } });
+    const at = (step) => classifyPlatformDeployRun({ ...stagingFailure, failedStep: { job: "Deploy Staging", step } });
     expect(at("Terraform apply")).toMatchObject({ reason: "unknown", phase: "Terraform apply" });
     expect(at("Terraform apply").rootCauseSignature).not.toBe(at("Terraform plan").rootCauseSignature);
   });
@@ -675,8 +674,7 @@ describe("incident named by the failed step", () => {
         writeFileSync(join(directory, "jobs.jsonl"), convergenceFailure.map((job) => JSON.stringify(job)).join("\n"));
         const script = join(directory, "step.sh");
         writeFileSync(script, `gh() { ${gh}; }\n${run}`);
-        const bash =
-          process.platform === "win32" ? join(process.env.ProgramFiles, "Git", "bin", "bash.exe") : "bash";
+        const bash = process.platform === "win32" ? join(process.env.ProgramFiles, "Git", "bin", "bash.exe") : "bash";
         const result = spawnSync(bash, [script], {
           encoding: "utf8",
           env: {
