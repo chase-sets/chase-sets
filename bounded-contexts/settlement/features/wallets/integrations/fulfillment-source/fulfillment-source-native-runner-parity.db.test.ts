@@ -390,7 +390,7 @@ async function withProbe(
 
 const config = configuration();
 it.skipIf(!config)(
-  "places and ends a support case's hold natively with the incumbent's appended events, stream heads, wakes, ledger, quarantine, replay and handback",
+  "keeps shipments and posts label postage natively with the incumbent's rows, appended events, stream heads, wakes, ledger, quarantine, replay and handback",
   async () => {
     if (!config) throw new Error("missing settlement fulfillment source fixture");
     const pools = createMultiContextTestPools({ admin: config.url.href });
@@ -623,7 +623,6 @@ it.skipIf(!config)(
         );
         await labelled("b1", "rich", 19999);
         await labelled("b2", "rich", 1);
-        await labelled("b3", "euro", 50, { postageCurrency: "eur" });
         await labelled("b4", "euro", 50);
         // The same label told again changes nothing, and one that says
         // something else is marked for an operator.
@@ -656,7 +655,7 @@ it.skipIf(!config)(
           "rich ledger-entry-posted debit 199.99",
           "rich ledger-entry-posted debit 0.01",
         ]);
-        expect(await labels(["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "b1", "b2", "b3", "b4"])).toEqual([
+        expect(await labels(["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "b1", "b2", "b4"])).toEqual([
           "a1 debit-posted refunded credited",
           "a2 debit-posted conflicting-label-fact review denied",
           "a3 skipped-null-amount null-amount refunded",
@@ -667,7 +666,6 @@ it.skipIf(!config)(
           "a8 skipped-historical historical",
           "b1 debit-posted",
           "b2 debit-posted",
-          "b3 debit-posted",
           "b4 refused-currency-mismatch currency-mismatch review",
         ]);
         const [debited, , credited] = (await events(native)).slice(before + 1);
@@ -906,8 +904,9 @@ it.skipIf(!config)(
         // status that names no label, an unknown label or another status than
         // before, a shipment without its order, an amount and a time the label's
         // row or the wallet cannot hold, a wallet fact the aggregate does not
-        // know, an entry of that name for another amount, no status and a
-        // refund without its time. Shipment k1 keeps moving.
+        // know, an entry of that name for another amount, no status, a
+        // refund without its time and postage in the currency of a wallet that
+        // cannot take it. Shipment k1 keeps moving.
         await stored("odd", "archived");
         await opened("taken");
         await stored(
@@ -935,6 +934,7 @@ it.skipIf(!config)(
         await refund("q11", null);
         await labelled("q12", "q");
         await refund("q12", "refunded", { resolvedAt: undefined });
+        await labelled("q13", "euro", 50, { postageCurrency: "eur" });
         await labelled("k1", "k");
         const thrown = await size();
         note("d", await probe());
@@ -1026,7 +1026,7 @@ it.skipIf(!config)(
         "d-late=resolved",
         "d-late-incumbent=resolved",
         "e-steps=reset,recovery stalled",
-        "e-incumbent=Projection group 'settlement.settlement-support-hold-lifecycle-projection' cannot complete rebuild with blocked streams.",
+        "e-incumbent=Projection group 'settlement.settlement-fulfillment-source-projection' cannot complete rebuild with blocked streams.",
         'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
       ]);
     } finally {
