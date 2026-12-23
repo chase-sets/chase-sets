@@ -50,6 +50,7 @@ import {
 } from "../src/discovery-category-host";
 import { loadDiscoveryPickerHostMode, loadDiscoverySearchHostMode } from "../src/config";
 import {
+  hostContexts,
   isMultiSourceGroup,
   loadNativeProjectionGroups,
   NATIVE_HOST_CONTEXTS,
@@ -781,6 +782,54 @@ describe("Discovery category host configuration", () => {
       });
       expect(dispatch.fingerprint.length, name).toBeLessThanOrEqual(4096);
     }
+  });
+
+  // The worker keeps a group on TypeScript when its dispatcher refuses it, so a
+  // registered group must be one the dispatcher takes as its worker graph declares it.
+  it("dispatches every registered single-source group as its worker graph declares it", () => {
+    const database = (context: string) => ({
+      database: context.replaceAll("-", "_"),
+      schema: "public",
+      role: context.replaceAll("-", "_"),
+      server: "localhost:5433",
+    });
+    const names = (Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[]).filter(
+      (name) => !isMultiSourceGroup(name),
+    );
+    const inline: string[] = [];
+    for (const name of names) {
+      const { targetContextName, projectionName } = NATIVE_SHARED_GROUPS[name];
+      const runner = workerGraphRunners(targetContextName, projectionName)[0]!;
+      const contexts = ["catalog", "discovery", "control", ...hostContexts(false, [name])];
+      const group = projectionGroup({
+        ...multiSourceMembers(name)[0]!,
+        ...(runner.handlerKind === "reaction" ? { handlerKind: "reaction" as const } : {}),
+        ...(runner.inlineApply === true ? { inlineApply: true as const } : {}),
+      });
+      if (runner.inlineApply === true) inline.push(name);
+      const dispatch = (candidate: typeof group) =>
+        createSharedGroupDispatch(name, {
+          projectionGroups: [candidate],
+          host: {
+            build,
+            shared: {
+              [name]: {
+                socket: "/tmp/x/group-0.sock",
+                ...(sharedGroupReadsIndexing(name) ? { setting: "indexing=off" as const } : {}),
+              },
+            },
+            databases: Object.fromEntries(contexts.map((context) => [context, database(context)])),
+          } as never,
+          control: { query: async () => ({ rows: [] }) } as never,
+          admission: { pass: async () => ({ admitted: false as const }) },
+        });
+      expect(() => dispatch(group), name).not.toThrow();
+      // Whether the API applies the group too is part of the entry, both ways.
+      const { subscriptionRunners, ...rest } = group as Record<string, unknown> & { subscriptionRunners: object[] };
+      const flipped = { ...subscriptionRunners[0], inlineApply: runner.inlineApply !== true };
+      expect(() => dispatch({ ...rest, subscriptionRunners: [flipped] } as never), name).toThrow("binding refused");
+    }
+    expect(inline).toEqual(["cart"]);
   });
 
   it("gives the market group's host the worker's indexing decision, which its line attests as the host's test pins", () => {
@@ -3609,17 +3658,23 @@ function categoryGroup() {
   return projectionGroup(DISCOVERY_CATEGORY_PROJECTION_BINDING);
 }
 
-/** A registered multi-source group's members, as its context's worker graph declares them, in run order. */
-function multiSourceMembers(name: NativeSharedGroupName): ProjectionBinding[] {
-  const { targetContextName, projectionName } = NATIVE_SHARED_GROUPS[name];
+/** The runners a context's worker graph declares for one of its groups. */
+function workerGraphRunners(targetContextName: string, projectionName: string) {
   const graph = JSON.parse(
     readFileSync(
       new URL(`../../../bounded-contexts/${targetContextName}/tests/worker-graph.contract.json`, import.meta.url),
       "utf8",
     ),
   ) as { runners: Array<Record<string, unknown> & { eventTypes: string[]; streamPrefixes: string[] | string }> };
-  return graph.runners
-    .filter((r) => r.projectionName === projectionName && r.targetContextName === targetContextName)
+  return graph.runners.filter(
+    (r) => r.projectionName === projectionName && r.targetContextName === targetContextName,
+  );
+}
+
+/** A registered group's members, as its context's worker graph declares them, in run order. */
+function multiSourceMembers(name: NativeSharedGroupName): ProjectionBinding[] {
+  const { targetContextName, projectionName } = NATIVE_SHARED_GROUPS[name];
+  return workerGraphRunners(targetContextName, projectionName)
     .sort(
       (a, b) =>
         (a.order as number) - (b.order as number) ||
@@ -3655,6 +3710,7 @@ function projectionGroup(b: typeof DISCOVERY_CATEGORY_PROJECTION_BINDING) {
     eventTypes: [...b.eventTypes],
     ...(b.cascadeBudget === undefined ? {} : { projectionCascadeChunkSize: b.cascadeBudget }),
     ...(b.streamPrefixes === undefined ? {} : { streamPrefixes: [...b.streamPrefixes] }),
+    ...(b.inlineApply === undefined ? {} : { inlineApply: b.inlineApply }),
     handlers: Object.fromEntries(b.eventTypes.map((type) => [type, async () => {}])),
   };
   return {

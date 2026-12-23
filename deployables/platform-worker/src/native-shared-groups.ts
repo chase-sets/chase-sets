@@ -13,7 +13,9 @@
  * `memberCascadeBudgets`, by the source that member reads. A group of any arity
  * that is a reaction declares `reaction`, and one whose handlers also append
  * events to its target declares `signals`; the host of either also takes the
- * worker's decision whether those appends notify the wake relay.
+ * worker's decision whether those appends notify the wake relay. A single-source
+ * group whose facts the API also applies as it commits them declares
+ * `inlineApply`; its runner passes over a fact the API has applied.
  */
 export const NATIVE_SHARED_GROUPS = Object.freeze({
   allocation: Object.freeze({
@@ -170,6 +172,7 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "checkout",
     projectionName: "checkout.cart-projection",
     sourceContextName: "checkout",
+    inlineApply: true,
   }),
   "checkout-session": Object.freeze({
     targetContextName: "checkout",
@@ -1151,6 +1154,11 @@ export function sharedGroupReacts(name: NativeSharedGroupName) {
  */
 export function sharedGroupAppends(name: NativeSharedGroupName) {
   return sharedGroupReacts(name) || "signals" in NATIVE_SHARED_GROUPS[name];
+}
+
+/** Whether the API also applies a registered group's facts as it commits them. */
+export function sharedGroupAppliesInline(name: NativeSharedGroupName) {
+  return "inlineApply" in NATIVE_SHARED_GROUPS[name];
 }
 
 /** The host's environment variable for whether a group's appends notify the wake relay, `on` or `off`. */

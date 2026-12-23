@@ -38,6 +38,12 @@ export type ProjectionBinding = Readonly<{
    * attests; absent means a projection.
    */
   handlerKind?: "projection" | "reaction";
+  /**
+   * True when the API also applies this group's facts as it commits them. Each
+   * side claims a fact in the application ledger and passes over one the other
+   * applied, so the two may run at once.
+   */
+  inlineApply?: true;
 }>;
 
 /**
@@ -226,7 +232,7 @@ export function createProjectionDispatch(
       subscription.order !== binding.order ||
       subscription.projectionCascadeChunkSize !== binding.cascadeBudget ||
       !samePrefixes(subscription.streamPrefixes) ||
-      subscription.inlineApply ||
+      (subscription.inlineApply === true) !== (binding.inlineApply === true) ||
       !binding.eventTypes.length ||
       !sameEvents(subscription.eventTypes) ||
       // A group only the host applies carries no handlers; otherwise the incumbent's
