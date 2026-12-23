@@ -54,6 +54,11 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "settlement",
     intervalKey: "sellerFundsReleaseIntervalMs",
   }),
+  // Settlement: publishes which accounts share a payment instrument or an address.
+  "settlement.account-linkage-closer": Object.freeze({
+    targetContextName: "settlement",
+    intervalKey: "settlementAccountLinkageCloserIntervalMs",
+  }),
 } as const);
 
 export type NativeJobName = keyof typeof NATIVE_JOBS;

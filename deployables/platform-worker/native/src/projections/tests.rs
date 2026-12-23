@@ -2872,6 +2872,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 <wallets::SellerFunds as Job>::SCHEDULE.name,
                 "settlement.seller-funds-release.run"
             ),
+            (
+                <wallets::AccountLinkage as Job>::SCHEDULE.name,
+                "settlement.account-linkage-closer.run"
+            ),
         ]
     );
     // The host's limit covers every job's own.

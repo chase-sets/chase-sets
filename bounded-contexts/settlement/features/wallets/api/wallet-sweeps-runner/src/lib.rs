@@ -1,7 +1,8 @@
-//! Settlement's two wallet sweeps as leased scheduled jobs: one returns the
-//! credit an expired spend hold reserved, the other makes a seller's pending
-//! proceeds available once their clearance window has passed. See the README for
-//! what differs from the incumbent.
+//! Three of Settlement's jobs as leased scheduled jobs. One returns the credit
+//! an expired spend hold reserved, one makes a seller's pending proceeds
+//! available once their clearance window has passed, and one publishes which
+//! accounts share a payment instrument or an address. See the README for what
+//! differs from the incumbent.
 use chase_sets_projection_runner::Fact;
 use chase_sets_settlement_clearance_window::{ClearancePolicy, decode};
 use chase_sets_settlement_fulfillment_source_runner::{
@@ -10,12 +11,13 @@ use chase_sets_settlement_fulfillment_source_runner::{
 };
 use serde_json::Value;
 
+pub mod linkage;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 #[cfg(test)]
 mod tests;
 
-/// The most rows either sweep reads, as the worker asks (`limit: 500`).
+/// The most rows a job reads, as the worker asks (`limit: 500`).
 pub const LIMIT: i64 = 500;
 
 /// `decodeValue` of the clearance policy document in force, or the launch

@@ -21,6 +21,9 @@ use serde_json::Value;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
+pub(crate) mod linkage;
+pub use linkage::{AccountLinkage, run_account_linkage};
+
 /// `listExpiredActiveSpendHolds`.
 pub(crate) const EXPIRED: &str = "SELECT
        hold_id,

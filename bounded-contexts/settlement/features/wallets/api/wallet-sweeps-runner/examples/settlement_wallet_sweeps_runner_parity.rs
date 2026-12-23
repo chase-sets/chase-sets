@@ -62,6 +62,7 @@ async fn probe(data: Value) -> Option<String> {
     let pass = match data.get("job")?.as_str()? {
         "holds" => run_spend_holds(interval, target, control, OWNER).await,
         "funds" => run_seller_funds(interval, target, control, OWNER).await,
+        "links" => run_account_linkage(interval, target, control, OWNER).await,
         _ => return None,
     };
     Some(match pass {

@@ -26,6 +26,7 @@ import {
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { module as settlementModule } from "../../../index";
 import {
+  createSettlementAccountLinkageCloserRunners,
   createSettlementSellerFundsReleaseRunners,
   createSettlementSpendHoldSweepRunners,
 } from "../../../support/runtime-support/worker-jobs";
@@ -34,6 +35,7 @@ const name = "settlement_wallet_sweeps_runner_parity";
 const jobs = {
   holds: "settlement.spend-hold-sweep",
   funds: "settlement.seller-funds-release",
+  links: "settlement.account-linkage-closer",
 } as const;
 type Job = keyof typeof jobs;
 const channel = "platform_event_store_commits";
@@ -129,9 +131,12 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // Settlement's whole deployed schema, its migrations included.
   for (const target of [native, inc]) await bootstrapContextDatabase(settlementModule, target);
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
-  // Both sweeps read projected rows and append to the wallets' streams. Neither
-  // writes a projected row, and neither reads or writes a work claim.
-  await native.query(`GRANT SELECT ON settlement_ledger_entry_pages,settlement_wallet_spend_holds,settlement_order_fulfillment_sources,settlement_account_risk_sources,settlement_order_trust_signal_sources,settlement_support_holds,platform_policy_documents TO wallet_sweeps_target_writer;
+  // The wallet sweeps read projected rows and append to the wallets' streams.
+  // Neither writes a projected row, and neither reads or writes a work claim. The
+  // linkage closer keeps its clusters and its cursor besides.
+  await native.query(`GRANT SELECT ON settlement_ledger_entry_pages,settlement_wallet_spend_holds,settlement_order_fulfillment_sources,settlement_account_risk_sources,settlement_order_trust_signal_sources,settlement_support_holds,platform_policy_documents,settlement_account_instrument_risk_sources,settlement_account_address_risk_sources TO wallet_sweeps_target_writer;
+        GRANT SELECT,INSERT,UPDATE ON settlement_account_linkage_clusters TO wallet_sweeps_target_writer;
+        GRANT SELECT,INSERT,UPDATE,DELETE ON settlement_account_linkage_closer_cursors TO wallet_sweeps_target_writer;
         GRANT SELECT,INSERT ON event_store_events TO wallet_sweeps_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_store_streams TO wallet_sweeps_target_writer;
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO wallet_sweeps_target_writer`);
@@ -148,14 +153,18 @@ function incumbent(job: Job, target: PgTransactionalPool, control: PgTransaction
     config: {
       spendHoldSweepIntervalMs: intervalMs,
       sellerFundsReleaseIntervalMs: intervalMs,
+      settlementAccountLinkageCloserIntervalMs: intervalMs,
       workerId: "wallet-sweeps-incumbent",
       leaseTtlMs: 30_000,
     },
     controlPlane: createPostgresPlatformControlPlane(control),
     logger: { info: () => {}, warn: () => {}, error: () => {} },
   };
-  const runners =
-    job === "holds" ? createSettlementSpendHoldSweepRunners(input) : createSettlementSellerFundsReleaseRunners(input);
+  const runners = {
+    holds: createSettlementSpendHoldSweepRunners,
+    funds: createSettlementSellerFundsReleaseRunners,
+    links: createSettlementAccountLinkageCloserRunners,
+  }[job](input);
   expect(runners.map(({ name, kind, leaseName }) => ({ name, kind, leaseName }))).toEqual([
     { name: jobs[job], kind: "job", leaseName: undefined },
   ]);
@@ -212,6 +221,36 @@ async function counts(db: PgQueryable) {
       .join(" UNION ALL "),
   );
 }
+// The linkage streams of a target's clusters. Each target gives a cluster a
+// random hash of its own, so a stream is named by its cluster instead.
+const linkages = (db: PgQueryable) =>
+  all(
+    db,
+    `SELECT c.signal_kind,c.cluster_key,e.stream_version,e.tenant_id,e.stream_context_name,e.stream_category,e.event_type,
+        e.payload->>'clusterHash'=c.cluster_hash AS own_hash,(e.payload-'clusterHash')::text AS payload,e.metadata::text AS metadata,
+        e.performed_by_user_id,e.for_account_id,e.trace_id,e.span_id,e.parent_span_id,e.trace_state,
+        e.event_id ~ '^evt_(moved_\\d+|[0-9A-HJKMNP-TV-Z]{26})$' AS minted,e.occurred_at=e.recorded_at AS one_time,
+        s.current_version>=e.stream_version AS headed,
+        e.recorded_at BETWEEN now()-interval '10 minutes' AND now()+interval '1 minute' AS recent
+        FROM event_store_events e LEFT JOIN settlement_account_linkage_clusters c ON e.stream_id='settlement.account-linkage-'||c.cluster_hash
+        JOIN event_store_streams s ON s.stream_id=e.stream_id
+        WHERE e.stream_id LIKE 'settlement.account-linkage-%' ORDER BY e.global_position`,
+  );
+const clusters = (db: PgQueryable) =>
+  all(
+    db,
+    `SELECT signal_kind,cluster_key,flagged,cluster_hash ~ '^[a-f0-9]{64}$' AS hashed,created_at<=updated_at AS in_order,
+        updated_at BETWEEN now()-interval '10 minutes' AND now()+interval '1 minute' AS recent
+        FROM settlement_account_linkage_clusters ORDER BY 1,2`,
+  );
+const cursor = async (db: PgQueryable) => {
+  const rows = await all(
+    db,
+    `SELECT closer_name||' '||after_signal_kind||' '||after_cluster_key AS at,updated_at>now()-interval '10 minutes' AS recent
+        FROM settlement_account_linkage_closer_cursors`,
+  );
+  return rows.map((row) => `${String(row.at)} ${String(row.recent)}`).join("; ") || "none";
+};
 const schedules = (db: PgQueryable) =>
   all(
     db,
@@ -287,7 +326,7 @@ async function withProbe(
 
 const config = configuration();
 it.skipIf(!config)(
-  "returns expired spend holds and releases matured proceeds natively with the incumbent's claims, due rows, clearance windows, appended events, stream heads, failures, wakes and handback",
+  "returns expired spend holds, releases matured proceeds and publishes account linkages natively with the incumbent's claims, due rows, clearance windows, appended events, stream heads, failures, wakes and handback",
   async () => {
     if (!config) throw new Error("missing settlement wallet sweeps fixture");
     const pools = createMultiContextTestPools({ admin: config.url.href });
@@ -776,20 +815,24 @@ it.skipIf(!config)(
         // decides a hold again at once, and an entry no sooner than its next pass.
         await seller("acc_i");
         await hold("acc_i", "i_expired", "9.00", at(1));
-        const raced = async (db: PgTransactionalPool, move: string, sweep: () => Promise<string>) => {
+        const raced = async (
+          db: PgTransactionalPool,
+          move: string,
+          sweep: () => Promise<string>,
+          moved: Readonly<{ stream: string; type: string; payload: JsonObject }> = {
+            stream: stream("acc_i"),
+            type: "settlement.wallet.spend-hold-placed",
+            payload: placed("acc_i", move, "1.00", null),
+          },
+        ) => {
           const held = await db.connect();
           try {
             await held.query("BEGIN");
             await held.query(
               `WITH moved AS (UPDATE event_store_streams SET current_version=current_version+1 WHERE stream_id=$1 RETURNING current_version)
                 INSERT INTO event_store_events (event_id,stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,payload,occurred_at,recorded_at,performed_by_user_id,for_account_id)
-                SELECT $4,$1,moved.current_version,'tnt_other','settlement','settlement.wallet',$2,$3::jsonb,h.updated_at,h.updated_at,'usr_other','acc_other' FROM moved,event_store_streams h WHERE h.stream_id=$1`,
-              [
-                stream("acc_i"),
-                "settlement.wallet.spend-hold-placed",
-                JSON.stringify(placed("acc_i", move, "1.00", null)),
-                "evt_" + move,
-              ],
+                SELECT $4,$1,moved.current_version,'tnt_other','settlement',regexp_replace($1,'-[^-]*$',''),$2,$3::jsonb,h.updated_at,h.updated_at,'usr_other','acc_other' FROM moved,event_store_streams h WHERE h.stream_id=$1`,
+              [moved.stream, moved.type, JSON.stringify(moved.payload), "evt_" + move],
             );
             const pass = sweep();
             for (let waited = 0; ; waited++) {
@@ -797,7 +840,7 @@ it.skipIf(!config)(
                 "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'",
               );
               if (rows.length > 0) break;
-              if (waited > 400) throw new Error("the append never waited for the wallet's stream");
+              if (waited > 400) throw new Error("the append never waited for the stream");
               await new Promise((resolve) => setTimeout(resolve, 10));
             }
             await held.query("COMMIT");
@@ -891,6 +934,179 @@ it.skipIf(!config)(
         note("l-news", await news());
         await parity();
         console.info("l: handover and handback");
+        await gone();
+
+        // Accounts that share a payment instrument or an address, under any
+        // number of instruments or addresses each.
+        type Signal = "shared-address" | "shared-instrument";
+        const share = async (signal: Signal, key: string | null, accounts: readonly string[], active = true) => {
+          const kind = signal === "shared-address" ? "address" : "instrument";
+          for (const account of accounts)
+            await insert(`settlement_account_${kind}_risk_sources`, {
+              account_id: account,
+              [kind === "address" ? "shipping_address_id" : "instrument_id"]: `${key}_${++seeds}`,
+              [kind + "_cluster_key"]: key,
+              active,
+              updated_at: at(0),
+            });
+        };
+        const active = (signal: Signal, key: string, account: string, value: boolean) =>
+          onBoth(
+            `UPDATE settlement_account_${signal.slice(7)}_risk_sources SET active=$3 WHERE ${signal.slice(7)}_cluster_key=$1 AND account_id=$2`,
+            [key, account, value],
+          );
+        const unshared = () =>
+          onBoth("TRUNCATE settlement_account_instrument_risk_sources,settlement_account_address_risk_sources");
+        async function linkageParity() {
+          const appended = await linkages(native);
+          expect(appended).toEqual(await linkages(inc));
+          for (const event of appended)
+            expect(event).toMatchObject({ own_hash: true, minted: true, one_time: true, headed: true, recent: true });
+          expect(await clusters(native)).toEqual(await clusters(inc));
+          for (const cluster of await clusters(native))
+            expect(cluster).toMatchObject({ hashed: true, in_order: true, recent: true });
+          expect(await cursor(native)).toBe(await cursor(inc));
+          expect(await counts(native)).toEqual(await counts(inc));
+          expect(await schedules(control)).toEqual(await schedules(otherControl));
+        }
+        let linked = 0;
+        const linkNews = async () => {
+          const rows = await linkages(native);
+          const fresh = rows.slice(linked);
+          linked = rows.length;
+          if (fresh.length > 9) return `${fresh.length} events`;
+          return fresh
+            .map((event) => {
+              const { accountIds } = JSON.parse(String(event.payload)) as { accountIds: string[] };
+              return `${String(event.cluster_key)} ${String(event.event_type).split(".").at(-1)} ${accountIds.join(",")}`;
+            })
+            .join("; ");
+        };
+        const close = async (tag: string) => {
+          await comeDue();
+          const receipt = await probe("links");
+          note(tag, [receipt, await ts("links"), await linkNews(), await cursor(native)].join(" | "));
+          await linkageParity();
+        };
+        await close("m-none");
+        await share("shared-instrument", "k_pair", ["acc_2", "acc_1"]);
+        await share("shared-instrument", "k_pair", ["acc_3"], false);
+        await share("shared-instrument", "k_alone", ["acc_1", "acc_1"]);
+        await share("shared-instrument", null, ["acc_1", "acc_2"]);
+        await share("shared-address", "k_home", ["acc_1", "acc_2", "acc_1"]);
+        await close("m-first");
+        await close("m-unchanged");
+        await active("shared-instrument", "k_pair", "acc_3", true);
+        await active("shared-address", "k_home", "acc_2", false);
+        await close("m-changed");
+        await close("m-cleared");
+        await active("shared-address", "k_home", "acc_2", true);
+        // Its accounts are trimmed and sorted as JavaScript sorts them.
+        await share("shared-instrument", "k_text", ["\u{ff61}", "\u{1f600}", " acc_9"]);
+        await close("m-raised");
+        console.info("m: shared instruments and addresses");
+
+        // The policy in force says how many accounts, and which signals count.
+        const linkagePolicy = async (tag: string, value: JsonObject) => {
+          await policyDocument(value, at(1), { policy_key: "settlement.account-linkage-flags" });
+          await close("n-" + tag);
+          await onBoth("TRUNCATE platform_policy_documents");
+        };
+        const flags = (minimumClusterSize: number | string, instrument = true, address = true) => ({
+          minimumClusterSize,
+          sharedInstrumentEnabled: instrument,
+          sharedAddressEnabled: address,
+        });
+        await linkagePolicy("three", flags(3));
+        await linkagePolicy("addresses", flags(2, false));
+        await linkagePolicy("instruments", flags(2, true, false));
+        await linkagePolicy("neither", flags(2, false, false));
+        await linkagePolicy("neither-again", flags(2, false, false));
+        // One that does not decode leaves the launch policy, not the last one.
+        await linkagePolicy("unusable", { minimumClusterSize: 9 });
+        await linkagePolicy("as-text", flags(" 0x3 "));
+        await linkagePolicy("past-limit", flags(1001));
+        await unshared();
+        await close("n-unshared");
+        console.info("n: linkage policy documents");
+
+        // A cluster an operator cleared is flagged again while it is shared.
+        await share("shared-instrument", "k_operator", ["acc_1", "acc_2"]);
+        await close("o-flagged");
+        const hashOf = async (db: PgQueryable, key: string) =>
+          String(
+            (await all(db, "SELECT cluster_hash FROM settlement_account_linkage_clusters WHERE cluster_key=$1", [key]))[0]
+              ?.cluster_hash,
+          );
+        for (const db of [native, inc]) {
+          const services = settlementModule.createServices(createProjectionAwarePool(db), {});
+          expect(await services.accountLinkage.clearAccountLinkage(await hashOf(db, "k_operator"), context)).toBe("cleared");
+        }
+        await close("o-operator-cleared");
+        // The stream moves between the closer's read and its append. The native
+        // closer ends there; the incumbent decides again at once.
+        await share("shared-instrument", "k_operator", ["acc_3"]);
+        await comeDue();
+        const cleared = async (db: PgQueryable) => {
+          const clusterHash = await hashOf(db, "k_operator");
+          return {
+            stream: "settlement.account-linkage-" + clusterHash,
+            type: "settlement.account-linkage.cleared",
+            payload: { clusterHash, signalKind: "shared-instrument", accountIds: ["acc_1", "acc_2"] },
+          };
+        };
+        const beaten = await raced(native, "moved_3", () => probe("links"), await cleared(native));
+        note("o-raced", [beaten, await raced(inc, "moved_3", () => ts("links"), await cleared(inc))].join(" | "));
+        await control.query("UPDATE platform_scheduled_runners SET next_run_at=now()");
+        note("o-raced-again", [await probe("links"), await linkNews()].join(" | "));
+        await linkageParity();
+        await unshared();
+        await close("o-unshared");
+        console.info("o: linkage streams that moved");
+
+        // The closer stops at the first cluster it cannot flag. The incumbent has
+        // marked that cluster by then, and the native closer marks nothing.
+        await share("shared-address", "p_first", ["acc_1", "acc_2"]);
+        await share("shared-instrument", "p_padded", ["acc_1", " acc_1"]);
+        await share("shared-instrument", "p_rest", ["acc_1", "acc_2"]);
+        await comeDue();
+        note("p-refused", [await probe("links"), await ts("links"), await linkNews()].join(" | "));
+        expect(await linkages(native)).toEqual(await linkages(inc));
+        const marked = await clusters(inc);
+        expect(marked.filter((cluster) => cluster.cluster_key === "p_padded")).toMatchObject([{ flagged: true }]);
+        expect(await clusters(native)).toEqual(marked.filter((cluster) => cluster.cluster_key !== "p_padded"));
+        await onBoth("UPDATE settlement_account_instrument_risk_sources SET account_id='acc_3' WHERE account_id=' acc_1'");
+        await close("p-mended");
+        await unshared();
+        await close("p-unshared");
+        console.info("p: a cluster the closer cannot flag");
+
+        // A pass serves five hundred clusters, and the next starts behind them.
+        await onBoth(
+          `INSERT INTO settlement_account_instrument_risk_sources (account_id,instrument_id,instrument_cluster_key,active,updated_at)
+            SELECT 'acc_'||a,'q_'||n,'q_'||lpad(n::text,3,'0'),TRUE,$1 FROM generate_series(1,501) n,generate_series(1,2) a`,
+          [at(0)],
+        );
+        await close("q-five-hundred");
+        await close("q-behind");
+        await close("q-around");
+        await close("q-behind-again");
+        await active("shared-instrument", "q_501", "acc_2", false);
+        await close("q-from-the-start");
+        await close("q-last-cleared");
+        // Exactly five hundred are left, so a full pass is followed by an empty one.
+        await close("q-exact");
+        await close("q-none-behind");
+        console.info("q: the closer's cursor");
+
+        // The incumbent carries on over what the native closer stored.
+        await comeDue();
+        note("r-native", [await probe("links"), await cursor(native)].join(" | "));
+        await comeDue();
+        note("r-incumbent", [await ts("links", native, control), await cursor(native)].join(" | "));
+        note("r-native-waits", await probe("links"));
+        expect(await linkNews()).toBe("");
+        console.info("r: linkage handback");
       });
       console.info("receipts", JSON.stringify(receipts, null, 1));
       expect(receipts).toEqual(RECEIPTS);
@@ -903,6 +1119,7 @@ it.skipIf(!config)(
 );
 
 // What the native sweep read as due, ran and changed; what the incumbent counted; what the native one appended.
+// For the linkage closer, which counts only what it flagged, then its cursor.
 const RECEIPTS = [
   "a-contended=contended",
   "a-first-holds=ran 0 0 0 | processed 0 | ",
@@ -956,4 +1173,38 @@ const RECEIPTS = [
   "l-incumbent-funds=processed 1",
   "l-native-waits-funds=not due",
   "l-news=l_expired expired 1.00; l_matured 40.00",
+  "m-none=ran 0 0 0 | processed 0 |  | none",
+  "m-first=ran 2 2 2 | processed 2 | k_home flagged acc_1,acc_2; k_pair flagged acc_1,acc_2 | none",
+  "m-unchanged=ran 2 2 0 | processed 0 |  | none",
+  "m-changed=ran 2 2 2 | processed 1 | k_home cleared acc_1,acc_2; k_pair flagged acc_1,acc_2,acc_3 | none",
+  "m-cleared=ran 1 1 0 | processed 0 |  | none",
+  "m-raised=ran 3 3 2 | processed 2 | k_home flagged acc_1,acc_2; k_text flagged acc_9,\u{1f600},\u{ff61} | none",
+  "n-three=ran 3 3 1 | processed 0 | k_home cleared acc_1,acc_2 | none",
+  "n-addresses=ran 3 3 3 | processed 1 | k_home flagged acc_1,acc_2; k_pair cleared acc_1,acc_2,acc_3; k_text cleared acc_9,\u{1f600},\u{ff61} | none",
+  "n-instruments=ran 3 3 3 | processed 2 | k_home cleared acc_1,acc_2; k_pair flagged acc_1,acc_2,acc_3; k_text flagged acc_9,\u{1f600},\u{ff61} | none",
+  "n-neither=ran 2 2 2 | processed 0 | k_pair cleared acc_1,acc_2,acc_3; k_text cleared acc_9,\u{1f600},\u{ff61} | none",
+  "n-neither-again=ran 0 0 0 | processed 0 |  | none",
+  "n-unusable=ran 3 3 3 | processed 3 | k_home flagged acc_1,acc_2; k_pair flagged acc_1,acc_2,acc_3; k_text flagged acc_9,\u{1f600},\u{ff61} | none",
+  "n-as-text=ran 3 3 1 | processed 0 | k_home cleared acc_1,acc_2 | none",
+  "n-past-limit=ran 3 3 1 | processed 1 | k_home flagged acc_1,acc_2 | none",
+  "n-unshared=ran 3 3 3 | processed 0 | k_home cleared acc_1,acc_2; k_pair cleared acc_1,acc_2,acc_3; k_text cleared acc_9,\u{1f600},\u{ff61} | none",
+  "o-flagged=ran 1 1 1 | processed 1 | k_operator flagged acc_1,acc_2 | none",
+  "o-operator-cleared=ran 1 1 1 | processed 1 | k_operator cleared acc_1,acc_2; k_operator flagged acc_1,acc_2 | none",
+  "o-raced=database refused | processed 1",
+  "o-raced-again=ran 1 1 1 | k_operator cleared acc_1,acc_2; k_operator flagged acc_1,acc_2,acc_3",
+  "o-unshared=ran 1 1 1 | processed 0 | k_operator cleared acc_1,acc_2,acc_3 | none",
+  "p-refused=item refused | failed | p_first flagged acc_1,acc_2",
+  "p-mended=ran 3 3 2 | processed 2 | p_padded flagged acc_1,acc_3; p_rest flagged acc_1,acc_2 | none",
+  "p-unshared=ran 3 3 3 | processed 0 | p_first cleared acc_1,acc_2; p_padded cleared acc_1,acc_3; p_rest cleared acc_1,acc_2 | none",
+  "q-five-hundred=ran 500 500 500 | processed 500 | 500 events | account-linkage-closer shared-instrument q_500 true",
+  "q-behind=ran 1 1 1 | processed 1 | q_501 flagged acc_1,acc_2 | none",
+  "q-around=ran 500 500 0 | processed 0 |  | account-linkage-closer shared-instrument q_500 true",
+  "q-behind-again=ran 1 1 0 | processed 0 |  | none",
+  "q-from-the-start=ran 500 500 0 | processed 0 |  | account-linkage-closer shared-instrument q_500 true",
+  "q-last-cleared=ran 1 1 1 | processed 0 | q_501 cleared acc_1,acc_2 | none",
+  "q-exact=ran 500 500 0 | processed 0 |  | account-linkage-closer shared-instrument q_500 true",
+  "q-none-behind=ran 0 0 0 | processed 0 |  | none",
+  "r-native=ran 500 500 0 | account-linkage-closer shared-instrument q_500 true",
+  "r-incumbent=processed 0 | none",
+  "r-native-waits=not due",
 ];

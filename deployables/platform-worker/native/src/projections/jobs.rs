@@ -51,6 +51,7 @@ jobs! {
     "marketplace.review-opportunity-backfill" => opportunities::run_backfill, Backfill;
     "settlement.spend-hold-sweep" => wallets::run_spend_holds, SpendHolds;
     "settlement.seller-funds-release" => wallets::run_seller_funds, SellerFunds;
+    "settlement.account-linkage-closer" => wallets::run_account_linkage, AccountLinkage;
 }
 
 /// The environment variable that carries one of a job's settings: its socket
