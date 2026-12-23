@@ -697,6 +697,48 @@ describeDb("Production Catalog completion facts from the database (db)", () => {
     expect(findSupportSafetyViolations(sample)).toEqual([]);
   });
 
+  it("counts a candidate whose scope is not projected yet and keeps the report incomplete", async () => {
+    await projectScope(db, "scope_projected", "magic");
+    await createBatch(db, "batch_unprojected", [
+      plan("scope_projected", [tcgdexUnit]),
+      plan("scope_unprojected", [tcgdexUnit]),
+    ]);
+    for (const scopeRecordId of ["scope_projected", "scope_unprojected"]) {
+      await projectItem(db, `cat_${scopeRecordId}`, { publish: true });
+      await insertMergeCandidate(
+        db,
+        `candidate_${scopeRecordId}`,
+        { scopeRecordId, collectorNumber: null, languageCode: "en", productForm: "magic-card-print" },
+        [],
+        "promoted",
+      );
+      await recordPromotionApplications(db, `job_${scopeRecordId}`, scopeRecordId, [
+        [`candidate_${scopeRecordId}`, `cat_${scopeRecordId}`],
+      ]);
+    }
+    const report = () =>
+      queryProductionCatalogCompletionFacts(db, {
+        batchId: "batch_unprojected",
+        observedAt: new Date().toISOString(),
+        sample: parseCatalogAuditSampleRequest({ strata: "magic=2/0", seed: "unprojected-1" }),
+      });
+
+    const incomplete = await report();
+    expect(incomplete.unknownFacts).toEqual(["merge-candidate-scope-record:scope_unprojected"]);
+    expect(incomplete.manifest.mergeCandidates).toHaveLength(2);
+    expect(incomplete.reportedFacts.providerAgreement).toMatchObject({
+      magic: { candidateCount: 1 },
+      unknown: { candidateCount: 1 },
+    });
+    expect(incomplete.sample!.strata[0]).toMatchObject({ allocated: 2, available: 1, shortfall: 1 });
+
+    await projectScope(db, "scope_unprojected", "magic");
+    const complete = await report();
+    expect(complete.unknownFacts).toEqual([]);
+    expect(complete.reportedFacts.providerAgreement).toMatchObject({ magic: { candidateCount: 2 } });
+    expect(complete.sample!.strata[0]).toMatchObject({ allocated: 2, available: 2, shortfall: 0 });
+  });
+
   it("AC4: refuses a write inside the report session", async () => {
     await expect(
       withCatalogCompletionReadSnapshot(db, (tx) =>

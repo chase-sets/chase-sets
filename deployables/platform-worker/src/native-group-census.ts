@@ -72,51 +72,6 @@ export type CensusPlan = Readonly<{
 /** Reactions that write rows and append no events, so they fold no stream of their target. */
 const ROWS_ONLY: readonly NativeSharedGroupName[] = ["evidence-erasure", "repricing-signal"];
 
-/**
- * Foreign keys another group's table holds to a table the named group truncates.
- * PostgreSQL refuses that reset even while the referencing table is empty, so the
- * census drops the key before the rebuild and adds it back over the rebuilt rows.
- */
-const REFERENCING_KEYS: Partial<Record<NativeSharedGroupName, Readonly<{ table: string; constraint: string }>>> = {
-  "scope-registry": { table: "catalog_merge_candidates", constraint: "catalog_merge_candidates_scope_record_fk" },
-};
-
-type ForeignKeyReport = Readonly<{ table: string; constraint: string; holds: boolean }>;
-
-/** Drops the keys the plan's resets would meet and returns what adds each back over the rebuilt rows. */
-async function detachReferencingKeys(target: URL, groups: readonly NativeSharedGroupName[]) {
-  const keys = groups.flatMap((name) => REFERENCING_KEYS[name] ?? []);
-  const detached = await withClient(target, async (db) => {
-    const definitions: string[] = [];
-    for (const { table, constraint } of keys) {
-      const found = await db.query<{ definition: string }>(
-        "SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conrelid = $1::regclass AND conname = $2 AND contype = 'f'",
-        [table, constraint],
-      );
-      if (!found.rows[0]) throw new Error("A foreign key the census detaches is missing.");
-      // Added back over every rebuilt row, also where the deployed key was never validated.
-      definitions.push(found.rows[0].definition.replace(/ NOT VALID$/u, ""));
-      await db.query(`ALTER TABLE ${table} DROP CONSTRAINT ${constraint}`);
-    }
-    return definitions;
-  });
-  return async (): Promise<ForeignKeyReport[]> =>
-    withClient(target, async (db) => {
-      const report: ForeignKeyReport[] = [];
-      for (const [i, { table, constraint }] of keys.entries()) {
-        let holds = true;
-        try {
-          await db.query(`ALTER TABLE ${table} ADD CONSTRAINT ${constraint} ${detached[i]}`);
-        } catch (error) {
-          if ((error as { code?: unknown }).code !== "23503") throw error;
-          holds = false;
-        }
-        report.push({ table, constraint, holds });
-      }
-      return report;
-    });
-}
-
 /** The groups in order: registered, distinct, one target context, and the indexing decision only where read. */
 export function planCensus(names: readonly string[], indexing: string | undefined): CensusPlan {
   if (names.length === 0 || names.length > 32) throw new Error("Name between 1 and 32 groups.");
@@ -420,7 +375,6 @@ export async function runNativeGroupCensus(options: CensusOptions) {
         await pool.end();
       }
     }
-    const restoreKeys = await detachReferencingKeys(target, plan.groups);
     // The binary verifies every session as a deployed host does: the managed CA
     // for the deployed sources and a run-local CA for the loopback terminator.
     const tlsDir = join(dir, "tls");
@@ -469,7 +423,6 @@ export async function runNativeGroupCensus(options: CensusOptions) {
       await runBinary(options.binary, runnerTemp, input, timeoutMs),
       plan,
     );
-    const foreignKeys = await restoreKeys();
     const counts = await targetCounts(target);
     const postgres = await withClient(
       target,
@@ -479,7 +432,6 @@ export async function runNativeGroupCensus(options: CensusOptions) {
       groups.every((g) => g.outcome === "completed") &&
       counts.blocked.length === 0 &&
       counts.poison.length === 0 &&
-      foreignKeys.every((key) => key.holds) &&
       counts.ledger.every((row) => row.status === "applied") &&
       counts.generations.every((row) => row.state === "active" && !row.rebuilding);
     const record = {
@@ -492,7 +444,6 @@ export async function runNativeGroupCensus(options: CensusOptions) {
       groups,
       reference,
       history,
-      foreignKeys,
       ...counts,
     };
     await mkdir(dirname(options.out), { recursive: true });

@@ -37,9 +37,8 @@ owned tables and stay: a replayed header starts its assembly again.
 
 - The incumbent's throws, and PostgreSQL's rejections, quarantine the stream
   on both sides. Examples are a missing or `legacy` profile marker, a chunk
-  without its header or out of order, a payload that is not JSON, two
-  observations with one provider, language and external key, and a candidate
-  of an unknown scope record.
+  without its header or out of order, a payload that is not JSON, and
+  two observations with one provider, language and external key.
 - A shape no Catalog command writes stalls the group without writing: a
   payload that is not an object, an array or object where a scalar is bound,
   base64 without its padding or in another alphabet, and JSON that
@@ -74,8 +73,8 @@ The target role needs, in Catalog:
 - the realtime outbox grants the other Catalog admin runners list, and the
   shared runner's ledger, quarantine and generation grants.
 
-It needs nothing on `catalog_scope_records`: PostgreSQL checks a candidate's
-scope record as the table's owner.
+It needs nothing on `catalog_scope_records`: a candidate names its scope record
+without a foreign key, so it can be stored before that scope is projected.
 
 ## Evidence and cutover
 

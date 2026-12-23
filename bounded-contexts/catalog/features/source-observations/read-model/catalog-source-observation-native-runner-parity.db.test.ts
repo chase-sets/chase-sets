@@ -157,9 +157,8 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO observation_source_reader",
   );
   // A pass writes the four owned tables, the two payload assemblies and the
-  // realtime outbox, and recovery truncates the owned ones. PostgreSQL checks
-  // a candidate's scope record as the table's owner. The reset clears the
-  // subscription's ledger, checkpoint and marker.
+  // realtime outbox, and recovery truncates the owned ones. The reset clears
+  // the subscription's ledger, checkpoint and marker.
   await native.query(`GRANT SELECT,INSERT,UPDATE,TRUNCATE ON catalog_source_observations,catalog_merge_candidates TO observation_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE,TRUNCATE ON catalog_source_observation_integration_scope_summaries,catalog_merge_candidate_observations TO observation_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON catalog_source_observation_payload_assemblies,catalog_source_observation_normalized_evidence_assemblies TO observation_target_writer;
@@ -548,16 +547,6 @@ it.skipIf(!config)(
         appendTo(streamId, "merge-candidate." + type, { candidateId: id, ...payload });
       const create = (id: string, ids: string[], payload: Payload = {}) =>
         candidate(id, "created", { status: "ready", createdAt: at, snapshot: snapshot(ids), ...payload });
-      // A candidate names a scope record, which another projection writes.
-      const scopeRecord = async (id: string) => {
-        for (const [db] of targets)
-          await db.query(
-            `INSERT INTO catalog_scope_records (scope_record_id,product_domain,scope_kind,reference_type_key,reference_record_id,reference_record_key,name)
-              VALUES ($1,'pokemon','expansion','expansion',$1,$1,$1)`,
-            [id],
-          );
-      };
-      await scopeRecord("scope_1");
       // The incumbent on a target, under its own lease.
       const ts = (db: PgTransactionalPool = inc, c: PgQueryable = otherControl) =>
         leased(c, "catalog-source-observation-incumbent", (ctx) =>
@@ -847,6 +836,11 @@ it.skipIf(!config)(
         await record("q_index", chunked({ source: 1 }));
         await chunk("q_index", "source", 0, 1, first, { chunkIndex: "0" });
         await observe("o_a", "promoted", { catalogItemId: "item_1", ...promotion }, "catalog.observation-o_a");
+        // A rejection that ends: this fixture's own check, dropped before the retry.
+        for (const [db] of targets)
+          await db.query(
+            "ALTER TABLE catalog_merge_candidates ADD CONSTRAINT parity_refused_scope CHECK (scope_record_id <> 'scope_2')",
+          );
         await create("q_scope", ["o_a"], { snapshot: snapshot(["o_a"], { identity: { scopeRecordId: "scope_2" } }) });
         await candidate("q_scope", "promoted", audit("Deferred"));
         await create("q_status", [], { status: "unknown" });
@@ -863,7 +857,7 @@ it.skipIf(!config)(
         );
         note("q-blocked", names.join(" "));
         // An operator's retry re-applies the same fact: one still fails, and
-        // one succeeds with its deferred fact once its scope record exists.
+        // one succeeds with its deferred fact once the table takes its row.
         const retry = async (label: string, stream: string) => {
           note(label, await probe({ retry: stream }));
           const retried = await leased(otherControl, "catalog-source-observation-incumbent", (ctx) =>
@@ -873,7 +867,8 @@ it.skipIf(!config)(
           await parity();
         };
         await retry("q-retry", observationStream("q_twin"));
-        await scopeRecord("scope_2");
+        for (const [db] of targets)
+          await db.query("ALTER TABLE catalog_merge_candidates DROP CONSTRAINT parity_refused_scope");
         await retry("q-resolved", candidateStream("q_scope"));
         expect(await stored("candidates", "q_scope", "candidate_id")).toMatchObject({ status: "promoted" });
         console.info("q: throws and rejections quarantine the same streams; retries match");
