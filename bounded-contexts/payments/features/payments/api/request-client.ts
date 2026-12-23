@@ -4,6 +4,7 @@ import {
   CHASE_SETS_READ_TARGET_CONTEXT_HEADER,
   encodeFreshWriteReceipt,
   getMutationResultCommandReceipt,
+  mergeCommitEventIds,
   type FreshWriteReceipt,
   type SourceCommitPosition,
 } from "@chase-sets/http/responses";
@@ -51,7 +52,7 @@ function mergeCommitPositions(positions: readonly SourceCommitPosition[]) {
       sourceContextName: position.sourceContextName,
       maxGlobalPosition:
         maxCommitPosition(current.maxGlobalPosition, position.maxGlobalPosition) ?? position.maxGlobalPosition,
-      eventIds: [...new Set([...current.eventIds, ...position.eventIds])],
+      eventIds: mergeCommitEventIds(current.eventIds, position.eventIds),
     });
   }
 

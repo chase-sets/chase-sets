@@ -4,6 +4,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   CHASE_SETS_COMMIT_RECEIPT_HEADER,
   encodeCommitReceipt,
+  mergeCommitEventIds,
   getMutationResultCommandReceipt,
   type SourceCommitPosition,
 } from "@chase-sets/http/responses";
@@ -139,7 +140,7 @@ function mergeSourceCommitPositions(sources: readonly SourceCommitPosition[]) {
       sourceContextName: source.sourceContextName,
       maxGlobalPosition:
         maxCommitPosition(current.maxGlobalPosition, source.maxGlobalPosition) ?? source.maxGlobalPosition,
-      eventIds: [...new Set([...current.eventIds, ...source.eventIds])],
+      eventIds: mergeCommitEventIds(current.eventIds, source.eventIds),
     });
   }
 

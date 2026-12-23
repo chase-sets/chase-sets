@@ -440,8 +440,29 @@ function isFreshWriteReceipt(value: unknown): value is FreshWriteReceipt {
   );
 }
 
+/**
+ * The longest receipt sent. A receipt is a response header, then part of the
+ * redirect after the write, then a request header of the next read. Nginx
+ * answers 502 for a finished write whose response headers pass 4 KB.
+ */
+const MAX_COMMIT_RECEIPT_LENGTH = 2_000;
+
+/**
+ * A write with too many events to list keeps each source's position and leaves
+ * the ids of its largest sources out. A source without ids is waited for by
+ * position alone.
+ */
 export function encodeCommitReceipt(sources: readonly SourceCommitPosition[]): string {
-  return encodeURIComponent(JSON.stringify(sources));
+  const encode = (listed: readonly SourceCommitPosition[]) => encodeURIComponent(JSON.stringify(listed));
+  let kept = sources;
+  let encoded = encode(kept);
+  while (encoded.length > MAX_COMMIT_RECEIPT_LENGTH) {
+    const most = Math.max(...kept.map((source) => source.eventIds.length));
+    if (most === 0) break;
+    kept = kept.map((source) => (source.eventIds.length === most ? { ...source, eventIds: [] } : source));
+    encoded = encode(kept);
+  }
+  return encoded;
 }
 
 export function decodeCommitReceipt(value: string | null | undefined): readonly SourceCommitPosition[] {
@@ -554,8 +575,9 @@ function maxCommitPosition(left: string | undefined, right: string | undefined) 
   return BigInt(right) > BigInt(left) ? right : left;
 }
 
-function mergeEventIds(left: readonly string[], right: readonly string[]) {
-  return [...new Set([...left, ...right])];
+/** The event ids of one source in two receipts: none when either left them out, never only some of them. */
+export function mergeCommitEventIds(left: readonly string[], right: readonly string[]): readonly string[] {
+  return left.length === 0 || right.length === 0 ? [] : [...new Set([...left, ...right])];
 }
 
 function freshWriteReceiptFromMetadataSources(sources: readonly unknown[], nowMs: number): FreshWriteReceipt | null {
@@ -577,7 +599,7 @@ function freshWriteReceiptFromMetadataSources(sources: readonly unknown[], nowMs
       commitPositions.set(position.sourceContextName, {
         sourceContextName: position.sourceContextName,
         maxGlobalPosition: maxGlobalPosition ?? position.maxGlobalPosition,
-        eventIds: mergeEventIds(current.eventIds, position.eventIds),
+        eventIds: mergeCommitEventIds(current.eventIds, position.eventIds),
       });
     }
   }
