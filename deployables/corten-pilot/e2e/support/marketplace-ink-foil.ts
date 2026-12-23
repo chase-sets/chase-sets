@@ -85,10 +85,7 @@ async function expectHero(page: Page, cdp: CDPSession, main: Locator) {
       return resolved;
     }, heroGradient);
     expect(expectedGradient, `${mode} design-system gradient resolves`).toMatch(/^linear-gradient\(/);
-    await expect(foil, `${mode} foil paints all three canonical stops`).toHaveCSS(
-      "background-image",
-      expectedGradient,
-    );
+    await expect(foil, `${mode} foil paints all three canonical stops`).toHaveCSS("background-image", expectedGradient);
     await expect(foil).toHaveCSS("background-clip", "text");
     await expect(foil).toHaveCSS("color", "rgba(0, 0, 0, 0)");
   }
