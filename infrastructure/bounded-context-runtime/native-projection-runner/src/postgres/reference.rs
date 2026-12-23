@@ -5,11 +5,41 @@
 //! product contents reference its content types and inclusion policies) would
 //! otherwise fail every write in a census and quarantine the stream, where the
 //! deployed runner applies it.
+//!
+//! Likewise the event streams a group's handler reads from its own context's
+//! event store beside the fact it applies (a Catalog item's admin page is
+//! folded from the item's whole stream): the disposable event store starts
+//! empty, so without them every such fact would be refused.
 use super::{Endpoint, Error, Session, sources_read_only};
 use tokio_postgres::types::Json;
 
 /// The most rows one reference table may carry into a census.
 pub const REFERENCE_ROW_LIMIT: i64 = 10_000;
+
+/// The stored facts one page of a copied history carries.
+const HISTORY_PAGE: usize = 200;
+
+/// One page of the facts of every stream with a prefix, each as its row's JSON
+/// text, which keeps numbers and microseconds exactly. The page is chosen by
+/// position before any payload is read.
+pub(crate) const HISTORY_READ: &str = "SELECT e.global_position, to_jsonb(e)::text FROM event_store_events e WHERE e.global_position = ANY (ARRAY(SELECT h.global_position FROM event_store_events h WHERE h.stream_id LIKE $1 AND h.global_position > $2 ORDER BY h.global_position ASC LIMIT $3)) ORDER BY e.global_position ASC";
+/// The streams of a page, which its facts reference.
+pub(crate) const HISTORY_STREAMS: &str = "INSERT INTO event_store_streams (stream_id, current_version, updated_at) SELECT fact.stream_id, max(fact.stream_version), max(fact.recorded_at) FROM unnest($1::text[]) AS page(body), jsonb_populate_record(NULL::event_store_events, page.body::jsonb) AS fact GROUP BY fact.stream_id ON CONFLICT (stream_id) DO UPDATE SET current_version = GREATEST(event_store_streams.current_version, EXCLUDED.current_version), updated_at = GREATEST(event_store_streams.updated_at, EXCLUDED.updated_at)";
+pub(crate) const HISTORY_WRITE: &str = "INSERT INTO event_store_events SELECT fact.* FROM unnest($1::text[]) AS page(body), jsonb_populate_record(NULL::event_store_events, page.body::jsonb) AS fact";
+/// Moves the target's positions past the copied ones, for a group in the same
+/// census that appends.
+pub(crate) const HISTORY_POSITION: &str = "SELECT setval('event_store_events_global_position_seq', max(global_position)) FROM event_store_events";
+
+/// A stream prefix as the contexts write them, `<context>.<aggregate>-`. It
+/// holds no character LIKE reads as a wildcard or an escape.
+fn stream_prefix(prefix: &str) -> bool {
+    prefix.split_once('.').is_some_and(|(context, aggregate)| {
+        [context, aggregate].iter().all(|part| {
+            part.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                && part.bytes().all(|b| b == b'-' || b.is_ascii_lowercase())
+        }) && aggregate.ends_with('-')
+    })
+}
 
 /// A plain lowercase identifier starting with a letter, the only table name
 /// this formats into SQL.
@@ -87,6 +117,67 @@ pub async fn copy_reference_rows(
     Ok(written)
 }
 
+/// Copies every stored fact of the streams with `prefix` from `source` into
+/// `target`'s event store, with its position, and returns how many. A fact
+/// appended to the source after its page was read is not copied.
+/// Offline census only, as [`copy_reference_rows`].
+pub async fn copy_stream_history(
+    source: Endpoint<'_>,
+    target: Endpoint<'_>,
+    prefix: &str,
+) -> Result<u64, Error> {
+    if !sources_read_only() {
+        return Err(Error::Session);
+    }
+    if !stream_prefix(prefix) {
+        return Err(Error::Identity);
+    }
+    let from = Session::open(source).await?;
+    from.read_only().await?;
+    let into = Session::open(target).await?;
+    let like = format!("{prefix}%");
+    let limit = i64::try_from(HISTORY_PAGE).map_err(|_| Error::State)?;
+    let (mut after, mut copied) = (0i64, 0u64);
+    loop {
+        let rows = from
+            .db
+            .client()
+            .query(HISTORY_READ, &[&like, &after, &limit])
+            .await
+            .map_err(|_| Error::Source)?;
+        let Some(last) = rows.last() else {
+            break;
+        };
+        after = last.try_get(0).map_err(|_| Error::Source)?;
+        let page: Vec<String> = rows
+            .iter()
+            .map(|row| row.try_get(1).map_err(|_| Error::Source))
+            .collect::<Result<_, _>>()?;
+        let client = into.db.client();
+        client
+            .execute(HISTORY_STREAMS, &[&page])
+            .await
+            .map_err(|_| Error::Database)?;
+        let written = client
+            .execute(HISTORY_WRITE, &[&page])
+            .await
+            .map_err(|_| Error::Database)?;
+        if usize::try_from(written) != Ok(page.len()) {
+            return Err(Error::State);
+        }
+        copied += written;
+        if page.len() < HISTORY_PAGE {
+            break;
+        }
+    }
+    into.db
+        .client()
+        .query_one(HISTORY_POSITION, &[])
+        .await
+        .map_err(|_| Error::Database)?;
+    Ok(copied)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,6 +208,28 @@ mod tests {
         assert!(read_sql("t").ends_with("FROM (SELECT * FROM t LIMIT 10001) t"));
     }
 
+    #[test]
+    fn only_a_stream_prefix_without_wildcards_is_matched() {
+        for prefix in ["catalog.item-", "catalog.reference-record-"] {
+            assert!(stream_prefix(prefix), "{prefix}");
+        }
+        for prefix in [
+            "",
+            "catalog",
+            "catalog.",
+            "catalog.item",
+            "catalog.-",
+            ".item-",
+            "catalog.it%-",
+            "catalog.it_m-",
+            "catalog.it\\m-",
+            "catalog.a.b-",
+            "Catalog.item-",
+        ] {
+            assert!(!stream_prefix(prefix), "{prefix}");
+        }
+    }
+
     #[tokio::test]
     async fn refuses_unless_every_source_session_is_read_only() {
         let endpoint = Endpoint {
@@ -129,6 +242,10 @@ mod tests {
         // No census set the process read-only, so nothing is opened.
         assert_eq!(
             copy_reference_rows(endpoint, endpoint, "t").await,
+            Err(Error::Session)
+        );
+        assert_eq!(
+            copy_stream_history(endpoint, endpoint, "a.b-").await,
             Err(Error::Session)
         );
     }

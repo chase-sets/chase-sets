@@ -96,8 +96,8 @@ describe("parseBinaryReport", () => {
     processed: 40,
     ...extra,
   });
-  const report = (groups: unknown[], target = "inventory", reference: unknown = []) =>
-    JSON.stringify({ target, groups, reference });
+  const report = (groups: unknown[], target = "inventory", reference: unknown = [], history: unknown = []) =>
+    JSON.stringify({ target, groups, reference, history });
 
   it("accepts the closed shape in plan order", () => {
     const parsed = parseBinaryReport(
@@ -105,6 +105,7 @@ describe("parseBinaryReport", () => {
         [entry("allocation", { checkpoints: [12, 40] }), entry("hold", { outcome: "failed", error: "stalled" })],
         "inventory",
         [{ table: "inventory_reference", rows: 3 }],
+        [{ streams: "inventory.channel-stock-allocation-", events: 40 }],
       ),
       plan,
     );
@@ -113,13 +114,34 @@ describe("parseBinaryReport", () => {
       ["hold", "failed", "stalled"],
     ]);
     expect(parsed.reference).toEqual([{ table: "inventory_reference", rows: 3 }]);
+    expect(parsed.history).toEqual([{ streams: "inventory.channel-stock-allocation-", events: 40 }]);
+  });
+
+  it("refuses a history entry other than a distinct stream prefix and its event count", () => {
+    const groups = [entry("allocation"), entry("hold")];
+    expect(() =>
+      parseBinaryReport(JSON.stringify({ target: "inventory", groups, reference: [] }), plan),
+    ).toThrow("unexpected report");
+    for (const bad of [
+      [{ streams: "inventory.item-inv_1", events: 1 }],
+      [{ streams: "inventory.item", events: 1 }],
+      [{ streams: "inventory.item-", events: -1 }],
+      [{ streams: "inventory.item-", events: 1, stream: "x" }],
+      [{ streams: "inventory.item-" }],
+      [
+        { streams: "inventory.item-", events: 1 },
+        { streams: "inventory.item-", events: 2 },
+      ],
+      ["inventory.item-"],
+    ])
+      expect(() => parseBinaryReport(report(groups, "inventory", [], bad), plan)).toThrow("unexpected history entry");
   });
 
   it("refuses a reference entry other than a distinct plain table name and its row count", () => {
     const groups = [entry("allocation"), entry("hold")];
     expect(() => parseBinaryReport(JSON.stringify({ target: "inventory", groups }), plan)).toThrow("unexpected report");
     expect(() =>
-      parseBinaryReport(JSON.stringify({ target: "inventory", groups, reference: [], extra: 1 }), plan),
+      parseBinaryReport(JSON.stringify({ target: "inventory", groups, reference: [], history: [], extra: 1 }), plan),
     ).toThrow("unexpected report");
     for (const bad of [
       [{ table: "public.t", rows: 1 }],
