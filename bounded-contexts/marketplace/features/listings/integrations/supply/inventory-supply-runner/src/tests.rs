@@ -342,7 +342,10 @@ fn a_listing_reads_what_a_publication_needs() {
     assert!(listed(card, vec![number]).certified());
 
     let options = json!({ "selectedOptions": [{ "dimensionId": "d", "optionId": "o" }] });
-    assert_eq!(listed(options, vec![]).options(), Ok(Some(vec![("d", "o")])));
+    assert_eq!(
+        listed(options, vec![]).options(),
+        Ok(Some(vec![("d", "o")]))
+    );
     let older = listed(json!({ "selectedOptions": null }), vec![]);
     assert_eq!(older.options(), Ok(None));
     let odd = listed(json!({ "selectedOptions": [{}] }), vec![]);
