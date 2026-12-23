@@ -748,14 +748,18 @@ it.skipIf(!config)(
         note("e-issues", await issues("e"));
         console.info("e: each reason a read is refused for");
 
-        // Reads of one order that waited together: the newest is accepted and
-        // the others are superseded. A read whose content is gone expires, and
-        // one that is not an observation settles nothing.
+        // Two reads of one order wait together: the first is accepted once the
+        // sale is recorded, and the other says something else. A read that no
+        // sale matches is superseded by a newer one that does. A read whose
+        // content is gone expires, and one that is no observation settles nothing.
         await connected("f");
         await linked("f");
         const waited = full("f", "f1");
         await admit("f", waited);
         await admit("f", { ...waited, providerShippingType: says("Standard") });
+        const matched = full("f", "f5");
+        await admit("f", { ...matched, lines: full("f", "other").lines });
+        await admit("f", matched);
         const gone = await admit("f", full("f", "f2"));
         const odd = await admit("f", full("f", "f3"));
         const old = await admit("f", full("f", "f4"), ago(24 * 89));
@@ -770,10 +774,16 @@ it.skipIf(!config)(
           [gone, old],
         ]);
         await recorded("f", waited);
+        await recorded("f", matched);
         await sold("f");
         await both("f-settles");
         note("f-settled", await read("f"));
-        console.info("f: a newer read of an order supersedes the ones that waited, and one without content expires");
+        // The sweep meets a read again whose own row is gone: the order remembers it was newer.
+        await onBoth("DELETE FROM channel_fulfillment_observations WHERE order_reference='f5'");
+        await listed("f");
+        await both("f-again");
+        note("f-remembered", await read("f"));
+        console.info("f: a newer read of an order supersedes one that waited, and one without content expires");
 
         // Lines of an issue keep the incumbent's order by identity and detail.
         await connected("g");
@@ -883,8 +893,8 @@ it.skipIf(!config)(
         await both("j");
         console.info("j: a fact without a TCGplayer connection interprets nothing");
 
-        // Two lines without an identity cannot be ordered. The incumbent
-        // throws; the native group stops there and quarantines nothing.
+        // Two lines without an identity cannot be ordered. The incumbent's
+        // comparison throws; the native group stops there and quarantines nothing.
         await outcome("g2", [{ reason, detail: "a" }, { reason, detail: "b" }]);
         await admit("g", full("g", "g2"));
         await listed("g");
