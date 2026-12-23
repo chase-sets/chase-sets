@@ -1090,9 +1090,9 @@ it.skipIf(!config)(
         // quantity (deferring its cancellation), a checkout hold that is not
         // there or keeps another quantity, an id no stream could have, a second
         // request that takes the first one's back, an account with a space, an
-        // item with less stock than its holds, a decision for another quantity
-        // and a hold released since its projection read it. The k stream keeps
-        // moving.
+        // item with less stock than its holds and a decision for another
+        // quantity. The k stream keeps moving, and so does a cancellation whose
+        // hold ended before its projection read that.
         await stocked("d", 20);
         await stocked("d7", 1);
         await checkoutHold("d3", "d", 2);
@@ -1126,6 +1126,7 @@ it.skipIf(!config)(
         const thrown = await size();
         await both("d");
         expect(await told(thrown)).toEqual([
+          "reservation.released rsv_d9",
           "item.stock-authority-claimed itm_d",
           "hold.placed " + derived("k1"),
           "reservation.confirmed rsv_k1",
@@ -1241,7 +1242,7 @@ it.skipIf(!config)(
         "d-orders-incumbent=2",
         "d=applied 44 11",
         "d-incumbent=11",
-        'd-blocked=[["d1",1],["d2",0],["d3",0],["d4",0],["d5",0],["d6",0],["d7",0],["d8",0],["d9",0]]',
+        'd-blocked=[["d1",1],["d2",0],["d3",0],["d4",0],["d5",0],["d6",0],["d7",0],["d8",0]]',
         "d-retry=still blocked",
         "d-retry-incumbent=still-blocked",
         "d-retry-none=already resolved",

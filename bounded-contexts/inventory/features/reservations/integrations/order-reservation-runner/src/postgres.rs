@@ -1,5 +1,6 @@
 use crate::{
-    Cancelled, Decision, Fact, Kept, Place, REPLAY, Replay, Request as Asked, Stop, cancelled, created,
+    Cancelled, Decision, Fact, Kept, Place, REPLAY, Replay, Request as Asked, Stop, cancelled,
+    created,
     receipt::{Attempt, fingerprint},
     reservation,
     stock::{self, Stored},
@@ -463,9 +464,7 @@ async fn release_hold(
     }
     let loaded = events.last().map_or(0, |event| event.version);
     let released = decided(request.release_hold(&now()?));
-    handler
-        .append(context, stream, loaded, &[released])
-        .await?;
+    handler.append(context, stream, loaded, &[released]).await?;
     Ok(loaded + 1)
 }
 

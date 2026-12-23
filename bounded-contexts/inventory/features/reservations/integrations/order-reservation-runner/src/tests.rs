@@ -186,7 +186,7 @@ fn the_rules_are_the_incumbent_text() {
             holding,
             "  const planCreateHold = async",
             "    createHold: async",
-            0x855a_65c2_b1b7_ef73,
+            0xa903_e55b_7dfd_453e,
         ),
         (
             holding,
