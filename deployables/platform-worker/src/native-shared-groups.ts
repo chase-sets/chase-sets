@@ -136,6 +136,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "catalog-admin-component-detail-projection",
     sourceContextName: "catalog",
   }),
+  "admin-item": Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-admin-catalog-item-projection",
+    sourceContextName: "catalog",
+  }),
   alias: Object.freeze({
     targetContextName: "catalog",
     projectionName: "catalog-alias-projection",
@@ -310,6 +315,12 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "support-inventory-hold-collision",
     sourceContextName: "inventory",
+    reaction: true,
+  }),
+  "measure-publish": Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-product-measure-resolution",
+    sourceContextName: "catalog",
     reaction: true,
   }),
   // Both signal: the end of an Open Order appends its seller's capacity crossing.

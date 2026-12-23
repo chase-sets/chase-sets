@@ -114,7 +114,7 @@ jobs:
           record="artifacts/release-health/postgres-slow-query-digest.json"
           if [ ! -f "$record" ]; then
             echo "No Postgres slow query digest record was written." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+            exit 1
           fi
 
           node - "$record" >> "$GITHUB_STEP_SUMMARY" <<'NODE'
@@ -142,7 +142,7 @@ jobs:
         with:
           name: platform-postgres-slow-query-digest-${{ env.TARGET_ENVIRONMENT }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/release-health/postgres-slow-query-digest.json
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 30
 
       - name: Report Postgres slow query warning

@@ -62,7 +62,9 @@ keeps it closed for ten seconds or longer. The connector's request budget spaces
 requests to each TCGplayer host either way. Every five minutes one order read
 lists only the orders waiting to ship, and their details are read before the
 rest, so a sale waits for neither a long first import nor the hourly pass. A
-connector that does not say `newOrders` keeps listing every order. If the worker crashes before completion, the
+connector that does not say `newOrders` keeps listing every order. While automatic
+sales are on, a connector that says `shipping` also answers how a waiting order
+ships and where to; one read without that answer is read once more. If the worker crashes before completion, the
 window holds through lease expiry plus at least a minute. Order rereads during
 recovery need a new window. The stricter staged and per-pull request pacing
 still applies within a dispatch. The provider-free canary needs no window.
@@ -330,6 +332,15 @@ The worker's bounded scanner and sale/mapping reactions recover admitted input
 after interruption. Publication and candidate/order changes commit together.
 Order attention is reconciled with the existing sale contributions under one
 order-scoped transaction fence, independently of health and seller pause.
+
+An order-history detail hands its order to this path in the transaction that keeps
+it, once its sale is recorded here: the whole order while it waits to ship, then only
+its status. The accepted event carries no address. `shippingAddresses` reads the
+latest one from the order's own admitted payload while it still waits to ship, and
+asks eBay for the orders whose address eBay keeps. An order abroad, without a usable
+address or with an unknown shipping service is accepted with `label: "channel"`:
+it is packed here and its label is bought on TCGplayer. An order that ended or that
+the seller settled before acceptance is refused and stops waiting.
 
 ## Does Not Own
 

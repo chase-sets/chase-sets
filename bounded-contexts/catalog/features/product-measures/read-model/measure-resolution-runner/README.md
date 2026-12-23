@@ -1,0 +1,91 @@
+# Catalog Product Measure resolution reaction runner
+
+The opt-in `native-postgres` feature runs one leased pass, one leased recovery
+step or an operator's blocked-stream retry of the
+`catalog-product-measure-resolution` group (source and target Catalog, revision 1)
+on the shared runner's `run_fenced`, `recover_fenced` and `retry_fenced`. It has one
+subscription, `catalog.product-measure-resolution`, with checkpoint
+`catalog-product-measure-resolution:catalog:v1` and lease
+`projection-group:catalog.catalog-product-measure-resolution`. The native host
+registers the group as `measure-publish`, off unless a worker selects it. This crate
+has no grant, readiness, session or serving change.
+
+When a Catalog Item is published, or a Category is assigned to it or removed from
+it, the reaction resolves the measures of every Product its Blueprint allows. Each
+Product takes the snapshot of the first active Product Measure Profile it matches,
+by precedence and then key. The reaction appends the result to
+`catalog.product-measures-<item>` unless the stream's latest complete publication
+already says the same. A result past 64,512 bytes is appended in parts, followed by
+a completion that counts and digests them.
+
+The append, the stream head, the fact's ledger row and the checkpoint commit
+together. Each append sends the commit wake for Catalog when the host names that
+context. The reaction writes no table of its own.
+
+## Waits
+
+The rows it reads belong to other writers, so a fact first waits until:
+
+- `catalog-item-projection` has applied it
+- the item's Blueprint is projected past draft
+- a Product Measure Profile exists
+
+A wait is transient: the page rolls back, and the next pass tries the fact again. It
+quarantines nothing, and it holds every later fact of the group, as the incumbent's
+does. An item that was removed, is not active or has no Blueprint needs no
+publication and does not wait for the last two.
+
+## Grants
+
+- Catalog source: SELECT on the event store and its position sequence.
+- Catalog target: SELECT on `catalog_items`, `catalog_blueprints` and
+  `catalog_product_measure_profiles`; SELECT and INSERT on `event_store_events`;
+  SELECT, INSERT and UPDATE on `event_store_streams`; USAGE on
+  `event_store_events_global_position_seq`; and the group's lease, checkpoint,
+  ledger, cascade progress, quarantine, generation and marker tables.
+
+## Differences from the incumbent
+
+- A ledger row lists the positions of the events its fact appended. The incumbent
+  publishes straight on its event store, which leaves its rows' lists empty. A read
+  that waits for a command's reactions also waits for the projections of the listed
+  events. No route names this reaction as something to wait for.
+- Dimension, Option or Category ids stored as lists or objects, and a profile
+  snapshot that is neither an object nor null, stall the group without writing. The
+  incumbent coerces them. Where the same item's rules also make the incumbent throw,
+  both quarantine it.
+- A source payload that is not an object stalls the group, as the incumbent's page
+  read refuses it itself.
+- When another writer publishes the item first, the page rolls back and the fact is
+  decided again. The incumbent does the same.
+
+## Replay
+
+A replay resolves each item from the rows as they are now, and appends only where
+the latest publication differs. An item whose Blueprint, Categories or matching
+profiles changed since its last publication is therefore published again. A replay
+over current publications appends nothing.
+
+## Evidence and cutover
+
+`product-measure-resolution-native-runner-parity.db.test.ts` runs the example binary
+against the incumbent's own subscription on separate schemas of one disposable
+database. It compares the appended events, stream heads, commit wakes, ledger,
+quarantine and the row count of every table through:
+
+- Blueprints with conditional, optional and no Dimensions, and profiles that differ
+  by status, precedence, Blueprint, Category and Option
+- items that need no publication, and each wait with its resolution
+- publications in parts, one left unfinished, one whose stored parts the contract
+  refuses, and one that shrinks to a single event
+- handback in both directions with increasing fencing tokens
+- replays, an operator's rebuild, a stream that moves under the publication, and a
+  failure after the append
+- the stalling shapes, applied by the incumbent on handback
+- 120 generated Blueprints, items and profiles
+- throws, with retries before and after their cause is corrected
+
+Cutover still needs the runbook's readiness fingerprint and handback rehearsal, a
+census of stored items, Blueprints, profiles and publications for the stalling shapes
+above, and a check that no stream is blocked. A large Blueprint's publication must
+fit the group's 40-second pass limit.

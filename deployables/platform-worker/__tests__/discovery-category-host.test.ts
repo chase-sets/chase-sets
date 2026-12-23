@@ -1170,6 +1170,7 @@ describe("Discovery category host configuration", () => {
       "payment-capture",
       "offer-work",
       "collision-case",
+      "measure-publish",
       "order-page",
       "ship-cancel",
       "hold-facts",

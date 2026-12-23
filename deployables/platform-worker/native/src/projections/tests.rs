@@ -675,6 +675,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_catalog_admin_component_runner::REPLAY.subscription,
             chase_sets_catalog_admin_component_runner::STREAM_PREFIXES,
         ),
+        // The Catalog admin item page group reads its own context.
+        (
+            "admin-item",
+            chase_sets_catalog_admin_item_runner::REPLAY.subscription,
+            chase_sets_catalog_admin_item_runner::STREAM_PREFIXES,
+        ),
         (
             "alias",
             chase_sets_catalog_alias_runner::REPLAY.subscription,
@@ -1603,7 +1609,8 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
             "reserve-outcome",
             "payment-capture",
             "offer-work",
-            "collision-case"
+            "collision-case",
+            "measure-publish"
         ]
     );
     let group = shared::GROUPS.iter().find(|g| g.reaction).unwrap();
@@ -1667,6 +1674,7 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
 /// target's.
 #[test]
 fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
+    use chase_sets_catalog_measure_resolution_runner as measures;
     use chase_sets_channel_market_evidence_erasure_runner as erasure;
     use chase_sets_commercial_terms_founders_window_runner as founders;
     use chase_sets_customer_feedback_case_reaction_runner as cases;
@@ -1754,6 +1762,7 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
             "platform-operations",
             &collisions::REPLAY,
         ),
+        ("measure-publish", "CATALOG", "catalog", &measures::REPLAY),
     ] {
         let owner = target.to_ascii_uppercase().replace('-', "_");
         let contexts = &[source, owner.as_str()][..];

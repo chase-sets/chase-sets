@@ -215,6 +215,8 @@ describe("native crate test scope", () => {
     expect(job.steps[0].with.ref).toBe("${{ github.sha }}");
     const test = job.steps.find((step) => step.name === "Test the selected native crates");
     expect(test.env.NATIVE_CRATES_JSON).toBe("${{ needs['change-scope'].outputs.native_crates_json }}");
+    expect(test.env.CARGO_HTTP_TIMEOUT).toBe("30");
+    expect(test.env.CARGO_NET_RETRY).toBe("2");
     expect(test.run).toContain(
       'cargo test "${locked[@]}" --manifest-path "$crate/Cargo.toml" --target-dir "$target" --all-targets --all-features',
     );
