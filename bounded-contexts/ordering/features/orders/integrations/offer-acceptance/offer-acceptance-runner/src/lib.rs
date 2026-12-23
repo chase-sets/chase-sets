@@ -1,0 +1,348 @@
+//! The leased Ordering offer acceptance reaction pass, its replay-only recovery
+//! and the operator's blocked-stream retry. No bootstrap, readiness or serving
+//! change. An accepted offer is recorded in `ordering_offer_acceptance_inputs`,
+//! then the offer, or its batch once every row of it has arrived, becomes the
+//! orders the incumbent's `CreateOrder` commands decide. See the README for
+//! what it does not cover.
+use chase_sets_ordering_order_page_runner as order_page;
+use chase_sets_projection_runner::{
+    Cascades, Fact, Replay, js,
+    package_plan::Unplanned,
+    time::{self, Parsed},
+};
+use order_page::{Statement, bind};
+use serde_json::{Map, Value};
+use std::num::{NonZeroU32, NonZeroUsize};
+use std::time::Duration;
+
+pub mod address;
+pub mod money;
+pub mod order;
+pub mod plan;
+#[cfg(feature = "native-postgres")]
+pub mod postgres;
+pub mod rates;
+#[cfg(test)]
+mod tests;
+
+pub const SUBSCRIPTION: &str = "marketplace.ordering-marketplace-offer-acceptance";
+pub const PROJECTION: &str = "ordering-marketplace-offer-acceptance";
+pub const CHECKPOINT: &str = "ordering-marketplace-offer-acceptance:marketplace:v4";
+pub const LEASE: &str = "projection-group:ordering.ordering-marketplace-offer-acceptance";
+pub const ACCEPTED: &str = "marketplace.offer.accepted";
+pub const EVENT_TYPES: [&str; 1] = [ACCEPTED];
+/// The orders' own events are the reaction's other output.
+pub const OWNED_TABLES: &[&str] = &["ordering_offer_acceptance_inputs"];
+/// The two events each order starts with.
+pub const CREATED: &str = order_page::CREATED;
+pub const AMOUNTS: &str = "ordering.order.line-item-amounts-published";
+/// `sourceType` of every order this reaction creates.
+pub const SOURCE_TYPE: &str = "offer-acceptance";
+/// `acceptedOfferInputWaitMs`: how long after a fact its supply inputs may
+/// still be on their way.
+pub const INPUT_WAIT_MS: i64 = 15 * 60 * 1000;
+
+pub const REPLAY: Replay = Replay {
+    subscription: SUBSCRIPTION,
+    projection: PROJECTION,
+    source: "marketplace",
+    target: "ordering",
+    version: 4,
+    revision: 1,
+    checkpoint: CHECKPOINT,
+    lease: LEASE,
+    event_types: &EVENT_TYPES,
+    // A reaction applies one event to a transaction.
+    checkpoint_stride: NonZeroUsize::new(1).unwrap(),
+    cascades: Cascades::Disabled,
+    statement_seconds: NonZeroU32::new(5).unwrap(),
+    idle_transaction_seconds: NonZeroU32::new(8).unwrap(),
+    transaction_seconds: None,
+    pass_timeout: Duration::from_secs(40),
+    rejected: "ordering offer acceptance rejected",
+    interrupted: "ordering offer acceptance transaction interrupted",
+};
+
+/// A fact this port does not apply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// `event.data` is not a JSON object. The incumbent's page read refuses
+    /// such a row before any handler runs, so its group stalls on it.
+    Data,
+    /// The incumbent's handler or command throws, which quarantines the stream.
+    Poison,
+    /// A value this port does not read as JavaScript would. The group stalls
+    /// rather than create an order the incumbent might not.
+    Shape,
+}
+
+impl From<order_page::Stop> for Stop {
+    fn from(stop: order_page::Stop) -> Self {
+        match stop {
+            order_page::Stop::Data => Self::Data,
+            order_page::Stop::Poison => Self::Poison,
+            order_page::Stop::Coercion(_) => Self::Shape,
+        }
+    }
+}
+
+impl From<Unplanned> for Stop {
+    fn from(_: Unplanned) -> Self {
+        Self::Shape
+    }
+}
+
+/// The accepted offer's row, kept only over an older version of the offer.
+pub const UPSERT_SQL: &str = r#"INSERT INTO ordering_offer_acceptance_inputs (
+           offer_id,
+           buyer_account_id,
+           seller_account_id,
+           listing_id,
+           inventory_item_id,
+           listing_version,
+           catalog_catalog_item_id,
+           product_id,
+           item_title,
+           item_subtitle,
+           selected_options,
+           product_summary,
+           price_amount,
+           price_currency_code,
+           offer_stream_version,
+           marketplace_sales_fee_percentage_bps,
+           marketplace_sales_fee_fixed_amount,
+           marketplace_sales_fee_cap_amount,
+           marketplace_sales_fee_unit_amount,
+           seller_net_unit_amount,
+           shipping_allowance_percentage_bps,
+           terms_schedule_id,
+           terms_agreement_id,
+           terms_resolved_at,
+           fee_quote_fingerprint,
+           listing_evidence_policy_id,
+           listing_evidence_policy_version,
+           listing_evidence_policy_hash,
+           listing_evidence_snapshot,
+           quantity_requested,
+           shipping_destination_snapshot,
+           accepted_at,
+           acceptance_batch_id,
+           acceptance_batch_size,
+           updated_at,
+           inventory_item_version
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36
+         )
+         ON CONFLICT (offer_id) DO UPDATE
+         SET buyer_account_id = EXCLUDED.buyer_account_id,
+             seller_account_id = EXCLUDED.seller_account_id,
+             listing_id = EXCLUDED.listing_id,
+             inventory_item_id = EXCLUDED.inventory_item_id,
+             listing_version = EXCLUDED.listing_version,
+             catalog_catalog_item_id = EXCLUDED.catalog_catalog_item_id,
+             product_id = EXCLUDED.product_id,
+             item_title = EXCLUDED.item_title,
+             item_subtitle = EXCLUDED.item_subtitle,
+             selected_options = EXCLUDED.selected_options,
+             product_summary = EXCLUDED.product_summary,
+             price_amount = EXCLUDED.price_amount,
+             price_currency_code = EXCLUDED.price_currency_code,
+             offer_stream_version = EXCLUDED.offer_stream_version,
+             marketplace_sales_fee_percentage_bps = EXCLUDED.marketplace_sales_fee_percentage_bps,
+             marketplace_sales_fee_fixed_amount = EXCLUDED.marketplace_sales_fee_fixed_amount,
+             marketplace_sales_fee_cap_amount = EXCLUDED.marketplace_sales_fee_cap_amount,
+             marketplace_sales_fee_unit_amount = EXCLUDED.marketplace_sales_fee_unit_amount,
+             seller_net_unit_amount = EXCLUDED.seller_net_unit_amount,
+             shipping_allowance_percentage_bps = EXCLUDED.shipping_allowance_percentage_bps,
+             terms_schedule_id = EXCLUDED.terms_schedule_id,
+             terms_agreement_id = EXCLUDED.terms_agreement_id,
+             terms_resolved_at = EXCLUDED.terms_resolved_at,
+             fee_quote_fingerprint = EXCLUDED.fee_quote_fingerprint,
+             listing_evidence_policy_id = EXCLUDED.listing_evidence_policy_id,
+             listing_evidence_policy_version = EXCLUDED.listing_evidence_policy_version,
+             listing_evidence_policy_hash = EXCLUDED.listing_evidence_policy_hash,
+             listing_evidence_snapshot = EXCLUDED.listing_evidence_snapshot,
+             quantity_requested = EXCLUDED.quantity_requested,
+             shipping_destination_snapshot = EXCLUDED.shipping_destination_snapshot,
+             accepted_at = EXCLUDED.accepted_at,
+             acceptance_batch_id = EXCLUDED.acceptance_batch_id,
+             acceptance_batch_size = EXCLUDED.acceptance_batch_size,
+             updated_at = EXCLUDED.updated_at,
+             inventory_item_version = EXCLUDED.inventory_item_version
+         WHERE ordering_offer_acceptance_inputs.offer_stream_version < EXCLUDED.offer_stream_version
+         RETURNING offer_id"#;
+
+/// How the incumbent renders one bind of `UPSERT_SQL`.
+enum Bind {
+    Member(&'static str),
+    /// `member ?? fallback`
+    Or(&'static str, &'static str),
+    /// `member ?? other member`
+    OrMember(&'static str, &'static str),
+    /// `JSON.stringify(member)`: undefined binds NULL, null the JSON null.
+    Json(&'static str),
+    /// `JSON.stringify` of the member when it is an array, else of `[]`.
+    List(&'static str),
+    StreamVersion,
+    RecordedAt,
+}
+
+const BINDS: [Bind; 36] = [
+    Bind::Member("offerId"),
+    Bind::Member("buyerAccountId"),
+    Bind::Member("sellerAccountId"),
+    Bind::Member("listingId"),
+    Bind::Member("inventoryItemId"),
+    Bind::Member("listingVersion"),
+    Bind::Member("catalogItemId"),
+    Bind::Member("productId"),
+    Bind::Member("itemTitle"),
+    Bind::Member("itemSubtitle"),
+    Bind::List("selectedOptions"),
+    Bind::Member("productSummary"),
+    Bind::Member("priceAmount"),
+    Bind::Member("priceCurrencyCode"),
+    Bind::StreamVersion,
+    Bind::Or("marketplaceSalesFeePercentageBps", "0"),
+    Bind::OrMember(
+        "marketplaceSalesFeeFixedAmount",
+        "marketplaceSalesFeeUnitAmount",
+    ),
+    Bind::Member("marketplaceSalesFeeCapAmount"),
+    Bind::Member("marketplaceSalesFeeUnitAmount"),
+    Bind::Member("sellerNetUnitAmount"),
+    Bind::Or("shippingAllowancePercentageBps", "500"),
+    Bind::Member("termsScheduleId"),
+    Bind::Member("termsAgreementId"),
+    Bind::Member("termsResolvedAt"),
+    Bind::Member("feeQuoteFingerprint"),
+    Bind::Member("listingEvidencePolicyId"),
+    Bind::Member("listingEvidencePolicyVersion"),
+    Bind::Member("listingEvidencePolicyHash"),
+    Bind::Json("listingEvidenceSnapshot"),
+    Bind::Member("quantityRequested"),
+    Bind::Json("shippingDestinationSnapshot"),
+    Bind::Member("acceptedAt"),
+    Bind::Member("acceptanceBatchId"),
+    Bind::Member("acceptanceBatchSize"),
+    Bind::RecordedAt,
+    Bind::Member("inventoryItemVersion"),
+];
+
+/// A member that is neither undefined nor null, as `??` reads it.
+pub(crate) fn present(value: Option<&Value>) -> Option<&Value> {
+    value.filter(|value| !value.is_null())
+}
+
+impl Bind {
+    fn value(&self, row: &Fact, data: &Map<String, Value>) -> Result<Option<String>, Stop> {
+        Ok(match *self {
+            Self::Member(name) => bind(data.get(name), name)?,
+            Self::Or(name, fallback) => match present(data.get(name)) {
+                Some(value) => bind(Some(value), name)?,
+                None => Some(fallback.to_owned()),
+            },
+            Self::OrMember(name, other) => {
+                bind(present(data.get(name)).or_else(|| data.get(other)), name)?
+            }
+            Self::Json(name) => data.get(name).map(js::stringify),
+            Self::List(name) => Some(match data.get(name) {
+                Some(list @ Value::Array(_)) => js::stringify(list),
+                _ => "[]".to_owned(),
+            }),
+            Self::StreamVersion => Some(row.version.to_string()),
+            Self::RecordedAt => Some(row.recorded_at.clone()),
+        })
+    }
+}
+
+/// The supply rows an offer cannot be ordered without.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Supply {
+    pub listing: String,
+    pub item: String,
+    /// The item version the seller accepted against, when the fact names one.
+    pub version: Option<i64>,
+}
+
+/// What follows a row that was written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Next {
+    /// An offer in another currency is only recorded.
+    Kept,
+    /// The offer is ordered alone.
+    Offer {
+        id: String,
+        recorded_ms: i64,
+        supply: Supply,
+    },
+    /// The offer is ordered with its batch, once `size` rows of it are here.
+    Batch { id: String, size: Option<f64> },
+}
+
+/// The incumbent's upsert of a stored fact and what it then does, `None` for
+/// another type.
+pub fn accept(row: &Fact) -> Result<Option<(Statement, Next)>, Stop> {
+    if row.kind != ACCEPTED {
+        return Ok(None);
+    }
+    let data = row.payload.as_object().ok_or(Stop::Data)?;
+    let version = data.get("inventoryItemVersion").map(version).transpose()?;
+    let values = BINDS
+        .iter()
+        .map(|bind| bind.value(row, data))
+        .collect::<Result<_, _>>()?;
+    let upsert = Statement {
+        sql: UPSERT_SQL,
+        values,
+    };
+    Ok(Some((upsert, next(row, data, version)?)))
+}
+
+fn next(row: &Fact, data: &Map<String, Value>, version: Option<i64>) -> Result<Next, Stop> {
+    if data.get("priceCurrencyCode").and_then(Value::as_str) != Some("USD") {
+        return Ok(Next::Kept);
+    }
+    let batch = match present(data.get("acceptanceBatchId")) {
+        None => "",
+        Some(id) => id.as_str().ok_or(Stop::Shape)?,
+    };
+    if !batch.is_empty() {
+        let size = present(data.get("acceptanceBatchSize"))
+            .map(|size| size.as_f64().ok_or(Stop::Shape))
+            .transpose()?;
+        return Ok(Next::Batch {
+            id: batch.to_owned(),
+            size,
+        });
+    }
+    let recorded_ms = match time::parse(&row.recorded_at) {
+        Parsed::Ms(ms) => ms,
+        Parsed::NaN | Parsed::Unknown => return Err(Stop::Shape),
+    };
+    Ok(Next::Offer {
+        id: text(data, "offerId")?,
+        recorded_ms,
+        supply: Supply {
+            listing: text(data, "listingId")?,
+            item: text(data, "inventoryItemId")?,
+            version,
+        },
+    })
+}
+
+/// `Number.isSafeInteger(value) && value >= 1`.
+fn version(value: &Value) -> Result<i64, Stop> {
+    const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
+    value
+        .as_f64()
+        .filter(|version| version.fract() == 0.0 && (1.0..=MAX_SAFE).contains(version))
+        .map(|version| version as i64)
+        .ok_or(Stop::Poison)
+}
+
+/// An id the incumbent carries as it is stored.
+pub(crate) fn text(data: &Map<String, Value>, name: &str) -> Result<String, Stop> {
+    let value = data.get(name).and_then(Value::as_str);
+    value.map(str::to_owned).ok_or(Stop::Shape)
+}
