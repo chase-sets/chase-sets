@@ -59,17 +59,19 @@ pub(crate) const TRADES: &str =
               buyer_account_id, seller_account_id
        FROM pricing_market_trades
        WHERE catalog_catalog_item_id = $1 AND product_id = $2
-         AND excluded = false AND sold_at IS NOT NULL AND sold_at >= $3::text::timestamptz";
+         AND excluded = false AND sold_at IS NOT NULL AND sold_at >= $3::text::timestamptz
+       ORDER BY order_id, line_id";
 pub(crate) const EXTERNALS: &str =
     "SELECT market_price_amount::text AS market_price_amount, observed_at
        FROM (
          SELECT DISTINCT ON (external_key)
-           market_price_amount, observed_at, status, stale_after
+           external_key, market_price_amount, observed_at, status, stale_after
          FROM pricing_tcgplayer_price_signals
          WHERE catalog_item_id = $1 AND catalog_product_key = $2 AND observed_at >= $3::text::timestamptz
          ORDER BY external_key, observed_at DESC
        ) AS latest_signal_per_reference
-       WHERE status = 'current' AND stale_after > $4::text::timestamptz AND market_price_amount IS NOT NULL";
+       WHERE status = 'current' AND stale_after > $4::text::timestamptz AND market_price_amount IS NOT NULL
+       ORDER BY external_key";
 pub(crate) const READ_AT: &str = "SELECT updated_at
      FROM pricing_market_price_estimates
      WHERE catalog_catalog_item_id = $1 AND product_id = $2";

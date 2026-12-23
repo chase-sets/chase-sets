@@ -628,6 +628,26 @@ describeDb("pricing market-estimates blended estimate publication (#4315)", () =
     expect(stored).toHaveLength(1);
   });
 
+  it("keeps the amount when the same equally priced sales are stored in another order", async () => {
+    const pool = pools.pricing;
+    // Two sales at one price but of different weights: which comes first decides the blend.
+    await seedTrade(pool, { orderId: "ord_1", priceAmount: "10.00", soldAt: daysBefore(NOW, 1) });
+    await seedTrade(pool, { orderId: "ord_2", priceAmount: "12.00", soldAt: daysBefore(NOW, 1) });
+    await seedTrade(pool, { orderId: "ord_3", priceAmount: "12.00", soldAt: daysBefore(NOW, 14) });
+    await seedTrade(pool, { orderId: "ord_4", priceAmount: "14.00", soldAt: daysBefore(NOW, 14) });
+    // With statistics so few rows are read in the order they are stored.
+    await pool.query("ANALYZE pricing_market_trades");
+
+    const { eventStore, runtime } = createRuntime(pool);
+    expect((await runtime.runMarketPriceEstimateCloser({ now: NOW })).estimatesPublished).toBe(1);
+    await pool.query("UPDATE pricing_market_trades SET updated_at = updated_at WHERE order_id = 'ord_2'");
+
+    const again = await runtime.runMarketPriceEstimateCloser({ now: NOW });
+    expect([again.estimatesPublished, again.unchanged]).toEqual([0, 1]);
+    const stored = await eventStore.readStream({ streamId: marketPriceEstimateStreamId(PRODUCT_ID) });
+    expect(stored).toHaveLength(1);
+  });
+
   it("republishes on a later day (daily refresh) carrying previousAmount for downstream delta filtering", async () => {
     const pool = pools.pricing;
     await seedTrade(pool, { orderId: "ord_1", priceAmount: "10.00", soldAt: daysBefore(NOW, 3) });

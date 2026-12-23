@@ -62,8 +62,6 @@ It differs from the incumbent in these ways:
 - A power is computed by the host's C library, and by Node for the incumbent.
   The two differ in the last bits for some inputs. Prices are rounded to cents,
   so this shows only where a blend falls on half a cent.
-- Neither side orders a product's sales when it reads them. Weights are summed
-  in that order, so the same last bits can differ between any two passes.
 - A pass has 60 seconds and starts no product after 30. It then keeps the cursor
   at the last one it finished, and the next interval goes on from there. A
   statement has 15 seconds.
