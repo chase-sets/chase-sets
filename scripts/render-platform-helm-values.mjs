@@ -409,14 +409,15 @@ export const doksStagingApiOverrides = {
 // no limit was measured at 1168Mi, so the limit is 2Gi rather than production's
 // 1Gi.
 //
-// The request stays under that peak on purpose: the API pods request 1536Mi each
-// and use about 500Mi, so the node has the memory, but a larger worker request
-// would leave a rollout's third API pod with nowhere to schedule.
+// The request stays under that peak on purpose. A larger one could leave a
+// rollout's third API pod with nowhere to schedule, and the API pods used about
+// 500Mi of the 1536Mi each requests, which left the node about 1.5Gi spare with
+// two workers at that peak. Both workers growing towards 2Gi would use that up.
 //
 // Both workers belong on the larger node (6414Mi allocatable, about 1714Mi
 // requested by the rest of the estate). Two of them (1536Mi) and both API pods
 // (3072Mi) fit there, and a rollout's third API pod (1536Mi) then always has room
-// on one node or the other. A third worker would leave a release waiting on it.
+// on one node or the other. A third worker could leave a release waiting on it.
 const doksStagingWorkerResources = {
   requests: { cpu: "200m", memory: "768Mi" },
   limits: { cpu: "1", memory: "2Gi" },
