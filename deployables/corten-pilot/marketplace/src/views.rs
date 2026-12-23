@@ -2,7 +2,7 @@
 //! `views/`; `static/style.css` has the element defaults and the shell's frame.
 use corten::{
     Component,
-    http::{StatusCode, Uri},
+    http::{Method, StatusCode, Uri},
     prelude::*,
 };
 use corten_ui::{Toast, Toaster};
@@ -10,7 +10,12 @@ use platform::{
     section::{PageHeader, Section},
     surface::Surface,
     theme,
-    ui::{empty_state::EmptyState, toasts::Toasts},
+    ui::{
+        button::{Button, ButtonSize, ButtonVariant},
+        empty_state::EmptyState,
+        recovery_state::RecoveryState,
+        toasts::Toasts,
+    },
 };
 
 use crate::{
@@ -177,6 +182,7 @@ pub use turnaround_page::TurnaroundPage;
 
 /// Every component with a stylesheet or a script that pages in both areas render, tokens first.
 /// The kit's `Stack` is most screens' columns, so it is here rather than in each area's list.
+/// Any address can fail, so the error page's `RecoveryState` and its `Button` are here too.
 pub const COMPONENTS: &[Component] = &[
     theme::TOKENS,
     theme::PageCanvas,
@@ -190,6 +196,8 @@ pub const COMPONENTS: &[Component] = &[
     platform::brand_mark::BrandMark,
     platform::ui::stack::Stack,
     platform::ui::icon::Icon,
+    Button,
+    RecoveryState,
     platform::ui::orientation::OrientationRail,
     platform::ui::input::Input,
     platform::ui::input_group::InputGroup,
@@ -655,11 +663,14 @@ pub fn Frame<'a, H: Render, C: Render>(
 /// cart's count is drawn as on every other page.
 pub async fn error_page(
     failure: Failure,
+    method: Method,
     req: Req,
     session: Option<Caller<Session>>,
     headers: corten::http::HeaderMap,
 ) -> HtmlResult {
     let p: Pilot = req.t();
+    let read = matches!(method, Method::GET | Method::HEAD);
+    let server_error = failure.status().is_server_error();
     // Each case is named, so a case Corten adds stops this compiling.
     let (title, text) = match &failure {
         Failure::NotFound => (p.error_not_found_title(), p.error_not_found()),
@@ -677,13 +688,17 @@ pub async fn error_page(
         Failure::Rejected { status, .. } if *status == StatusCode::UNPROCESSABLE_ENTITY => {
             (p.error_failed_title(), p.check_attempt())
         }
+        // A write that got no answer may have gone through: say so, and do not invite another.
+        _ if server_error && !read => (p.error_failed_title(), p.error_unconfirmed()),
         Failure::WrongMethod
         | Failure::UnknownMethod
         | Failure::Rejected { .. }
         | Failure::Failed { .. }
         | Failure::Panicked { .. }
         | Failure::TimedOut
-        | Failure::Offline => (p.error_failed_title(), p.error_failed()),
+        | Failure::Offline => {
+            (p.error_failed_title(), if server_error { p.error_failed() } else { p.error_not_completed() })
+        }
     };
     let detail = failure.detail().map(str::to_owned);
     let viewer = session.as_ref().and_then(|Caller(session)| session.viewer());
@@ -702,11 +717,18 @@ pub async fn error_page(
     }
     // Who is asking is unknown when the session could not be read: no shell, not a visitor's.
     let shell = !matches!(failure, Failure::Unidentified { .. });
+    let retry = (read && server_error).then(|| p.error_retry());
+    // Browse is the second choice beside Try again, and the only one without it.
+    let variant = if retry.is_some() { ButtonVariant::Secondary } else { ButtonVariant::Primary };
+    let browse = url::Search { terms: Default::default() };
     platform::session::Appearance::error_page(&headers, || {
         req.page(html! {
             <Frame req={&req} viewer={viewer} shell={shell} title={title} head="">
-                <h1>{title}</h1>
-                <p>{text}</p>
+                <RecoveryState title={title} text={text} brand={(!shell).then(|| p.shell_brand())} retry={retry}>
+                    if shell {
+                        <a class={Button { variant, size: ButtonSize::Md }} href={browse}>{p.error_browse()}</a>
+                    }
+                </RecoveryState>
                 if let Some(detail) = &detail {
                     <pre>{detail}</pre>
                 }
@@ -718,8 +740,7 @@ pub async fn error_page(
 /// A page that could not be drawn: its title and what to do.
 pub fn failed<'a>(title: &'a str, text: &'a str) -> impl Render + 'a {
     html! {
-        <h1>{title}</h1>
-        <p>{text}</p>
+        <RecoveryState title={title} text={text} brand={None} retry={None}>{""}</RecoveryState>
     }
 }
 

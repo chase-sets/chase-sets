@@ -246,8 +246,10 @@ async function sellerStateEvidence(page, account, theme, js) {
   await expect(page.getByRole("main").locator("h1")).toHaveCount(1);
   await expect(page.getByRole("heading", { level: 1, name: "Something went wrong" })).toBeVisible();
   await expect(
-    page.getByText("The platform API did not answer. Try again in a moment.", { exact: true }),
+    page.getByText("Chase Sets did not respond. Try again in a moment.", { exact: true }),
   ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Try again", exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Browse items", exact: true })).toBeVisible();
   if (js) await capture(page, "locations-error", theme);
 
   await account("batches_dark");
