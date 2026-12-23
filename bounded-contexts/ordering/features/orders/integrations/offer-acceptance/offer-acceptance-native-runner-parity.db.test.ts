@@ -1262,7 +1262,53 @@ it.skipIf(!config)(
         console.info("k: replay with blocked streams settles the same on both");
       });
       console.info("receipts", JSON.stringify(receipts));
-      expect(receipts).toEqual([]);
+      // Each receipt is checkpoint and processed count.
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        "a=applied 8 8",
+        "a-outputs=[[1,2],[],[],[3,4],[5,6],[],[7,8],[9,10]]",
+        "c-five=applied 13 5",
+        "c-six=applied 14 1",
+        "c-unsized=applied 16 2",
+        "g-incumbent=1",
+        "g-native=applied 18 1",
+        "w=applied 20 2",
+        'w-types=[["ordering.seller-capacity.reached"],["ordering.order.created","ordering.order.line-item-amounts-published"],["ordering.order.created","ordering.order.line-item-amounts-published"]]',
+        "h-steps=reset,completed",
+        "h-incumbent=completed",
+        'h-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "h-current=current",
+        "h-after=applied 20 0",
+        "h-rebuild=reset,completed",
+        "h-rebuilt=applied 20 0",
+        "d-arrived=applied 21 1",
+        "d-batch=applied 23 1",
+        "d-overdue=applied 25 2",
+        "d-overdue-retry=resolved",
+        "d-overdue-retry-incumbent=resolved",
+        "b=applied 38 13",
+        'b-blocked=[["off_b1_over",0],["off_b2_over",0],["off_b3_over",0],["off_b6",0],["off_b8",0],["off_d4",0]]',
+        "j-refused=page refused",
+        "j-again=applied 39 1",
+        "e=applied 67 28",
+        'e-refused=["address:0","allowance:0","currency:0","dimensions:0","evidence:0","expired:1","fee:0","fee_cap:0","fee_over_price:0","fee_share:0","held:0","no_address:0","options:0","origin:0","own_listing:0","price:0","product:0","quantity:0","seller:0","sold_out:0","terms:0","too_many:0","unmeasured:0","version_null:0","version_text:0","version_zero:0"]',
+        "e-still=still blocked",
+        "e-still-incumbent=still-blocked",
+        "e-resolved=resolved",
+        "e-resolved-incumbent=resolved",
+        "e-again=already resolved",
+        "e-again-incumbent=already-resolved",
+        "e-expired=resolved",
+        "e-expired-incumbent=resolved",
+        "f-0=applied 158 91",
+        "f-orders=78",
+        "f-refused=9",
+        "f-batched=26",
+        'f-postage=["12.68","16.60","23.32","4.56","4.84","43.48"]',
+        "k-steps=reset,recovery stalled",
+        "k-incumbent=Projection group 'ordering.ordering-marketplace-offer-acceptance' cannot complete rebuild with blocked streams.",
+        'k-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       listener.release();
       await closeMultiContextTestPools(pools);
