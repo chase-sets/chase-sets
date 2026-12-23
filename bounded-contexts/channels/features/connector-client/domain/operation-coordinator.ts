@@ -464,15 +464,17 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                   recordId: member.payload.recordId,
                   payloadDigest: member.payloadDigest,
                   outcome:
-                    kind === "rejected"
-                      ? {
-                          kind: "rejected",
-                          reason:
-                            member.operationKind === "tcgplayer-tracking-writeback"
-                              ? "invalid-tracking"
-                              : "provider-rejected",
-                        }
-                      : { kind: "outcome-unknown", reason: "unprovable-response" },
+                    kind === "abandoned"
+                      ? { kind: "not-attempted", reason: "not-ready" }
+                      : kind === "rejected"
+                        ? {
+                            kind: "rejected",
+                            reason:
+                              member.operationKind === "tcgplayer-tracking-writeback"
+                                ? "invalid-tracking"
+                                : "provider-rejected",
+                          }
+                        : { kind: "outcome-unknown", reason: "unprovable-response" },
                 }
               : {
                   operationId: member.operationId,
@@ -516,6 +518,14 @@ export function createConnectorOperationCoordinator(transport: Ports) {
   function receiptFor(member: OperationAttempt, result: ExecutorResult): ExecutorResult {
     return { ...result, outcomes: result.outcomes.filter((outcome) => outcome.operationId === member.operationId) };
   }
+  /** Whether a staged import may have changed the store and nothing has settled it: no new work is admitted until then. */
+  const importUnconfirmed = (state: OperationJournal) =>
+    state.reservations.some(
+      (row) =>
+        (row.stagedImport && row.stagedImport.state !== "released") ||
+        ((row.stagedImport || executors.get(row.executorKey)?.providerRequests === "tcgplayer-staged-import") &&
+          ["dispatched", "outcome-unknown"].includes(row.phase)),
+    );
   async function admit(
     input: CoordinatorInput,
     claim: ClaimedOperationReservation<ClaimedSubjectOperation>,
@@ -532,23 +542,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         refuse();
       return operation;
     });
-    if (
-      state.reservations.some(
-        (row) =>
-          row.stagedImport &&
-          (row.stagedImport.state !== "released" || ["dispatched", "outcome-unknown"].includes(row.phase)),
-      )
-    )
-      throw new StagedImportDispatchError("staged-import-outcome-unknown");
+    if (importUnconfirmed(state)) throw new StagedImportDispatchError("staged-import-outcome-unknown");
     const existingReservation = state.reservations.find((row) => row.reservationId === claim.reservationId);
-    if (
-      state.reservations.some(
-        (row) =>
-          executors.get(row.executorKey)?.providerRequests === "tcgplayer-staged-import" &&
-          ["dispatched", "outcome-unknown"].includes(row.phase),
-      )
-    )
-      throw new StagedImportDispatchError("staged-import-outcome-unknown");
     if (existingReservation) throw new OperationProtocolError("incomplete-authority");
     const executor = select(claim);
     const incomingIds = new Set(operations.map((operation) => operation.operationId));
@@ -1574,10 +1569,12 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           reservations: state.reservations.filter((row) => !ids.has(row.reservationId)),
         });
       }
+      const processed = new Set<string>();
       for (const pending of state.reservations.filter((row) => row.phase !== "acked")) {
         state = await journal.read(input.connectionId);
         const reservation = state.reservations.find((row) => row.reservationId === pending.reservationId);
         if (!reservation) return { outcome: "unknown" };
+        processed.add(reservation.reservationId);
         const result = await process(input, state, reservation);
         if (result.waitingForWindow || result.stagedHold) return result;
         if (result.outcome !== "ok" && result.outcome !== "unknown") return result;
@@ -1588,6 +1585,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       let restoredHold: StagedHold | undefined;
       let readAgain: true | undefined;
       let offerReads = true;
+      let importHolds = false;
       const seen = new Set<string>();
       for (let count = 0; count < 8; count++) {
         if (input.reason === "unpair" || (await authority(input)) !== "paired-idle") break;
@@ -1599,13 +1597,29 @@ export function createConnectorOperationCoordinator(transport: Ports) {
               row.serverAckedAt &&
               !row.reservationId.startsWith(canaryReservationPrefix) &&
               // A later generation may rebind an abandonment that never reached dispatch.
-              !row.reportEnvelope?.outcomes.some((result) => result.outcome.kind === "abandoned") &&
+              !row.reportEnvelope?.outcomes.some(({ outcome }) =>
+                ["abandoned", "not-attempted"].includes(outcome.kind),
+              ) &&
               (!row.stagedImport || row.stagedImport.state === "released"),
           );
           if (archive.length)
             state = await journal.archive(input.connectionId, state, new Set(archive.map((row) => row.reservationId)));
         }
-        const available = await journal.capacity(input.connectionId);
+        // Work claimed now could not start, and its lease would run out unused: an order update never sent
+        // would be settled as if it might have been.
+        const unconfirmed = importUnconfirmed(state);
+        const available = unconfirmed ? 0 : await journal.capacity(input.connectionId);
+        // An order update that had to wait gives the rest of this pass to other work.
+        const updateWaits = state.reservations.some(
+          (row) =>
+            processed.has(row.reservationId) &&
+            row.reportEnvelope?.outcomes.some(({ outcome }) => outcome.kind === "not-attempted"),
+        );
+        const wanted = updateWaits
+          ? capabilities.filter(
+              (kind) => kind !== "tcgplayer-tracking-writeback" && kind !== "tcgplayer-ship-without-tracking",
+            )
+          : capabilities;
         if ((await authority(input)) !== "paired-idle") break;
         const held = unfinished(state);
         const idle = available > 0 && offerReads && !held;
@@ -1638,7 +1652,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             ...(skuReads ? { skuReads } : {}),
             ...(marketEvidence ? { marketEvidence } : {}),
             ...(buyerMessages ? { buyerMessages } : {}),
-            ...(available && capabilities.length ? { capabilities } : {}),
+            ...((available || unconfirmed) && wanted.length ? { capabilities: wanted } : {}),
             ...(available && readyToShipCanary ? { readyToShipCanary: true } : {}),
             ...(available < journalLimit ? { maxOperations: available } : {}),
           },
@@ -1663,8 +1677,9 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           if (time) {
             state = await retireLapsed(input.connectionId, Date.parse(time), state);
             // This claim could not offer to read while old work was unfinished. Nothing holds it back now.
-            if (held && !unfinished(state)) continue;
+            if ((held && !unfinished(state)) || (unconfirmed && !importUnconfirmed(state))) continue;
           }
+          importHolds = unconfirmed;
           if (history || skuReads || marketEvidence || buyerMessages)
             needsHistoryAccess =
               (history === "required" && response.headers.get("X-Channel-History-Access") === "required") ||
@@ -1912,6 +1927,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         if (claim.operations.length > available) return { outcome: "unknown" };
         if (seen.has(claim.reservationId)) break;
         seen.add(claim.reservationId);
+        processed.add(claim.reservationId);
         state = await journal.read(input.connectionId);
         if (time) state = await retireLapsed(input.connectionId, Date.parse(time), state, claim.operations);
         state = await admit(input, claim, state);
@@ -1924,7 +1940,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       }
       const remaining = await journal.read(input.connectionId);
       return {
-        outcome: unfinished(remaining) ? "unknown" : "ok",
+        outcome: importHolds || unfinished(remaining) ? "unknown" : "ok",
+        ...(importHolds ? { refusal: "staged-import-outcome-unknown" as const } : {}),
         ...(inventoryClear ? { inventoryClear } : {}),
         ...(needsHistoryAccess === undefined ? {} : { needsHistoryAccess }),
         ...(restoredHold ? { stagedHold: restoredHold } : {}),
