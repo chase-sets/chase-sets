@@ -398,6 +398,8 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeHostPassSessions(" allocation , sell-list ", true)).toBe(5);
     // A single-source group that settles requests on another context's database opens a session there too.
     expect(nativeHostPassSessions("order-reserve", true)).toBe(4);
+    // One that reads three further contexts opens their sessions one at a time.
+    expect(nativeHostPassSessions("channel-order", true)).toBe(4);
     // Parsed as the worker parses it: an unknown, repeated or host-less group is refused, never counted as three.
     for (const groups of ["unregistered", "allocation,allocation"])
       expect(() => nativeHostPassSessions(groups, true), groups).toThrow("registered native groups");

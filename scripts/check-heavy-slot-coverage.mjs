@@ -8,6 +8,8 @@ import { GIT_LISTING_MAX_BUFFER } from "./lib/git-listing.mjs";
 const repoRoot = fileURLToPath(new URL("../", import.meta.url));
 const guardFile = "scripts/lib/heavy-slot.mjs";
 const reviewedCheapNodeEntrypoints = new Set([
+  // Reads YAML and writes a deterministic JSON inventory; it does not build, test or bundle.
+  "scripts/workflow-inventory.mjs",
   "bounded-contexts/public-presence/features/developer-portal/integrations/compile-developer-articles.mjs",
   "bounded-contexts/public-presence/features/help/integrations/compile-help-articles.mjs",
   "bounded-contexts/public-presence/features/policies/integrations/compile-policy-publications.mjs",

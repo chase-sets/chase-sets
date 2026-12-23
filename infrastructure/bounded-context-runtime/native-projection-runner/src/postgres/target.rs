@@ -1,5 +1,5 @@
 use super::{
-    Error, Handler, Session, Terminals, handler::OnRejection, member::Member, predicate,
+    Error, Handler, Session, Terminals, contexts, handler::OnRejection, member::Member, predicate,
     source::Source,
 };
 use crate::{Cascades, Fact, recovery};
@@ -280,7 +280,7 @@ impl<'a> Target<'a> {
             Terminals::Target => owner,
             Terminals::Source => self.source.ok_or(Error::Source)?.0.db.client(),
             Terminals::Context(context) => {
-                opened = predicate::terminals_of(context).await?;
+                opened = contexts::open(context).await?;
                 opened.db.client()
             }
         };
