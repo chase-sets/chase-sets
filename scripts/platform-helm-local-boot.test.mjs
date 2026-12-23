@@ -55,7 +55,7 @@ const sampleValues = {
       enabled: true,
       kind: "worker",
       replicas: 2,
-      command: "pnpm --filter @chase-sets/app-platform-worker run start:production",
+      command: "cd deployables/platform-worker && exec node --enable-source-maps dist/main.js",
       env: [{ name: "DATABASE_URL_CHECKOUT", secret: true, secretKey: "DATABASE_URL_CHECKOUT" }],
       resources: {},
       topologySpreadConstraints: [
