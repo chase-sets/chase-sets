@@ -1,9 +1,10 @@
 // Run only through tests::mobile_buyer_interactions. Its server and API are local fixtures.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
+import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
 const origin = process.argv[2];
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -12,6 +13,10 @@ const evidence = createRequire(new URL("../../../infrastructure/playwright-evide
 const axe = createRequire(evidence.resolve("@axe-core/playwright"))("axe-core");
 const errors = [];
 const violations = [];
+const visualEvidence = createVisualEvidenceRecorder({
+  output: fileURLToPath(new URL("../../../artifacts/corten-pilot/visual-evidence-mobile-buyer.json", import.meta.url)),
+  producer: "smoke-mobile-buyer",
+});
 
 async function open(javaScriptEnabled, reducedMotion, theme, forcedColors = "none") {
   const context = await browser.newContext({
@@ -96,7 +101,16 @@ async function capture(page, name, theme) {
     );
   });
   const file = new URL(`../../../artifacts/corten-pilot/${name}-${theme}.png`, import.meta.url);
-  await page.screenshot({ path: fileURLToPath(file), animations: "disabled" });
+  await visualEvidence.capture(page, fileURLToPath(file), {
+    theme,
+    state: /empty/i.test(name)
+      ? "empty"
+      : /error|not-found|missing/i.test(name)
+        ? "error"
+        : /loading/i.test(name)
+          ? "loading"
+          : "ready",
+  });
 }
 
 // Drive real touch events so browser panning/cancellation competes with the gestures.
@@ -1476,5 +1490,6 @@ try {
   assert.deepEqual(errors, []);
   assert.deepEqual(violations, []);
 } finally {
+  await visualEvidence.write();
   await browser.close();
 }

@@ -17,6 +17,7 @@ import {
 import { reservationInput, type RequestTerminalBinding } from "@chase-sets/event-core/owner-stream-reservation";
 import type { OrderingOrderCreatedPayload } from "@chase-sets/event-core/public-event-payloads";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import type { JsonObject } from "@chase-sets/primitives/json";
 import {
   createPgPool,
   createPostgresEventStore,
@@ -30,6 +31,7 @@ import {
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { module as inventoryModule } from "..";
+import { orderReservationHoldId } from "../features/reservations/api/order-reservation-workflow";
 import { createInventoryServices } from "../support/runtime-support/services";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -222,6 +224,75 @@ describeDb("Inventory order reservation on a single-connection pool", () => {
     );
     expect(invalidations.rows).toEqual(decisions.map(() => ({ status: "APPLIED" })));
   }
+
+  /** Delivers one Ordering event through the worker's order subscription; no hold is ever projected. */
+  async function deliverOrderEvent(
+    services: ReturnType<typeof createInventoryServices>,
+    orderId: string,
+    eventType: string,
+    payload: JsonObject,
+    expectedVersion: "no_stream" | number,
+  ) {
+    await createPostgresEventStore({ pool: pools.ordering }).appendToStream({
+      streamId: `ordering.order-${orderId}`,
+      expectedVersion,
+      events: [{ eventType, payload }],
+      context,
+    });
+    const subscription = (inventoryModule.buildSubscriptions?.(services) ?? []).find(
+      (candidate) => candidate.subscriptionName === "inventory.order-reservation-workflow",
+    );
+    await drainContextRuntime({
+      subscriptionRunners: [createSubscriptionRunner("inventory", single!, pools.ordering, subscription!)],
+    });
+  }
+
+  it("gives a cancelled order's stock back while the hold read model has none of its holds", async () => {
+    await createProjectedItems([itemId]);
+    single = createPgPool(inventoryUrl, { max: 1, connectionTimeoutMillis: 3_000 });
+    const services = createInventoryServices(createProjectionAwarePool(single), {
+      stockReservationConsumerPool: pools.marketplace,
+    });
+    const request = (orderId: string) => ({
+      reservationRequestId: `rsv_${orderId}`,
+      inventoryItemId: itemId,
+      sellerAccountId: accountId,
+      quantity: 5,
+    });
+    const order = (orderId: string) =>
+      deliverOrderEvent(
+        services,
+        orderId,
+        "ordering.order.created",
+        { orderId, reservationRequests: [request(orderId)] },
+        "no_stream",
+      );
+    const reservationStatus = async (orderId: string) =>
+      (await services.reservations.getReservationState(`rsv_${orderId}`)).status;
+    const holdId = orderReservationHoldId("rsv_ord_first");
+
+    await order("ord_first");
+    expect(await reservationStatus("ord_first")).toBe("confirmed");
+    await deliverOrderEvent(
+      services,
+      "ord_first",
+      "ordering.order.cancelled",
+      {
+        orderId: "ord_first",
+        cancelledAt: "2026-12-14T13:00:00.000Z",
+        reason: "buyer-cancelled",
+        reservationRequests: [{ ...request("ord_first"), holdId, status: "confirmed" }],
+      },
+      1,
+    );
+
+    expect((await pools.inventory.query("SELECT hold_id FROM inventory_holds")).rows).toEqual([]);
+    expect(await reservationStatus("ord_first")).toBe("released");
+    expect((await services.holds.getHoldState(holdId, accountId))?.status).toBe("released");
+    // Every unit is for sale again.
+    await order("ord_second");
+    expect(await reservationStatus("ord_second")).toBe("confirmed");
+  });
 
   it("aborts an open stock predicate decision and confirms the reservation without a second connection", async () => {
     await reserveThroughSingleConnectionWorker([itemId]);

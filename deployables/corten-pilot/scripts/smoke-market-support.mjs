@@ -5,7 +5,9 @@
 // which of the viewer's forms are shown. A case the seller is not on answers 404. Then the page at
 // 390 px. It reads only: it never submits a form.
 // Usage: node scripts/smoke-market-support.mjs [pilot-url] [state-file] [marketplace-url] [api-url]
+import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
+import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
 const [
   base = "http://localhost:7794",
@@ -28,6 +30,16 @@ function check(ok, what) {
 }
 
 const browser = await chromium.launch();
+const visualEvidence = createVisualEvidenceRecorder({
+  output: fileURLToPath(
+    new URL("../../../artifacts/corten-pilot/visual-evidence-market-support.json", import.meta.url),
+  ),
+  producer: "smoke-market-support",
+});
+
+async function capture(page, filename, metadata = {}) {
+  await visualEvidence.capture(page, fileURLToPath(new URL(filename, import.meta.url)), metadata);
+}
 
 async function context(javaScriptEnabled, viewport, appearance = {}) {
   const ctx = await browser.newContext({
@@ -191,9 +203,9 @@ for (const viewport of [
   if (viewport.width < 600) await inspectPhone(page, problems, viewport.name);
   check((await page.locator("main h1").count()) === 1, `${viewport.name}: one support landmark`);
   check(problems.length === 0, `${viewport.name}: no console errors (${problems.join(" | ")})`);
-  await page.screenshot({
-    path: `../../artifacts/corten-pilot/support-${viewport.name}.png`,
+  await capture(page, `../../../artifacts/corten-pilot/support-${viewport.name}.png`, {
     fullPage: true,
+    state: "ready",
   });
   await ctx.close();
 }
@@ -244,10 +256,11 @@ for (const theme of ["light", "dark"]) {
         check(Number.parseFloat(focusStyle.outlineWidth) > 0, `${label}: support focus outline has width`);
       }
       await inspectPhone(page, problems, label);
-      await page.screenshot({
-        path: `../../artifacts/corten-pilot/support-${theme}-${reducedMotion === "reduce" ? "reduced" : "normal"}-${forcedColors === "active" ? "forced" : "normal"}-390.png`,
-        fullPage: true,
-      });
+      await capture(
+        page,
+        `../../../artifacts/corten-pilot/support-${theme}-${reducedMotion === "reduce" ? "reduced" : "normal"}-${forcedColors === "active" ? "forced" : "normal"}-390.png`,
+        { fullPage: true, theme, state: "ready" },
+      );
       check(problems.length === 0, `${label}: no console errors (${problems.join(" | ")})`);
       await ctx.close();
     }
@@ -256,10 +269,11 @@ for (const theme of ["light", "dark"]) {
 {
   const { ctx, page } = await context(true, { width: 1280, height: 900 });
   await page.goto(`${base}/account/support/${cases[0]}`);
-  await page.screenshot({ path: "../../artifacts/corten-pilot/support-1280.png", fullPage: true });
+  await capture(page, "../../../artifacts/corten-pilot/support-1280.png", { fullPage: true, state: "ready" });
   await ctx.close();
 }
 
 await browser.close();
+await visualEvidence.write();
 console.log(failures === 0 ? "all checks passed" : `${failures} check(s) failed`);
 process.exit(failures === 0 ? 0 : 1);
