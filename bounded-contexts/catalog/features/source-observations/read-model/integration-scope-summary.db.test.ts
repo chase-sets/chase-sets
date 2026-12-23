@@ -148,6 +148,20 @@ describeDb("Source Observation integration scope summaries", () => {
     }
   });
 
+  it("builds the scope index again when an earlier build was cut short", async () => {
+    const index = "catalog_source_observations_integration_scope_idx";
+    const valid = async () =>
+      (await pool.query<{ indisvalid: boolean }>("SELECT indisvalid FROM pg_index WHERE indexrelid = $1::regclass", [index]))
+        .rows;
+    expect(await valid()).toEqual([{ indisvalid: true }]);
+    await pool.query("UPDATE pg_index SET indisvalid = false WHERE indexrelid = $1::regclass", [index]);
+    await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [
+      "20261223_catalog_source_observation_integration_scope_index",
+    ]);
+    await bootstrapContextDatabase(catalogModule, pool);
+    expect(await valid()).toEqual([{ indisvalid: true }]);
+  });
+
   it("replays the real chunked YGOJSON fixture through both evidence assemblies", async () => {
     const fixture = JSON.parse(
       readFileSync(

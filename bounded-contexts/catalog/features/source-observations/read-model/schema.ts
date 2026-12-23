@@ -916,11 +916,13 @@ END $$;`,
   },
   {
     // Every observation write counts its scope again. Without this index that reads each observation of the
-    // provider and language, so replaying the observations takes longer the more there are.
+    // provider and language, so replaying the observations takes longer the more there are. A concurrent build that
+    // is cut short leaves an invalid index, so a retried migration drops it and builds again.
     migrationId: "20261223_catalog_source_observation_integration_scope_index",
     description: "Index Source Observations by the integration scope their summary counts.",
     statements: [
-      `CREATE INDEX CONCURRENTLY IF NOT EXISTS catalog_source_observations_integration_scope_idx
+      "DROP INDEX CONCURRENTLY IF EXISTS catalog_source_observations_integration_scope_idx;",
+      `CREATE INDEX CONCURRENTLY catalog_source_observations_integration_scope_idx
   ON catalog_source_observations (
     provider_key,
     language_code,
