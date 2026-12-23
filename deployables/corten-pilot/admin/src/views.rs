@@ -305,12 +305,12 @@ pub async fn error_page(
         | Failure::Failed { .. }
         | Failure::Panicked { .. }
         | Failure::TimedOut
-        | Failure::Offline => {
-            (p.error_failed_title(), if server_error { p.error_failed() } else { p.error_not_completed() })
-        }
+        | Failure::Offline => (p.error_failed_title(), if server_error { p.error_failed() } else { p.error_not_completed() }),
     };
     let detail = failure.detail().map(str::to_owned);
     let viewer = viewer.map(|Caller(viewer)| viewer);
+    // Without a viewer there is no shell to name the product.
+    let brand = viewer.is_none().then(|| p.error_brand());
     let identified = !matches!(failure, Failure::Unidentified { .. });
     let retry = (read && server_error).then(|| p.error_retry());
     // Home is the second choice beside Try again, and the only one without it.
@@ -318,7 +318,7 @@ pub async fn error_page(
     platform::session::Appearance::error_page(&headers, || {
         req.page(html! {
             <Layout req={&req} viewer={viewer.as_ref()} title={title} head="">
-                <RecoveryState title={title} text={text} brand={viewer.is_none().then(|| p.error_brand())} retry={retry}>
+                <RecoveryState title={title} text={text} brand={brand} retry={retry}>
                     if identified {
                         <a class={Button { variant, size: ButtonSize::Md }} href={crate::site::files::Home}>
                             {site.root_go_to_admin_home()}

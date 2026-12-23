@@ -696,9 +696,7 @@ pub async fn error_page(
         | Failure::Failed { .. }
         | Failure::Panicked { .. }
         | Failure::TimedOut
-        | Failure::Offline => {
-            (p.error_failed_title(), if server_error { p.error_failed() } else { p.error_not_completed() })
-        }
+        | Failure::Offline => (p.error_failed_title(), if server_error { p.error_failed() } else { p.error_not_completed() }),
     };
     let detail = failure.detail().map(str::to_owned);
     let viewer = session.as_ref().and_then(|Caller(session)| session.viewer());

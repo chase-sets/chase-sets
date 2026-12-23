@@ -4243,6 +4243,33 @@ async fn an_error_page_is_drawn_for_who_is_asking() {
     assert!(html.contains("We could not check who you are.") && !html.contains("<nav"), "{html}");
 }
 
+/// Try again loads the same address, so it is offered only where that repeats nothing.
+#[tokio::test]
+async fn an_error_page_offers_the_way_on_that_is_safe() {
+    let pilot = Pilot::new().await;
+    let (retry, browse) = (">Try again</a>", ">Browse items</a>");
+    let (status, _, html) = pilot.send(get("/account/sales", Some("orders_down"))).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(html.contains("Chase Sets did not respond.") && html.contains(retry) && html.contains(browse), "{html}");
+    // A write that got no answer may have gone through.
+    let (status, _, html) = pilot.send(post("/account/purchases/ord_lost/cancel", "shopper", "", false)).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(html.contains("Your last action may not have been saved.") && !html.contains(retry), "{html}");
+    assert!(html.contains(browse), "{html}");
+    // The same address would answer the same.
+    for (path, who, expected) in
+        [("/account/nowhere", "seller", StatusCode::NOT_FOUND), (SCREEN, "other", StatusCode::FORBIDDEN)]
+    {
+        let (status, _, html) = pilot.send(get(path, Some(who))).await;
+        assert_eq!(status, expected, "{path}");
+        assert!(!html.contains(retry) && html.contains(browse), "{path}: {html}");
+    }
+    // No shell and no Browse while who is asking is unknown.
+    let (status, _, html) = pilot.send(get(SCREEN, Some("down"))).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(html.contains(retry) && !html.contains(browse), "{html}");
+}
+
 #[tokio::test]
 async fn the_list_shows_archived_locations_and_data_clients_get_the_screen() {
     let pilot = Pilot::new().await;

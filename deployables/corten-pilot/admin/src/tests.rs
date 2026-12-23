@@ -1930,10 +1930,8 @@ async fn an_unknown_address_is_drawn_for_who_is_asking() {
         html.contains("<h1>Admin page not found</h1>") && html.contains("<header"),
         "admin-web's heading, with the staff nav: {html}"
     );
-    assert!(
-        html.contains("The admin surface could not finish loading.") && html.contains(r#"<a href="/">Go to admin home</a>"#),
-        "{html}"
-    );
+    assert!(html.contains("There is nothing at this address.") && html.contains(">Go to admin home</a>"), "{html}");
+    assert!(!html.contains(">Try again</a>"), "the same address would answer the same: {html}");
     let (status, _, html) = pilot.send(get("/commerce/nowhere", None)).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "an unknown address is not a sign-in");
     assert!(!html.contains("<header"), "no one, no nav: {html}");
@@ -2053,8 +2051,9 @@ async fn the_read_after_a_write_sends_the_receipt_and_waits_for_it() {
         pilot.send(get(&format!("/commerce/postage-policies?policy=opp_pending&afterWrite={receipt}"), Some("staff"))).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     // Without a write before it, the same answer is the API failing.
-    let (status, _, _) = pilot.send(get("/commerce/postage-policies?policy=opp_pending", Some("staff"))).await;
+    let (status, _, html) = pilot.send(get("/commerce/postage-policies?policy=opp_pending", Some("staff"))).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(html.contains("Chase Sets did not respond.") && html.contains(">Try again</a>"), "{html}");
 }
 
 #[tokio::test]
