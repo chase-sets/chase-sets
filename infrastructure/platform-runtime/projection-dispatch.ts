@@ -44,6 +44,11 @@ export type ProjectionBinding = Readonly<{
    * applied, so the two may run at once.
    */
   inlineApply?: boolean;
+  /**
+   * The context whose request terminals the host settles on a session of their
+   * own, when it is neither the source nor the target. The host attests it.
+   */
+  terminalsContextName?: string;
 }>;
 
 /**

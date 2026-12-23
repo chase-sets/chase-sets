@@ -20,6 +20,7 @@ import {
   sharedGroupReadsIndexing,
   sharedGroupSocketVariable,
   sharedGroupSources,
+  sharedGroupTerminals,
   sharedGroupWakesVariable,
   type NativeSharedGroupName,
 } from "./native-shared-groups";
@@ -191,6 +192,7 @@ export function sharedGroupBinding(
   const cascadeBudget = sharedGroupCascadeBudget(name);
   const reacts = sharedGroupReacts(name);
   const inline = sharedGroupAppliesInline(name);
+  const terminals = sharedGroupTerminals(name);
   const found = projectionGroups.filter(
     (group) =>
       group.targetContextName === registered.targetContextName && group.projectionName === registered.projectionName,
@@ -226,6 +228,7 @@ export function sharedGroupBinding(
     ...(subscription.streamPrefixes ? { streamPrefixes: Object.freeze([...subscription.streamPrefixes]) } : {}),
     ...(reacts ? { handlerKind: "reaction" as const } : {}),
     ...(inline ? { inlineApply: true as const } : {}),
+    ...(terminals === undefined ? {} : { terminalsContextName: terminals }),
   });
 }
 
@@ -414,7 +417,7 @@ export function previewHostUrl(url: string | undefined, inherited: Readonly<Reco
 /**
  * The host's bindings: Catalog, Discovery and control, Collections only when it
  * also serves the picker projection, and the contexts each selected shared group
- * reads and writes.
+ * reads, writes and settles requests on.
  */
 export function categoryHostTargets(
   urls: DiscoveryCategoryHostUrls,

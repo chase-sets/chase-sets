@@ -5,8 +5,8 @@
 //! pool runs them in a savepoint of it, so the events, the ledger row and the
 //! checkpoint commit or roll back together.
 //!
-//! An append to a listing first closes its owner predicate, as Marketplace's
-//! event store does (see `predicate`).
+//! An append to a listing, or to an item's stock, first closes its owner keys, as
+//! Marketplace's and Inventory's event stores do (see `predicate`).
 //!
 //! Not here: the owner predicates of the Catalog and Pricing event stores,
 //! configuration grants and request terminals. A command that uses one needs it
@@ -14,11 +14,11 @@
 use super::{
     Error, Handler,
     handler::{STREAM_PAGE, next_version},
-    predicate,
     source::{Audit, STREAM, fact},
 };
 use crate::{Fact, Stamped, js, time};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio_postgres::types::ToSql;
@@ -69,8 +69,17 @@ pub struct Attempt {
     pub metadata: Value,
 }
 
-/// How `store` records the events of one append.
-#[derive(Default)]
+/// One stream's part of `Handler::append_all`: the events decided from the
+/// version the command loaded.
+#[derive(Debug, Clone, Copy)]
+pub struct Append<'a> {
+    pub stream: &'a str,
+    pub loaded: i64,
+    pub events: &'a [Decided],
+}
+
+/// How `store` records the events of its appends.
+#[derive(Clone, Copy, Default)]
 struct Stamp<'a> {
     occurred: Option<&'a str>,
     attempt: Option<&'a Attempt>,
@@ -154,8 +163,9 @@ impl Handler<'_> {
     /// reads it again and decides again. The incumbent quarantines the source
     /// stream on that race instead.
     ///
-    /// A listing an open repricing request reserved is `Error::Unsettled`: the
-    /// group rolls back, settles the reservation and applies the fact again.
+    /// A listing or stock an open repricing request reserved is
+    /// `Error::Unsettled`: the group rolls back, settles the reservation and
+    /// applies the fact again.
     ///
     /// Only a reaction, whose ledger row records the positions, or a projection
     /// that signals may append.
@@ -166,8 +176,28 @@ impl Handler<'_> {
         loaded: i64,
         events: &[Decided],
     ) -> Result<(), Error> {
-        self.store(context, stream, loaded, Stamp::default(), events)
-            .await
+        let write = Append {
+            stream,
+            loaded,
+            events,
+        };
+        self.store(context, Stamp::default(), &[write]).await
+    }
+
+    /// The incumbent's `appendToStreams`: `append` to several streams, whose
+    /// owner keys close together before the first is written. The streams are
+    /// written, and wake the relay, in the order given. Each appears once and
+    /// appends something, which the incumbent does not ask.
+    pub async fn append_all(
+        &mut self,
+        context: &Context,
+        writes: &[Append<'_>],
+    ) -> Result<(), Error> {
+        let streams: HashSet<_> = writes.iter().map(|write| write.stream).collect();
+        if streams.len() != writes.len() || writes.iter().any(|write| write.events.is_empty()) {
+            return Err(Error::State);
+        }
+        self.store(context, Stamp::default(), writes).await
     }
 
     /// `append` for events whose record names when they happened: the
@@ -186,7 +216,12 @@ impl Handler<'_> {
             occurred,
             attempt: None,
         };
-        self.store(context, stream, loaded, stamp, events).await
+        let write = Append {
+            stream,
+            loaded,
+            events,
+        };
+        self.store(context, stamp, &[write]).await
     }
 
     /// `append` for the events of an attempt, which carry its ids and metadata.
@@ -203,33 +238,57 @@ impl Handler<'_> {
             occurred: None,
             attempt: Some(attempt),
         };
-        self.store(context, stream, loaded, stamp, events).await
+        let write = Append {
+            stream,
+            loaded,
+            events,
+        };
+        self.store(context, stamp, &[write]).await
     }
 
     async fn store(
         &mut self,
         context: &Context,
-        stream: &str,
-        loaded: i64,
-        Stamp { occurred, attempt }: Stamp<'_>,
-        events: &[Decided],
+        stamp: Stamp<'_>,
+        writes: &[Append<'_>],
     ) -> Result<(), Error> {
-        if !self.may_append() || loaded < 0 {
+        if !self.may_append() || writes.iter().any(|write| write.loaded < 0) {
             return Err(Error::State);
         }
-        if events.is_empty() {
+        let mut rendered = Vec::with_capacity(writes.len());
+        for write in writes.iter().filter(|write| !write.events.is_empty()) {
+            let payloads = write.events.iter().map(|e| js::stringify(&e.payload));
+            let payloads: Vec<String> = payloads.collect();
+            if payloads.iter().any(|payload| payload.len() > PAYLOAD_LIMIT) {
+                return Err(Error::Handler);
+            }
+            rendered.push((*write, payloads));
+        }
+        if rendered.is_empty() {
             return Ok(());
         }
-        let payloads: Vec<String> = events.iter().map(|e| js::stringify(&e.payload)).collect();
-        if payloads.iter().any(|payload| payload.len() > PAYLOAD_LIMIT) {
-            return Err(Error::Handler);
+        let keys = self.owner_keys(writes).await?;
+        self.enrol(&keys).await?;
+        for (write, payloads) in &rendered {
+            self.write_stream(context, stamp, write, payloads).await?;
         }
+        Ok(())
+    }
+
+    /// One stream's events, at the version its command loaded.
+    async fn write_stream(
+        &mut self,
+        context: &Context,
+        Stamp { occurred, attempt }: Stamp<'_>,
+        &Append {
+            stream,
+            loaded,
+            events,
+        }: &Append<'_>,
+        payloads: &[String],
+    ) -> Result<(), Error> {
         let ms = clock()?;
         let now = time::iso(ms).ok_or(Error::State)?;
-
-        if let Some(key) = predicate::key(stream, events)? {
-            self.enrol(&key).await?;
-        }
         self.run(ENSURE_HEAD, &[&stream, &now]).await?;
         let heads = self.rows(LOCK_HEAD, &[&stream]).await?;
         let [head] = heads.as_slice() else {
@@ -259,7 +318,7 @@ impl Handler<'_> {
         let audit = &context.audit;
         let mut positions = Vec::with_capacity(events.len());
         let mut version = loaded;
-        for ((event, payload), id) in events.iter().zip(&payloads).zip(&ids) {
+        for ((event, payload), id) in events.iter().zip(payloads).zip(&ids) {
             version = version.checked_add(1).ok_or(Error::State)?;
             let rows = self
                 .query(
