@@ -8,6 +8,8 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
  * request must never buy a second label. This ledger fences each purchase/void
  * behind a stable `operation_key`: the first caller reserves the row, and every
  * later caller reads the existing reservation instead of re-invoking the provider.
+ * A purchase that failed stays failed: the provider may hold a label it did not report,
+ * so nothing buys again under its key. A failed void is reserved again.
  * A `provider-succeeded` row records that the provider charged but the aggregate has
  * not yet observed the label, which the recovery sweep reconciles (the provider's
  * own idempotency key guarantees the recovered label is the same one).
@@ -89,6 +91,7 @@ export async function recordReturnShipmentLabelOperationPending(
            completed_at = NULL,
            updated_at = EXCLUDED.updated_at
        WHERE fulfillment_return_shipment_label_operations.status = 'failed'
+         AND fulfillment_return_shipment_label_operations.operation_kind <> 'purchase-label'
        RETURNING
          operation_key,
          operation_kind,

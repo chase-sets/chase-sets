@@ -1,4 +1,5 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { FulfillmentDomainError } from "../domain/common";
 import {
   claimSupportReturnLabelWork,
   finishSupportReturnLabelWork,
@@ -21,6 +22,12 @@ export type SupportReturnLabelWorkPass = Readonly<{
   checked: number;
   problems: readonly SupportReturnLabelWorkProblem[];
 }>;
+
+/** Fulfillment's own refusals say what is missing. Any other message could carry an address or a provider's text. */
+function problemOf(error: unknown): string {
+  if (error instanceof FulfillmentDomainError) return error.message;
+  return error instanceof Error ? error.name : "unknown";
+}
 
 export function createSupportReturnLabelWorker(
   deps: Readonly<{ db: PgQueryable; workflow: ReturnType<typeof createSupportReturnLabelWorkflow> }>,
@@ -55,14 +62,14 @@ export function createSupportReturnLabelWorker(
       const about = { supportRequestId: work.supportRequestId, operation: work.operation, attempts: work.attempts };
       try {
         const result = await ask(work);
-        // An earlier try may have stopped after asking the carrier. The purchase reconciliation settles that try
-        // first; this claim lapses and asks again.
+        // An earlier try may have stopped after asking the carrier. This claim lapses and asks again, until the
+        // purchase reconciliation has attached that try's label or failed it. Neither buys a second label.
         if (result.outcome === "in-progress") continue;
         await finishSupportReturnLabelWork(deps.db, work);
         if (result.outcome === "failed") problems.push({ ...about, problem: "refused", detail: result.failureReason });
       } catch (error) {
         await postponeSupportReturnLabelWork(deps.db, work);
-        problems.push({ ...about, problem: "error", detail: error instanceof Error ? error.name : "unknown" });
+        problems.push({ ...about, problem: "error", detail: problemOf(error) });
       }
     }
     return { checked, problems };

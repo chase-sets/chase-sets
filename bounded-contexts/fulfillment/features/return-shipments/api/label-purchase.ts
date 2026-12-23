@@ -607,6 +607,13 @@ export function createReturnShipmentLabelPurchaseService(
           return attachReadyLabel(directive, operationKey, recovered, context);
         }
       }
+      if (reservation.status === "failed") {
+        const failureReason = state.labelFailureReason ?? "provider-error";
+        const failureDetail = reservation.error_message ?? "The return label could not be purchased.";
+        // The reconciliation fails a stale purchase without telling the return shipment.
+        if (state.labelStatus !== "failed") await recordFailureFact(directive, failureReason, failureDetail);
+        return { outcome: "failed", returnShipmentId, failureReason, failureDetail };
+      }
       return { outcome: "in-progress", returnShipmentId };
     }
 

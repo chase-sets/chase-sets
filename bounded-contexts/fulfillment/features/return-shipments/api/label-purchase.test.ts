@@ -85,7 +85,7 @@ function createLedgerDb() {
       if (sql.includes("WITH reserved_operation")) {
         const key = String(p[0]);
         const existing = ops.get(key);
-        if (!existing || existing.status === "failed") {
+        if (!existing || (existing.status === "failed" && existing.operation_kind !== "purchase-label")) {
           const row = {
             operation_key: p[0],
             operation_kind: p[1],
@@ -416,6 +416,50 @@ describe("return-shipment label purchase", () => {
     expect(result).toMatchObject({ outcome: "failed", failureReason: "label-purchase-rejected" });
     expect(eventTypes(readAllEvents)).toContain("fulfillment.return-shipment.label-purchase-failed.v1");
     expect(db.peek("return-shipment:rsh_1:purchase-label")?.status).toBe("failed");
+  });
+
+  it("does not buy again after a purchase failed", async () => {
+    const provider = createRecordingProvider({
+      purchaseUspsLabel: vi.fn(async () => {
+        throw new PostageLabelProviderError({ kind: "validation", message: "address undeliverable" });
+      }),
+    });
+    const { service, readAllEvents } = buildService({ provider });
+    const first = await service.issueReturnLabel(directive(), context);
+    const facts = eventTypes(readAllEvents);
+
+    expect(await service.issueReturnLabel(directive(), context)).toEqual(first);
+    expect(provider.purchaseUspsLabel).toHaveBeenCalledTimes(1);
+    expect(eventTypes(readAllEvents)).toEqual(facts);
+  });
+
+  it("records a purchase that stopped halfway as failed, and does not buy again", async () => {
+    // The purchase and the first recovery both end without an answer, as they do when a worker dies.
+    const provider = createRecordingProvider({
+      purchaseUspsLabel: vi.fn(async () => {
+        throw new Error("connection lost");
+      }),
+      recoverPurchasedUspsLabel: vi.fn().mockRejectedValueOnce(new Error("connection lost")).mockResolvedValue(null),
+    });
+    const { service, readAllEvents } = buildService({ provider });
+    await expect(service.issueReturnLabel(directive(), context)).rejects.toThrow("connection lost");
+    expect(await service.issueReturnLabel(directive(), context)).toEqual({
+      outcome: "in-progress",
+      returnShipmentId: "rsh_1",
+    });
+    expect(await service.reconcileStaleReturnLabelPurchases()).toEqual({ checked: 1, attached: 0, failed: 1 });
+
+    for (let again = 0; again < 2; again += 1) {
+      expect(await service.issueReturnLabel(directive(), context)).toMatchObject({
+        outcome: "failed",
+        failureReason: "provider-error",
+        failureDetail: "No purchased provider label was recoverable for the stale return-label operation.",
+      });
+    }
+    expect(provider.purchaseUspsLabel).toHaveBeenCalledTimes(1);
+    expect(
+      eventTypes(readAllEvents).filter((type) => type === "fulfillment.return-shipment.label-purchase-failed.v1"),
+    ).toHaveLength(1);
   });
 
   it("voids an unused label and is idempotent on a repeated void", async () => {
