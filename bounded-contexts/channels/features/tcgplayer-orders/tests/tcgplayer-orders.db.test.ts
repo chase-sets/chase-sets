@@ -63,6 +63,7 @@ import { createReadyToShipCanaryExecutor } from "../../connector-client/domain/r
 import { createConnectorTransportRoutes } from "../../connector-feed/api/transport-routes";
 import { createSellerConnectorRoutes } from "../../connector-feed/api/routes";
 import { connectorPolicyDefaults } from "../../connector-feed/domain/policy";
+import type { ChannelSkuReadPort } from "../../connector-feed/domain/sku-reads";
 import { canarySealDigest } from "../../outbound-sync/api/ready-to-ship-canary";
 import { canarySalePullId, type CanaryHandoff } from "../../outbound-sync/domain/ready-to-ship-canary";
 import { channelProviderRegistry } from "../../publication-port/api/registry";
@@ -1223,6 +1224,88 @@ describeDb("TCGplayer connector sale interpretation", () => {
     expect(await sales()).toHaveLength(1);
     expect(await openOrderAttention()).toEqual([]);
   });
+  it("stock counted after a sale: leaves the counted units, asks when the count is too close, and records the rest", async () => {
+    const at = historyClock(4 * 3_600_000);
+    await enableAutomaticSales(at(0));
+    const orders = [
+      soldOrder("COUNTED", at(100)),
+      soldOrder("CLOSE", at(5_000)),
+      soldOrder("CORRECTED", at(8_100)),
+      soldOrder("LATER", at(9_000)),
+    ];
+    const { end } = await readHistory(at, 9_100, orders);
+    const asked: unknown[] = [];
+    // A file set the stock at 8000 seconds, and the seller corrected it at 8500.
+    const readStockCount: ChannelSkuReadPort["stockCount"] = async (input) => {
+      asked.push(input);
+      return { countedAt: at(8_000).toISOString(), correctedAt: at(8_500).toISOString() };
+    };
+    const interpret = () => runtime(recorder(), undefined, readStockCount).interpretConnection("connection-1");
+    await interpret();
+    expect(asked[0]).toEqual({ accountId: "account-1", inventoryItemId: "item-1" });
+    expect((await sales()).map((sale) => sale.payload.soldAt)).toEqual([at(9_000).toISOString()]);
+    expect((await ordersToCheck())?.orders).toMatchObject([
+      { orderNumber: "CORRECTED", reasons: ["in-check"], items: [{ inventoryItemId: "item-1" }] },
+      { orderNumber: "CLOSE", reasons: ["in-check"], items: [{ inventoryItemId: "item-1" }] },
+    ]);
+    expect((await historyObservations()).map((row) => row.state)).toEqual(Array(4).fill("completed"));
+
+    // The seller says which sales the count missed.
+    expect(await answerOrder("CLOSE", "record")).toBe("answered");
+    expect(await answerOrder("CORRECTED", "handled")).toBe("answered");
+    for (let pass = 0; pass < 2; pass++) {
+      await interpret();
+      expect((await sales()).map((sale) => sale.payload.soldAt)).toEqual([
+        at(9_000).toISOString(),
+        at(5_000).toISOString(),
+      ]);
+      expect(await ordersToCheck()).toEqual({ count: 0, orders: [] });
+    }
+    await readHistory(at, end + 3601, orders);
+    await interpret();
+    expect(await sales()).toHaveLength(2);
+    expect(await openOrderAttention()).toEqual([]);
+  });
+  it("stock counted after a sale: an order that waited for its item to be linked takes nothing out of the stock that file set", async () => {
+    const soldAt = new Date(Date.now() - 6 * 3_600_000).toISOString();
+    await admit({ ...order, soldAt, lines: [{ ...order.lines[0]!, skuId: "103" }] });
+    const count = { countedAt: new Date(Date.now() - 3_600_000).toISOString(), correctedAt: null };
+    const interpret = () => runtime(recorder(), undefined, async () => count).interpretConnection("connection-1");
+    await interpret();
+    expect(await openOrderAttention()).toMatchObject([{ reason: "tcgplayer-order-unmapped" }]);
+    const inventory = await inventoryEvents();
+    await link("103", "Near Mint");
+    for (let pass = 0; pass < 2; pass++) {
+      await interpret();
+      expect(await inventoryEvents()).toEqual(inventory);
+      expect(await openOrderAttention()).toEqual([]);
+      expect(await observations()).toEqual([{ state: "completed" }]);
+    }
+  });
+  it("stock counted after a sale: waits quietly for an item Inventory does not show yet, and finishes a sale it began", async () => {
+    await admit(order);
+    await runtime(recorder(), undefined, async () => null).interpretConnection("connection-1");
+    expect(await sales()).toHaveLength(0);
+    expect(await observations()).toEqual([{ state: "gap" }]);
+    expect(await openOrderAttention()).toEqual([]);
+
+    const lost: RecordExternalChannelSale = async (command) => {
+      await recorder()(command);
+      throw new Error("synthetic-crash");
+    };
+    const uncounted = async () => ({ countedAt: "2026-09-01T00:00:00.000Z", correctedAt: null });
+    await expect(runtime(lost, undefined, uncounted).interpretConnection("connection-1")).rejects.toThrow(
+      "synthetic-crash",
+    );
+    // Inventory already holds this sale, so a count that arrives since does not leave it half recorded.
+    await runtime(recorder(), undefined, async () => ({
+      countedAt: new Date().toISOString(),
+      correctedAt: null,
+    })).interpretConnection("connection-1");
+    expect(await sales()).toHaveLength(1);
+    expect(await observations()).toEqual([{ state: "completed" }]);
+    expect((await pools.channels.query(`SELECT 1 FROM channel_recorded_sale_receipts`)).rows).toHaveLength(1);
+  });
   it("orders to check: an order whose sale is being recorded takes no answer until that finishes", async () => {
     const at = historyClock(2 * 3_600_000);
     await enableAutomaticSales(at(0));
@@ -1618,6 +1701,28 @@ describeDb("TCGplayer connector sale interpretation", () => {
     ).toHaveLength(1);
   });
 
+  it("tcgplayer-order-target-resolution: an upgrade indexes the links TCGplayer's own row keys made", async () => {
+    // The earlier decoder read only bare SKUs, so the index it built holds nothing for these links.
+    await pools.channels.query(`CREATE OR REPLACE FUNCTION channel_tcgplayer_listing_sku(identity text) RETURNS text
+      LANGUAGE sql IMMUTABLE STRICT AS $fn$ SELECT substring(identity FROM '^tcgplayer:[0-9]+:([0-9]+):') $fn$`);
+    await pools.channels.query(`REINDEX INDEX channel_tcgplayer_sku_idx`);
+    expect(await resolve()).toEqual({ kind: "unmappable", reason: "link-not-found" });
+    await pools.channels.query(`DELETE FROM bounded_context_schema_migrations WHERE migration_id=$1`, [
+      "20261228_channels_tcgplayer_listing_sku_keys",
+    ]);
+    await bootstrapContextDatabase(channelsModule, pools.channels);
+    await withPgTransaction(pools.channels, async (db) => {
+      await db.query(`SET LOCAL enable_seqscan=off`);
+      expect(
+        await resolveTcgplayerOrderSaleTarget(db, {
+          accountId: "account-1",
+          connectionId: "connection-1",
+          skuId: "101",
+        }),
+      ).toMatchObject({ kind: "mapped", inventoryItemId: "item-1" });
+    });
+  });
+
   it("tcgplayer-order-target-resolution: Condition-dependent and first-candidate-wins mutants fail the governing assertions", async () => {
     await pools.channels.query(`UPDATE channels_channel_listing_links SET external_listing_id=$1`, [
       tcgplayerExternalListingId("101", "Damaged"),
@@ -1811,11 +1916,17 @@ describeDb("TCGplayer connector sale interpretation", () => {
     },
   );
 
-  it.each(["Near Mint", "Damaged", "Unicode 😀: condition"])(
-    "tcgplayer-order-target-resolution: SKU matches without Condition predicate %s",
-    async (condition) => {
+  it.each([
+    ["product:101", "Near Mint"],
+    ["product:101", "Unicode 😀: condition"],
+    ["101", "Near Mint"],
+    ["101", "Damaged"],
+    ["101", "Unicode 😀: condition"],
+  ])(
+    "tcgplayer-order-target-resolution: key %s matches its SKU without Condition predicate %s",
+    async (externalKey, condition) => {
       await pools.channels.query(`UPDATE channels_channel_listing_links SET external_listing_id=$1`, [
-        tcgplayerExternalListingId("101", condition),
+        tcgplayerExternalListingId(externalKey, condition),
       ]);
       await expect(resolve()).resolves.toMatchObject({ kind: "mapped", inventoryItemId: "item-1" });
     },
@@ -1836,6 +1947,14 @@ describeDb("TCGplayer connector sale interpretation", () => {
     "tcgplayer:2:101:9:Near Mint",
     "tcgplayer:3:101:8:Near Mint",
     "tcgplayer:3:101:9:Near Mintjunk",
+    "tcgplayer:11:product:202:9:Near Mint",
+    "tcgplayer:3:product:101:9:Near Mint",
+    "tcgplayer:11:product:101:8:Near Mint",
+    "tcgplayer:11:product:101:9:Near Mintjunk",
+    "tcgplayer:12:product:0101:9:Near Mint",
+    "tcgplayer:19:product:product:101:9:Near Mint",
+    "tcgplayer:7:sku:101:9:Near Mint",
+    "tcgplayer:8:product::9:Near Mint",
   ])("tcgplayer-order-target-resolution: wrong family or malformed encoding refuses %s", async (identity) => {
     await pools.channels.query(`UPDATE channels_channel_listing_links SET external_listing_id=$1`, [identity]);
     expect(await resolve()).toEqual({ kind: "unmappable", reason: "link-not-found" });
@@ -2630,10 +2749,15 @@ async function seedScheduledConnection(connectionId: string, providerKey = "tcgp
     [connectionId, providerKey],
   );
 }
-function runtime(record: RecordExternalChannelSale = recorder(), threshold = 21600000) {
+function runtime(
+  record: RecordExternalChannelSale = recorder(),
+  threshold = 21600000,
+  readStockCount?: ChannelSkuReadPort["stockCount"],
+) {
   return createTcgplayerOrderRuntime({
     db: pools.channels,
     channelSaleRecorder: record,
+    ...(readStockCount ? { readStockCount } : {}),
     readAdmittedConnectorInboundEvents: createConnectorInboundReader(pools.channels),
     backdatingAttentionAfterMs: async () => threshold,
   });
@@ -2737,6 +2861,7 @@ async function seed() {
   });
   await link("101", "Near Mint");
 }
+/** Links a listing by the key TCGplayer's exports give its SKU. */
 async function link(sku: string, condition: string, id = sku) {
   await pools.channels.query(
     `INSERT INTO channels_listing_publication_facts
@@ -2750,6 +2875,6 @@ async function link(sku: string, condition: string, id = sku) {
     (connection_id,listing_id,channel_listing_id,external_listing_id,last_desired_state_sequence,last_desired_listing_revision,
       last_desired_state_hash,last_desired_intent,last_desired_payload,publish_state,updated_at,last_stream_version)
     VALUES ('connection-1',$1,$2,$3,1,1,$4,'update','{}','published',now(),1)`,
-    [`listing-${id}`, `link-${id}`, tcgplayerExternalListingId(sku, condition), "1".repeat(64)],
+    [`listing-${id}`, `link-${id}`, tcgplayerExternalListingId(`product:${sku}`, condition), "1".repeat(64)],
   );
 }

@@ -4,6 +4,7 @@ import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@
 import type { ChannelReconciliationRuntimeDependencies } from "../../reconciliation/domain/contracts";
 type RecordExternalChannelSale = ChannelReconciliationRuntimeDependencies["channelSaleRecorder"];
 import type { ConnectorTransportServices } from "../../connector-feed/api/transport";
+import type { ChannelSkuReadPort } from "../../connector-feed/domain/sku-reads";
 import { hashChannelDesiredState } from "../../listing-composition/domain/canonical";
 import { resolveTcgplayerOrderSaleTarget } from "../../reconciliation/read-model/sale-target";
 import {
@@ -28,6 +29,7 @@ import {
 import {
   absorbedLineFacts,
   classifySaleAbsorption,
+  classifyStockCount,
   orderLevelOutcomes,
   saleLineStep,
   type SaleAbsorptionClass,
@@ -39,6 +41,8 @@ type Dependencies = Readonly<{
   db: PgTransactionalPool;
   readAdmittedConnectorInboundEvents: ConnectorTransportServices["readAdmittedConnectorInboundEvents"];
   channelSaleRecorder: RecordExternalChannelSale;
+  /** When Inventory last counted an item's stock; absent, every sale is taken out of it. */
+  readStockCount?: ChannelSkuReadPort["stockCount"];
   backdatingAttentionAfterMs: () => Promise<number>;
 }>;
 type Observation = {
@@ -356,6 +360,7 @@ async function interpretOrder(
   const backdated = !seller.record && Date.parse(now) - Date.parse(order.soldAt) >= threshold;
   let recordedLines = history?.recorded.size ?? 0;
   let leftLines = 0;
+  let unsureLines = 0;
   const identities = new Set<string>();
   for (const [index, line] of order.lines.entries()) {
     const identity = JSON.stringify([line.productId, line.skuId]);
@@ -411,6 +416,20 @@ async function interpretOrder(
       outcomes.push({ identity, state: "gap", reason: "tcgplayer-order-unmapped", detail: target.reason });
       continue;
     }
+    if (!started.has(identity) && deps.readStockCount) {
+      // An order can wait a long time for its item to be linked, and stock may be counted meanwhile.
+      const count = await deps.readStockCount({ accountId, inventoryItemId: target.inventoryItemId });
+      if (count === null) {
+        outcomes.push({ identity, state: "gap", reason: null, detail: null });
+        continue;
+      }
+      const counted = classifyStockCount(count, order.soldAt);
+      if (counted === "in-count") continue;
+      if (counted === "unsure" && !seller.record) {
+        unsureLines += 1;
+        continue;
+      }
+    }
     if (!started.has(identity)) {
       // Inventory commits the sale in its own database. The mark is committed first, so a later
       // read of the order is compared with this one even if this attempt stops before its rows.
@@ -462,6 +481,7 @@ async function interpretOrder(
       lineCount: order.lines.length,
       recordedLines,
       leftLines,
+      unsureLines,
       settledBySeller: seller.leave,
       recordedLineMissing: [...(history?.recorded ?? [])].some((identity) => !identities.has(identity)),
       rereadChanged: history?.changed ?? false,

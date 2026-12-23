@@ -19,6 +19,11 @@ import {
 export type { InventoryImportCandidateTargetIntent, InventoryImportSourceKey };
 
 export type InventoryImportQuantityMode = "add" | "replace";
+/** What an import row's stock adjustment says it was, by the row's quantity mode. */
+export const importAdjustmentReasons = {
+  add: "Import quantity adjustment",
+  replace: "Import exact quantity",
+} as const satisfies Record<InventoryImportQuantityMode, string>;
 
 export type InventoryImportExternalReference = Readonly<{
   providerKey: string;

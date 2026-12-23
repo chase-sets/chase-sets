@@ -5,18 +5,22 @@ import {
   tcgplayerSellerBindingSchema,
 } from "./seller-binding";
 
+// The SKU a listing identity names. TCGplayer exports key each row `product:<sku>`; the bare form is older.
 const decoder = `CREATE OR REPLACE FUNCTION channel_tcgplayer_listing_sku(identity text) RETURNS text
 LANGUAGE plpgsql IMMUTABLE STRICT AS $fn$
 DECLARE parts text[];
 BEGIN
-  parts := regexp_match(identity, '^tcgplayer:([0-9]+):([0-9]+):([0-9]+):(.*)$', 's');
+  parts := regexp_match(identity, '^tcgplayer:([0-9]+):((?:product:)?([0-9]+)):([0-9]+):(.*)$', 's');
   IF parts IS NULL OR parts[1] <> length(parts[2])::text
-    OR parts[2] !~ '^[1-9][0-9]{0,19}$'
-    OR parts[3] <> (length(parts[4]) + regexp_count(parts[4], U&'[\\+010000-\\+10FFFF]'))::text THEN
+    OR parts[3] !~ '^[1-9][0-9]{0,19}$'
+    OR parts[4] <> (length(parts[5]) + regexp_count(parts[5], U&'[\\+010000-\\+10FFFF]'))::text THEN
     RETURN NULL;
   END IF;
-  RETURN parts[2];
+  RETURN parts[3];
 END; $fn$`;
+const concurrentSkuIndex = `CREATE INDEX CONCURRENTLY IF NOT EXISTS channel_tcgplayer_sku_idx ON channels_channel_listing_links
+        (connection_id,channel_tcgplayer_listing_sku(external_listing_id))
+        WHERE NOT (last_desired_intent='delist' AND publish_state='delisted')`;
 const tables = [
   `CREATE TABLE IF NOT EXISTS channel_order_consumer (
     connection_id text PRIMARY KEY, cursor text, owner text, lease_until timestamptz,
@@ -153,9 +157,7 @@ export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
     statements: [
       decoder,
       ...tables,
-      `CREATE INDEX CONCURRENTLY IF NOT EXISTS channel_tcgplayer_sku_idx ON channels_channel_listing_links
-        (connection_id,channel_tcgplayer_listing_sku(external_listing_id))
-        WHERE NOT (last_desired_intent='delist' AND publish_state='delisted')`,
+      concurrentSkuIndex,
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS channel_order_recovery_idx ON channel_order_observations (connection_id,attempted_at,sequence)
         WHERE state IN ('pending','processing','gap')`,
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS channel_order_pull_idx ON channel_order_observations (connection_id,pull_id,sequence)`,
@@ -206,5 +208,10 @@ export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
     migrationId: "20261227_channels_order_history_shipping",
     description: "Keep which orders the connector was asked how they ship, never the answer.",
     statements: ["SET LOCAL lock_timeout = '5s'", ...shippingColumns],
+  },
+  {
+    migrationId: "20261228_channels_tcgplayer_listing_sku_keys",
+    description: "Read the SKU from the listing keys TCGplayer exports use, and index the links by it again.",
+    statements: [decoder, "DROP INDEX CONCURRENTLY IF EXISTS channel_tcgplayer_sku_idx", concurrentSkuIndex],
   },
 ];

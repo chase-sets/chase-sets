@@ -6,12 +6,14 @@ import {
   absorbedLineFacts,
   absorbedSaleFacts,
   classifySaleAbsorption,
+  classifyStockCount,
   composeAbsorbedOrder,
   mergeRepeatedSaleLines,
   orderLevelOutcomes,
   saleAbsorptionCutoff,
   saleLineStep,
   snapshotIntervalLeadMs,
+  stockCountLeadMs,
 } from "../domain/absorption";
 import {
   ambiguousLineIndexes,
@@ -257,6 +259,7 @@ describe("sale absorption from order history", () => {
       cancelled: true,
       lineCount: 1,
       leftLines: 0,
+      unsureLines: 0,
       settledBySeller: false,
       recordedLineMissing: false,
       rereadChanged: false,
@@ -311,6 +314,7 @@ describe("sale absorption from order history", () => {
       lineCount: 1,
       recordedLines: 0,
       leftLines: 1,
+      unsureLines: 0,
       settledBySeller: false,
       recordedLineMissing: false,
       rereadChanged: false,
@@ -331,6 +335,45 @@ describe("sale absorption from order history", () => {
       { state: "sale", reason: "tcgplayer-order-cancelled" },
     ]);
     expect(orderLevelOutcomes({ ...missing, absorbed: null })).toEqual([]);
+  });
+
+  it("tells whether stock counted after a sale already leaves its units out", () => {
+    const countedAt = "2026-12-01T10:00:00.000Z";
+    const at = (offset: number) => new Date(Date.parse(countedAt) + offset).toISOString();
+    const count = { countedAt, correctedAt: null };
+    expect(stockCountLeadMs).toBe(3_600_000);
+    // The sale came after the count, so its units are still in the stock.
+    expect(classifyStockCount(count, countedAt)).toBe("not-counted");
+    expect(classifyStockCount(count, at(1))).toBe("not-counted");
+    // A file is exported before it arrives, so one this close may not show the sale.
+    expect(classifyStockCount(count, at(-1))).toBe("unsure");
+    expect(classifyStockCount(count, at(-stockCountLeadMs))).toBe("unsure");
+    expect(classifyStockCount(count, at(-stockCountLeadMs - 1))).toBe("in-count");
+    // A correction since the sale may have been for it. One made before it was not.
+    expect(classifyStockCount({ countedAt, correctedAt: at(60_000) }, at(59_999))).toBe("unsure");
+    expect(classifyStockCount({ countedAt, correctedAt: at(60_000) }, at(60_000))).toBe("not-counted");
+    // A correction does not undo a count that already left the sale out.
+    expect(classifyStockCount({ countedAt, correctedAt: at(60_000) }, at(-stockCountLeadMs - 1))).toBe("in-count");
+  });
+
+  it("asks once about lines whose stock was counted too close to the sale, whichever read showed them", () => {
+    const order = {
+      cancelled: false,
+      lineCount: 2,
+      recordedLines: 1,
+      leftLines: 0,
+      unsureLines: 1,
+      settledBySeller: false,
+      recordedLineMissing: false,
+      rereadChanged: false,
+    };
+    const asked = { state: "sale", reason: "tcgplayer-order-in-snapshot-interval" };
+    for (const absorbed of [null, "sale"] as const) {
+      expect(orderLevelOutcomes({ ...order, absorbed })).toEqual([asked]);
+      expect(orderLevelOutcomes({ ...order, unsureLines: 0, absorbed })).toEqual([]);
+    }
+    // Left lines and unsure lines are one question.
+    expect(orderLevelOutcomes({ ...order, leftLines: 1, absorbed: "snapshot-interval" })).toEqual([asked]);
   });
 
   it("records no new sale for any line once the order started recording from a read with other lines", () => {
@@ -361,6 +404,7 @@ describe("sale absorption from order history", () => {
       lineCount: 2,
       recordedLines: 1,
       leftLines: 0,
+      unsureLines: 0,
       settledBySeller: false,
       recordedLineMissing: false,
     };

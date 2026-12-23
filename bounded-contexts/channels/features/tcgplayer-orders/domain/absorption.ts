@@ -44,6 +44,26 @@ export function classifySaleAbsorption(
   return "history";
 }
 
+// A file is exported before it is uploaded, so a sale this close before a count may be missing from it.
+export const stockCountLeadMs = 3_600_000;
+
+/**
+ * Whether stock counted since a sale already leaves its units out. "in-count": it does, so recording
+ * the sale would take them out twice. "unsure": the count came too soon after the sale to tell, or
+ * the seller corrected the quantity since, so only they know.
+ */
+export type StockCountClass = "not-counted" | "unsure" | "in-count";
+export function classifyStockCount(
+  count: Readonly<{ countedAt: string; correctedAt: string | null }>,
+  soldAt: string,
+): StockCountClass {
+  const sold = Date.parse(soldAt);
+  if (sold < Date.parse(count.countedAt) - stockCountLeadMs) return "in-count";
+  return sold < Date.parse(count.countedAt) || (count.correctedAt !== null && sold < Date.parse(count.correctedAt))
+    ? "unsure"
+    : "not-counted";
+}
+
 /**
  * What one order line does when its order is interpreted.
  * "identity-gap": the line has no usable product and SKU. "recorded": its sale exists with these
@@ -90,7 +110,8 @@ export type OrderLevelOutcome = Readonly<{ state: "sale" | "gap"; reason: Channe
  * show that nothing was sold, so it still asks. An
  * order-history read also refuses a read that differs from the one the order started recording
  * from, or that no longer shows a recorded line, raises attention for lines left inside the
- * snapshot interval, and waits without attention while sales are off.
+ * snapshot interval, and waits without attention while sales are off. Any read asks about a line
+ * whose stock was counted so close to the sale that only the seller knows whether it was in it.
  */
 export function orderLevelOutcomes(
   input: Readonly<{
@@ -100,6 +121,8 @@ export function orderLevelOutcomes(
     recordedLines: number;
     /** Lines of an order that is not cancelled which the cutoff left without a sale. */
     leftLines: number;
+    /** Lines left without a sale because only the seller knows whether a later count includes it. */
+    unsureLines: number;
     /** The seller answered that they settled the stock of the lines without a recorded sale. */
     settledBySeller: boolean;
     /** A line an earlier read recorded or began recording is absent from this read. */
@@ -115,11 +138,11 @@ export function orderLevelOutcomes(
     (input.recordedLines > 0 || input.settledBySeller || (input.absorbed === null && input.lineCount === 0))
   )
     outcomes.push({ state: "sale", reason: "tcgplayer-order-cancelled" });
+  if (input.unsureLines > 0 || (input.leftLines > 0 && input.absorbed === "snapshot-interval"))
+    outcomes.push({ state: "sale", reason: "tcgplayer-order-in-snapshot-interval" });
   if (input.absorbed === null) return outcomes;
   if (!input.cancelled && (input.recordedLineMissing || input.rereadChanged))
     outcomes.push({ state: "gap", reason: "tcgplayer-order-recording-refused" });
-  if (input.leftLines > 0 && input.absorbed === "snapshot-interval")
-    outcomes.push({ state: "sale", reason: "tcgplayer-order-in-snapshot-interval" });
   if (input.leftLines > 0 && input.absorbed === "off") outcomes.push({ state: "gap", reason: null });
   return outcomes;
 }
