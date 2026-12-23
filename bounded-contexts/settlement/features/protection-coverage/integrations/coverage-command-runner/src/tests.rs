@@ -196,20 +196,20 @@ fn the_rules_are_the_incumbent_text() {
             runtime,
             "  async function settle(",
             "  async function release(",
-            0,
+            0x5ca3_6848_c9f5_fe7b,
         ),
         (
             facts,
             "export function normalizeProtectionCoverageSettledV1(",
             "export function normalizeSupportRequestRemedyCompletedV1(",
-            0,
+            0x43f9_91e1_2007_577d,
         ),
-        (facts, "function normalizeAllocationFact(", "/**", 0),
+        (facts, "function normalizeAllocationFact(", "/**", 0x0865_26bc_5e41_f741),
         (
             include_str!("../../../../../../../contracts/primitives/platform-coverage.ts"),
             "export function classifyLiabilityFundingKind(",
             "/**\n * Normalizes a liability allocation and binds it",
-            0,
+            0x91ea_91a4_509a_eb92,
         ),
         (
             runtime,
@@ -674,7 +674,7 @@ fn a_reserved_coverage_is_settled_for_one_refund() {
         assert_eq!(settle(history, command), Err(Stop::Poison));
     }
     assert_eq!(settle(&[], command), Err(Stop::Poison));
-    let (late, blank) = (json!("later"), json!(null));
+    let (untimed, blank) = (json!(""), json!(null));
     for refused in [
         Settle {
             currency: &euros,
@@ -705,7 +705,7 @@ fn a_reserved_coverage_is_settled_for_one_refund() {
             ..command
         },
         Settle {
-            at: &late,
+            at: &untimed,
             ..command
         },
         Settle {

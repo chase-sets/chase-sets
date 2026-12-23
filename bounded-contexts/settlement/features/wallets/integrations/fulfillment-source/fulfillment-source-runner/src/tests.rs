@@ -262,13 +262,13 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "    case \"OpenWallet\":",
             "    case \"PostLedgerEntry\":",
-            0x4349_0732_ae2f_9357,
+            0xda90_ddc1_d4a1_efd7,
         ),
         (
             DOMAIN,
             "    case \"PostLedgerEntry\":",
             "    case \"MarkLedgerEntryAvailable\": {",
-            0xda90_ddc1_d4a1_efd7,
+            0x74e7_1790_feee_0ae2,
         ),
         (
             DOMAIN,
