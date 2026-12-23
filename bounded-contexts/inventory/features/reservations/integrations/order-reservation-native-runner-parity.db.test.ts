@@ -245,14 +245,15 @@ async function checkpoint(db: PgQueryable) {
 }
 const all = async (db: PgQueryable, sql: string, values?: readonly unknown[]) =>
   (await db.query<Record<string, unknown>>(sql, values)).rows;
-type Stored = { global_position: string; stream_id: string; event_type: string; payload: string };
+type Stored = { stream_id: string; event_type: string; payload: string };
 // Every column of the target's events but the ids and times, which are the
 // appender's own, as is the time a hold converts or releases at: an id must
-// have the store's shape, an event one time, and a hold's time that form.
+// have the store's shape, an event one time, and a hold's time that form. A
+// rolled back append spends positions, so an event is known by its order.
 async function events(db: PgQueryable) {
   return (
     await db.query<Stored>(
-      `SELECT global_position,stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,
+      `SELECT row_number() OVER (ORDER BY global_position) AS at,stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,
         (CASE WHEN event_type IN ('inventory.hold.converted','inventory.hold.released') THEN payload-'convertedAt'-'releasedAt' ELSE payload END)::text AS payload,
         CASE WHEN event_type IN ('inventory.hold.converted','inventory.hold.released')
           THEN COALESCE(payload->>'convertedAt',payload->>'releasedAt') ~ '^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$'
@@ -263,12 +264,6 @@ async function events(db: PgQueryable) {
         FROM event_store_events ORDER BY global_position`,
     )
   ).rows;
-}
-// A rolled back append spends positions. The next one then follows the last event.
-async function reposition(db: PgQueryable) {
-  await db.query(
-    "SELECT setval('event_store_events_global_position_seq',(SELECT max(global_position) FROM event_store_events))",
-  );
 }
 const heads = (db: PgQueryable) =>
   all(
@@ -516,12 +511,8 @@ it.skipIf(!config)(
           },
           extra,
         );
-      const level = async () => {
-        for (const db of [native, inc]) await reposition(db);
-      };
       // The same stored fact on an Inventory stream of both targets.
       const stored = async (streamId: string, eventType: string, payload: object) => {
-        await level();
         for (const store of inventories)
           await store.appendToStream({
             streamId,
@@ -676,7 +667,6 @@ it.skipIf(!config)(
       await withProbe(config, fixture.passwords, async (probe) => {
         // One pass of each side, which must leave the same.
         const both = async (label: string, input?: ProbeInput) => {
-          await level();
           note(label, await probe(input));
           note(label + "-incumbent", await ts());
           await parity();
@@ -810,7 +800,6 @@ it.skipIf(!config)(
         // A host given Inventory as a wake context notifies as the incumbent does.
         await created("w1", [asked("w1", "a1", 1)], { trace: { traceId: "0af7651916cd43dd8448eb211c80319c" } });
         await created("w2", [asked("w2", "none")]);
-        await level();
         await drainWakes();
         note("w", await probe({ wakes: true }));
         const nativeWakes = await drainWakes();
@@ -977,7 +966,6 @@ it.skipIf(!config)(
         // append. The page rolls back and quarantines nothing, and the same
         // pass decides over what the item is by then.
         await stocked("m", 1);
-        await level();
         await created("m", [asked("m1", "m", 1)]);
         await created("m2", [asked("m2", "m", 2)]);
         const move = (db: PgQueryable) =>
@@ -1137,7 +1125,6 @@ it.skipIf(!config)(
           JSON.stringify(blocked.map((b) => [String(b.stream_id).slice(orderStream("").length), b.deferred_event_count])),
         );
         const retry = async (label: string, id: string) => {
-          await level();
           note(label, await probe({ retry: orderStream(id) }));
           const { state } = await leased(otherControl, owner, (ctx) =>
             incumbent(inc, source, otherMarketplace).runner.retryBlockedStream(orderStream(id), ctx),
