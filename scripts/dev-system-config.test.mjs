@@ -767,6 +767,8 @@ describe("native Discovery host in a development stack", () => {
       discovery: "postgresql://cs_x_discovery:cs_x_discovery@localhost:6400/cs_x_discovery",
       inventory: "postgresql://cs_x_inventory:cs_x_inventory@localhost:6400/cs_x_inventory",
       marketplace: "postgresql://cs_x_marketplace:cs_x_marketplace@localhost:6400/cs_x_marketplace",
+      "platform-operations":
+        "postgresql://cs_x_platform_operations:cs_x_platform_operations@localhost:6400/cs_x_platform_operations",
       settlement: "postgresql://cs_x_settlement:cs_x_settlement@localhost:6400/cs_x_settlement",
     },
     controlDatabaseUrl: "postgresql://cs_x_control:cs_x_control@localhost:6400/cs_x_control",
@@ -805,6 +807,7 @@ describe("native Discovery host in a development stack", () => {
       ["BOOTSTRAP_DATABASE_URL_DISCOVERY", "cs_x_discovery"],
       ["BOOTSTRAP_DATABASE_URL_INVENTORY", "cs_x_inventory"],
       ["BOOTSTRAP_DATABASE_URL_MARKETPLACE", "cs_x_marketplace"],
+      ["BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS", "cs_x_platform_operations"],
       ["BOOTSTRAP_DATABASE_URL_SETTLEMENT", "cs_x_settlement"],
       ["BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL", "cs_x_control"],
     ]) {
@@ -830,22 +833,12 @@ describe("native Discovery host in a development stack", () => {
         sandbox: { ...sandbox, controlDatabaseUrl: `${sandbox.controlDatabaseUrl}?sslmode=disable` },
       }),
     ).toThrow("plain localhost");
-    const { collections: _, ...withoutCollections } = sandbox.contextDatabaseUrls;
-    expect(() =>
-      devDiscoveryHostWorkerEnv({ binary, ca, sandbox: { ...sandbox, contextDatabaseUrls: withoutCollections } }),
-    ).toThrow("no Catalog, Collections, Discovery, Inventory, Marketplace or Settlement database");
-    const { marketplace: ___, ...withoutMarketplace } = sandbox.contextDatabaseUrls;
-    expect(() =>
-      devDiscoveryHostWorkerEnv({ binary, ca, sandbox: { ...sandbox, contextDatabaseUrls: withoutMarketplace } }),
-    ).toThrow("no Catalog, Collections, Discovery, Inventory, Marketplace or Settlement database");
-    const { inventory: __, ...withoutInventory } = sandbox.contextDatabaseUrls;
-    expect(() =>
-      devDiscoveryHostWorkerEnv({ binary, ca, sandbox: { ...sandbox, contextDatabaseUrls: withoutInventory } }),
-    ).toThrow("no Catalog, Collections, Discovery, Inventory, Marketplace or Settlement database");
-    const { settlement: ____, ...withoutSettlement } = sandbox.contextDatabaseUrls;
-    expect(() =>
-      devDiscoveryHostWorkerEnv({ binary, ca, sandbox: { ...sandbox, contextDatabaseUrls: withoutSettlement } }),
-    ).toThrow("no Catalog, Collections, Discovery, Inventory, Marketplace or Settlement database");
+    for (const owner of Object.keys(sandbox.contextDatabaseUrls)) {
+      const { [owner]: _, ...others } = sandbox.contextDatabaseUrls;
+      expect(() =>
+        devDiscoveryHostWorkerEnv({ binary, ca, sandbox: { ...sandbox, contextDatabaseUrls: others } }),
+      ).toThrow(`no ${owner} database`);
+    }
     expect(() => devDiscoveryHostWorkerEnv({ binary: "discovery-projections", ca, sandbox })).toThrow("absolute");
     expect(() => devDiscoveryHostWorkerEnv({ binary, ca: "ca.crt", sandbox })).toThrow("absolute");
   });
