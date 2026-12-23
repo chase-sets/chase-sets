@@ -350,12 +350,7 @@ it.skipIf(!config)(
         tenantId: "tnt_fulfillment_support_return_fixture",
         audit: { performedByUserId: "usr_audit", forAccountId: "acc_fixture" },
       } as EventStoreContext;
-      async function appendTo(
-        streamId: string,
-        type: string,
-        payload: JsonObject,
-        trace?: EventStoreContext["trace"],
-      ) {
+      async function appendTo(streamId: string, type: string, payload: JsonObject, trace?: EventStoreContext["trace"]) {
         const [fact] = await store.appendToStream({
           streamId,
           expectedVersion: "any",
@@ -382,7 +377,9 @@ it.skipIf(!config)(
         [inc, otherControl],
         [native, control],
       ] as const)
-        await leased(c, "fulfillment-support-return-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
+        await leased(c, "fulfillment-support-return-setup", (ctx) =>
+          rebuildProjectionGroup(incumbent(db, source).group, ctx),
+        );
       async function parity() {
         expect(await rows(native)).toEqual(await rows(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
