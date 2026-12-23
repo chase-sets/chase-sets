@@ -317,7 +317,7 @@ async function serveFixture(page: Page, routePath: string, body: string) {
 }
 
 function fixtureDocument(body: string) {
-  return `<!doctype html><html><head><style>html,body{margin:0;padding:0}</style></head><body>${body}</body></html>`;
+  return `<!doctype html><html data-theme="light"><head><style>html,body{margin:0;padding:0}</style></head><body>${body}</body></html>`;
 }
 
 function populationFixture(input: {

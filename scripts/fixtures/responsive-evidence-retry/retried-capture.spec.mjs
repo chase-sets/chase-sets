@@ -79,6 +79,7 @@ async function capture(subdirectory) {
     route: { ...claim.route, observed: claim.route.path },
     fixture: claim.fixture,
     viewport: claim.viewport,
+    visual: { theme: "light", motion: "no-preference", forcedColors: "none", state: "ready" },
     target: {
       identity: claim.target.identity,
       selector: claim.target.selector,
