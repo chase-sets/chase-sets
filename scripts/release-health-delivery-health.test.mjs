@@ -1746,6 +1746,7 @@ describe("canonical advisory collection", () => {
       ...historicalRun,
       id: index + 10000,
       created_at: old(index),
+      run_started_at: old(index),
       updated_at: old(index + 1),
     }));
     for (let index = 0; index < 10; index += 1) {
@@ -1753,6 +1754,7 @@ describe("canonical advisory collection", () => {
         event: "pull_request",
         conclusion: "failure",
         created_at: "2026-07-21T10:00:00Z",
+        run_started_at: "2026-07-21T10:00:00Z",
         updated_at: "2026-07-21T11:00:00Z",
         repository: { full_name: qualificationRepository },
         workflow_id: 12,
@@ -1763,6 +1765,7 @@ describe("canonical advisory collection", () => {
     Object.assign(runs[10], {
       event: "pull_request",
       run_attempt: 2,
+      run_started_at: "2026-07-21T11:20:00Z",
       updated_at: "2026-07-21T11:30:00Z",
       repository: { full_name: qualificationRepository },
       workflow_id: 12,
@@ -1770,7 +1773,11 @@ describe("canonical advisory collection", () => {
       status: "completed",
     });
     for (let index = 11; index < 32; index += 1)
-      Object.assign(runs[index], { event: "merge_group", updated_at: "2026-07-01T11:00:00Z" });
+      Object.assign(runs[index], {
+        event: "merge_group",
+        run_started_at: "2026-07-01T10:50:00Z",
+        updated_at: "2026-07-01T11:00:00Z",
+      });
     const requests = [];
     const partitions = [];
     const selectRange = (values, timestamp) => {
@@ -1953,7 +1960,7 @@ describe("canonical advisory collection", () => {
   });
 
   it.each([null, "wrong-attempt", "no-quota", "unknown-quota", "transient"])(
-    "uses only exact attempt timing, separately from the unchanged latest-activity outcomes (%s)",
+    "uses only exact attempt timing and leaves out an old run whose metadata changed today (%s)",
     async (defect) => {
       const fixture = qualificationTransport({ disabled: true });
       const pull = {
@@ -2025,7 +2032,8 @@ describe("canonical advisory collection", () => {
         },
         { policy: { ...policy, windows: { ...policy.windows, lastN: 1 } } },
       );
-      expect(record.windows.rolling24h.prs.platformPr.combined.runCount).toBe(2);
+      expect(record.windows.rolling24h.prs.platformPr.combined.runCount).toBe(1);
+      expect(record.windows.rolling24h.prs.platformPr.pullRequest.firstAttempt.runIds).toEqual([rerun.id]);
       expect(record.windows.rolling24h.prs.platformPr.combined.executionSeconds).toEqual({
         sampleCount: defect ? 0 : 1,
         p50: defect ? null : 143,
@@ -2044,6 +2052,68 @@ describe("canonical advisory collection", () => {
       );
     },
   );
+
+  it.each([
+    [350, 350, true],
+    [901, 900, false],
+  ])("times a busy day up to the lookup limit (%i runs, %i lookups)", async (count, lookups, complete) => {
+    const fixture = qualificationTransport({ disabled: true });
+    const runs = Array.from({ length: count }, (_, index) => ({
+      id: index + 60000,
+      workflow_id: 274293632,
+      event: index % 2 ? "merge_group" : "pull_request",
+      repository: { full_name: qualificationRepository },
+      head_sha: "a".repeat(40),
+      status: "completed",
+      conclusion: "success",
+      run_attempt: 1,
+      created_at: "2026-07-21T10:00:00Z",
+      run_started_at: "2026-07-21T10:00:00Z",
+      updated_at: "2026-07-21T10:10:00Z",
+    }));
+    // Finished between the cutoff and the history read, so it was still running at the cutoff.
+    const afterCutoff = new Date(Date.parse(qualificationCheckedAt) + 60_000).toISOString();
+    Object.assign(runs[0], { run_started_at: "2026-07-21T10:30:00Z", updated_at: afterCutoff });
+    let timed = 0;
+    const { record } = await collectDeliveryHealth(
+      {
+        repository: qualificationRepository,
+        checkedAt: qualificationCheckedAt,
+        updateIssues: false,
+        publicationMode: "hourly",
+        sleep: async () => {},
+        fetchImpl: async (input, request) => {
+          const url = new URL(input);
+          const attempt = /\/actions\/runs\/(\d+)\/attempts\/1$/.exec(url.pathname);
+          if (attempt) {
+            timed += 1;
+            return Response.json(runs[Number(attempt[1]) - 60000]);
+          }
+          if (!url.pathname.endsWith("/workflows/platform-pr.yml/runs")) return fixture.fetchImpl(input, request);
+          const page = Number(url.searchParams.get("page") ?? 1);
+          const next = new URL(url);
+          next.searchParams.set("page", String(page + 1));
+          return Response.json(
+            { total_count: count, workflow_runs: runs.slice((page - 1) * 100, page * 100) },
+            {
+              headers: {
+                "x-ratelimit-remaining": "5000",
+                ...(page * 100 < count && { link: `<${next.href}>; rel="next"` }),
+              },
+            },
+          );
+        },
+      },
+      { policy },
+    );
+    expect(timed).toBe(lookups);
+    expect(record.windows.rolling24h.prs.platformPr.combined.executionSeconds).toEqual({
+      sampleCount: lookups - 1,
+      p50: complete ? 600 : null,
+      p90: complete ? 600 : null,
+      collectionComplete: complete,
+    });
+  });
 
   it("does not turn missing rate-limit headers into an exhausted quota or a retriable permission refusal", async () => {
     const fetchImpl = vi
@@ -2258,6 +2328,7 @@ describe("canonical advisory collection", () => {
           created_at: new Date(
             Date.parse("2026-01-01T00:00:00Z") + (defect === "capped-second" ? 0 : index * 1000),
           ).toISOString(),
+          run_started_at: "2026-01-02T00:00:00Z",
           updated_at: "2026-01-02T00:00:00Z",
         }),
       );
@@ -2372,6 +2443,7 @@ describe("first-attempt workflow success", () => {
     status: "completed",
     conclusion: "success",
     created_at: "2026-09-01T00:00:00Z",
+    run_started_at: "2026-10-04T10:30:00Z",
     updated_at: "2026-10-04T11:00:00Z",
     ...overrides,
   });
@@ -2590,11 +2662,11 @@ describe("first-attempt workflow success", () => {
     });
   });
 
-  it("uses unchanged latest-activity 24h, 7d and independent last-N selection for both views", async () => {
+  it("selects 24h, 7d and independent last-N runs by latest attempt start for both views", async () => {
     const runs = [
       synthetic(1001),
-      synthetic(1002, { updated_at: "2026-10-02T11:00:00Z", conclusion: "failure" }),
-      synthetic(1003, { updated_at: "2026-09-26T11:00:00Z" }),
+      synthetic(1002, { run_started_at: "2026-10-02T10:30:00Z", conclusion: "failure" }),
+      synthetic(1003, { run_started_at: "2026-09-26T10:30:00Z" }),
       synthetic(1004, { event: "merge_group" }),
     ];
     const result = await collect(runs, {}, {}, { ...policy, windows: { ...policy.windows, lastN: 1 } });
@@ -2640,7 +2712,7 @@ describe("first-attempt workflow success", () => {
       const good = JSON.parse(await readFile(out, "utf8"));
       const rendered = await readFile(markdown, "utf8");
       expect(await readFile(summary, "utf8")).toContain(rendered);
-      expect(rendered).toContain("existing latest-activity run cohort");
+      expect(rendered).toContain("runs whose latest attempt started in the window");
       expect(rendered).toContain("completed attempt-1 success over determinate completed success/failure outcomes");
       expect(rendered).toContain("pull_request | 100% (1/1) | 0/1 (0.0%) | complete | 0");
       expect(rendered).toContain("merge_group | 100% (1/1) | 1/1 (100.0%) | complete | 0");
@@ -3705,7 +3777,8 @@ describe("ephemeral verification release assurance", () => {
           artifactCollectionStatus: "collected",
         }),
         run(803, "workflow_dispatch", "success", {
-          updated_at: iso(1_500),
+          created_at: iso(1_500),
+          run_started_at: iso(1_500),
           jobs: [ephemeralJob("success")],
           verificationArtifact: verificationRecord({ workflowRunId: "803" }),
           artifactCollectionStatus: "collected",
