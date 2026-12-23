@@ -165,8 +165,10 @@ describe("staged-import-journal-day-after (file-serial, synthetic, no provider a
         expect(next.result).toEqual(
           reason === "unpair"
             ? { outcome: "unknown" }
-            : { outcome: "unknown", refusal: "staged-import-outcome-unknown" },
+            : { outcome: "unknown", refusal: "staged-import-outcome-unknown", pollWindowSeconds: 60 },
         );
+        // The newer work is left with the server: leased now, it could only wait out its lease.
+        expect(f.claims).toHaveLength(1);
         expect(next.journal).toEqual(before);
         expect(next.reports).toEqual([]);
       } else if (reason === "unpair") {
@@ -230,7 +232,11 @@ describe("staged-import-journal-day-after (file-serial, synthetic, no provider a
             }).createConnectorOperationCoordinator;
       const next = await wake(f, "work", create);
       if (bypass === "none") {
-        expect(next.result).toEqual({ outcome: "unknown", refusal: "staged-import-outcome-unknown" });
+        expect(next.result).toEqual({
+          outcome: "unknown",
+          refusal: "staged-import-outcome-unknown",
+          pollWindowSeconds: 60,
+        });
         expect(next.journal).toEqual(before);
         expect([next.reads, next.starts]).toEqual([0, 0]);
       } else if (bypass === "coordinator") {
@@ -302,7 +308,11 @@ describe("staged-import-journal-day-after (file-serial, synthetic, no provider a
     f.claims.push(f.claim("newer"));
     const noProof = await wake(f);
     expect(reconcile).toHaveBeenCalledTimes(1);
-    expect(noProof.result).toEqual({ outcome: "unknown", refusal: "staged-import-outcome-unknown" });
+    expect(noProof.result).toEqual({
+      outcome: "unknown",
+      refusal: "staged-import-outcome-unknown",
+      pollWindowSeconds: 60,
+    });
     expect(noProof.journal.reservations[0]).toMatchObject({
       phase: "outcome-unknown",
       stagedImport: { state: "completed" },
