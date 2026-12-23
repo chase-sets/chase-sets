@@ -959,7 +959,13 @@ it.skipIf(!config)(
         );
         await seller("acc_away", [
           "disabled",
-          { accountId: "acc_away", reasonCategory: null, availableAgainOn: null, availableAgainAt: null, disabledAt: at },
+          {
+            accountId: "acc_away",
+            reasonCategory: null,
+            availableAgainOn: null,
+            availableAgainAt: null,
+            disabledAt: at,
+          },
         ]);
         const mint = [{ dimensionId: "dim_seed_condition", optionId: "chc_seed_condition_mint" }];
         const waiting: Record<string, Data> = {
@@ -1019,7 +1025,9 @@ it.skipIf(!config)(
           ["photos-reordered", { orderedPhotoIds: ["pho_new", "pho_front", "pho_slab"] }],
         );
         await did("G2", ["certification-number-set", { certificationNumber: "12345678" }]);
-        await sellers("UPDATE marketplace_account_pages SET rating_count_as_seller=3 WHERE account_id=$1", ["acc_known"]);
+        await sellers("UPDATE marketplace_account_pages SET rating_count_as_seller=3 WHERE account_id=$1", [
+          "acc_known",
+        ]);
         await did("G3", ["photo-removed", { photoId: "pho_slab" }], short);
         for (const label of labels) await moved(label, 0);
         note("c-ready", await probe());
@@ -1107,7 +1115,12 @@ it.skipIf(!config)(
             { seller: { minimumReviewCount: null, badgeKeys: ["founder"], riskLevels: [] } },
             { sellerTrust: { satisfaction: "any", minimumReviewCount: 5, acceptedBadgeKeys: ["trusted-seller"] } },
           ),
-          rule("risky", 40, { seller: { minimumReviewCount: null, badgeKeys: [], riskLevels: ["high"] } }, { minimumPhotoCount: 9 }),
+          rule(
+            "risky",
+            40,
+            { seller: { minimumReviewCount: null, badgeKeys: [], riskLevels: ["high"] } },
+            { minimumPhotoCount: 9 },
+          ),
         );
         const refuses = policy(rule("never", 1, {}, { minimumPhotoCount: 50 }));
         const documents = [
@@ -1144,7 +1157,10 @@ it.skipIf(!config)(
           Q3: { evidence: pair, catalogItemId: "cat_2", productId: "cat_2::" },
           Q4: { evidence: [photo("pho_1", "front"), pair[1]], catalogItemId: "cat_2" },
           Q5: { evidence: pair, priceAmount: "20.00", accountId: "acc_trusted" },
-          Q6: { evidence: pair.map((shot) => ({ ...shot, assetSet: { ...shot.assetSet, sourceHash: "one" } })), priceAmount: "4.99" },
+          Q6: {
+            evidence: pair.map((shot) => ({ ...shot, assetSet: { ...shot.assetSet, sourceHash: "one" } })),
+            priceAmount: "4.99",
+          },
         };
         for (const [label, data] of Object.entries(asked)) {
           await listed(label, label, 1, data, short);
@@ -1327,7 +1343,49 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        "a=applied 7 6",
+        "a-freed=applied 12 5",
+        "a-more=applied 17 5",
+        "a-again=applied 18 1",
+        "u=applied 21 3",
+        "u-back=applied 22 1",
+        "b-incumbent=1",
+        "b-native=applied 24 1",
+        "b-again=applied 25 1",
+        "w=applied 27 2",
+        "c=applied 39 12",
+        "c-again=applied 51 12",
+        "c-ready=applied 63 12",
+        "p=applied 69 6",
+        "r=applied 71 2",
+        "r-again=applied 71 0",
+        "r-pending=page refused",
+        "r-settled=applied 72 1",
+        "r-settled-again=applied 72 0",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 72 0",
+        "g-steps=reset,completed",
+        "g-after=applied 72 0",
+        "t-stalled=page refused",
+        "t-corrected=applied 73 1",
+        "d=applied 82 9",
+        'd-blocked=[["2Q",0],["3Q",0],["1Q",1],["4Q",0],["5Q",0],["_3",0]]',
+        "d-retry=still blocked",
+        "d-retry-incumbent=still-blocked",
+        "d-retry-none=already resolved",
+        "d-late-1Q=resolved",
+        "d-late-incumbent-1Q=resolved",
+        "d-late-2Q=resolved",
+        "d-late-incumbent-2Q=resolved",
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'marketplace.marketplace-inventory-supply-projection' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       listener.release();
       await closeMultiContextTestPools(pools);
