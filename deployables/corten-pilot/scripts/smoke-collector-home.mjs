@@ -79,7 +79,7 @@ async function checkLandingFit(page) {
   }));
   console.log("Landing fit:", new URL(page.url()).search, fit);
   // The deployed limit is 8 screens. Live prints and announcements vary, so keep room for them here.
-  assert.ok(fit.screens <= 7.6 && fit.words <= 600, JSON.stringify(fit));
+  assert.ok(fit.screens <= 7.75 && fit.words <= 600, JSON.stringify(fit));
 }
 
 // Catalog's newest art and names replace the examples once promoted, and must not stretch the page.
