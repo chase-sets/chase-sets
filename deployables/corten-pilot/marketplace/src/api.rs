@@ -11318,10 +11318,9 @@ pub struct ManualSyncPanel {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SellerStagedStatus {
-    /// `staged-applied`, `moving-live`, `held` or `needs-review`.
+    /// `staged-applied`, `moving-live` or `held`.
     pub kind: String,
     pub holds: Vec<SellerStagedHold>,
-    pub held_listings: u64,
     /// `none`, `reconnect`, `sign-in`, `review-listings` or `review-staged`.
     pub action: String,
     pub recovery_url: Option<String>,

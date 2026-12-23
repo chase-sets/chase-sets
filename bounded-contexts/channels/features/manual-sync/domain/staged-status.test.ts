@@ -113,32 +113,23 @@ describe("deriveSellerStagedStatus", () => {
     });
   });
 
-  it("shows an unknown connector outcome without inventing a resend", () => {
-    const members = [{ memberKind: "composed" }, { memberKind: "already-satisfied" }];
-    expect(
-      deriveSellerStagedStatus(run({ state: "application-unknown", members } as never), [], portalUrl),
-    ).toMatchObject({
-      kind: "needs-review",
-      action: "review-staged",
-      heldListings: 1,
-      recoveryUrl: portalUrl,
+  it("asks nothing of the seller while Chase Sets checks a change TCGplayer didn't confirm", () => {
+    const unknown = run({ state: "application-unknown" });
+    expect(deriveSellerStagedStatus(unknown, [hold({ reason: "checking" })], portalUrl)).toMatchObject({
+      kind: "held",
+      action: "none",
+      recoveryUrl: null,
     });
+    // The listings themselves say whether anything is still waiting, not the last batch.
+    expect(deriveSellerStagedStatus(unknown, [], portalUrl)).toBeNull();
   });
 
-  it("lets needs-review outrank automatic holds", () => {
-    expect(
-      deriveSellerStagedStatus(run({ state: "application-unknown" }), [hold({ reason: "changed" })], portalUrl),
-    ).toMatchObject({
-      kind: "needs-review",
+  it("sends the seller to TCGplayer once a change was sent several times without an answer", () => {
+    expect(deriveSellerStagedStatus(null, [hold({ reason: "unconfirmed" })], portalUrl)).toMatchObject({
+      kind: "held",
       action: "review-staged",
       recoveryUrl: portalUrl,
     });
-  });
-
-  it("keeps an actionable sign-in hold ahead of needs-review", () => {
-    expect(
-      deriveSellerStagedStatus(run({ state: "application-unknown" }), [hold({ reason: "signIn" })], portalUrl),
-    ).toMatchObject({ kind: "held", action: "sign-in", recoveryUrl: portalUrl });
   });
 
   it("does not label in-progress or manual runs as seller Staged", () => {

@@ -26,6 +26,7 @@ import {
 import { assertLiveExportPayload, deriveLiveExportId, deriveLiveExportOperationId } from "./live-export-payload";
 import { advanceScheduledBoundary, orderPullScheduleDue, type OrderPullScanCursor } from "./order-pull";
 import { payloadDigest } from "./payload-digest";
+import { liveExportWantedSql } from "../read-model/unconfirmed-listings";
 
 type ScheduleRow = Readonly<{
   generation: string | number;
@@ -83,7 +84,8 @@ export async function scheduleDueLiveExports(
      LEFT JOIN channel_live_export_schedules AS schedule ON schedule.connection_id = connection.connection_id
      WHERE connection.status = 'active' AND connection.provider_key = 'tcgplayer'
        AND ($3::text IS NULL OR connection.connection_id > $3)
-       AND (schedule.connection_id IS NULL OR (schedule.next_due_at <= $1 AND schedule.last_scheduled_at <= $2))
+       AND (schedule.connection_id IS NULL OR (schedule.next_due_at <= $1 AND schedule.last_scheduled_at <= $2)
+         OR ${liveExportWantedSql("connection.connection_id", "$1::timestamptz")})
        AND NOT EXISTS (SELECT 1 FROM channel_live_export_operations AS live
          WHERE live.connection_id = connection.connection_id AND live.status IN ('pending', 'in-flight'))
      ORDER BY connection.connection_id LIMIT $4`,
@@ -158,15 +160,21 @@ async function scheduleConnection(
   );
   const current = schedules.rows[0];
   const intervalMs = input.policy.liveExportIntervalSeconds * 1000;
-  if (
-    current &&
+  const early =
+    current !== undefined &&
     !orderPullScheduleDue(
       { nextDueAt: timestamp(current.next_due_at)!, lastScheduledAt: timestamp(current.last_scheduled_at)! },
       input.at,
       intervalMs,
-    )
-  )
-    return false;
+    );
+  // A listing whose last change was not confirmed waits for a newer read of Live, so it is read ahead of schedule.
+  if (early) {
+    const wanted = await db.query<{ wanted: boolean }>(
+      `SELECT ${liveExportWantedSql("$1::text", "$2::timestamptz")} AS wanted`,
+      [input.connectionId, input.at],
+    );
+    if (!wanted.rows[0]?.wanted) return false;
+  }
   const live = await db.query(
     `SELECT operation_id FROM channel_live_export_operations
     WHERE connection_id = $1 AND status IN ('pending', 'in-flight') FOR UPDATE`,
@@ -175,9 +183,10 @@ async function scheduleConnection(
   if (live.rows.length) return false;
   const generation = current ? Number(current.generation) + 1 : 1;
   if (!Number.isSafeInteger(generation)) throw new OutboundSyncError("stale-fence");
-  const boundary = current
-    ? advanceScheduledBoundary(timestamp(current.last_scheduled_at)!, input.at, intervalMs)
-    : input.at;
+  const boundary =
+    current && !early
+      ? advanceScheduledBoundary(timestamp(current.last_scheduled_at)!, input.at, intervalMs)
+      : input.at;
   const nextDueAt = new Date(Date.parse(boundary) + intervalMs).toISOString();
   const advanced = current
     ? await db.query(

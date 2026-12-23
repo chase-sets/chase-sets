@@ -119,6 +119,10 @@ const pendingLaneOrderIndexDefinition = `channel_outbound_operations_pending_lan
   WHERE status = 'pending'`;
 const createPendingLaneOrderIndex = `CREATE INDEX IF NOT EXISTS ${pendingLaneOrderIndexDefinition}`;
 
+const blockedLaneIndexDefinition = `channel_outbound_lanes_blocked_idx
+  ON channel_outbound_lanes (connection_id, blocked_at) WHERE blocked_operation_id IS NOT NULL`;
+const createBlockedLaneIndex = `CREATE INDEX IF NOT EXISTS ${blockedLaneIndexDefinition}`;
+
 const addOperationOriginColumn = `ALTER TABLE channel_outbound_operations
        ADD COLUMN IF NOT EXISTS operation_origin text NOT NULL DEFAULT 'desired-state'`;
 
@@ -194,6 +198,7 @@ ${createProviderRateStateTable};
 ${createOutboundLanesTable};
 ${createOutboundIndexes.map((statement) => `${statement};`).join("\n")}
 ${createPendingLaneOrderIndex};
+${createBlockedLaneIndex};
 ${createOrderPullOperationsTable};
 ${createOrderPullSchedulesTable};
 ${createOrderPullIndexes.map((statement) => `${statement};`).join("\n")}
@@ -292,5 +297,10 @@ export const outboundSyncSchemaMigrations: readonly BcSchemaMigration[] = [
     migrationId: "20261217_channels_tracking_writeback_operations",
     description: "Create capability-gated connection-subject tracking write-back operations.",
     statements: trackingWriteBackSchemaStatements,
+  },
+  {
+    migrationId: "20261223_channels_outbound_blocked_lanes",
+    description: "Index stopped listings, which every live-export schedule pass and seller status read looks up.",
+    statements: [`CREATE INDEX CONCURRENTLY IF NOT EXISTS ${blockedLaneIndexDefinition}`],
   },
 ];

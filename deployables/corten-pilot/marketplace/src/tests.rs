@@ -25207,6 +25207,7 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
         | "conn_held_overflow"
         | "conn_held_multiple"
         | "conn_review"
+        | "conn_checking"
         | "conn_held_review_listings"
         | "conn_staged_applied"
         | "conn_moving_live"
@@ -25834,7 +25835,9 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
             } else if id == "conn_held_review_listings" {
                 json!({ "kind": "held", "action": "review-listings", "recoveryUrl": null, "holds": [{ "reason": "invalid", "heldListings": 1, "summary": "1 listing on hold. A listing has an invalid price or quantity.", "nextAction": "Check your listing price and quantity.", "reconnectId": null, "reviewListings": true }] })
             } else if id == "conn_review" {
-                json!({ "kind": "needs-review", "action": "review-staged", "recoveryUrl": "https://seller-portal.example/", "heldListings": 1, "holds": [] })
+                json!({ "kind": "held", "action": "review-staged", "recoveryUrl": "https://seller-portal.example/", "holds": [{ "reason": "unconfirmed", "heldListings": 1, "summary": "1 listing on hold. TCGplayer still hasn't confirmed Chase Sets' last change. Umbreon.", "nextAction": "Check this listing on TCGplayer. We'll keep trying once a day." }] })
+            } else if id == "conn_checking" {
+                json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "checking", "heldListings": 2, "summary": "2 listings on hold. TCGplayer didn't confirm Chase Sets' last change.", "nextAction": "We'll check your Live inventory and continue automatically." }] })
             } else if id == "conn_moving_live" {
                 json!({ "kind": "moving-live", "action": "none", "recoveryUrl": null, "holds": [] })
             } else {
@@ -28106,10 +28109,11 @@ async fn seller_sync_states_are_plain_and_have_one_recovery_action_each() {
         ("conn_held_review_listings", "Held: automatic inventory sync is waiting", "Review listings", "/account/listings"),
         (
             "conn_review",
-            "Needs review: Chase Sets will not resend this change",
-            "Review Staged inventory",
+            "Held: TCGplayer hasn't confirmed a change",
+            "Open TCGplayer",
             "https://seller-portal.example/",
         ),
+        ("conn_checking", "Held: TCGplayer hasn't confirmed a change", "", ""),
         ("conn_moving_live", "Moving to Live: your Staged changes were proven", "", ""),
     ] {
         let (status, _, html) = pilot.send(get(&format!("/account/channels/{id}"), Some("channeler"))).await;
