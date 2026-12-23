@@ -100,8 +100,7 @@ async fn reads(handler: &Handler<'_>, data: &Map<String, Value>) -> Result<Reads
     let locations = crate::distinct(data, "storageLocationId").map_err(stopped)?;
     let account = data["accountId"].as_str().ok_or(Error::State)?;
     let at = append::now()?;
-    let mut reads = Reads::default();
-    reads.policy = handler
+    let policy = handler
         .read_context("ordering", async |ordering| {
             let rows = ordering.rows(POLICY, &[&at]).await?;
             let policy = rows.first().map(|row| row.try_get(0)).transpose();
@@ -109,19 +108,26 @@ async fn reads(handler: &Handler<'_>, data: &Map<String, Value>) -> Result<Reads
         })
         .await?;
     if products.is_empty() {
-        return Ok(reads);
+        return Ok(Reads {
+            policy,
+            ..Reads::default()
+        });
     }
-    reads.measures = handler
+    let measures = handler
         .read_context("catalog", async |catalog| {
             pairs(&catalog.rows(MEASURES, &[&products]).await?)
         })
         .await?;
-    reads.origins = handler
+    let origins = handler
         .read_context("inventory", async |inventory| {
             pairs(&inventory.rows(ORIGINS, &[&locations, &account]).await?)
         })
         .await?;
-    Ok(reads)
+    Ok(Reads {
+        policy,
+        measures,
+        origins,
+    })
 }
 
 fn pairs<T: for<'r> tokio_postgres::types::FromSql<'r>>(

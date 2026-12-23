@@ -164,14 +164,14 @@ fn the_replay_matches_the_worker_graph_contract_and_the_context() {
 #[test]
 fn the_rules_are_the_incumbent_text() {
     let pins = [
-        (include_str!("../../observations.ts"), "", "", 0),
-        (include_str!("../../snapshot.ts"), "", "", 0),
-        (include_str!("../../../domain/record.ts"), "", "", 0),
+        (include_str!("../../observations.ts"), "", "", 0x2926_277b_44fd_0e49),
+        (include_str!("../../snapshot.ts"), "", "", 0x2b57_d519_9257_a981),
+        (include_str!("../../../domain/record.ts"), "", "", 0x773d_0751_5388_6165),
         (
             include_str!("../../../../../../../contracts/product-measures/index.ts"),
             "export const defaultPackagePlanPolicy",
             "",
-            0,
+            0x2f06_baba_ce02_f2cc,
         ),
         (
             include_str!(
@@ -179,13 +179,13 @@ fn the_rules_are_the_incumbent_text() {
             ),
             "export async function getActivePostagePolicy",
             "\n}\n",
-            0,
+            0x7119_58fa_dc41_423d,
         ),
         (
             include_str!("../../../../../../ordering/features/postage-policies/api/runtime.ts"),
             "export async function getActivePolicy",
             "\n}\n",
-            0,
+            0xaa9d_6afb_7194_a4b9,
         ),
         (
             include_str!(
@@ -193,7 +193,7 @@ fn the_rules_are_the_incumbent_text() {
             ),
             "export async function listResolvedProductMeasuresByProductIds",
             "\n}\n",
-            0,
+            0x7ef5_d3ff_c138_638b,
         ),
         (
             include_str!(
@@ -201,7 +201,7 @@ fn the_rules_are_the_incumbent_text() {
             ),
             "export async function getStorageLocation",
             "\n}\n",
-            0,
+            0x01b2_1a92_f916_9f38,
         ),
     ];
     let changed: Vec<_> = pins
