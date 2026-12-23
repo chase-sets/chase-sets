@@ -1303,6 +1303,77 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     expect(fixture.fetcher).toHaveBeenCalledTimes(1);
   });
 
+  it("rehosts the picture of a card whose provider dates it by a release years ago", async () => {
+    const card = member("scrydex", "one-piece-card-print");
+    const fixture = await arrange([
+      { ...card, observation: { ...card.observation, sourceUpdatedAt: "2022-12-02T00:00:00.000Z" } },
+    ]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "create" });
+    expectCatalogPicture(fixture, "scrydex");
+  });
+
+  const { scopeRecordId } = reviewSnapshot().identity;
+  const scopeSet = { targetReferenceRecordId: scopeRecordId as ReferenceRecordId, referenceRecordIdsByTypeKey: {} };
+
+  describe("an applied Item promoted to a Set other than its scope's", () => {
+    const setOf = (item: CatalogItemState) => item.fieldValues.find(({ fieldId }) => String(fieldId) === "set")?.value;
+    const promoted = async () => {
+      const fixture = await arrange([member("scrydex", "one-piece-card-print", "")]);
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      expect(setOf(fixture.item())).toEqual({ referenceId });
+      return fixture;
+    };
+
+    it("moves to the scope's Set once", async () => {
+      const fixture = await promoted();
+      const before = fixture.itemEvents().length;
+      vi.mocked(referenceHierarchy.resolvePromotionReferenceHierarchyReadOnly).mockResolvedValue(scopeSet);
+
+      await expect(fixture.apply("job_synthetic_scope_set")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.itemEvents().slice(before)).toEqual([
+        {
+          type: "catalog.catalog-item.field-value-set",
+          data: { fieldId: "set", value: { referenceId: scopeRecordId } },
+          metadata: { correctedByCandidateId: "cand_synthetic_picture" },
+        },
+      ]);
+      await expect(fixture.apply("job_synthetic_scope_set_again")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(fixture.itemEvents()).toHaveLength(before + 1);
+    });
+
+    it("stays when the scope is not the Set promotion would choose, or an operator chose one", async () => {
+      const fixture = await promoted();
+      await expect(fixture.apply("job_synthetic_other_scope")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(setOf(fixture.item())).toEqual({ referenceId });
+
+      const chosen = { referenceId: "ref_synthetic_operator_set" };
+      fixture.recordItem(
+        decideCatalogItem(fixture.item(), {
+          type: "SetCatalogItemFieldValue",
+          fieldId: "set" as FieldId,
+          value: chosen,
+        }),
+      );
+      vi.mocked(referenceHierarchy.resolvePromotionReferenceHierarchyReadOnly).mockResolvedValue(scopeSet);
+      await expect(fixture.apply("job_synthetic_operator_set")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(setOf(fixture.item())).toEqual(chosen);
+    });
+  });
+
+  it("gives both reference reads the candidate's scope", async () => {
+    const fixture = await arrange([member("scrydex", "one-piece-card-print", "")]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+    const scope = expect.objectContaining({ scopeRecordId });
+    expect(referenceHierarchy.resolvePromotionReferenceHierarchy).toHaveBeenCalledWith(scope);
+    expect(referenceHierarchy.resolvePromotionReferenceHierarchyReadOnly).toHaveBeenCalledWith(scope);
+  });
+
   it.each<ImageKind>([
     "one-piece-card-print",
     "one-piece-sealed-product",
@@ -1799,6 +1870,8 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
   it("skips an applied Lorcana candidate with no Item picture without reading its member", async () => {
     const lorcana = member("scrydex", "lorcana-card-print", "");
     const fixture = await arrange([lorcana]);
+    vi.mocked(referenceHierarchy.resolvePromotionReferenceHierarchy).mockResolvedValue(scopeSet);
+    vi.mocked(referenceHierarchy.resolvePromotionReferenceHierarchyReadOnly).mockResolvedValue(scopeSet);
     await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
     expect(fixture.item().productAssetSets).toEqual([]);
     fixture.readStream.mockClear();

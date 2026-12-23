@@ -40,6 +40,7 @@ export async function guardPromotionMaterial(input: {
   profile: CatalogProviderIntegrationProfile;
   mapping: CatalogProviderPromotionResolvedCatalogMapping;
   normalized: ReferenceHierarchySourceObservationNormalized;
+  scopeRecordId?: string;
 }): Promise<void> {
   const versions = new Map<string, number>();
   const deps: CatalogRuntimeDeps = {
@@ -61,6 +62,7 @@ export async function guardPromotionMaterial(input: {
     deps,
     profile: input.profile,
     normalized: input.normalized,
+    scopeRecordId: input.scopeRecordId,
   });
   // The Yu-Gi-Oh! lookup resolves a projected id without folding it; fence that
   // actual selected reference too, without inventing a selection-generation owner.

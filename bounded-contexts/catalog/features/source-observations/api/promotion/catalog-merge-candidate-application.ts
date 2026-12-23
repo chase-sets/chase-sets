@@ -62,6 +62,7 @@ import {
 } from "../seeding/product-asset-normalization";
 import {
   resolvePromotionReferenceHierarchy,
+  resolvePromotionReferenceHierarchyReadOnly,
   type CatalogItemPromotableSourceObservationNormalized,
 } from "../source-observation-promotion-reference-hierarchy";
 import type {
@@ -203,8 +204,8 @@ type ResolvedMember = ItemAuthor &
  * target streams; projections only ever nominate reuse candidates.
  *
  * - applied: the initiating unit recovers its promoted result; later units may
- *   fill a missing picture, card back or card variant on the bound Item, or carry over a fact its
- *   provider has since corrected, without replaying promotion.
+ *   fill a missing picture, card back or card variant on the bound Item, carry over a fact its
+ *   provider has since corrected, or point it at its scope's Set, without replaying promotion.
  * - planned, not applied: resume the bound plan under the original target.
  * - no item-producing member: skip as reference-only before any write.
  * - ready: preflight, approve at the checked version, then bind the plan.
@@ -702,6 +703,7 @@ async function prepareApplicationPlan(
         referenceData: ports.referenceData,
         profile: member.version.profile,
         normalized: member.normalized,
+        scopeRecordId: snapshot.identity.scopeRecordId,
         context: unit.context,
       }),
     );
@@ -756,6 +758,7 @@ async function prepareApplicationPlan(
       profile: member.version.profile,
       mapping: primary.mapping,
       normalized: member.normalized,
+      scopeRecordId: snapshot.identity.scopeRecordId,
     });
   }
 
@@ -926,8 +929,9 @@ async function executeBoundPlan(
 
 /**
  * Whole-game replay preserves terminal candidates. On an already applied target,
- * fill only a missing picture, card back or card variant, and carry over facts
- * its providers have since corrected; never change its approval or retained plan.
+ * fill only a missing picture, card back or card variant, carry over facts its
+ * providers have since corrected, and point it at its scope's Set when promotion
+ * chose another record; never change its approval or retained plan.
  */
 async function backfillAppliedCandidateItem(
   ports: CatalogMergeCandidateApplicationPorts,
@@ -963,7 +967,8 @@ async function backfillAppliedCandidateItem(
       ? undefined
       : profiles.find((profile) => profile.normalizedObservationMapping.kind === "pokemon-card");
   const correctable = correctableFields(snapshot, plan, loaded.resolvedConflicts);
-  if (!canSupplyPicture && !fallback && !cardVariantProfile && correctable.length === 0) return null;
+  const scopeReference = scopeReferenceCorrection(snapshot, plan, loaded.resolvedConflicts);
+  if (!canSupplyPicture && !fallback && !cardVariantProfile && correctable.length === 0 && !scopeReference) return null;
 
   const streamId = `catalog.item-${plan.catalogItemId}`;
   const codec = createPassthroughDomainEventCodec<CatalogItemEvent>();
@@ -975,7 +980,15 @@ async function backfillAppliedCandidateItem(
     ? (await loadCatalogItemPromotionProfile(ports.deps, cardVariantProfile)).fieldIds.cardVariant
     : null;
   const needsCardVariant = cardVariantFieldId !== null && needsFieldValue(item, history, cardVariantFieldId);
-  if (!needsPicture && !needsCardBack && !needsCardVariant && (correctable.length === 0 || !acceptsBackfill(item)))
+  const needsScopeReference =
+    scopeReference !== null && acceptsCorrection(item, history, plan, unit.candidateId, scopeReference);
+  if (
+    !needsPicture &&
+    !needsCardBack &&
+    !needsCardVariant &&
+    !needsScopeReference &&
+    (correctable.length === 0 || !acceptsBackfill(item))
+  )
     return null;
 
   const members = await resolveMemberRevisions(ports.deps.eventStore, snapshot);
@@ -986,14 +999,19 @@ async function backfillAppliedCandidateItem(
   const currentAuthors = describing.some(({ current }) => differsFromItem(current, correctable, snapshot, item))
     ? await resolveCurrentAuthors(ports, describing)
     : [];
-  const corrections = correctedFields(correctable, snapshot, currentAuthors).filter((correction) =>
+  const factCorrections = correctedFields(correctable, snapshot, currentAuthors).filter((correction) =>
     acceptsCorrection(item, history, plan, unit.candidateId, correction),
   );
-  if (!needsPicture && !needsCardBack && !needsCardVariant && corrections.length === 0) return null;
+  if (!needsPicture && !needsCardBack && !needsCardVariant && !needsScopeReference && factCorrections.length === 0)
+    return null;
   const authors = await resolveItemAuthors(
     ports,
     members.map(({ approved }) => approved),
   );
+  const corrections =
+    needsScopeReference && (await resolveToScope(ports.deps, authors, snapshot.identity.scopeRecordId))
+      ? [...factCorrections, scopeReference]
+      : factCorrections;
   const pictureAuthors = needsPicture
     ? authors.filter(({ normalized }) => isCatalogOwnedPromotionImageKind(normalized.kind))
     : [];
@@ -1098,6 +1116,45 @@ function correctableFields(
     );
     return typeof fieldId === "string" && planned && !reviewed ? [{ factKey, fieldId }] : [];
   });
+}
+
+/**
+ * The Set or Expansion this plan gave the Item, moved to the scope's own record.
+ * Promotion once found it again from the provider's values, which could miss the
+ * scope and create a duplicate Set.
+ */
+function scopeReferenceCorrection(
+  snapshot: CatalogMergeCandidateReviewSnapshot,
+  plan: CatalogMergeCandidatePromotionPlan,
+  resolvedConflicts: readonly CatalogMergeCandidateConflictResolution[],
+): FieldCorrection | null {
+  // Promotion leaves a linked Item's own facts alone, so this does too.
+  if (plan.mode === "link-existing" || !Array.isArray(plan.catalogMapping.fields)) return null;
+  const mapped = plan.catalogMapping.fields.map(toJsonObject).find((field) => field.valueKind === "reference-record");
+  const { scopeRecordId } = snapshot.identity;
+  return typeof mapped?.fieldId === "string" &&
+    mapped.referenceRecordId !== scopeRecordId &&
+    !resolvedConflicts.some((resolution) => resolution.fieldPath === mapped.fieldPath)
+    ? { fieldId: mapped.fieldId, value: { referenceId: scopeRecordId } }
+    : null;
+}
+
+/** Whether promotion would now give every author's Item the scope's own record. */
+async function resolveToScope(
+  deps: CatalogRuntimeDeps,
+  authors: readonly ItemAuthor[],
+  scopeRecordId: string,
+): Promise<boolean> {
+  for (const { version, normalized } of authors) {
+    const { targetReferenceRecordId } = await resolvePromotionReferenceHierarchyReadOnly({
+      deps,
+      profile: version.profile,
+      normalized,
+      scopeRecordId,
+    });
+    if (targetReferenceRecordId !== scopeRecordId) return false;
+  }
+  return authors.length > 0;
 }
 
 /** Whether a member's latest evidence states a correctable fact other than the Item does. */
@@ -1578,7 +1635,6 @@ async function prepareCandidateAssets(
       normalized,
       providerKey: revision.providerKey,
       providerProfile: version.profile,
-      sourceUpdatedAt: revision.sourceUpdatedAt,
       observedAt: revision.observedAt ?? new Date(0).toISOString(),
       currentProductAssetSets: target.productAssetSets,
     });
@@ -1607,12 +1663,7 @@ function imageEvidence({ normalized, revision }: ItemAuthor): JsonObject | null 
     normalized.imageUrls.length
   )
     return { imageUrls: [...normalized.imageUrls] };
-  const imageUrls = approvedPromotionImageUrls({
-    normalized,
-    providerKey: revision.providerKey,
-    observedAt: revision.observedAt ?? new Date(0).toISOString(),
-    sourceUpdatedAt: revision.sourceUpdatedAt,
-  });
+  const imageUrls = approvedPromotionImageUrls({ normalized, providerKey: revision.providerKey });
   return imageUrls.length ? { imageUrls } : null;
 }
 
