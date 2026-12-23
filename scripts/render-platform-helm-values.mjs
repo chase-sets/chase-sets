@@ -247,6 +247,11 @@ export const doksWorkerInventoryHostEnv = [
 // come before the groups whose rows reference them: Catalog's categories, blueprints and components before the
 // admin page groups, and catalog items before product measures. No Identity read model references another
 // group's table.
+//
+// Then come the single-source groups of Auth and Commercial Terms (from Identity), Collections and Checkout
+// (from their own facts and from Catalog, Inventory, Marketplace and Payments) and Customer Feedback. Their
+// censuses came back clean in staging and production by 2026-12-22. None of their tables references another
+// group's, but the CSAT invitation group reads the policy group's documents, so the policy group comes first.
 export const doksStagingNativeProjectionGroups = [
   ...doksInventoryNativeProjectionGroups,
   "identity-user",
@@ -274,6 +279,29 @@ export const doksStagingNativeProjectionGroups = [
   "catalog-item",
   "measures",
   "feed-row",
+  "auth-user",
+  "auth-account",
+  "auth-membership",
+  "auth-invitation",
+  "auth-capability",
+  "auth-session",
+  "terms-account",
+  "saved-list",
+  "list-picker",
+  "shared-page",
+  "list-catalog",
+  "cart",
+  "checkout-session",
+  "checkout-supply",
+  "checkout-offer",
+  "pay-affordance",
+  "payment-summary",
+  "cart-catalog",
+  "policy-feedback",
+  "csat-invitation",
+  "feedback-case",
+  "case-attention",
+  "csat-analytics",
 ];
 export const doksStagingWorkerNativeGroupsEnv = [
   ...doksWorkerInventoryHostEnv.map((entry) =>
@@ -281,7 +309,16 @@ export const doksStagingWorkerNativeGroupsEnv = [
       ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") }
       : entry,
   ),
-  { name: "BOOTSTRAP_DATABASE_URL_IDENTITY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_IDENTITY" },
+  // The databases the listed groups read or write that no earlier host entry binds.
+  ...[
+    "BOOTSTRAP_DATABASE_URL_IDENTITY",
+    "BOOTSTRAP_DATABASE_URL_AUTH",
+    "BOOTSTRAP_DATABASE_URL_COMMERCIAL_TERMS",
+    "BOOTSTRAP_DATABASE_URL_CHECKOUT",
+    "BOOTSTRAP_DATABASE_URL_MARKETPLACE",
+    "BOOTSTRAP_DATABASE_URL_PAYMENTS",
+    "BOOTSTRAP_DATABASE_URL_CUSTOMER_FEEDBACK",
+  ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump

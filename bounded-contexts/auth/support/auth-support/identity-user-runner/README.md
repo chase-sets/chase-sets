@@ -51,7 +51,8 @@ Auth also writes these tables outside the projection: registration
 (`upsertRegisteredAuthIdentityUserMirror`) and magic-link sign-up
 (`insertRegisteredAuthIdentityUserMirror`) write the user and its lookups
 before the user is projected. Those writers are not part of this port and
-keep running in the TypeScript host.
+keep running in the TypeScript API. The created fact's upsert then overwrites
+their row, on either runner.
 
 ## Differences from the incumbent
 
@@ -85,5 +86,4 @@ user, updates of an unknown user, the type filter, handback in both
 directions, replay in place, operator rebuild, throws and rejections with
 their retries, and a replay that stops on blocked streams. The group is
 required during bootstrap, so its cutover needs the runbook's readiness
-fingerprint, bootstrap ordering and handback rehearsal like any other group,
-and a decision for the registration writers above.
+fingerprint, bootstrap ordering and handback rehearsal like any other group.

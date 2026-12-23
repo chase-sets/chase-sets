@@ -24,6 +24,19 @@ async fn connect(path: &Path) -> UnixStream {
     UnixStream::connect(path).await.unwrap()
 }
 
+/// The Auth groups lowercase emails with Rust's case tables and stall on any
+/// character V8 would change differently, which holds only while Rust's tables
+/// are at least as new as the incumbent's Node (24.x, Unicode 17). The image
+/// build runs these tests with the toolchain it ships the host from.
+#[test]
+fn the_toolchains_case_tables_are_at_least_the_incumbents() {
+    assert!(
+        char::UNICODE_VERSION >= (17, 0, 0),
+        "{:?}",
+        char::UNICODE_VERSION
+    );
+}
+
 /// Every instance may be taken for a moment; a busy pipe is retried.
 #[cfg(windows)]
 async fn connect(path: &Path) -> tokio::net::windows::named_pipe::NamedPipeClient {
