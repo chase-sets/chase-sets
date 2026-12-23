@@ -284,6 +284,10 @@ function validOrigin(host: TcgplayerHost, request: Request, storeStandIn?: strin
       url.origin === storeStandIn)
   );
 }
+/** TCGplayer answered and turned down this one request, so the next product's read is still fine. */
+function aboutThisRequestOnly(status: number): boolean {
+  return status === 400 || status === 404;
+}
 function retryable(status: number): boolean {
   return [401, 403, 429, 502, 503, 504].includes(status);
 }
@@ -523,7 +527,9 @@ export function createTcgplayerScheduler(ports: Ports) {
     let value: unknown;
     let granted = true;
     let wrongOrigin = false;
-    let unsent = false;
+    // Only a request the transport let go says anything about TCGplayer. Preparation, a refused
+    // permission or a last check that says no must not hold the endpoint for every later read.
+    let unsent = true;
     let transportFailure = false;
     let reservationExpired = false;
     try {
@@ -569,13 +575,17 @@ export function createTcgplayerScheduler(ports: Ports) {
             return true;
           },
         });
+        unsent = false;
         const retry = retryAfterSeconds(result.headers.get("retry-after"), serverNow());
         normalizedResponses.set(result, retry);
         dispatched ??= ports.now();
         return result;
       });
       completed = true;
-      if (value instanceof Response) response = value;
+      if (value instanceof Response) {
+        response = value;
+        unsent = false;
+      }
     } catch (error) {
       transportFailure = !wrongOrigin && !reservationExpired && !job.signal.aborted;
       job.reject(error);
@@ -591,7 +601,7 @@ export function createTcgplayerScheduler(ports: Ports) {
           if ((completed || transportFailure) && !wrongOrigin && !unsent && !job.signal.aborted) {
             const status = response?.status ?? 200;
             const retry = response ? (normalizedResponses.get(response) ?? null) : null;
-            const failed = status !== 404 && (status < 200 || status >= 300);
+            const failed = !aboutThisRequestOnly(status) && (status < 200 || status >= 300);
             if (transportFailure || failed || retryable(status)) {
               endpointFailure(lane, job.endpoint, now, retry, status === 503 ? 30_000 : 0);
               if (status === 403 || status === 429) onRateLimit(lane, now, retry);
