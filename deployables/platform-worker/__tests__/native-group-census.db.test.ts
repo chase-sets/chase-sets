@@ -679,7 +679,7 @@ it.skipIf(!config)(
           uselibpqcompat: "true",
           sslrootcert: managedCa,
         }).toString();
-        const census = (out: string, groups: readonly string[], timeoutMs = 120_000) =>
+        const census = (out: string, groups: readonly string[], timeLimitSeconds?: number) =>
           runNativeGroupCensus({
             environment: "test",
             groups,
@@ -690,7 +690,8 @@ it.skipIf(!config)(
               PGSSLROOTCERT: managedCa,
               CENSUS_DISPOSABLE_URL: admin.href,
             },
-            timeoutMs,
+            timeoutMs: 120_000,
+            timeLimitSeconds,
           });
         const groups = ["reference-data", "scope-registry", "source-observe"];
         const key = { table: "catalog_merge_candidates", constraint: "catalog_merge_candidates_scope_record_fk" };
@@ -723,7 +724,7 @@ it.skipIf(!config)(
         });
         expect(JSON.stringify(orphan)).not.toMatch(/cand_orphan|ref_absent/u);
 
-        // Two passes a page of facts apart cannot both start within one second.
+        // Replaying two thousand facts takes longer than a second, so the later group starts too late.
         await dropCensusDatabases(admin);
         for (let i = 0; i < 40; i++)
           await Promise.all(
@@ -738,7 +739,7 @@ it.skipIf(!config)(
               }),
             ),
           );
-        const late = await census("late.json", ["reference-data", "scope-registry"], 2_000);
+        const late = await census("late.json", ["reference-data", "scope-registry"], 1);
         expect(late.result).toBe("review");
         expect(late.groups.map((g) => g.outcome)).toContain("time-limit");
       } finally {
