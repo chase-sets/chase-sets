@@ -1,12 +1,12 @@
 use crate::{AwayStart, LIMIT, Restore, Side, Stop, restore, start, stream};
+pub use chase_sets_projection_runner::postgres::{
+    Endpoint, Error,
+    job::{JobPass, Schedule},
+};
 use chase_sets_projection_runner::postgres::{
     Handler,
     append::now,
     job::{Job, Write, run_job_fenced},
-};
-pub use chase_sets_projection_runner::postgres::{
-    Endpoint, Error,
-    job::{JobPass, Schedule},
 };
 use std::num::NonZeroU32;
 use std::time::Duration;

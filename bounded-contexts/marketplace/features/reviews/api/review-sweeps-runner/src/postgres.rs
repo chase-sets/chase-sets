@@ -2,14 +2,14 @@ use crate::{LIMIT, Reason, direction, hold_stream, reveal, review_stream, role};
 use chase_sets_marketplace_review_moderation_runner::Stop;
 use chase_sets_marketplace_review_source_runner::{notify::REMINDER, postgres::invite};
 use chase_sets_marketplace_review_support_runner::held_directions;
+pub use chase_sets_projection_runner::postgres::{
+    Endpoint, Error,
+    job::{JobPass, Schedule},
+};
 use chase_sets_projection_runner::postgres::{
     Handler,
     append::now,
     job::{Job, Write, run_job_fenced},
-};
-pub use chase_sets_projection_runner::postgres::{
-    Endpoint, Error,
-    job::{JobPass, Schedule},
 };
 use std::num::NonZeroU32;
 use std::time::Duration;

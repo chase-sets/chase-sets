@@ -281,7 +281,8 @@ fn constants_and_templates_are_the_incumbent_text() {
     // The incumbent's `t()` reads the aggregated catalog, not the feature file.
     let catalog = include_str!("../../../../../../../../contracts/localization/locales/en.ts");
     let key = "reputation.features.reviews.integrations.notifications.notificationIntents.reviewOpportunity";
-    let reminder = "reputation.features.reviews.integrations.notifications.notificationIntents.reviewReminder";
+    let reminder =
+        "reputation.features.reviews.integrations.notifications.notificationIntents.reviewReminder";
     let coverage =
         include_str!("../../../../../../../../contracts/primitives/platform-coverage.ts");
     let money = include_str!("../../../../../../../../contracts/primitives/money.ts");
@@ -1069,12 +1070,21 @@ fn the_message_is_the_incumbent_json() {
         "", ".", "..", "a/b", "a b", "a%b", "a?b", "a#b", "a\\b", "a\u{7f}",
     ] {
         assert!(
-            message(&OPPORTUNITY, unsafe_id, "acc_b", Role::Buyer, None, None, AT).is_none(),
+            message(
+                &OPPORTUNITY,
+                unsafe_id,
+                "acc_b",
+                Role::Buyer,
+                None,
+                None,
+                AT
+            )
+            .is_none(),
             "{unsafe_id:?}"
         );
     }
-    assert!(message(&"a".repeat(257), "acc_b", Role::Buyer, None, None, AT).is_none());
-    assert!(message(&"a".repeat(256), "acc_b", Role::Buyer, None, None, AT).is_some());
+    assert!(message(&OPPORTUNITY, &"a".repeat(257), "acc_b", Role::Buyer, None, None, AT).is_none());
+    assert!(message(&OPPORTUNITY, &"a".repeat(256), "acc_b", Role::Buyer, None, None, AT).is_some());
 }
 
 #[test]

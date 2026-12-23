@@ -6,7 +6,8 @@ const RUNTIME_TS: &str = include_str!("../../runtime.ts");
 const DOMAIN_TS: &str = include_str!("../../../domain/domain.ts");
 const HOLD_TS: &str = include_str!("../../../domain/review-hold.ts");
 const COMMON_TS: &str = include_str!("../../../domain/common.ts");
-const INTENTS_TS: &str = include_str!("../../../integrations/notifications/notification-intents.ts");
+const INTENTS_TS: &str =
+    include_str!("../../../integrations/notifications/notification-intents.ts");
 const JOBS_TS: &str = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
 
 const WRITTEN: &str = "2030-01-01T00:00:00.000Z";
@@ -55,10 +56,8 @@ fn a_hidden_review_is_revealed_once_with_its_reason() {
             panic!("{events:?}");
         };
         assert_eq!(*kind, "marketplace.review.revealed");
-        assert_eq!(
-            js::stringify(payload),
-            format!(r#"{{"reviewId":"rev_1","revealedAt":"{NOW}","reason":"{name}"}}"#)
-        );
+        let expected = json!({ "reviewId": "rev_1", "revealedAt": NOW, "reason": name });
+        assert_eq!(*payload, expected);
     }
     let quiet = |events: &[(&str, Value)]| {
         assert_eq!(
@@ -114,10 +113,8 @@ fn a_review_the_incumbent_cannot_read_is_refused() {
         NOW,
     )
     .unwrap();
-    assert_eq!(
-        js::stringify(&events[0].1),
-        format!(r#"{{"revealedAt":"{NOW}","reason":"window-expired"}}"#)
-    );
+    let expected = json!({ "revealedAt": NOW, "reason": "window-expired" });
+    assert_eq!(events[0].1, expected);
 }
 
 #[test]
@@ -134,7 +131,9 @@ fn a_role_names_its_direction() {
 #[cfg(feature = "native-postgres")]
 #[test]
 fn the_statements_are_the_incumbent_text() {
-    let source = QUERIES_TS.replace('\r', "").replace("${REVIEW_NUDGE_REMINDER_DELAY_DAYS} days", "7 days");
+    let source = QUERIES_TS
+        .replace('\r', "")
+        .replace("${REVIEW_NUDGE_REMINDER_DELAY_DAYS} days", "7 days");
     assert!(COMMON_TS.contains("export const REVIEW_NUDGE_REMINDER_DELAY_DAYS = 7;"));
     for sql in [
         postgres::PAIRS,
