@@ -293,6 +293,8 @@ function executeKeptSpecsStep(run, { modes = {}, marker = "SYNTHETIC_MARKER" } =
     const cwd = join(root, "infrastructure", "digitalocean", "platform");
     mkdirSync(bin, { recursive: true });
     mkdirSync(cwd, { recursive: true });
+    mkdirSync(join(root, "scripts"), { recursive: true });
+    writeFileSync(join(root, "scripts", "validate-responsive-evidence-artifacts.mjs"), "process.exit(0);\n");
     const calls = join(root, "calls.jsonl");
     writeFileSync(
       join(bin, "stub-playwright.mjs"),
@@ -402,6 +404,11 @@ process.exit(failures.length ? 1 : 0);
     writeFileSync(join(bin, "pnpm"), '#!/usr/bin/env bash\nexec node "$(dirname "$0")/stub-playwright.mjs" "$@"\n', {
       mode: 0o755,
     });
+    writeFileSync(
+      join(bin, "git"),
+      '#!/usr/bin/env bash\ncase "$1 $2" in\n  "rev-parse --verify") printf "synthetic-tree\\n" ;;\n  "show -s") printf "synthetic-base\\n" ;;\n  *) exit 1 ;;\nesac\n',
+      { mode: 0o755 },
+    );
     const bash = process.platform === "win32" ? "C:\\Program Files\\Git\\usr\\bin\\bash.exe" : "bash";
     const env = { ...process.env };
     const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
@@ -419,6 +426,10 @@ process.exit(failures.length ? 1 : 0);
       env: {
         ...env,
         RUNNER_TEMP: root.replaceAll("\\", "/"),
+        RELEASE_COMMIT: "a".repeat(40),
+        GITHUB_RUN_ID: "synthetic-run",
+        GITHUB_RUN_ATTEMPT: "1",
+        GITHUB_REPOSITORY: "chase-sets/chase-sets",
         STUB_CALLS: calls,
         STUB_MODES: JSON.stringify(modes),
         STUB_MARKER: marker,

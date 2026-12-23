@@ -21,7 +21,7 @@ const expectedRoutes = new Map([
   ["support", "/account/support/:id"],
 ]);
 const requiredAssertions = ["landmark", "focus", "overflow", "actions", "states"];
-const requiredScriptRequirements = ["screenshot", "forcedColors", "reducedMotion"];
+const requiredScriptRequirements = ["visualEvidence.capture", "forcedColors", "reducedMotion"];
 const allowedStates = new Set(["loading", "ready", "empty", "error"]);
 const requiredCaptureDimensions = {
   viewports: ["320", "390", "768", "1280"],
@@ -106,7 +106,7 @@ for (const [route, scripts] of Object.entries(contract.evidence.routeCoverage ??
     if (!existsSync(path.join(repoRoot, script))) fail(`capture script ${script} does not exist`);
     const source = readFileSync(path.join(repoRoot, script), "utf8");
     for (const requirement of requiredScriptRequirements) {
-      const marker = requirement === "screenshot" ? "screenshot" : requirement;
+      const marker = requirement;
       if (!source.toLowerCase().includes(marker.toLowerCase())) fail(`${script} lacks ${requirement} evidence`);
     }
     for (const [dimension, values] of Object.entries(requiredCaptureDimensions)) {
