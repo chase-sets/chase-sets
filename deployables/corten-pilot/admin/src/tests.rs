@@ -6122,6 +6122,7 @@ fn projections_api(method: &Method, rest: &str, cookie: &str, body: &str) -> Res
             queued("op_rebuild", "rebuild-projection-group")
         }
         (Method::POST, "/groups/settlement/rebuild") if body.contains(r#""confirm":"rebuild-all""#) => queued("op_context", "rebuild-context"),
+        (Method::POST, "/operations/op_down/cancel") => refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Failed."),
         (Method::POST, "/operations/op_run/cancel") => Json(json!({ "result": { "cancelled": true } })).into_response(),
         (Method::POST, _) => refusal(StatusCode::BAD_REQUEST, "confirmation_required", "Confirm."),
         _ => StatusCode::NOT_FOUND.into_response(),
@@ -6312,6 +6313,14 @@ async fn each_projection_repair_goes_to_the_api_and_back_to_the_console_as_it_wa
     let (status, _, html) =
         pilot.send(post_as("ops", "/platform/projections/rebuild-context", "context_name=settlement", false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{html}");
+    // A write that got no answer may have gone through: no Try again, with or without the script.
+    for script in [false, true] {
+        let cancel = post_as("projections-operator", "/platform/projections/cancel", "operation_id=op_down", script);
+        let (status, _, html) = pilot.send(cancel).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
+        assert!(html.contains("Your last action may not have been saved.") && !html.contains(">Try again</a>"), "{html}");
+        assert!(html.contains(">Go to admin home</a>"), "{html}");
+    }
 }
 
 #[tokio::test]

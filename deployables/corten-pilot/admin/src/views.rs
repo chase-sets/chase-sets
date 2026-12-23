@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use corten::{
     Component,
-    http::{Method, StatusCode, Uri},
+    http::{StatusCode, Uri},
     prelude::*,
 };
 
@@ -271,14 +271,13 @@ fn Frame<'a, H: Render, T: Render, C: Render>(
 /// read. Under `corten dev` it shows the error; Corten sends it with `X-Robots-Tag: noindex`.
 pub async fn error_page(
     failure: Failure,
-    method: Method,
     req: Req,
     viewer: Option<Caller<Viewer>>,
     headers: corten::http::HeaderMap,
 ) -> HtmlResult {
     let p: Pilot = req.t();
     let site: SiteMsg = req.t();
-    let read = matches!(method, Method::GET | Method::HEAD);
+    let read = platform::session::Asked::repeatable(&req);
     let server_error = failure.status().is_server_error();
     // Each case is named, so a case Corten adds stops this compiling.
     let (title, text) = match &failure {

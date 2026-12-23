@@ -2,7 +2,7 @@
 //! `views/`; `static/style.css` has the element defaults and the shell's frame.
 use corten::{
     Component,
-    http::{Method, StatusCode, Uri},
+    http::{StatusCode, Uri},
     prelude::*,
 };
 use corten_ui::{Toast, Toaster};
@@ -367,12 +367,8 @@ pub const PAYOUT: &[Component] = &[MoneyPage, platform::ui::steps::Steps];
 /// Payout setup (`/account/desk/settings`), with Stripe's Connect components and the Stripe.js
 /// module their script's URL comes from.
 /// Seller shipping setup's (`/sell/shipping-setup`): its page and the kit's form parts.
-pub const SHIPPING_SETUP: &[Component] = &[
-    ShippingSetupPage,
-    platform::ui::alert::Alert,
-    platform::ui::field::Field,
-    platform::ui::select::Select,
-];
+pub const SHIPPING_SETUP: &[Component] =
+    &[ShippingSetupPage, platform::ui::alert::Alert, platform::ui::field::Field, platform::ui::select::Select];
 
 pub const PAYOUT_SETUP: &[Component] = &[PayoutSetupPage, payout_setup_page::ConnectSurface, payment_page::stripe::COMPONENT];
 /// A buyer's payment, with Stripe's step and the Stripe.js loader it imports, and starting a payment
@@ -657,13 +653,12 @@ pub fn Frame<'a, H: Render, C: Render>(
 /// cart's count is drawn as on every other page.
 pub async fn error_page(
     failure: Failure,
-    method: Method,
     req: Req,
     session: Option<Caller<Session>>,
     headers: corten::http::HeaderMap,
 ) -> HtmlResult {
     let p: Pilot = req.t();
-    let read = matches!(method, Method::GET | Method::HEAD);
+    let read = platform::session::Asked::repeatable(&req);
     let server_error = failure.status().is_server_error();
     // Each case is named, so a case Corten adds stops this compiling.
     let (title, text) = match &failure {
