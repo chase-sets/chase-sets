@@ -866,7 +866,7 @@ it.skipIf(!config)(
             "UPDATE event_store_events SET payload=jsonb_set(payload,ARRAY[$2],$3::text::jsonb) WHERE stream_id=$1 AND stream_version=2",
             [shipment(id), member, JSON.stringify(value)],
           );
-        await labelled("s1", "s", 725, { attachedAt: "2026-12-02 10:00:00+00" });
+        await labelled("s1", "s", 725, { attachedAt: "Dec 2, 2026 10:00:00 UTC" });
         note("s-time", await probe());
         await mend("s1", "attachedAt", "2026-12-02T10:00:00.000Z");
         await created("s2", "s");
