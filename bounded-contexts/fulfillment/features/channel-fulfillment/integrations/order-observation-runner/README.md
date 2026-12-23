@@ -51,6 +51,11 @@ its own, opened and closed in that order, so a pass holds at most four sessions.
 Each session is read-only and is bound to the configured role and database, which
 the host attests. No other report opens one.
 
+A line with a null product id is a card not linked to stock. Catalog is not asked
+about it, and is not read at all when no line names a product. A single card
+among them is planned at the fixed size `channelPlanLines` gives it; anything
+else has no known size, which the record notes as missing measures.
+
 ## Differences from the incumbent
 
 - Each fact commits alone, where the incumbent applies up to 100 to a

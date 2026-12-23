@@ -49,6 +49,20 @@ describe("connector-transport-origin-allowlist", () => {
     );
     expect(network).toHaveBeenCalledOnce();
     network.mockClear();
+    const letter = (path: string, init: RequestInit = {}) =>
+      new Request(portalOrigin + path, { method: "POST", redirect: "error", credentials: "include", ...init });
+    await request(letter("/orders/SHOP-42/ship-no-tracking?api-version=2.0"));
+    expect(network).toHaveBeenCalledOnce();
+    network.mockClear();
+    for (const refused of [
+      letter("/orders/SHOP-42/ship-no-tracking"),
+      letter("/orders/SHOP-42/ship-no-tracking?api-version=2.0", { body: "{}" }),
+      letter("/orders/SHOP-42/ship-no-tracking?api-version=2.0", { method: "GET" }),
+      letter("/orders/SHOP-42/ship-no-tracking/again?api-version=2.0"),
+      letter("/orders/SHOP-42/cancel?api-version=2.0"),
+    ])
+      await expect(request(refused)).rejects.toThrow("connector-transport-origin-refused");
+    expect(network).not.toHaveBeenCalled();
     for (const path of [
       "/orders/search?api-version=2.0",
       "/orders/SHOP-42?api-version=3.0",

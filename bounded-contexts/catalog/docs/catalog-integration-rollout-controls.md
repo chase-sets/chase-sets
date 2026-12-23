@@ -167,7 +167,7 @@ or
 - Bad promotion outcome: set `CATALOG_INTEGRATION_PROMOTION_DISABLED=<provider>` and keep reapply disabled until impact analysis is complete.
 - Bad replay/reapply behavior: set `CATALOG_INTEGRATION_REAPPLY_DISABLED=<provider>`.
 - Unsafe profile lifecycle change: set `CATALOG_INTEGRATION_ACTIVATION_MODE=disabled` or `test-profiles-only`.
-- Worker incident: set `CATALOG_INTEGRATION_WORKER_MODE=disabled`; queued jobs remain inspectable but worker processing stops.
+- Worker incident: set `CATALOG_INTEGRATION_WORKER_MODE=disabled` on the worker and the Platform API; queued jobs remain inspectable but worker processing stops. The API needs it too because a paired extension's poll opens the next extension request.
 - Broad uncertainty: set `CATALOG_INTEGRATION_CONTROL_PLANE_MODE=read-only` to freeze writes while keeping Admin inspection available.
 
 Rollback verification should record the active env values, Admin readiness rollout snapshot, denied-control metric keys, affected providers, queued/running job counts, and the release/deploy identifier where the stop was applied.

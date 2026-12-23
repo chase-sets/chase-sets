@@ -628,6 +628,7 @@ function validateRuntimeShape(runtime) {
       "route",
       "fixture",
       "viewport",
+      "visual",
       "target",
       "assertions",
       "artifacts",
@@ -643,6 +644,7 @@ function validateRuntimeShape(runtime) {
     [runtime.route, ["name", "path", "observed"], "route"],
     [runtime.fixture, ["identity"], "fixture"],
     [runtime.viewport, ["width", "height"], "viewport"],
+    [runtime.visual, ["theme", "motion", "forcedColors", "state"], "visual"],
     [runtime.target, ["identity", "selector", "populatedSelector"], "target"],
     [runtime.artifacts, ["screenshot", "manifest", "sourceClaimSha256", "playwrightConfig"], "artifacts"],
     [runtime.artifacts?.screenshot, ["path", "sha256"], "artifacts.screenshot"],
@@ -689,6 +691,18 @@ function validateRuntimeShape(runtime) {
     runtime.artifacts?.playwrightConfig?.sha256,
   ]) {
     if (!text(value)) violations.push("runtime manifest contains a missing required text value.");
+  }
+  if (!new Set(["light", "dark"]).has(runtime.visual?.theme)) {
+    violations.push("visual.theme must be light or dark.");
+  }
+  if (!new Set(["reduce", "no-preference"]).has(runtime.visual?.motion)) {
+    violations.push("visual.motion must be reduce or no-preference.");
+  }
+  if (!new Set(["none", "active"]).has(runtime.visual?.forcedColors)) {
+    violations.push("visual.forcedColors must be none or active.");
+  }
+  if (!new Set(["loading", "ready", "empty", "error"]).has(runtime.visual?.state)) {
+    violations.push("visual.state must be loading, ready, empty, or error.");
   }
   return [...new Set(violations)];
 }

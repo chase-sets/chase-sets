@@ -1,27 +1,50 @@
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import type { CatalogServices } from "../../../support/authoring-support/services";
 
+/** Without a measure a Product can be neither listed nor packed, so every game's singles have both. */
+const cardGames = [
+  ["pokemon", "Pokemon", catalogSeedIds.blueprints.pokemonCardSingle],
+  ["magic", "Magic", catalogSeedIds.blueprints.magicCardPrint],
+  ["one-piece", "One Piece", catalogSeedIds.blueprints.onePieceCardPrint],
+  ["lorcana", "Lorcana", catalogSeedIds.blueprints.lorcanaCardPrint],
+  ["yugioh", "Yu-Gi-Oh!", catalogSeedIds.blueprints.yugiohCardPrint],
+] as const;
+
 export async function seedProductMeasureProfiles(services: CatalogServices) {
-  await services.productMeasures.upsertProfile({
-    profileId: "pmp_seed_pokemon_raw_single",
-    key: "pokemon-raw-single",
-    name: "Pokemon raw single",
-    matchBlueprintId: catalogSeedIds.blueprints.pokemonCardSingle,
-    matchSelectedOptions: [
-      {
-        dimensionId: catalogSeedIds.dimensions.form.dimensionId,
-        optionId: catalogSeedIds.dimensions.form.optionIds.raw,
-      },
-    ],
-    precedence: 10,
-    unitLengthInches: 3.5,
-    unitWidthInches: 2.5,
-    unitHeightInches: 0.012,
-    unitWeightOunces: 0.064,
-    physicalFlags: ["bendable"],
-    stackBehavior: "stackable-thickness",
-    confidence: "conservative-estimate",
-  });
+  const { form } = catalogSeedIds.dimensions;
+  for (const [game, name, matchBlueprintId] of cardGames) {
+    const profileId = `pmp_seed_${game.replaceAll("-", "_")}`;
+    await services.productMeasures.upsertProfile({
+      profileId: `${profileId}_raw_single`,
+      key: `${game}-raw-single`,
+      name: `${name} raw single`,
+      matchBlueprintId,
+      matchSelectedOptions: [{ dimensionId: form.dimensionId, optionId: form.optionIds.raw }],
+      precedence: 10,
+      unitLengthInches: 3.5,
+      unitWidthInches: 2.5,
+      unitHeightInches: 0.012,
+      unitWeightOunces: 0.064,
+      physicalFlags: ["bendable"],
+      stackBehavior: "stackable-thickness",
+      confidence: "conservative-estimate",
+    });
+    await services.productMeasures.upsertProfile({
+      profileId: `${profileId}_graded_slab`,
+      key: `${game}-graded-slab`,
+      name: `${name} graded slab`,
+      matchBlueprintId,
+      matchSelectedOptions: [{ dimensionId: form.dimensionId, optionId: form.optionIds.graded }],
+      precedence: 25,
+      unitLengthInches: 5.375,
+      unitWidthInches: 3.25,
+      unitHeightInches: 0.375,
+      unitWeightOunces: 2.4,
+      physicalFlags: ["rigid"],
+      stackBehavior: "stackable-height",
+      confidence: "conservative-estimate",
+    });
+  }
 
   await services.productMeasures.upsertProfile({
     profileId: "pmp_seed_pokemon_psa_slab",
@@ -39,27 +62,6 @@ export async function seedProductMeasureProfiles(services: CatalogServices) {
       },
     ],
     precedence: 20,
-    unitLengthInches: 5.375,
-    unitWidthInches: 3.25,
-    unitHeightInches: 0.375,
-    unitWeightOunces: 2.4,
-    physicalFlags: ["rigid"],
-    stackBehavior: "stackable-height",
-    confidence: "conservative-estimate",
-  });
-
-  await services.productMeasures.upsertProfile({
-    profileId: "pmp_seed_pokemon_graded_slab",
-    key: "pokemon-graded-slab",
-    name: "Pokemon graded slab",
-    matchBlueprintId: catalogSeedIds.blueprints.pokemonCardSingle,
-    matchSelectedOptions: [
-      {
-        dimensionId: catalogSeedIds.dimensions.form.dimensionId,
-        optionId: catalogSeedIds.dimensions.form.optionIds.graded,
-      },
-    ],
-    precedence: 25,
     unitLengthInches: 5.375,
     unitWidthInches: 3.25,
     unitHeightInches: 0.375,
@@ -118,27 +120,6 @@ export async function seedProductMeasureProfiles(services: CatalogServices) {
   });
 
   await services.productMeasures.upsertProfile({
-    profileId: "pmp_seed_magic_raw_single",
-    key: "magic-raw-single",
-    name: "Magic raw single",
-    matchBlueprintId: catalogSeedIds.blueprints.magicCardPrint,
-    matchSelectedOptions: [
-      {
-        dimensionId: catalogSeedIds.dimensions.form.dimensionId,
-        optionId: catalogSeedIds.dimensions.form.optionIds.raw,
-      },
-    ],
-    precedence: 10,
-    unitLengthInches: 3.5,
-    unitWidthInches: 2.5,
-    unitHeightInches: 0.012,
-    unitWeightOunces: 0.064,
-    physicalFlags: ["bendable"],
-    stackBehavior: "stackable-thickness",
-    confidence: "conservative-estimate",
-  });
-
-  await services.productMeasures.upsertProfile({
     profileId: "pmp_seed_magic_psa_slab",
     key: "magic-psa-slab",
     name: "Magic PSA slab",
@@ -154,27 +135,6 @@ export async function seedProductMeasureProfiles(services: CatalogServices) {
       },
     ],
     precedence: 20,
-    unitLengthInches: 5.375,
-    unitWidthInches: 3.25,
-    unitHeightInches: 0.375,
-    unitWeightOunces: 2.4,
-    physicalFlags: ["rigid"],
-    stackBehavior: "stackable-height",
-    confidence: "conservative-estimate",
-  });
-
-  await services.productMeasures.upsertProfile({
-    profileId: "pmp_seed_magic_graded_slab",
-    key: "magic-graded-slab",
-    name: "Magic graded slab",
-    matchBlueprintId: catalogSeedIds.blueprints.magicCardPrint,
-    matchSelectedOptions: [
-      {
-        dimensionId: catalogSeedIds.dimensions.form.dimensionId,
-        optionId: catalogSeedIds.dimensions.form.optionIds.graded,
-      },
-    ],
-    precedence: 25,
     unitLengthInches: 5.375,
     unitWidthInches: 3.25,
     unitHeightInches: 0.375,
@@ -213,27 +173,6 @@ export async function seedProductMeasureProfiles(services: CatalogServices) {
     unitWeightOunces: 27,
     physicalFlags: ["rigid"],
     stackBehavior: "non-stackable",
-    confidence: "conservative-estimate",
-  });
-
-  await services.productMeasures.upsertProfile({
-    profileId: "pmp_seed_one_piece_raw_single",
-    key: "one-piece-raw-single",
-    name: "One Piece raw single",
-    matchBlueprintId: catalogSeedIds.blueprints.onePieceCardPrint,
-    matchSelectedOptions: [
-      {
-        dimensionId: catalogSeedIds.dimensions.form.dimensionId,
-        optionId: catalogSeedIds.dimensions.form.optionIds.raw,
-      },
-    ],
-    precedence: 10,
-    unitLengthInches: 3.5,
-    unitWidthInches: 2.5,
-    unitHeightInches: 0.012,
-    unitWeightOunces: 0.064,
-    physicalFlags: ["bendable"],
-    stackBehavior: "stackable-thickness",
     confidence: "conservative-estimate",
   });
 

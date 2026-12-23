@@ -36,7 +36,7 @@
     --secondary: #efece5;
     --secondary-foreground: #4d4763;
     --muted: #e6e2d9;
-    --muted-foreground: #7d7791;
+    --muted-foreground: #666079;
     --accent: var(--primary);
     --accent-foreground: var(--primary-foreground);
     --border: #e6e2d9;
@@ -80,7 +80,7 @@
     --disabled-text: #9a94ab;
     --text-primary: #211d33;
     --text-secondary: #4d4763;
-    --text-muted: #7d7791;
+    --text-muted: #666079;
     --text-disabled: #9a94ab;
     --chase-logo-start: #806127;
     --chase-logo-mid: #a38132;
@@ -182,7 +182,7 @@
     --dark-secondary: #211c30;
     --dark-secondary-foreground: #b6b0c9;
     --dark-muted: #322c4a;
-    --dark-muted-foreground: #857e9c;
+    --dark-muted-foreground: #9d96b3;
     --dark-accent: var(--dark-primary);
     --dark-accent-foreground: var(--dark-primary-foreground);
     --dark-border: rgba(242, 239, 250, 0.08);
@@ -226,7 +226,7 @@
     --dark-disabled-text: #5c5675;
     --dark-text-primary: #f2effa;
     --dark-text-secondary: #b6b0c9;
-    --dark-text-muted: #857e9c;
+    --dark-text-muted: #9d96b3;
     --dark-text-disabled: #5c5675;
     --dark-chase-logo-start: #b9863b;
     --dark-chase-logo-mid: #edd28d;

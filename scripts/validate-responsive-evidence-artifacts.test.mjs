@@ -100,6 +100,33 @@ describe("responsive evidence artifact validation", () => {
     expect(result.violations).toContainEqual(expect.stringContaining("required responsive evidence payload"));
   });
 
+  it.each([
+    ["theme", "sepia", "visual.theme must be light or dark."],
+    ["motion", "sometimes", "visual.motion must be reduce or no-preference."],
+    ["forcedColors", "maybe", "visual.forcedColors must be none or active."],
+    ["state", "partial", "visual.state must be loading, ready, empty, or error."],
+  ])("rejects an invalid visual dimension (%s)", async (dimension, value, message) => {
+    const root = await fixture();
+    await mutateRuntime(root, (runtime) => {
+      runtime.visual[dimension] = value;
+    });
+
+    const result = await validateResponsiveEvidenceArtifacts({ repoRoot: root, expectedClaimIds: ["claim"] });
+
+    expect(result.violations).toContainEqual(expect.stringContaining(message));
+  });
+
+  it("rejects a manifest without its visual dimensions", async () => {
+    const root = await fixture();
+    await mutateRuntime(root, (runtime) => {
+      delete runtime.visual;
+    });
+
+    const result = await validateResponsiveEvidenceArtifacts({ repoRoot: root, expectedClaimIds: ["claim"] });
+
+    expect(result.violations).toContainEqual(expect.stringContaining("missing or unknown top-level fields"));
+  });
+
   it("rejects a nested unknown field, including a fictitious zero-trace binding", async () => {
     const root = await fixture();
     await mutateRuntime(root, (runtime) => {
@@ -1029,6 +1056,7 @@ async function fixture() {
     route: { ...claim.route, observed: claim.route.path },
     fixture: claim.fixture,
     viewport: claim.viewport,
+    visual: { theme: "light", motion: "no-preference", forcedColors: "none", state: "ready" },
     target: claim.target,
     assertions: [{ identity: "width", property: "width", expected: { maximum: 390 }, actual: 390 }],
     artifacts: {
