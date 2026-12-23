@@ -345,11 +345,8 @@ async function evaluateDuplicatePreventionRule(
     const productForm = stringAtPath(input.normalized, rule.productFormPath);
     if (input.normalized.kind === rule.normalizedKind && productForm && rule.sealedValues.includes(productForm)) {
       if (input.normalized.kind === "magic-sealed-product" && rule.fieldMatches.length > 0) {
-        const setName = stringAtPath(input.normalized, "setName");
-        if (!setName) {
-          return null;
-        }
-        const setReferenceId = await findReferenceRecordByTypeAndKey(input.db, "set", normalizeReferenceKey(setName));
+        const referenceRecord = { typeKey: "set", keyPath: "setName", targetFieldKey: "set" } as const;
+        const setReferenceId = await ruleReferenceRecordId(input, referenceRecord);
         if (!setReferenceId) {
           return null;
         }
@@ -360,7 +357,7 @@ async function evaluateDuplicatePreventionRule(
             ruleKey: rule.ruleKey,
             matchKind: "deterministic-magic-catalog-item-field-match",
             normalizedKind: "magic-sealed-product",
-            referenceRecord: { typeKey: "set", keyPath: "setName", targetFieldKey: "set" },
+            referenceRecord,
             fieldMatches: rule.fieldMatches,
           },
           setReferenceId,

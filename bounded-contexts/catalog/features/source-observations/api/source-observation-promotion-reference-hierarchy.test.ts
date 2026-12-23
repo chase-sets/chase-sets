@@ -376,6 +376,55 @@ describe("promotion reference hierarchy provisioning against authoritative Refer
     ).toHaveLength(1);
   });
 
+  describe("a scope an accepted mapping already chose", () => {
+    const scopeId = "ref_synthetic_scope_set" as ReferenceRecordId;
+    const publish = (h: ReturnType<typeof harness>) =>
+      h.recordCommand({ type: "PublishReferenceRecord" }, `catalog.reference-record-${scopeId}`);
+    const resolve = async (h: ReturnType<typeof harness>, profile = syntheticProfile()) => {
+      const input = { deps: h.deps, profile, normalized, scopeRecordId: scopeId };
+      const preview = await resolvePromotionReferenceHierarchyReadOnly(input);
+      const applied = await resolvePromotionReferenceHierarchy({ ...input, referenceData: h.referenceData, context });
+      expect(applied).toEqual(preview);
+      return applied;
+    };
+
+    it("is the target, however the provider spells the Set, and no other Set is created", async () => {
+      const h = harness();
+      await h.createRecord(scopeId, { key: "spelled-another-way" });
+      await publish(h);
+
+      expect(await resolve(h)).toEqual({
+        targetReferenceRecordId: scopeId,
+        referenceRecordIdsByTypeKey: { set: scopeId },
+      });
+      expect(await h.types(recordStream)).toEqual([]);
+    });
+
+    it.each<[string, (h: ReturnType<typeof harness>) => Promise<unknown>]>([
+      ["is not a Reference Record", async () => undefined],
+      [
+        "is another kind of record",
+        async (h) => {
+          await h.createRecord(scopeId, { typeKey: "product-line", key: "synthetic-line" });
+          await publish(h);
+        },
+      ],
+      [
+        "is retired",
+        async (h) => {
+          await h.createRecord(scopeId, { key: "retired-scope" });
+          await publish(h);
+          await h.recordCommand({ type: "DeprecateReferenceRecord" }, `catalog.reference-record-${scopeId}`);
+        },
+      ],
+    ])("leaves the provider's own Set when the scope %s", async (_, arrange) => {
+      const h = harness();
+      await arrange(h);
+      expect((await resolve(h)).targetReferenceRecordId).toBe(recordId);
+      expect(await h.types(recordStream)).toEqual(activeRecordHistory);
+    });
+  });
+
   describe("YGOPRODeck card prints resolve their Set (#12757)", () => {
     const card = () => {
       const { normalized } = requireCatalogProviderSourceObservation({
