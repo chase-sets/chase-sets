@@ -111,7 +111,9 @@ It differs from the incumbent in these ways:
 - Provider sales are ordered by the bytes of their fingerprints. The incumbent
   uses `localeCompare`, which is the same order for lowercase hexadecimal text.
 - A pass has 60 seconds and starts no tuple after 30, and a statement has 15
-  seconds. The cursor then stays at the last product with no tuple left.
+  seconds. The cursor then stays at the last product with no tuple left. When not
+  even the first was finished it moves past that one, whose other tuples wait for
+  the next round.
 - It knows only the two built-in sources of sales. The incumbent can register
   others with `registerCurveBuilder`, which nothing in the platform calls.
 - It does not report the incumbent's counters, nor count the tuples that name no

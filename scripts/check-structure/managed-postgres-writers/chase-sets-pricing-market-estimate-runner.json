@@ -8,10 +8,10 @@
     "src/lib.rs": "33eb950e4ea1ca4a44e7e6e589e908bf4fe17456333f7cc15c54f714dd771baf",
     "src/postgres.rs": "f5590fd06620daf2a134ce78595d21c14152088997307c0d38e07c0c0e4ce1e0",
     "src/postgres/curve.rs": "242260bd1935500a13109fbd16a5253cd7fa98d42f815cd7495665dfef04fbde",
-    "src/postgres/demand_curve_closer.rs": "818b890d135e5c95ab0ce8a34c04a01bda413a62154beb552841e87a83bc6279",
+    "src/postgres/demand_curve_closer.rs": "a0bb13c74718af5310e7f18c14fe884ab508211834deb5b9b7e77e63266c34ce",
     "src/postgres/estimate.rs": "48ceb46fe5ee15563dee390e4c47e3f47c7cbbcbce84505da2ec12966556211e",
     "src/postgres/estimates_closer.rs": "3a5da8b52f9a8750047bddf483ac3f90a48570714aa76d561d0ea820a0a54592",
     "src/tests.rs": "758dfa46f0aebd266877c2e1f4df6ffa085f7b6c3c40c40a7e431747ffaf9877",
-    "src/tests/curves.rs": "3ea6158f908c28e440d0521eb4e51e8fa8d244dfaf935694a912731ef5a17c3d"
+    "src/tests/curves.rs": "f0a1072951893b6c69c1ce85477098ad3edac601947a65eadbcc418328b6a844"
   }
 }

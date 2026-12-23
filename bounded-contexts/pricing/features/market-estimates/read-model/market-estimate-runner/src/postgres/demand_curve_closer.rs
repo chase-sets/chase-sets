@@ -224,7 +224,7 @@ pub struct Candidate {
     variant: String,
     language: String,
     then: Then,
-    /// The last product done with once this tuple is.
+    /// Where the cursor goes when the pass ends with this tuple.
     settled: Place,
     pass: Arc<Pass>,
 }
@@ -274,16 +274,12 @@ impl Job for DemandCurves {
             keep(handler, &pass, (0, "", "")).await?;
         }
         let full = page.len() as i64 >= LIMIT;
-        let start = after.map_or_else(Place::default, |cursor| {
-            let (item, product) = (&cursor.catalog_item, &cursor.product);
-            (cursor.priority, item.clone(), product.clone())
-        });
         let places = page
             .iter()
             .map(|row| Ok((get(row, 5)?, get(row, 0)?, get(row, 1)?)))
             .collect::<Result<Vec<Place>, Error>>()?;
         page.iter()
-            .zip(settled(start, &places))
+            .zip(settled(&places))
             .enumerate()
             .map(|(index, (row, settled))| {
                 Ok(Candidate {
@@ -327,10 +323,13 @@ impl Candidate {
     }
 }
 
-/// For each tuple of a page after `start`, the last product with none left. The
-/// cursor names only products, so one with tuples left must come again.
-pub(crate) fn settled(start: Place, page: &[Place]) -> Vec<Place> {
-    let mut last = &start;
+/// For each tuple of a page, the last product with none left. The cursor names
+/// only products, so one with tuples left must come again. The page's first
+/// product does not: one that takes a whole pass would hold back all the others.
+pub(crate) fn settled(page: &[Place]) -> Vec<Place> {
+    let Some(mut last) = page.first() else {
+        return Vec::new();
+    };
     let next = page.iter().skip(1).map(Some).chain([None]);
     page.iter()
         .zip(next)
