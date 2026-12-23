@@ -591,7 +591,7 @@ describeDb("duplicate-prevention field rules against projected Catalog Items (db
     const parameters = [...fieldQuery.sql.matchAll(/item\.field_values @> \$(\d+)::jsonb/g)].map(([, parameter]) =>
       Number(parameter),
     );
-    expect(parameters).toHaveLength(3);
+    expect(parameters).toHaveLength(4);
     for (const parameter of parameters) {
       const operand = JSON.parse(String(fieldQuery.values[parameter - 1])) as unknown[];
       expect(operand).toHaveLength(1);

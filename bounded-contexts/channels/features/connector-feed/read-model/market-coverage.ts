@@ -14,15 +14,15 @@ export async function readMarketCoverage(db: PgQueryable, accountId: string, con
        WHERE account_id=$1 AND total_quantity > 0
      ), eligible AS (
        -- Keep the product link check in step with readDueProducts in seller-market-evidence.ts.
-       SELECT stock.catalog_item_id, ref.external_key
+       SELECT stock.catalog_item_id, split_part(ref.external_key, ':', 2) AS product_id
        FROM stock JOIN channels_external_catalog_item_reference_facts ref USING (catalog_item_id)
        WHERE ref.provider_key='tcgplayer' AND ref.link_state='linked'
          AND stock.catalog_item_id ~ '^[A-Za-z0-9_:-]{1,128}$'
-         AND CASE WHEN ref.external_key ~ '^product:[1-9][0-9]{0,9}$'
-                  THEN substring(ref.external_key FROM 9)::bigint <= 2147483647 ELSE false END
+         AND CASE WHEN ref.external_key ~ '^product:[1-9][0-9]{0,9}(:foil)?$'
+                  THEN split_part(ref.external_key, ':', 2)::bigint <= 2147483647 ELSE false END
          AND EXISTS (${marketSkusSql({ catalogItemId: "stock.catalog_item_id", connectionId: "$2", accountId: "$1" })})
      ), observations AS (
-       SELECT r.catalog_items->>c.key AS catalog_item_id, 'product:' || c.key AS external_key,
+       SELECT r.catalog_items->>c.key AS catalog_item_id, c.key AS product_id,
          c.value::timestamptz AS observed_at
        FROM channel_seller_market_evidence_requests r
        CROSS JOIN LATERAL jsonb_each_text(r.product_checks) c
@@ -30,7 +30,7 @@ export async function readMarketCoverage(db: PgQueryable, accountId: string, con
          AND r.expires_at >= $3::timestamptz
      ), matched AS (
        SELECT catalog_item_id, max(observed_at) AS checked_at
-       FROM eligible LEFT JOIN observations USING (catalog_item_id, external_key)
+       FROM eligible LEFT JOIN observations USING (catalog_item_id, product_id)
        GROUP BY 1
      )
      SELECT count(stock.catalog_item_id)::int AS total,
