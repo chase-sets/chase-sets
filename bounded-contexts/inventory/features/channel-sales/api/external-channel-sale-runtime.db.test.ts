@@ -548,6 +548,71 @@ describeDb("external-channel-sale real event-store authority", () => {
     expect(await countEvents("inventory.external-channel-sale.recorded", streamId)).toBe(1);
   });
 
+  it("stockCount tells when an item came into stock, was set by a file, or was corrected by the seller", async () => {
+    const at = (hour: number) => `2026-09-06T${String(hour).padStart(2, "0")}:00:00.000Z`;
+    const read = (accountId = "acc_seller", inventoryItemId = "inv_external") =>
+      services.channelSales.stockCount({ accountId, inventoryItemId });
+    expect(await read()).toBeNull();
+    await pool.query(
+      `INSERT INTO inventory_storage_locations (storage_location_id,account_id,name,ship_from_code)
+       VALUES ('loc_external','acc_seller','Main','US')`,
+    );
+    await pool.query(
+      `INSERT INTO inventory_items (item_id,account_id,catalog_catalog_item_id,product_id,storage_location_id,
+        total_quantity,created_at,updated_at)
+       VALUES ('inv_external','acc_seller','cat_external','cat_external::raw','loc_external',100,$1,$1)`,
+      [at(10)],
+    );
+    expect(await read()).toEqual({ countedAt: at(10), correctedAt: null });
+    expect(await read("acc_other")).toBeNull();
+    expect(await read("acc_seller", "inv_other")).toBeNull();
+
+    let entry = 0;
+    const ledger = (hour: number, reasonCode: string | null, reason: string, kind = "adjusted") =>
+      pool.query(
+        `INSERT INTO inventory_item_ledger (ledger_entry_id,item_id,account_id,occurred_at,kind,quantity_delta,reason,
+          reason_code,actor,event_type,stream_id,stream_version,recorded_at)
+         VALUES ($1,'inv_external','acc_seller',$2,$3,-1,$4,$5,'usr_seller','inventory.item.adjusted',
+          'inventory.item-inv_external',$6,$2)`,
+        [`entry_${++entry}`, at(hour), kind, reason, reasonCode, entry],
+      );
+    const imported = async (hour: number, mode: "add" | "replace", accountId = "acc_seller") => {
+      const batch = `batch_${accountId}_${hour}`;
+      await pool.query(
+        `INSERT INTO inventory_import_batches (batch_id,account_id,status,quantity_mode,created_at,updated_at)
+         VALUES ($1,$2,'committed',$3,$4,$4)`,
+        [batch, accountId, mode, at(hour)],
+      );
+      // Rows commit later than the file arrived, and only the arrival says what the file could show.
+      await pool.query(
+        `INSERT INTO inventory_import_batch_rows
+          (row_id,batch_id,row_number,status,quantity_mode,committed_inventory_item_id,committed_at,created_at,updated_at)
+         VALUES ($1,$1,1,'committed',$2,'inv_external',$3,$3,$3)`,
+        [batch, mode, at(23)],
+      );
+    };
+    // The file that made the item arrived before the item did.
+    await imported(9, "add");
+    expect(await read()).toEqual({ countedAt: at(9), correctedAt: null });
+    // Adding stock says nothing about the units already there; setting the quantity counts them all.
+    await imported(12, "add");
+    expect(await read()).toEqual({ countedAt: at(9), correctedAt: null });
+    await imported(13, "replace");
+    await imported(20, "replace", "acc_other");
+    // What the imports, sales and other reasons did to the quantity is not the seller correcting it.
+    await ledger(14, "correction", "Import exact quantity");
+    await ledger(14, "correction", "Import quantity adjustment");
+    await ledger(14, "sold-external-channel", "External channel sale");
+    await ledger(14, "damaged", "Bent corner");
+    await ledger(14, null, "Offline sale", "offline-sale");
+    expect(await read()).toEqual({ countedAt: at(13), correctedAt: null });
+    await ledger(15, "correction", "Recounted");
+    expect(await read()).toEqual({ countedAt: at(13), correctedAt: at(15) });
+    // Adjustments from before reasons were asked for were corrections.
+    await ledger(16, null, "Fix");
+    expect(await read()).toEqual({ countedAt: at(13), correctedAt: at(16) });
+  });
+
   it("serializes concurrent fresh calls to one fact and one decrement", async () => {
     const saleCommand = command("concurrent");
     const [left, right] = await Promise.all([

@@ -49,6 +49,10 @@ pub(crate) const AUDIT: &str = "SELECT performed_by_user_id, for_account_id, ten
 /// `AUDIT` with the trace the incumbent's row mapping reads beside it.
 const CONTEXT: &str = "SELECT performed_by_user_id, for_account_id, tenant_id, trace_id, span_id, parent_span_id, trace_state FROM event_store_events WHERE event_id = $1 AND global_position = $2::bigint";
 
+/// Whether a stream holds an event of another tenant than one of its events,
+/// at or before that event's version.
+const FOREIGN_BEFORE: &str = "SELECT EXISTS (SELECT FROM event_store_events AS earlier JOIN event_store_events AS fact ON fact.stream_id = earlier.stream_id AND earlier.stream_version <= fact.stream_version AND earlier.tenant_id <> fact.tenant_id WHERE fact.event_id = $1 AND fact.stream_id = $2)";
+
 /// The stored audit and tenant of one fact: all three columns are NOT NULL in
 /// the event store.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -208,6 +212,17 @@ impl Source {
             .map(fact)
             .collect::<Option<_>>()
             .ok_or(Error::Source)
+    }
+    /// Whether an earlier event of the fact's stream has another tenant.
+    pub async fn foreign_before(&self, fact: &Fact) -> Result<bool, Error> {
+        let row = self
+            .0
+            .db
+            .client()
+            .query_one(FOREIGN_BEFORE, &[&fact.id, &fact.stream])
+            .await
+            .map_err(|_| Error::Source)?;
+        row.try_get(0).map_err(|_| Error::Source)
     }
     /// Up to `limit` events of one stream from `from`, in version order.
     pub async fn stream(&self, id: &str, from: i64, limit: i64) -> Result<Vec<Fact>, Error> {

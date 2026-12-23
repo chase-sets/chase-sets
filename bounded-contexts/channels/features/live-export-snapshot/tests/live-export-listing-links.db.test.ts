@@ -26,6 +26,7 @@ describeDb("managing the TCGplayer listings a seller already has", () => {
       record: vi.fn(async () => ({})),
       products: async ({ skuIds }) =>
         skuIds.flatMap((skuId) => (settled.has(skuId) ? [{ skuId, product: settled.get(skuId)! }] : [])),
+      stockCount: vi.fn(async () => null),
     };
     return channelsModule.createServices(h.db, {
       channelSaleRecorder: async () => {

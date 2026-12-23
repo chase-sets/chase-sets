@@ -1828,13 +1828,17 @@ fn signalling_config(name: &str, contexts: &[&str], wakes: Option<&str>) -> Opti
 #[test]
 fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_more() {
     use chase_sets_fulfillment_fraud_source_runner as fraud;
+    use chase_sets_fulfillment_group_admission_runner as group_admission;
+    use chase_sets_fulfillment_order_observation_runner as observations;
     use chase_sets_fulfillment_order_source_runner as orders;
     use chase_sets_fulfillment_tracking_outcome_runner as outcomes;
     use chase_sets_inventory_fulfillment_workflow_runner as returns;
     use chase_sets_inventory_order_reservation_runner as reservations;
     use chase_sets_marketplace_collections_pause_runner as pauses;
+    use chase_sets_marketplace_inventory_supply_runner as supply;
     use chase_sets_ordering_order_page_runner as runner;
     use chase_sets_settlement_coverage_command_runner as coverage;
+    use chase_sets_settlement_fulfillment_source_runner as postage;
     use chase_sets_settlement_payout_hold_migration_runner as reviews;
     use chase_sets_settlement_support_hold_facts_runner as holds;
     use chase_sets_support_shipment_source_runner as shipments;
@@ -1866,6 +1870,13 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             &pauses::REPLAY,
             &[][..],
             &["SETTLEMENT", "MARKETPLACE"][..],
+            "",
+        ),
+        (
+            "inventory-supply",
+            &supply::REPLAY,
+            &[][..],
+            &["INVENTORY", "MARKETPLACE"][..],
             "",
         ),
         (
@@ -1925,6 +1936,13 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             "",
         ),
         (
+            "group-admission",
+            &group_admission::REPLAY,
+            &[][..],
+            &["FULFILLMENT", "ORDERING"][..],
+            "",
+        ),
+        (
             "order-source",
             &orders::REPLAY,
             &[][..],
@@ -1936,6 +1954,20 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             &fraud::REPLAY,
             &[][..],
             &["FULFILLMENT", "PAYMENTS"][..],
+            "",
+        ),
+        (
+            "channel-order",
+            &observations::REPLAY,
+            &[][..],
+            &["CHANNELS", "FULFILLMENT", "ORDERING", "INVENTORY"][..],
+            "",
+        ),
+        (
+            "label-postage",
+            &postage::REPLAY,
+            &[][..],
+            &["FULFILLMENT", "SETTLEMENT"][..],
             "",
         ),
     ];
@@ -1969,16 +2001,30 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
         } else {
             bound(source)
         };
-        // A group that settles requests elsewhere binds and attests that context
-        // after its target, keeps its database, and is refused without it.
-        let settled = (name == "order-reserve").then_some("marketplace");
-        assert_eq!(group.terminals, settled);
-        assert_eq!(
-            on.terminals().map(|(context, e)| (context, e.role)),
-            settled.map(|context| (context, "marketplace_role"))
-        );
-        if settled.is_some() {
-            assert!(signalling_config(name, &contexts[..2], Some("on")).is_none());
+        // A group that opens further contexts binds and attests them after its
+        // target, keeps their databases, and is refused without any of them
+        // (Catalog's is always bound).
+        let further: &[&str] = match name {
+            "order-reserve" => &["marketplace"],
+            "channel-order" => &["ordering", "catalog", "inventory"],
+            _ => &[],
+        };
+        assert!(group.further().eq(further.iter().copied()));
+        let kept = on.further().unwrap();
+        assert_eq!(kept.len(), further.len());
+        for ((context, endpoint), expected) in kept.iter().zip(further) {
+            assert_eq!(context, expected);
+            assert_eq!(endpoint.role, format!("{context}_role"));
+            assert_eq!(endpoint.database, format!("{context}_db"));
+            let without: Vec<&str> = contexts
+                .iter()
+                .copied()
+                .filter(|bound| !bound.eq_ignore_ascii_case(context))
+                .collect();
+            assert_eq!(
+                signalling_config(name, &without, Some("on")).is_none(),
+                *context != "catalog"
+            );
         }
         let mut events = replay.event_types.to_vec();
         events.sort_unstable();
@@ -1995,9 +2041,48 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
                 replay.lease,
                 events.join(","),
                 bound(target),
-                settled.map(bound).unwrap_or_default(),
+                further.iter().copied().map(bound).collect::<String>(),
             )
         );
+    }
+}
+
+/// The host never starts with a line over the limit, so a group whose line does
+/// not fit with production's database names could never be handed over.
+#[test]
+fn every_registered_group_attests_within_the_limit_with_production_names() {
+    let bound = |mut contexts: Vec<&str>| {
+        let mut seen = Vec::new();
+        contexts.retain(|context| {
+            let first = !seen.contains(context);
+            seen.push(*context);
+            first
+        });
+        let names = contexts.iter().map(|context| {
+            let name = context.replace('-', "_");
+            let server = format!("{}:25060", "h".repeat(70));
+            format!("{context}=chase_sets_production_{name}.public.cs_production_{name}@{server}")
+        });
+        names.collect::<Vec<_>>().join(" ")
+    };
+    let build = "b".repeat(64);
+    for group in shared::MULTI_GROUPS {
+        let mut contexts: Vec<&str> = group.members.iter().map(|m| m.replay.source).collect();
+        contexts.extend([group.members[0].replay.target, "control"]);
+        let line = group_fingerprint(
+            &build,
+            group.members,
+            group.reaction,
+            group.indexing.then_some(false),
+            &bound(contexts),
+        );
+        line.expect(group.name);
+    }
+    for group in shared::GROUPS {
+        let setting = shared_setting(group, false).unwrap();
+        let binding = bound(vec![group.replay.source, group.replay.target, "control"]);
+        let line = fingerprint(&build, group.replay, &setting, &binding);
+        line.expect(group.name);
     }
 }
 

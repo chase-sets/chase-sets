@@ -125,6 +125,7 @@ describe("channels-services-production-ports", () => {
         claim: expect.any(Function),
         record: expect.any(Function),
         products: expect.any(Function),
+        stockCount: expect.any(Function),
       },
       readInventoryCutoverHold: expect.any(Function),
     });

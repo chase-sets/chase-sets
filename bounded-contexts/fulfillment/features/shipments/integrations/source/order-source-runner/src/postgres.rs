@@ -201,7 +201,7 @@ const FOREIGN: &str = "SELECT EXISTS (SELECT FROM event_store_events WHERE strea
 
 /// `assertCompleteHistoryTenant`: every event that was read has the fact's
 /// tenant, or the command throws.
-async fn one_tenant(
+pub async fn one_tenant(
     handler: &Handler<'_>,
     context: &Context,
     stream: &str,

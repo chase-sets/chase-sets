@@ -1,7 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { parse } from "yaml";
 import { describe, expect, it } from "vitest";
-import { buildMergeQueuePosture, fetchRuleset, readMergeQueueReleasePolicy } from "./release-health-queue-posture.mjs";
+import {
+  buildMergeQueuePosture,
+  enforceMergeQueuePostureRecord,
+  fetchRuleset,
+  readMergeQueueReleasePolicy,
+} from "./release-health-queue-posture.mjs";
 
 const FIXTURE_ROOT = new URL("./fixtures/release-health-merge-queue/", import.meta.url);
 const CHECKED_AT = "2026-07-12T12:00:00.000Z";
@@ -107,6 +112,27 @@ describe("merge queue posture", () => {
       ...Object.keys(policy.mergeQueue),
       "required_status_checks",
     ]);
+  });
+
+  it("enforces a successful posture record and rejects drift or missing evidence", async () => {
+    const success = `${JSON.stringify({ result: "success", drift: [] })}\n`;
+    const drift = `${JSON.stringify({ result: "warning", drift: [{ parameter: "max_entries_to_merge" }] })}\n`;
+    const missing = new URL("./fixtures/release-health-merge-queue/missing.json", import.meta.url);
+    const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const directory = await mkdtemp(join(tmpdir(), "merge-queue-posture-"));
+    try {
+      const successPath = join(directory, "success.json");
+      const driftPath = join(directory, "drift.json");
+      await writeFile(successPath, success);
+      await writeFile(driftPath, drift);
+      await expect(enforceMergeQueuePostureRecord(successPath)).resolves.toMatchObject({ result: "success" });
+      await expect(enforceMergeQueuePostureRecord(driftPath)).rejects.toThrow("drifted in 1 setting");
+      await expect(enforceMergeQueuePostureRecord(missing.pathname)).rejects.toThrow("missing or invalid");
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   it("fetches the canonical ruleset with GET only", async () => {
