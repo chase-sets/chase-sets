@@ -1,5 +1,18 @@
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 
+/** `due_at` is empty once the carrier answered. */
+const supportReturnLabelWorkTableSql = `CREATE TABLE IF NOT EXISTS fulfillment_support_return_label_work (
+  support_request_id text NOT NULL,
+  operation text NOT NULL CHECK (operation IN ('issue', 'void')),
+  flow_type text NULL,
+  resolved_at timestamptz NULL,
+  context_json jsonb NOT NULL,
+  attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  queued_at timestamptz NOT NULL DEFAULT now(),
+  due_at timestamptz NULL DEFAULT now(),
+  PRIMARY KEY (support_request_id, operation)
+)`;
+
 /**
  * Two separately projected read models for the ReturnShipment aggregate.
  *
@@ -16,19 +29,6 @@ import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
  * `status` columns are intentionally unconstrained text (populated only by this
  * projector) to avoid coupling the read schema to the domain enum.
  */
-/** `due_at` is empty once the carrier answered. */
-const supportReturnLabelWorkTableSql = `CREATE TABLE IF NOT EXISTS fulfillment_support_return_label_work (
-  support_request_id text NOT NULL,
-  operation text NOT NULL CHECK (operation IN ('issue', 'void')),
-  flow_type text NULL,
-  resolved_at timestamptz NULL,
-  context_json jsonb NOT NULL,
-  attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
-  queued_at timestamptz NOT NULL DEFAULT now(),
-  due_at timestamptz NULL DEFAULT now(),
-  PRIMARY KEY (support_request_id, operation)
-)`;
-
 export const fulfillmentReturnShipmentSchemaSql = `
 CREATE TABLE IF NOT EXISTS fulfillment_return_shipment_customer_pages (
   return_shipment_id text PRIMARY KEY,
