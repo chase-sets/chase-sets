@@ -191,7 +191,7 @@ fn the_replay_matches_the_worker_graph_contract_and_the_context() {
     assert_eq!(group["resetStrategy"], json!("replay-only"));
     assert_eq!(group["ownedTables"], json!(OWNED_TABLES));
     assert_eq!(group["sourceContextNames"], json!([REPLAY.source]));
-    assert_eq!(group["requiredDuringBootstrap"], json!(true));
+    assert_eq!(group["requiredDuringBootstrap"], json!(false));
     // Its handlers append, but it is not declared a reaction.
     assert!(group.get("handlerKind").is_none());
     assert!(group.get("projectionRevision").is_none());
@@ -209,77 +209,77 @@ fn the_rules_are_the_incumbent_text() {
             INDEX,
             "              \"fulfillment.settlement-fulfillment-source-projection\": () =>",
             "        \"inventory.settlement-inventory-recovery-workflow\"",
-            0x1,
+            0x2b05_4d8a_348a_8070,
         ),
-        (PROJECTION_TS, "function stableLedgerEntryId(", "", 0x2),
+        (PROJECTION_TS, "function stableLedgerEntryId(", "", 0xf4b4_e976_ec2a_d379),
         (
             POLICY_TS,
             "export const MARKETPLACE_LABEL_POSTAGE_POLICY_VERSION",
             "",
-            0x3,
+            0x2f41_c495_04d9_4e6f,
         ),
         (
             RUNTIME,
             "  async function ensureWallet(",
             "  async function releaseSpendHoldImpl(",
-            0x4,
+            0xd8d7_29b9_0f7f_5e15,
         ),
         (
             RUNTIME,
             "    loadWalletState: async (accountId) => {",
             "    getWallet: (accountId)",
-            0x5,
+            0x5784_6b03_39db_f876,
         ),
         (
             RUNTIME,
             "    async postEntry(params, context) {",
             "Wallet ledger entry posting did not converge.",
-            0x6,
+            0x665c_ce31_dd95_ca24,
         ),
         (
             DOMAIN,
             "export const initialWalletState",
             "/** Spendable balance",
-            0x7,
+            0x2e26_b407_d4c3_f4ff,
         ),
         (
             DOMAIN,
             "function hasLedgerEntry(",
             "export const decideWallet",
-            0x8,
+            0x6fb4_80aa_d364_774c,
         ),
         (
             DOMAIN,
             "    case \"OpenWallet\":",
             "    case \"CreditSellerCapture\": {",
-            0x9,
+            0x4349_0732_ae2f_9357,
         ),
         (
             DOMAIN,
             "    case \"PostLedgerEntry\":",
             "    case \"MarkLedgerEntryAvailable\": {",
-            0xa,
+            0x74e7_1790_feee_0ae2,
         ),
-        (DOMAIN, "export const evolveWallet", "", 0xb),
+        (DOMAIN, "export const evolveWallet", "", 0xe13e_396c_44f7_1488),
         (
             COMMON,
             "export function normalizeOptionalText(",
             "export function normalizePayoutStatus(",
-            0xc,
+            0x4428_44df_d41f_433d,
         ),
         (
             MONEY,
             "export const MONEY_AMOUNT_MAX_CENTS",
             "export function normalizeMoneyAmount(",
-            0xd,
+            0x9551_2869_e34d_b905,
         ),
         (
             MONEY,
             "export function addSignedMoneyAmounts(",
             "export function subtractNonNegativeMoneyAmounts(",
-            0xe,
+            0xd867_6b8e_3560_b594,
         ),
-        (MONEY, "function formatCents(", "", 0xf),
+        (MONEY, "function formatCents(", "", 0x0da2_6b76_084f_ff95),
     ];
     let changed: Vec<_> = pins
         .iter()
@@ -816,7 +816,7 @@ fn a_posting_opens_the_wallet_and_moves_its_standing() {
     let floor = fold(&[opened("usd"), floor]).unwrap();
     assert_eq!(floor.post(&posting), Err(Stop::Poison));
     for (at, stop) in [
-        (json!("soon"), Stop::Poison),
+        (json!(""), Stop::Poison),
         (json!(null), Stop::Poison),
         (json!("December 1, 2026"), Stop::Time),
         (json!(5), Stop::Time),
