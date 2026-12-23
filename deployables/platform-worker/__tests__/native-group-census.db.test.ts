@@ -399,7 +399,10 @@ it.skipIf(!config)(
           await query(target, "SELECT inclusion_policy_id FROM catalog_product_content_inclusion_policies"),
         ).toEqual([{ inclusion_policy_id: "pol_random" }]);
         expect(
-          await query(target, "SELECT catalog_item_id, title, source_stream_version::int AS version FROM catalog_admin_catalog_item_list_pages"),
+          await query(
+            target,
+            "SELECT catalog_item_id, title, source_stream_version::int AS version FROM catalog_admin_catalog_item_list_pages",
+          ),
         ).toEqual([{ catalog_item_id: "ci_container", title: "After", version: 2 }]);
         // The copied facts are the stored ones, positions and microseconds included.
         const facts =
@@ -407,10 +410,7 @@ it.skipIf(!config)(
         await query(sourceAdmin, "ALTER TABLE event_store_events NO FORCE ROW LEVEL SECURITY");
         expect(await query(target, facts)).toEqual((await source.query(facts)).rows);
         expect(
-          await query(
-            target,
-            "SELECT stream_id, current_version::int AS version FROM event_store_streams ORDER BY 1",
-          ),
+          await query(target, "SELECT stream_id, current_version::int AS version FROM event_store_streams ORDER BY 1"),
         ).toEqual([
           { stream_id: "catalog.item-ci_container", version: 2 },
           { stream_id: "catalog.product-contents-ci_container", version: 1 },

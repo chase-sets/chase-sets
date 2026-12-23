@@ -119,9 +119,9 @@ describe("parseBinaryReport", () => {
 
   it("refuses a history entry other than a distinct stream prefix and its event count", () => {
     const groups = [entry("allocation"), entry("hold")];
-    expect(() =>
-      parseBinaryReport(JSON.stringify({ target: "inventory", groups, reference: [] }), plan),
-    ).toThrow("unexpected report");
+    expect(() => parseBinaryReport(JSON.stringify({ target: "inventory", groups, reference: [] }), plan)).toThrow(
+      "unexpected report",
+    );
     for (const bad of [
       [{ streams: "inventory.item-inv_1", events: 1 }],
       [{ streams: "inventory.item", events: 1 }],

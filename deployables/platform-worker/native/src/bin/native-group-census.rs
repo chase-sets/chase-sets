@@ -44,9 +44,14 @@ const REFERENCE: &[(&str, &[&str])] = &[(
 /// store starts empty, so the census copies them from the (read-only) source
 /// context, which is also the target context, before it rebuilds any group.
 const HISTORY: &[(&str, &[&str])] = &[
-    ("admin-item", &["catalog.item-", "catalog.reference-record-"]),
+    (
+        "admin-item",
+        &["catalog.item-", "catalog.reference-record-"],
+    ),
     ("product-contents", &["catalog.product-contents-"]),
     ("ebay-setup", &["channels.connection-"]),
+    // Its offers' streams and their policies' (marketplace.offer-policy-).
+    ("offer", &["marketplace.offer-"]),
     (
         "channel-record",
         &["fulfillment.channel-fulfillment-record-"],
@@ -336,7 +341,9 @@ async fn census(input: Value) -> Option<Value> {
         entry.insert("processed".into(), json!(processed));
         results.push(Value::Object(entry));
     }
-    Some(json!({"target": target_context, "groups": results, "reference": copied, "history": histories}))
+    Some(
+        json!({"target": target_context, "groups": results, "reference": copied, "history": histories}),
+    )
 }
 
 #[cfg(test)]
