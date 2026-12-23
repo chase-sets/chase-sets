@@ -527,7 +527,8 @@ Managed Postgres user passwords are not GitHub secrets. DigitalOcean owns them, 
 1. Confirm that no Platform Deploy is running for the environment and that you hold approval for this rotation.
 2. Reset each user with `doctl databases user reset`. Discard its output: it contains the new password.
 3. Run Platform Deploy. Its plan reads the new passwords and `Apply <environment> Kubernetes runtime secrets` writes them to the Secret.
-4. If Agent Grant revocation is active in the environment, the first deploy stops at `Deploy <environment> Kubernetes release` with `revocation_status_database_auth_failed` or `revocation_status_database_connection_failed`. `prepare` reads its status through a running API pod, and that pod still has the old password. The refusal is correct; do not bypass it. After the Secret step has succeeded, restart the API and worker so they read the new Secret:
+4. If Agent Grant revocation is active in the environment, this deploy stops at `Deploy <environment> Kubernetes release` with `revocation_status_database_auth_failed` or `revocation_status_database_connection_failed`. `prepare` reads its status through a running API pod, and that pod still has the old password. The refusal is correct; do not bypass it.
+5. Once the Secret step has succeeded, restart the API and worker, even when the deploy succeeded. A deploy that reuses the running image can leave the worker's pods, and their old passwords, in place.
 
    ```bash
    kubectl --namespace chase-sets-platform rollout restart \
@@ -539,8 +540,17 @@ Managed Postgres user passwords are not GitHub secrets. DigitalOcean owns them, 
      deployment/chase-sets-platform-chase-sets-platform-platform-worker --timeout=10m
    ```
 
-   When `STAGING_ARGO_ROLLOUTS_ENABLED` or `PRODUCTION_ARGO_ROLLOUTS_ENABLED` is `true`, that environment's API is a Rollout: restart it with `kubectl argo rollouts restart` instead. Then rerun the failed jobs once, or let a newer automatic release deploy.
-5. Verify that the API and worker pods started after the Secret changed, and that smoke passed.
+   When `STAGING_ARGO_ROLLOUTS_ENABLED` or `PRODUCTION_ARGO_ROLLOUTS_ENABLED` is `true`, that environment's API is a Rollout, not a Deployment. Leave it out of the commands above and use:
+
+   ```bash
+   kubectl argo rollouts --namespace chase-sets-platform restart \
+     chase-sets-platform-chase-sets-platform-platform-api
+   kubectl argo rollouts --namespace chase-sets-platform status \
+     chase-sets-platform-chase-sets-platform-platform-api --timeout 10m
+   ```
+
+6. If the deploy stopped at step 4, rerun its failed jobs once, or let a newer automatic release deploy.
+7. Verify that every API and worker pod started after the Secret changed, and that smoke passed.
 
 A restore-point fork copies the passwords its source had when it was created. After a rotation, the database recovery bridge above cannot reuse the runtime Secret's passwords with an older fork, or with a fork whose own users were reset.
 
