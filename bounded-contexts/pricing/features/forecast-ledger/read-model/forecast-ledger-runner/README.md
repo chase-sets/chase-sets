@@ -72,7 +72,7 @@ It differs from the incumbent in these ways:
   scope rolls back and the next pass grades it.
 - The incumbent takes the lock only while it replaces the grades.
 - An entry with a forecast that has no text `model`, or a `medianSellDays` that
-  is neither a number nor absent, fails its scope before it writes anything. The
+  is neither a number, null nor absent, fails its scope before it writes anything. The
   incumbent can record a fact for one without a model and then fail on the cache.
   No Forecast Kind writes either. Before cutover, count such entries priced within
   the window.

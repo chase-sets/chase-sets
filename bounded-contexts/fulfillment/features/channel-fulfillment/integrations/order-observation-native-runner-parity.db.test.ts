@@ -32,7 +32,7 @@ import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-se
 import { defaultPostagePolicy, type PostagePolicy, type ProductMeasureSnapshot } from "@chase-sets/product-measures";
 import { module as fulfillment } from "../../../index";
 import { channelFulfillmentRecordId } from "../domain/record";
-import { accepted, largeObservation } from "../tests/fixtures";
+import { accepted, largeObservation, unlinkedLine } from "../tests/fixtures";
 
 const name = "fulfillment_order_observation_runner_parity";
 const projectionName = "fulfillment-channel-observation-subscription";
@@ -1035,6 +1035,25 @@ it.skipIf(!config)(
         expect(await recorded("s3")).toEqual(["s3 created 1", "s3 cancelled 2"]);
         console.info("s: a status before its order, and every read that fails, stalls");
 
+        // Cards that are not linked to stock: beside one that is, alone, and
+        // one whose size nobody knows.
+        await accept("u-mixed", { ...small, lines: [line("card", 2), unlinkedLine()] });
+        await accept("u-only", { ...small, lines: [unlinkedLine()] });
+        await accept("u-unsized", { ...small, lines: [unlinkedLine({ condition: "Unopened", singleCard: false })] });
+        note("u", await probe());
+        await ts();
+        await parity();
+        const unlinked = ["u-mixed", "u-only", "u-unsized"].map(async (id) => {
+          const { packagePlan, exceptions } = await created(id);
+          return [id, packagePlan.packages[0]?.mailpieceClass].concat(exceptions).join(" ");
+        });
+        expect(await Promise.all(unlinked)).toEqual([
+          "u-mixed letter",
+          "u-only letter",
+          "u-unsized  missing-product-measures",
+        ]);
+        console.info("u: cards that are not linked to stock");
+
         // What the handler throws, each on its own stream: a line with no sale
         // key (deferring a later status), lines that are text, and a record
         // whose versions have a gap. Order k moves on.
@@ -1144,8 +1163,9 @@ it.skipIf(!config)(
         "s-list=page refused",
         "s-list-incumbent=stalled",
         "s-listed=applied 48 1",
-        "d-ready=applied 50 2",
-        "d=applied 55 5",
+        "u=applied 51 3",
+        "d-ready=applied 53 2",
+        "d=applied 58 5",
         'd-blocked=[["q1",1],["q2",0],["q3",0]]',
         "d-retry=still blocked",
         "d-retry-incumbent=still-blocked",

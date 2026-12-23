@@ -11,6 +11,7 @@ import { deriveClaimedOperationOutcomes } from "../../tcgplayer-csv/domain/lifec
 import { connectorPolicyDefaults } from "../domain/policy";
 import { prepareConnectorBoundSettlement, failConnectorSettlementAt } from "./settlement-test-support";
 import { createOutboundSyncRuntime } from "../../outbound-sync/api/runtime";
+import { enqueueTrackingWriteBack } from "../../outbound-sync/api/tracking-writeback";
 import { mutatedOutboundRuntime } from "../../outbound-sync/tests/runtime-mutation-support";
 import { createTcgplayerClaimedReservationRunSettlementPort } from "../../tcgplayer-csv/integrations/outbound-sync-settlement";
 import { createChannelListingPublicationOutcomeRecorder } from "../../outbound-sync/integrations/listing-composition";
@@ -241,6 +242,72 @@ describeDb("connector-feed-round-trip / connector-feed-lease-redelivery / connec
     vi.setSystemTime(Date.now() + 1);
     expect(granted(await replacementBegin())).toBe(freshNonce);
   });
+  it("opens the sending window for tracking and letter updates, and lets others go before one that has to wait", async () => {
+    const order = (reference: string) => ({
+      version: 1 as const,
+      connectionId: target.connectionId,
+      packageId: `package_${reference}`,
+      recordId: `record_${reference}`,
+      externalOrderReference: reference,
+      providerKey: "tcgplayer" as const,
+      labelReference: `label_${reference}`,
+      attemptKey: `attempt_${reference}`,
+      shippedMessage: null,
+    });
+    const at = Date.now() - 1_000;
+    for (const [index, payload] of [
+      {
+        ...order("tracked"),
+        kind: "tracking-writeback" as const,
+        carrier: "USPS" as const,
+        trackingIdentifier: "940011",
+        publicUrl: null,
+      },
+      { ...order("letter"), kind: "ship-without-tracking" as const },
+    ].entries())
+      await enqueueTrackingWriteBack(h.db, {
+        tenantId: transportContext.tenantId,
+        sellerAccountId: target.accountId,
+        payload,
+        at: new Date(at + index).toISOString(),
+      });
+    const orders: string[] = [];
+    for (let turn = 0; turn < 3; turn++) {
+      const claimed = await h.request("claim", {
+        capabilities: ["tcgplayer-tracking-writeback", "tcgplayer-ship-without-tracking"],
+      });
+      const { reservation } = (await claimed.json()) as Awaited<ReturnType<ConnectorTransportServices["claim"]>>;
+      const operation = reservation?.operations[0];
+      if (!reservation || !operation || !("recordId" in operation)) throw new Error("missing-write-back");
+      orders.push(operation.externalOrderReference);
+      const nonce = crypto.randomUUID();
+      const window = async (phase: "begin" | "complete") =>
+        (
+          await h.request("claim", { providerWindow: { phase, nonce, reservationId: reservation.reservationId } })
+        ).headers.get("X-Channel-Provider-Window");
+      expect(await window("begin")).toBe(nonce);
+      expect(await window("complete")).toBe(nonce);
+      const { operationKind, operationId, attemptId, claimGeneration, recordId, payloadDigest } = operation;
+      const reported = await h.request("report", {
+        reservationId: reservation.reservationId,
+        outcomes: [
+          {
+            operationKind,
+            operationId,
+            attemptId,
+            claimGeneration,
+            recordId,
+            payloadDigest,
+            outcome: { kind: "not-attempted", reason: "detail-unavailable" },
+          },
+        ],
+      });
+      expect(reported.status).toBe(200);
+      vi.setSystemTime(Date.now() + 10_000);
+    }
+    expect(orders).toEqual(["tracked", "letter", "tracked"]);
+  });
+
   async function stagedBasis() {
     await h.db.query(
       `INSERT INTO channels_listing_publication_facts

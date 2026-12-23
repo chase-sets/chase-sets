@@ -704,6 +704,7 @@ jobs:
         run: node scripts/playwright-chromium-install.mjs
 
       - name: Run the spec's synthetic tests
+        id: specs
         timeout-minutes: 15
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/catalog-uat-playwright
@@ -714,6 +715,15 @@ jobs:
           set -euo pipefail
           unset CATALOG_STAGING_PROVIDER_UAT CATALOG_STAGING_PROVIDER_UAT_SCOPE CATALOG_PREVIEW_PROBE_TRACE_CONTROL
           pnpm exec playwright test deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts --project=admin-web-chromium
+
+      - name: Publish Playwright flake report
+        if: ${{ !cancelled() && steps.specs.outcome != 'skipped' }}
+        # Advisory telemetry: an artifact service error must not fail a passing required job.
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/publish-playwright-flake-report
+        with:
+          lane: catalog-uat-synthetic
 
   # marketplace-web's kept browser specs against the Corten pilot's marketplace, which serves
   # production: the seeded browser sandbox with the pilot's binary behind an ingress on the marketplace
@@ -813,7 +823,16 @@ jobs:
             deployables/corten-pilot/e2e/search-scroll-restoration.spec.ts \
             --project=marketplace-chromium --project=marketplace-mobile
 
-      # The job uploads no Playwright artifacts (scripts/playwright-artifact-upload-fence.mjs), so a
+      - name: Publish Playwright flake report
+        if: ${{ !cancelled() && steps.specs.outcome != 'skipped' }}
+        # Advisory telemetry: an artifact service error must not fail a passing required job.
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/publish-playwright-flake-report
+        with:
+          lane: corten-marketplace
+
+      # The job uploads no raw Playwright artifacts (scripts/playwright-artifact-upload-fence.mjs), so a
       # failed run prints each failed test's page snapshot instead: what the pilot drew, by role and text.
       - name: Print the failed tests' page snapshots
         if: failure() && steps.specs.outcome == 'failure'
@@ -948,7 +967,16 @@ jobs:
             deployables/corten-pilot/e2e/admin/support-requests.spec.ts \
             --project=admin-web-chromium --project=admin-web-tablet --shard=${{ matrix.shard }}/3
 
-      # The job uploads no Playwright artifacts (scripts/playwright-artifact-upload-fence.mjs), so a
+      - name: Publish Playwright flake report
+        if: ${{ !cancelled() && steps.specs.outcome != 'skipped' }}
+        # Advisory telemetry: an artifact service error must not fail a passing required job.
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/publish-playwright-flake-report
+        with:
+          lane: corten-admin-${{ matrix.shard }}
+
+      # The job uploads no raw Playwright artifacts (scripts/playwright-artifact-upload-fence.mjs), so a
       # failed run prints each failed test's page snapshot instead: what the pilot drew, by role and text.
       - name: Print the failed tests' page snapshots
         if: failure() && steps.specs.outcome == 'failure'
@@ -1054,7 +1082,16 @@ jobs:
             deployables/corten-pilot/e2e/public/public-shell-gutter.spec.ts \
             --project=public-web-chromium
 
-      # The job uploads no Playwright artifacts (scripts/playwright-artifact-upload-fence.mjs), so a
+      - name: Publish Playwright flake report
+        if: ${{ !cancelled() && steps.specs.outcome != 'skipped' }}
+        # Advisory telemetry: an artifact service error must not fail a passing required job.
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/publish-playwright-flake-report
+        with:
+          lane: corten-public
+
+      # The job uploads no raw Playwright artifacts (scripts/playwright-artifact-upload-fence.mjs), so a
       # failed run prints each failed test's page snapshot instead: what the pilot drew, by role and text.
       - name: Print the failed tests' page snapshots
         if: failure() && steps.specs.outcome == 'failure'
@@ -1166,18 +1203,14 @@ jobs:
           set -o pipefail
           pnpm run test:e2e:suite "${{ matrix.suite_batch }}" 2>&1 | tee "${RUNNER_TEMP}/responsive-evidence-producer.log"
 
-      - name: Ensure Playwright flake report
-        if: ${{ always() && !cancelled() && steps.e2e-producer.outcome != 'skipped' }}
-        run: node scripts/ensure-playwright-flake-report.mjs
-
-      - name: Upload Playwright flake report
-        if: ${{ always() && !cancelled() && steps.e2e-producer.outcome != 'skipped' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - name: Publish Playwright flake report
+        if: ${{ !cancelled() && steps.e2e-producer.outcome != 'skipped' }}
+        # Advisory telemetry: an artifact service error must not fail a passing required job.
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/publish-playwright-flake-report
         with:
-          name: playwright-flake-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
-          path: artifacts/playwright-flake/report.json
-          if-no-files-found: error
-          retention-days: 14
+          lane: e2e-${{ strategy.job-index }}
 
       - name: Prepare sanitized operator extension evidence
         id: operator-evidence
