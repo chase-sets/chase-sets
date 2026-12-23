@@ -217,7 +217,12 @@ export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
   {
     migrationId: "20261228_channels_tcgplayer_listing_sku_keys",
     description: "Read the SKU from the listing keys TCGplayer exports use, and index the links by it again.",
-    statements: [decoder, "DROP INDEX CONCURRENTLY IF EXISTS channel_tcgplayer_sku_idx", concurrentSkuIndex],
+    statements: [
+      "SET LOCAL lock_timeout = '5s'",
+      decoder,
+      "DROP INDEX CONCURRENTLY IF EXISTS channel_tcgplayer_sku_idx",
+      concurrentSkuIndex,
+    ],
   },
   {
     migrationId: "20261229_channels_order_sale_targets",
