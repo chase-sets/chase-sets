@@ -20,6 +20,10 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-xl);
 }
+/* A bordered role insets its contents. No specificity, so a screen that sets its own padding wins. */
+:where(.editorial, .spotlight, .process) {
+  padding: clamp(var(--space-3), 2.5vw, var(--space-5));
+}
 .editorial {
   background:
     radial-gradient(circle at 100% 0, color-mix(in srgb, var(--color-primary) 15%, transparent), transparent 42%),

@@ -14,7 +14,7 @@ use corten::{
     prelude::*,
 };
 
-use super::account_home_page::humanized;
+use super::{account_home_page::humanized, stripe_paper::StripePaper};
 use crate::{
     api::{PaymentMethod, SetupSession},
     app::url,
@@ -233,7 +233,7 @@ pub fn PaymentSetup<'a>(t: PaymentMethodsMsg, setup: &'a SetupSession) -> impl R
                 <p>{t.manage_payment_methods()}</p>
                 match stripe {
                     Some((secret, key)) => {
-                        <div class={Provider} aria-busy="true">
+                        <div class={(Provider, StripePaper {})} data-theme="light" aria-busy="true">
                             <div ref={skeleton} class={Skeleton} aria-hidden="true"></div>
                             <div
                                 ref={fields}

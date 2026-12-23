@@ -41,7 +41,15 @@ belongs to a badge or alert.
 
 The `spotlight` role is a dark foil field in both color modes. Its background, card, foreground,
 and border use the canonical `spotlight-*` tokens exported to Corten; consumers must not substitute
-page-local hex values for this role.
+page-local hex values for this role. In Corten its element also carries `data-theme="dark"`, so a
+card, field, or banner inside it reads the dark palette; `check:corten-paint-drift` fails without it.
+Work screens (payment, pricing, imports) do not use a spotlight. The step a person acts on there is
+`elevated`, and a running or reviewed operation is `process`.
+
+A role with a border insets its contents: Corten's `editorial`, `spotlight`, and `process` bring their
+own padding, which a screen may replace but not remove. Put a form or a status straight on the surface
+instead of in a second bordered card. A section that only groups its own cards or a table is `flush`;
+`tinted` is for a short grouping that sets its own padding.
 
 ## Typography And Data
 

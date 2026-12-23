@@ -1,0 +1,10 @@
+/* Stripe draws its fields for a light page and paints no background of its own. This is that page,
+   in both color modes; the element's `data-theme="light"` gives the skeleton the light palette. */
+.paper {
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  color-scheme: light;
+}

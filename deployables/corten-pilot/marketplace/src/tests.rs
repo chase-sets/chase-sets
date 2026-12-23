@@ -3571,7 +3571,8 @@ async fn a_cold_navigation_keeps_the_same_authenticated_shell_as_a_personalized_
     assert!(list_calls(&pilot, "/api/identity/preferences").is_empty());
     let (status, _, html) = pilot.send(get("/search", Some(member))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains(r#"data-theme="dark""#));
+    // The root's: the hero is dark in either theme.
+    assert!(html.starts_with(r#"<!DOCTYPE html><html lang="en" data-theme="dark""#));
     let key = html.split_once(r#"name="corten-shell" content=""#).unwrap().1.split('"').next().unwrap();
     assert_eq!(headers["corten-shell"], key);
 }
@@ -15963,7 +15964,8 @@ async fn the_inventory_list_shows_each_item_and_data_clients_get_the_screen() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(INVENTORY_SCREEN, Some("seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains(r#"surface__tinted" data-elevation-role="furniture">"#), "{html}");
+    assert!(html.contains(r#"surface__process" aria-labelledby="create-item-title""#), "{html}");
+    assert!(html.contains(r#"surface__flush" aria-labelledby="inventory-items-title""#), "{html}");
     assert!(!html.contains(r#"data-elevation-role="entity""#), "the list is a workbench: {html}");
     let page = text(&html);
     for shown in ["Charizard", "English", "Base Set 4/102", "Near Mint", "$4.25", "5.00 (currency not recorded)", "Main shelf"] {
