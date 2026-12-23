@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, wr
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 import { resolveMergeGateStripeKeyMode } from "./merge-gate-verification.mjs";
 import { assertStripeTestKey } from "./provider-webhook-lifecycle.mjs";
 import { validatesSecretValue } from "./staging-refresh-preflight.mjs";
@@ -559,9 +560,7 @@ describe("seven-root tracked inventory and closed partition", () => {
       "scripts/staging-refresh-preflight.mjs": 'isUnrestrictedStripeSecretKeyForMode(value, "test")',
       "scripts/provider-webhook-lifecycle.mjs": "isStripeTestServerKey(input.stripeApiKey)",
       "scripts/merge-gate-verification.mjs": "resolveMergeGateStripeKeyMode(value)",
-      ".github/workflows/platform-pr.yml": "node scripts/stripe-key-mode.mjs require-unrestricted-pair --mode test",
-      ".github/workflows/platform-production.yml":
-        "node scripts/stripe-key-mode.mjs require-unrestricted-pair --mode live",
+      "scripts/deployment-configuration.mjs": "runStripeKeyModeCli(",
     };
     for (const [file, snippet] of Object.entries(consumers)) {
       expect(readFileSync(path.join(REPOSITORY_ROOT, ...file.split("/")), "utf8"), file).toContain(snippet);
@@ -703,61 +702,36 @@ describe("seven-root tracked inventory and closed partition", () => {
 });
 
 describe("workflow and footprint preservation", () => {
-  const workflowSurfaces = Object.freeze([
-    {
-      file: ".github/workflows/platform-pr.yml",
-      name: "preview-test-mode",
-      command:
-        "          if ! node scripts/stripe-key-mode.mjs require-unrestricted-pair --mode test --secret-var TF_VAR_stripe_secret_key --publishable-var TF_VAR_stripe_publishable_key; then",
-      message:
-        '            echo "Preview deployments require Stripe test-mode keys. Use staging for complete Stripe-delivered webhook proof and production only for approved live proof." >&2',
-      withdrawn:
-        '          if [[ "${TF_VAR_stripe_secret_key}" != sk_test* || "${TF_VAR_stripe_publishable_key}" != pk_test* ]]; then',
-    },
-    {
-      file: ".github/workflows/platform-production.yml",
-      name: "staging-test-mode",
-      command:
-        "          if ! node scripts/stripe-key-mode.mjs require-unrestricted-pair --mode test --secret-var TF_VAR_stripe_secret_key --publishable-var TF_VAR_stripe_publishable_key; then",
-      message:
-        '            echo "Staging requires dedicated Stripe test-mode keys; production live-mode keys must not be used in the staging GitHub Environment." >&2',
-      withdrawn:
-        '          if [[ "${TF_VAR_stripe_secret_key}" != sk_test* || "${TF_VAR_stripe_publishable_key}" != pk_test* ]]; then',
-    },
-    {
-      file: ".github/workflows/platform-production.yml",
-      name: "production-live-mode",
-      command:
-        "            if ! node scripts/stripe-key-mode.mjs require-unrestricted-pair --mode live --secret-var TF_VAR_stripe_secret_key --publishable-var TF_VAR_stripe_publishable_key; then",
-      message: '              echo "Production proof/public platform deployment requires Stripe live-mode keys." >&2',
-      withdrawn:
-        '            if [[ "${TF_VAR_stripe_secret_key}" != sk_live* || "${TF_VAR_stripe_publishable_key}" != pk_live* ]]; then',
-    },
-  ]);
+  const workflowSurfaces = [
+    [".github/workflows/platform-pr.yml", "preview-deploy-smoke", "preview"],
+    [".github/workflows/platform-production.yml", "deploy-staging", "staging"],
+    [".github/workflows/platform-production.yml", "deploy-production", "production"],
+    [".github/workflows/platform-staging-reset.yml", "reset-staging", "staging"],
+  ];
 
-  function workflowSurfaceErrors(file, source) {
+  function workflowSurfaceErrors(steps, environment) {
     const errors = [];
-    for (const surface of workflowSurfaces.filter((entry) => entry.file === file)) {
-      const block = `${surface.command}\n${surface.message}\n${surface.command.slice(0, -surface.command.trimStart().length)}  exit 1\n${surface.command.slice(0, -surface.command.trimStart().length)}fi`;
-      if (source.split(block).length !== 2) errors.push(`missing-or-duplicate-classified-surface:${surface.name}`);
-      if (source.includes(surface.withdrawn)) errors.push(`withdrawn-prefix-glob:${surface.name}`);
-    }
+    const call = new RegExp(`scripts/deployment-configuration\\.mjs"? --environment ${environment}\\s*$`, "u");
+    const calls = steps.filter((step) => call.test(step.run ?? ""));
+    if (calls.length !== 1 || calls[0]["continue-on-error"]) errors.push("missing-or-duplicate-configuration-check");
+    if (steps.some((step) => d1Matches(step.run ?? ""))) errors.push("inline-key-prefix");
     return errors;
   }
 
-  for (const file of [".github/workflows/platform-pr.yml", ".github/workflows/platform-production.yml"]) {
-    it(`pins only the classified Stripe key-mode surfaces in ${file} and kills its withdrawn-glob mutant`, () => {
-      const source = readFileSync(path.join(REPOSITORY_ROOT, ...file.split("/")), "utf8");
-      expect(workflowSurfaceErrors(file, source)).toEqual([]);
-      for (const surface of workflowSurfaces.filter((entry) => entry.file === file)) {
-        const mutant = source.replace(surface.command, surface.withdrawn);
-        expect(workflowSurfaceErrors(file, mutant), surface.name).toEqual([
-          `missing-or-duplicate-classified-surface:${surface.name}`,
-          `withdrawn-prefix-glob:${surface.name}`,
-        ]);
-      }
-    });
-  }
+  it.each(workflowSurfaces)("admits Stripe keys in %s %s only through the shared checker", (file, job, environment) => {
+    const { steps } = parse(readFileSync(path.join(REPOSITORY_ROOT, ...file.split("/")), "utf8")).jobs[job];
+    expect(workflowSurfaceErrors(steps, environment)).toEqual([]);
+    const withdrawnGlob = { run: '[[ "$TF_VAR_stripe_secret_key" != sk_test* ]]' };
+    expect(workflowSurfaceErrors([...steps, withdrawnGlob], environment)).toEqual(["inline-key-prefix"]);
+    const isCheck = (step) => step.run?.includes("deployment-configuration.mjs");
+    for (const mutant of [
+      steps.filter((step) => !isCheck(step)),
+      steps.map((step) => (isCheck(step) ? { ...step, "continue-on-error": true } : step)),
+      steps.map((step) => (isCheck(step) ? { ...step, run: `${step.run.trimEnd()} || true` } : step)),
+    ]) {
+      expect(workflowSurfaceErrors(mutant, environment)).toEqual(["missing-or-duplicate-configuration-check"]);
+    }
+  });
 
   it("keeps the declaration widened and literal-free with only its sanctioned exports", () => {
     const declaration = readFileSync(path.join(REPOSITORY_ROOT, "scripts/stripe-key-mode.d.mts"), "utf8");

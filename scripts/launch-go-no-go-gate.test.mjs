@@ -38,7 +38,7 @@ it("registers Wallet Funding approval and its paired reference in the production
   expect(REQUIRED_PRODUCTION_APPROVAL_CATEGORIES).toContain("PRODUCTION_WALLET_FUNDING_APPROVED");
   const workflow = readFileSync(path.join(repoRoot, ".github/workflows/platform-production.yml"), "utf8");
   expect(workflow).toContain("vars.PRODUCTION_WALLET_FUNDING_REFERENCE");
-  expect(workflow).toContain("Production marketplace promotion requires approved Wallet Funding evidence.");
+  expect(workflow).toContain('scripts/deployment-configuration.mjs" --environment production');
 });
 const validCommit = "a".repeat(40);
 const SYNTHETIC_PACKET_SHA256 = `sha256:${"a".repeat(64)}`;
