@@ -5800,6 +5800,7 @@ jobs:
         )
       )
     permissions:
+      actions: read
       contents: read
       issues: write
     steps:
@@ -5834,8 +5835,14 @@ jobs:
           SUPERSEDED_BY_COMMIT: ${{ needs.deploy-staging.outputs.superseded_by_commit || '' }}
         run: |
           set -euo pipefail
+          jobs_path="${RUNNER_TEMP}/deploy-jobs.jsonl"
+          gh api --paginate \
+            "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100" \
+            --jq '.jobs[] | {name, conclusion, steps: [.steps[]? | {name, conclusion}]}' > "$jobs_path" ||
+            echo "::warning title=Failed step not read::The incident falls back to the diagnostics."
           node ./scripts/platform-deploy-incident.mjs \
             --command classify-run \
+            --jobs "$jobs_path" \
             --format github-output >> "$GITHUB_OUTPUT"
 
       - name: Create, update, or resolve incident issue

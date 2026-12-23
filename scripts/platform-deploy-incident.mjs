@@ -162,6 +162,38 @@ export function redactDeployDiagnosticText(value) {
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/gi, "[REDACTED_PRIVATE_KEY]");
 }
 
+// Deploy Staging steps that verify a release already running on staging. A failure here says the
+// release or its evidence was refused, not that staging could not be deployed.
+export const STAGING_VERIFICATION_STEPS = Object.freeze([
+  "Smoke check",
+  "Staging Stripe money smoke",
+  "Await staging projection convergence",
+  "Staging Buy Now freshness probes",
+  "Staging account-cart freshness canary",
+]);
+
+/**
+ * Names the first step that failed in a run's jobs, or null when the jobs do not show one. Later
+ * failed steps are usually evidence uploads that fail because the first one did.
+ */
+export function firstFailedDeployStep(jobs) {
+  const ended = (conclusion) => (jobs ?? []).find((job) => job?.name && job.conclusion === conclusion);
+  const job = ended("failure") ?? ended("cancelled");
+  const step = job?.steps?.find(({ conclusion }) => conclusion === job.conclusion);
+  return step?.name ? { job: job.name, step: step.name } : null;
+}
+
+function readDeployJobs(path) {
+  try {
+    return readFileSync(path, "utf8")
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+  } catch {
+    return [];
+  }
+}
+
 function boundedProviderReason(value) {
   const redacted = redactDeployDiagnosticText(value).replace(/\s+/g, " ").trim();
   return redacted.length <= MAX_PROVIDER_REASON_LENGTH
@@ -556,6 +588,7 @@ export function parsePlatformDeployIncidentOptions(argv, env = process.env) {
     format: readOption(argv, "--format") ?? readEnv("PLATFORM_DEPLOY_INCIDENT_FORMAT", env) ?? "json",
     diagnosticsPaths: readRepeatedOptions(argv, "--diagnostics"),
     classificationPhase: readOption(argv, "--phase") ?? readEnv("DEPLOY_ROOT_CAUSE_PHASE", env) ?? "",
+    jobsPath: readOption(argv, "--jobs") ?? "",
     cortenAdmissionRegistry: readOption(argv, "--corten-admission-registry"),
     outPath: readOption(argv, "--out") ?? readEnv("DEPLOY_ROOT_CAUSE_OUT", env) ?? "",
     githubSummary: readOption(argv, "--github-summary") ?? readEnv("GITHUB_STEP_SUMMARY", env) ?? "",
@@ -630,6 +663,18 @@ function classifyCortenImageAdmission(diagnostics, registry) {
   return rootCauseFromCode("unknown", { affectedComponent: "corten-images", rootCausePhase: "corten-image-admission" });
 }
 
+// Diagnostics that match no known cause say little about what failed, and their text differs on every
+// run. The failed step does say it, and it stays the same, so repeats share one incident.
+function rootCauseFromFailedStep({ job, step }) {
+  const verification = job === "Deploy Staging" && STAGING_VERIFICATION_STEPS.includes(step);
+  return rootCauseFromCode(verification ? "blocking-staging-verification" : "unknown", {
+    affectedComponent: job,
+    rootCausePhase: step,
+    rootCauseSummary: `${job} failed at "${step}".`,
+    providerReason: `${job} failed at "${step}".`,
+  });
+}
+
 export function classifyPlatformDeployRun(input = {}) {
   const successfulPrerequisites = [
     input.resolveReleaseResult,
@@ -679,6 +724,9 @@ export function classifyPlatformDeployRun(input = {}) {
     });
   } else {
     rootCause = rootCauseFromCode("unknown", input);
+  }
+  if (rootCause.rootCauseCode === "unknown" && rootCause.affectedComponent !== "corten-images" && input.failedStep) {
+    rootCause = rootCauseFromFailedStep(input.failedStep);
   }
 
   return {
@@ -796,7 +844,8 @@ async function runCli() {
     return;
   }
   if (options.command === "classify-run") {
-    writeResult(classifyPlatformDeployRun(options), options.format);
+    const failedStep = options.jobsPath ? firstFailedDeployStep(readDeployJobs(options.jobsPath)) : null;
+    writeResult(classifyPlatformDeployRun({ ...options, failedStep }), options.format);
     return;
   }
   if (options.command === "classify-issue") {
