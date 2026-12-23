@@ -149,7 +149,7 @@ export async function captureResponsiveEvidence(input: {
   claimId: string;
   /** Optional exact route when a fixture selects a generated query value. */
   routePath?: string;
-  /** The rendered state represented by this capture. */
+  /** Declared by the caller. `ready` is the default because every claim requires a populated target. */
   state?: "loading" | "ready" | "empty" | "error";
 }): Promise<void> {
   const claim = findClaim(input.claimId);
@@ -179,32 +179,33 @@ export async function captureResponsiveEvidence(input: {
     }
 
     const artifactPaths = responsiveEvidenceArtifactPaths(input.testInfo, claim.id);
+    // The computed color scheme is what was painted. An attribute that disagrees with it (a
+    // stylesheet that did not load) fails the claim before anything is written. Forced colors
+    // replace the page's scheme with the system's, so there the attribute has no say.
+    const visualState = await input.page.evaluate(() => {
+      const root = document.documentElement;
+      const schemes = getComputedStyle(root).colorScheme.split(/\s+/);
+      const [light, dark] = [schemes.includes("light"), schemes.includes("dark")];
+      const prefersDark = matchMedia("(prefers-color-scheme: dark)").matches;
+      const theme = dark && (!light || prefersDark) ? "dark" : "light";
+      const attribute = root.getAttribute("data-theme");
+      const forced = matchMedia("(forced-colors: active)").matches;
+      return {
+        theme,
+        conflict: !forced && attribute !== null && attribute !== theme ? attribute : null,
+        motion: matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduce" : "no-preference",
+        forcedColors: forced ? "active" : "none",
+      };
+    });
+    if (visualState.conflict !== null) {
+      throw new Error(
+        `Responsive evidence claim '${claim.id}' declares data-theme '${visualState.conflict}' but rendered ${visualState.theme}.`,
+      );
+    }
     await mkdir(path.dirname(artifactPaths.screenshot), { recursive: true });
     await input.page.screenshot({ path: artifactPaths.screenshot, fullPage: true });
     const screenshotSha256 = await fileSha256(artifactPaths.screenshot);
     const configPath = path.resolve(process.cwd(), "playwright.config.ts");
-    const visualState = await input.page.evaluate(() => {
-      const root = document.documentElement;
-      const explicitTheme = root.getAttribute("data-theme");
-      const colorScheme = getComputedStyle(root).colorScheme;
-      const theme = ["light", "dark"].includes(explicitTheme ?? "")
-        ? explicitTheme
-        : colorScheme.includes("dark")
-          ? "dark"
-          : colorScheme.includes("light")
-            ? "light"
-            : matchMedia("(prefers-color-scheme: dark)").matches
-              ? "dark"
-              : "light";
-      return {
-        theme,
-        motion: matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduce" : "no-preference",
-        forcedColors: matchMedia("(forced-colors: active)").matches ? "active" : "none",
-      };
-    });
-    if (!visualState.theme || !["light", "dark"].includes(visualState.theme)) {
-      throw new Error(`Responsive evidence claim '${claim.id}' rendered without a light or dark theme.`);
-    }
 
     const runtimeEntry = {
       contract: "responsive-evidence-runtime",

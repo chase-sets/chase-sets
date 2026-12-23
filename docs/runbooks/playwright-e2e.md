@@ -60,10 +60,11 @@ the exact route, requires one visible target with populated target-relative
 children, executes the registered layout measurements, and writes paired
 screenshot and runtime-manifest attachments. The closed runtime manifest binds
 the exact claim, route, fixture, viewport, visual dimensions, target, screenshot path/digest,
-source-claim digest, and Playwright-config digest. Visual dimensions are explicit: `theme` is
-`light` or `dark`, `motion` is `reduce` or `no-preference`, `forcedColors` is `none` or
-`active`, and `state` is one of `loading`, `ready`, `empty`, or `error`. A manifest that omits
-or invents a dimension is rejected before publication. It does not declare a trace
+source-claim digest, and Playwright-config digest. `theme` (`light` or `dark`), `motion` (`reduce`
+or `no-preference`) and `forcedColors` (`none` or `active`) are read from the rendered page. `state`
+(`loading`, `ready`, `empty` or `error`) is declared by the caller and defaults to `ready`; nothing
+checks it against the page beyond the claim's populated target. A manifest that omits a dimension
+or uses a value outside these lists is rejected before publication. It does not declare a trace
 unless the configured successful run produces and binds one.
 
 The structure check applies only to manifest-designated claims. It rejects

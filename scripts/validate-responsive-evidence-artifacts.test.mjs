@@ -116,6 +116,17 @@ describe("responsive evidence artifact validation", () => {
     expect(result.violations).toContainEqual(expect.stringContaining(message));
   });
 
+  it("rejects a manifest without its visual dimensions", async () => {
+    const root = await fixture();
+    await mutateRuntime(root, (runtime) => {
+      delete runtime.visual;
+    });
+
+    const result = await validateResponsiveEvidenceArtifacts({ repoRoot: root, expectedClaimIds: ["claim"] });
+
+    expect(result.violations).toContainEqual(expect.stringContaining("missing or unknown top-level fields"));
+  });
+
   it("rejects a nested unknown field, including a fictitious zero-trace binding", async () => {
     const root = await fixture();
     await mutateRuntime(root, (runtime) => {

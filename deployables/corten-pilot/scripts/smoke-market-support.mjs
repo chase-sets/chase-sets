@@ -197,7 +197,7 @@ for (const viewport of [
   { name: "phone", width: 390, height: 844 },
   { name: "tablet", width: 768, height: 1024 },
 ]) {
-  const { ctx, page, problems } = await context(true, viewport);
+  const { ctx, page, problems } = await context(true, viewport, { theme: "light" });
   await page.goto(`${base}/account/support/${cases[0]}`);
   await page.waitForFunction(() => /** @type {any} */ (window).__hydratedAt > 0);
   if (viewport.width < 600) await inspectPhone(page, problems, viewport.name);
@@ -268,7 +268,7 @@ for (const theme of ["light", "dark"]) {
   }
 }
 {
-  const { ctx, page } = await context(true, { width: 1280, height: 900 });
+  const { ctx, page } = await context(true, { width: 1280, height: 900 }, { theme: "light" });
   await page.goto(`${base}/account/support/${cases[0]}`);
   await capture(page, "../../../artifacts/corten-pilot/support-1280.png", {
     fullPage: true,

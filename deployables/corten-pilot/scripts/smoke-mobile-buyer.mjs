@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
+import { axeRules, paintedContrast } from "./forced-colors.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
 const origin = process.argv[2];
@@ -19,6 +20,7 @@ const visualEvidence = createVisualEvidenceRecorder({
 });
 
 async function open(javaScriptEnabled, reducedMotion, theme, forcedColors = "none") {
+  const otherTheme = theme === "dark" ? "light" : "dark";
   const context = await browser.newContext({
     baseURL: origin,
     viewport: { width: 390, height: 844 },
@@ -27,7 +29,8 @@ async function open(javaScriptEnabled, reducedMotion, theme, forcedColors = "non
     javaScriptEnabled,
     reducedMotion,
     forcedColors,
-    colorScheme: theme === "dark" ? "light" : "dark",
+    // A system set the other way proves the saved choice wins. Forced colors always paint the system's.
+    colorScheme: forcedColors === "active" ? theme : otherTheme,
     serviceWorkers: "block",
   });
   await context.addCookies([{ name: "chase_sets_color_mode", value: theme, url: origin, httpOnly: true }]);
@@ -49,6 +52,11 @@ async function open(javaScriptEnabled, reducedMotion, theme, forcedColors = "non
     ) {
       const art = new URL("./fixtures/" + url.pathname.split("/").pop(), import.meta.url);
       return route.fulfill({ path: fileURLToPath(art), contentType: "image/svg+xml" });
+    }
+    // Every other local picture is a raster the repository does not carry; a card back stands in.
+    if (url.origin === "http://localhost:7753" && /^\/fake-cdn\/.+\.(png|webp)$/.test(url.pathname)) {
+      const back = new URL("../marketplace/fake-cdn/assets/pokemon-card-back.png", import.meta.url);
+      return route.fulfill({ path: fileURLToPath(back), contentType: "image/png" });
     }
     return url.origin === origin ? route.continue() : route.abort();
   });
@@ -87,8 +95,9 @@ async function recordLoadingEvidence(page, path) {
   console.log("Loading evidence:", path, JSON.stringify(evidence));
 }
 
-async function capture(page, name, theme) {
-  await expect(page.locator("html")).toHaveCSS("color-scheme", theme);
+async function capture(page, name, theme, js = true) {
+  const forced = await page.evaluate(() => matchMedia("(forced-colors: active)").matches);
+  await expect(page.locator("html")).toHaveCSS("color-scheme", forced ? "light dark" : theme);
   await page.evaluate(async () => {
     await document.fonts.ready;
     await Promise.allSettled(
@@ -100,7 +109,8 @@ async function capture(page, name, theme) {
         .map((img) => img.decode()),
     );
   });
-  const file = new URL(`../../../artifacts/corten-pilot/${name}-${theme}.png`, import.meta.url);
+  const suffix = (js ? "" : "-no-script") + (forced ? "-forced" : "");
+  const file = new URL(`../../../artifacts/corten-pilot/${name}${suffix}-${theme}.png`, import.meta.url);
   await visualEvidence.capture(page, fileURLToPath(file), {
     theme,
     state: /empty/i.test(name)
@@ -207,8 +217,10 @@ async function assertCheckoutRouteWidths(page) {
 
 async function assertCheckoutForcedColors(page, actionName) {
   assert(await page.evaluate(() => matchMedia("(forced-colors: active)").matches), "checkout forced-colors mode");
-  const action = page.getByRole("main").locator("button, a").filter({ hasText: actionName }).first();
+  // The phone bar and the desktop rail both draw this action; only the one on screen takes focus.
+  const action = page.getByRole("main").locator("button:visible, a:visible").filter({ hasText: actionName }).first();
   await action.focus();
+  await expect(action).toBeFocused();
   const focusStyle = await action.evaluate((el) => {
     const style = getComputedStyle(el);
     return { outlineStyle: style.outlineStyle, outlineWidth: style.outlineWidth };
@@ -280,7 +292,10 @@ async function storefront(page, js, theme) {
   await expect(first.locator('button[aria-label^="Add "]')).toBeVisible();
   const second = page.locator("#result-2");
   await expect(second).toContainText("Lunar Tides");
-  assert.equal((await first.boundingBox()).y, (await second.boundingBox()).y);
+  // Cards rise into place one after another, so compare the row once it has settled.
+  await expect
+    .poll(async () => Math.abs((await first.boundingBox()).y - (await second.boundingBox()).y))
+    .toBeLessThan(0.1);
   if (js) await capture(page, "catalog-results", theme);
   await page.evaluate(() => scrollTo({ top: 380, behavior: "instant" }));
   assert((await page.evaluate(() => scrollY)) > 120);
@@ -296,7 +311,8 @@ async function storefront(page, js, theme) {
   await expect(words).toHaveValue("orbit");
   if (js) {
     await page.evaluate(() => window.navigation.transition?.finished);
-    await expect(detail).not.toBeFocused();
+    // Corten gives focus back to the link that was opened. After a tap it must not look like a keyboard stop.
+    assert(!(await detail.evaluate((el) => el.matches(":focus-visible"))), "a tapped result returns without a ring");
     await page.evaluate(() => scrollTo({ top: 160, behavior: "instant" }));
     await expect(detail).toBeInViewport({ ratio: 1 });
     await detail.focus();
@@ -426,7 +442,6 @@ async function itemDetail(page, js, theme, forcedColors = "none") {
   const dock = page.locator("#item-dock");
   await expect(detail).toHaveCount(1);
   await expect(title).toContainText("Charizard");
-  await expect(page.getByRole("navigation", { name: "Choose market intent" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Market book", exact: true })).toBeVisible();
   await expect(page.locator("#similar-items")).toBeVisible();
   assert.equal(
@@ -479,16 +494,23 @@ async function itemDetail(page, js, theme, forcedColors = "none") {
         assert(box.height >= 40 && box.width >= 40, "item detail control is too small at " + width);
       }
     }
-    if (width < 1280) {
+    // One place offers Buy, Sell and Make an offer at a time: the held dock on tall phones and
+    // tablets, the in-page switcher where the dock would cover a short screen or beside the rail.
+    const switcher = page.locator(".item-detail__intent-links");
+    if (width < 1280 && height > 768) {
       await expect(dock).toBeVisible();
       await expect(dock.locator("a, button").first()).toBeInViewport({ ratio: 1 });
+      await expect(switcher).toBeHidden();
+    } else if (width < 1280) {
+      await expect(dock).toHaveCSS("position", "static");
+      await expect(switcher).toBeVisible();
     } else {
       await expect(dock).toBeHidden();
+      await expect(switcher).toBeVisible();
     }
     if (js && (width === 390 || width === 1280)) {
       await auditPanel(page, detail, "Item detail " + width, theme);
-      const suffix = forcedColors === "active" ? "-forced" : "";
-      await capture(page, width === 390 ? "item-detail" + suffix : "item-detail-wide" + suffix, theme);
+      await capture(page, width === 390 ? "item-detail" : "item-detail-wide", theme);
     }
   }
 }
@@ -572,27 +594,28 @@ async function inspectCart(page, js, theme) {
   const remove = first.getByRole("button", { name: "Remove", exact: true });
   await remove.focus();
   await expect(remove).toBeFocused();
-  const stickyBar = await bar.boundingBox();
+  // The checkout bar leaves the screen edge while a line's control has focus, so nothing covers the control.
+  await expect(bar).toHaveCSS("position", "static");
+  const focused = await remove.boundingBox();
   const nav = await page.locator(".market-nav__phone").boundingBox();
-  assert(
-    stickyBar && nav && stickyBar.y + stickyBar.height <= nav.y,
-    "focused cart action remains above phone navigation",
-  );
+  assert(focused && nav && focused.y + focused.height <= nav.y, "focused cart action remains above phone navigation");
 }
 
 // Keep the route contract honest with rendered empty and failed states, not just the happy path.
 async function buyerStateEvidence(page, js, theme) {
-  await page.context().clearCookies();
+  // The color mode cookie stays: these states must be drawn in the theme they are filed under.
+  await page.context().clearCookies({ name: "chase_sets_session" });
   await visit(page, "/search?q=absent-print");
   await expect(page.locator("main h1")).toHaveCount(1);
-  await expect(page.locator("#search-form")).toBeVisible();
+  await expect(page.locator("#search-words")).toHaveValue("absent-print");
+  await expect(page.locator("#search-words")).toBeInViewport({ ratio: 1 });
   await expect(page.locator("#results")).toHaveCount(0);
-  await expect(page.getByText(/0 results in All Categories/)).toBeVisible();
+  await expect(page.locator(".search-page__summary")).toHaveText("0 results in All Categories");
   if (js) await capture(page, "browse-empty", theme);
 
   await visitStatus(page, "/search?q=broken", 502);
   await expect(page.locator("main h1")).toHaveCount(1);
-  await expect(page.locator("#search-form")).toBeVisible();
+  await expect(page.locator("#search-words")).toBeInViewport({ ratio: 1 });
   await expect(page.getByText("Search results could not load. Try again in a moment.", { exact: true })).toBeVisible();
   await expect(page.locator("#results")).toHaveCount(0);
   if (js) await capture(page, "browse-error", theme);
@@ -606,13 +629,13 @@ async function buyerStateEvidence(page, js, theme) {
   await expect(page.locator('form[action="/account/cart/checkout"]')).toHaveCount(0);
   if (js) await capture(page, "cart-empty", theme);
 
-  await page.context().clearCookies();
   await page.context().addCookies([{ name: "chase_sets_session", value: "down", url: origin }]);
   await visitStatus(page, "/account/cart", 503);
   await expect(page.locator("h1")).toHaveCount(1);
-  await expect(page.getByText("We could not check who you are.", { exact: true })).toBeVisible();
+  await expect(page.getByText("We could not check who you are. Try again in a moment.", { exact: true })).toBeVisible();
   await expect(page.locator('form[action="/account/cart/checkout"]')).toHaveCount(0);
   if (js) await capture(page, "cart-error", theme);
+  await page.context().clearCookies({ name: "chase_sets_session" });
 }
 
 async function deliveredCart(page, js, theme) {
@@ -807,7 +830,7 @@ async function deliveredCart(page, js, theme) {
     ]);
     assert.equal(response.status(), 200);
     await expect(comparison).toBeFocused();
-    await capture(page, js ? "cart-refreshed" : "cart-refreshed-no-script", theme);
+    if (i === 0) await capture(page, "cart-refreshed", theme, js);
     await expectComparisonInView();
     const checkout = summary.getByRole("button", { name: "Check out", exact: true });
     await expect(summary.locator(".cart-item__bar")).toHaveCSS("position", "sticky");
@@ -957,16 +980,19 @@ async function signedInAppearance(js) {
 
 async function auditPanel(page, panel, name, theme) {
   if (!(await page.evaluate(() => Boolean(window.axe)))) await page.evaluate(axe.source);
-  const findings = await panel.evaluate(async (dialog) => {
+  const forced = await page.evaluate(() => matchMedia("(forced-colors: active)").matches);
+  if (forced) assert.deepEqual(await paintedContrast(panel), [], name + " keeps text readable in forced colors");
+  const findings = await panel.evaluate(async (dialog, rules) => {
     const result = await window.axe.run(dialog, {
       runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] },
+      rules,
     });
     return {
       passes: result.passes.length,
       incomplete: result.incomplete.map((v) => v.id),
       violations: result.violations.map((v) => [v.id, v.nodes.map((n) => [n.target, n.failureSummary])]),
     };
-  });
+  }, axeRules(forced));
   console.log(name + " audit:", theme, JSON.stringify(findings));
   if (findings.violations.length) violations.push({ name, theme, violations: findings.violations });
 }
@@ -1257,7 +1283,7 @@ async function checkoutRecordedPayment(js, theme, forcedColors = "none") {
   await expect(page.getByText("Continue to payment", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "View payment" })).toHaveCount(1);
   await expect(page.locator(".checkout-page__bar")).toHaveCount(0);
-  await capture(page, "checkout-recorded", theme);
+  await capture(page, "checkout-recorded", theme, js);
   await visit(page, "/checkout/buy/session/chk_paydown");
   await expect(summary.locator("summary")).toContainText("Pending");
   await expect(page.locator("[data-commit]")).toHaveCount(0);
@@ -1288,7 +1314,7 @@ try {
     await listingEvidence(page, js, theme);
     await itemDetail(page, js, theme);
     await storefront(page, js, theme);
-    if (js && motion === "reduce" && theme === "dark") await buyerStateEvidence(page, js, theme);
+    if (js) await buyerStateEvidence(page, js, theme);
     await visit(page, "/search?q=pika");
     const trigger = page.locator("#search-filter-trigger");
     const filters = page.locator("#search-filters");

@@ -1,0 +1,33 @@
+/**
+ * axe reads a control's authored text color under forced colors, not the system color the browser
+ * paints (it reports 1.13:1 for a button computed and drawn white on black). There its contrast
+ * rule is replaced by `paintedContrast`, which reads the computed pair.
+ */
+export function axeRules(forced) {
+  return forced ? { "color-contrast": { enabled: false } } : {};
+}
+
+/** The visible controls and headings in a region whose painted text falls below 4.5:1. */
+export async function paintedContrast(region) {
+  return region.evaluate((root) => {
+    const channels = (value) => (value.match(/[\d.]+/g) ?? []).map(Number);
+    const luminance = ([r, g, b]) => {
+      const linear = (v) => (v <= 10 ? v / 3294.6 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+    };
+    const behind = (el) => {
+      for (let node = el; node; node = node.parentElement) {
+        const color = channels(getComputedStyle(node).backgroundColor);
+        if ((color[3] ?? 1) === 1 && color.length >= 3) return color;
+      }
+      return [255, 255, 255];
+    };
+    return Array.from(root.querySelectorAll("a, button:not(:disabled), h1, h2, h3, label, p"))
+      .filter((el) => el.checkVisibility() && el.textContent.trim())
+      .map((el) => {
+        const [text, back] = [luminance(channels(getComputedStyle(el).color)), luminance(behind(el))];
+        return [el.textContent.trim().slice(0, 40), (Math.max(text, back) + 0.05) / (Math.min(text, back) + 0.05)];
+      })
+      .filter(([, ratio]) => ratio < 4.5);
+  });
+}
