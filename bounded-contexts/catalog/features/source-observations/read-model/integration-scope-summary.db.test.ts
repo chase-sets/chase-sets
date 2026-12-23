@@ -17,6 +17,7 @@ import { ygojsonYugiohSetReferenceSourceObservationMappingContract } from "../ap
 import { requireCatalogProviderSourceObservation } from "../api/promotion/provider-source-observation-normalizer";
 import { selectedImportScopeFor } from "../ui/primary-workbench-import-jobs";
 import { listSourceObservationIntegrationScopes } from "./queries";
+import { rebuildSourceObservationIntegrationScopeSummaries } from "./integration-scope-summary";
 import { buildSourceObservationProjectionHandlers } from "./projection";
 import { catalogSourceObservationSchemaMigrations } from "./schema";
 
@@ -115,6 +116,36 @@ describeDb("Source Observation integration scope summaries", () => {
     });
     expect(rows).toHaveLength(1);
     expect(selected?.expectedObservationVolume).toBeGreaterThan(0);
+  });
+
+  it("finds a scope's observations by index instead of reading every one of its provider and language", async () => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL enable_seqscan = off");
+      await client.query("DROP INDEX catalog_source_observations_provider_idx");
+      const plans: string[] = [];
+      const explain = {
+        query: async (sql: string, values: unknown[]) => {
+          const plan = await client.query<{ "QUERY PLAN": string }>("EXPLAIN " + sql, values);
+          plans.push(plan.rows.map((row) => row["QUERY PLAN"]).join("\n"));
+          return plan;
+        },
+      };
+      await rebuildSourceObservationIntegrationScopeSummaries(
+        explain as never,
+        [{ providerKey: "ygojson", languageCode: "en", productLineId: "yugioh", seriesId: "", expansionId: setId }],
+        "2026-12-23T00:00:00.000Z",
+      );
+      expect(plans).toHaveLength(2);
+      expect(plans[1]).toContain("catalog_source_observations_integration_scope_idx");
+      const condition = plans[1]!.split("\n").find((line) => line.includes("Index Cond:"));
+      for (const part of ["provider_key", "language_code", "productLineId", "seriesId", "expansionId"])
+        expect(condition).toContain(part);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
   });
 
   it("replays the real chunked YGOJSON fixture through both evidence assemblies", async () => {

@@ -914,4 +914,20 @@ END $$;`,
       "ALTER TABLE catalog_merge_candidates DROP CONSTRAINT IF EXISTS catalog_merge_candidates_scope_record_fk;",
     ],
   },
+  {
+    // Every observation write counts its scope again. Without this index that reads each observation of the
+    // provider and language, so replaying the observations takes longer the more there are.
+    migrationId: "20261223_catalog_source_observation_integration_scope_index",
+    description: "Index Source Observations by the integration scope their summary counts.",
+    statements: [
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS catalog_source_observations_integration_scope_idx
+  ON catalog_source_observations (
+    provider_key,
+    language_code,
+    (coalesce(${sourceObservationProductLineIdExpression()}, '')),
+    (${sourceObservationSeriesIdExpression()}),
+    (${sourceObservationExpansionIdExpression()})
+  );`,
+    ],
+  },
 ];

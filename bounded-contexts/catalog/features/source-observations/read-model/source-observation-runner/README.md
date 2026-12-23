@@ -50,13 +50,13 @@ owned tables and stay: a replayed header starts its assembly again.
 
 ## Time limits
 
-One pass has 60 seconds and one statement 30. A scope summary filters on the
-provider and language alone and reads the rest of the scope out of two JSON
-columns, so each write reads every observation of its provider and language, as
-the incumbent's does. A chunk rewrites and returns its whole assembly. Before
-cutover, measure the provider and language with the most observations and the
-largest chunked payload: a statement that always passes its limit never lets the
-group past its fact.
+One pass has 60 seconds and one statement 30. A scope summary finds its
+observations through `catalog_source_observations_integration_scope_idx` and
+reads each one's payloads. Without that index each write reads every
+observation of its provider and language, so check that its migration has run.
+A chunk rewrites and returns its whole assembly. Before cutover, measure the
+scope with the most observations and the largest chunked payload: a statement
+that always passes its limit never lets the group past its fact.
 
 ## Roles
 
