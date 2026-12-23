@@ -188,10 +188,7 @@ describe("bounded context projection groups", () => {
       const runtime = createMountedRuntime(
         "catalog",
         pool,
-        [
-          group("catalog-item-projection", 1),
-          group("catalog-measure-resolution", options.reactionRevision ?? 1),
-        ],
+        [group("catalog-item-projection", 1), group("catalog-measure-resolution", options.reactionRevision ?? 1)],
         [items, reaction],
       );
       // The import appends after the item group released its lease and before the reaction reads.
