@@ -850,5 +850,5 @@ const RECEIPTS: string[] = [
   "j-incumbent-waits=processed 0",
   "j-incumbent=processed 0",
   "j-native-waits=not due",
-  "j-handed-back=ran 100 100 100 | processed 100 | 100 orders"
+  "j-handed-back=ran 100 100 100 | processed 100 | 100 orders",
 ];
