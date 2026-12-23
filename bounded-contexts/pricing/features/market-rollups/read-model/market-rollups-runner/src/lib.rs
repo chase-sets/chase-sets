@@ -105,7 +105,9 @@ pub enum Step {
 
 /// What a pass does, in order. A queued day is acknowledged as soon as
 /// everything that depends on it has run, so a pass that ends early keeps what
-/// it did. The rest are the days of the trailing window, then the products.
+/// it did. Then the days of the trailing window and the products take turns, as
+/// a pass lists every one of those days again and may not have time for both.
+/// Neither reads what the other writes.
 pub fn steps(
     queued: Vec<(ProductDay, i64)>,
     recent: Vec<ProductDay>,
@@ -130,22 +132,30 @@ pub fn steps(
         }
         steps.push(Step::Acknowledge(day, generation));
     }
-    let mut later = Vec::new();
+    let (mut rollups, mut refreshes, mut platforms) = (Vec::new(), Vec::new(), Vec::new());
     for day in recent {
         if platform.insert(day.day.clone()) {
-            later.push(Step::Platform(day.day.clone()));
+            platforms.push(Step::Platform(day.day.clone()));
         }
         if rolled.insert(day.clone()) {
-            steps.push(Step::Rollup(day));
+            rollups.push(Step::Rollup(day));
         }
     }
-    steps.append(&mut later);
     for product in listed {
         if refreshed.insert(product.clone()) {
             let traded = traded.contains(&product);
-            steps.push(Step::Refresh { product, traded });
+            refreshes.push(Step::Refresh { product, traded });
         }
     }
+    let (mut rollups, mut refreshes) = (rollups.into_iter(), refreshes.into_iter());
+    loop {
+        let turn = [rollups.next(), refreshes.next()];
+        if turn == [None, None] {
+            break;
+        }
+        steps.extend(turn.into_iter().flatten());
+    }
+    steps.append(&mut platforms);
     steps
 }
 

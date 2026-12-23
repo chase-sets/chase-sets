@@ -120,15 +120,16 @@ fn a_queued_day_is_acknowledged_as_soon_as_what_depends_on_it_has_run() {
         Step::Rollup(day("b", "2026-01-01")),
         refresh("b", true),
         Step::Acknowledge(day("b", "2026-01-01"), 2),
+        // The window's days and the products take turns.
         Step::Rollup(day("c", "2026-06-02")),
-        Step::Rollup(day("a", "2026-06-01")),
-        Step::Rollup(day("d", "2026-06-02")),
-        Step::Platform("2026-06-02".into()),
-        Step::Platform("2026-06-01".into()),
         refresh("e", false),
+        Step::Rollup(day("a", "2026-06-01")),
         // Published for the trades of the trailing window. `d` has some too and
         // is not among the products the pass read.
         refresh("c", true),
+        Step::Rollup(day("d", "2026-06-02")),
+        Step::Platform("2026-06-02".into()),
+        Step::Platform("2026-06-01".into()),
     ];
     assert_eq!(steps, expected);
     assert_eq!(super::steps(vec![], vec![], vec![]), []);
