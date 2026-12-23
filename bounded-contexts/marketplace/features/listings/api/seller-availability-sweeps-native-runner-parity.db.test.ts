@@ -19,7 +19,10 @@ import {
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { EventId } from "@chase-sets/primitives/typed-ids";
-import { createPostgresPlatformControlPlane, platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
+import {
+  createPostgresPlatformControlPlane,
+  platformControlPlaneSchemaSql,
+} from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { module as marketplaceModule } from "../../../index";
 import {
@@ -411,7 +414,8 @@ it.skipIf(!config)(
       const receipts: string[] = [];
       const note = (tag: string, receipt: string) => receipts.push(tag + "=" + receipt);
       const comeDue = async () => {
-        for (const c of [control, otherControl]) await c.query("UPDATE platform_scheduled_runners SET next_run_at=now()");
+        for (const c of [control, otherControl])
+          await c.query("UPDATE platform_scheduled_runners SET next_run_at=now()");
       };
 
       await withProbe(config, passwords, async (probe) => {

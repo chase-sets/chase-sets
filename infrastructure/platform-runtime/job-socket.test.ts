@@ -34,7 +34,8 @@ afterEach(async () => {
 async function host(reply: (line: string) => string | undefined) {
   const root = await mkdtemp(join(tmpdir(), "job-socket-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
-  const path = process.platform === "win32" ? `\\\\.\\pipe\\chase-sets-test-${process.pid}-${Date.now()}` : join(root, "job.sock");
+  const path =
+    process.platform === "win32" ? `\\\\.\\pipe\\chase-sets-test-${process.pid}-${Date.now()}` : join(root, "job.sock");
   const lines: string[] = [];
   const open = new Set<net.Socket>();
   const hangUps = vi.fn();

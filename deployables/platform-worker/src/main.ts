@@ -604,9 +604,9 @@ const bulkJobRunners = jobComposition.jobs;
 const dispatchRunners = jobComposition.dispatch;
 // Each job the host took over leaves the scheduled lane. Its runner takes the place
 // of one this worker composed, never adds a job this worker would not run.
-const nativeJobRunners = (discoveryCategory.state === "native" ? Object.values(discoveryCategory.jobRunners) : []).filter(
-  (runner) => jobComposition.scheduled.some((incumbent) => incumbent.name === runner.name),
-);
+const nativeJobRunners = (
+  discoveryCategory.state === "native" ? Object.values(discoveryCategory.jobRunners) : []
+).filter((runner) => jobComposition.scheduled.some((incumbent) => incumbent.name === runner.name));
 const scheduledJobRunners = jobComposition.scheduled.filter(
   (runner) => !nativeJobRunners.some((native) => native.name === runner.name),
 );

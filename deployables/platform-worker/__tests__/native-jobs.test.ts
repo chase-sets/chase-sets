@@ -15,12 +15,7 @@ import {
   startDiscoveryCategoryHost,
   startDiscoveryCategoryNative,
 } from "../src/discovery-category-host";
-import {
-  loadNativeJobs,
-  NATIVE_JOBS,
-  nativeJobSchedules,
-  nativeJobVariable,
-} from "../src/native-jobs";
+import { loadNativeJobs, NATIVE_JOBS, nativeJobSchedules, nativeJobVariable } from "../src/native-jobs";
 import { hostContexts, NATIVE_HOST_CONTEXTS } from "../src/native-shared-groups";
 
 const RESTORES = "marketplace.seller-availability-restore-sweep";
@@ -161,10 +156,15 @@ describe("native scheduled jobs", () => {
 });
 
 describe("a native job's runner", () => {
-  const admitted = { pass: async <T>(_: AbortSignal, work: () => Promise<T>) => ({ admitted: true as const, value: await work() }) };
+  const admitted = {
+    pass: async <T>(_: AbortSignal, work: () => Promise<T>) => ({ admitted: true as const, value: await work() }),
+  };
   const setup = async (
     answer: (line: string) => string | undefined,
-    options: Readonly<{ notDue?: boolean; admission?: typeof admitted | { pass: () => Promise<{ admitted: false }> } }> = {},
+    options: Readonly<{
+      notDue?: boolean;
+      admission?: typeof admitted | { pass: () => Promise<{ admitted: false }> };
+    }> = {},
   ) => {
     const { root } = await scratch();
     const socket = join(root, "job.sock");
