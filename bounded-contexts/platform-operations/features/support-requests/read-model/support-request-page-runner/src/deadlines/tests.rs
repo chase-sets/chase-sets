@@ -315,11 +315,7 @@ fn a_silent_case_that_moved_on_is_escalated_or_left() {
     // Escalated since, and back with the seller: only support resolves it now.
     let escalated = || fact(ESCALATED, json!({ "escalatedAt": DUE }));
     let step = silent("product-damaged");
-    let history = [
-        opened(json!({})),
-        escalated(),
-        moved("waiting-on-seller"),
-    ];
+    let history = [opened(json!({})), escalated(), moved("waiting-on-seller")];
     assert_eq!(one(&history, &step), escalation(UNSAFE));
     // Already with support, decided, or over.
     for last in [
