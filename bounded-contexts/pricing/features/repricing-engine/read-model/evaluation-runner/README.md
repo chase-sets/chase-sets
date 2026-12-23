@@ -66,8 +66,9 @@ runs it for each interval. Each step has a transaction of its own:
    passed the day's last member and every member's evaluation row is stored: one
    `pricing.repricing-activity.digest-requested` for each seller, with the
    mark on the day in the same transaction. A seller whose stream already holds
-   the request gets no second one. A day that has to wait holds the days after
-   it.
+   the request gets no second one. The stream is read under the day's row lock,
+   which both workers take first, so two passes cannot both find it empty. A day
+   that has to wait holds the days after it.
 4. Facts older than 90 days whose day is requested, or that the baseline
    covers, are compacted into their listing's outcome. The newest fact of each
    listing is kept.
