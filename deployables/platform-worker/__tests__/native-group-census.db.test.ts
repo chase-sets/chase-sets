@@ -437,3 +437,171 @@ it.skipIf(!config)(
   },
   300_000,
 );
+
+it.skipIf(!config)(
+  "copies the streams an appending group folds from its read-only target context, each once, before rebuilding it",
+  async () => {
+    if (!config) throw new Error("missing census fixture");
+    const admin = config.url;
+    const owners = { operations: "census_operations", marketplace: "census_marketplace" } as const;
+    const password = (await query<{ p: string }>(admin, "SELECT md5(random()::text) || md5(random()::text) AS p"))[0]!
+      .p;
+    const dir = await mkdtemp(join(tmpdir(), "native-group-census-appends-"));
+    const pools: (PgTransactionalPool & { end(): Promise<void> })[] = [];
+    const deployed = async (name: string) => {
+      await query(admin, `CREATE ROLE ${name} LOGIN PASSWORD '${password}'`);
+      await query(admin, `CREATE DATABASE ${name} OWNER ${name}`);
+      const url = new URL(admin.href);
+      url.username = name;
+      url.password = password;
+      url.pathname = "/" + name;
+      const pool = createPgPool(url.href, { max: 2 }) as PgTransactionalPool & { end(): Promise<void> };
+      pools.push(pool);
+      await pool.query(composeModuleSchemaSql({ schemaSql: "" }));
+      const store = createPostgresEventStore({ pool });
+      const append = (streamId: string, eventType: string, payload: JsonObject) =>
+        store.appendToStream({
+          streamId,
+          expectedVersion: "any",
+          context: {
+            tenantId: "tnt_census_fixture",
+            audit: { performedByUserId: "usr_audit", forAccountId: "acc_fixture" },
+          } as Append["context"],
+          events: [{ eventType, payload }],
+        });
+      return { url, pool, append };
+    };
+    try {
+      const operations = await deployed(owners.operations);
+      const marketplace = await deployed(owners.marketplace);
+      // One reported review still stands; the deployed reaction already withdrew the other.
+      for (const id of ["rvw_a", "rvw_b"])
+        await marketplace.append("marketplace.review-" + id, "marketplace.review.submitted", {
+          reviewId: id,
+          orderId: "ord_1",
+          authorAccountId: "acc_buyer",
+          subjectAccountId: "acc_seller",
+          authorRole: "buyer",
+          rating: 4,
+          feedback: "Quick and careful.",
+          submittedAt: "2026-12-01T00:00:00.000Z",
+          reviewWindowExpiresAt: "2027-01-30T00:00:00.000Z",
+        });
+      await marketplace.append("marketplace.review-rvw_b", "marketplace.review.withdrawn", {
+        reviewId: "rvw_b",
+        withdrawnAt: "2026-12-02T10:00:01.000Z",
+        actorType: "operator",
+        actorId: "usr_operator",
+        reason: "Reported as spam",
+      });
+      for (const [i, id] of ["rvw_a", "rvw_b"].entries())
+        await operations.append(
+          "platform-operations.reported-content-review-" + id,
+          "platform-operations.reported-content.action-recorded",
+          {
+            actionId: "rca_01ARZ3NDEKTSV4RRFFQ69G000" + String(i + 1),
+            targetType: "review",
+            targetId: id,
+            action: "withdraw-review",
+            note: "Reported as spam",
+            operatorUserId: "usr_operator",
+            recordedAt: "2026-12-02T10:00:00.000Z",
+          },
+        );
+      // Both contexts are visible only to a read-only transaction, so a session
+      // of either that was not made read-only would find no fact.
+      for (const name of Object.values(owners)) {
+        const url = new URL(admin.href);
+        url.pathname = "/" + name;
+        await query(
+          url,
+          "ALTER TABLE event_store_events ENABLE ROW LEVEL SECURITY; ALTER TABLE event_store_events FORCE ROW LEVEL SECURITY; CREATE POLICY census_read_only ON event_store_events FOR SELECT USING (current_setting('transaction_read_only') = 'on')",
+        );
+      }
+      const certificates = await createCertificates(dir);
+      const proxy = await startTlsProxy(certificates.serverB, { host: "127.0.0.1", port: Number(admin.port) });
+      try {
+        const managedCa = join(dir, "managed", managedPostgresRunnerCaFileName);
+        await mkdir(join(dir, "managed"));
+        await writeFile(managedCa, await readFile(certificates.caB, "utf8"));
+        const verified = (plain: URL) => {
+          const url = new URL(plain.href);
+          url.hostname = "localhost";
+          url.port = String(proxy.port);
+          url.search = new URLSearchParams({
+            sslmode: "verify-full",
+            uselibpqcompat: "true",
+            sslrootcert: managedCa,
+          }).toString();
+          return url.href;
+        };
+        const census = (out: string, env: Record<string, string>) =>
+          runNativeGroupCensus({
+            environment: "test",
+            // Three groups that fold review streams, two of them a narrower kind.
+            groups: ["hold-reaction", "moderate-review", "scoring-reaction"],
+            binary: config.binary,
+            out: join(dir, out),
+            env: {
+              DATABASE_URL_PLATFORM_OPERATIONS: verified(operations.url),
+              PGSSLROOTCERT: managedCa,
+              CENSUS_DISPOSABLE_URL: admin.href,
+              ...env,
+            },
+            timeoutMs: 120_000,
+          });
+        await expect(census("missing.json", {})).rejects.toThrow("is missing");
+        await dropCensusDatabases(admin);
+        const record = await census("appends.json", { DATABASE_URL_MARKETPLACE: verified(marketplace.url) });
+        expect(record).toMatchObject({
+          target: "marketplace",
+          sources: ["platform-operations", "marketplace"],
+          result: "clean",
+          groups: [
+            { group: "hold-reaction", outcome: "completed" },
+            { group: "moderate-review", outcome: "completed" },
+            { group: "scoring-reaction", outcome: "completed" },
+          ],
+          history: [{ streams: "marketplace.review-", events: 3, later: 0 }],
+          blocked: [],
+          poison: [],
+          ledger: [
+            { key: "marketplace-review-moderation-reaction:platform-operations:v1", status: "applied", events: 2 },
+          ],
+        });
+        // The standing review is withdrawn in the disposable store, past every copied
+        // position; the withdrawn one is met as it is, and neither deployed store moved.
+        const target = new URL(admin.href);
+        target.pathname = "/native_census_target";
+        const events =
+          "SELECT stream_id AS stream, stream_version::int AS version, event_type AS type FROM event_store_events ORDER BY global_position";
+        const copied = [
+          { stream: "marketplace.review-rvw_a", version: 1, type: "marketplace.review.submitted" },
+          { stream: "marketplace.review-rvw_b", version: 1, type: "marketplace.review.submitted" },
+          { stream: "marketplace.review-rvw_b", version: 2, type: "marketplace.review.withdrawn" },
+        ];
+        expect(await query(target, events)).toEqual([
+          ...copied,
+          { stream: "marketplace.review-rvw_a", version: 2, type: "marketplace.review.withdrawn" },
+        ]);
+        const deployedMarketplace = new URL(admin.href);
+        deployedMarketplace.pathname = "/" + owners.marketplace;
+        expect(await query(deployedMarketplace, events)).toEqual(copied);
+        const written = await readFile(join(dir, "appends.json"), "utf8");
+        for (const secret of [password, "localhost:", "rvw_a", "acc_seller", "usr_operator", dir])
+          expect(written).not.toContain(secret);
+      } finally {
+        await proxy.close();
+      }
+    } finally {
+      for (const pool of pools) await pool.end();
+      await dropCensusDatabases(admin);
+      for (const name of Object.values(owners)) {
+        await query(admin, `DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+        await query(admin, `DROP ROLE IF EXISTS ${name}`);
+      }
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  300_000,
+);

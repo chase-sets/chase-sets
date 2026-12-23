@@ -39,23 +39,75 @@ const REFERENCE: &[(&str, &[&str])] = &[(
     ],
 )];
 
-/// The streams a group's handler reads from its own context's event store,
-/// beside the fact it applies, by group and stream prefix. The disposable event
-/// store starts empty, so the census copies them from the (read-only) source
-/// context, which is also the target context, before it rebuilds any group.
+/// The streams a group's handler reads from its target context's event store,
+/// by group and stream prefix: those of its own context beside the fact it
+/// applies, or those it folds before it appends to them. The disposable event
+/// store starts empty, so the census copies them from the deployed target
+/// context, which it only reads, before it rebuilds any group. The copy holds
+/// what the deployed group already appended, so a rebuild meets it as a deployed
+/// replay would.
 const HISTORY: &[(&str, &[&str])] = &[
     (
         "admin-item",
         &["catalog.item-", "catalog.reference-record-"],
     ),
     ("product-contents", &["catalog.product-contents-"]),
+    ("measure-publish", &["catalog.product-measures-"]),
     ("ebay-setup", &["channels.connection-"]),
     // Its offers' streams and their policies' (marketplace.offer-policy-).
     ("offer", &["marketplace.offer-"]),
+    ("offer-work", &["marketplace.offer-work-"]),
+    ("moderate-listing", &["marketplace.listing-"]),
+    ("moderate-review", &["marketplace.review-"]),
+    ("hold-reaction", &["marketplace.review-hold-"]),
+    ("scoring-reaction", &["marketplace.review-scoring-"]),
+    (
+        "balance-pause",
+        &["marketplace.seller-listing-availability-"],
+    ),
     (
         "channel-record",
         &["fulfillment.channel-fulfillment-record-"],
     ),
+    ("shipped-outcome", &["fulfillment.channel-package-"]),
+    ("order-source", &["fulfillment.shipment-"]),
+    ("fraud-hold", &["fulfillment.shipment-"]),
+    ("reserve-outcome", &["ordering.order-"]),
+    ("payment-capture", &["ordering.order-"]),
+    ("support-cancel", &["ordering.order-"]),
+    ("order-page", &["ordering.seller-capacity-"]),
+    ("ship-cancel", &["ordering.seller-capacity-"]),
+    ("listing-supply", &["ordering.seller-capacity-"]),
+    ("moderate-profile", &["identity.account-"]),
+    (
+        "founder-number",
+        // The cohort is the one stream identity.founders-cohort-global.
+        &["identity.account-", "identity.founders-cohort-"],
+    ),
+    (
+        "founders-window",
+        &[
+            "commercial-terms.agreement-",
+            "commercial-terms.policy-window-",
+        ],
+    ),
+    ("case-opening", &["customer-feedback.feedback-case-"]),
+    (
+        "case-delivery",
+        &[
+            "customer-feedback.feedback-case-",
+            "customer-feedback.attention-digest-outcome-",
+        ],
+    ),
+    ("returned-stock", &["inventory.restock-decision-"]),
+    ("recovered-intake", &["inventory.recovered-item-"]),
+    // Platform Operations names its support streams `support.`.
+    ("collision-case", &["support.support-request-"]),
+    ("shipment-source", &["support.support-request-"]),
+    ("coverage-reserve", &["settlement.protection-reserve-"]),
+    ("coverage-recover", &["settlement.protection-reserve-"]),
+    ("payout-hold", &["settlement.payout-review-hold-"]),
+    ("hold-facts", &["settlement.support-hold-lifecycle-"]),
 ];
 
 fn history(name: &str) -> &'static [&'static str] {
@@ -63,6 +115,26 @@ fn history(name: &str) -> &'static [&'static str] {
         .iter()
         .find(|(group, _)| *group == name)
         .map_or(&[], |(_, prefixes)| prefixes)
+}
+
+/// Every prefix the named groups read, each stream under one of them: of two
+/// that overlap, only the shorter.
+fn histories(names: &[&str]) -> Vec<&'static str> {
+    let named: Vec<&'static str> = names
+        .iter()
+        .flat_map(|name| history(name))
+        .copied()
+        .collect();
+    let mut prefixes = Vec::new();
+    for prefix in &named {
+        let covered = named
+            .iter()
+            .any(|other| other != prefix && prefix.starts_with(other));
+        if !covered && !prefixes.contains(prefix) {
+            prefixes.push(*prefix);
+        }
+    }
+    prefixes
 }
 
 fn reference(name: &str) -> &'static [&'static str] {
@@ -217,6 +289,10 @@ async fn census(input: Value) -> Option<Value> {
             return None;
         }
     }
+    // The deployed target context, whose streams the copy reads.
+    if !histories(&names).is_empty() && source(target_context).is_none() {
+        return None;
+    }
     let target = Binding::parse(input.get("target")?)?;
     let control = Binding::parse(input.get("control")?)?;
     let indexing = match input.get("indexing") {
@@ -234,20 +310,14 @@ async fn census(input: Value) -> Option<Value> {
     let mut results = Vec::new();
     let mut copied: Vec<Value> = Vec::new();
     // Before any rebuild, so a group that appends writes past every copied position.
-    let mut histories: Vec<(&str, Endpoint<'_>, u64)> = Vec::new();
+    let mut copies: Vec<(&str, Endpoint<'_>, u64)> = Vec::new();
     let mut unread = None;
-    for (name, group) in names.iter().zip(&selected) {
-        for prefix in history(name) {
-            // Only a single-source group writing its own context names one.
-            let Selected::Single(g) = group else {
-                return None;
-            };
-            let from = source(g.replay.source)?.endpoint();
-            match copy_stream_history(from, target.endpoint(), prefix).await {
-                Ok(events) => histories.push((*prefix, from, events)),
-                Err(error) => {
-                    unread.get_or_insert(error);
-                }
+    for prefix in histories(&names) {
+        let from = source(target_context)?.endpoint();
+        match copy_stream_history(from, target.endpoint(), prefix).await {
+            Ok(events) => copies.push((prefix, from, events)),
+            Err(error) => {
+                unread.get_or_insert(error);
             }
         }
     }
@@ -344,7 +414,7 @@ async fn census(input: Value) -> Option<Value> {
     // A fact committed after its stream was copied is replayed against a stream
     // that ends before it, so a refusal of it says nothing about the port.
     let mut history = Vec::new();
-    for (prefix, from, events) in histories {
+    for (prefix, from, events) in copies {
         // Null when the count is unknown: the rebuilds above still count.
         let now = count_stream_history(from, prefix).await.ok();
         let later = now.and_then(|now| now.checked_sub(events));
@@ -359,32 +429,75 @@ async fn census(input: Value) -> Option<Value> {
 mod tests {
     use super::*;
 
+    impl Selected {
+        fn appends(&self) -> bool {
+            match self {
+                Selected::Single(g) => g.appends(),
+                Selected::Multi(g) => g.appends(),
+            }
+        }
+    }
+
     #[test]
-    fn each_history_is_of_a_registered_group_that_reads_its_own_context() {
-        let mut seen: Vec<&str> = Vec::new();
-        for (name, prefixes) in HISTORY {
-            let Some(Selected::Single(group)) = Selected::find(name) else {
-                panic!("{name} is not a registered single-source group");
-            };
-            assert_eq!(group.replay.source, group.replay.target, "{name}");
+    fn each_history_is_of_a_registered_group_that_reads_its_target_context() {
+        for (i, (name, prefixes)) in HISTORY.iter().enumerate() {
+            assert!(!HISTORY[..i].iter().any(|(n, _)| n == name), "{name}");
+            let group = Selected::find(name).expect(name);
+            let target = group.target().expect(name);
+            // The plan exports the target context only for a group that reads
+            // it as a source or appends to it.
+            assert!(
+                group.sources().contains(&target) || group.appends(),
+                "{name}"
+            );
             assert!(!prefixes.is_empty(), "{name}");
+            let context = match target {
+                "platform-operations" => "support",
+                context => context,
+            };
             for prefix in *prefixes {
                 assert_eq!(
                     prefix.split_once('.').map(|(context, _)| context),
-                    Some(group.replay.source),
+                    Some(context),
                     "{name}"
                 );
-                // Two that overlap would copy the same facts twice.
-                assert!(
-                    !seen
-                        .iter()
-                        .any(|s| s.starts_with(prefix) || prefix.starts_with(s)),
-                    "{prefix}"
-                );
-                seen.push(prefix);
             }
         }
         assert!(history("catalog-item").is_empty());
+    }
+
+    #[test]
+    fn every_group_that_appends_names_the_streams_it_folds() {
+        let names = GROUPS.iter().map(|g| g.name);
+        for name in names.chain(MULTI_GROUPS.iter().map(|g| g.name)) {
+            let appends = Selected::find(name).expect(name).appends();
+            // These reactions write rows and append no event.
+            let rows_only = ["evidence-erasure", "repricing-signal"].contains(&name);
+            assert_eq!(
+                appends && history(name).is_empty(),
+                rows_only,
+                "{name}: name the streams it folds in HISTORY"
+            );
+        }
+    }
+
+    #[test]
+    fn no_stream_is_copied_twice() {
+        let reviews = ["hold-reaction", "moderate-review", "scoring-reaction"];
+        assert_eq!(histories(&reviews), ["marketplace.review-"]);
+        assert_eq!(
+            histories(&["offer-work", "offer", "moderate-listing"]),
+            ["marketplace.offer-", "marketplace.listing-"]
+        );
+        assert_eq!(
+            histories(&["reserve-outcome", "payment-capture"]),
+            ["ordering.order-"]
+        );
+        assert_eq!(
+            histories(&["hold-reaction", "scoring-reaction"]),
+            ["marketplace.review-hold-", "marketplace.review-scoring-"]
+        );
+        assert!(histories(&["catalog-item"]).is_empty());
     }
 
     #[test]

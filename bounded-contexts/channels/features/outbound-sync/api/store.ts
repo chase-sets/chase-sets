@@ -91,6 +91,26 @@ const operationColumns = `operation_id, connection_id, channel_listing_id, listi
   source_event_id, source_stream_id, source_stream_version, source_global_position,
   source_desired_state_hash, source_occurred_at, enqueued_at, first_claimed_at, terminal_at`;
 
+const laneColumns = `connection_id, channel_listing_id, generation, blocked_operation_id,
+  blocked_reason, blocked_at, cleared_at, revision`;
+
+/** Lets a stopped listing send changes again. Fails when the lane moved since `expectedRevision` was read. */
+export async function clearOutboundLane(
+  db: PgQueryable,
+  input: Readonly<{ connectionId: string; channelListingId: string; expectedRevision: number; at: string }>,
+): Promise<OutboundOperationLane> {
+  const result = await db.query<LaneRow>(
+    `UPDATE channel_outbound_lanes
+     SET generation = generation + 1, blocked_operation_id = NULL, blocked_reason = NULL,
+         blocked_at = NULL, cleared_at = $4, revision = revision + 1
+     WHERE connection_id = $1 AND channel_listing_id = $2 AND revision = $3
+     RETURNING ${laneColumns}`,
+    [input.connectionId, input.channelListingId, input.expectedRevision, input.at],
+  );
+  if (!result.rows[0]) throw new OutboundSyncError("stale-fence");
+  return mapLane(result.rows[0]);
+}
+
 export function createOutboundOperationStore(
   dependencies: OutboundSyncRuntimeDependencies,
   options: Readonly<{ assertDelistDirective: (value: unknown) => void }>,
@@ -761,4 +781,3 @@ function timestamp(value: Date | string | null): string | null {
 
 export const outboundOperationSqlColumns = operationColumns;
 export const mapOutboundOperationRow = mapOperation;
-export const mapOutboundLaneRow = mapLane;
