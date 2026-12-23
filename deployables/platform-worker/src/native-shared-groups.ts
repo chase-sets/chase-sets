@@ -477,6 +477,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "fulfillment",
     signals: true,
   }),
+  // Signals: a payment, its refunds and its disputes move money in its buyer's and sellers' wallets.
+  "payment-source": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-payment-input-projection",
+    sourceContextName: "payments",
+    signals: true,
+  }),
   economics: Object.freeze({
     targetContextName: "pricing",
     projectionName: "pricing-economics-overrides-projection",

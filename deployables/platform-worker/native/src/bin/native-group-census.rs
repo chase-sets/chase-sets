@@ -154,6 +154,10 @@ const HISTORY: &[(&str, &[&str])] = &[
     ("payout-hold", &["settlement.payout-review-hold-"]),
     ("hold-facts", &["settlement.support-hold-lifecycle-"]),
     ("label-postage", &["settlement.wallet-"]),
+    (
+        "payment-source",
+        &["settlement.wallet-", "settlement.protection-reserve-"],
+    ),
 ];
 
 fn history(name: &str) -> &'static [&'static str] {

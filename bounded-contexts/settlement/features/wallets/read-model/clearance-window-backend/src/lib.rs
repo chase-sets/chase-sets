@@ -9,7 +9,7 @@ use chase_sets_native_fresh_policy_window::{
     ACTIVE_ORDERED_SQL, ActivePolicyRow, FreshWindow, OrderedActiveDocuments, WindowError,
     resolve_fresh_window,
 };
-pub use policy::{ClearancePolicy, DecodeError, decode};
+pub use policy::{ClearancePolicy, DecodeError, decode, number};
 use serde_json::Value;
 
 pub const POLICY_KEY: &str = "settlement.clearance-window";

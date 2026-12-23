@@ -1842,6 +1842,7 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
     use chase_sets_ordering_order_page_runner as runner;
     use chase_sets_settlement_coverage_command_runner as coverage;
     use chase_sets_settlement_fulfillment_source_runner as postage;
+    use chase_sets_settlement_payment_source_runner as payments;
     use chase_sets_settlement_payout_hold_migration_runner as reviews;
     use chase_sets_settlement_support_hold_facts_runner as holds;
     use chase_sets_support_shipment_source_runner as shipments;
@@ -1971,6 +1972,13 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             &postage::REPLAY,
             &[][..],
             &["FULFILLMENT", "SETTLEMENT"][..],
+            "",
+        ),
+        (
+            "payment-source",
+            &payments::REPLAY,
+            &[][..],
+            &["PAYMENTS", "SETTLEMENT"][..],
             "",
         ),
     ];
@@ -2791,7 +2799,15 @@ fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
         }
         let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
         let (group, key) = rest.rsplit_once('_')?;
-        if !["CATALOG", "DISCOVERY", "CONTROL", "MARKETPLACE"].contains(&group) {
+        if ![
+            "CATALOG",
+            "DISCOVERY",
+            "CONTROL",
+            "MARKETPLACE",
+            "SETTLEMENT",
+        ]
+        .contains(&group)
+        {
             return None;
         }
         let name = group.to_ascii_lowercase();
@@ -2816,6 +2832,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
     use chase_sets_projection_runner::postgres::job::Job;
+    use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
     assert!(jobs::registry_valid());
     assert_eq!(
         jobs::JOBS
@@ -2846,6 +2863,18 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <opportunities::Backfill as Job>::SCHEDULE.name,
                 "marketplace.review-opportunity-backfill.run"
+            ),
+            (
+                <wallets::SpendHolds as Job>::SCHEDULE.name,
+                "settlement.spend-hold-sweep.run"
+            ),
+            (
+                <wallets::SellerFunds as Job>::SCHEDULE.name,
+                "settlement.seller-funds-release.run"
+            ),
+            (
+                <wallets::AccountLinkage as Job>::SCHEDULE.name,
+                "settlement.account-linkage-closer.run"
             ),
         ]
     );
