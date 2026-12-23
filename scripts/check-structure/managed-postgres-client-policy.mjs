@@ -320,7 +320,7 @@ const categoryHost = {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "ef4e8ff9f5e96217a61051ef8f09bc10504a1f355612648671076e806f098c81",
     "src/bin/discovery-projections.rs": "a8fa295a8762850b7c7e56ab421c1926650a12644373c1a88805544022d7f146",
-    "src/projections/config.rs": "6756e8e709d4bf9506aa0a3e0ba5b9f8183886aed26ec7b2ca3244c8108f80ec",
+    "src/projections/config.rs": "f78aad430eee99a45ac2eb5b77264dc3f96a231fc57a1ec38bdbdda3120d2b98",
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "6a001515605ebe648189ac11ef387d5179933d6d27722c580908ddf946db2e90",
     "src/projections/tests.rs": "c4b508adb812293f48fc6ab967104b36bd0e6de20ac0f11d9c7b682c6838d346",
