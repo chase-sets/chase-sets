@@ -38,6 +38,11 @@ export type ProjectionBinding = Readonly<{
    * attests; absent means a projection.
    */
   handlerKind?: "projection" | "reaction";
+  /**
+   * The context whose request terminals the host settles on a session of their
+   * own, when it is neither the source nor the target. The host attests it.
+   */
+  terminalsContextName?: string;
 }>;
 
 /**

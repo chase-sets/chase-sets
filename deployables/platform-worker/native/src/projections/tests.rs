@@ -1831,6 +1831,7 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
     use chase_sets_fulfillment_order_source_runner as orders;
     use chase_sets_fulfillment_tracking_outcome_runner as outcomes;
     use chase_sets_inventory_fulfillment_workflow_runner as returns;
+    use chase_sets_inventory_order_reservation_runner as reservations;
     use chase_sets_marketplace_collections_pause_runner as pauses;
     use chase_sets_ordering_order_page_runner as runner;
     use chase_sets_settlement_coverage_command_runner as coverage;
@@ -1917,6 +1918,13 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             "",
         ),
         (
+            "order-reserve",
+            &reservations::REPLAY,
+            &[][..],
+            &["ORDERING", "INVENTORY", "MARKETPLACE"][..],
+            "",
+        ),
+        (
             "order-source",
             &orders::REPLAY,
             &[][..],
@@ -1961,13 +1969,24 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
         } else {
             bound(source)
         };
+        // A group that settles requests elsewhere binds and attests that context
+        // after its target, keeps its database, and is refused without it.
+        let settled = (name == "order-reserve").then_some("marketplace");
+        assert_eq!(group.terminals, settled);
+        assert_eq!(
+            on.terminals().map(|(context, e)| (context, e.role)),
+            settled.map(|context| (context, "marketplace_role"))
+        );
+        if settled.is_some() {
+            assert!(signalling_config(name, &contexts[..2], Some("on")).is_none());
+        }
         let mut events = replay.event_types.to_vec();
         events.sort_unstable();
         assert_eq!(
             fingerprint("build-1", group.replay, &setting, &binding).unwrap(),
             format!(
                 "fingerprint v1 build=build-1 source={source} target={target} \
-                 subscription={}@{} projection={}@1 checkpoint={} lease={} events={} {attested}{read}{}\
+                 subscription={}@{} projection={}@1 checkpoint={} lease={} events={} {attested}{read}{}{}\
                  control=control_db.control.control_role@localhost:5433\n",
                 replay.subscription,
                 replay.version,
@@ -1976,6 +1995,7 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
                 replay.lease,
                 events.join(","),
                 bound(target),
+                settled.map(bound).unwrap_or_default(),
             )
         );
     }

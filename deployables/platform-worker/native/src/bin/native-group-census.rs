@@ -101,6 +101,15 @@ const HISTORY: &[(&str, &[&str])] = &[
     ),
     ("returned-stock", &["inventory.restock-decision-"]),
     ("recovered-intake", &["inventory.recovered-item-"]),
+    (
+        "order-reserve",
+        &[
+            "inventory.reservation-",
+            "inventory.item-",
+            "inventory.hold-",
+            "inventory.restock-decision-",
+        ],
+    ),
     // Platform Operations names its support streams `support.`.
     ("collision-case", &["support.support-request-"]),
     ("shipment-source", &["support.support-request-"]),

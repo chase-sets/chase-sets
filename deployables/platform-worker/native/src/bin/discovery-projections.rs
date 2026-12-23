@@ -1189,6 +1189,11 @@ async fn host() -> Result<(), ()> {
     if !chase_sets_projection_runner::postgres::append::commit_wakes(config.commit_wakes()) {
         return Err(());
     }
+    if let Some((context, endpoint)) = config.terminals()
+        && !chase_sets_projection_runner::postgres::predicate::terminals(context, endpoint)
+    {
+        return Err(());
+    }
     let mut paths = vec![path];
     paths.extend(search_host.as_ref().map(|host| host.path));
     paths.extend(picker_host.as_ref().map(|host| host.path));
