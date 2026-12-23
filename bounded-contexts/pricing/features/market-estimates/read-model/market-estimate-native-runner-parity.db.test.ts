@@ -1442,8 +1442,10 @@ it.skipIf(!config)(
         await native.query("DROP TRIGGER slow_fact ON event_store_events; DROP FUNCTION slow_fact()");
         await control.query("UPDATE platform_scheduled_runners SET next_run_at=now()");
         note("v-the-rest", [await curveNatively(), await curvedBy()].join(" | "));
+        // The product before which it stopped came twice, which only keeps its
+        // curve fresh. Another pass does that for every curve on both sides.
         await onBoth("DELETE FROM pricing_demand_curve_closer_cursors");
-        await curveParity();
+        await draws("v-settled");
 
         // Without its evidence every curve ends, and then nothing is left.
         await onBoth("DELETE FROM pricing_external_weekly_sale_buckets");
@@ -1548,6 +1550,7 @@ it.skipIf(!config)(
         // The offered and stocked products, which come first.
         "v-cut-short=ran 17 3 3 | served 11 of 57 facts 57 after 0vp_empty",
         "v-the-rest=ran 15 15 9 | 12",
+        "v-settled=ran 17 17 0 | 0 | served 12 of 66 facts 66",
         "v-last=ran 12 12 12 | 12 | served 0 of 66 facts 66",
         "v-empty=ran 0 0 0 | 0 | served 0 of 66 facts 66",
       ]);
