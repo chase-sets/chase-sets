@@ -2817,6 +2817,26 @@ describe("orders whose channel keeps the buyer's address", () => {
     expect(down.excluded.map((item) => item.code)).toEqual(["address", "address", "channel-label"]);
   });
 
+  it("ships what one channel answers for when another does not, and names the channel that did not", async () => {
+    const { shipTo } = channel();
+    const { accept, postage } = setup({ combine: true, shipTo });
+    const answered = await accept("letter", order);
+    const tcgplayer = { shipTo: null, connectionId: "con_tcgplayer" } as const;
+    const unanswered = await accept("letter", tcgplayer);
+    const theirs = await accept("letter", { ...tcgplayer, label: "channel" });
+    const read = shipTo.getMockImplementation()!;
+    shipTo.mockImplementation(async (account, orders) => {
+      if (orders.some(({ connectionId }) => connectionId === "con_tcgplayer")) throw new Error("not read");
+      return read(account, orders);
+    });
+    const preview = (await postage.preview(actor, context, [answered, unanswered, theirs])) as PostagePreview;
+    expect(preview.packages.map((pkg) => pkg.recordId)).toEqual([answered]);
+    expect(preview.excluded.map((item) => [item.recordId, item.reason, item.nextAction])).toEqual([
+      [unanswered, "We couldn't get the address for order order-2 from TCGplayer.", "Review again in a moment."],
+      [theirs, "Order order-3 needs a label from TCGplayer.", "Buy its label on TCGplayer."],
+    ]);
+  });
+
   it("waits to buy until the address can be read again, then buys once", async () => {
     const { shipTo } = channel();
     const { accept, postage, provider, ledger, confirm } = setup({ shipTo });

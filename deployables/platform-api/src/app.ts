@@ -481,7 +481,7 @@ export function createPlatformApiHost(
             channelShipToResolver: async (seller, orders) => {
               const services = runtime?.services.channels;
               if (!isChannelsServices(services)) throw new Error("Channel addresses are unavailable.");
-              return services.ebayOrders.shippingAddresses(seller, orders);
+              return services.fulfillmentObservations.shippingAddresses(seller, orders);
             },
           } satisfies ChannelPickPorts & ChannelAddressPort)
         : {}),

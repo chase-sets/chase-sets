@@ -275,7 +275,7 @@ jobs:
         with:
           name: staging-refresh-preflight-${{ github.run_id }}
           path: artifacts/staging-refresh-preflight.json
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14
 
       - uses: ./.github/actions/setup-pnpm-workspace
