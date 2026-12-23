@@ -1,0 +1,115 @@
+# Settlement fulfillment source projection runner
+
+The opt-in `native-postgres` feature runs one leased pass of
+`settlement-fulfillment-source-projection` (source Fulfillment, target Settlement,
+subscription `settlement.fulfillment-source-projection` version 2, revision 1,
+checkpoint `settlement-fulfillment-source-projection:fulfillment:v2`), its leased
+replay-only recovery and the operator's blocked-stream retry. Its settings are
+checked against Settlement's worker-graph contract and `context.json`, and its
+rules against the incumbent's text. This crate has no worker selection, grant,
+readiness, session or serving change.
+
+The shared runner owns the sessions, lease, transaction, application ledger and
+quarantine. Each fact runs the statements of the incumbent's
+`buildSettlementFulfillmentSourceProjectionHandlers` over
+`settlement_order_fulfillment_sources` and `settlement_marketplace_label_postage`.
+Two of them also move the seller's money:
+
+- `fulfillment.shipment.label-attached` records the label once, as
+  `recordLabelAttached` does, and debits its postage from the seller's wallet. A
+  label from before the activation, without an amount, without a provider id, with
+  an invalid amount or in another currency than the wallet moves no money and
+  keeps the reason. A second fact that disagrees with the recorded label only
+  marks it for an operator.
+- `fulfillment.shipment.label-refund-status-recorded` keeps the refund's status,
+  as `recordLabelRefundStatus` does, and credits the postage back once it is
+  `refunded`. The credit is linked to the label, so a repeat posts nothing.
+
+A label's void changes nothing on either side.
+
+`src/wallet.rs` folds the seller's whole wallet stream for each label that can
+still move money, and takes the `OpenWallet` and `PostLedgerEntry` branches a
+posting reaches: the entry, and the `negative-balance-entered` or
+`negative-balance-recovered` it causes. A wallet nobody opened is opened by an
+append of its own, as the incumbent's two commands do. An entry's id is a digest of
+the shipment and the provider's label id, so the wallet refuses a second posting
+even when the label's row is gone.
+
+An append commits with the label's row, the fact's ledger row and the checkpoint.
+Its ledger row records no output position, because the incumbent registers a
+projection and not a reaction. The commit wake is sent only when the host names
+Settlement.
+
+## Grants
+
+- Fulfillment source: SELECT on the event store and its position sequence.
+- Settlement target: SELECT, INSERT and UPDATE on
+  `settlement_order_fulfillment_sources` and `settlement_marketplace_label_postage`;
+  SELECT on `settlement_marketplace_label_postage_activation`; SELECT and INSERT on
+  `event_store_events`; SELECT, INSERT and UPDATE on `event_store_streams`; USAGE on
+  `event_store_events_global_position_seq`; and the group's lease, checkpoint,
+  ledger, cascade progress, quarantine, generation, revision and marker tables.
+
+## Differences from the incumbent
+
+Each of these stalls the group at its fact, so it needs a handback to pass:
+
+- a payload that is not an object, which the incumbent's page read refuses itself
+- an array or object where the incumbent binds or renders a scalar
+- a posting's time outside the ISO forms `toISOString` writes, where the incumbent
+  gives it to `Date.parse`
+- a member of a stored wallet fact in a shape Settlement never writes
+- a missing or different activation row. The incumbent's worker refuses to start
+  without it, and here only this group stops.
+
+Fulfillment and Settlement write none of the first four.
+
+One race ends better here. When another command moves the wallet's stream between
+the read and the append, this runner rolls the page back and decides the fact again
+in the same pass, up to the shared runner's limit.
+
+A staging proof credit's receipt in a wallet's history is not checked here. The
+incumbent validates it on every fold, so a receipt that no longer matches its
+constants would quarantine that seller's labels there while this runner posts them.
+Settlement validates a receipt before it stores one, and only staging has them. Hand
+this group back before changing those constants.
+
+These throws quarantine the shipment on both sides and matter to an operator: a
+label whose shipment has no row, a refund for a label nobody recorded, a refund
+without its time, a refund status that contradicts the recorded one, and a refund
+that Settlement cannot match to its own entry. A label in another currency than its
+seller's wallet is not one of them: it is refused and marked for review. A label in
+the currency of a wallet that does not hold US dollars is one, and Settlement opens no
+such wallet.
+
+## Replay
+
+The group's reset is replay-only, as `context.json` declares. A replay re-applies
+every shipment fact over the kept rows and posts nothing again.
+
+Both owned tables are UNLOGGED, so a server crash empties them. A replay then
+rebuilds the shipments and labels, finds the labels' entries in the wallets and links
+them without posting. Until that replay, a label of a lost shipment and a refund of a
+lost label are quarantined.
+
+## Evidence and cutover
+
+`fulfillment-source-native-runner-parity.db.test.ts` runs the crate's example binary
+against the incumbent's own subscription on separate schemas of one disposable
+database. It compares every column of both owned tables, the wallets' appended
+events, stream heads, ledger, quarantine and the row count of every table through:
+
+- labels debited, refunded, skipped, refused and told again
+- handback in both directions with increasing fencing tokens
+- a replay with the labels kept and with the labels lost, and an operator's rebuild
+- a wallet that moves under its posting, and a failure after the appends
+- the stalls above, the throws and their retries
+- a replay with blocked streams
+
+The worker inserts the activation row when it starts. That insert has to move to a
+migration or the bootstrap before the TypeScript worker is removed.
+
+Cutover still needs the runbook's readiness fingerprint and handback rehearsal, a
+census of stored shipment facts and wallet events for the stalling shapes above, and
+a check that the activation row is there, that no stream is blocked and that the
+group's generation is `active`.

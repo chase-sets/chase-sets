@@ -1237,6 +1237,7 @@ describe("Discovery category host configuration", () => {
       "order-source",
       "fraud-hold",
       "channel-order",
+      "label-postage",
       "listing-supply",
       "repricing-signal",
     ]);
@@ -1265,6 +1266,7 @@ describe("Discovery category host configuration", () => {
       ["order-source", "NATIVE_HOST_ORDER_SOURCE", ""],
       ["fraud-hold", "NATIVE_HOST_FRAUD_HOLD", ""],
       ["channel-order", "NATIVE_HOST_CHANNEL_ORDER", ""],
+      ["label-postage", "NATIVE_HOST_LABEL_POSTAGE", ""],
     ] as const) {
       const { projectionName, sourceContextName, targetContextName } = NATIVE_SHARED_GROUPS[name];
       // The contexts its runner opens further sessions on: request terminals to settle, or tables to read.

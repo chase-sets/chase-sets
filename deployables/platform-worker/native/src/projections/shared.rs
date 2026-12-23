@@ -361,6 +361,9 @@ groups! {
     "channel-order" => chase_sets_fulfillment_order_observation_runner,
         signals: OrderObservations,
         streams: &[];
+    "label-postage" => chase_sets_settlement_fulfillment_source_runner,
+        signals: FulfillmentSources,
+        streams: &[];
     "economics" => chase_sets_pricing_economics_override_runner,
         streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;
     "forecast-ledger" => chase_sets_pricing_forecast_ledger_runner,
