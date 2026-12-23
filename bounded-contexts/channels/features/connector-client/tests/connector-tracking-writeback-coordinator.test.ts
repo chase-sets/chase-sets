@@ -111,6 +111,47 @@ describe("tracking write-back coordinator fences", () => {
     expect(writes).toHaveLength(1);
   });
 
+  it.each(["TCGplayer would not show the order", "its lease was too short to start"] as const)(
+    "sends an update later when %s, and lets other work go first meanwhile",
+    async (reason) => {
+      const { fixture, writes } = await trackingSetup();
+      fixture.ports.executors.push(fixture.executor);
+      const [first] = fixture.claims as ClaimedOperationReservation<ClaimedTrackingWriteBackOperation>[];
+      const short = reason === "its lease was too short to start";
+      if (short) fixture.claims[0] = { ...first!, leaseExpiresAt: new Date(fixture.now() + 60_000).toISOString() };
+      const original = fixture.request.getMockImplementation()!;
+      let signedOut = !short;
+      const asked: unknown[] = [];
+      fixture.request.mockImplementation(async (request) => {
+        const url = new URL(request.url);
+        if (signedOut && url.origin === "https://order-management-api.tcgplayer.com")
+          return new Response(null, { status: 401 });
+        const body = url.pathname.endsWith("/claim") ? await request.clone().json() : {};
+        if (body.capabilities) asked.push(body.capabilities);
+        return original(request);
+      });
+      expect((await fixture.coordinator().coordinate(fixture.input)).outcome).toBe("ok");
+      expect(writes).toHaveLength(0);
+      expect(asked).toEqual([["tcgplayer-tracking-writeback", "publish"], ["publish"]]);
+
+      signedOut = false;
+      fixture.setNow(fixture.now() + 60_000);
+      fixture.claims.push({
+        ...first!,
+        reservationId: "reservation-2",
+        reservedAt: new Date(fixture.now()).toISOString(),
+        leaseExpiresAt: new Date(fixture.now() + 1_800_000).toISOString(),
+        operations: [{ ...first!.operations[0]!, attemptId: "tracking-attempt-2", claimGeneration: 2 }],
+      });
+      expect((await fixture.coordinator().coordinate(fixture.input)).outcome).toBe("ok");
+      expect(writes).toHaveLength(1);
+      expect(fixture.reports.map((report) => JSON.parse(report).outcomes[0].outcome)).toEqual([
+        { kind: "not-attempted", reason: short ? "not-ready" : "session-unavailable" },
+        { kind: "applied", message: "tracking-url-unavailable" },
+      ]);
+    },
+  );
+
   it("blocks a write when authority pauses between detail and write", async () => {
     const { fixture, writes } = await trackingSetup();
     const original = fixture.request.getMockImplementation()!;

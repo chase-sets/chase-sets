@@ -164,8 +164,10 @@ export function canRetryAbandoned(
     reservation?.reservationId === prior.reservationId &&
     reservation.phase === "acked" &&
     !reservation.reportEnvelope?.runSettlement &&
-    reported?.outcome.kind === "abandoned" &&
-    (neverDispatched(prior, reservation) || stagedRefusedBeforeWrite(prior, reservation, reported)) &&
+    // A tracking or letter update reported as not attempted sent nothing, even where it first read the order.
+    (reported?.outcome.kind === "not-attempted" ||
+      (reported?.outcome.kind === "abandoned" &&
+        (neverDispatched(prior, reservation) || stagedRefusedBeforeWrite(prior, reservation, reported)))) &&
     next.claimGeneration > prior.claimGeneration &&
     next.attemptId !== prior.attemptId
   );

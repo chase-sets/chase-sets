@@ -556,12 +556,10 @@ describe("shared E2E setup regression and enforcement", () => {
     expect(job.steps.find(({ name }) => name === "Upload successful responsive evidence").if).toBe(
       "steps.responsive-evidence.outputs.publish == 'true'",
     );
-    expect(job.steps.find(({ name }) => name === "Upload Playwright flake report")).toMatchObject({
-      if: "${{ always() && !cancelled() && steps.e2e-producer.outcome != 'skipped' }}",
-      with: expect.objectContaining({
-        path: "artifacts/playwright-flake/report.json",
-        "if-no-files-found": "error",
-      }),
+    expect(job.steps.find(({ name }) => name === "Publish Playwright flake report")).toMatchObject({
+      if: "${{ !cancelled() && steps.e2e-producer.outcome != 'skipped' }}",
+      uses: "./.github/actions/publish-playwright-flake-report",
+      with: { lane: "e2e-${{ strategy.job-index }}" },
     });
 
     const pinned = {

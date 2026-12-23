@@ -860,6 +860,39 @@ export async function listSourceObservationIdsForReapply(
   return result.rows.map((row) => row.observation_id);
 }
 
+export type SyncRunRecordedObservationRow = Readonly<{
+  observation_id: string;
+  source_record_hash: string;
+  source_updated_at: string | null;
+  observed_at: string;
+  source_profile_key: string;
+  source_profile_version: string;
+  source_mapping_fingerprint: string;
+  normalized: SourceObservationNormalized;
+}>;
+
+/** What one sync run has already recorded from one provider, so an interrupted import can continue. */
+export async function listSourceObservationsRecordedBySyncRun(
+  db: PgQueryable,
+  input: Readonly<{ syncRunId: string; providerKey: string }>,
+): Promise<readonly SyncRunRecordedObservationRow[]> {
+  const result = await db.query<SyncRunRecordedObservationRow>(
+    `SELECT observation_id,
+            source_record_hash,
+            ${catalogIsoUtcTimestamp("source_updated_at")},
+            ${catalogIsoUtcTimestamp("observed_at")},
+            source_profile_key,
+            source_profile_version,
+            source_mapping_fingerprint,
+            normalized
+       FROM catalog_source_observations
+      WHERE sync_run_id = $1
+        AND provider_key = $2`,
+    [input.syncRunId, input.providerKey],
+  );
+  return result.rows;
+}
+
 export async function getSourceObservationDetail(
   db: PgQueryable,
   observationId: string,
