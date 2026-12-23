@@ -1,5 +1,6 @@
 import {
   createReadyToShipCanaryExecutor,
+  createRecordedTcgplayerMoveToLiveStage,
   createTcgplayerLiveExportExecutor,
   createTcgplayerShipWithoutTrackingExecutor,
   createTcgplayerStagedImportExecutor,
@@ -10,17 +11,27 @@ import {
 import { connectorHostRegistry } from "./host-registry";
 
 /**
- * The seller's automatic Staged inventory changes. The executor is built on the qualified host from the
- * recorded founder-session qualification alone, and only while that record decodes with its read authority.
- * A record that does not decode registers nothing, so the connector neither advertises nor claims listing
- * changes. Every request it sends goes through the coordinator's shared TCGplayer request budget.
- * Issue: https://github.com/chase-sets/chase-sets/issues/12625
+ * The seller's automatic inventory changes: each batch is staged, proven in Staged, moved to Live and proven on
+ * Live. The executor is built on the qualified host from the two recorded founder-session qualifications alone.
+ * If either does not decode, or they do not belong together, nothing is registered, so the connector neither
+ * advertises nor claims listing changes rather than leaving uploads in Staged. Every request it sends goes
+ * through the coordinator's shared TCGplayer request budget.
+ * Issues: https://github.com/chase-sets/chase-sets/issues/12625 and
+ * https://github.com/chase-sets/chase-sets/issues/12495
  */
-function stagedImportExecutors(
+const stagedImportExecutor = (
   clock: Parameters<typeof createTcgplayerStagedImportExecutor>[0]["clock"],
-): readonly ConnectorExecutor[] {
+): ConnectorExecutor =>
+  createTcgplayerStagedImportExecutor({
+    clock,
+    settle: tcgplayerStagedImportRunSettlement,
+    moveToLive: createRecordedTcgplayerMoveToLiveStage(),
+  });
+
+/** The executor, or nothing when building it refuses one of the records it depends on. */
+export function registerWhenQualified(build: () => ConnectorExecutor): readonly ConnectorExecutor[] {
   try {
-    return [createTcgplayerStagedImportExecutor({ clock, settle: tcgplayerStagedImportRunSettlement })];
+    return [build()];
   } catch {
     return [];
   }
@@ -47,7 +58,7 @@ export const connectorExecutors = (
         ]
       : []),
     ...(orders ? [createTcgplayerShipWithoutTrackingExecutor({ ...ports, providerOrigin: orders.origin })] : []),
-    ...stagedImportExecutors(ports.clock),
+    ...registerWhenQualified(() => stagedImportExecutor(ports.clock)),
     createReadyToShipCanaryExecutor(),
   ];
 };

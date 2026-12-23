@@ -19,6 +19,7 @@ import * as handoff from "../domain/order-pull-handoff";
 import * as liveExportHandoff from "../domain/live-export-handoff";
 import * as liveExportCodec from "../../outbound-sync/domain/live-export-codec";
 import * as stagedImport from "../domain/staged-import-dispatch";
+import * as stagedImportFit from "../domain/staged-import-fit";
 import * as operationCodec from "../domain/operation-codec";
 import {
   assertTotalResult,
@@ -117,6 +118,7 @@ describe("connector-operation-protocol-schema", () => {
         },
         "./live-export-handoff": liveExportHandoff,
         "./staged-import-dispatch": stagedImport,
+        "./staged-import-fit": stagedImportFit,
         "./operation-codec": operationCodec,
       });
       if (typeof evaluated.assertTotalResult !== "function") throw new Error("missing total-result validator");
