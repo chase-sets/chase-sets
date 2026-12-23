@@ -127,6 +127,7 @@ describe("channels-services-production-ports", () => {
         products: expect.any(Function),
         stockCount: expect.any(Function),
       },
+      sellerListingPhotos: expect.any(Function),
       readInventoryCutoverHold: expect.any(Function),
     });
     expect(bindRecorder).not.toHaveBeenCalled();

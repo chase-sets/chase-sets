@@ -10,7 +10,7 @@ import {
   type ListingStockRow,
 } from "../../listing-composition/read-model/queries";
 import type { ChannelStockAllocationBufferPolicyValue } from "../../listing-composition/domain/allocation";
-import type { NewListingFacts } from "../domain/new-listing";
+import { minimumPriceMinor, type NewListingFacts } from "../domain/new-listing";
 
 /**
  * Listings the seller asked for that eBay does not have yet. A row is waiting while `due_at` is set,
@@ -174,6 +174,16 @@ export async function postponeNewListing(
   );
 }
 
+/** Gives back everything this seller has waiting, because none of it can be sent yet. */
+export async function postponeConnection(db: PgQueryable, claim: Held, seconds: number) {
+  await db.query(
+    `UPDATE channels_ebay_new_listings SET lease_id=NULL,due_at=now()+make_interval(secs=>$3),
+       attempts=attempts-CASE WHEN lease_id=$2 THEN 1 ELSE 0 END
+     WHERE connection_id=$1 AND (lease_id=$2 OR due_at<=now())`,
+    [claim.connectionId, claim.lease, seconds],
+  );
+}
+
 export async function dropNewListing(db: PgQueryable, claim: Held, listingId: string) {
   await db.query(
     "DELETE FROM channels_ebay_new_listings WHERE connection_id=$1 AND listing_id=$2 AND lease_id=$3",
@@ -183,6 +193,44 @@ export async function dropNewListing(db: PgQueryable, claim: Held, listingId: st
 
 export async function forgetNewListings(db: PgQueryable, connectionId: string) {
   await db.query("DELETE FROM channels_ebay_new_listings WHERE connection_id=$1", [connectionId]);
+}
+
+export async function readListingCheckState(db: PgQueryable, bindingId: string) {
+  const { rows } = await db.query<{ state: "checking" | "failed" | "complete" }>(
+    "SELECT state FROM channels_ebay_listing_checks WHERE binding_id=$1",
+    [bindingId],
+  );
+  return rows[0]?.state ?? null;
+}
+
+/** eBay stops naming an offer's SKU once it sells out, so the next check looks these up itself. */
+export async function rememberEbaySkus(db: PgQueryable, bindingId: string, skus: Readonly<Record<string, string>>) {
+  await db.query("UPDATE channels_ebay_listing_checks SET skus=skus||$2::jsonb WHERE binding_id=$1", [
+    bindingId,
+    JSON.stringify(skus),
+  ]);
+}
+
+/** Cards for sale here that only need a photo before they can go on eBay. */
+export async function countListingsWithoutPhoto(
+  db: PgQueryable,
+  target: Target,
+  withPhoto: readonly string[],
+  linkedItems: readonly string[],
+) {
+  const { rows } = await db.query<{ count: number }>(
+    `SELECT count(*)::integer AS count FROM channels_listing_publication_facts listing
+     JOIN channels_inventory_item_facts item ON item.item_id=listing.inventory_item_id AND item.account_id=listing.account_id
+     LEFT JOIN channels_connection_publication_settings settings ON settings.connection_id=$2
+     WHERE listing.account_id=$1 AND listing.listing_status='active' AND listing.price_currency_code='USD'
+       AND listing.price_amount::numeric*(100+coalesce(settings.price_increase_percent,0))>=$5
+       AND (listing.graded_card IS NOT NULL OR jsonb_array_length(listing.selected_options)>0)
+       AND item.total_quantity>(SELECT COALESCE(SUM(hold.quantity),0) FROM channels_inventory_hold_facts hold
+         WHERE hold.item_id=item.item_id AND hold.status='active')
+       AND NOT listing.listing_id=ANY($3::text[]) AND NOT listing.inventory_item_id=ANY($4::text[])`,
+    [target.accountId, target.connectionId, withPhoto, linkedItems, minimumPriceMinor],
+  );
+  return rows[0]!.count;
 }
 
 /** What Chase Sets knows about these listings right now, in one read however many there are. */

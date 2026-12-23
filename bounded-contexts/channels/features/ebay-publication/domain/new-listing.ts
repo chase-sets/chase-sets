@@ -60,7 +60,7 @@ export type NewListingJudgement =
 /** eBay's category for a single trading card, raw or graded. */
 const singleCards = "183454";
 /** eBay refuses a fixed price below this. */
-const minimumPriceMinor = 99;
+export const minimumPriceMinor = 99;
 const maximumTitle = 80;
 const maximumAspect = 65;
 const maximumCertificate = 30;

@@ -48,6 +48,7 @@ import { createConnectorLivenessReader } from "../../connector-feed/read-model/l
 import type { ConnectionHealthServices } from "../../connection-health/domain/contracts";
 import { EbaySetupError } from "../domain/setup-material";
 import { forgetEbayOrders } from "../../ebay-orders/read-model/store";
+import { forgetNewListings } from "../../ebay-publication/read-model/new-listings";
 
 type Target = Readonly<{ accountId: string; connectionId: string }>;
 type Attempt = {
@@ -413,6 +414,7 @@ export function createEbayConnectionRuntime(deps: {
       await credentials.delete(db, envelope);
       await retireCredentialRefresh(db, target.connectionId);
       await forgetEbayOrders(db, target.connectionId);
+      await forgetNewListings(db, target.connectionId);
       await db.query(
         `UPDATE channel_outbound_operations SET status='failed',revision=revision+1,terminal_reason='connection-disconnected',terminal_at=$2
         WHERE connection_id=$1 AND status IN ('pending','in-flight')`,
