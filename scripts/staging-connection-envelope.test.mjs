@@ -138,7 +138,7 @@ describe("staging aggregate direct backend envelope", () => {
       // Every quiesce stops waiting before a draining worker's 180 s grace ends, so its
       // Job can start beside that fleet's relays, dispatchers and admitted host pass.
       drains: { advisory: 17, bootstrap: 17 },
-      productionDrains: { bootstrap: 5 },
+      productionDrains: { bootstrap: 10 },
       trigger: 315,
       limit: 394,
       workerMaxConcurrentStarts: 2,
@@ -156,11 +156,11 @@ describe("staging aggregate direct backend envelope", () => {
       productionRelayListenerContexts: ["public-presence"],
       productionDispatchers: { steady: 1, rolling: 2 },
       // Production's single admitted holder replaces its two starting workers' sessions.
-      nonLockProductionPhases: { steady: 42, rolling: 48, bootstrap: 64 },
-      productionPhases: { steady: 44, rolling: 52, bootstrap: 66 },
-      productionHeadroom: { steady: 50, rolling: 42, bootstrap: 28 },
-      productionRollingTriggerHeadroom: 23,
-      productionListenerExpansion: { additionalRollingDemand: 6, rolling: 58, fitsTrigger: true, fitsLimit: true },
+      nonLockProductionPhases: { steady: 47, rolling: 53, bootstrap: 69 },
+      productionPhases: { steady: 49, rolling: 57, bootstrap: 71 },
+      productionHeadroom: { steady: 45, rolling: 37, bootstrap: 23 },
+      productionRollingTriggerHeadroom: 18,
+      productionListenerExpansion: { additionalRollingDemand: 6, rolling: 63, fitsTrigger: true, fitsLimit: true },
     });
     // Base 573d1a15 had a per-URL bootstrap maximum of four; even with
     // phase exclusion, 40 pooled + 8 waiters + (21 * 4 + 1 lock) = 133.

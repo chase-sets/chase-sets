@@ -911,6 +911,8 @@ describe("render platform Helm values", () => {
     const required = ["catalog", "discovery", ...hostContexts(picker, groups, jobs)].map(
       (context) => `BOOTSTRAP_DATABASE_URL_${contextEnvironmentToken(context)}`,
     );
+    // The jobs add no binding of their own, so handing them back leaves the groups' host as it was.
+    expect(hostContexts(picker, groups, jobs)).toEqual(hostContexts(picker, groups));
     const isBinding = ({ name }) => name.startsWith("BOOTSTRAP_DATABASE_URL_");
     // Every worker already has the bindings its own TypeScript steps use.
     const everywhere = buildPlatformHelmValues({ repoRoot }).components["platform-worker"].env.filter(isBinding);
