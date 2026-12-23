@@ -68,7 +68,7 @@ pub(crate) const EXTERNALS: &str =
            external_key, market_price_amount, observed_at, status, stale_after
          FROM pricing_tcgplayer_price_signals
          WHERE catalog_item_id = $1 AND catalog_product_key = $2 AND observed_at >= $3::text::timestamptz
-         ORDER BY external_key, observed_at DESC
+         ORDER BY external_key, observed_at DESC, signal_id DESC
        ) AS latest_signal_per_reference
        WHERE status = 'current' AND stale_after > $4::text::timestamptz AND market_price_amount IS NOT NULL
        ORDER BY external_key";

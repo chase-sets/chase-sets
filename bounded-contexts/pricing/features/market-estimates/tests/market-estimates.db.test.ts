@@ -641,6 +641,8 @@ describeDb("pricing market-estimates blended estimate publication (#4315)", () =
     const { eventStore, runtime } = createRuntime(pool);
     expect((await runtime.runMarketPriceEstimateCloser({ now: NOW })).estimatesPublished).toBe(1);
     await pool.query("UPDATE pricing_market_trades SET updated_at = updated_at WHERE order_id = 'ord_2'");
+    const order = await pool.query<{ order_id: string }>("SELECT order_id FROM pricing_market_trades");
+    expect(order.rows.map((row) => row.order_id)).toEqual(["ord_1", "ord_3", "ord_4", "ord_2"]);
 
     const again = await runtime.runMarketPriceEstimateCloser({ now: NOW });
     expect([again.estimatesPublished, again.unchanged]).toEqual([0, 1]);
