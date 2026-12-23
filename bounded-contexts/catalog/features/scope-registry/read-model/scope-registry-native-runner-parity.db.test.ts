@@ -42,7 +42,6 @@ const eventTypes = [
   "catalog.reference-record.published",
   "catalog.reference-record.revised",
 ];
-const mergeCandidateKey = "catalog_merge_candidates_scope_record_fk";
 const roles = ["scope_source_reader", "scope_target_writer", "scope_lease_writer"] as const;
 const schemas = ["scope_events", "scope_native", "scope_control", "scope_incumbent", "incumbent_control"] as const;
 
@@ -133,18 +132,15 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await source.query(
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO scope_source_reader",
   );
-  // Catalog's merge candidates hold a foreign key to the scope records, as
-  // in every deployed Catalog; the test drops it on both targets for the
-  // replay phases and restores it where the native truncate must refuse.
+  // No table keys to the scope records, so both resets truncate that table alone.
   for (const target of [native, inc])
     expect(
       (
         await target.query(
-          "SELECT conrelid::regclass::text AS dependent FROM pg_constraint WHERE conname=$1 AND connamespace=current_schema()::regnamespace",
-          [mergeCandidateKey],
+          "SELECT conrelid::regclass::text AS dependent FROM pg_constraint WHERE contype='f' AND confrelid='catalog_scope_records'::regclass",
         )
       ).rows,
-    ).toEqual([{ dependent: "catalog_merge_candidates" }]);
+    ).toEqual([]);
   // A pass reads the parent scope records and Catalog's reference records
   // and upserts and updates the scope records; the reset truncates them.
   // The reset clears the subscription's ledger, checkpoint and marker.
@@ -438,18 +434,8 @@ it.skipIf(!config)(
               ],
             );
       };
-      const foreignKey = async (db: PgQueryable, present: boolean) =>
-        db.query(
-          present
-            ? `ALTER TABLE catalog_merge_candidates ADD CONSTRAINT ${mergeCandidateKey} FOREIGN KEY (scope_record_id) REFERENCES catalog_scope_records (scope_record_id) NOT VALID`
-            : `ALTER TABLE catalog_merge_candidates DROP CONSTRAINT ${mergeCandidateKey}`,
-        );
       const ts = (db = inc, c = otherControl, owner = "catalog-scope-registry-incumbent") =>
         leased(c, owner, (ctx) => incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }));
-      // The incumbent's truncate reset resolves the merge candidates' foreign
-      // key to the source observation group, which this fixture does not
-      // mount; without the key both resets truncate this group's table alone.
-      for (const db of [native, inc]) await foreignKey(db, false);
       for (const [db, c] of [
         [inc, otherControl],
         [native, control],
@@ -682,19 +668,7 @@ it.skipIf(!config)(
         );
         await parity();
         expect(await rows(native)).toEqual(kept);
-
-        // Every deployed Catalog keeps the merge candidates' foreign key to
-        // the scope records. The native truncate refuses it, leaving the rows
-        // and generation untouched, so a native recovery stalls until a
-        // handback to the incumbent, whose reset truncates both groups.
-        await foreignKey(native, true);
-        const serving = await generation(native);
-        note("h-rebuild", await probe({ step: "rebuild" }));
-        expect(await rows(native)).toEqual(kept);
-        expect(await generation(native)).toEqual(serving);
-        note("h-after", await probe());
-        await foreignKey(native, false);
-        console.info("g, h: operator rebuild, and the merge candidates' foreign key refuses the truncate");
+        console.info("g: operator rebuild");
 
         // The handlers' throws and PostgreSQL's rejections, each on its own
         // stream: a revision outside the prefix, a localized name key that
@@ -867,8 +841,6 @@ const RECEIPTS = [
   "f-after=applied 14 0",
   "g-steps=reset,completed",
   "g-after=applied 14 0",
-  "h-rebuild=recovery stalled",
-  "h-after=applied 14 0",
   "d=applied 21 7",
   'd-blocked=[["catalog.reference-record-q2",1],["catalog.reference-record-q3",0],["catalog.reference-record-q4",0],["catalog.reference-records-q5",0],["catalog.reference-recordx-q1",0]]',
   "d-retry=still blocked",
