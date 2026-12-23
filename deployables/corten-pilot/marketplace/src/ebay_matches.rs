@@ -199,8 +199,10 @@ async fn render(
             return action
                 .patch_with_status(status, html! { <EbayCheckPanel t={t} id={id} screen={screen.as_ref()} reason={reason} /> });
         }
-        return action
-            .patch_with_status(status, html! { <EbayMatchesPage t={t} p={req.t()} id={id} screen={screen.as_ref()} reason={reason} /> });
+        return action.patch_with_status(
+            status,
+            html! { <EbayMatchesPage t={t} p={req.t()} id={id} screen={screen.as_ref()} reason={reason} /> },
+        );
     }
     req.page_with_status(
         status,

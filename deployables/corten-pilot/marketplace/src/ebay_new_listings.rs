@@ -135,14 +135,7 @@ fn path(id: &str) -> String {
     format!("/api/channels/ebay/connections/{}/new-listings", segment(id))
 }
 
-async fn show(
-    req: &Req,
-    viewer: &Viewer,
-    config: &Shared,
-    headers: &HeaderMap,
-    id: &str,
-    unsent: Option<Unsent>,
-) -> HtmlResult {
+async fn show(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, id: &str, unsent: Option<Unsent>) -> HtmlResult {
     let read = config.platform.caller(headers, config.proto, None).read::<NewListings>(&path(id), "channels").await;
     match read {
         Ok(listings) => answer(req, viewer, id, Some(&listings), unsent),

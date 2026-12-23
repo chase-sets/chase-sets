@@ -27512,9 +27512,7 @@ fn ebay_new_listings(id: &str, body: &str) -> Response {
         return StatusCode::BAD_GATEWAY.into_response();
     }
     let none = json!({"count":0,"items":[]});
-    let item = |id: &str, title: &str, price: Value, quantity: i64| {
-        json!({"listingId":id,"inventoryItemId":"inv_1","title":title,"subtitle":"Fossil","priceMinor":price,"quantity":quantity})
-    };
+    let item = |id: &str, title: &str, price: Value, quantity: i64| json!({"listingId":id,"inventoryItemId":"inv_1","title":title,"subtitle":"Fossil","priceMinor":price,"quantity":quantity});
     let mut view = json!({
         "needs":null,"ready":none,"waiting":none,"refused":none,"problems":[],"withoutPhoto":0,
     });
@@ -27559,18 +27557,18 @@ async fn new_ebay_listings_are_one_button_away_and_say_what_holds_the_rest_back(
     let words = text(&html);
     for expected in [
         "List all 140 cards on eBay",
-        "eBay's usual fees apply",
+        "eBay’s usual fees apply",
         "Dragonite 4/62",
         "$68.00",
         "Quantity 3",
         "Showing the first 2.",
-        "3 cards weren't listed",
-        "eBay said: The <b>Set</b> item specific is missing.",
-        "eBay already has a listing for this card that Chase Sets doesn't manage.",
-        "eBay didn't answer, so nothing was listed.",
+        "3 cards weren’t listed",
+        "eBay said: The &lt;b&gt;Set&lt;/b&gt; item specific is missing.",
+        "eBay already has a listing for this card that Chase Sets doesn’t manage.",
+        "eBay didn’t answer, so nothing was listed.",
         "12 listings have no photo yet",
-        "3 more cards can't be listed yet",
-        "Stored somewhere eBay doesn't know about: 2",
+        "3 more cards can’t be listed yet",
+        "Stored somewhere eBay doesn’t know about: 2",
         "Sealed products: 1",
     ] {
         assert!(words.contains(expected), "{expected}: {words}");
@@ -27603,7 +27601,7 @@ async fn listing_on_ebay_sends_what_the_seller_chose_once_with_or_without_script
     assert_eq!(sent(), [r#"{"listings":"ready"}"#, r#"{"listings":["lst_2"]}"#]);
 
     // Something changed first: nothing was listed. No answer: the page does not claim either way.
-    for (choice, expected) in [("gone", "Nothing was listed"), ("lost", "We couldn't confirm that")] {
+    for (choice, expected) in [("gone", "Nothing was listed"), ("lost", "We couldn’t confirm that")] {
         let (status, _, html) = pilot.send(post(path, "channeler", &format!("listings={choice}"), false)).await;
         assert_eq!(status, StatusCode::CONFLICT, "{html}");
         let words = text(&html);
@@ -27617,7 +27615,11 @@ async fn new_ebay_listings_name_the_one_thing_to_do_first() {
     for (id, words, link) in [
         ("ebay_needs_access", "can only read your eBay account", "publication=true"),
         ("ebay_needs_checking", "Checking what you already have on eBay", ""),
-        ("ebay_needs_matches", "First, check what you already have on eBay", "/account/channels/ebay/ebay_needs_matches/listings"),
+        (
+            "ebay_needs_matches",
+            "First, check what you already have on eBay",
+            "/account/channels/ebay/ebay_needs_matches/listings",
+        ),
         ("ebay_needs_settings", "First, start syncing this connection", "/account/channels/publication/ebay_needs_settings"),
         ("ebay_nothing", "Nothing to list right now", ""),
     ] {
@@ -27629,7 +27631,7 @@ async fn new_ebay_listings_name_the_one_thing_to_do_first() {
     }
     let (status, _, html) = pilot.send(get("/account/channels/ebay/ebay_down/new-listings", Some("channeler"))).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
-    assert!(text(&html).contains("We couldn't read your listings. Try again."), "{html}");
+    assert!(text(&html).contains("We couldn’t read your listings. Try again."), "{html}");
 }
 
 #[tokio::test]
