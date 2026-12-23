@@ -187,7 +187,15 @@ The dispatcher rolling metrics have a deliberate epoch at the workflow split: di
 
 Intentional superseding, coalescing, newer-candidate cancellation, and not-eligible skips stay visible as capacity/churn but are excluded from pass/fail denominators. Unknown cancellations are not silently excluded as intentional success. Stage outcomes prefer existing `release-health/v1` artifacts and fall back to stable Actions job identities; root-cause and recovery metrics consume existing `delivery-failure-signature/v1` issue markers and never reclassify raw logs.
 
-Every collection records query bounds, source run IDs, API pagination/rate-limit status, artifact gaps, and overall completeness. A truncated API response, failed artifact read, missing successful-release artifact, or sample below policy minimum produces `insufficient-data`; it does not open or close a breach. Active breaches update one canonical issue per SLI using a hidden `delivery-health-sli/v1` marker. A complete recovery closes that same issue. P0 posture (0% eligible ephemeral verification, actual release below the P0 policy floor, or an open staging/production mutation circuit) also fails the scheduled publication after its canonical issue is updated.
+Every collection records query bounds, source run IDs, pagination, artifact gaps, and overall completeness. An SLI with incomplete evidence or too few samples does not open or close a breach, but a gap suppresses only the SLIs that read it:
+
+- PR CI success, merge-group success and PR CI p90 read the Platform PR run history.
+- Actual release success reads the Platform Deploy history and the last-N releases. A gap older than a full last-N window does not count.
+- Creation-to-merge p90 reads the reconciled PR history.
+- The P0 mutation-circuit SLI reads its own reconciled circuit search. Missing or contradictory circuit evidence is unknown, not zero, and a valid unresolved hold does not age out.
+- Ephemeral verification and repeated-failure detection still need the whole report to be complete.
+
+Active breaches update one canonical issue per SLI using a hidden `delivery-health-sli/v1` marker. A complete recovery closes that same issue. If the canonical issue search is incomplete or ambiguous, the workflow retains the report, makes no issue changes, and fails. An uncertain create response is not retried in that run. P0 posture (0% eligible ephemeral verification, actual release below the P0 policy floor, or an open staging/production mutation circuit) fails the scheduled publication after its canonical issue is updated.
 
 For recovery, start with the root failure job/signature in the artifact. Use the existing delivery-circuit issue and the [deployment recovery procedure](./digitalocean-platform-deployment.md) for held staging/production lanes; use the flake digest for retry-pass evidence. Do not retry deterministic failures or clear a circuit merely to improve a headline rate.
 
