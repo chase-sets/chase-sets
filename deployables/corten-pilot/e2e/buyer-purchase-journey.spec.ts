@@ -110,13 +110,6 @@ test.describe("marketplace buyer purchase journey", () => {
     await expect(quantityStatus).toHaveAttribute("data-optimistic-status", "idle");
     await expect(quantity).toHaveValue("2");
     await expectNoHorizontalOverflow("Updated Buy Cart");
-    const cartUrl = new URL(page.url());
-    await captureResponsiveEvidence({
-      page,
-      testInfo,
-      claimId: "mobile-buy-cart-quantity",
-      routePath: cartUrl.pathname + cartUrl.search,
-    });
 
     const checkout = page.getByRole("button", { name: "Check out", exact: true }).filter({ visible: true });
     await expect(checkout).toBeVisible();
@@ -185,6 +178,13 @@ test.describe("marketplace buyer purchase journey", () => {
     // The value attribute only changes when the server-drawn line replaces the stepped field.
     await expect(quantity).toHaveAttribute("value", "2");
     expect(writes).toEqual([["2"]]);
+    const cartUrl = new URL(page.url());
+    await captureResponsiveEvidence({
+      page,
+      testInfo,
+      claimId: "mobile-buy-cart-quantity",
+      routePath: cartUrl.pathname + cartUrl.search,
+    });
 
     await decrease.tap();
     await expect(items).toHaveText("1", { timeout: 35_000 });
