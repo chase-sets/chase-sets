@@ -60,7 +60,8 @@ export async function listDemandCurveCandidates(
       FROM candidates AS candidate
       WHERE ($3::integer IS NULL OR (candidate.priority,candidate.catalog_item_id,candidate.product_id)
         > ($3::integer,$4::text,$5::text))
-      ORDER BY candidate.priority,candidate.catalog_item_id,candidate.product_id LIMIT $6`,
+      ORDER BY candidate.priority,candidate.catalog_item_id,candidate.product_id,
+               candidate.provider_condition,candidate.provider_variant,candidate.provider_language LIMIT $6`,
     [
       input.since,
       input.asOf,

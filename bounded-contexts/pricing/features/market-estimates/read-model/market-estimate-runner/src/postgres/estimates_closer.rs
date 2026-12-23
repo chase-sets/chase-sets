@@ -297,7 +297,7 @@ fn amount(row: &Row) -> Result<f64, Error> {
 
 /// A stored time in the whole milliseconds node-postgres keeps. The incumbent
 /// throws over one no JavaScript date holds, infinity among them.
-fn millis(row: &Row, column: usize) -> Result<i64, Error> {
+pub(super) fn millis(row: &Row, column: usize) -> Result<i64, Error> {
     let at: SystemTime = get(row, column)?;
     let since = at.duration_since(UNIX_EPOCH).map_err(|_| Error::State)?;
     i64::try_from(since.as_millis())
@@ -306,7 +306,7 @@ fn millis(row: &Row, column: usize) -> Result<i64, Error> {
         .ok_or(Error::Handler)
 }
 
-async fn rows(
+pub(super) async fn rows(
     handler: &Handler<'_>,
     sql: &'static str,
     params: &[&(dyn ToSql + Sync)],
@@ -315,7 +315,7 @@ async fn rows(
     handler.query(&statement, params).await
 }
 
-async fn execute(
+pub(super) async fn execute(
     handler: &Handler<'_>,
     sql: &'static str,
     params: &[&(dyn ToSql + Sync)],
@@ -324,6 +324,6 @@ async fn execute(
     handler.execute(&statement, params).await
 }
 
-fn get<'a, T: FromSql<'a>>(row: &'a Row, column: usize) -> Result<T, Error> {
+pub(super) fn get<'a, T: FromSql<'a>>(row: &'a Row, column: usize) -> Result<T, Error> {
     row.try_get(column).map_err(|_| Error::State)
 }

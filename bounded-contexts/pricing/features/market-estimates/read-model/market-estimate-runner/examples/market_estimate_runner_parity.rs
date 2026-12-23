@@ -61,13 +61,19 @@ async fn probe(data: Value) -> Option<String> {
         })
     };
     let owner = "market-estimate-native";
-    if let Some(interval) = data.get("closer") {
+    let closer = data.get("closer");
+    if let Some(interval) = closer.or_else(|| data.get("curves")) {
         let interval = i32::try_from(interval.as_i64()?).ok()?;
         let Endpoints {
             target, control, ..
         } = endpoints()?;
+        let pass = if closer.is_some() {
+            run_market_estimates(interval, target, control, owner).await
+        } else {
+            run_demand_curves(interval, target, control, owner).await
+        };
         return Some(
-            match run_market_estimates(interval, target, control, owner).await {
+            match pass {
                 Ok(JobPass::Contended) => "contended".into(),
                 Ok(JobPass::NotDue) => "not due".into(),
                 Ok(JobPass::Ran { due, ran, acted }) => format!("ran {due} {ran} {acted}"),

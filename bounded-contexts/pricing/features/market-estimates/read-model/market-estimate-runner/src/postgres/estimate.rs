@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 pub(crate) const DAY_MS: i64 = 24 * HOUR_MS;
-const HOUR_MS: i64 = 60 * 60 * 1000;
+pub(crate) const HOUR_MS: i64 = 60 * 60 * 1000;
 
 /// `MarketEstimatePolicyValue`.
 #[derive(Debug, Clone, PartialEq)]
@@ -142,11 +142,11 @@ pub(crate) struct Estimate {
 
 /// A sale by its share of the blend.
 #[derive(Clone, Copy)]
-struct Weighted<'a> {
-    price: f64,
-    weight: f64,
+pub(crate) struct Weighted<'a> {
+    pub price: f64,
+    pub weight: f64,
     /// None for an external comparable.
-    buyer: Option<&'a str>,
+    pub buyer: Option<&'a str>,
 }
 
 /// A trade without its buyer or seller, which the incumbent throws over.
@@ -307,7 +307,7 @@ fn later(sale: &Sale, kept: &Sale) -> bool {
 
 /// `capParticipantWeights`: a buyer's sales weigh at most `share` of the
 /// blend, and what that takes off goes to nobody.
-fn cap_buyers(sales: &mut [Weighted<'_>], share: f64) {
+pub(crate) fn cap_buyers(sales: &mut [Weighted<'_>], share: f64) {
     let total = sales.iter().fold(0.0, |sum, sale| sum + sale.weight);
     let mut held: HashMap<&str, f64> = HashMap::new();
     for sale in sales.iter() {
@@ -331,7 +331,7 @@ fn cap_buyers(sales: &mut [Weighted<'_>], share: f64) {
 }
 
 /// The sales by price, each with the weight of all up to it.
-fn cumulative(mut sales: Vec<Weighted<'_>>) -> Vec<(f64, f64)> {
+pub(crate) fn cumulative(mut sales: Vec<Weighted<'_>>) -> Vec<(f64, f64)> {
     sales.sort_by(|a, b| a.price.total_cmp(&b.price));
     let mut sum = 0.0;
     sales

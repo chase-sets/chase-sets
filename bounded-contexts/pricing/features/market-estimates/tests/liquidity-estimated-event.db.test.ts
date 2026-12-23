@@ -37,6 +37,7 @@ const describeDb = baseUrl ? describe : describe.skip;
 const catalogItemId = "cat_demand_curve_synthetic";
 const productId = `${catalogItemId}::near-mint-normal-english`;
 const at = "2026-09-01T15:00:00.000Z";
+const servedTuple = { catalogItemId, productId, condition: "Near Mint", variant: "Normal", language: "English" };
 
 function stubDemandCurvePolicies(): PolicyRuntime {
   return {
@@ -189,7 +190,7 @@ describeDb("Demand Curve immutable versions and LiquidityEstimated", () => {
               const result = await client.query<Row>(sql, values);
               if (!interleaved && sql.includes("SELECT curve.version, curve.fingerprint, curve.superseded_at")) {
                 interleaved = true;
-                if (interleaving === "supersede") await supersedeDemandCurve(pool, { catalogItemId, productId }, later);
+                if (interleaving === "supersede") await supersedeDemandCurve(pool, servedTuple, later);
                 else
                   await writeDemandCurve(
                     pool,

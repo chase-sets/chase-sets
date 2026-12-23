@@ -2902,6 +2902,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 <market_estimates::MarketEstimates as Job>::SCHEDULE.name,
                 "pricing.market-estimates-closer.run"
             ),
+            (
+                <market_estimates::DemandCurves as Job>::SCHEDULE.name,
+                "pricing.demand-curve-closer.run"
+            ),
         ]
     );
     // The host's limit covers every job's own.

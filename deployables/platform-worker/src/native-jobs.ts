@@ -84,6 +84,11 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "pricing",
     intervalKey: "marketRollupsCloserIntervalMs",
   }),
+  // Pricing: builds a product's demand curve again when its evidence or a policy changed.
+  "pricing.demand-curve-closer": Object.freeze({
+    targetContextName: "pricing",
+    intervalKey: "marketRollupsCloserIntervalMs",
+  }),
 } as const);
 
 export type NativeJobName = keyof typeof NATIVE_JOBS;

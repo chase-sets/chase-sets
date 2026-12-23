@@ -291,6 +291,9 @@ fn members_bind_as_node_postgres_sends_them() {
 }
 
 #[cfg(feature = "native-postgres")]
+mod curves;
+
+#[cfg(feature = "native-postgres")]
 mod closer {
     use super::*;
     use crate::postgres::MarketEstimates;
@@ -301,11 +304,10 @@ mod closer {
     const RUNTIME: &str = include_str!("../../../api/runtime.ts");
     const POLICY_SOURCE: &str = include_str!("../../../domain/estimate-policy.ts");
     const DOMAIN: &str = include_str!("../../../domain/domain.ts");
-    const HOUR_MS: i64 = 3_600_000;
     /// 2026-12-01T12:00:00.000Z
-    const NOW: i64 = 1_796_126_400_000;
+    pub(super) const NOW: i64 = 1_796_126_400_000;
 
-    fn fnv(text: &str) -> u64 {
+    pub(super) fn fnv(text: &str) -> u64 {
         text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
             (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
         })

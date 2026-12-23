@@ -62,6 +62,7 @@ jobs! {
     "pricing.repricing-activity-digest" => evaluations::run_activity_digest, ActivityDigest;
     "pricing.forecast-grading" => forecasts::run_forecast_grading, ForecastGrading;
     "pricing.market-estimates-closer" => market_estimates::run_market_estimates, MarketEstimates;
+    "pricing.demand-curve-closer" => market_estimates::run_demand_curves, DemandCurves;
 }
 
 /// The environment variable that carries one of a job's settings: its socket
