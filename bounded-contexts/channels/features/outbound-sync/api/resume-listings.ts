@@ -67,6 +67,7 @@ async function recordShownOnLive(
   if (!proof || !reference || !dependencies.recordOutcome) return false;
   const { recordOutcome } = dependencies;
   return withPgTransaction(dependencies.db, async (db) => {
+    // The lane before its operations, the order every enqueue takes them in.
     const lane = await db.query(
       `SELECT 1 FROM channel_outbound_lanes WHERE connection_id=$1 AND channel_listing_id=$2 AND revision=$3
          AND blocked_operation_id=$4 AND blocked_reason='outcome-unknown' FOR UPDATE`,
@@ -91,6 +92,7 @@ async function recordShownOnLive(
       [proof.snapshotId, reference.externalKey, reference.conditionText ?? ""],
     );
     const row = shown.rows[0];
+    // TCGplayer keeps a sold-out listing's row at zero, so a missing row proves nothing, not even a withdrawal.
     if (
       !row ||
       !showsChange(operation, {

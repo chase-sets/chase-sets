@@ -123,6 +123,11 @@ const blockedLaneIndexDefinition = `channel_outbound_lanes_blocked_idx
   ON channel_outbound_lanes (connection_id, blocked_at) WHERE blocked_operation_id IS NOT NULL`;
 const createBlockedLaneIndex = `CREATE INDEX IF NOT EXISTS ${blockedLaneIndexDefinition}`;
 
+const unconfirmedOperationIndexDefinition = `channel_outbound_operations_unconfirmed_idx
+  ON channel_outbound_operations (connection_id, channel_listing_id, source_desired_state_sequence)
+  WHERE status = 'failed' AND terminal_reason = 'outcome-unknown'`;
+const createUnconfirmedOperationIndex = `CREATE INDEX IF NOT EXISTS ${unconfirmedOperationIndexDefinition}`;
+
 const addOperationOriginColumn = `ALTER TABLE channel_outbound_operations
        ADD COLUMN IF NOT EXISTS operation_origin text NOT NULL DEFAULT 'desired-state'`;
 
@@ -199,6 +204,7 @@ ${createOutboundLanesTable};
 ${createOutboundIndexes.map((statement) => `${statement};`).join("\n")}
 ${createPendingLaneOrderIndex};
 ${createBlockedLaneIndex};
+${createUnconfirmedOperationIndex};
 ${createOrderPullOperationsTable};
 ${createOrderPullSchedulesTable};
 ${createOrderPullIndexes.map((statement) => `${statement};`).join("\n")}
@@ -300,7 +306,11 @@ export const outboundSyncSchemaMigrations: readonly BcSchemaMigration[] = [
   },
   {
     migrationId: "20261223_channels_outbound_blocked_lanes",
-    description: "Index stopped listings, which every live-export schedule pass and seller status read looks up.",
-    statements: [`CREATE INDEX CONCURRENTLY IF NOT EXISTS ${blockedLaneIndexDefinition}`],
+    description:
+      "Index stopped listings and the changes nobody could confirm, which every live-export pass and seller status read looks up.",
+    statements: [
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${blockedLaneIndexDefinition}`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${unconfirmedOperationIndexDefinition}`,
+    ],
   },
 ];

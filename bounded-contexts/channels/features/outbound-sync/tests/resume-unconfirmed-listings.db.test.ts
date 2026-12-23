@@ -186,6 +186,74 @@ describeDb("resuming listings TCGplayer never confirmed (synthetic, no provider 
     expect(await stopped()).toEqual([]);
   });
 
+  it("doesn't send a refused change again because the same one is queued, unless the seller asked", async () => {
+    at(0);
+    await unconfirmed("same");
+    await h.db.query("UPDATE channel_outbound_lanes SET blocked_reason='policy-rejected'");
+    await h.db.query(
+      `INSERT INTO channel_outbound_operations
+       SELECT (jsonb_populate_record(operation,jsonb_build_object('operation_id','cop_queued','status','pending',
+         'operation_origin','reconciliation-repair','terminal_reason',NULL,'terminal_at',NULL))).*
+       FROM channel_outbound_operations AS operation`,
+    );
+    at(1);
+    expect(await resume()).toBe(0);
+    expect(await stopped()).toEqual(["channel_same"]);
+    await h.db.query(
+      "UPDATE channel_outbound_operations SET operation_origin='repush' WHERE operation_id='cop_queued'",
+    );
+    expect(await resume()).toBe(1);
+    expect(await stopped()).toEqual([]);
+  });
+
+  it("takes a withdrawn listing's zero on Live as proof, and a missing row as none", async () => {
+    at(0);
+    await unconfirmed("withdrawn");
+    await h.enqueue("withdrawn", undefined, "delist");
+    await live(10, { withdrawn: 1 });
+    at(11);
+    expect(await resume()).toBe(1);
+    await unconfirmedAgain("withdrawn");
+    await live(21, { other: 1 });
+    at(22);
+    expect(await resume()).toBe(1);
+    expect((await operations("withdrawn")).at(-1)).toBe("reconciliation-repair pending");
+    await unconfirmedAgain("withdrawn");
+    await live(32, { withdrawn: 0 });
+    at(33);
+    expect(await resume()).toBe(1);
+    expect((await operations("withdrawn")).at(-1)).toBe("reconciliation-repair succeeded");
+  });
+
+  it("reaches every listing, however many older ones keep failing", async () => {
+    at(0);
+    await unconfirmed("z_fine");
+    // Copies with no desired-state event of their own, so what to send for them can't be read.
+    for (const [table, columns] of [
+      ["channel_outbound_operations", "'operation_id','cop_'||copy,'source_event_id','evt_'||copy"],
+      ["channels_channel_listing_links", "'updated_at',record.updated_at"],
+      [
+        "channel_outbound_lanes",
+        "'blocked_operation_id','cop_'||copy,'blocked_at',record.blocked_at-interval '1 minute'",
+      ],
+    ] as const) {
+      const listing = table === "channel_outbound_lanes" ? "" : ",'listing_id','broken_'||copy";
+      await h.db.query(
+        `INSERT INTO ${table} SELECT (jsonb_populate_record(record,
+           jsonb_build_object('channel_listing_id','channel_broken_'||copy${listing},${columns}))).*
+         FROM ${table} AS record, generate_series(1,200) AS copy`,
+      );
+    }
+    await live(10, { z_fine: 0 });
+    // Each pass looks at 200 of the 201, a different mix every time.
+    for (let pass = 0; pass < 3; pass += 1) {
+      at(11 + pass);
+      await expect(resume()).rejects.toThrow("could not be read");
+    }
+    expect(await stopped()).toHaveLength(200);
+    expect(await stopped()).not.toContain("channel_z_fine");
+  });
+
   it("continues the other listings when one can't be read, and reports it", async () => {
     at(0);
     await unconfirmed("a_broken", "b_fine");

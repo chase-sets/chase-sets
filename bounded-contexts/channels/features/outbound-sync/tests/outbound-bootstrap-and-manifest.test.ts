@@ -54,6 +54,7 @@ describe("outbound-bootstrap-and-manifest", () => {
       "channel_tracking_writeback_operations",
       "channel_tracking_writeback_one_inflight_order_uidx",
       "channel_outbound_lanes_blocked_idx",
+      "channel_outbound_operations_unconfirmed_idx",
     ]) {
       expect(outboundSyncSchemaSql).toContain(expected);
       expect(migrationSql).toContain(expected);

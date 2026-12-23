@@ -15,7 +15,7 @@ export const unconfirmedChanges = {
 
 /**
  * Whether a connection's Live inventory should be read before its next scheduled time: something is waiting for a
- * read, no newer one was asked for, and none was asked for recently. A failed read doesn't count as newer.
+ * read, no newer one was asked for, and none was asked for recently. A failed read is tried again, no sooner than that.
  */
 export function liveExportWantedSql(connectionId: string, at: string): string {
   return `(EXISTS (SELECT 1 FROM channel_outbound_lanes AS waiting
@@ -39,8 +39,13 @@ const stoppedListings = `stopped AS MATERIALIZED (
       lane.blocked_at,link.listing_id,link.external_listing_id,link.publish_state,link.last_desired_state_sequence,
       EXISTS (SELECT 1 FROM channel_outbound_operations AS pending
         WHERE pending.connection_id=lane.connection_id AND pending.channel_listing_id=lane.channel_listing_id
-          AND pending.status='pending') AS pending
+          AND pending.status='pending') AS pending,
+      EXISTS (SELECT 1 FROM channel_outbound_operations AS newer
+        WHERE newer.connection_id=lane.connection_id AND newer.channel_listing_id=lane.channel_listing_id
+          AND newer.status='pending' AND (newer.operation_origin='repush'
+            OR newer.source_desired_state_sequence>blocked.source_desired_state_sequence)) AS newer
     FROM channel_outbound_lanes AS lane
+    JOIN channel_outbound_operations AS blocked ON blocked.operation_id=lane.blocked_operation_id
     JOIN channel_connections AS connection ON connection.connection_id=lane.connection_id
       AND connection.provider_key='tcgplayer' AND connection.status='active'
     JOIN channels_channel_listing_links AS link ON link.connection_id=lane.connection_id
@@ -57,15 +62,18 @@ const stoppedListings = `stopped AS MATERIALIZED (
     GROUP BY operation.connection_id,operation.channel_listing_id
   )`;
 
-/** A newer change can always go out. The same one can't while Chase Sets has nothing it may send. */
+/**
+ * A newer change, or one the seller asked to send again, can always go out. The same one goes out again only when
+ * nobody could confirm it, and not while Chase Sets has nothing it may send.
+ */
 const canContinue =
-  "(stopped.pending OR (stopped.blocked_reason='outcome-unknown' AND stopped.publish_state<>'blocked'))";
+  "(stopped.newer OR (stopped.blocked_reason='outcome-unknown' AND stopped.publish_state<>'blocked'))";
 
 export type StoppedListing = Readonly<{
   connectionId: string;
   channelListingId: string;
   revision: number;
-  /** A newer change is already waiting behind the stopped one. */
+  /** A change is already waiting behind the stopped one, so continuing sends that instead of adding another. */
   pending: boolean;
   /** Whether it may be sent now. A listing that is not due can still be found applied on Live. */
   due: boolean;
@@ -73,7 +81,10 @@ export type StoppedListing = Readonly<{
   proof: Readonly<{ operationId: string; externalListingId: string; snapshotId: string }> | null;
 }>;
 
-/** Stopped listings whose Live inventory, if they need it, was read after they stopped. */
+/**
+ * Stopped listings whose Live inventory, if they need it, was read after they stopped. Each pass takes a different
+ * mix, so listings that keep failing can't hold back the rest.
+ */
 export async function readStoppedListings(db: PgQueryable, at: string): Promise<readonly StoppedListing[]> {
   const { rows } = await db.query<{
     connection_id: string;
@@ -94,7 +105,7 @@ export async function readStoppedListings(db: PgQueryable, at: string): Promise<
          ORDER BY snapshot.snapshot_generation DESC LIMIT 1) AS newest
      )
      SELECT stopped.connection_id,stopped.channel_listing_id,stopped.revision,stopped.pending,
-       (stopped.pending OR COALESCE(tried.tries,0)<$4 OR stopped.blocked_at<=$3::timestamptz-make_interval(secs=>$5)) AS due,
+       (stopped.newer OR COALESCE(tried.tries,0)<$4 OR stopped.blocked_at<=$3::timestamptz-make_interval(secs=>$5)) AS due,
        wanted.operation_id,stopped.external_listing_id,live.snapshot_id
      FROM stopped
      LEFT JOIN tried ON tried.connection_id=stopped.connection_id
@@ -104,7 +115,7 @@ export async function readStoppedListings(db: PgQueryable, at: string): Promise<
        AND wanted.source_desired_state_sequence=stopped.last_desired_state_sequence
      WHERE ${canContinue} AND (stopped.blocked_reason<>'outcome-unknown'
        OR live.captured_at>=stopped.blocked_at+make_interval(secs=>$6))
-     ORDER BY due DESC,stopped.blocked_at,stopped.connection_id,stopped.channel_listing_id LIMIT 200`,
+     ORDER BY due DESC,md5(stopped.channel_listing_id||$3::timestamptz::text) LIMIT 200`,
     [
       null,
       null,
@@ -121,7 +132,7 @@ export async function readStoppedListings(db: PgQueryable, at: string): Promise<
     pending: row.pending,
     due: row.due,
     proof:
-      !row.pending && row.operation_id && row.external_listing_id && row.snapshot_id
+      row.operation_id && row.external_listing_id && row.snapshot_id
         ? {
             operationId: row.operation_id,
             externalListingId: row.external_listing_id,
