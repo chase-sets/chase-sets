@@ -413,7 +413,7 @@ describe("native projection transport", () => {
         build: "0123abc",
         binding: {
           ...binding,
-          eventTypes: Array.from({ length: 40 }, (_, i) => "catalog.event-" + "e".repeat(60) + i),
+          eventTypes: Array.from({ length: 90 }, (_, i) => "catalog.event-" + "e".repeat(60) + i),
         },
         databases: { catalog: long, discovery: long, control: long },
       }),
@@ -712,7 +712,7 @@ describe("native projection transport", () => {
         "ready\n",
         hostLine.trimEnd(),
         hostLine + hostLine,
-        "fingerprint v1 " + "x".repeat(4082) + "\n",
+        "fingerprint v1 " + "x".repeat(8178) + "\n",
       ])
         await expect(port.run(bad, new AbortController().signal)).rejects.toThrow("unavailable");
       expect(writes).toEqual([]);

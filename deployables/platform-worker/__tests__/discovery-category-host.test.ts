@@ -734,13 +734,13 @@ describe("Discovery category host configuration", () => {
   });
 
   it("dispatches every registered multi-source group within the socket's line and member limits", () => {
-    // The longest server a deployment names today (staging's private host and port, 76 bytes).
+    // The longest names a deployment gives today: production's databases and roles, and a 76-byte private host and port.
     const database = (context: string) => {
       const name = context.replaceAll("-", "_");
       return {
-        database: `chase_sets_staging_${name}`,
+        database: `chase_sets_production_${name}`,
         schema: "public",
-        role: `cs_staging_${name}`,
+        role: `cs_production_${name}`,
         server: `${"h".repeat(70)}:25060`,
       };
     };
@@ -779,7 +779,7 @@ describe("Discovery category host configuration", () => {
         control: { query: async () => ({ rows: [] }) } as never,
         admission: { pass: async () => ({ admitted: false as const }) },
       });
-      expect(dispatch.fingerprint.length, name).toBeLessThanOrEqual(4096);
+      expect(dispatch.fingerprint.length, name).toBeLessThanOrEqual(8192);
     }
   });
 
