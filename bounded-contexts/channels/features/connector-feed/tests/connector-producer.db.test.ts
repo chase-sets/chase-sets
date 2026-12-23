@@ -254,7 +254,7 @@ describeDb("connector-feed-round-trip / connector-feed-lease-redelivery / connec
       attemptKey: `attempt_${reference}`,
       shippedMessage: null,
     });
-    const at = Date.now();
+    const at = Date.now() - 1_000;
     for (const [index, payload] of [
       {
         ...order("tracked"),

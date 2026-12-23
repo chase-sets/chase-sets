@@ -113,7 +113,6 @@ export async function reserveTrackingWriteBack(
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended('tracking-writeback:' || $1, 0))", [
     input.connectionId,
   ]);
-  // The least tried goes first, so an order TCGplayer won't show yet never holds up the others.
   const pending = await db.query<TrackingRow>(
     `SELECT ${columns} FROM channel_tracking_writeback_operations
      WHERE connection_id=$1 AND status='pending'
@@ -124,7 +123,7 @@ export async function reserveTrackingWriteBack(
             AND active.external_order_reference=channel_tracking_writeback_operations.external_order_reference
             AND active.status='in-flight'
        )
-     ORDER BY attempt_count,enqueued_at,operation_id LIMIT 1 FOR UPDATE SKIP LOCKED`,
+     ORDER BY enqueued_at,operation_id LIMIT 1 FOR UPDATE SKIP LOCKED`,
     [input.connectionId, input.operationKinds ?? [trackingWriteBackOperationKind, shipWithoutTrackingOperationKind]],
   );
   const row = pending.rows[0];
@@ -199,13 +198,15 @@ export async function settleTrackingWriteBack(
 ) {
   assertClaimedWriteBackOutcome(report);
   if (report.outcome.kind === "not-attempted") {
+    // It waits behind the others again, so an order TCGplayer won't show yet never holds them up.
     const released = await db.query(
       `UPDATE channel_tracking_writeback_operations
           SET status='pending',revision=revision+1,attempt_id=NULL,claimant_kind=NULL,
-              claim_owner_id=NULL,reservation_id=NULL,claimed_until=NULL,outcome=NULL,terminal_at=NULL
+              claim_owner_id=NULL,reservation_id=NULL,claimed_until=NULL,outcome=NULL,terminal_at=NULL,
+              enqueued_at=GREATEST(enqueued_at,$6::timestamptz)
         WHERE operation_id=$1 AND status='in-flight' AND revision=$2 AND attempt_id=$3
           AND claim_generation=$4 AND reservation_id=$5`,
-      [member.operationId, member.revision, member.attemptId, member.claimGeneration, member.reservationId],
+      [member.operationId, member.revision, member.attemptId, member.claimGeneration, member.reservationId, at],
     );
     if (Number(released.rowCount ?? 0) !== 1) throw new OutboundSyncError("stale-fence");
     return "released" as const;
