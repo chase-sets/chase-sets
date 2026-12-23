@@ -34,6 +34,7 @@ import { attachRuntimeLifecycleRegistry, type RuntimeLifecycleRegistry } from ".
 import type { PlatformControlPlane } from "./control-plane";
 import {
   createProjectionGroupRunnerLeaseName,
+  createProjectionGroupRunnerName,
   ProjectionRunnerLeaseUnavailableError,
   tryRunWithRenewedLease,
 } from "./worker";
@@ -113,6 +114,8 @@ const SEED_PROJECTION_LEASE_TTL_MS = 120_000;
 const SEED_PROJECTION_LEASE_RENEW_INTERVAL_MS = 30_000;
 const SEED_PROJECTION_LEASE_ACQUIRE_TIMEOUT_MS = 15_000;
 const SEED_PROJECTION_LEASE_ACQUIRE_RETRY_INTERVAL_MS = 500;
+const SEED_PROJECTION_LEASE_WAIT_FIRST_REPORT_MS = 15_000;
+const SEED_PROJECTION_LEASE_WAIT_REPORT_INTERVAL_MS = 60_000;
 
 const seedSubstepInFlight = new WeakMap<AbortSignal, Set<Promise<unknown>>>();
 
@@ -132,6 +135,8 @@ export function createProjectionGroupLeasePort(
         const acquireDeadline = signal
           ? Number.POSITIVE_INFINITY
           : Date.now() + SEED_PROJECTION_LEASE_ACQUIRE_TIMEOUT_MS;
+        const waitStartedAt = Date.now();
+        let nextWaitReportAt = waitStartedAt + SEED_PROJECTION_LEASE_WAIT_FIRST_REPORT_MS;
         let attempts = 0;
         for (;;) {
           if (signal?.aborted) {
@@ -168,6 +173,15 @@ export function createProjectionGroupLeasePort(
             console.error(`[seed-api-host] lease ${leaseName} unavailable after ${attempts} attempt(s).`);
             throw new ProjectionRunnerLeaseUnavailableError(leaseName);
           }
+          if (Date.now() >= nextWaitReportAt) {
+            nextWaitReportAt = Date.now() + SEED_PROJECTION_LEASE_WAIT_REPORT_INTERVAL_MS;
+            void reportSeedLeaseWait(
+              controlPlane,
+              leaseName,
+              createProjectionGroupRunnerName(group),
+              Date.now() - waitStartedAt,
+            );
+          }
           const remainingMs = acquireDeadline - Date.now();
           if (!signal) {
             await new Promise((resolve) =>
@@ -189,6 +203,43 @@ export function createProjectionGroupLeasePort(
       return run;
     },
   };
+}
+
+/**
+ * Names who holds a lease the seed is waiting for and what that group's runner last did. Without it
+ * a wait that uses up the substep budget leaves no evidence. Reading it never affects the wait.
+ */
+async function reportSeedLeaseWait(
+  controlPlane: Pick<PlatformControlPlane, "listLeases" | "listRunnerStatuses">,
+  leaseName: string,
+  runnerName: string,
+  waitedMs: number,
+): Promise<void> {
+  const prefix = `[seed-api-host] still waiting for lease ${leaseName} after ${waitedMs}ms`;
+  try {
+    const [leases, statuses] = await Promise.all([controlPlane.listLeases(), controlPlane.listRunnerStatuses()]);
+    const lease = leases.find((row) => row.lease_name === leaseName);
+    const status = statuses.find((row) => row.runner_name === runnerName);
+    const evidence = {
+      holder: lease && {
+        ownerId: lease.owner_id,
+        acquiredAt: lease.acquired_at,
+        renewedAt: lease.renewed_at,
+        expiresAt: lease.expires_at,
+      },
+      runner: status && {
+        ownerId: status.owner_id,
+        state: status.state,
+        lastProcessed: status.last_processed,
+        lastError: typeof status.last_error === "string" ? status.last_error.slice(0, 300) : null,
+        lastRanAt: status.last_ran_at,
+        updatedAt: status.updated_at,
+      },
+    };
+    console.log(`${prefix}: ${JSON.stringify(evidence)}`);
+  } catch {
+    console.log(`${prefix}; its holder could not be read.`);
+  }
 }
 
 async function waitForSeedLeaseRetry(signal: AbortSignal, delayMs: number): Promise<void> {
