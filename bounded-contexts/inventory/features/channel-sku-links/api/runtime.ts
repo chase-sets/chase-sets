@@ -36,6 +36,7 @@ import {
   seesEveryHeldChannelSku,
   readChannelSkuLink,
   readMatchedChannelSkuLinks,
+  readMatchedChannelSkuNames,
   readTcgplayerProductIdsForSkus,
   refuseChannelSkuCandidate,
   setChannelSkuFormAssertion,
@@ -724,6 +725,10 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         selectedOptions: row.selectedOptions,
       }));
     },
+
+    /** What TCGplayer calls the seller's products, from the SKUs already matched to them. */
+    readMatchedNames: (input: Parameters<typeof readMatchedChannelSkuNames>[1]) =>
+      readMatchedChannelSkuNames(deps.db, input),
   };
 }
 

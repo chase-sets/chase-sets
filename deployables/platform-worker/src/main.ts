@@ -36,6 +36,7 @@ import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import { module as settlementModule } from "@chase-sets/settlement";
 
 import {
+  createInventoryChannelSkuNameReader,
   createInventoryChannelSkuReadPort,
   createInventoryConnectorShadowImportPort,
   createInventoryCutoverAuthorityForPool,
@@ -293,6 +294,9 @@ const pricingHostPorts = createPricingHostPorts({
     const services = runtime?.services.channels;
     return isChannelsServices(services) ? services.connectorFeed.resolveSellerMarketEvidenceSubject : undefined;
   },
+  ...(pools.inventory
+    ? { sellerMarketNames: createInventoryChannelSkuNameReader(() => runtime?.services.inventory) }
+    : {}),
 });
 const termsAcceptanceResolver = pools.identity ? createIdentityTermsAcceptanceResolver(pools.identity) : undefined;
 const balanceCreditResolver = pools.settlement

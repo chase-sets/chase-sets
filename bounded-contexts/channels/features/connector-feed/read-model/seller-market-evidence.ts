@@ -32,6 +32,7 @@ import {
   type SellerMarketEvidenceSubmission,
 } from "../domain/seller-market-evidence";
 import type { SellerMarketEvidenceWork } from "../domain/seller-market-evidence-work";
+import { marketSkusSql } from "./market-skus";
 
 /** The live pairing and grant the request is issued to. A replaced or revoked grant cannot answer it. */
 export type SellerMarketEvidenceScope = Readonly<{
@@ -128,9 +129,15 @@ export async function claimSellerMarketEvidence(
   return { request, seller: (await readTcgplayerSellerBinding(db, scope.connectionId))?.seller ?? null };
 }
 
+const dueProductSkus = marketSkusSql({
+  catalogItemId: "products.catalog_item_id",
+  connectionId: "$1",
+  accountId: "$2",
+});
+
 /**
- * The seller's in-stock catalog items with a linked TCGplayer product and at least one linked
- * TCGplayer SKU, least recently requested on this connection first.
+ * The seller's in-stock catalog items with a linked TCGplayer product and at least one TCGplayer
+ * SKU to read, least recently requested on this connection first.
  */
 async function readDueProducts(
   db: PgQueryable,
@@ -152,19 +159,10 @@ async function readDueProducts(
        WHERE connection_id=$1 GROUP BY 1
      )
      SELECT products.catalog_item_id, products.product_id::text AS product_id,
-       ARRAY(
-         SELECT substring(sku.external_key FROM 5)::bigint::text FROM channels_external_product_reference_facts sku
-         WHERE sku.provider_key='tcgplayer' AND sku.catalog_item_id=products.catalog_item_id
-           AND sku.link_state='linked' AND sku.external_key ~ '^sku:[1-9][0-9]{0,14}$'
-         ORDER BY substring(sku.external_key FROM 5)::bigint LIMIT $4
-       ) AS sku_ids
+       ARRAY(SELECT sku_id::text FROM (${dueProductSkus}) skus ORDER BY skus.sku_id LIMIT $4) AS sku_ids
      FROM products LEFT JOIN requested USING (product_id)
      WHERE products.product_id <= 2147483647
-       AND EXISTS (
-         SELECT 1 FROM channels_external_product_reference_facts sku
-         WHERE sku.provider_key='tcgplayer' AND sku.catalog_item_id=products.catalog_item_id
-           AND sku.link_state='linked' AND sku.external_key ~ '^sku:[1-9][0-9]{0,14}$'
-       )
+       AND EXISTS (${dueProductSkus})
      ORDER BY requested.requested_at NULLS FIRST, products.product_id
      LIMIT $3`,
     [scope.connectionId, scope.accountId, limit, sellerMarketEvidenceSkusPerProduct],
