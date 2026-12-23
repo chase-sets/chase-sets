@@ -768,9 +768,14 @@ function tcgplayerPackCount(detail: TcgplayerSealedProductDetail): number {
   return normalized.includes("booster box") ? 36 : 1;
 }
 
+// The release date belongs to the set, and some sets collect products from several years. A year printed in the name
+// wins unless it is one off, because Magic core sets are named for the year after they came out.
 function tcgplayerReleaseYear(detail: TcgplayerSealedProductDetail): number | null {
-  const year = detail.customAttributes.releaseDate?.trim().match(/^(\d{4})/)?.[1];
-  return year ? Number(year) : null;
+  const setYear = Number(detail.customAttributes.releaseDate?.trim().match(/^(\d{4})/)?.[1] ?? 0);
+  if (!setYear) return null;
+  const printedYears = new Set(detail.productName.match(/\b(?:199\d|20[0-4]\d)\b/gu)?.map(Number));
+  const [printedYear] = printedYears;
+  return printedYears.size === 1 && printedYear && Math.abs(printedYear - setYear) > 1 ? printedYear : setYear;
 }
 
 function tcgplayerProductBarcode(detail: TcgplayerSealedProductDetail): string | null {

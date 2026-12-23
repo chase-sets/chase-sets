@@ -96,6 +96,25 @@ describe("TCGplayer Lorcana sealed mapping", () => {
     }
   });
 
+  it.each([
+    ["Disney Lorcana: D23 Collection - 2026", "2022-09-09", 2026],
+    ["Disney Lorcana: D23 Collection - 2024", "2022-09-09", 2024],
+    ["D23 Expo Promo Set - 2022", "2022-09-09", 2022],
+    // Magic core sets are named for the year after they came out.
+    ["Magic 2010 (M10) - Booster Box", "2009-07-17", 2009],
+    ["Booster Box", "2023-08-18", 2023],
+    ["World Championship Decks 1996 and 1998", "1997-08-01", 1997],
+    ["Warhammer 40,000 Commander Deck", "2022-10-07", 2022],
+    ["Card House Box 120125", "2023-08-18", 2023],
+    ["D23 Collection - 2026", undefined, null],
+  ])("dates %s from a set released %s as %s", async (productName, releaseDate, releaseYear) => {
+    const detail = (await fixture("normal")).sourcePayload as TcgplayerSealedProductDetail;
+    const customAttributes = { ...detail.customAttributes, releaseDate };
+    const payload = build({ ...detail, productName, customAttributes });
+    expect(payload.releaseYear).toBe(releaseYear);
+    expect((payload.catalogHashMaterial as JsonObject).releaseYear).toBe(releaseYear);
+  });
+
   it("retains a genuinely stale source timestamp and a partial payload without a release date", async () => {
     const normal = await fixture("normal");
     const stale = await fixture("stale");
