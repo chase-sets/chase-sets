@@ -560,8 +560,8 @@ function step({ pick }: ReturnType<typeof seeded>, shipment: string, order: stri
   return ["fulfillment.shipment." + type, { shipmentId: shipment, ...data }];
 }
 
-/** One member of a payload, at any depth, removed or replaced by another kind of value. */
-function malformed(random: ReturnType<typeof seeded>, payload: Facts): Facts {
+/** One member of a payload, at any depth, removed or replaced by another kind of value, and what became of it. */
+function malformed(random: ReturnType<typeof seeded>, payload: Facts): { payload: Facts; key: string; junk: unknown } {
   const copy = structuredClone(payload);
   const places: [Record<string, unknown>, string][] = [];
   const walk = (value: unknown) => {
@@ -594,7 +594,7 @@ function malformed(random: ReturnType<typeof seeded>, payload: Facts): Facts {
   ]);
   if (junk === undefined && !Array.isArray(parent)) delete parent[key];
   else parent[key] = junk ?? null;
-  return copy;
+  return { payload: copy, key, junk };
 }
 
 const RECEIPTS: string[] = [
@@ -1372,9 +1372,13 @@ it.skipIf(!config)(
               closedAt: times(6),
             });
           const damaged = broken ? Math.floor(next() * facts.length) : -1;
-          for (const [i, [streamId, type, payload]] of facts.entries())
-            await append(streamId, type, i === damaged ? malformed(random, payload) : payload);
-          return { order, id };
+          let damage = { key: "", junk: undefined as unknown };
+          for (const [i, [streamId, type, payload]] of facts.entries()) {
+            const bad = i === damaged ? malformed(random, payload) : undefined;
+            if (bad) damage = bad;
+            await append(streamId, type, bad?.payload ?? payload);
+          }
+          return { order, id, damage };
         };
         // Every fact there is, one projection after the other on each side.
         const drained = async () => {
@@ -1432,15 +1436,21 @@ it.skipIf(!config)(
 
         // The same with one member of one fact damaged. A fact this port stops at
         // is counted and taken away, with what follows it on its stream and the
-        // ledger's note of the attempt.
+        // ledger's note of the attempt. Each must be a stall its README names: an
+        // array or object for a scalar, or a time toISOString would not write.
         const stopped = { orders: 0, fraud: 0 };
+        const reasons: Record<string, number> = {};
         for (let i = 0; i < 200; i++) {
-          const { order, id } = await generated(2000 + i, true);
+          const { order, id, damage } = await generated(2000 + i, true);
           for (const group of groupNames) {
             const seen = await probe({ group });
             if (seen.startsWith("applied")) continue;
             expect(seen).toBe("page refused");
             stopped[group]++;
+            const nested = typeof damage.junk === "object" && damage.junk !== null;
+            if (!nested) expect(damage.key).toMatch(/At$/u);
+            const reason = nested ? "nested" : damage.key + " " + JSON.stringify(damage.junk);
+            reasons[reason] = (reasons[reason] ?? 0) + 1;
             await source.query("DELETE FROM event_store_events WHERE stream_id=$1 AND global_position>$2", [
               group === "orders" ? orderStream(order) : paymentStream(id),
               (await checkpoint(native, group))?.pos,
@@ -1453,6 +1463,7 @@ it.skipIf(!config)(
           await ts();
         }
         note("v-stopped", JSON.stringify(stopped));
+        note("v-reasons", JSON.stringify(Object.entries(reasons).sort()));
         note("v", await drained());
         note("v-blocked", await blocked(2000));
         console.info("u, v: generated histories");

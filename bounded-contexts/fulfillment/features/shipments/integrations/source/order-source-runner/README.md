@@ -40,7 +40,7 @@ host names Fulfillment, which the wake registry does not today.
   `fulfillment_order_source_lines`; SELECT and INSERT on `event_store_events`;
   SELECT, INSERT and UPDATE on `event_store_streams`; USAGE on
   `event_store_events_global_position_seq`; and the group's lease, checkpoint,
-  ledger, cascade progress, quarantine, generation and marker tables.
+  ledger, cascade progress, quarantine, generation, revision and marker tables.
 
 ## Differences from the incumbent
 
@@ -49,19 +49,23 @@ Each of these stalls the group at its fact, so it needs a handback to pass:
 - a payload that is not an object, which the incumbent's page read refuses itself
 - an array or object where the incumbent binds or renders a scalar
 - a time outside the ISO forms `toISOString` writes, where the incumbent gives it
-  to `Date.parse` to create or cancel a shipment. A date without a time is one.
+  to `Date.parse` to create or cancel a shipment. A date without a time is one. So
+  is a line's `packingConfirmedAt` in the shipment's own history, which a
+  cancellation reads.
 
-Ordering writes none of these. Two behaviors are the same on both sides and
-matter to an operator:
+Ordering and Fulfillment write none of these.
+
+One race ends better here. When another command moves the shipment's stream between
+the read and the append, the incumbent quarantines the fact on the version conflict.
+This runner rolls the page back and decides the fact again in the same pass.
+
+Two behaviors are the same on both sides and matter to an operator:
 
 - A shipment reserved for an order group makes its order's cancellation wait. The
   group retries that fact, and every later one waits, until the reservation ends.
 - The shipment is found by its page. While the shipment page projection lags, a
   cancellation finds no shipment and does nothing, and a second ready fact creates
   a second shipment.
-
-When another command moves the shipment's stream between the read and the append,
-the page rolls back and the same pass decides the fact again.
 
 ## Replay
 

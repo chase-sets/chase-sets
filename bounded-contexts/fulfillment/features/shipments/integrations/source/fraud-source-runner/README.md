@@ -31,7 +31,7 @@ payment's stream is quarantined.
   UPDATE on `fulfillment_payment_fraud_review_holds`; SELECT and INSERT on
   `event_store_events`; SELECT, INSERT and UPDATE on `event_store_streams`; USAGE on
   `event_store_events_global_position_seq`; and the group's lease, checkpoint,
-  ledger, cascade progress, quarantine, generation and marker tables.
+  ledger, cascade progress, quarantine, generation, revision and marker tables.
 
 ## Differences from the incumbent
 
@@ -39,10 +39,12 @@ Each of these stalls the group at its fact, so it needs a handback to pass:
 
 - a payload that is not an object, which the incumbent's page read refuses itself
 - an array or object where the incumbent binds or renders a scalar
-- a warning's time outside the ISO forms `toISOString` writes, when it cancels a
-  shipment
+- a warning's time, or a line's `packingConfirmedAt` in the shipment's history,
+  outside the ISO forms `toISOString` writes, when the warning cancels a shipment
 
-Payments writes none of these. Two behaviors are the same on both sides:
+Payments and Fulfillment write none of these. When another command moves a shipment
+under its cancellation, this runner decides the warning again where the incumbent
+quarantines it. Two behaviors are the same on both sides:
 
 - The shipment is found by its page. While the shipment page projection lags, a
   warning finds no shipment and does nothing.
