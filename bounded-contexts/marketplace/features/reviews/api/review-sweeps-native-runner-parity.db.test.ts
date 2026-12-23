@@ -134,7 +134,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await native.query(`GRANT SELECT ON marketplace_review_pages,marketplace_review_account_sources,marketplace_review_order_sources TO review_sweeps_target_writer;
         GRANT SELECT,UPDATE ON marketplace_review_eligibility_pages TO review_sweeps_target_writer;
         GRANT SELECT,INSERT,UPDATE ON marketplace_review_opportunity_work TO review_sweeps_target_writer;
-        GRANT SELECT,INSERT ON notification_outbox TO review_sweeps_target_writer;
+        GRANT SELECT,INSERT,UPDATE ON notification_outbox TO review_sweeps_target_writer;
         GRANT USAGE ON SEQUENCE notification_outbox_outbox_id_seq TO review_sweeps_target_writer;
         GRANT SELECT,INSERT ON event_store_events TO review_sweeps_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_store_streams TO review_sweeps_target_writer;
@@ -596,7 +596,8 @@ it.skipIf(!config)(
         );
         await comeDue();
         const half = [await probe("window"), await ts("window"), await news()];
-        const revealed = "SELECT count(*)::int AS n FROM event_store_events WHERE stream_id LIKE 'marketplace.review-e-%'";
+        const revealed =
+          "SELECT count(*)::int AS n FROM event_store_events WHERE stream_id LIKE 'marketplace.review-e-%'";
         expect([await all(native, revealed), await all(inc, revealed)]).toEqual([[{ n: 2 }], [{ n: 3 }]]);
         note("e-refused", half.join(" | "));
         await onBoth("DROP TRIGGER refuse_second ON event_store_events; DROP FUNCTION refuse_second()");
@@ -670,7 +671,9 @@ it.skipIf(!config)(
         await comeDue();
         await both("r-again", "reminder");
         // A reminder whose mark was lost is marked again and not sent again.
-        await onBoth("UPDATE marketplace_review_eligibility_pages SET reminder_notified_at=NULL WHERE order_id='r-named'");
+        await onBoth(
+          "UPDATE marketplace_review_eligibility_pages SET reminder_notified_at=NULL WHERE order_id='r-named'",
+        );
         await comeDue();
         await both("r-lost-mark", "reminder");
         // One the sweep cannot serve holds back those behind it.
@@ -679,7 +682,9 @@ it.skipIf(!config)(
         await eligibility("s-last", "seller", at(3));
         await comeDue();
         await both("s-link-refused", "reminder");
-        await onBoth("UPDATE marketplace_review_eligibility_pages SET order_id='s-role',author_role='operator' WHERE order_id='s/unsafe'");
+        await onBoth(
+          "UPDATE marketplace_review_eligibility_pages SET order_id='s-role',author_role='operator' WHERE order_id='s/unsafe'",
+        );
         await comeDue();
         await both("s-role-refused", "reminder");
         await onBoth("DELETE FROM marketplace_review_eligibility_pages WHERE order_id='s-role'");
@@ -688,7 +693,9 @@ it.skipIf(!config)(
         // A mark the database refuses takes its notification with it here. The
         // incumbent has filed it by then, and does not file it again.
         await eligibility("t", "buyer", at(1));
-        await onBoth(`CREATE FUNCTION refuse_mark() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`);
+        await onBoth(
+          `CREATE FUNCTION refuse_mark() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`,
+        );
         await onBoth(
           "CREATE TRIGGER refuse_mark BEFORE UPDATE ON marketplace_review_eligibility_pages FOR EACH ROW EXECUTE FUNCTION refuse_mark()",
         );
