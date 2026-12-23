@@ -121,7 +121,13 @@ export function writeWorkflowInventory({ root = process.cwd(), output = defaultO
   const target = resolve(root, output);
   const expected = `${JSON.stringify(createWorkflowInventory({ root }), null, 2)}\n`;
   if (check) {
-    if (!existsSync(target) || readFileSync(target, "utf8") !== expected)
+    let current;
+    try {
+      current = JSON.parse(readFileSync(target, "utf8"));
+    } catch {
+      current = null;
+    }
+    if (!current || JSON.stringify(current) !== JSON.stringify(JSON.parse(expected)))
       throw new Error(`workflow inventory is stale: ${relative(root, target)}`);
     return false;
   }
