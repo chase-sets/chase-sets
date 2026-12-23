@@ -51,10 +51,13 @@ owned tables and stay: a replayed header starts its assembly again.
 
 ## Time limits
 
-One pass has 60 seconds and one statement 30. A summary aggregates every
-observation of its integration scope, and a chunk rewrites its whole
-assembly, so measure the largest scope and the largest chunked payload before
-cutover.
+One pass has 60 seconds and one statement 30. A scope summary filters on the
+provider and language alone and reads the rest of the scope out of two JSON
+columns, so each write reads every observation of its provider and language, as
+the incumbent's does. A chunk rewrites and returns its whole assembly. Before
+cutover, measure the provider and language with the most observations and the
+largest chunked payload: a statement that always passes its limit never lets the
+group past its fact.
 
 ## Roles
 
@@ -89,6 +92,6 @@ and succeed, two stalls applied on handback, and a replay over stalled facts.
 
 Before wiring, census the stored facts for the stalling shapes above, confirm
 that the group has no blocked stream and that its generation is `active`, and
-measure the scopes and payloads the time limits name. The source review
+measure what the time limits name. The source review
 pages, promotion planning and the completion report read these tables, so a
 replay leaves them incomplete until it finishes.
