@@ -92,6 +92,57 @@ export function createPricingMarketRollupsCloserRunners({
   return runners;
 }
 
+/**
+ * Pricing's other recurring passes, one scheduled job each: every pass keeps its own lease and schedule, so one that
+ * fails does not stop the others and each can move to another host by itself. They share the rollup closer's interval.
+ */
+export function createPricingMaintenanceRunners({
+  services,
+  config: input,
+  controlPlane,
+  logger,
+}: Pick<
+  WorkerJobInput<CreatePricingMarketRollupsCloserRunnersConfig>,
+  "services" | "config" | "controlPlane" | "logger"
+>): readonly WorkerRunner[] {
+  const pricing = isPricingServices(services.pricing) ? services.pricing : undefined;
+  const intervalMs = input.marketRollupsCloserIntervalMs;
+  if (!pricing || !intervalMs) return [];
+  const pass = <T>(name: string, run: () => Promise<T>, processed: (result: T) => number) =>
+    createScheduledJobRunner(name, intervalMs, controlPlane, async () => {
+      const result = await run();
+      logger.info("Pricing maintenance pass completed.", { type: name, result });
+      return processed(result);
+    });
+  return [
+    pass(
+      "pricing.market-estimates-closer",
+      () => pricing.marketEstimates.runMarketPriceEstimateCloser({ limit: 500 }),
+      (result) => result.estimatesPublished,
+    ),
+    pass(
+      "pricing.demand-curve-closer",
+      () => pricing.demandCurves.runDemandCurveCloser({ limit: 500 }),
+      (result) => result.built + result.superseded,
+    ),
+    pass(
+      "pricing.repricing-drift-sweep",
+      () => pricing.repricingEngine.enqueueDailyDriftSweep({ limit: 500 }),
+      (enqueued) => enqueued,
+    ),
+    pass(
+      "pricing.repricing-activity-digest",
+      () => pricing.runRepricingActivityDigest(),
+      () => 0,
+    ),
+    pass(
+      "pricing.forecast-grading",
+      () => pricing.forecastLedger.runForecastGrading(),
+      (result) => result.scopesGraded,
+    ),
+  ];
+}
+
 type CreatePricingJobRunnersConfig = Readonly<{
   pricingRepricingDryRunJobLaneCount: number;
   workerId: string;
