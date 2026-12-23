@@ -150,6 +150,7 @@
     "check:managed-registry-authority": "node ./scripts/managed-registry-authority-guard.mjs",
     "check:environment-topology": "node ./scripts/environment-topology-guard.mjs",
     "check:workflow-canonical-artifacts": "node ./scripts/workflow-canonical-artifacts.mjs",
+    "check:workflow-inventory": "node ./scripts/workflow-inventory.mjs --check",
     "check:postage-adapters": "node ./scripts/check-postage-adapter-boundaries.mjs",
     "check:localization": "node ./scripts/check-localization.mjs",
     "check:buyer-seller-jargon": "node ./scripts/check-buyer-seller-jargon.mjs",
