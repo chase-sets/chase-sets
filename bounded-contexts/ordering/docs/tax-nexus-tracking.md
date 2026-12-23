@@ -8,7 +8,7 @@ The tracker is intentionally separate from Tax Quote calculation. Quote provider
 
 Production marketplace launch does not require a sales-tax provider while Tax readiness evidence confirms no tracked jurisdiction requires collection. In that posture, order tax snapshots may remain zero-tax snapshots and `TAX_PROVIDER_BACKED_QUOTES_REQUIRED=false`.
 
-When a jurisdiction becomes registered for collection or otherwise collection-required, set `TAX_PROVIDER_BACKED_QUOTES_REQUIRED=true` before accepting covered orders. Platform API then fails closed until a provider-backed `TaxQuoteResolver` is composed.
+When a jurisdiction becomes registered for collection or otherwise collection-required, set `TAX_PROVIDER_BACKED_QUOTES_REQUIRED=true` before accepting covered orders. Platform API and Platform Worker then fail closed until a provider-backed `TaxQuoteResolver` is composed.
 
 ## Threshold Inputs
 

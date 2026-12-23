@@ -349,7 +349,12 @@ async function resolveLines(
     ).orderLineIdentity;
     if (expectedIdentity !== line.providerOrderLineIdentity)
       return { kind: "waiting", reason: "sale-not-found" } as const;
-    const target = await resolveTcgplayerOrderSaleTarget(db, { accountId, connectionId, skuId: line.skuId });
+    const target = await resolveTcgplayerOrderSaleTarget(db, {
+      accountId,
+      connectionId,
+      skuId: line.skuId,
+      soldAt: observation.orderedAt,
+    });
     if (target.kind === "unmappable") return { kind: "waiting", reason: "unmapped" } as const;
     const candidates = await db.query<{
       committed_sale: CommittedExternalChannelSalePayload;

@@ -72,17 +72,16 @@ export const channelListingEventCodec: DomainEventCodec<ChannelListingEvent> = {
     switch (stored.eventType) {
       case "channels.channel-listing.existing-ended":
       case "channels.channel-listing.existing-managed": {
-        const identity = [
-          "connectionId",
-          "bindingId",
-          "channelListingId",
-          "listingId",
-          "inventoryItemId",
-          "externalListingId",
-          "externalOfferId",
-        ];
-        closed(data, [...identity, "variation"]);
+        const identity = ["connectionId", "channelListingId", "listingId", "inventoryItemId"];
         for (const key of identity) text(data[key], 128);
+        if (data.externalOfferId === null) {
+          closed(data, [...identity, "externalListingId", "externalOfferId"]);
+          text(data.externalListingId, 512);
+          return event(stored, data);
+        }
+        const offer = ["bindingId", "externalListingId", "externalOfferId"];
+        closed(data, [...identity, ...offer, "variation"]);
+        for (const key of offer) text(data[key], 128);
         hash(data.variation);
         return event(stored, data);
       }

@@ -243,7 +243,7 @@ export async function readProductionCatalogCompletionFacts(
 
   const unknownFacts: string[] = [];
   const observedUnits = await queryObservedUnits(tx, { scopeRecordIds, unknownFacts });
-  const mergeCandidates = await queryMergeCandidates(tx, scopeRecordIds);
+  const mergeCandidates = await queryMergeCandidates(tx, scopeRecordIds, unknownFacts);
   const applications = await queryCandidateApplications(tx, scopeRecordIds);
   const promotions = await queryPromotionOutcomes(tx, scopeRecordIds, mergeCandidates, applications, unknownFacts);
   const catalogItemsByStatus = await queryCountsByStatus(tx, "catalog_items");
@@ -505,9 +505,14 @@ const referenceObservationKinds: readonly SourceObservationNormalizedKind[] = [
   "lorcana-set-reference",
 ];
 
+// Another projection writes the Scope Records, so a candidate can be stored
+// before its scope. Without that row nobody knows the candidate's domain, and
+// the audit sample leaves its item out, so the scope is named in
+// `unknownFacts` and the report stays incomplete until the scope is projected.
 async function queryMergeCandidates(
   tx: PgQueryable,
   scopeRecordIds: readonly string[],
+  unknownFacts: string[],
 ): Promise<readonly ManifestMergeCandidate[]> {
   const result = await tx.query<{
     candidate_id: string;
@@ -515,10 +520,13 @@ async function queryMergeCandidates(
     status: string;
     conflicts_json: unknown;
     reference_only: boolean;
+    scope_missing: boolean;
   }>(
     `SELECT candidate.candidate_id, candidate.scope_record_id, candidate.status, candidate.conflicts_json,
-            coalesce(members.reference_only, false) AS reference_only
+            coalesce(members.reference_only, false) AS reference_only,
+            scope.scope_record_id IS NULL AS scope_missing
        FROM catalog_merge_candidates candidate
+       LEFT JOIN catalog_scope_records scope ON scope.scope_record_id = candidate.scope_record_id
        LEFT JOIN (
          SELECT member.candidate_id,
                 bool_and(coalesce(observation.normalized->>'kind' = ANY($2::text[]), false)) AS reference_only
@@ -533,6 +541,7 @@ async function queryMergeCandidates(
     [scopeRecordIds, referenceObservationKinds],
   );
   return result.rows.map((row) => {
+    if (row.scope_missing) unknownFacts.push(`merge-candidate-scope-record:${row.scope_record_id}`);
     const conflicts = parseConflicts(row.conflicts_json);
     return {
       candidateId: row.candidate_id,
@@ -558,7 +567,7 @@ async function queryProviderAgreement(tx: PgQueryable, scopeRecordIds: readonly 
   type ProviderAgreementRow = {
     candidate_id: string;
     scope_record_id: string;
-    product_domain: string;
+    product_domain: string | null;
     page_candidate_count: number;
     provider_key: string | null;
     normalized: SourceObservationNormalized | null;
@@ -571,7 +580,7 @@ async function queryProviderAgreement(tx: PgQueryable, scopeRecordIds: readonly 
          SELECT candidate.candidate_id, candidate.scope_record_id, scope.product_domain,
                 count(*) OVER () AS page_candidate_count
            FROM catalog_merge_candidates candidate
-           JOIN catalog_scope_records scope ON scope.scope_record_id = candidate.scope_record_id
+           LEFT JOIN catalog_scope_records scope ON scope.scope_record_id = candidate.scope_record_id
           WHERE candidate.scope_record_id = ANY($1::text[])
             AND ($2::text IS NULL OR candidate.candidate_id > $2)
           ORDER BY candidate.candidate_id ASC
@@ -695,7 +704,9 @@ async function queryPromotionOutcomes(
 // The batch's published items are the active Catalog Items its scopes'
 // candidates applied. Each item takes its domain from the candidate's Scope
 // Record, its language from the item, and its form from the candidate's merge
-// identity; an item several candidates applied counts once.
+// identity; an item several candidates applied counts once. An item whose scope
+// is not projected has no domain to sample it under; `queryMergeCandidates`
+// names that scope in `unknownFacts`.
 async function queryAuditSample(
   tx: PgQueryable,
   input: Readonly<{

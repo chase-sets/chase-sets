@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { checkSectionPanel } from "./check-section-panel.mjs";
+import { axeRules, paintedContrast } from "./forced-colors.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
 const origin = process.argv[2];
@@ -24,16 +25,16 @@ const workspace = ["Shipping", "Inventory", "Listings", "Sales", "Browse"];
 const batch = imports + "/imb_1";
 const item = "/account/inventory/items/inv_1";
 
-async function capture(page, name, theme, forcedColors = "none") {
+async function capture(page, name, theme, js = true) {
   await page.evaluate(() => document.fonts.ready);
   const width = page.viewportSize().width;
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   assert.ok(overflow <= 1, name + " overflows by " + overflow + "px at " + width);
-  const suffix = forcedColors === "active" ? "-forced" : "";
+  const forced = await page.evaluate(() => matchMedia("(forced-colors: active)").matches);
+  const suffix = (js ? "" : "-no-script") + (forced ? "-forced" : "");
   const file = new URL(`../../../artifacts/corten-pilot/shop-${name}-${theme}-${width}${suffix}.png`, import.meta.url);
   await visualEvidence.capture(page, fileURLToPath(file), {
     theme,
-    forcedColors,
     state: /empty/i.test(name)
       ? "empty"
       : /error|missing/i.test(name)
@@ -44,9 +45,9 @@ async function capture(page, name, theme, forcedColors = "none") {
   });
 }
 
-async function visit(page, path) {
+async function visit(page, path, status = 200) {
   const response = await page.goto(path, { waitUntil: "domcontentloaded" });
-  assert.equal(response?.status(), 200, path);
+  assert.equal(response?.status(), status, path);
   await recordLoadingEvidence(page, path);
   await page.evaluate(() => document.fonts.ready);
 }
@@ -65,15 +66,18 @@ async function recordLoadingEvidence(page, path) {
 
 async function audit(page, region, theme) {
   if (!(await page.evaluate(() => Boolean(window.axe)))) await page.evaluate(axe.source);
-  const findings = await region.evaluate(async (element) => {
+  const forced = await page.evaluate(() => matchMedia("(forced-colors: active)").matches);
+  if (forced) assert.deepEqual(await paintedContrast(region), [], "forced colors keep text readable");
+  const findings = await region.evaluate(async (element, rules) => {
     const result = await window.axe.run(element, {
       runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] },
+      rules,
     });
     return {
       violations: result.violations.map((v) => [v.id, v.nodes[0].target, v.nodes[0].failureSummary]),
       incomplete: result.incomplete.map((v) => v.id),
     };
-  });
+  }, axeRules(forced));
   console.log("Seller audit:", theme, page.viewportSize().width, JSON.stringify(findings));
   violations.push(...findings.violations);
 }
@@ -132,7 +136,7 @@ async function reviewListings(page, account, width, theme, js) {
   await expect(mixed).toBeVisible();
   await expect(question).toContainText("Listings waiting on this answer: 40");
   await expect(main.locator("dl dd")).toHaveText(["412", "42"]);
-  await capture(page, "review", theme);
+  await capture(page, "review", theme, js);
   if (width < 600) {
     const dock = await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox();
     for (const control of [raw, mixed]) {
@@ -172,7 +176,7 @@ async function reviewListings(page, account, width, theme, js) {
   await expect(main.getByText("Link this again")).toBeVisible();
   const held = main.getByRole("region", { name: "Listings we can't link yet", exact: true });
   await expectReviewHeading(held);
-  await capture(page, "held", theme);
+  await capture(page, "held", theme, js);
   assert.equal(writes.length, 0, "Inspecting exceptions must not link stock");
   if (width === 390) {
     const [response] = await Promise.all([
@@ -199,7 +203,7 @@ async function reviewListings(page, account, width, theme, js) {
   await expect(slabs.getByText("Charizard ex")).toBeVisible();
   const finish = slabs.getByRole("button", { name: "The rest are raw cards" });
   await expect(finish).toHaveCount(0);
-  await capture(page, "slabs", theme);
+  await capture(page, "slabs", theme, js);
   await slabs.getByRole("link", { name: "Show more" }).click();
   await expect(slabs.getByText("Blastoise ex")).toBeVisible();
   await expectReviewHeading(slabs);
@@ -234,14 +238,15 @@ async function sellerStateEvidence(page, account, theme, js) {
   await expect(page.getByRole("main").locator("h1")).toHaveCount(1);
   await expect(page.getByText("No listings yet", { exact: true })).toBeVisible();
   await expect(page.locator('input[name="listingIds"]')).toHaveCount(0);
-  await expect(page.locator("form#bulk-form, form#bulk-form-id")).toHaveCount(0);
+  await expect(page.locator("form#bulk-form").getByRole("button")).toHaveCount(0);
   if (js) await capture(page, "listings-empty", theme);
 
   await account("stock_dark");
-  await visit(page, "/account/inventory/locations");
+  await visit(page, "/account/inventory/locations", 502);
   await expect(page.getByRole("main").locator("h1")).toHaveCount(1);
+  await expect(page.getByRole("heading", { level: 1, name: "Something went wrong" })).toBeVisible();
   await expect(
-    page.getByText("Storage locations are temporarily unavailable. Reload this page in a moment.", { exact: true }),
+    page.getByText("The platform API did not answer. Try again in a moment.", { exact: true }),
   ).toBeVisible();
   if (js) await capture(page, "locations-error", theme);
 
@@ -257,12 +262,14 @@ async function sellerStateEvidence(page, account, theme, js) {
 }
 
 async function seller(width, theme, js, forcedColors = "none") {
+  const otherTheme = theme === "dark" ? "light" : "dark";
   const context = await browser.newContext({
     baseURL: origin,
     viewport: { width, height: width < 600 ? 844 : 920 },
     hasTouch: width < 600,
     isMobile: width < 600,
-    colorScheme: theme === "dark" ? "light" : "dark",
+    // A system set the other way proves the saved choice wins. Forced colors always paint the system's.
+    colorScheme: forcedColors === "active" ? theme : otherTheme,
     javaScriptEnabled: js,
     reducedMotion: theme === "light" ? "reduce" : "no-preference",
     forcedColors,
@@ -296,13 +303,13 @@ async function seller(width, theme, js, forcedColors = "none") {
     `seller route overflow at ${width}`,
   );
   if (forcedColors === "active") {
+    await visit(page, "/account/inventory/tcgplayer-listings");
     const focusTarget = page.getByRole("button", { name: "Yes, all raw cards", exact: true });
     await expect(focusTarget).toBeVisible();
     await focusTarget.focus();
     await expect(focusTarget).toBeFocused();
     await expect(focusTarget).toHaveCSS("outline-style", /^(?!none$)/);
     await expect(focusTarget).toHaveCSS("outline-width", /^(?!0px$)/);
-    await capture(page, "review", theme, forcedColors);
   }
   if (js && width === 390 && theme === "dark" && forcedColors === "none") {
     await sellerStateEvidence(page, account, theme, js);
@@ -489,7 +496,7 @@ async function seller(width, theme, js, forcedColors = "none") {
   await expect(hint).toBeInViewport({ ratio: 1 });
   const box = await hint.boundingBox();
   assert.ok(box.y + box.height <= dockTop, "empty-list guidance above the navigation");
-  await capture(page, "listings-empty", theme);
+  await capture(page, "listings-empty-match", theme, js);
   await page.getByRole("link", { name: "Clear filters", exact: true }).click();
   await expect(bulk.getByRole("checkbox")).toHaveCount(2);
   await visit(page, "/account/listings?status=paused&search=Base%20Set&offset=300");

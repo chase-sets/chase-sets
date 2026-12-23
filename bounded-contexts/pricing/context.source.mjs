@@ -5,6 +5,19 @@ import marketTrades from "./features/market-trades/metadata.json" with { type: "
 import pricingHealth from "./features/pricing-health/metadata.json" with { type: "json" };
 import publicMarketPages from "./features/public-market-pages/metadata.json" with { type: "json" };
 
+const maintenanceJob = (id) => ({
+  id,
+  schedule: {
+    kind: "configured-interval",
+    configKey: "marketRollupsCloserIntervalMs",
+  },
+  runnerExport: "createPricingMaintenanceRunners",
+  group: "scheduled",
+  order: 114,
+  runtimeProfiles: ["proof", "public"],
+  lockScope: `job:${id}`,
+});
+
 export const contextManifest = {
   scheduledJobs: [
     {
@@ -19,6 +32,11 @@ export const contextManifest = {
       runtimeProfiles: ["proof", "public"],
       lockScope: "job:pricing.market-rollups-closer",
     },
+    maintenanceJob("pricing.market-estimates-closer"),
+    maintenanceJob("pricing.demand-curve-closer"),
+    maintenanceJob("pricing.repricing-drift-sweep"),
+    maintenanceJob("pricing.repricing-activity-digest"),
+    maintenanceJob("pricing.forecast-grading"),
     {
       id: "pricing.evaluated-decision-recovery",
       schedule: {

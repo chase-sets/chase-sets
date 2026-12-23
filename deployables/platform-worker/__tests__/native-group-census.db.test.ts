@@ -610,7 +610,7 @@ it.skipIf(!config)(
 );
 
 it.skipIf(!config)(
-  "rebuilds a group whose reset another group's foreign key refuses, checks that key over the rebuilt rows, and reports a rebuild cut off by its time limit",
+  "rebuilds Catalog's scope records beside the candidates that name them, and reports a rebuild cut off by its time limit",
   async () => {
     if (!config) throw new Error("missing census fixture");
     const admin = config.url;
@@ -668,6 +668,8 @@ it.skipIf(!config)(
           },
         });
       await candidate("cand_known", "ref_line");
+      // No stored fact records this scope; a candidate is stored without it.
+      await candidate("cand_orphan", "ref_absent");
       const certificates = await createCertificates(dir);
       const proxy = await startTlsProxy(certificates.serverB, { host: "127.0.0.1", port: Number(admin.port) });
       try {
@@ -697,35 +699,22 @@ it.skipIf(!config)(
             timeLimitSeconds: timeLimitSeconds ?? 110,
           });
         const groups = ["reference-data", "scope-registry", "source-observe"];
-        const key = { table: "catalog_merge_candidates", constraint: "catalog_merge_candidates_scope_record_fk" };
-        expect(await census("clean.json", groups)).toMatchObject({
+        const clean = await census("clean.json", groups);
+        expect(clean).toMatchObject({
           result: "clean",
           groups: groups.map((group) => ({ group, outcome: "completed" })),
-          foreignKeys: [{ ...key, holds: true }],
           blocked: [],
           poison: [],
         });
-        // The key is back on the target, validated over the rebuilt candidate.
+        expect(JSON.stringify(clean)).not.toMatch(/cand_orphan|ref_absent/u);
         const target = new URL(admin.href);
         target.pathname = "/native_census_target";
         expect(
           await query(
             target,
-            "SELECT convalidated, (SELECT count(*)::int FROM catalog_merge_candidates) AS candidates FROM pg_constraint WHERE conname=$1",
-            [key.constraint],
+            "SELECT (SELECT count(*)::int FROM catalog_scope_records) AS scopes, (SELECT count(*)::int FROM catalog_merge_candidates) AS candidates",
           ),
-        ).toEqual([{ convalidated: true, candidates: 1 }]);
-
-        // A candidate of a scope no stored fact records, which a deployed target refuses.
-        await dropCensusDatabases(admin);
-        await candidate("cand_orphan", "ref_absent");
-        const orphan = await census("orphan.json", groups);
-        expect(orphan).toMatchObject({
-          result: "review",
-          groups: groups.map((group) => ({ group, outcome: "completed" })),
-          foreignKeys: [{ ...key, holds: false }],
-        });
-        expect(JSON.stringify(orphan)).not.toMatch(/cand_orphan|ref_absent/u);
+        ).toEqual([{ scopes: 1, candidates: 2 }]);
 
         // Replaying two thousand facts takes longer than a second, so the later group starts too late.
         await dropCensusDatabases(admin);

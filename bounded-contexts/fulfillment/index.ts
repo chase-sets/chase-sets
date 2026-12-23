@@ -3,6 +3,7 @@ import {
   createFulfillmentPostageLabelVoidReconciliationRunners,
   createFulfillmentReturnShipmentDeadlineSweepRunners,
   createFulfillmentReturnLabelPurchaseReconciliationRunners,
+  createFulfillmentSupportReturnLabelRunners,
 } from "./support/runtime-support/worker-jobs";
 export { default as contextManifest } from "./context.json" with { type: "json" };
 
@@ -89,12 +90,7 @@ const contextModule = defineBoundedContextModule<FulfillmentServices, PgTransact
             },
           }),
         "platform-operations.fulfillment-support-return-source-projection": () =>
-          buildFulfillmentSupportReturnSourceProjectionHandlers(services.db, {
-            onResolved: (input, context) =>
-              services.returnShipments.supportReturnLabels.issueForResolution(input, context),
-            onCancelled: (input, context) =>
-              services.returnShipments.supportReturnLabels.voidForCancellation(input, context),
-          }),
+          buildFulfillmentSupportReturnSourceProjectionHandlers(services.db),
       },
     }),
   seed: seedFulfillmentDatabase,
@@ -108,5 +104,6 @@ export const module = {
     createFulfillmentPostageLabelVoidReconciliationRunners,
     createFulfillmentReturnShipmentDeadlineSweepRunners,
     createFulfillmentReturnLabelPurchaseReconciliationRunners,
+    createFulfillmentSupportReturnLabelRunners,
   },
 };

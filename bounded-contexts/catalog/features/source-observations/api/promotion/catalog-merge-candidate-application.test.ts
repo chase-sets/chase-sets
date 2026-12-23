@@ -1107,6 +1107,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
         recordedAt: at as StoredEvent["recordedAt"],
         metadata: event.metadata ?? {},
       }));
+    const guard = vi.fn();
     const readStream = vi.fn<EventStore["readStream"]>(async ({ streamId, fromVersion = 1, limit = 1000 }) =>
       rows(streamId).slice(fromVersion - 1, fromVersion - 1 + limit),
     );
@@ -1145,7 +1146,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
             );
             return rows(itemStream).slice(previousLength);
           },
-          guard: vi.fn(),
+          guard,
           preparePlan: async () => 0,
           commandHandler: async ({ command }) => {
             const events = decideCatalogItem(item, command);
@@ -1212,6 +1213,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       fetcher,
       putObject,
       readStream,
+      guard,
       listProfileVersions,
       plan: () => candidateState.promotionPlan!,
       item: () => item,
@@ -1301,6 +1303,124 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "create" });
     expectCatalogPicture(fixture, providerKey);
     expect(fixture.fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("rehosts the picture of a card whose provider dates it by a release years ago", async () => {
+    const card = member("scrydex", "one-piece-card-print");
+    const fixture = await arrange([
+      { ...card, observation: { ...card.observation, sourceUpdatedAt: "2022-12-02T00:00:00.000Z" } },
+    ]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "create" });
+    expectCatalogPicture(fixture, "scrydex");
+  });
+
+  const { scopeRecordId } = reviewSnapshot().identity;
+  const scopeSet = {
+    targetReferenceRecordId: scopeRecordId as ReferenceRecordId,
+    referenceRecordIdsByTypeKey: { set: scopeRecordId },
+  };
+
+  describe("an applied Item promoted to a Set other than its scope's", () => {
+    const setOf = (item: CatalogItemState) => item.fieldValues.find(({ fieldId }) => String(fieldId) === "set")?.value;
+    const card = () => member("scrydex", "one-piece-card-print", "");
+    const promoted = async (snapshotOverrides: Partial<CatalogMergeCandidateReviewSnapshot> = {}) => {
+      const fixture = await arrange([card()], null, undefined, snapshotOverrides);
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      expect(setOf(fixture.item())).toEqual({ referenceId });
+      return fixture;
+    };
+
+    it("moves to the scope's Set once", async () => {
+      const fixture = await promoted();
+      const before = fixture.itemEvents().length;
+      vi.mocked(referenceHierarchy.resolvePromotionReferenceHierarchyReadOnly).mockResolvedValue(scopeSet);
+      fixture.guard.mockClear();
+
+      await expect(fixture.apply("job_synthetic_scope_set")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.guard.mock.calls).toEqual([[`catalog.reference-record-${scopeRecordId}`, 0]]);
+      expect(fixture.itemEvents().slice(before)).toEqual([
+        {
+          type: "catalog.catalog-item.field-value-set",
+          data: { fieldId: "set", value: { referenceId: scopeRecordId } },
+          metadata: { correctedByCandidateId: "cand_synthetic_picture" },
+        },
+      ]);
+      await expect(fixture.apply("job_synthetic_scope_set_again")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(fixture.itemEvents()).toHaveLength(before + 1);
+    });
+
+    it("stays when the scope is not the Set promotion would choose, or an operator chose one", async () => {
+      const fixture = await promoted();
+      await expect(fixture.apply("job_synthetic_other_scope")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(setOf(fixture.item())).toEqual({ referenceId });
+
+      const chosen = { referenceId: "ref_synthetic_operator_set" };
+      fixture.recordItem(
+        decideCatalogItem(fixture.item(), {
+          type: "SetCatalogItemFieldValue",
+          fieldId: "set" as FieldId,
+          value: chosen,
+        }),
+      );
+      vi.mocked(referenceHierarchy.resolvePromotionReferenceHierarchyReadOnly).mockResolvedValue(scopeSet);
+      await expect(fixture.apply("job_synthetic_operator_set")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(setOf(fixture.item())).toEqual(chosen);
+    });
+
+    it("stays when a reviewer chose the Set", async () => {
+      const { observation } = card();
+      const fixture = await promoted({
+        fieldProvenance: [
+          {
+            fieldPath: "catalogItem.setName",
+            value: "Reviewed set",
+            observationId: observation.observationId,
+            providerKey: observation.providerKey,
+            sourceProfileKey: observation.sourceProfileKey,
+            sourceProfileVersion: observation.sourceProfileVersion,
+            confidence: "manual",
+            evidence: {},
+          },
+        ],
+      });
+      vi.mocked(referenceHierarchy.resolvePromotionReferenceHierarchyReadOnly).mockResolvedValue(scopeSet);
+      await expect(fixture.apply("job_synthetic_reviewed_set")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(setOf(fixture.item())).toEqual({ referenceId });
+    });
+
+    it("stays, and still gets its missing card back, when its reference evidence no longer resolves", async () => {
+      const fixture = await arrangeAppliedWithoutCardBack(member("scryfall", "magic-card-print", ""));
+      vi.mocked(referenceHierarchy.resolvePromotionReferenceHierarchyReadOnly).mockRejectedValue(
+        new Error("promotion-reference-history-invalid:synthetic"),
+      );
+      await expect(fixture.apply("job_synthetic_unresolvable")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item().imageFallback).not.toBeNull();
+      expect(setOf(fixture.item())).toEqual({ referenceId });
+    });
+
+    it("fails, so it is retried, when its reference evidence cannot be read", async () => {
+      const fixture = await promoted();
+      vi.mocked(referenceHierarchy.resolvePromotionReferenceHierarchyReadOnly).mockRejectedValue(
+        new Error("synthetic connection failure"),
+      );
+      await expect(fixture.apply("job_synthetic_outage")).rejects.toThrow("synthetic connection failure");
+    });
+  });
+
+  it("gives both reference reads the candidate's scope", async () => {
+    const fixture = await arrange([member("scrydex", "one-piece-card-print", "")]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+    const scope = expect.objectContaining({ scopeRecordId });
+    expect(referenceHierarchy.resolvePromotionReferenceHierarchy).toHaveBeenCalledWith(scope);
+    expect(referenceHierarchy.resolvePromotionReferenceHierarchyReadOnly).toHaveBeenCalledWith(scope);
   });
 
   it.each<ImageKind>([
@@ -1656,6 +1776,104 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     await expect(fixture.apply()).resolves.toEqual(first);
   });
 
+  describe("a picture its provider supplies after promotion", () => {
+    const pictured = ({ observation }: ReturnType<typeof member>, normalized: JsonObject = {}) =>
+      ({
+        ...observation,
+        sourceRecordHash: `${observation.sourceRecordHash}-pictured`,
+        normalized: { ...observation.normalized, imageUrls: [imageUrls[observation.providerKey]!], ...normalized },
+      }) as CatalogProviderSourceObservationInput;
+    async function arrangeWithoutPicture(card: ReturnType<typeof member>) {
+      const { name, cardNumber } = card.observation.normalized as { name: string; cardNumber: string };
+      const fixture = await arrange([card], null, undefined, {
+        proposedCatalogItemFacts: { name, collectorNumber: cardNumber },
+      });
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item().productAssetSets).toEqual([]);
+      return fixture;
+    }
+
+    const yugiohCard = () =>
+      registeredYugiohMember("ygoprodeck", "yugioh-card-print-reference-data", ygoprodeckCardPrint);
+
+    it.each([
+      ["YGOPRODeck", yugiohCard],
+      ["Scryfall", () => member("scryfall", "magic-card-print", "")],
+    ])("is added to the applied Item once and keeps its approval and plan (%s)", async (_provider, cardOf) => {
+      const card = cardOf();
+      const fixture = await arrangeWithoutPicture(card);
+      const plan = fixture.plan();
+      const before = fixture.itemEvents().length;
+      await expect(fixture.apply("job_synthetic_unchanged")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      fixture.recordObservation(pictured(card));
+
+      await expect(fixture.apply("job_synthetic_pictured")).resolves.toMatchObject({
+        status: "promoted",
+        planFingerprint: plan.planFingerprint,
+      });
+      expect(
+        fixture
+          .itemEvents()
+          .slice(before)
+          .map(({ type }) => type),
+      ).toEqual(["catalog.catalog-item.image-urls-set", "catalog.catalog-item.product-asset-sets-set"]);
+      expect(fixture.item().productAssetSets).toHaveLength(1);
+      expect(fixture.plan()).toEqual(plan);
+
+      await expect(fixture.apply("job_synthetic_pictured_again")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(fixture.fetcher).toHaveBeenCalledTimes(1);
+    });
+
+    it("is not taken from a record its provider has since given to another product", async () => {
+      const card = member("scryfall", "magic-card-print", "");
+      const fixture = await arrangeWithoutPicture(card);
+      const { mergeIdentity } = card.observation.normalized;
+      fixture.recordObservation(
+        pictured(card, {
+          cardNumber: "999",
+          mergeIdentity: { ...mergeIdentity, collectorNumber: "999" },
+        } as JsonObject),
+      );
+
+      await expect(fixture.apply("job_synthetic_other_card")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(fixture.fetcher).not.toHaveBeenCalled();
+    });
+
+    it("is left out when providers disagree, and the Item still gets its missing card back", async () => {
+      const first = member("scryfall", "magic-card-print", "");
+      const second = {
+        ...first,
+        observation: { ...first.observation, observationId: `${first.observation.observationId}_second` },
+      };
+      const fixture = await arrangeAppliedWithoutCardBack(first, second);
+      fixture.recordObservation(pictured(first));
+      fixture.recordObservation(
+        pictured(second, { imageUrls: ["https://cards.scryfall.io/normal/front/different.jpg?1790000000"] }),
+      );
+
+      await expect(fixture.apply("job_synthetic_disagreeing")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item()).toMatchObject({ productAssetSets: [], imageFallback: { usage: "permanent" } });
+      expect(fixture.fetcher).not.toHaveBeenCalled();
+    });
+
+    it("is not used when an operator already removed the Item's picture", async () => {
+      const card = yugiohCard();
+      const fixture = await arrangeWithoutPicture(card);
+      fixture.recordItem([
+        { type: "catalog.catalog-item.product-asset-sets-set", data: { productAssetSets: [] } },
+      ] as unknown as readonly CatalogItemEvent[]);
+      fixture.recordObservation(pictured(card));
+
+      await expect(fixture.apply("job_synthetic_removed")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(fixture.item().productAssetSets).toEqual([]);
+      expect(fixture.fetcher).not.toHaveBeenCalled();
+    });
+  });
+
   // Items promoted before card backs were part of promotion hold a complete plan without one.
   // Such a plan does not record its Blueprint key either.
   async function arrangeAppliedWithoutCardBack(...members: ReturnType<typeof member>[]) {
@@ -1748,9 +1966,36 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
   });
 
   it("leaves the card variant of other games alone", async () => {
-    const fixture = await arrange([member("scryfall", "magic-card-print")]);
+    const fixture = await arrange([
+      member("scrydex", "one-piece-card-print", "", { cardVariantKey: "foil", cardVariantLabel: "Foil" }),
+    ]);
     await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
     expect(variantValues(fixture.item())).toEqual([]);
+  });
+
+  const magicPrint = (sourcePayload: JsonObject, normalized: JsonObject) => {
+    const printed = member("scryfall", "magic-card-print", "", normalized);
+    return { ...printed, observation: { ...printed.observation, sourcePayload } };
+  };
+  it.each([
+    ["a nonfoil", { card: { finishes: ["nonfoil", "foil"] } }, "Nonfoil"],
+    ["a foil", { card: { finishes: ["nonfoil", "foil"] }, finish: { key: "foil", variant: "Foil" } }, "Foil"],
+    [
+      "an etched foil",
+      { card: { finishes: ["etched"] }, finish: { key: "etched", variant: "Etched Foil" } },
+      "Etched Foil",
+    ],
+    ["a foil-only card recorded before finishes were split", { card: { finishes: ["foil"] } }, "Foil"],
+    ["a card whose finishes are not listed", {}, "Nonfoil"],
+  ])("records which finish a promoted Magic card is: %s", async (_case, sourcePayload, label) => {
+    const fixture = await arrange([magicPrint(sourcePayload, { cardVariantLabel: "Standard" })]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+    expect(variantValues(fixture.item())).toEqual([label]);
+
+    // A Magic candidate promoted before its finish was recorded gets it on the next pass.
+    fixture.forgetCardVariant();
+    await expect(fixture.apply("job_synthetic_magic_finish")).resolves.toMatchObject({ status: "promoted" });
+    expect(variantValues(fixture.item())).toEqual([label]);
   });
 
   it("sets an already-applied Pokemon candidate's missing card variant once", async () => {
@@ -1776,6 +2021,58 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     expect(fixture.itemEvents()).toHaveLength(before + 1);
   });
 
+  const lorcanaPrint = (cardVariantLabel?: string) =>
+    member("lorcanajson", "lorcana-card-print", "", {
+      cardType: "Hero",
+      cardVariantKey: null,
+      cardVariantLabel: cardVariantLabel ?? null,
+    });
+
+  it("records which finish a promoted Lorcana card is beside its card type", async () => {
+    const fixture = await arrange([lorcanaPrint("Foil")]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+    expect(variantValues(fixture.item())).toEqual(["Foil"]);
+    expect(fixture.item().fieldValues.filter(({ value }) => value === "Foil")).toHaveLength(1);
+  });
+
+  it("names a Lorcana card's finish once a later import states it", async () => {
+    const unnamed = lorcanaPrint();
+    const fixture = await arrange([unnamed]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+    expect(variantValues(fixture.item())).toEqual([]);
+    const plan = fixture.plan();
+    await expect(fixture.apply("job_synthetic_lorcana_unnamed")).resolves.toMatchObject({
+      status: "skipped-not-eligible",
+    });
+
+    fixture.recordObservation({
+      ...lorcanaPrint("Nonfoil").observation,
+      sourceRecordHash: `${unnamed.observation.sourceRecordHash}-2`,
+    });
+    const before = fixture.itemEvents().length;
+    await expect(fixture.apply("job_synthetic_lorcana_finish")).resolves.toMatchObject({ status: "promoted" });
+    expect(fixture.itemEvents().slice(before)).toEqual([
+      expect.objectContaining({ data: { fieldId: "card-variant", value: "Nonfoil" } }),
+    ]);
+    expect(fixture.plan()).toEqual(plan);
+  });
+
+  it("does not name a Lorcana card after a record that is now another finish", async () => {
+    const unnamed = lorcanaPrint();
+    const fixture = await arrange([unnamed]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+    const { observation } = lorcanaPrint("Foil");
+    fixture.recordObservation({
+      ...observation,
+      sourceRecordHash: `${unnamed.observation.sourceRecordHash}-2`,
+      normalized: { ...observation.normalized, cardVariantKey: "foil" },
+    } as CatalogProviderSourceObservationInput);
+    await expect(fixture.apply("job_synthetic_lorcana_other")).resolves.toMatchObject({
+      status: "skipped-not-eligible",
+    });
+    expect(variantValues(fixture.item())).toEqual([]);
+  });
+
   it("does not restore a card variant an operator cleared", async () => {
     const fixture = await arrange([holofoil()]);
     await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
@@ -1797,8 +2094,10 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
   });
 
   it("skips an applied Lorcana candidate with no Item picture without reading its member", async () => {
-    const lorcana = member("scrydex", "lorcana-card-print", "");
+    const lorcana = lorcanaPrint("Nonfoil");
     const fixture = await arrange([lorcana]);
+    vi.mocked(referenceHierarchy.resolvePromotionReferenceHierarchy).mockResolvedValue(scopeSet);
+    vi.mocked(referenceHierarchy.resolvePromotionReferenceHierarchyReadOnly).mockResolvedValue(scopeSet);
     await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
     expect(fixture.item().productAssetSets).toEqual([]);
     fixture.readStream.mockClear();

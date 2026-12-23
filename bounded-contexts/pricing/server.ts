@@ -139,6 +139,7 @@ export type { ProductMarketStatsSnapshotResponse } from "./features/market-rollu
 export {
   createPricingEvaluatedDecisionRecoveryRunners,
   createPricingMarketRollupsCloserRunners,
+  createPricingMaintenanceRunners,
   createPricingJobRunners,
   createBulkRepriceIngestionJobRunners,
   processRepricingEvaluationJob,

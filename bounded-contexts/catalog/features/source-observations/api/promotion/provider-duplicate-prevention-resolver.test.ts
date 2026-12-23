@@ -548,6 +548,7 @@ describe("resolveCatalogProviderDuplicatePrevention", () => {
     expect(fieldContainmentOperands(db, "item.status NOT IN")).toEqual([
       [{ fieldId: "field_card_number", value: "157" }],
       [{ fieldId: "field_card_name", value: { defaultLocale: "en", values: { en: "Fury Sliver" } } }],
+      [{ fieldId: "field_card_variant", value: "Nonfoil" }],
       [{ fieldId: "field_set", value: { referenceId: "ref_expansion_swsh1" } }],
     ]);
   });
@@ -641,6 +642,23 @@ describe("resolveCatalogProviderDuplicatePrevention", () => {
       [{ fieldId: "field_card_name", value: { defaultLocale: "en", values: { en: "Time Spiral Booster Pack" } } }],
       [{ fieldId: "field_pack_count", value: 1 }],
       [{ fieldId: "field_set", value: { referenceId: "ref_expansion_swsh1" } }],
+    ]);
+  });
+
+  it("looks for a Magic sealed product under the Set promotion already resolved", async () => {
+    const db = duplicatePreventionDb({ deterministicCatalogItemIds: ["cat_magic_booster_pack"] });
+    await resolveCatalogProviderDuplicatePrevention({
+      db,
+      profile: tcgplayerMtgSealedProductProviderProfile,
+      providerKey: "tcgplayer",
+      externalKey: "96601",
+      normalized: magicSealedProductObservation({ externalProductReferences: [] }),
+      catalog: catalogMapping(),
+      resolvedReference: { typeKey: "set", referenceRecordId: "ref_scope_set" as ReferenceRecordId },
+    });
+
+    expect(fieldContainmentOperands(db, "item.status NOT IN")).toContainEqual([
+      { fieldId: "field_set", value: { referenceId: "ref_scope_set" } },
     ]);
   });
 });
@@ -826,7 +844,7 @@ function magicCardPrintObservation(
     releaseDate: "2006-10-06",
     releaseYear: 2006,
     cardVariantKey: "standard",
-    cardVariantLabel: "Standard",
+    cardVariantLabel: "Nonfoil",
     imageUrls: [],
     mergeIdentity: {
       tcg: "magic",

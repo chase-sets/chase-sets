@@ -571,12 +571,19 @@ fn the_statements_are_the_incumbents() {
             .collect::<Vec<_>>()
             .join(" ")
             .replace("::text::jsonb", "::jsonb")
+            .replace("::text::timestamptz", "::timestamptz")
     };
     let check = include_str!("../../../../ebay-orders/read-model/check-reason.ts");
     let reason = check.split('`').nth(1).unwrap().replace("${line}", "line");
     let runtime = include_str!("../../../api/runtime.ts");
     let inbound = include_str!("../../../../connector-feed/read-model/inbound.ts");
     let targets = include_str!("../../../../reconciliation/read-model/sale-target.ts");
+    let select = targets
+        .split_once("const selectTarget = `")
+        .and_then(|(_, rest)| rest.split_once('`'))
+        .unwrap()
+        .0;
+    let targets = targets.replace("${selectTarget}", select);
     let attention =
         include_str!("../../../../connection-attention/read-model/order-contributions.ts")
             .replace("${ebayOrderCheckReasonSql(\"line\")}", &reason);
@@ -604,7 +611,7 @@ fn the_statements_are_the_incumbents() {
             ][..],
         ),
         (inbound, &[SHARE, HORIZON, COUNTS, PAGE]),
-        (targets, &[LINKS, TARGET]),
+        (&targets, &[LINKS, TARGET, EARLIER, EARLIER_TARGET]),
         (&attention, &[LOCK, ISSUES, OPEN_ISSUE, RESOLVE_ISSUES]),
         (unfinished, &[UNFINISHED]),
         (checks, &[ANSWERS]),
@@ -647,7 +654,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "interpret",
             interpret,
-            "1e59cdcd429053ed2775eaf80f1c2802f31992887f595fb82003895485e6b2b8",
+            "0d38b402f6932ccbea19b6da6422c6efe12b057c5b3405b4a2d760f38932bd52",
         ),
         (
             "contracts.ts",
@@ -662,7 +669,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "sale-target.ts",
             include_str!("../../../../reconciliation/read-model/sale-target.ts"),
-            "aa1e727bd5db69a6a3c71e8c1439ceead4e96e444441015d49d5e8017c68c42f",
+            "8b5911a2fbaca2391989f4af0ce345694b9602b934176be0bd6af6beab457a27",
         ),
         (
             "order-contributions.ts",

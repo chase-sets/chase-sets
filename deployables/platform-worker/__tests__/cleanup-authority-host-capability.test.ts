@@ -148,6 +148,14 @@ describe("cleanup-authority-inventory-host-capability", () => {
   });
 });
 
+describe("tax quote host port", () => {
+  it("pins the port that refuses untaxed production orders in the worker runtime composition root", () => {
+    // Accepted offers become orders in the worker, and Ordering quotes zero tax when a host omits this port.
+    expect(readWorkerSource("main.ts")).toContain("const taxQuoteHostPort = createTaxQuoteHostPort(config);");
+    expect(readWorkerSource("main.ts")).toContain("...taxQuoteHostPort,");
+  });
+});
+
 describe("support-evidence-cleanup-host-capability (AC-E4)", () => {
   const instance = '["support-deployment-instance/v1","test","release-a"]';
   const scope = { environment: "test", deploymentInstance: instance, implementationSha: "a".repeat(40) };

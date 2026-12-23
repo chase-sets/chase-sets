@@ -67,6 +67,7 @@ export type PricingServices = Readonly<{
   repricingPolicies: Omit<ReturnType<typeof createRepricingPolicyRuntime>, "commandHandler"> &
     ReturnType<typeof createRepricingPolicyActivationServices>;
   repricingEngine: ReturnType<typeof createRepricingEngineRuntime>;
+  runRepricingActivityDigest: ReturnType<typeof createRepricingActivityDigestRunner>;
   evaluationAuthority?: PricingEvaluationAuthority;
   forecastLedger: ReturnType<typeof createForecastLedgerRuntime>;
   publicMarketPages: ReturnType<typeof createPublicMarketPagesRuntime>;
@@ -210,7 +211,7 @@ export function createPricingServices(pool: PgTransactionalPool, ports: PricingH
     checkpointStore,
     db,
   });
-  const marketRollupsBase = createMarketRollupsRuntime({ db, policies });
+  const marketRollups = createMarketRollupsRuntime({ db, policies });
   const marketEstimates = createMarketEstimatesRuntime({ eventStore, db, policies });
   const demandCurves = createDemandCurveCloser({ pool, eventStore, policies });
   const pricingPredicateConsumerPool = ports.pricingPredicateConsumerPool;
@@ -228,29 +229,6 @@ export function createPricingServices(pool: PgTransactionalPool, ports: PricingH
     policies,
     goalDefinitions: pricingGoalDefinitions,
   });
-  /**
-   * The Market-Value Estimate recompute RIDES the market-rollups closer job
-   * (the m112 blended-estimate slice): platform-worker already schedules
-   * `marketRollups.runDailyRollupCloser` every few minutes, and every
-   * estimate trigger -- new trades, fresh observations, the daily refresh --
-   * is served by running the estimate pass right after the rollup pass on
-   * that same cadence. The estimate closer is idempotent (the aggregate
-   * decider no-ops unchanged same-day recomputes), so the ride-along costs
-   * stream reads, not events. Composed here rather than inside the
-   * market-rollups slice so neither slice imports the other.
-   */
-  const marketRollups: typeof marketRollupsBase = {
-    ...marketRollupsBase,
-    runDailyRollupCloser: async (params) => {
-      const result = await marketRollupsBase.runDailyRollupCloser(params);
-      await marketEstimates.runMarketPriceEstimateCloser({ now: params?.now, limit: params?.limit });
-      await demandCurves.runDemandCurveCloser({ now: params?.now, limit: params?.limit });
-      await repricingEngine.enqueueDailyDriftSweep({ now: params?.now, limit: params?.limit });
-      await runRepricingActivityDigest({ now: params?.now });
-      await forecastLedger.runForecastGrading({ now: params?.now });
-      return result;
-    },
-  };
   const configuration = createRepricingConfigurationWriter({
     pool,
     eventStore,
@@ -299,6 +277,7 @@ export function createPricingServices(pool: PgTransactionalPool, ports: PricingH
     demandCurves,
     repricingPolicies,
     repricingEngine,
+    runRepricingActivityDigest,
     ...(evaluationAuthority ? { evaluationAuthority } : {}),
     forecastLedger,
     publicMarketPages,

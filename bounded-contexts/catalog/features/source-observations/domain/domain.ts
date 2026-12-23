@@ -410,6 +410,10 @@ export type SourceObservationLorcanaCardPrintNormalized = JsonObject &
     languageCode: string;
     name: string;
     cardNumber: string;
+    /** Set only on the foil of a card also printed nonfoil, which is its own Catalog Item. */
+    cardVariantKey?: string | null;
+    /** The finish the card is, when its provider says. */
+    cardVariantLabel?: string | null;
     setId: string;
     setCode: string | null;
     setName: string;

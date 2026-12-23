@@ -42,6 +42,7 @@ import {
   type CatalogIntegrationRolloutControlPolicy,
 } from "../governance/catalog-integration-rollout-controls";
 import type { CatalogProviderIntegrationProfileVersionRecord } from "../provider-integration-profiles";
+import { magicCardFinishes, magicNonfoilLabel, type MagicCardFinish } from "../providers/magic-finishes";
 import { createCatalogProviderIntegrationProfileVersionStore } from "../providers/provider-integration-profile-store";
 import {
   catalogProviderProfileVersionsCompete,
@@ -94,7 +95,8 @@ import {
   DISPLAY_IDENTITY_UNRESOLVABLE_CODE,
   type CatalogPromotionDisplayIdentityFailureEvidence,
 } from "./promotion-display-identity";
-import { guardPromotionMaterial } from "./promotion-material-guards";
+import { guardPromotionMaterial, readPromotionMaterial } from "./promotion-material-guards";
+import { CatalogPromotionReferenceTargetUnresolvedError } from "./provider-reference-hierarchy-provisioner";
 import {
   foldPromotionTargetSource,
   locatedPromotionSourceTargets,
@@ -203,8 +205,8 @@ type ResolvedMember = ItemAuthor &
  * target streams; projections only ever nominate reuse candidates.
  *
  * - applied: the initiating unit recovers its promoted result; later units may
- *   fill a missing picture, card back or card variant on the bound Item, or carry over a fact its
- *   provider has since corrected, without replaying promotion.
+ *   fill a missing picture, card back or card variant on the bound Item, carry over a fact its
+ *   provider has since corrected, or point it at its scope's Set, without replaying promotion.
  * - planned, not applied: resume the bound plan under the original target.
  * - no item-producing member: skip as reference-only before any write.
  * - ready: preflight, approve at the checked version, then bind the plan.
@@ -576,23 +578,44 @@ const authoredInkColor: AuthoredFactReader = (snapshot, authors, facts, fieldPro
   return authoredFact(snapshot, scrydex.length > 0 ? scrydex : authored, facts, fieldProvenance, "inkColor");
 };
 
+/** The kinds whose printings or finishes are each their own Catalog Item. */
+const cardVariantKinds: ReadonlySet<string> = new Set(["pokemon-card", "magic-card-print", "lorcana-card-print"]);
+
 /**
- * Each Pokemon printing (normal, holofoil, reverse foil) is its own candidate
- * and Catalog Item, but the matcher projects only the variant's key into the
- * identity. Without its label the Items of one card look the same to buyers,
- * and a seller's SKU cannot be matched to one of them.
+ * Each Pokemon printing (normal, holofoil, reverse foil) and each Magic or
+ * Lorcana finish is its own candidate and Catalog Item, but the matcher projects
+ * only the variant's key into the identity. Without its label the Items of one card look
+ * the same to buyers, and a seller's SKU cannot be matched to one of them.
  */
 const authoredCardVariant: AuthoredFactReader = (snapshot, authors, facts, fieldProvenance) =>
   authoredFact(
     snapshot,
     authors.flatMap((author) => {
-      const value = author.normalized.kind === "pokemon-card" ? author.normalized.cardVariantLabel.trim() : "";
+      const value = cardVariantLabel(author);
       return value ? [{ author, value }] : [];
     }),
     facts,
     fieldProvenance,
     "cardVariant",
   );
+
+function cardVariantLabel({ normalized, revision }: ItemAuthor): string | undefined {
+  if (normalized.kind === "pokemon-card") return normalized.cardVariantLabel.trim();
+  if (normalized.kind === "lorcana-card-print") return normalized.cardVariantLabel?.trim();
+  if (normalized.kind !== "magic-card-print") return undefined;
+  // Revisions recorded before each finish had its own observation call every card "Standard", also a
+  // foil-only one, so the finish is read from the card itself.
+  const payload = revision.sourcePayload as {
+    finish?: MagicCardFinish;
+    card?: { finishes?: readonly string[] };
+  } | null;
+  return (payload?.finish ?? magicCardFinishes(payload?.card?.finishes)[0])?.variant ?? magicNonfoilLabel;
+}
+
+/** A Lorcana profile's own `cardVariant` field is the card type. */
+function cardVariantField(fieldIds: CatalogProviderPromotionResolvedCatalogMapping["fieldIds"]): FieldId {
+  return fieldIds.finish ?? fieldIds.cardVariant;
+}
 
 type AuthoredFact = Readonly<{ value: string; provenance: readonly CatalogMergeCandidateFieldProvenance[] }>;
 type AuthoredFactReader = (
@@ -702,6 +725,7 @@ async function prepareApplicationPlan(
         referenceData: ports.referenceData,
         profile: member.version.profile,
         normalized: member.normalized,
+        scopeRecordId: snapshot.identity.scopeRecordId,
         context: unit.context,
       }),
     );
@@ -756,6 +780,7 @@ async function prepareApplicationPlan(
       profile: member.version.profile,
       mapping: primary.mapping,
       normalized: member.normalized,
+      scopeRecordId: snapshot.identity.scopeRecordId,
     });
   }
 
@@ -926,8 +951,9 @@ async function executeBoundPlan(
 
 /**
  * Whole-game replay preserves terminal candidates. On an already applied target,
- * fill only a missing picture, card back or card variant, and carry over facts
- * its providers have since corrected; never change its approval or retained plan.
+ * fill only a missing picture, card back or card variant, carry over facts its
+ * providers have since corrected, and point it at its scope's Set when promotion
+ * chose another record; never change its approval or retained plan.
  */
 async function backfillAppliedCandidateItem(
   ports: CatalogMergeCandidateApplicationPorts,
@@ -961,9 +987,10 @@ async function backfillAppliedCandidateItem(
   const cardVariantProfile =
     plan.mode === "link-existing" || plansCardVariant(plan)
       ? undefined
-      : profiles.find((profile) => profile.normalizedObservationMapping.kind === "pokemon-card");
+      : profiles.find((profile) => cardVariantKinds.has(profile.normalizedObservationMapping.kind));
   const correctable = correctableFields(snapshot, plan, loaded.resolvedConflicts);
-  if (!canSupplyPicture && !fallback && !cardVariantProfile && correctable.length === 0) return null;
+  const scopeReference = scopeReferenceCorrection(snapshot, plan, loaded.resolvedConflicts);
+  if (!canSupplyPicture && !fallback && !cardVariantProfile && correctable.length === 0 && !scopeReference) return null;
 
   const streamId = `catalog.item-${plan.catalogItemId}`;
   const codec = createPassthroughDomainEventCodec<CatalogItemEvent>();
@@ -972,10 +999,18 @@ async function backfillAppliedCandidateItem(
   const needsPicture = canSupplyPicture && needsCandidatePicture(item, history);
   const needsCardBack = fallback !== null && needsImageFallback(item, history);
   const cardVariantFieldId = cardVariantProfile
-    ? (await loadCatalogItemPromotionProfile(ports.deps, cardVariantProfile)).fieldIds.cardVariant
+    ? cardVariantField((await loadCatalogItemPromotionProfile(ports.deps, cardVariantProfile)).fieldIds)
     : null;
   const needsCardVariant = cardVariantFieldId !== null && needsFieldValue(item, history, cardVariantFieldId);
-  if (!needsPicture && !needsCardBack && !needsCardVariant && (correctable.length === 0 || !acceptsBackfill(item)))
+  const needsScopeReference =
+    scopeReference !== null && acceptsCorrection(item, history, plan, unit.candidateId, scopeReference);
+  if (
+    !needsPicture &&
+    !needsCardBack &&
+    !needsCardVariant &&
+    !needsScopeReference &&
+    (correctable.length === 0 || !acceptsBackfill(item))
+  )
     return null;
 
   const members = await resolveMemberRevisions(ports.deps.eventStore, snapshot);
@@ -983,23 +1018,36 @@ async function backfillAppliedCandidateItem(
   const describing = members.filter(({ approved, current }) =>
     identifiesSameProduct(approved.normalized, current.normalized),
   );
-  const currentAuthors = describing.some(({ current }) => differsFromItem(current, correctable, snapshot, item))
-    ? await resolveCurrentAuthors(ports, describing)
-    : [];
-  const corrections = correctedFields(correctable, snapshot, currentAuthors).filter((correction) =>
+  const currentAuthors =
+    needsCardVariant || describing.some(({ current }) => differsFromItem(current, correctable, snapshot, item))
+      ? await resolveCurrentAuthors(ports, describing)
+      : [];
+  const factCorrections = correctedFields(correctable, snapshot, currentAuthors).filter((correction) =>
     acceptsCorrection(item, history, plan, unit.candidateId, correction),
   );
-  if (!needsPicture && !needsCardBack && !needsCardVariant && corrections.length === 0) return null;
+  if (!needsPicture && !needsCardBack && !needsCardVariant && !needsScopeReference && factCorrections.length === 0)
+    return null;
   const authors = await resolveItemAuthors(
     ports,
     members.map(({ approved }) => approved),
   );
-  const pictureAuthors = needsPicture
-    ? authors.filter(({ normalized }) => isCatalogOwnedPromotionImageKind(normalized.kind))
-    : [];
-  const cardVariant = needsCardVariant
-    ? authoredCardVariant(snapshot, authors, snapshot.proposedCatalogItemFacts, snapshot.fieldProvenance)
+  const scopeMaterial = needsScopeReference
+    ? await readScopeMaterial(ports.deps, authors, snapshot.identity.scopeRecordId)
     : null;
+  const corrections = scopeReference && scopeMaterial ? [...factCorrections, scopeReference] : factCorrections;
+  const approvedPictureAuthors = needsPicture ? authors.filter(authorsCatalogOwnedPicture) : [];
+  // Evidence approved without any picture takes the one its provider has supplied since.
+  const pictureAuthors =
+    needsPicture && !approvedPictureAuthors.some(imageEvidence)
+      ? (await resolveCurrentAuthors(ports, describing)).filter(authorsCatalogOwnedPicture)
+      : approvedPictureAuthors;
+  const cardVariantFrom = (describers: readonly ItemAuthor[]) =>
+    needsCardVariant
+      ? authoredCardVariant(snapshot, describers, snapshot.proposedCatalogItemFacts, snapshot.fieldProvenance)
+      : null;
+  const approvedCardVariant = cardVariantFrom(authors);
+  // Evidence approved before a provider's finishes were recorded names none; its latest record may.
+  const cardVariant = approvedCardVariant ?? cardVariantFrom(currentAuthors);
   if (
     authors.length === 0 ||
     (!needsCardBack && !cardVariant && corrections.length === 0 && !pictureAuthors.some(imageEvidence))
@@ -1012,7 +1060,13 @@ async function backfillAppliedCandidateItem(
     reuseCandidates: [],
     blueprintId: String(plan.catalogMapping.blueprintId),
     validateAuthority: pinnedProfileAuthority(
-      uniqueProfiles([...authors, ...(corrections.length > 0 ? currentAuthors : [])].map(({ version }) => version)),
+      uniqueProfiles(
+        [
+          ...authors,
+          ...pictureAuthors,
+          ...(corrections.length > 0 || (cardVariant && !approvedCardVariant) ? currentAuthors : []),
+        ].map(({ version }) => version),
+      ),
     ),
     context: unit.context,
   });
@@ -1025,7 +1079,11 @@ async function backfillAppliedCandidateItem(
     return null;
   verifyBoundTargetHistory(baseline, plan, "applied-prefix");
   const assets = needsCandidatePicture(target, baseline)
-    ? await prepareCandidateAssets(ports.deps, pictureAuthors, target.id!, target)
+    ? await prepareCandidateAssets(ports.deps, pictureAuthors, target.id!, target).catch((error: unknown) => {
+        // Pictures that disagree add none; the Item's other repairs still apply.
+        if (isAmbiguousPicture(error)) return null;
+        throw error;
+      })
     : null;
   const diagnostic = assets?.diagnosticCode ? { diagnosticCode: assets.diagnosticCode } : {};
   const events = [
@@ -1047,11 +1105,14 @@ async function backfillAppliedCandidateItem(
         })
       : []),
   ];
-  const correctionEvents = corrections
-    .filter((correction) => acceptsCorrection(target, baseline, plan, unit.candidateId, correction))
-    .flatMap(({ fieldId, value }) =>
-      decideCatalogItem(target, { type: "SetCatalogItemFieldValue", fieldId: fieldId as FieldId, value }),
-    );
+  const accepted = corrections.filter((correction) =>
+    acceptsCorrection(target, baseline, plan, unit.candidateId, correction),
+  );
+  if (scopeMaterial && accepted.some((correction) => correction === scopeReference))
+    for (const [material, version] of scopeMaterial) session.guard(material, version);
+  const correctionEvents = accepted.flatMap(({ fieldId, value }) =>
+    decideCatalogItem(target, { type: "SetCatalogItemFieldValue", fieldId: fieldId as FieldId, value }),
+  );
   if (events.length === 0 && correctionEvents.length === 0) return { changed: false, ...diagnostic };
   // Both projections advance from one fenced Item append. If another writer
   // changes the Item before this append, that version wins and this unit retries.
@@ -1090,14 +1151,80 @@ function correctableFields(
   return correctableFactKeys.flatMap((factKey) => {
     const fieldPath = `catalogItem.${factKey}`;
     const fieldId = mapped.find((field) => field.fieldPath === fieldPath)?.fieldId;
-    const reviewed =
-      snapshot.fieldProvenance.some((entry) => entry.fieldPath === fieldPath && entry.confidence === "manual") ||
-      resolvedConflicts.some((resolution) => resolution.fieldPath === fieldPath);
     const planned = planCommands(plan).some(
       (command) => command.type === "SetCatalogItemFieldValue" && command.fieldId === fieldId,
     );
-    return typeof fieldId === "string" && planned && !reviewed ? [{ factKey, fieldId }] : [];
+    return typeof fieldId === "string" && planned && !isReviewed(fieldPath, snapshot, resolvedConflicts)
+      ? [{ factKey, fieldId }]
+      : [];
   });
+}
+
+function isReviewed(
+  fieldPath: unknown,
+  snapshot: CatalogMergeCandidateReviewSnapshot,
+  resolvedConflicts: readonly CatalogMergeCandidateConflictResolution[],
+): boolean {
+  return (
+    snapshot.fieldProvenance.some((entry) => entry.fieldPath === fieldPath && entry.confidence === "manual") ||
+    resolvedConflicts.some((resolution) => resolution.fieldPath === fieldPath)
+  );
+}
+
+/**
+ * The Set or Expansion this plan gave the Item, moved to the scope's own record.
+ * Promotion once found it again from the provider's values, which could miss the
+ * scope and create a duplicate Set.
+ */
+function scopeReferenceCorrection(
+  snapshot: CatalogMergeCandidateReviewSnapshot,
+  plan: CatalogMergeCandidatePromotionPlan,
+  resolvedConflicts: readonly CatalogMergeCandidateConflictResolution[],
+): FieldCorrection | null {
+  // Promotion leaves a linked Item's own facts alone, so this does too.
+  if (plan.mode === "link-existing" || !Array.isArray(plan.catalogMapping.fields)) return null;
+  const mapped = plan.catalogMapping.fields.map(toJsonObject).find((field) => field.valueKind === "reference-record");
+  const { scopeRecordId } = snapshot.identity;
+  return typeof mapped?.fieldId === "string" &&
+    mapped.referenceRecordId !== scopeRecordId &&
+    !isReviewed(mapped.fieldPath, snapshot, resolvedConflicts)
+    ? { fieldId: mapped.fieldId, value: { referenceId: scopeRecordId } }
+    : null;
+}
+
+function isUnresolvableReference(error: unknown): boolean {
+  return (
+    error instanceof CatalogPromotionReferenceTargetUnresolvedError ||
+    (error instanceof Error &&
+      (error.message.startsWith("promotion-reference-") ||
+        error.message.startsWith("YGOJSON sealed product promotion is blocked")))
+  );
+}
+
+/** The stream versions that show promotion would now give every author's Item the scope's own record, or null. */
+async function readScopeMaterial(
+  deps: CatalogRuntimeDeps,
+  authors: readonly ItemAuthor[],
+  scopeRecordId: string,
+): Promise<readonly (readonly [string, number])[] | null> {
+  const material: (readonly [string, number])[] = [];
+  for (const { version, normalized } of authors) {
+    try {
+      const { targetReferenceRecordId, versions } = await readPromotionMaterial({
+        deps,
+        profile: version.profile,
+        normalized,
+        scopeRecordId,
+      });
+      if (targetReferenceRecordId !== scopeRecordId) return null;
+      material.push(...versions);
+    } catch (error) {
+      // Evidence that no longer resolves moves nothing; the Item's other repairs still apply.
+      if (isUnresolvableReference(error)) return null;
+      throw error;
+    }
+  }
+  return material;
 }
 
 /** Whether a member's latest evidence states a correctable fact other than the Item does. */
@@ -1512,11 +1639,12 @@ function candidateCatalogMapping(
     .filter(
       ({ factKey }) =>
         (factKey !== "productForm" || "sealedProductForm" in primary.normalized) &&
-        (factKey !== "cardVariant" || primary.normalized.kind === "pokemon-card"),
+        // A plan that lists the variant is never backfilled, so one that cannot name it does not list it.
+        (factKey !== "cardVariant" || cardVariantLabel(primary)),
     )
     .flatMap(({ fieldPath, fieldIdKey, valueKind, factKey, required }) => {
       // Optional fields such as ink color exist only on the profiles that declare them.
-      const fieldId = fieldIds[fieldIdKey];
+      const fieldId = factKey === "cardVariant" ? cardVariantField(fieldIds) : fieldIds[fieldIdKey];
       return fieldId ? [{ fieldPath, fieldId, valueKind, factKey, ...(required ? { required } : {}) }] : [];
     });
   if (referenceFieldId) {
@@ -1578,7 +1706,6 @@ async function prepareCandidateAssets(
       normalized,
       providerKey: revision.providerKey,
       providerProfile: version.profile,
-      sourceUpdatedAt: revision.sourceUpdatedAt,
       observedAt: revision.observedAt ?? new Date(0).toISOString(),
       currentProductAssetSets: target.productAssetSets,
     });
@@ -1600,6 +1727,17 @@ async function prepareCandidateAssets(
   }
 }
 
+function isAmbiguousPicture(error: unknown): boolean {
+  return (
+    error instanceof CatalogMergeCandidateApplicationError &&
+    error.code === "promotion-plan-blocked:asset-provenance-ambiguous"
+  );
+}
+
+function authorsCatalogOwnedPicture({ normalized }: ItemAuthor): boolean {
+  return isCatalogOwnedPromotionImageKind(normalized.kind);
+}
+
 function imageEvidence({ normalized, revision }: ItemAuthor): JsonObject | null {
   if (normalized.kind === "pokemon-card" && normalized.imageBaseUrl) return { imageBaseUrl: normalized.imageBaseUrl };
   if (
@@ -1607,12 +1745,7 @@ function imageEvidence({ normalized, revision }: ItemAuthor): JsonObject | null 
     normalized.imageUrls.length
   )
     return { imageUrls: [...normalized.imageUrls] };
-  const imageUrls = approvedPromotionImageUrls({
-    normalized,
-    providerKey: revision.providerKey,
-    observedAt: revision.observedAt ?? new Date(0).toISOString(),
-    sourceUpdatedAt: revision.sourceUpdatedAt,
-  });
+  const imageUrls = approvedPromotionImageUrls({ normalized, providerKey: revision.providerKey });
   return imageUrls.length ? { imageUrls } : null;
 }
 

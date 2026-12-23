@@ -297,18 +297,24 @@ export type ChannelListingPublicationRecordedEvent = DomainEvent<
   }>
 >;
 
+type ChannelExistingListing = Readonly<{
+  connectionId: string;
+  channelListingId: string;
+  listingId: string;
+  inventoryItemId: string;
+  externalListingId: string;
+}>;
+
+/** An offer the seller already had on eBay. */
+export type ChannelExistingOffer = ChannelExistingListing &
+  Readonly<{ bindingId: string; externalOfferId: string; variation: string }>;
+
+/** A listing the seller already had on a channel that has no separate offers, such as TCGplayer. */
+export type ChannelExistingRow = ChannelExistingListing & Readonly<{ externalOfferId: null }>;
+
 export type ChannelExistingListingManaged = DomainEvent<
   "channels.channel-listing.existing-managed" | "channels.channel-listing.existing-ended",
-  Readonly<{
-    connectionId: string;
-    bindingId: string;
-    channelListingId: string;
-    listingId: string;
-    inventoryItemId: string;
-    externalListingId: string;
-    externalOfferId: string;
-    variation: string;
-  }>
+  ChannelExistingOffer | ChannelExistingRow
 >;
 
 export type ChannelListingEvent =

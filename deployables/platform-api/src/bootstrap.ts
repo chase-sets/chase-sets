@@ -1,6 +1,7 @@
 import { pathToFileURL } from "node:url";
 import { bootstrapPlatformAdminPassword } from "@chase-sets/auth/server";
 import { bootstrapPlatformAdminIdentity } from "@chase-sets/identity/server";
+import { createTaxQuoteHostPort } from "@chase-sets/ordering/server";
 import { syncContextProjectionGroups, withSchemaBootstrapLock } from "@chase-sets/bounded-context-runtime";
 import {
   bootstrapPlatformControlPlane,
@@ -23,7 +24,6 @@ import { loadBootstrapConfig, type PlatformApiBootstrapConfig } from "./config";
 import { closePlatformApiPools, createSeedCommandPools, selectSeedCommandDatabaseConfig } from "./database-pools";
 import { ensurePreviewPostgresDatabases } from "./preview-postgres";
 import { apiContextRegistry } from "./context-registry";
-import { createProductionTaxQuoteResolverBlocker, shouldBlockProductionTaxQuotes } from "./tax-readiness";
 import { createFakeMoneyMovementGateway, createFakePaymentProcessorGateway } from "./test-support/provider-gateways";
 
 // Keep every seed substep budget comfortably inside the deploy-quiesce window (the bootstrap
@@ -60,12 +60,6 @@ export async function bootstrap(args: readonly string[] = []) {
       );
     }
     const paymentProcessorGateway = createFakePaymentProcessorGateway();
-    const taxQuoteResolver = shouldBlockProductionTaxQuotes(
-      config.deploymentEnvironment,
-      Boolean(config.taxProviderBackedQuotesRequired),
-    )
-      ? createProductionTaxQuoteResolverBlocker()
-      : undefined;
     const runtime = await runBootstrapPhase("create-runtime", () =>
       createPlatformApiHost({
         pools,
@@ -76,7 +70,7 @@ export async function bootstrap(args: readonly string[] = []) {
           processorGateway: paymentProcessorGateway,
           paymentProcessorPublicConfiguration: paymentProcessorGateway.getPublicConfiguration(),
           moneyMovementGateway: createFakeMoneyMovementGateway(),
-          ...(taxQuoteResolver ? { taxQuoteResolver } : {}),
+          ...createTaxQuoteHostPort(config),
         },
       }),
     );

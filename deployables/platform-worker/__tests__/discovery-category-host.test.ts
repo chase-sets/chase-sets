@@ -1219,6 +1219,7 @@ describe("Discovery category host configuration", () => {
       "case-delivery",
       "reserve-outcome",
       "payment-capture",
+      "offer-accept",
       "offer-work",
       "collision-case",
       "measure-publish",
@@ -1243,6 +1244,7 @@ describe("Discovery category host configuration", () => {
       "listing-supply",
       "repricing-signal",
       "observe-retry",
+      "desired-state",
     ]);
     const identifier = (name: string) => name.replaceAll("-", "_");
     const named = (name: string) => ({
@@ -3512,6 +3514,67 @@ describe("Discovery category host supervisor", () => {
     await expect(stopping).resolves.toBe(true);
   });
 
+  it.each([undefined, false, true])(
+    "hosts offer acceptance only where zero-tax orders are allowed: %s",
+    async (allowed) => {
+      if (process.platform === "win32") return;
+      const root = await socketRoot();
+      const { children, spawnProcess } = fakeSpawn();
+      const errors: unknown[][] = [];
+      const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
+      const { createServer } = await import("node:net");
+      const { startup } = await nativeStartup();
+      const reads = Object.fromEntries(
+        ["marketplace", "ordering"].map((context) => [
+          context,
+          url(`cs_production_${context}`, `chase_sets_production_${context}`),
+        ]),
+      );
+      const starting = startDiscoveryCategoryNative({
+        startup,
+        projectionGroups: [categoryGroup()],
+        urls: { ...urls, ...reads },
+        control: { query: async () => ({ rows: [] }) } as never,
+        logger: recording,
+        shared: ["offer-accept"],
+        commitWakes: () => false,
+        ...(allowed === undefined ? {} : { zeroTaxOrders: allowed }),
+        launch: {
+          spawnProcess,
+          socketRoot: root,
+          buildFile: await buildFile(root),
+          readyTimeoutMs: 5_000,
+          sharedAttest: { attemptMs: 250, budgetMs: 1_000, leastMs: 50, retryMs: 10 },
+        },
+      });
+      await waitFor(() => children.length === 1, 5_000);
+      const offers = children[0]!.env.NATIVE_HOST_OFFER_ACCEPT_SOCKET;
+      expect(offers !== undefined).toBe(allowed === true);
+      const servers = [children[0]!.env.DISCOVERY_CATEGORY_SOCKET, ...(offers ? [offers] : [])].map((socket) => {
+        const server = createServer((client) => client.on("error", () => {}).end());
+        return { server, listening: new Promise<void>((resolve) => server.listen(socket, resolve)) };
+      });
+      await Promise.all(servers.map(({ listening }) => listening));
+      const native = await starting;
+      if (native.state !== "native") throw new Error("expected native");
+      expect(Object.keys(native.sharedDispatches)).toEqual([]);
+      // Where it is allowed the host is given the group, and only this fixture's silent socket refuses it.
+      expect(errors).toEqual([
+        [
+          expect.stringContaining("TypeScript runner keeps the group"),
+          expect.objectContaining({
+            type: "discovery-offer-accept-host.boot_refused",
+            stage: allowed ? "dispatcher" : "host",
+          }),
+        ],
+      ]);
+      for (const { server } of servers) await new Promise((resolve) => server.close(resolve));
+      const stopping = native.host.stop();
+      children[0]!.exit(0);
+      await expect(stopping).resolves.toBe(true);
+    },
+  );
+
   it("keeps category native without the market group when the worker gives no indexing decision", async () => {
     if (process.platform === "win32") return;
     const root = await socketRoot();
@@ -3615,9 +3678,12 @@ describe("Discovery category host supervisor", () => {
       },
     });
 
-  for (const [attests, native] of [
-    ["the same replay contract", true],
-    ["another contract", false],
+  for (const [attests, native, silent, reason] of [
+    ["the same replay contract", true, 0, undefined],
+    // A worker that missed the first answer asks again.
+    ["the same replay contract when asked again", true, 1, undefined],
+    ["another contract", false, 0, "contract"],
+    ["nothing before its deadline", false, Infinity, "unanswered"],
   ] as const)
     it(`dispatches the allocation group natively beside category only when its socket attests ${attests}`, async () => {
       if (process.platform === "win32") return;
@@ -3635,10 +3701,22 @@ describe("Discovery category host supervisor", () => {
         control: { query: async () => ({ rows: [] }) } as never,
         logger: recording,
         shared: ["allocation"],
-        launch: { spawnProcess, socketRoot: root, buildFile: await buildFile(root), readyTimeoutMs: 5_000 },
+        launch: {
+          spawnProcess,
+          socketRoot: root,
+          buildFile: await buildFile(root),
+          readyTimeoutMs: 5_000,
+          // Long enough that a slow runner's answer is never asked for twice.
+          sharedAttest:
+            silent === Infinity
+              ? { attemptMs: 250, budgetMs: 1_000, leastMs: 50, retryMs: 10 }
+              : { attemptMs: 1_500, budgetMs: 30_000, leastMs: 50, retryMs: 10 },
+        },
       });
       await waitFor(() => children.length === 1, 5_000);
-      const line = native ? allocationLine() : allocationLine("src-" + "b".repeat(40));
+      const line = reason === "contract" ? allocationLine("src-" + "b".repeat(40)) : allocationLine();
+      let asked = 0;
+      const held: import("node:net").Socket[] = [];
       for (const [name, reply] of [
         ["DISCOVERY_CATEGORY_SOCKET", undefined],
         ["NATIVE_HOST_ALLOCATION_SOCKET", line],
@@ -3646,6 +3724,9 @@ describe("Discovery category host supervisor", () => {
         // The allocation socket answers its fingerprint request; the category socket is only listened on.
         const server = createServer({ allowHalfOpen: true }, (socket) => {
           socket.on("data", () => {});
+          socket.on("error", () => {});
+          // An unanswered request stays open until the worker's own attempt ends.
+          if (reply !== undefined && ++asked <= silent) return void held.push(socket);
           socket.once("end", () => socket.end(reply ?? ""));
         });
         await new Promise<void>((resolve) => server.listen(children[0]!.env[name], resolve));
@@ -3653,6 +3734,8 @@ describe("Discovery category host supervisor", () => {
       }
       const started = await starting;
       if (started.state !== "native") throw new Error("expected native");
+      if (silent === Infinity) expect(asked).toBeGreaterThan(1);
+      else expect(asked).toBe(silent + 1);
       expect(started).not.toHaveProperty("pickerDispatch");
       if (native) {
         expect(started.sharedDispatches.allocation?.group.projectionName).toBe(ALLOCATION_BINDING.projectionName);
@@ -3663,10 +3746,11 @@ describe("Discovery category host supervisor", () => {
         expect(errors).toEqual([
           [
             expect.stringContaining("TypeScript runner keeps the group"),
-            expect.objectContaining({ type: "discovery-allocation-host.boot_refused", stage: "dispatcher" }),
+            expect.objectContaining({ type: "discovery-allocation-host.boot_refused", stage: "dispatcher", reason }),
           ],
         ]);
       }
+      for (const socket of held) socket.destroy();
       for (const server of servers) await new Promise((resolve) => server.close(resolve));
       const stopping = started.host.stop();
       children[0]!.exit(0);
@@ -3902,6 +3986,8 @@ describe("platform-worker category host wiring", () => {
       );
     const flat = mainSource.replace(/\s+/gu, "");
     expect(flat).toContain("...(config.nativeProjectionGroups.length>0?{shared:config.nativeProjectionGroups}:{}),");
+    // The worker's own tax port decides whether a group may create untaxed orders.
+    expect(flat).toContain("zeroTaxOrders:taxQuoteHostPort.taxQuoteResolver===undefined,});");
     // Each group's recovery, retry and pass events name its own host.
     expect(flat).toContain(
       "constshared=sharedGroupDispatches.find((candidate)=>candidate.dispatch===dispatch);if(shared)returnshared.host;",

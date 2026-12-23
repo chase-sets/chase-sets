@@ -59,11 +59,11 @@ export const tcgplayerAnyPrintingSynonyms: readonly TcgplayerOptionSynonym[] = O
 
 /**
  * The TCGplayer printing keys a Catalog Item's card variant proves, by the variant label Catalog
- * writes to the item's Card Variant field. Catalog's TCGdex profile names these labels; a Catalog
- * test keeps this list in step with it. An empty list is a known variant that proves no TCGplayer
- * printing (a 1st Edition or Poke Ball card is not a plain Normal or Holofoil SKU). A label not
- * listed here, including another provider's and one Catalog could not classify, is not printing
- * evidence either way.
+ * writes to the item's Card Variant field. Catalog's TCGdex profile and its Magic and Lorcana
+ * finishes name these labels; a Catalog test keeps this list in step with them. An empty list is a known variant that
+ * proves no TCGplayer printing (a 1st Edition or Poke Ball card is not a plain Normal or Holofoil
+ * SKU). A label not listed here, including another provider's and one Catalog could not classify,
+ * is not printing evidence either way.
  */
 export const catalogCardVariantPrintings = [
   { label: "Standard Set", printingKeys: ["normal"] },
@@ -72,6 +72,9 @@ export const catalogCardVariantPrintings = [
   { label: "Parallel Set - Reverse Foil", printingKeys: ["reverse-holofoil"] },
   { label: "Premium Parallel Set - Poke Ball", printingKeys: [] },
   { label: "Premium Parallel Set - Master Ball", printingKeys: [] },
+  { label: "Nonfoil", printingKeys: ["normal"] },
+  { label: "Foil", printingKeys: ["foil"] },
+  { label: "Etched Foil", printingKeys: ["foil"] },
 ] as const satisfies readonly Readonly<{ label: string; printingKeys: readonly string[] }>[];
 /** Catalog labels an unrecognized TCGdex variant with this prefix: a variant whose printing is unknown. */
 export const catalogUnclassifiedCardVariantPrefix = "Unclassified Variant";
@@ -87,6 +90,19 @@ export function catalogCardVariantPrintingKeys(cardVariant: string | null): read
   if (!value) return null;
   const known = catalogCardVariantPrintings.find((entry) => normalizeTcgplayerOptionName(entry.label) === value);
   return known ? known.printingKeys : null;
+}
+
+/**
+ * The Catalog reference key of a card's foil when TCGplayer lists it under its nonfoil's product.
+ * The nonfoil keeps the plain `product:` key; a foil with a product of its own does too.
+ */
+export function tcgplayerSharedFoilProductKey(productId: string): string {
+  return `product:${productId}:foil`;
+}
+
+/** Whether a TCGplayer printing name can mean foil, in any product line. */
+export function isTcgplayerFoilPrinting(printing: string): boolean {
+  return tcgplayerOptionKeysFor(printing, tcgplayerAnyPrintingSynonyms).includes("foil");
 }
 
 export const tcgplayerLanguageSynonyms = [

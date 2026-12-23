@@ -30,16 +30,14 @@ import {
 } from "../read-model/queries";
 
 /**
- * The Market-Value Estimate recompute pass. It RIDES the market-rollups
- * closer job (the m111 "job, not projection" seam -- see
- * ../../market-rollups/read-model/rollup-maintenance.ts for the full
- * rationale): pricing's services composition (../../../support/runtime-support/services.ts)
- * runs this pass after every rollup closer pass, so the issue's three
- * recompute triggers all arrive through one already-scheduled entry point --
- * new trades and fresh observations land in the candidate window within one
- * closer interval, and the daily refresh falls out of the decider's
- * same-UTC-day dedupe rule (an unchanged estimate republishes exactly once
- * per day, advancing `freshUntil`).
+ * The Market-Value Estimate recompute pass, run by the scheduled
+ * `pricing.market-estimates-closer` job (the m111 "job, not projection" seam
+ * -- see ../../market-rollups/read-model/rollup-maintenance.ts for the full
+ * rationale). All three recompute triggers arrive through that one entry
+ * point: new trades and fresh observations land in the candidate window
+ * within one closer interval, and the daily refresh falls out of the
+ * decider's same-UTC-day dedupe rule (an unchanged estimate republishes
+ * exactly once per day, advancing `freshUntil`).
  *
  * Idempotent by construction: recomputing the same candidate with unchanged
  * inputs on the same day appends nothing (the aggregate decider no-ops), so
@@ -74,7 +72,7 @@ export type MarketEstimateCloserResult = Readonly<{
 
 export type MarketEstimatesServices = Readonly<{
   commandHandler: CommandHandler<MarketPriceEstimateCommand, MarketPriceEstimateState, MarketPriceEstimateEvent>;
-  /** Rides the market-rollups closer job -- see the module header. */
+  /** Run by the `pricing.market-estimates-closer` job -- see the module header. */
   runMarketPriceEstimateCloser: (params?: MarketEstimateCloserParams) => Promise<MarketEstimateCloserResult>;
   getMarketPriceEstimate: (params: MarketEstimateProductTuple) => Promise<MarketPriceEstimateRecord | null>;
   projectors: readonly ProjectionHandlerSet[];

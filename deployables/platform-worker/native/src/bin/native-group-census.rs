@@ -100,8 +100,16 @@ const HISTORY: &[(&str, &[&str])] = &[
     ),
     // No connection is stored here, so a report interprets no read.
     ("observe-retry", &["channels.order-fulfillment-"]),
+    // Its listings' links and its reconciliation scopes (channels.channel-listing-
+    // reconciliation-scope-). A listing composes only from facts a group rebuilt
+    // earlier in the report stored. No eBay binding or scan is stored here, so no
+    // eBay listing is in scope.
+    ("desired-state", &["channels.channel-listing-"]),
     ("reserve-outcome", &["ordering.order-"]),
     ("payment-capture", &["ordering.order-"]),
+    // It reads the order pages for an offer it already ordered, so order-page
+    // goes first. No supply is stored here: an offer without an order is refused.
+    ("offer-accept", &["ordering.seller-capacity-"]),
     ("support-cancel", &["ordering.order-"]),
     ("order-page", &["ordering.seller-capacity-"]),
     ("ship-cancel", &["ordering.seller-capacity-"]),

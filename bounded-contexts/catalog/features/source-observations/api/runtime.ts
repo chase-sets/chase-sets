@@ -470,6 +470,7 @@ export function createSourceObservationRuntime(
     createSetNameRequestRuntime({
       pool,
       storeIn: integrationJobStoreIn,
+      mayAdvance: () => rolloutControlPolicy.decide({ capability: "worker-job-processing" }).allowed,
       recheck: createCatalogSetNameRequestRecheck(async (db, job) => {
         const unit = job.payload.scope.ingestionUnitKey;
         const sealed = job.payload.scope.execution === "extension-sealed-products";

@@ -38,6 +38,7 @@ import {
   holdsLanguageEdition,
   provisionCatalogProviderReferenceHierarchy,
   type CatalogProviderReferenceRecordProvision,
+  type CatalogProviderReferenceScopeRecord,
 } from "./promotion/provider-reference-hierarchy-provisioner";
 
 export type CatalogItemPromotableSourceObservationNormalized =
@@ -90,26 +91,36 @@ export async function resolvePokemonReferenceHierarchy(input: {
   return resolvePromotionReferenceHierarchy(input);
 }
 
+/**
+ * `scopeRecordId` is the scope an accepted Provider Scope Mapping placed the
+ * observation in. When that scope is a Set or Expansion it is the target:
+ * providers spell a Set's code and name their own way, so finding it again
+ * from their values can miss it and create a duplicate.
+ */
 export async function resolvePromotionReferenceHierarchy(input: {
   deps: CatalogRuntimeDeps;
   referenceData: ReferenceDataServices;
   profile: CatalogProviderIntegrationProfile;
   normalized: ReferenceHierarchySourceObservationNormalized;
+  scopeRecordId?: string;
   context: EventStoreContext;
 }): Promise<{
   targetReferenceRecordId: ReferenceRecordId;
   referenceRecordIdsByTypeKey: Readonly<Record<string, string>>;
 }> {
+  const scopeRecord = await readScopeRecord(input.deps, input.scopeRecordId);
   if (input.normalized.kind === "yugioh-sealed-product") {
     return resolveYugiohSealedProductSetReference({
       deps: input.deps,
       normalized: input.normalized,
+      scopeRecord,
     });
   }
 
   const result = await provisionCatalogProviderReferenceHierarchy({
     profile: input.profile,
     payload: promotionReferenceHierarchyPayload(input.normalized),
+    scopeRecord,
     provisioner: {
       ensureReferenceType: (def) => ensureReferenceType(input, def),
       ensureReferenceRecord: (def) => ensureReferenceRecord(input, def),
@@ -144,20 +155,24 @@ export async function resolvePromotionReferenceHierarchyReadOnly(input: {
   deps: CatalogRuntimeDeps;
   profile: CatalogProviderIntegrationProfile;
   normalized: ReferenceHierarchySourceObservationNormalized;
+  scopeRecordId?: string;
 }): Promise<{
   targetReferenceRecordId: ReferenceRecordId;
   referenceRecordIdsByTypeKey: Readonly<Record<string, string>>;
 }> {
+  const scopeRecord = await readScopeRecord(input.deps, input.scopeRecordId);
   if (input.normalized.kind === "yugioh-sealed-product") {
     return resolveYugiohSealedProductSetReference({
       deps: input.deps,
       normalized: input.normalized,
+      scopeRecord,
     });
   }
 
   const result = await provisionCatalogProviderReferenceHierarchy({
     profile: input.profile,
     payload: promotionReferenceHierarchyPayload(input.normalized),
+    scopeRecord,
     provisioner: {
       ensureReferenceType: async () => undefined,
       ensureReferenceRecord: async (def) =>
@@ -183,6 +198,7 @@ export async function resolvePromotionReferenceHierarchyReadOnly(input: {
 export async function resolveYugiohSealedProductSetReference(input: {
   deps: CatalogRuntimeDeps;
   normalized: SourceObservationYugiohSealedProductNormalized;
+  scopeRecord?: CatalogProviderReferenceScopeRecord | null;
 }): Promise<{
   targetReferenceRecordId: ReferenceRecordId;
   referenceRecordIdsByTypeKey: Readonly<Record<string, string>>;
@@ -196,14 +212,18 @@ export async function resolveYugiohSealedProductSetReference(input: {
     ),
   );
 
-  if (setIds.length === 0) {
-    throw new Error(
-      "YGOJSON sealed product promotion is blocked because no Yu-Gi-Oh! Set Reference Record id was observed in boxOf evidence.",
-    );
-  }
   if (setIds.length > 1) {
     throw new Error(
       `YGOJSON sealed product promotion is blocked because boxOf evidence resolves ambiguously to ${setIds.length} Yu-Gi-Oh! sets.`,
+    );
+  }
+  if (input.scopeRecord?.typeKey === "set") {
+    const { referenceRecordId } = input.scopeRecord;
+    return { targetReferenceRecordId: referenceRecordId, referenceRecordIdsByTypeKey: { set: referenceRecordId } };
+  }
+  if (setIds.length === 0) {
+    throw new Error(
+      "YGOJSON sealed product promotion is blocked because no Yu-Gi-Oh! Set Reference Record id was observed in boxOf evidence.",
     );
   }
 
@@ -536,6 +556,30 @@ async function readProvisionableReferenceRecord(
   version: number;
 }> {
   const referenceRecordId = candidate?.referenceRecordId ?? def.referenceRecordId;
+  const { streamId, state, version } = await foldReferenceRecord(deps, referenceRecordId);
+  const selector = candidate?.selector ?? { kind: "type-key" };
+  const represented =
+    version > 0 &&
+    state.typeKey === def.typeKey &&
+    isProvisionableStatus(state.status) &&
+    (referenceRecordId !== def.referenceRecordId || state.key === def.key) &&
+    (selector.kind === "type-key"
+      ? state.key === def.key
+      : scalarAttributeText(state.attributes[selector.attributeKey]) === selector.attributeValue);
+  if (version > 0 ? !represented : candidate !== null) {
+    throw new Error(`promotion-reference-history-invalid:${streamId}`);
+  }
+  if (version > 0 && !holdsLanguageEdition(state.attributes, def.languageEdition)) {
+    throw new Error(`promotion-reference-language-edition-conflict:${streamId}`);
+  }
+  return { referenceRecordId, streamId, state, version };
+}
+
+/** Fold a record's complete history, refusing a stream the decider could never have produced; version 0 is no history. */
+async function foldReferenceRecord(
+  deps: CatalogRuntimeDeps,
+  referenceRecordId: ReferenceRecordId,
+): Promise<{ streamId: string; state: ReferenceRecordState; version: number }> {
   const streamId = `catalog.reference-record-${referenceRecordId}`;
   const history = await readCompleteStream(deps.eventStore, { streamId });
   const codec = createPassthroughDomainEventCodec<ReferenceRecordEvent>();
@@ -547,22 +591,20 @@ async function readProvisionableReferenceRecord(
     }
     state = evolveReferenceRecord(state, event);
   }
-  const selector = candidate?.selector ?? { kind: "type-key" };
-  const represented =
-    history.length > 0 &&
-    state.typeKey === def.typeKey &&
-    isProvisionableStatus(state.status) &&
-    (referenceRecordId !== def.referenceRecordId || state.key === def.key) &&
-    (selector.kind === "type-key"
-      ? state.key === def.key
-      : scalarAttributeText(state.attributes[selector.attributeKey]) === selector.attributeValue);
-  if (history.length > 0 ? !represented : candidate !== null) {
-    throw new Error(`promotion-reference-history-invalid:${streamId}`);
-  }
-  if (history.length > 0 && !holdsLanguageEdition(state.attributes, def.languageEdition)) {
-    throw new Error(`promotion-reference-language-edition-conflict:${streamId}`);
-  }
-  return { referenceRecordId, streamId, state, version: history[history.length - 1]?.streamVersion ?? 0 };
+  return { streamId, state, version: history[history.length - 1]?.streamVersion ?? 0 };
+}
+
+/** The scope's own record while it is active; a retired scope decides nothing. */
+async function readScopeRecord(
+  deps: CatalogRuntimeDeps,
+  scopeRecordId: string | undefined,
+): Promise<CatalogProviderReferenceScopeRecord | null> {
+  if (!scopeRecordId) return null;
+  const referenceRecordId = scopeRecordId as ReferenceRecordId;
+  const { state } = await foldReferenceRecord(deps, referenceRecordId);
+  return state.status === "active" && state.typeKey
+    ? { referenceRecordId, typeKey: state.typeKey, attributes: state.attributes }
+    : null;
 }
 
 function isProvisionableStatus(status: ReferenceRecordState["status"]): boolean {

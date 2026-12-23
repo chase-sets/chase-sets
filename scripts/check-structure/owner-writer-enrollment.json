@@ -910,6 +910,17 @@
     },
     {
       "file": "bounded-contexts/channels/features/listing-composition/api/runtime.ts",
+      "symbol": "createChannelListingCompositionRuntime > linkExistingChannelListing",
+      "sink": "linkRepository.append",
+      "ordinal": 1,
+      "keys": [],
+      "disposition": "excluded",
+      "sourceSymbol": "bounded-contexts/channels/features/listing-composition/api/runtime.ts::createChannelListingCompositionRuntime > linkExistingChannelListing",
+      "foldTest": "bounded-contexts/channels/features/connections/api/versioned-connection-authority.test.ts::excludes sibling facts and credentials from the canonical Connection fold",
+      "reason": "Listing configuration, link and reconciliation streams are distinct from Connection authority."
+    },
+    {
+      "file": "bounded-contexts/channels/features/listing-composition/api/runtime.ts",
       "symbol": "createChannelListingCompositionRuntime > recordChannelListingPublicationOutcome",
       "sink": "linkRepository.append",
       "ordinal": 1,
