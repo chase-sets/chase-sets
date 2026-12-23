@@ -195,7 +195,7 @@ fn the_rules_are_the_incumbent_text() {
         (supply, "function productMeasureFromUnknown", "\nexport ", 0xead2_30c7_19d9_d752),
         (supply, "export async function listAcceptedOfferBatchInputs", "\n}\n", 0xa2e4_04cb_d6d5_aeb4),
         (include_str!("../../../../read-model/queries.ts"), "export async function hasOrderForSource", "\n}\n", 0x3d21_d61b_d88c_2669),
-        (include_str!("../../../../api/purchase-limits.ts"), "", "\nexport async function assertPlanPurchaseLimits", 0xd208_13da_6823_d642),
+        (include_str!("../../../../api/purchase-limits.ts"), "", "\nexport async function assertPlanPurchaseLimits", 0x917a_fd27_c67b_afd3),
         (capacity, "export async function loadSellerOrderCapacityCap", "\n}\n", 0xea87_71b7_ffd1_4346),
         (capacity, "export async function claimSellerOrderCapacity", "\n}\n", 0xd1b7_c9a3_aa56_16d3),
         (runtime, "const zeroTaxQuoteResolver", "\n};\n", 0xca19_ac4d_869c_08d5),

@@ -25,7 +25,7 @@ pub mod rates;
 #[cfg(test)]
 mod tests;
 
-pub const SUBSCRIPTION: &str = "marketplace.ordering-marketplace-offer-acceptance";
+pub const SUBSCRIPTION: &str = "ordering.marketplace-offer-acceptance";
 pub const PROJECTION: &str = "ordering-marketplace-offer-acceptance";
 pub const CHECKPOINT: &str = "ordering-marketplace-offer-acceptance:marketplace:v4";
 pub const LEASE: &str = "projection-group:ordering.ordering-marketplace-offer-acceptance";
