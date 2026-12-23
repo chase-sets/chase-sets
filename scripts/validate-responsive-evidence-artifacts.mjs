@@ -10,6 +10,8 @@ import { e2eSuiteById } from "./e2e-suites.mjs";
 import { collectFiles, defaultSkippedDirectories } from "./lib/files.mjs";
 
 const sourceManifestPath = "infrastructure/playwright-evidence/responsive-evidence-manifest.json";
+// The titles playwright.config.ts drops when it runs against a deployed target, so no report names them.
+export const deployedTargetExcludedTitles = /@browser-e2e-(?:seed|dev-source)/;
 const defaultArtifactRoot = "artifacts/playwright/test-results";
 const defaultHostedArtifactRoot = "artifacts/hosted-responsive-evidence";
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -283,7 +285,8 @@ export async function prepareHostedResponsiveEvidenceArtifact({
   producerReportPath,
   producerReportPaths,
   // Staging runs kept specs that skip themselves on a deployed target. A claim whose test reported only
-  // skips there owes no payload; one whose test ran, or never appeared in a report, still does.
+  // skips there, or whose test the deployed Playwright config filters out, owes no payload; one whose test
+  // ran, or is missing from the reports for any other reason, still does.
   excuseReportedSkips = false,
   gitIdentity,
   artifactRoot = defaultArtifactRoot,
@@ -309,7 +312,7 @@ export async function prepareHostedResponsiveEvidenceArtifact({
     ? []
     : await Promise.all(reportPaths.map(async (file) => JSON.parse(await readFile(file, "utf8"))));
   const skippedClaimIds = excuseReportedSkips
-    ? source.claims.filter((claim) => claim.kind === "claim" && onlySkipped(producerReports, claim)).map(({ id }) => id)
+    ? source.claims.filter((claim) => claim.kind === "claim" && didNotRunOnTarget(producerReports, claim)).map(({ id }) => id)
     : [];
   const validation = await validateResponsiveEvidenceArtifacts({
     repoRoot,
@@ -531,9 +534,10 @@ function successfulReportLines(report, claim) {
     .map(() => `${claim.testTitle} (reported successful)`);
 }
 
-function onlySkipped(report, claim) {
+function didNotRunOnTarget(report, claim) {
   const tests = reportedTests(report, claim);
-  return tests.length > 0 && tests.every(({ status }) => status === "skipped");
+  if (tests.length === 0) return deployedTargetExcludedTitles.test(claim.testTitle);
+  return tests.every(({ status }) => status === "skipped");
 }
 
 function reportedTests(report, claim) {

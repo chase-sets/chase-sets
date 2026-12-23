@@ -10,6 +10,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { collectFiles } from "./lib/files.mjs";
 import { scanPlaywrightArtifactUploads } from "./playwright-artifact-upload-fence.mjs";
 import {
+  deployedTargetExcludedTitles,
   observeGitIdentity,
   prepareHostedResponsiveEvidenceArtifact,
   responsiveEvidenceGrepsForSuiteBatch,
@@ -272,6 +273,37 @@ describe("responsive evidence artifact validation", () => {
     expect((await prepare("expected")).violations).toEqual(missing);
     // A test no report mentions did not skip: its spec was dropped or never ran.
     expect((await prepare(null)).violations).toEqual(missing);
+  });
+
+  it("excuses an unreported claim only when the deployed Playwright config filters its test out", async () => {
+    const config = await readFile(path.join(repoRoot, "playwright.config.ts"), "utf8");
+    expect(config).toContain(`grepInvert: skipWebServer ? ${deployedTargetExcludedTitles} : undefined`);
+
+    const root = await fixture();
+    await rm(path.join(root, runtimeManifestPath));
+    const sourcePath = path.join(root, "infrastructure/playwright-evidence/responsive-evidence-manifest.json");
+    const source = JSON.parse(await readFile(sourcePath, "utf8"));
+    source.claims.find(({ id }) => id === "claim").testTitle = "claim @admin-platform @browser-e2e-seed";
+    await writeFile(sourcePath, JSON.stringify(source));
+    const prepare = async (tests, excuseReportedSkips = true) => {
+      await write(root, "marketplace.json", JSON.stringify({ suites: [{ specs: [{ tests }] }] }));
+      return await prepareHostedResponsiveEvidenceArtifact({
+        repoRoot: root,
+        selectedGreps: ["@admin-platform"],
+        ...dispatchedRelease(),
+        producerReportPaths: [path.join(root, "marketplace.json")],
+        excuseReportedSkips,
+      });
+    };
+    expect(await prepare([])).toMatchObject({ violations: [], expectedClaimIds: [], skippedClaimIds: ["claim"] });
+    const missing = [expect.stringContaining("claim 'claim' is missing after the complete run")];
+    expect((await prepare([], false)).violations).toEqual(missing);
+    const ran = {
+      titlePath: ["claim @admin-platform @browser-e2e-seed"],
+      status: "expected",
+      results: [{ status: "passed" }],
+    };
+    expect((await prepare([ran])).violations).toEqual(missing);
   });
 
   it("rejects canonical-artifact-directory-masks-missing-payload despite a successful producer", async () => {
