@@ -131,10 +131,8 @@ export function judgeNewEbayListing(scope: NewListingScope, facts: NewListingFac
   const name = identity.itemTitle.value;
   const subtitle = identity.itemSubtitle.kind === "present" ? identity.itemSubtitle.value : "";
   const summary = identity.productSummary.kind === "present" ? identity.productSummary.value : "";
-  const number = subtitle
-    .split(/\s+/u)
-    .filter((word) => /\d/u.test(word))
-    .at(-1);
+  // Catalog names a card by its name and then its number, as in "Dragonite 4/62".
+  const [, cardName, cardNumber] = /^(.+)\s(\S*\d\S*)$/u.exec(name) ?? [null, name, null];
   const certificate = identifyingCertificate(ebayCertificate(graded?.certificationNumber));
   const policy = (type: SetupSelection["policies"][number]["policyType"]) =>
     scope.setup.policies.find(({ policyType }) => policyType === type)!.policyId;
@@ -149,8 +147,8 @@ export function judgeNewEbayListing(scope: NewListingScope, facts: NewListingFac
         .join(""),
       aspects: {
         Game: [game],
-        "Card Name": [shorten([name], maximumAspect)],
-        ...(number ? { "Card Number": [shorten([number.replace(/^#/u, "")], maximumAspect)] } : {}),
+        "Card Name": [shorten([cardName!], maximumAspect)],
+        ...(cardNumber ? { "Card Number": [shorten([cardNumber], maximumAspect)] } : {}),
       },
       condition,
       certificate: certificate && certificate.length <= maximumCertificate ? certificate : null,
