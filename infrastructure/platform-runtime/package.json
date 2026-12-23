@@ -61,6 +61,7 @@
     "./ucp-tool-schemas": "./ucp-tool-schemas.ts",
     "./seo": "./seo.ts",
     "./meta": "./meta.ts",
+    "./native-recovery-health": "./native-recovery-health.ts",
     "./realtime": "./realtime.ts",
     "./realtime-react": "./realtime-react.ts",
     "./realtime-web": "./realtime-web.ts",

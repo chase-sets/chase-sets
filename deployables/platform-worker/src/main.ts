@@ -77,6 +77,7 @@ import {
   type WorkerRunnerLoop,
 } from "@chase-sets/platform-runtime/worker";
 import { createWorkerObserver } from "@chase-sets/platform-runtime/worker-observer";
+import { createNativeProjectionRecoveryHealth } from "@chase-sets/platform-runtime/native-recovery-health";
 import {
   createProjectionWakeSchedulerRunners,
   startPostgresProjectionWakePushDispatcher,
@@ -682,11 +683,13 @@ function nativeDispatchRetry(dispatch: ProjectionDispatch) {
       }),
   });
 }
+const nativeRecoveryHealth = createNativeProjectionRecoveryHealth();
 const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch>, host: string) => {
   const reason = recoveryFailureReason;
   return {
     recover: nativeDispatchRecovery(dispatch),
     onRecovery: (outcome: "recovered" | "contended" | "failed", cause?: unknown) => {
+      nativeRecoveryHealth.recordRecovery(host, outcome);
       const fields = { type: `${host}.recovery_${outcome}` };
       if (outcome === "failed")
         logger.error("Native projection group recovery did not finish; it retries with backoff.", {
@@ -705,6 +708,7 @@ const discoveryCategoryPump = discoveryCategoryDispatch
       pollIntervalMs: config.pollIntervalMs,
       workSignalStore,
       onFailure: () => {
+        nativeRecoveryHealth.recordPassFailure("discovery-category-host");
         logger.warn("Discovery category host pass was not confirmed.", {
           type: "discovery-category-host.pass_unconfirmed",
         });
@@ -718,6 +722,7 @@ const discoverySearchPump = discoverySearchDispatch
       pollIntervalMs: config.pollIntervalMs,
       workSignalStore,
       onFailure: () => {
+        nativeRecoveryHealth.recordPassFailure("discovery-search-host");
         logger.warn("Discovery search host pass was not confirmed.", {
           type: "discovery-search-host.pass_unconfirmed",
         });
@@ -731,6 +736,7 @@ const discoveryPickerPump = discoveryPickerDispatch
       pollIntervalMs: config.pollIntervalMs,
       workSignalStore,
       onFailure: () => {
+        nativeRecoveryHealth.recordPassFailure("discovery-picker-host");
         logger.warn("Discovery picker host pass was not confirmed.", {
           type: "discovery-picker-host.pass_unconfirmed",
         });
@@ -746,6 +752,7 @@ const sharedGroupPumps = sharedGroupDispatches.map(({ name, dispatch, host }) =>
     pollIntervalMs: config.pollIntervalMs,
     workSignalStore,
     onFailure: () => {
+      nativeRecoveryHealth.recordPassFailure(host);
       logger.warn("Native group host pass was not confirmed.", { type: `${host}.pass_unconfirmed` });
     },
     ...dispatchRecovery(dispatch, host),
@@ -1069,6 +1076,7 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
           : { mode: "off", fallback: true },
       ]),
     ),
+    nativeProjectionRecovery: nativeRecoveryHealth.snapshot(),
     projectionWakeControls: {
       schedulerEnabled: config.projectionWakeScheduler.enabled,
       pushDispatchEnabled: config.projectionWakeScheduler.pushDispatchEnabled,
