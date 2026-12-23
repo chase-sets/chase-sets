@@ -79,6 +79,8 @@ describe("policy console API composition", () => {
     expect(ports?.channelConnectionIdentityReader).toBe(bundle?.channelConnectionIdentityReader);
     expect(ports?.sellerMarketEvidenceSubjects).toBeDefined();
     expect(ports?.sellerMarketEvidenceSubjects).toBe(bundle?.sellerMarketEvidenceSubjects);
+    expect(ports?.sellerMarketNames).toBeDefined();
+    expect(ports?.sellerMarketNames).toBe(bundle?.sellerMarketNames);
     expect(entries.map(({ contextName }) => contextName)).toEqual(
       sourceOrder.flatMap(([owner, count]) => Array.from({ length: count }, () => owner)),
     );
