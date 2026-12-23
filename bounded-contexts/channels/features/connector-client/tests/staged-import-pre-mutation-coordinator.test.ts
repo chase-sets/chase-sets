@@ -163,6 +163,7 @@ describe("staged-import-pre-mutation-coordinator (file-serial, synthetic, no pro
     expect(await createConnectorOperationCoordinator(f.ports).coordinate(f.input)).toEqual({
       outcome: "unknown",
       refusal: "staged-import-outcome-unknown",
+      pollWindowSeconds: 60,
     });
     expect(await f.journal.read(f.input.connectionId)).toEqual(killed);
     expect(f.policyReads).toHaveLength(reads);
