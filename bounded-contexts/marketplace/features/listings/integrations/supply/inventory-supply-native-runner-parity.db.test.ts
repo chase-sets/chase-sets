@@ -258,7 +258,13 @@ async function checkpoint(db: PgQueryable) {
 const stamp = "COALESCE(payload#>>'{evidenceRequirements,evaluatedAt}',payload->>'publishedAt')";
 async function events(db: PgQueryable) {
   return (
-    await db.query<{ stream_id: string; event_type: string; payload: string; performed_by_user_id: string }>(
+    await db.query<{
+      stream_id: string;
+      event_type: string;
+      payload: string;
+      performed_by_user_id: string;
+      trace_id: string | null;
+    }>(
       `SELECT stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,
         CASE WHEN NOT made THEN payload WHEN payload ? 'publishedAt' THEN jsonb_set(payload,'{publishedAt}','"made"')
           ELSE jsonb_set(payload,'{evidenceRequirements,evaluatedAt}','"made"') END::text AS payload,
@@ -495,7 +501,7 @@ it.skipIf(!config)(
 
       // Notifications arrive in commit order, so once a drain's own sentinel
       // does, so has every wake committed before it.
-      const wakes: string[] = [];
+      const wakes: { payload: JsonObject; correlationId: unknown; emitted: string }[] = [];
       let drains = 0;
       let pending: { id: string; resolve: () => void } | undefined;
       listener.on("notification", (message) => {
@@ -508,14 +514,12 @@ it.skipIf(!config)(
         const minted = /^evt_[0-9A-HJKMNP-TV-Z]{26}$/u.test(String(rest.correlationId));
         // Positions follow the order two streams were written in, which differs.
         const { firstGlobalPosition: _first, lastGlobalPosition: _last, ...payload } = rest.payload as JsonObject;
-        wakes.push(
-          JSON.stringify({
-            ...rest,
-            payload,
-            correlationId: minted ? "event" : rest.correlationId,
-            emitted: typeof emittedAt,
-          }),
-        );
+        wakes.push({
+          ...rest,
+          payload,
+          correlationId: minted ? "event" : rest.correlationId,
+          emitted: typeof emittedAt,
+        });
       });
       await listener.query("LISTEN " + channel);
       const drainWakes = async () => {
@@ -535,7 +539,8 @@ it.skipIf(!config)(
         } finally {
           clearTimeout(timer);
         }
-        return wakes.splice(0).sort();
+        const order = (wake: (typeof wakes)[number]) => JSON.stringify(wake.payload.eventTypes);
+        return wakes.splice(0).sort((a, b) => order(a).localeCompare(order(b)));
       };
 
       const stock = createPostgresEventStore({ pool: source });
