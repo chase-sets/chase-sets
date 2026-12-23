@@ -902,6 +902,7 @@ describe("planCatalogProviderPromotionCommands", () => {
     [undefined, []],
   ])("writes a Lorcana finish of %s beside the card type", async (cardVariantLabel, expected) => {
     const mapping = lorcanaCardPrintCatalogMapping();
+    const finish = "field_finish" as FieldId;
     const result = await planPromotion({
       profile: lorcanajsonLorcanaCardReferenceProviderProfile,
       profileKey: "lorcanajson-lorcana-card-reference",
@@ -911,14 +912,14 @@ describe("planCatalogProviderPromotionCommands", () => {
       mode: "create",
       catalogItemId: "cat_lorcana_001" as CatalogItemId,
       normalized: lorcanaCardPrintObservation(cardVariantLabel ? { cardVariantLabel } : {}),
-      catalog: { ...mapping, fieldIds: { ...mapping.fieldIds, finish: "field_finish" as FieldId } },
+      catalog: { ...mapping, fieldIds: { ...mapping.fieldIds, finish } },
       setReferenceId: "ref_lorcanajson_lorcana_tfc" as ReferenceRecordId,
       metadata: { title: "Elsa - Snow Queen", subtitle: "The First Chapter Dreamborn" },
       productAssetSet: null,
     });
 
     const commands = result.plan?.commands ?? [];
-    expect(commands.filter((command) => "fieldId" in command && command.fieldId === "field_finish")).toEqual(expected);
+    expect(commands.filter((command) => "fieldId" in command && command.fieldId === finish)).toEqual(expected);
     expect(commands).toContainEqual({
       type: "SetCatalogItemFieldValue",
       fieldId: mapping.fieldIds.cardVariant,
