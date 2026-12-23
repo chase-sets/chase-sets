@@ -1,4 +1,4 @@
-import { withPgTransaction } from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgQueryable } from "@chase-sets/event-core-postgres";
 import { readExpectedReconciliationListings } from "../../reconciliation/read-model/source";
 import { parseTcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import {
@@ -66,7 +66,7 @@ async function recordShownOnLive(
   const reference = proof && parseTcgplayerExternalListingId(proof.externalListingId);
   if (!proof || !reference || !dependencies.recordOutcome) return false;
   const { recordOutcome } = dependencies;
-  return withPgTransaction(dependencies.db, async (db) => {
+  return withPgTransaction(dependencies.db, async (db: PgQueryable) => {
     // The lane before its operations, the order every enqueue takes them in.
     const lane = await db.query(
       `SELECT 1 FROM channel_outbound_lanes WHERE connection_id=$1 AND channel_listing_id=$2 AND revision=$3

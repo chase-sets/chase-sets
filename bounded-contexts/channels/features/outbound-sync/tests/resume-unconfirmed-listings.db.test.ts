@@ -48,6 +48,15 @@ describeDb("resuming listings TCGplayer never confirmed (synthetic, no provider 
       [`channel_${listingId}`, failed.rows[0]!.operation_id, new Date()],
     );
   }
+  /** The change that stopped the listing, queued behind it once more. */
+  const queueAgain = (operationOrigin: "reconciliation-repair" | "repush") =>
+    h.db.query(
+      `INSERT INTO channel_outbound_operations
+       SELECT (jsonb_populate_record(operation,jsonb_build_object('operation_id','cop_queued','status','pending',
+         'operation_origin',$1::text,'terminal_reason',NULL,'terminal_at',NULL))).*
+       FROM channel_outbound_operations AS operation`,
+      [operationOrigin],
+    );
   let generation = 0;
   /** A whole read of the seller's Live inventory, taken at `minute`. */
   async function live(minute: number, quantities: Readonly<Record<string, number>>, pendingDelta = 0) {
@@ -190,12 +199,7 @@ describeDb("resuming listings TCGplayer never confirmed (synthetic, no provider 
     at(0);
     await unconfirmed("same");
     await h.db.query("UPDATE channel_outbound_lanes SET blocked_reason='policy-rejected'");
-    await h.db.query(
-      `INSERT INTO channel_outbound_operations
-       SELECT (jsonb_populate_record(operation,jsonb_build_object('operation_id','cop_queued','status','pending',
-         'operation_origin','reconciliation-repair','terminal_reason',NULL,'terminal_at',NULL))).*
-       FROM channel_outbound_operations AS operation`,
-    );
+    await queueAgain("reconciliation-repair");
     at(1);
     expect(await resume()).toBe(0);
     expect(await stopped()).toEqual(["channel_same"]);
@@ -203,6 +207,17 @@ describeDb("resuming listings TCGplayer never confirmed (synthetic, no provider 
       "UPDATE channel_outbound_operations SET operation_origin='repush' WHERE operation_id='cop_queued'",
     );
     expect(await resume()).toBe(1);
+    expect(await stopped()).toEqual([]);
+  });
+
+  it("sends the same change already queued instead of adding another", async () => {
+    at(0);
+    await unconfirmed("queued");
+    await queueAgain("reconciliation-repair");
+    await live(10, { queued: 0 });
+    at(11);
+    expect(await resume()).toBe(1);
+    expect(await operations("queued")).toEqual(["desired-state failed", "reconciliation-repair pending"]);
     expect(await stopped()).toEqual([]);
   });
 
