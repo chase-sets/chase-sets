@@ -110,10 +110,18 @@ describeDb("sealed product observation posts", () => {
 
       const changed = sealedPost();
       changed.products[0]!.customAttributes.packCount = 2;
-      expect((await h.post(changed)).status).toBe(503);
-      expect((await h.observations.load(observationStreamId)).version).toBe(observationVersion);
+      const changedResponse = await h.post(changed);
+      expect(changedResponse.status).toBe(200);
+      expect(await changedResponse.json()).toEqual({
+        recorded: 0,
+        changed: 1,
+        unchanged: 0,
+        candidateCount: 1,
+        exclusions: [],
+      });
+      expect((await h.observations.load(observationStreamId)).version).toBeGreaterThan(observationVersion);
       expect(await candidates.repository.load(streamId)).toEqual(terminalBefore);
-      expect(await countAdmissions()).toBe(admissionsBefore + 2);
+      expect(await countAdmissions()).toBe(admissionsBefore + 3);
     },
   );
 

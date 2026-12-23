@@ -514,7 +514,7 @@ describe("provider Source Observation normalizer", () => {
       expect(rarityOf(observe("scryfall", { type_line, rarity }, setCode))).toBe(expected);
     });
 
-    it("changes the record hash only for the lands it corrects, so the next import updates existing items", () => {
+    it("changes the record hash only for the lands it corrects, so the next import records them as changed", () => {
       const hash = (card: JsonObject) => observe("scryfall", { name: "Swamp", ...card }).sourceRecordHash;
       const untyped = hash({ rarity: "common" });
       expect(hash({ rarity: "common", type_line: "Basic Land \u2014 Swamp" })).not.toBe(untyped);
