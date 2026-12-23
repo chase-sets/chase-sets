@@ -1122,7 +1122,9 @@ it.skipIf(!config)(
         const blocked = (await quarantine(native)).blocked;
         note(
           "d-blocked",
-          JSON.stringify(blocked.map((b) => [String(b.stream_id).slice(orderStream("").length), b.deferred_event_count])),
+          JSON.stringify(
+            blocked.map((b) => [String(b.stream_id).slice(orderStream("").length), b.deferred_event_count]),
+          ),
         );
         const retry = async (label: string, id: string) => {
           note(label, await probe({ retry: orderStream(id) }));
