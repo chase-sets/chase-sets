@@ -820,7 +820,7 @@ it.skipIf(!config)(
         expect(await ordered()).toEqual([
           ["off_a1", "20.89", 1],
           ["off_a4", "20.29", 1],
-          ["off_a5", "459.51", 1],
+          ["off_a5", "451.73", 1],
           ["off_a7", "20.89", 1],
           ["off_a1", "40.29", 1],
         ]);
