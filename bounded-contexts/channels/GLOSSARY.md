@@ -71,9 +71,18 @@ session authority.
 A **Staged Readback Verdict** is the closed, counts-only result of comparing
 the worker-authorized pre/post staged exports with the composed members. It is
 `applied` only when completeness, identity, member projection and non-member
-stability all hold; otherwise it is unknown or basis-diverged. A member may
-declare a non-zero pending basis only as a compensation whose composed delta
-exactly cancels it.
+stability all hold; otherwise it is unknown or basis-diverged. An upload adds to
+the quantity already pending in a member's Staged row, so a member that declares a
+pending basis is `applied` only when the row then shows the sum of both.
+
+## Staged Leftover
+
+A **Staged Leftover** is a pending quantity and price that Chase Sets' own upload
+left, or may have left, in a listing's Staged row because no Live read proved the
+change. Channels names a listing's leftovers from its newest Connector-Readback
+Runs. A Staged row that reads exactly as one is finished by the next change: the
+extension uploads only what the target still lacks and moves the row to Live. Any
+other pending value is someone else's edit, and the listing is held.
 
 ## Connector Liveness Authority
 

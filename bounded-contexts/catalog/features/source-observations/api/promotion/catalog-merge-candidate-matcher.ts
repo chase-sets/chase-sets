@@ -481,6 +481,20 @@ function resolveScopeRecord(
   };
 }
 
+/**
+ * Set discovery keeps the option a provider lists a set by in `set_name`. These
+ * providers list sets by code or id, not by name, so a mapping without a
+ * `set_id` holds that code or id there.
+ */
+export const providerSetOptionCoordinates: Readonly<Record<string, "setCode" | "setId">> = {
+  lorcanajson: "setCode",
+  lorcast: "setCode",
+  mtgjson: "setCode",
+  scrydex: "setId",
+  scryfall: "setCode",
+  ygojson: "setId",
+};
+
 function providerScopeMappingMatchesObservation(
   mapping: ProviderScopeMappingRow,
   row: SourceObservationListRow,
@@ -489,7 +503,12 @@ function providerScopeMappingMatchesObservation(
   const setIdCoordinates =
     row.provider_key.toLowerCase() === "scryfall"
       ? textValues(valueAt(normalized, "setCode"))
-      : textValues(valueAt(normalized, "setId"), valueAt(normalized, "expansionId"));
+      : textValues(valueAt(normalized, "setId"), valueAt(normalized, "expansionId"), onlyBoxedSetId(normalized));
+  const setOption = stringFact(mapping.set_id)
+    ? undefined
+    : providerSetOptionCoordinates[row.provider_key.toLowerCase()];
+  const setOptionCoordinates =
+    setOption === "setCode" ? textValues(valueAt(normalized, "setCode")) : setOption ? setIdCoordinates : [];
   const coordinateChecks: readonly Readonly<{ expected: string | null; observed: readonly string[] }>[] = [
     {
       expected: mapping.set_id,
@@ -497,7 +516,12 @@ function providerScopeMappingMatchesObservation(
     },
     {
       expected: mapping.set_name,
-      observed: textValues(normalized.setName, normalized.expansionName, normalized.mergeIdentity?.setName),
+      observed: textValues(
+        normalized.setName,
+        normalized.expansionName,
+        normalized.mergeIdentity?.setName,
+        ...setOptionCoordinates,
+      ),
     },
     {
       expected: mapping.series_id,
@@ -522,6 +546,13 @@ function providerScopeMappingMatchesObservation(
 
   const mappingLanguageCode = languageCodeFromMapping(mapping.language_coordinates);
   return !mappingLanguageCode || canonicalText(mappingLanguageCode) === canonicalText(row.language_code);
+}
+
+/** A boxed product names its set only by the sets it boxes; more than one is no single set. */
+function onlyBoxedSetId(normalized: SourceObservationNormalized): string | null {
+  const boxed = valueAt(normalized, "boxOfSetEvidence");
+  const setIds = Array.isArray(boxed) ? textValues(...boxed) : [];
+  return setIds.length === 1 ? setIds[0]! : null;
 }
 
 function languageCodeFromMapping(value: unknown): string | null {

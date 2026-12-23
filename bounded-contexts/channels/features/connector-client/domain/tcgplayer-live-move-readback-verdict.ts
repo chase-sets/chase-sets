@@ -180,15 +180,17 @@ export function parseTcgplayerLiveMoveRead(csv: string, maxRecords: number): Tcg
 /**
  * The Live verdict of one move. Every member must appear once at its target price. Its quantity must
  * equal the target less units sold in the window. Without a complete sales ledger, a quantity at the
- * target proves the move when the move raised or kept quantity, or when it also changed the price: a
- * lowering, same-price move that never landed plus an equal sale would read the same, and a quantity
- * below target may be a sale.
+ * target proves the move when TCGplayer acknowledged it, when it raised or kept quantity, or when it also
+ * changed the price: a lowering, same-price move that never landed plus an equal sale would read the same.
+ * A quantity below target may be a sale.
  */
 export function deriveTcgplayerLiveMoveReadbackVerdict(
   input: Readonly<{
     expected: TcgplayerLiveMoveExpectedState;
     post: TcgplayerLiveMoveRead;
     sales: TcgplayerLiveMoveSales;
+    /** True only when this move's own positive acknowledgement was read before the Live export. */
+    acknowledged: boolean;
     authority: TcgplayerLiveMoveReadbackAuthority;
   }>,
 ): TcgplayerLiveMoveReadbackVerdict {
@@ -226,7 +228,8 @@ export function deriveTcgplayerLiveMoveReadbackVerdict(
     if (row.totalQuantity > member.targetQuantity) return unknown("quantity-mismatch");
     if (
       row.totalQuantity < member.targetQuantity ||
-      (member.targetQuantity < member.basisTotalQuantity &&
+      (!input.acknowledged &&
+        member.targetQuantity < member.basisTotalQuantity &&
         member.targetPriceAmountMinor === member.basisPriceAmountMinor)
     )
       shortfall = true;

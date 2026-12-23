@@ -4030,6 +4030,15 @@ describe("DigitalOcean platform configuration", () => {
     for (const step of doctlSteps) expect(step.with?.version).toBe("2.19.0");
   });
 
+  it("pins doctl in PR jobs that inspect DigitalOcean state", () => {
+    const workflow = parse(platformPrWorkflow);
+    const doctlSteps = Object.values(workflow.jobs)
+      .flatMap((job) => job.steps ?? [])
+      .filter((step) => String(step.uses ?? "").startsWith("digitalocean/action-doctl@"));
+    expect(doctlSteps.length).toBe(2);
+    for (const step of doctlSteps) expect(step.with?.version).toBe("2.19.0");
+  });
+
   it("classifies invited marketplace state independently from public launch", () => {
     const invitedState = {
       resources: [

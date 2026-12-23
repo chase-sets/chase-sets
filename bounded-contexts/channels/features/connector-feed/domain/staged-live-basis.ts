@@ -44,6 +44,67 @@ const maxReferenceColumns = 64;
  */
 export const stagedLiveBasisMaxEncodedBytes = 12_288;
 
+/**
+ * A change Chase Sets itself uploaded to Staged for a listing that no Live read has proven since: the pending
+ * quantity and price the row shows if the upload landed. A staged row with exactly these values is Chase Sets' own
+ * leftover, which the next change replaces; any other pending value is someone else's edit.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/13387
+ */
+export type StagedLeftover = Readonly<{ addToQuantity: number; priceAmountMinor: number }>;
+/** How many of a listing's newest uploads may name a leftover. */
+export const stagedLeftoverMaxUploads = 8;
+
+/**
+ * The leftovers of one listing from its newest uploads, newest first. An uploaded row's pending quantity is its target
+ * less the Live quantity the run was composed over. An upload whose Staged readback was proven fixed the row, so
+ * nothing older can still be there; one that was never proven may not have landed, so the row may be as an earlier
+ * upload left it. A run proven on Live left nothing waiting.
+ */
+export function stagedLeftoversOf(
+  uploads: readonly Readonly<{
+    provenOnLive: boolean;
+    provenInStaged: boolean;
+    basisTotalQuantity: number;
+    targetQuantity: number;
+    targetPriceAmountMinor: number;
+  }>[],
+): readonly StagedLeftover[] {
+  const leftovers: StagedLeftover[] = [];
+  for (const upload of uploads.slice(0, stagedLeftoverMaxUploads)) {
+    if (upload.provenOnLive) break;
+    const leftover = {
+      addToQuantity: upload.targetQuantity - upload.basisTotalQuantity,
+      priceAmountMinor: upload.targetPriceAmountMinor,
+    };
+    if (!isStagedLeftover(leftovers, leftover)) leftovers.push(leftover);
+    if (upload.provenInStaged) break;
+  }
+  return leftovers;
+}
+
+export function isStagedLeftover(leftovers: readonly StagedLeftover[], row: StagedLeftover): boolean {
+  return leftovers.some(
+    (item) => item.addToQuantity === row.addToQuantity && item.priceAmountMinor === row.priceAmountMinor,
+  );
+}
+
+/**
+ * The pending quantity a composed member's Staged row already held: what its target needs over the Live basis, less
+ * what the upload adds. Zero for a row with nothing waiting. Null when the row's delta is not a canonical integer.
+ */
+export function stagedPendingOf(
+  member: Readonly<{
+    basisTotalQuantity: number;
+    targetQuantity: number;
+    csvRow: Readonly<Record<string, string>> | null;
+  }>,
+): number | null {
+  if (member.csvRow === null) return 0;
+  const delta = member.csvRow["Add to Quantity"] ?? "";
+  if (!/^(?:0|-?[1-9]\d{0,6})$/.test(delta)) return null;
+  return member.targetQuantity - member.basisTotalQuantity - Number(delta);
+}
+
 function encodedBytes(value: unknown): number {
   return new TextEncoder().encode(JSON.stringify(value)).byteLength;
 }
@@ -97,6 +158,25 @@ export function resolveStagedLiveBasis(
   } catch {
     return { state: "stale" };
   }
+}
+
+/** The closed leftover list the extension accepts; anything else is a changed contract. */
+export function decodeStagedLeftovers(value: unknown): readonly StagedLeftover[] {
+  if (!Array.isArray(value) || value.length > stagedLeftoverMaxUploads) throw new Error("staged-leftovers-invalid");
+  return value.map((item) => {
+    const row = closedRecord(item, ["addToQuantity", "priceAmountMinor"]);
+    const { addToQuantity, priceAmountMinor } = row;
+    if (
+      typeof addToQuantity !== "number" ||
+      !Number.isSafeInteger(addToQuantity) ||
+      Math.abs(addToQuantity) > 1_000_000 ||
+      typeof priceAmountMinor !== "number" ||
+      !Number.isSafeInteger(priceAmountMinor) ||
+      priceAmountMinor < 0
+    )
+      throw new Error("staged-leftovers-invalid");
+    return { addToQuantity, priceAmountMinor };
+  });
 }
 
 /** The closed member grammar the extension accepts; anything else is a changed contract. */
