@@ -252,7 +252,14 @@ describe("a job on the native host at boot", () => {
     projectionName: binding.projectionName,
     projectionRevision: binding.projectionRevision,
     sourceContextNames: [binding.sourceContextName],
-    subscriptionRunners: [{ ...binding, handlerKind: "projection" }],
+    subscriptionRunners: [
+      {
+        ...binding,
+        handlerKind: "projection",
+        handlers: Object.fromEntries(binding.eventTypes.map((type) => [type, async () => {}])),
+      },
+    ],
+    targetPool: { query: async () => ({ rows: [] }), connect: async () => ({}) },
   };
   const start = async (
     options: Readonly<{

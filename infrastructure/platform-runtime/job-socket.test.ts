@@ -36,9 +36,13 @@ async function host(reply: (line: string) => string | undefined) {
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   const path = process.platform === "win32" ? `\\\\.\\pipe\\chase-sets-test-${process.pid}-${Date.now()}` : join(root, "job.sock");
   const lines: string[] = [];
+  const open = new Set<net.Socket>();
+  const hangUps = vi.fn();
   const server = net.createServer({ allowHalfOpen: true }, (socket) => {
     let line = "";
+    open.add(socket);
     socket.on("error", () => {});
+    socket.on("end", hangUps);
     socket.on("data", (chunk) => {
       line += chunk.toString("latin1");
       if (!line.endsWith("\n")) return;
@@ -48,8 +52,12 @@ async function host(reply: (line: string) => string | undefined) {
     });
   });
   await new Promise<void>((resolve) => server.listen(path, resolve));
-  cleanups.push(() => new Promise((resolve) => server.close(() => resolve())));
-  return { path, lines };
+  cleanups.push(() => {
+    const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+    for (const socket of open) socket.destroy();
+    return closed;
+  });
+  return { path, lines, hangUps };
 }
 
 describe("scheduled job sockets", () => {
@@ -111,7 +119,7 @@ describe("scheduled job sockets", () => {
   });
 
   it("stops waiting for a run when its signal aborts", async () => {
-    const { path, lines } = await host(() => undefined);
+    const { path, lines, hangUps } = await host(() => undefined);
     const socket = createJobSocket(path, JOB);
     const abort = new AbortController();
     const running = socket.run(LINE, abort.signal);
@@ -120,6 +128,7 @@ describe("scheduled job sockets", () => {
     await expect(socket.run(LINE, new AbortController().signal)).rejects.toThrow("unavailable");
     abort.abort();
     await expect(running).rejects.toThrow("unavailable");
+    await vi.waitFor(() => expect(hangUps).toHaveBeenCalledOnce());
   });
 
   it("treats a runner as due unless its next run is still ahead by the database clock", async () => {
