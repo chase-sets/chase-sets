@@ -13,9 +13,21 @@ export function createVisualEvidenceRecorder({ output, producer, commit = proces
       forcedColors: matchMedia("(forced-colors: active)").matches ? "active" : "none",
     }));
     const viewport = page.viewportSize();
+    if (!metadata.theme || !["light", "dark"].includes(metadata.theme)) {
+      throw new Error("visual evidence requires an explicit light or dark theme");
+    }
+    if (!metadata.state || !["loading", "ready", "empty", "error"].includes(metadata.state)) {
+      throw new Error("visual evidence requires an explicit loading, ready, empty, or error state");
+    }
     entries.push({
       route: new URL(page.url()).pathname,
       viewport,
+      visual: {
+        theme: metadata.theme,
+        motion: browserState.motion,
+        forcedColors: browserState.forcedColors,
+        state: metadata.state,
+      },
       theme: metadata.theme ?? "unknown",
       motion: browserState.motion,
       forcedColors: browserState.forcedColors,

@@ -28,6 +28,7 @@ describe("visual evidence recorder", () => {
       expect(result.entries[0]).toMatchObject({
         route: "/search",
         viewport: { width: 390, height: 844 },
+        visual: { theme: "dark", motion: "reduce", forcedColors: "active", state: "ready" },
         theme: "dark",
         motion: "reduce",
         forcedColors: "active",

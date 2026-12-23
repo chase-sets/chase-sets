@@ -205,6 +205,7 @@ for (const viewport of [
   check(problems.length === 0, `${viewport.name}: no console errors (${problems.join(" | ")})`);
   await capture(page, `../../../artifacts/corten-pilot/support-${viewport.name}.png`, {
     fullPage: true,
+    theme: "light",
     state: "ready",
   });
   await ctx.close();
@@ -269,7 +270,11 @@ for (const theme of ["light", "dark"]) {
 {
   const { ctx, page } = await context(true, { width: 1280, height: 900 });
   await page.goto(`${base}/account/support/${cases[0]}`);
-  await capture(page, "../../../artifacts/corten-pilot/support-1280.png", { fullPage: true, state: "ready" });
+  await capture(page, "../../../artifacts/corten-pilot/support-1280.png", {
+    fullPage: true,
+    theme: "light",
+    state: "ready",
+  });
   await ctx.close();
 }
 

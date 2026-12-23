@@ -149,6 +149,8 @@ export async function captureResponsiveEvidence(input: {
   claimId: string;
   /** Optional exact route when a fixture selects a generated query value. */
   routePath?: string;
+  /** The rendered state represented by this capture. */
+  state?: "loading" | "ready" | "empty" | "error";
 }): Promise<void> {
   const claim = findClaim(input.claimId);
   const expectedRoute = input.routePath ?? claim.route.path;
@@ -181,6 +183,14 @@ export async function captureResponsiveEvidence(input: {
     await input.page.screenshot({ path: artifactPaths.screenshot, fullPage: true });
     const screenshotSha256 = await fileSha256(artifactPaths.screenshot);
     const configPath = path.resolve(process.cwd(), "playwright.config.ts");
+    const visualState = await input.page.evaluate(() => ({
+      theme: document.documentElement.getAttribute("data-theme"),
+      motion: matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduce" : "no-preference",
+      forcedColors: matchMedia("(forced-colors: active)").matches ? "active" : "none",
+    }));
+    if (!visualState.theme || !["light", "dark"].includes(visualState.theme)) {
+      throw new Error(`Responsive evidence claim '${claim.id}' rendered without a light or dark theme.`);
+    }
 
     const runtimeEntry = {
       contract: "responsive-evidence-runtime",
@@ -193,6 +203,12 @@ export async function captureResponsiveEvidence(input: {
       },
       fixture: claim.fixture,
       viewport: claim.viewport,
+      visual: {
+        theme: visualState.theme,
+        motion: visualState.motion,
+        forcedColors: visualState.forcedColors,
+        state: input.state ?? "ready",
+      },
       target: {
         identity: claim.target.identity,
         selector: claim.target.selector,
