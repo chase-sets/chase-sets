@@ -495,7 +495,9 @@ fn IntakePanel<'a>(t: SupportMsg, screen: &'a SupportListScreen, intake: &'a Int
                             {&existing.display_reference}
                         }
                     </a>
-                    <span class={Badge} data-tone={case_status(t, &existing.status, role).1}>{case_status(t, &existing.status, role).0}</span>
+                    <span class={Badge} data-tone={case_status(t, &existing.status, role).1}>
+                        {case_status(t, &existing.status, role).0}
+                    </span>
                 </p>
                 <p class={Muted}>{issue(&screen.flows, &existing.flow_type)}</p>
             </div>
