@@ -47,7 +47,7 @@ export type ChannelSkuLinkRow = Readonly<{
   revision: number;
   /** The product the current claim reads because the listing resembles its card; null when Catalog names the SKU itself. */
   candidateProductId: string | null;
-  /** Whether there is a TCGplayer product to read for this SKU. */
+  /** Whether this SKU's facts are known already, or there is a TCGplayer product to read them from. */
   readable: boolean;
 }>;
 
@@ -128,7 +128,7 @@ function referencedSql(link: string): string {
 
 const columns = `account_id, provider_key, sku_id, connection_id, evidence_digest, listing, state, reason, facts,
   catalog_item_id, dimension_id, question_options, selected_options, product_id, seller_selection, form_evidence, raw_candidate, seller_marked_slab, ignored, attempts, claim_generation, revision, candidate_product_id,
-  (state <> 'matching' OR ${readableSql("inventory_channel_sku_links")}) AS readable`;
+  (state <> 'matching' OR facts IS NOT NULL OR ${readableSql("inventory_channel_sku_links")}) AS readable`;
 
 function toRow(row: RawRow): ChannelSkuLinkRow {
   return {
@@ -303,7 +303,8 @@ export async function readChannelSkuLinks(
  * claim moves the SKU's claim generation, which fences the result: once a lapsed lease is claimed
  * again, the earlier claimant's late answer can no longer be applied. Work is
  * account scoped, not connection scoped: SKU facts are the same through any of the seller's paired
- * connections, so a re-paired extension picks up SKUs a previous connection left unfinished.
+ * connections, so a re-paired extension picks up SKUs a previous connection left unfinished. A SKU
+ * whose facts are known needs no read and is never handed out (`claimChannelSkuLinksWithFacts`).
  */
 export async function claimDueChannelSkuLinks(
   db: PgQueryable,
@@ -316,7 +317,7 @@ export async function claimDueChannelSkuLinks(
      FROM (
        SELECT account_id, provider_key, sku_id FROM inventory_channel_sku_links
        WHERE account_id = $1 AND provider_key = 'tcgplayer'
-         AND state = 'matching' AND NOT ignored AND next_attempt_at <= $4
+         AND state = 'matching' AND facts IS NULL AND NOT ignored AND next_attempt_at <= $4
        ORDER BY next_attempt_at, length(sku_id), sku_id
        LIMIT $2
        FOR UPDATE SKIP LOCKED
@@ -377,7 +378,7 @@ export async function claimDueChannelSkuLinksForOneProduct(
        LEFT JOIN inventory_catalog_external_product_references AS reference
          ON reference.provider_key = 'tcgplayer' AND reference.external_key = 'sku:' || link.sku_id
        WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer'
-         AND link.state = 'matching' AND NOT link.ignored AND link.next_attempt_at <= $2
+         AND link.state = 'matching' AND link.facts IS NULL AND NOT link.ignored AND link.next_attempt_at <= $2
          AND ${readableSql("link")}
        -- The due index alone orders this, so the scan stops at the first SKU that can be read.
        ORDER BY link.next_attempt_at
@@ -413,7 +414,7 @@ export async function claimDueChannelSkuLinksForOneProduct(
          JOIN inventory_channel_sku_links AS head
            ON head.account_id = link.account_id AND head.provider_key = link.provider_key AND head.sku_id = $3
          WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.sku_id <> $3
-           AND link.state = 'matching' AND NOT link.ignored AND link.next_attempt_at <= $2
+           AND link.state = 'matching' AND link.facts IS NULL AND NOT link.ignored AND link.next_attempt_at <= $2
            AND link.card_key = head.card_key AND link.listing->>'setName' = head.listing->>'setName'
            AND EXISTS (SELECT 1 ${candidatesSql("link")} AND product.external_key = 'product:' || $4::text)
          ORDER BY length(link.sku_id), link.sku_id
@@ -429,7 +430,7 @@ export async function claimDueChannelSkuLinksForOneProduct(
          JOIN inventory_catalog_external_product_references AS reference
            ON reference.provider_key = 'tcgplayer' AND reference.external_key = 'sku:' || link.sku_id
          WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.sku_id <> $3
-           AND link.state = 'matching' AND NOT link.ignored AND link.next_attempt_at <= $2
+           AND link.state = 'matching' AND link.facts IS NULL AND NOT link.ignored AND link.next_attempt_at <= $2
            AND reference.catalog_item_id = $4
          ORDER BY length(link.sku_id), link.sku_id
          LIMIT $5
@@ -459,12 +460,55 @@ export async function hasChannelSkuLinks(db: PgQueryable, accountId: string): Pr
   return result.rows.length > 0;
 }
 
+/**
+ * Hands out due matching work whose SKU facts are already known: a seller's answer or a Catalog
+ * change reopened the link, and only the match has to be worked out again, without another
+ * TCGplayer read. It is leased and fenced by claim generation as `claimDueChannelSkuLinks` does.
+ */
+export async function claimChannelSkuLinksWithFacts(
+  db: PgQueryable,
+  input: Readonly<{ limit: number; leaseUntil: string; now: string }>,
+): Promise<readonly ChannelSkuLinkRow[]> {
+  const result = await db.query<RawRow>(
+    `UPDATE inventory_channel_sku_links AS link
+     SET attempts = link.attempts + 1, claim_generation = link.claim_generation + 1,
+       candidate_product_id = NULL, next_attempt_at = $2, updated_at = $3
+     FROM (
+       SELECT account_id, provider_key, sku_id FROM inventory_channel_sku_links
+       WHERE state = 'matching' AND facts IS NOT NULL AND NOT ignored AND next_attempt_at <= $3
+       ORDER BY next_attempt_at
+       LIMIT $1
+       FOR UPDATE SKIP LOCKED
+     ) AS due
+     WHERE link.account_id = due.account_id AND link.provider_key = due.provider_key AND link.sku_id = due.sku_id
+     RETURNING link.*`,
+    [input.limit, input.leaseUntil, input.now],
+  );
+  return result.rows.map(toRow);
+}
+
+/** Forgets stored facts that can no longer be read as facts, so the connector reads the SKU again. */
+export async function forgetChannelSkuFacts(
+  db: PgQueryable,
+  input: Readonly<{ accountId: string; skuId: string; revision: number; claimGeneration: number; now: string }>,
+): Promise<boolean> {
+  const result = await db.query(
+    `UPDATE inventory_channel_sku_links
+     SET facts = NULL, attempts = 0, next_attempt_at = $5, claim_generation = claim_generation + 1,
+       revision = revision + 1, updated_at = $5
+     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = $2 AND revision = $3 AND state = 'matching'
+       AND claim_generation = $4`,
+    [input.accountId, input.skuId, input.revision, input.claimGeneration, input.now],
+  );
+  return (result.rowCount ?? 0) === 1;
+}
+
 /** Whether any of the account's SKUs with a product to read is still waiting to be read, due now or later. */
 export async function hasMatchingChannelSkuLinks(db: PgQueryable, accountId: string): Promise<boolean> {
   const result = await db.query(
     `SELECT 1 FROM inventory_channel_sku_links AS link
-     WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.state = 'matching' AND NOT link.ignored
-       AND ${readableSql("link")}
+     WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.state = 'matching' AND link.facts IS NULL
+       AND NOT link.ignored AND ${readableSql("link")}
      LIMIT 1`,
     [accountId],
   );
@@ -707,7 +751,8 @@ export async function writeChannelSkuResolutionUnderAssertion(
 /**
  * Changes the seller's form statement and moves every link it decides, in one transaction under
  * the SKUs' fences, so a stock commit sees either the old links or the new ones. A raw statement
- * turns every SKU held on it into its raw Product (or reopens it for matching when it had none);
+ * turns every SKU held on it into its raw Product (or reopens it for matching, from the facts it
+ * already has, when it had none);
  * a change between raw statements renews the evidence of every link the statement matched.
  * In both, a link that may be a slab (`mayBeSlabSql`) is asked about itself instead
  * (`choose-form`) and loses any raw Product. Leaving a raw statement puts every link it
@@ -833,7 +878,6 @@ export async function setChannelSkuFormAssertion(
          form_evidence = CASE WHEN raw_candidate IS NULL THEN NULL ELSE jsonb_build_object(
            'source', 'seller-confirmed-raw', 'assertion', $3::text, 'assertedAt', $4::text,
            'dimensionId', dimension_id, 'optionIds', question_options) END,
-         facts = CASE WHEN raw_candidate IS NULL THEN NULL ELSE facts END,
          catalog_item_id = CASE WHEN raw_candidate IS NULL THEN NULL ELSE catalog_item_id END,
          dimension_id = NULL, question_options = '[]'::jsonb, raw_candidate = NULL,
          seller_selection = CASE WHEN raw_candidate IS NULL THEN '[]'::jsonb ELSE seller_selection END,
@@ -902,8 +946,9 @@ export async function setChannelSkuFormAssertion(
  * Catalog changed a Catalog Item's card evidence (its Card Variant or card number): every link the
  * item decided, matched, waiting on the seller or held out, goes back to matching under its SKU's fence, with
  * a fresh claim generation and none of the results or answers derived from the earlier evidence, so
- * no stale raw candidate can be promoted and no in-flight answer can land. The seller's explicit
- * ignore and slab mark are kept. One statement locks the fences in SKU order per account, then the
+ * no stale raw candidate can be promoted and no in-flight answer can land. The SKU's own facts are
+ * TCGplayer's, not Catalog's, so they are kept and matched again without another read. The seller's
+ * explicit ignore and slab mark are kept. One statement locks the fences in SKU order per account, then the
  * links, the same order every stock commit and statement change takes them.
  */
 export async function reopenChannelSkuLinksForCatalogItem(
@@ -922,7 +967,7 @@ export async function reopenChannelSkuLinksForCatalogItem(
        FOR UPDATE OF fence
      )
      UPDATE inventory_channel_sku_links AS link SET
-       state = 'matching', reason = NULL, facts = NULL, catalog_item_id = NULL, dimension_id = NULL,
+       state = 'matching', reason = NULL, catalog_item_id = NULL, dimension_id = NULL,
        question_options = '[]'::jsonb, selected_options = '[]'::jsonb, product_id = NULL,
        seller_selection = '[]'::jsonb, form_evidence = NULL, raw_candidate = NULL,
        attempts = 0, claim_generation = link.claim_generation + 1,
@@ -1135,7 +1180,8 @@ export async function seesEveryHeldChannelSku(
 
 /**
  * `awaitingForm` SKUs wait on the one account-level form question and are not in `needsYou`. A
- * matching SKU with no product to read counts as `excluded`: nothing is being read for it.
+ * matching SKU with neither facts nor a product to read counts as `excluded`: nothing is being
+ * worked out for it.
  */
 export type ChannelSkuLinkCounts = Readonly<{
   matched: number;
@@ -1190,7 +1236,7 @@ export async function listChannelSkuLinks(
          WHEN 'needs-you' THEN state = 'needs-you' AND reason <> 'confirm-raw-listings' AND NOT ignored
          WHEN 'awaiting-form' THEN state = 'needs-you' AND reason = 'confirm-raw-listings' AND NOT ignored
          ELSE state = 'excluded' OR ignored
-           OR (state = 'matching' AND NOT ${readableSql("inventory_channel_sku_links")}) END)
+           OR (state = 'matching' AND facts IS NULL AND NOT ${readableSql("inventory_channel_sku_links")}) END)
        AND ($3::text IS NULL OR (length(sku_id), sku_id) > (length($3::text), $3::text))
      ORDER BY length(sku_id), sku_id
      LIMIT $4`,

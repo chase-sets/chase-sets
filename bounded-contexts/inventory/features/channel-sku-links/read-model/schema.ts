@@ -110,6 +110,13 @@ const channelSkuReviewLookTable = `CREATE TABLE IF NOT EXISTS inventory_channel_
 const dueIndex = `CREATE INDEX IF NOT EXISTS inventory_channel_sku_links_due_idx
   ON inventory_channel_sku_links (account_id, provider_key, next_attempt_at) WHERE state = 'matching'`;
 const dueIndexMigration = dueIndex.replace("CREATE INDEX IF NOT EXISTS", "CREATE INDEX CONCURRENTLY IF NOT EXISTS");
+/** Finds reopened links to match again from the facts they already have, across accounts. */
+const knownFactsIndex = `CREATE INDEX IF NOT EXISTS inventory_channel_sku_links_known_facts_idx
+  ON inventory_channel_sku_links (next_attempt_at) WHERE state = 'matching' AND facts IS NOT NULL AND NOT ignored`;
+const knownFactsIndexMigration = knownFactsIndex.replace(
+  "CREATE INDEX IF NOT EXISTS",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS",
+);
 /** Finds the links a Catalog Item decided when Catalog changes that item's card evidence. */
 const catalogItemIndex = `CREATE INDEX IF NOT EXISTS inventory_channel_sku_links_catalog_item_idx
   ON inventory_channel_sku_links (catalog_item_id) WHERE catalog_item_id IS NOT NULL`;
@@ -131,7 +138,7 @@ const channelSkuListingMarkTable = `CREATE TABLE IF NOT EXISTS inventory_channel
   PRIMARY KEY (account_id, provider_key, connection_id)
 )`;
 
-export const inventoryChannelSkuLinkSchemaSql = `${channelSkuLinkTable};\n${dueIndex};\n${catalogItemIndex};\n${channelSkuFenceTable};\n${channelSkuFormAssertionTable};\n${channelSkuReviewLookTable};\n${channelSkuListingMarkTable};`;
+export const inventoryChannelSkuLinkSchemaSql = `${channelSkuLinkTable};\n${dueIndex};\n${knownFactsIndex};\n${catalogItemIndex};\n${channelSkuFenceTable};\n${channelSkuFormAssertionTable};\n${channelSkuReviewLookTable};\n${channelSkuListingMarkTable};`;
 
 export const inventoryChannelSkuLinkSchemaMigrations: readonly BcSchemaMigration[] = [
   {
@@ -173,5 +180,10 @@ export const inventoryChannelSkuLinkSchemaMigrations: readonly BcSchemaMigration
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS inventory_catalog_items_card_key_idx
   ON inventory_catalog_items (${cardKeySql("title", "card_number")})`,
     ],
+  },
+  {
+    migrationId: "20261223_inventory_channel_sku_links_known_facts_idx",
+    description: "Find reopened channel SKU links that can be matched again from the facts they already have.",
+    statements: [knownFactsIndexMigration],
   },
 ];

@@ -34,9 +34,16 @@ function inventoryDouble(holds: readonly HoldDouble[], onHand: Readonly<Record<s
       }),
     },
     reservations: {
-      getReservationState: vi.fn(async (reservationRequestId: string) => ({
-        status: reservationStatus.get(reservationRequestId) ?? "confirmed",
-      })),
+      getReservationState: vi.fn(async (reservationRequestId: string) => {
+        const { holdId, itemId, quantity } = byId.get(reservationRequestId.replace("rsv_", ""))!;
+        return {
+          status: reservationStatus.get(reservationRequestId) ?? "confirmed",
+          sellerAccountId: "acc_seller",
+          inventoryItemId: itemId,
+          quantity,
+          holdId,
+        };
+      }),
       commandHandler: vi.fn(async ({ streamId }: { streamId: string }) => {
         reservationStatus.set(streamId.replace("inventory.reservation-", ""), "released");
         return { version: 2, storedEvents: [] };

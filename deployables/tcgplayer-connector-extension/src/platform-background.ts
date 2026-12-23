@@ -62,8 +62,11 @@ const connectorRequest = async (input: RequestInfo | URL, init?: RequestInit): P
     signal,
     (forward) => forward(request),
     undefined,
-    (providerRequest, options) =>
-      fetch(providerRequest, { ...options, credentials: "omit", redirect: "error", cache: "no-store" }),
+    async (providerRequest, options) => {
+      // The throttle's last check, directly before the fetch: it also marks the request as sent.
+      if (options?.beforeSend && !(await options.beforeSend())) throw new Error("platform-tcgplayer-request-expired");
+      return fetch(providerRequest, { credentials: "omit", redirect: "error", cache: "no-store" });
+    },
   );
 };
 const dispatchSetNames = createSetNamesObservationDispatcher((productLineId) =>

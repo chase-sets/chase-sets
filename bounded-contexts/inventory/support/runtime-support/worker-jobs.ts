@@ -69,6 +69,19 @@ export function createInventoryProductResolutionMaintenanceRunners(
     }),
   });
 }
+
+/** Matches channel SKUs a seller's answer or a Catalog change reopened, from the facts they already have. */
+export function createInventoryChannelSkuRematchRunners({
+  services,
+}: Pick<WorkerJobInput<Readonly<Record<string, never>>>, "services">): readonly WorkerRunner[] {
+  const links = (services.inventory as InventoryServices | undefined)?.channelSkuLinks;
+  if (!links?.rematchKnownFacts) return [];
+  return createDurableJobLaneRunners({
+    workflowName: "inventory.channel-sku-rematch",
+    laneCount: 1,
+    runLane: async () => ({ processed: await links.rematchKnownFacts(), lastGlobalPosition: "0" as never }),
+  });
+}
 type CreateInventoryJobRunnersConfig = Readonly<{
   inventoryImportBatchJobLaneCount: number;
   workerId: string;
