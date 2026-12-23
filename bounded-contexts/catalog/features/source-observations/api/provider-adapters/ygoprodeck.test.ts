@@ -92,12 +92,37 @@ describe("YGOPRODeck provider adapter", () => {
         payload: expect.objectContaining({
           kind: "single-card",
           selectedPrint: expect.objectContaining({ set_code: "SDY-006" }),
+          imageUrls: ["https://images.ygoprodeck.com/images/cards/46986414.jpg"],
         }),
       }),
     ]);
     expect(JSON.stringify(payloads)).not.toMatch(/card_prices|set_price|tcgplayer_price|cardmarket_price/i);
     expect(JSON.stringify(payloads[0]?.payload)).toMatch(/card_images/);
     expect(progress).toEqual([{ phase: "fetching", completed: 1, total: 1, currentLabel: "Dark Magician" }]);
+  });
+
+  it.each([
+    ["one picture", [picture("46986414")], [picture("46986414").image_url]],
+    ["alternate art, which could be another print's", [picture("46986414"), picture("46986415")], undefined],
+    ["no picture", [], undefined],
+  ])("gives each print of a set its card's picture for a card with %s", async (_, card_images, expected) => {
+    const set_name = "Glorious Victors";
+    const prints = ["Common", "Super Rare"].map((set_rarity) => ({ set_name, set_code: "GLAS-EN001", set_rarity }));
+    const adapter = createYgoprodeckProviderAdapter({
+      fetch: async () =>
+        Response.json({ data: [{ id: 46986414, name: "Dark Magician", card_sets: prints, card_images }] }),
+    });
+    const plan = await adapter.planImport({
+      unitKey: YGOPRODECK_YUGIOH_SINGLE_CARD_REFERENCE_DATA_UNIT_KEY,
+      scopeKey: "set",
+      values: { setName: set_name },
+    });
+    const payloads = await collectPayloads(adapter.fetchPayloads(plan));
+
+    expect(payloads.map(({ payload }) => payload.kind === "single-card" && payload.imageUrls)).toEqual([
+      expected,
+      expected,
+    ]);
   });
 
   it("plans a guided set-code selection as a set-scoped card import", async () => {
@@ -375,4 +400,8 @@ async function collectPayloads<TPayload>(
   }
 
   return collected;
+}
+
+function picture(id: string) {
+  return { id, image_url: `https://images.ygoprodeck.com/images/cards/${id}.jpg` };
 }
