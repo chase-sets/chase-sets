@@ -416,6 +416,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     terminalsContextName: "marketplace",
     signals: true,
   }),
+  // Signals: an order group reserves, commits and releases its anchor order's shipment.
+  "group-admission": Object.freeze({
+    targetContextName: "fulfillment",
+    projectionName: "fulfillment-order-group-admission-subscription",
+    sourceContextName: "ordering",
+    signals: true,
+  }),
   // Signals: an order that is ready creates its shipment, and a cancelled one cancels it.
   "order-source": Object.freeze({
     targetContextName: "fulfillment",

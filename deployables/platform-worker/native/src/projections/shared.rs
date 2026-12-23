@@ -338,6 +338,9 @@ groups! {
     "order-reserve" => chase_sets_inventory_order_reservation_runner,
         signals: OrderReservations,
         streams: &[];
+    "group-admission" => chase_sets_fulfillment_group_admission_runner,
+        signals: GroupAdmissions,
+        streams: &[];
     "order-source" => chase_sets_fulfillment_order_source_runner,
         signals: OrderSources,
         streams: &[];

@@ -1185,6 +1185,7 @@ describe("Discovery category host configuration", () => {
       "recovered-intake",
       "shipment-source",
       "order-reserve",
+      "group-admission",
       "order-source",
       "fraud-hold",
       "listing-supply",
@@ -1212,6 +1213,7 @@ describe("Discovery category host configuration", () => {
       ["recovered-intake", "NATIVE_HOST_RECOVERED_INTAKE", ""],
       ["shipment-source", "NATIVE_HOST_SHIPMENT_SOURCE", ""],
       ["order-reserve", "NATIVE_HOST_ORDER_RESERVE", ""],
+      ["group-admission", "NATIVE_HOST_GROUP_ADMISSION", ""],
       ["order-source", "NATIVE_HOST_ORDER_SOURCE", ""],
       ["fraud-hold", "NATIVE_HOST_FRAUD_HOLD", ""],
     ] as const) {

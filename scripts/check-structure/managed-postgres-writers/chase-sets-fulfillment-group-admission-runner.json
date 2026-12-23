@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/fulfillment/features/shipments/integrations/source/group-admission-runner",
+  "holds": "Binds Fulfillment's order group admission projection to the shared runner's handler, which reads an anchor order's facts and its shipment's stream and appends the shipment's reservation, commit, rejection or release, and the cancellation of a shipment whose order left its dissolved group.",
+  "manifest": "0",
+  "consumers": {
+    "examples/fulfillment_group_admission_runner_parity.rs": "0",
+    "src/decide.rs": "0",
+    "src/lib.rs": "0",
+    "src/postgres.rs": "0",
+    "src/tests.rs": "0"
+  }
+}

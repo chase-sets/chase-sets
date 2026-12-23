@@ -1815,6 +1815,7 @@ fn signalling_config(name: &str, contexts: &[&str], wakes: Option<&str>) -> Opti
 #[test]
 fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_more() {
     use chase_sets_fulfillment_fraud_source_runner as fraud;
+    use chase_sets_fulfillment_group_admission_runner as group_admission;
     use chase_sets_fulfillment_order_source_runner as orders;
     use chase_sets_fulfillment_tracking_outcome_runner as outcomes;
     use chase_sets_inventory_fulfillment_workflow_runner as returns;
@@ -1909,6 +1910,13 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             &reservations::REPLAY,
             &[][..],
             &["ORDERING", "INVENTORY", "MARKETPLACE"][..],
+            "",
+        ),
+        (
+            "group-admission",
+            &group_admission::REPLAY,
+            &[][..],
+            &["FULFILLMENT", "ORDERING"][..],
             "",
         ),
         (

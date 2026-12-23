@@ -537,7 +537,42 @@ function malformed(random: ReturnType<typeof seeded>, payload: Facts): { payload
   return { payload: copy, key, junk };
 }
 
-const RECEIPTS: string[] = [];
+const RECEIPTS: string[] = [
+  "empty=applied 0 0",
+  "a=applied 23 21",
+  "b=applied 56 10",
+  "h-incumbent=3",
+  "h-native=applied 62 3",
+  "w=applied 66 1",
+  "r-steps=reset,completed",
+  "r-incumbent=completed",
+  'r-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+  "r-current=current",
+  "r-rebuild=reset,completed",
+  "r-rebuild-incumbent=completed",
+  "r-after=applied 66 0",
+  "m-raced=applied 67 1",
+  "m-again=applied 67 0",
+  "k-refused=page refused",
+  "k-again=applied 71 1",
+  "t-list=source refused",
+  "t-mended=applied 72 1",
+  "q=applied 111 38",
+  "q-blocked=[[70,1],[71,0],[72,0],[73,0],[74,0],[75,0],[76,0],[77,0],[78,0],[79,0],[80,0],[81,0],[82,0],[83,0],[84,0],[85,0],[86,0],[87,0],[88,0]]",
+  "q-retry-lineage=still blocked, still-blocked",
+  "q-retry-shipment=resolved, resolved",
+  "q-retry-none=already resolved",
+  "u=applied 786 0",
+  'u-appended=[[["cancelled",6],["committed",48],["rejected",57],["released",28],["reserved",55]],99]',
+  "u-late=applied 1417 0",
+  'u-late-appended=[[["cancelled",5],["committed",15],["rejected",9],["released",14],["reserved",20]],77]',
+  "v=applied 2144 0",
+  'v-appended=[[["cancelled",2],["committed",16],["rejected",37],["released",4],["reserved",26]],147]',
+  "v-late=applied 2842 0",
+  'v-late-appended=[[["committed",2],["released",1],["reserved",3]],108]',
+  "e-steps=reset,recovery stalled",
+  "e-incumbent=Projection group 'fulfillment.fulfillment-order-group-admission-subscription' cannot complete rebuild with blocked streams.",
+  'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
 
 const config = configuration();
 it.skipIf(!config)(
