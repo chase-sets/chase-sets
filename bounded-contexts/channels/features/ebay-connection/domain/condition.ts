@@ -1,0 +1,86 @@
+import { catalogSeedIds } from "@chase-sets/catalog-seed/ids";
+
+const { condition, gradingCompany, grade } = catalogSeedIds.dimensions;
+
+export type EbayCondition = Readonly<{
+  condition: string;
+  // eBay's condition descriptor IDs with their value IDs, in ID order.
+  descriptors: readonly (readonly [id: string, value: string])[];
+}>;
+
+// eBay's trading card scale (condition descriptor 40001) has four steps.
+const ungraded = "40001";
+const ungradedValues: Readonly<Record<string, string>> = {
+  [condition.optionIds.pristine]: "400010",
+  [condition.optionIds.mint]: "400010",
+  [condition.optionIds.nearMint]: "400010",
+  [condition.optionIds.excellent]: "400015",
+  [condition.optionIds.good]: "400016",
+  [condition.optionIds.poor]: "400017",
+  [condition.optionIds.damaged]: "400017",
+};
+const grader = "27501";
+const graderValues: Readonly<Record<string, string>> = {
+  [gradingCompany.optionIds.psa]: "275010",
+  [gradingCompany.optionIds.bgs]: "275013",
+  [gradingCompany.optionIds.cgc]: "275015",
+  [gradingCompany.optionIds.sgc]: "275016",
+  [gradingCompany.optionIds.tag]: "2750115",
+  [gradingCompany.optionIds.ace]: "2750119",
+};
+const gradeAwarded = "27502";
+const gradeValues: Readonly<Record<string, string>> = {
+  [grade.optionIds.pristine10]: "275020",
+  [grade.optionIds.gemMint10]: "275020",
+  [grade.optionIds.mint95]: "275021",
+  [grade.optionIds.mint9]: "275022",
+  [grade.optionIds.nmMt85]: "275023",
+  [grade.optionIds.nmMt8]: "275024",
+  [grade.optionIds.nm7]: "275026",
+  [grade.optionIds.ex6]: "275028",
+  [grade.optionIds.ex5]: "2750210",
+  [grade.optionIds.vg4]: "2750212",
+  [grade.optionIds.good3]: "2750214",
+  [grade.optionIds.good2]: "2750216",
+  [grade.optionIds.poor1]: "2750218",
+};
+
+// The eBay condition of a product with these options. A product without a
+// condition or grade to choose, such as a sealed box, is sold new. Null means
+// eBay has no known equivalent, so nothing is matched or claimed.
+export function ebayCondition(
+  options: readonly Readonly<{ dimensionId: string; optionId: string }>[],
+  graded: boolean,
+): EbayCondition | null {
+  const chosen = new Map(options.map(({ dimensionId, optionId }) => [dimensionId, optionId]));
+  if (graded) {
+    const company = graderValues[chosen.get(gradingCompany.dimensionId) ?? ""];
+    const awarded = gradeValues[chosen.get(grade.dimensionId) ?? ""];
+    return company && awarded
+      ? {
+          condition: "LIKE_NEW",
+          descriptors: [
+            [grader, company],
+            [gradeAwarded, awarded],
+          ],
+        }
+      : null;
+  }
+  if (!chosen.size) return { condition: "NEW", descriptors: [] };
+  const value = ungradedValues[chosen.get(condition.dimensionId) ?? ""];
+  return value ? { condition: "USED_VERY_GOOD", descriptors: [[ungraded, value]] } : null;
+}
+
+// One comparable value for a condition and its descriptors, whichever side states it.
+export function ebayConditionKey({ condition, descriptors }: EbayCondition) {
+  return descriptors.length ? JSON.stringify([condition, ...descriptors.map((entry) => [...entry]).sort()]) : condition;
+}
+
+// A slab's certificate as a comparable value. Text without a real number
+// ("N/A", "0") identifies nothing.
+export function ebayCertificate(value: string | null | undefined) {
+  return value?.normalize("NFKC").toUpperCase().replace(/\s/gu, "").replace(/^#/u, "") || null;
+}
+export function identifyingCertificate(certificate: string | null) {
+  return certificate && /[1-9]/u.test(certificate) ? certificate : null;
+}

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { ebayHosts, type EbayGrant } from "../domain/configuration";
+import { ebayCertificate, identifyingCertificate } from "../domain/condition";
 import { EbaySetupError } from "../domain/setup-material";
 import {
   adoptionBatch,
@@ -182,15 +183,14 @@ function grading(entries: unknown) {
           : null;
     found.set(id, value);
   }
-  const certificate =
-    found.get("27503")?.normalize("NFKC").toUpperCase().replace(/\s/gu, "").replace(/^#/u, "") ?? null;
+  const certificate = ebayCertificate(found.get("27503"));
   const parts = [found.get("27501"), found.get("27502"), certificate];
   const graded = parts.every((part) => !part)
     ? ("none" as const)
-    : parts.every(Boolean) && /[1-9]/u.test(certificate!)
+    : parts.every(Boolean) && identifyingCertificate(certificate)
       ? ("complete" as const)
       : ("partial" as const);
-  return { certificate: certificate || null, graded };
+  return { certificate, graded };
 }
 
 // eBay's Decimal may serialize as a string or a number; anything else is unread.

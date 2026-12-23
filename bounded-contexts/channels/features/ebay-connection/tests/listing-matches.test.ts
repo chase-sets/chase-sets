@@ -220,6 +220,40 @@ describe("existing eBay listing matches", () => {
     expect(match([offer], []).screen.rows[0]?.status).toBe("unmatched");
   });
 
+  it("recognizes a slab by its certificate when nothing else identifies it, and checks the rest", () => {
+    const listed: EbayOffer = { ...offer, product: null, certificate: "1234", condition: "slab" };
+    const slab: Stock = { ...item, product: null, certificate: "1234", condition: "slab", graded: true };
+    expect(match([listed], [slab]).screen).toMatchObject({ linked: 1, pending: 1, unknown: 0 });
+    // eBay names the printing, which the Catalog may not know or may know as another one.
+    expect(match([{ ...listed, product: "567" }], [slab]).screen.linked).toBe(1);
+    expect(match([{ ...listed, product: "567" }], [{ ...slab, product: "998" }]).screen.linked).toBe(1);
+    // Among copies of one printing, only the slab eBay names is held or linked.
+    const copy = { ...second, certificate: "5678", condition: "slab", graded: true };
+    const pair = match([{ ...listed, product: "567" }], [{ ...slab, product: "567" }, copy]);
+    expect(pair.scan.assigned).toMatchObject([{ inventoryItemId: "item" }]);
+    expect(pair.scan.heldItems).toEqual([]);
+    // Stock answering to two ePIDs is still one copy.
+    const twice = [
+      { ...slab, product: "567" },
+      { ...slab, product: "998" },
+    ];
+    expect(match([{ ...listed, product: "567" }], twice).screen).toMatchObject({ linked: 1, needsReview: 0 });
+    // Another grader or grade can share a number: hold the slab, link nothing.
+    const mismatch = match([{ ...listed, condition: "another grade" }], [slab]);
+    expect(mismatch.screen).toMatchObject({ linked: 0, rows: [{ status: "unmatched" }] });
+    expect(mismatch.scan).toMatchObject({ assigned: [], heldItems: ["item"], unidentified: false });
+    const placeholder = match([{ ...listed, certificate: "N/A" }], [{ ...slab, certificate: "N/A" }]);
+    expect(placeholder.screen).toMatchObject({ linked: 0, unknown: 1 });
+  });
+
+  it("holds stock whose condition eBay has no equivalent for, and never matches it", () => {
+    for (const condition of ["LIKE_NEW", null]) {
+      const held = match([{ ...offer, condition }], [{ ...item, condition: null }]);
+      expect(held.screen).toMatchObject({ linked: 0, rows: [{ status: "unmatched" }] });
+      expect(held.scan.heldItems).toEqual(["item"]);
+    }
+  });
+
   it("keeps variations distinct and asks once for competing inventory, in either direction", () => {
     const two = match([offer, { ...other, product: "998" }], [item, { ...second, product: "998" }]);
     expect(two.screen.linked).toBe(2);

@@ -595,6 +595,20 @@ describe("matching listings made outside the Inventory API", () => {
     expect(scan([], [stock("item-x", null)], census(mine, unknown), confirmed.scan).scan.unidentified).toBe(false);
   });
 
+  it("recognizes a slab by its certificate, whatever eBay's product and custom label say", () => {
+    const slab = (certificate: string, change: Partial<Stock> = {}) =>
+      stock("slab-" + certificate, null, { certificate, graded: true, ...change });
+    const listing = legacyListing("graded", {}, { certificate: "777", graded: "complete" });
+    const result = scan([], [slab("777"), slab("778")], census(listing));
+    expect(result.scan).toMatchObject({ heldItems: ["slab-777"], heldProducts: [], unidentified: false });
+    expect(result.screen.legacy.rows).toMatchObject([{ match: "matched", matches: 1, blocker: null }]);
+    expect(result.screen.legacy.adoptable).toBe(1);
+    // A move is one way: a grade eBay has no equivalent for could never be linked afterwards.
+    expect(scan([], [slab("777", { condition: null })], census(listing)).screen.legacy.rows).toMatchObject([
+      { match: "matched", blocker: "stock", adoptKey: null },
+    ]);
+  });
+
   it("flags one slab listed both through the Inventory API and outside it", () => {
     const slab = { ...offer, certificate: "777", product: "epid-slab" };
     const result = scan([slab], [], census(legacyListing("dup", {}, { certificate: "777", graded: "complete" })));
