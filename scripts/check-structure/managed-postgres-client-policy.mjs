@@ -317,14 +317,14 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "04e49110f6c6d9a9523c8809bf21317133933f4b294244b46c78fd76d26c6d44",
+  manifest: "878cd9b39dd7c226586dd0263797ba495c2a61bf89b36ff150673f282c74a430",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "ef4e8ff9f5e96217a61051ef8f09bc10504a1f355612648671076e806f098c81",
     "src/bin/discovery-projections.rs": "cb823327a24597292e0e9393ed77eb07246f09feb6c281702b9ede30c6971978",
     "src/projections/config.rs": "f78aad430eee99a45ac2eb5b77264dc3f96a231fc57a1ec38bdbdda3120d2b98",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "2fa95f02eb8a7a3313362409caa1650c9d5cd3c3a9b38bbcbb29cc6eb31b1a25",
+    "src/projections/shared.rs": "46276f26321ed93373aa6d0f23575b3a97dd0af6b7bda70f5e9a9b6fb15d5409",
     "src/projections/tests.rs": "ae7620701f872fddfa985755a6525a4f558a7cd7bf9d5f75d1b3004169b99b08",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "d2d3dd373864ea8b28036ef7f843e8622473b6e25930baf78694a758f6b3a553",
