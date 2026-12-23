@@ -1107,6 +1107,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
         recordedAt: at as StoredEvent["recordedAt"],
         metadata: event.metadata ?? {},
       }));
+    const guard = vi.fn();
     const readStream = vi.fn<EventStore["readStream"]>(async ({ streamId, fromVersion = 1, limit = 1000 }) =>
       rows(streamId).slice(fromVersion - 1, fromVersion - 1 + limit),
     );
@@ -1145,7 +1146,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
             );
             return rows(itemStream).slice(previousLength);
           },
-          guard: vi.fn(),
+          guard,
           preparePlan: async () => 0,
           commandHandler: async ({ command }) => {
             const events = decideCatalogItem(item, command);
@@ -1212,6 +1213,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       fetcher,
       putObject,
       readStream,
+      guard,
       listProfileVersions,
       plan: () => candidateState.promotionPlan!,
       item: () => item,
@@ -1301,6 +1303,124 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "create" });
     expectCatalogPicture(fixture, providerKey);
     expect(fixture.fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("rehosts the picture of a card whose provider dates it by a release years ago", async () => {
+    const card = member("scrydex", "one-piece-card-print");
+    const fixture = await arrange([
+      { ...card, observation: { ...card.observation, sourceUpdatedAt: "2022-12-02T00:00:00.000Z" } },
+    ]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "create" });
+    expectCatalogPicture(fixture, "scrydex");
+  });
+
+  const { scopeRecordId } = reviewSnapshot().identity;
+  const scopeSet = {
+    targetReferenceRecordId: scopeRecordId as ReferenceRecordId,
+    referenceRecordIdsByTypeKey: { set: scopeRecordId },
+  };
+
+  describe("an applied Item promoted to a Set other than its scope's", () => {
+    const setOf = (item: CatalogItemState) => item.fieldValues.find(({ fieldId }) => String(fieldId) === "set")?.value;
+    const card = () => member("scrydex", "one-piece-card-print", "");
+    const promoted = async (snapshotOverrides: Partial<CatalogMergeCandidateReviewSnapshot> = {}) => {
+      const fixture = await arrange([card()], null, undefined, snapshotOverrides);
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      expect(setOf(fixture.item())).toEqual({ referenceId });
+      return fixture;
+    };
+
+    it("moves to the scope's Set once", async () => {
+      const fixture = await promoted();
+      const before = fixture.itemEvents().length;
+      vi.mocked(referenceHierarchy.resolvePromotionReferenceHierarchyReadOnly).mockResolvedValue(scopeSet);
+      fixture.guard.mockClear();
+
+      await expect(fixture.apply("job_synthetic_scope_set")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.guard.mock.calls).toEqual([[`catalog.reference-record-${scopeRecordId}`, 0]]);
+      expect(fixture.itemEvents().slice(before)).toEqual([
+        {
+          type: "catalog.catalog-item.field-value-set",
+          data: { fieldId: "set", value: { referenceId: scopeRecordId } },
+          metadata: { correctedByCandidateId: "cand_synthetic_picture" },
+        },
+      ]);
+      await expect(fixture.apply("job_synthetic_scope_set_again")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(fixture.itemEvents()).toHaveLength(before + 1);
+    });
+
+    it("stays when the scope is not the Set promotion would choose, or an operator chose one", async () => {
+      const fixture = await promoted();
+      await expect(fixture.apply("job_synthetic_other_scope")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(setOf(fixture.item())).toEqual({ referenceId });
+
+      const chosen = { referenceId: "ref_synthetic_operator_set" };
+      fixture.recordItem(
+        decideCatalogItem(fixture.item(), {
+          type: "SetCatalogItemFieldValue",
+          fieldId: "set" as FieldId,
+          value: chosen,
+        }),
+      );
+      vi.mocked(referenceHierarchy.resolvePromotionReferenceHierarchyReadOnly).mockResolvedValue(scopeSet);
+      await expect(fixture.apply("job_synthetic_operator_set")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(setOf(fixture.item())).toEqual(chosen);
+    });
+
+    it("stays when a reviewer chose the Set", async () => {
+      const { observation } = card();
+      const fixture = await promoted({
+        fieldProvenance: [
+          {
+            fieldPath: "catalogItem.setName",
+            value: "Reviewed set",
+            observationId: observation.observationId,
+            providerKey: observation.providerKey,
+            sourceProfileKey: observation.sourceProfileKey,
+            sourceProfileVersion: observation.sourceProfileVersion,
+            confidence: "manual",
+            evidence: {},
+          },
+        ],
+      });
+      vi.mocked(referenceHierarchy.resolvePromotionReferenceHierarchyReadOnly).mockResolvedValue(scopeSet);
+      await expect(fixture.apply("job_synthetic_reviewed_set")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(setOf(fixture.item())).toEqual({ referenceId });
+    });
+
+    it("stays, and still gets its missing card back, when its reference evidence no longer resolves", async () => {
+      const fixture = await arrangeAppliedWithoutCardBack(member("scryfall", "magic-card-print", ""));
+      vi.mocked(referenceHierarchy.resolvePromotionReferenceHierarchyReadOnly).mockRejectedValue(
+        new Error("promotion-reference-history-invalid:synthetic"),
+      );
+      await expect(fixture.apply("job_synthetic_unresolvable")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item().imageFallback).not.toBeNull();
+      expect(setOf(fixture.item())).toEqual({ referenceId });
+    });
+
+    it("fails, so it is retried, when its reference evidence cannot be read", async () => {
+      const fixture = await promoted();
+      vi.mocked(referenceHierarchy.resolvePromotionReferenceHierarchyReadOnly).mockRejectedValue(
+        new Error("synthetic connection failure"),
+      );
+      await expect(fixture.apply("job_synthetic_outage")).rejects.toThrow("synthetic connection failure");
+    });
+  });
+
+  it("gives both reference reads the candidate's scope", async () => {
+    const fixture = await arrange([member("scrydex", "one-piece-card-print", "")]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+    const scope = expect.objectContaining({ scopeRecordId });
+    expect(referenceHierarchy.resolvePromotionReferenceHierarchy).toHaveBeenCalledWith(scope);
+    expect(referenceHierarchy.resolvePromotionReferenceHierarchyReadOnly).toHaveBeenCalledWith(scope);
   });
 
   it.each<ImageKind>([
@@ -1799,6 +1919,8 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
   it("skips an applied Lorcana candidate with no Item picture without reading its member", async () => {
     const lorcana = member("scrydex", "lorcana-card-print", "");
     const fixture = await arrange([lorcana]);
+    vi.mocked(referenceHierarchy.resolvePromotionReferenceHierarchy).mockResolvedValue(scopeSet);
+    vi.mocked(referenceHierarchy.resolvePromotionReferenceHierarchyReadOnly).mockResolvedValue(scopeSet);
     await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
     expect(fixture.item().productAssetSets).toEqual([]);
     fixture.readStream.mockClear();

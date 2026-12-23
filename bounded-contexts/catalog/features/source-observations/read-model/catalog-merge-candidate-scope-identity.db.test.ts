@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -38,7 +39,7 @@ describeDb("Catalog Merge Candidate canonical scope identity migration", () => {
     await closeMultiContextTestPools(pools);
   });
 
-  it("creates canonical scope identity on a fresh schema", async () => {
+  it("creates canonical scope identity through the July identity migration", async () => {
     await pools.catalog.query(catalogModule.schemaSql);
     await applyIdentityMigration(pools.catalog);
 
@@ -50,6 +51,39 @@ describeDb("Catalog Merge Candidate canonical scope identity migration", () => {
       ]),
     );
     await expect(candidateScopeIndexes(pools.catalog)).resolves.toContain("catalog_merge_candidates_scope_record_idx");
+  });
+
+  it("keeps a candidate's scope required without tying it to the scope projection's rows", async () => {
+    const scopeKey = "catalog_merge_candidates_scope_record_fk";
+    const insertCandidate = (candidateId: string, scopeRecordId: string | null) =>
+      pools.catalog.query(
+        `INSERT INTO catalog_merge_candidates
+           (candidate_id, scope_record_id, identity_fingerprint, status, identity_json, promotion_intent)
+         VALUES ($1, $2, $1, 'ready', '{}'::jsonb, 'create-catalog-item')`,
+        [candidateId, scopeRecordId],
+      );
+
+    // A fresh database runs both migrations that add the key, then the one that drops it.
+    await bootstrapContextDatabase(catalogModule, pools.catalog);
+    const constraints = await candidateScopeConstraints(pools.catalog);
+    expect(constraints).toContain("catalog_merge_candidates_scope_record_required");
+    expect(constraints).not.toContain(scopeKey);
+    await expect(candidateScopeIndexes(pools.catalog)).resolves.toContain("catalog_merge_candidates_scope_record_idx");
+    await insertCandidate("cand_before_its_scope", "scope_not_projected_yet");
+    await expect(insertCandidate("cand_without_scope", null)).rejects.toMatchObject({ code: "23502" });
+    // The scope projection resets its table alone; with the key PostgreSQL refuses this.
+    await pools.catalog.query("TRUNCATE catalog_scope_records");
+    await expect(count(pools.catalog, "catalog_merge_candidates")).resolves.toBe(1);
+
+    // A database migrated before this change holds the key; its next boot drops it.
+    await pools.catalog.query("DELETE FROM catalog_merge_candidates");
+    await applyIdentityMigration(pools.catalog);
+    await expect(candidateScopeConstraints(pools.catalog)).resolves.toContain(scopeKey);
+    await pools.catalog.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [
+      "20261223_catalog_merge_candidate_scope_record_key",
+    ]);
+    await bootstrapContextDatabase(catalogModule, pools.catalog);
+    await expect(candidateScopeConstraints(pools.catalog)).resolves.not.toContain(scopeKey);
   });
 
   it("wipes legacy candidate streams and projections while preserving rebuild inputs", async () => {

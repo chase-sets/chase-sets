@@ -11,6 +11,37 @@ import {
 } from "../domain/codecs";
 import { defaultShippedMessageTemplate } from "../domain/shipped-message";
 
+describe("a listing the seller already had on a channel", () => {
+  const row = {
+    connectionId: "connection-1",
+    channelListingId: "cl_1",
+    listingId: "listing-1",
+    inventoryItemId: "item-1",
+    externalListingId: 'tcgplayer:v1:["product:123","Near Mint Foil"]',
+    externalOfferId: null,
+  };
+  const offer = { ...row, bindingId: "binding-1", externalOfferId: "900", variation: "a".repeat(64) };
+  const types = ["channels.channel-listing.existing-managed", "channels.channel-listing.existing-ended"] as const;
+
+  it.each(types)("round-trips %s with and without a separate offer", (type) => {
+    for (const data of [row, offer])
+      expect(channelListingEventCodec.decode(channelListingEventCodec.encode({ type, data }))).toEqual({ type, data });
+  });
+
+  it.each(types)("refuses %s that is neither shape", (eventType) => {
+    const { externalOfferId: _, ...unnamed } = row;
+    for (const payload of [
+      unnamed,
+      { ...row, bindingId: "binding-1" },
+      { ...row, externalListingId: "" },
+      { ...row, externalListingId: "x".repeat(513) },
+      { ...offer, variation: undefined },
+      { ...offer, externalOfferId: "" },
+    ])
+      expect(() => channelListingEventCodec.decode({ eventType, payload } as never)).toThrow();
+  });
+});
+
 describe("channel-listing-closed-event-history", () => {
   const legacySettings = {
     titlePrefix: "",

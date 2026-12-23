@@ -148,6 +148,7 @@ it.skipIf(!config)(
               CENSUS_DISPOSABLE_URL: admin.href,
             },
             timeoutMs: 120_000,
+            timeLimitSeconds: 110,
           });
 
         await readOnlyReads(true);
@@ -347,6 +348,7 @@ it.skipIf(!config)(
             CENSUS_DISPOSABLE_URL: admin.href,
           },
           timeoutMs: 120_000,
+          timeLimitSeconds: 110,
         });
         expect(record).toMatchObject({
           target: "catalog",
@@ -549,6 +551,7 @@ it.skipIf(!config)(
               ...env,
             },
             timeoutMs: 120_000,
+            timeLimitSeconds: 110,
           });
         await expect(census("missing.json", {})).rejects.toThrow("is missing");
         await dropCensusDatabases(admin);
@@ -600,6 +603,145 @@ it.skipIf(!config)(
         await query(admin, `DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
         await query(admin, `DROP ROLE IF EXISTS ${name}`);
       }
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  300_000,
+);
+
+it.skipIf(!config)(
+  "rebuilds Catalog's scope records beside the candidates that name them, and reports a rebuild cut off by its time limit",
+  async () => {
+    if (!config) throw new Error("missing census fixture");
+    const admin = config.url;
+    const SOURCE_CATALOG = "census_scopes";
+    const password = (await query<{ p: string }>(admin, "SELECT md5(random()::text) || md5(random()::text) AS p"))[0]!
+      .p;
+    await query(admin, `CREATE ROLE ${SOURCE_CATALOG} LOGIN PASSWORD '${password}'`);
+    await query(admin, `CREATE DATABASE ${SOURCE_CATALOG} OWNER ${SOURCE_CATALOG}`);
+    const sourcePlain = new URL(admin.href);
+    sourcePlain.username = SOURCE_CATALOG;
+    sourcePlain.password = password;
+    sourcePlain.pathname = "/" + SOURCE_CATALOG;
+    const dir = await mkdtemp(join(tmpdir(), "native-group-census-keys-"));
+    let source: (PgTransactionalPool & { end(): Promise<void> }) | undefined;
+    try {
+      source = createPgPool(sourcePlain.href, { max: 2 }) as PgTransactionalPool & { end(): Promise<void> };
+      await source.query(composeModuleSchemaSql({ schemaSql: "" }));
+      const store = createPostgresEventStore({ pool: source });
+      const append = (streamId: string, eventType: string, payload: JsonObject) =>
+        store.appendToStream({
+          streamId,
+          expectedVersion: "any",
+          context: {
+            tenantId: "tnt_census_fixture",
+            audit: { performedByUserId: "usr_audit", forAccountId: "acc_fixture" },
+          } as Append["context"],
+          events: [{ eventType, payload }],
+        });
+      await append("catalog.reference-record-ref_line", "catalog.reference-record.created", {
+        referenceRecordId: "ref_line",
+        typeKey: "product-line",
+        key: "pokemon-trading-card-game",
+        name: "Line",
+        attributes: {},
+        relationships: [],
+      });
+      const candidate = (id: string, scopeRecordId: string) =>
+        append("catalog.merge-candidate-" + id, "catalog.merge-candidate.created", {
+          candidateId: id,
+          status: "ready",
+          createdAt: "2026-12-01T00:00:00.000Z",
+          snapshot: {
+            identity: { scopeRecordId },
+            identityFingerprint: "sha256:identity",
+            syncRunIds: ["run_1"],
+            matches: { catalogItemId: null, productIds: [] },
+            proposedCatalogItemFacts: {},
+            proposedExternalCatalogItemReferences: [],
+            proposedExternalProductReferences: [],
+            conflicts: [],
+            warnings: [],
+            fieldProvenance: [],
+            promotionIntent: "create-catalog-item",
+            membership: [],
+          },
+        });
+      await candidate("cand_known", "ref_line");
+      // No stored fact records this scope; a candidate is stored without it.
+      await candidate("cand_orphan", "ref_absent");
+      const certificates = await createCertificates(dir);
+      const proxy = await startTlsProxy(certificates.serverB, { host: "127.0.0.1", port: Number(admin.port) });
+      try {
+        const managedCa = join(dir, "managed", managedPostgresRunnerCaFileName);
+        await mkdir(join(dir, "managed"));
+        await writeFile(managedCa, await readFile(certificates.caB, "utf8"));
+        const sourceUrl = new URL(sourcePlain.href);
+        sourceUrl.hostname = "localhost";
+        sourceUrl.port = String(proxy.port);
+        sourceUrl.search = new URLSearchParams({
+          sslmode: "verify-full",
+          uselibpqcompat: "true",
+          sslrootcert: managedCa,
+        }).toString();
+        const census = (out: string, groups: readonly string[], timeLimitSeconds?: number) =>
+          runNativeGroupCensus({
+            environment: "test",
+            groups,
+            binary: config.binary,
+            out: join(dir, out),
+            env: {
+              DATABASE_URL_CATALOG: sourceUrl.href,
+              PGSSLROOTCERT: managedCa,
+              CENSUS_DISPOSABLE_URL: admin.href,
+            },
+            timeoutMs: 120_000,
+            timeLimitSeconds: timeLimitSeconds ?? 110,
+          });
+        const groups = ["reference-data", "scope-registry", "source-observe"];
+        const clean = await census("clean.json", groups);
+        expect(clean).toMatchObject({
+          result: "clean",
+          groups: groups.map((group) => ({ group, outcome: "completed" })),
+          blocked: [],
+          poison: [],
+        });
+        expect(JSON.stringify(clean)).not.toMatch(/cand_orphan|ref_absent/u);
+        const target = new URL(admin.href);
+        target.pathname = "/native_census_target";
+        expect(
+          await query(
+            target,
+            "SELECT (SELECT count(*)::int FROM catalog_scope_records) AS scopes, (SELECT count(*)::int FROM catalog_merge_candidates) AS candidates",
+          ),
+        ).toEqual([{ scopes: 1, candidates: 2 }]);
+
+        // Replaying two thousand facts takes longer than a second, so the later group starts too late.
+        await dropCensusDatabases(admin);
+        for (let i = 0; i < 40; i++)
+          await Promise.all(
+            Array.from({ length: 50 }, (_, n) =>
+              append(`catalog.reference-record-ref_${i}_${n}`, "catalog.reference-record.created", {
+                referenceRecordId: `ref_${i}_${n}`,
+                typeKey: "game",
+                key: `game-${i}-${n}`,
+                name: "Game",
+                attributes: {},
+                relationships: [],
+              }),
+            ),
+          );
+        const late = await census("late.json", ["reference-data", "scope-registry"], 1);
+        expect(late.result).toBe("review");
+        expect(late.groups.map((g) => g.outcome)).toContain("time-limit");
+      } finally {
+        await proxy.close();
+      }
+    } finally {
+      await source?.end();
+      await dropCensusDatabases(admin);
+      await query(admin, `DROP DATABASE IF EXISTS ${SOURCE_CATALOG} WITH (FORCE)`);
+      await query(admin, `DROP ROLE IF EXISTS ${SOURCE_CATALOG}`);
       await rm(dir, { recursive: true, force: true });
     }
   },

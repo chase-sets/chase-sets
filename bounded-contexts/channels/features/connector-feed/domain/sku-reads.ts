@@ -64,12 +64,23 @@ export type ChannelSkuReadPort = Readonly<{
   ): Promise<readonly Readonly<{ skuId: string; evidenceDigest: string; claim: number; productId: string | null }>[]>;
   record(input: Readonly<{ accountId: string; results: readonly SkuReadResult[] }>): Promise<unknown>;
   /**
+   * The exact product each SKU is matched to, or null when the seller ignored it. A SKU that is not
+   * settled yet is left out.
+   */
+  products(
+    input: Readonly<{ accountId: string; skuIds: readonly string[] }>,
+  ): Promise<readonly Readonly<{ skuId: string; product: SkuProduct | null }>[]>;
+  /**
    * When an item's stock was last counted: `countedAt` by a file or by coming into stock,
    * `correctedAt` by the seller's own correction. Null while Inventory does not show the item yet.
    */
   stockCount(
     input: Readonly<{ accountId: string; inventoryItemId: string }>,
   ): Promise<Readonly<{ countedAt: string; correctedAt: string | null }> | null>;
+}>;
+export type SkuProduct = Readonly<{
+  catalogItemId: string;
+  selectedOptions: readonly Readonly<{ dimensionId: string; optionId: string }>[];
 }>;
 
 const ID = /^[1-9]\d{0,15}$/;

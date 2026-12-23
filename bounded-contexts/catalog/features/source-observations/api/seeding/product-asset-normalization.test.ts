@@ -135,8 +135,6 @@ describe("product asset normalization", () => {
         "https://tcgplayer-cdn.tcgplayer.com/product/987650_200w.jpg",
         "http://tcgplayer-cdn.tcgplayer.com/product/987650_insecure.jpg",
       ],
-      sourceUpdatedAt: "2026-06-01T00:00:00.000Z",
-      observedAt: "2026-06-23T00:00:00.000Z",
     });
 
     expect(result).toEqual({
@@ -154,7 +152,6 @@ describe("product asset normalization", () => {
     const result = extractApprovedOnePieceImageEvidence({
       providerKey: "scrydex",
       imageUrls: [],
-      observedAt: "2026-06-23T00:00:00.000Z",
     });
 
     expect(result.status).toBe("missing");
@@ -162,24 +159,10 @@ describe("product asset normalization", () => {
     expect(result.diagnostics).toEqual(["scrydex did not provide approved One Piece image URI evidence."]);
   });
 
-  it("marks stale One Piece image evidence for review before rehosting", () => {
-    const result = extractApprovedOnePieceImageEvidence({
-      providerKey: "tcgplayer",
-      imageUrls: ["https://tcgplayer-cdn.tcgplayer.com/product/987650_200w.jpg"],
-      sourceUpdatedAt: "2024-01-01T00:00:00.000Z",
-      observedAt: "2026-06-23T00:00:00.000Z",
-    });
-
-    expect(result.status).toBe("stale");
-    expect(result.imageUrls).toEqual(["https://tcgplayer-cdn.tcgplayer.com/product/987650_200w.jpg"]);
-    expect(result.diagnostics[0]).toContain("must be reviewed before rehosting");
-  });
-
   it("excludes unapproved One Piece comparison image sources", () => {
     const result = extractApprovedOnePieceImageEvidence({
       providerKey: "bandai-official",
       imageUrls: ["https://www.bandai.example/one-piece/card-image.jpg"],
-      observedAt: "2026-06-23T00:00:00.000Z",
     });
 
     expect(result.status).toBe("unapproved");
@@ -194,17 +177,14 @@ describe("product asset normalization", () => {
       {
         providerKey: "tcgplayer",
         imageUrls: ["https://tcgplayer-cdn.tcgplayer.com/product/1005010_200w.jpg"],
-        observedAt: "2026-06-23T00:00:00.000Z",
       },
       {
         providerKey: "scrydex",
         imageUrls: ["https://images.scrydex.example/lorcana/tfc-041.png"],
-        observedAt: "2026-06-23T00:00:00.000Z",
       },
       {
         providerKey: "lorcanajson",
         imageUrls: ["https://images.lorcanajson.org/cards/en/1/041.webp"],
-        observedAt: "2026-06-23T00:00:00.000Z",
       },
     ]);
 
@@ -219,7 +199,6 @@ describe("product asset normalization", () => {
     const result = extractApprovedLorcanaImageEvidence({
       providerKey: "lorcast",
       imageUrls: [],
-      observedAt: "2026-06-23T00:00:00.000Z",
     });
 
     expect(result.status).toBe("missing");
@@ -227,24 +206,10 @@ describe("product asset normalization", () => {
     expect(result.diagnostics).toEqual(["lorcast did not provide approved Lorcana image URI evidence."]);
   });
 
-  it("marks stale Lorcana image evidence for review before rehosting", () => {
-    const result = extractApprovedLorcanaImageEvidence({
-      providerKey: "scrydex",
-      imageUrls: ["https://images.scrydex.example/lorcana/tfc-041.png"],
-      sourceUpdatedAt: "2024-01-01T00:00:00.000Z",
-      observedAt: "2026-06-23T00:00:00.000Z",
-    });
-
-    expect(result.status).toBe("stale");
-    expect(result.imageUrls).toEqual(["https://images.scrydex.example/lorcana/tfc-041.png"]);
-    expect(result.diagnostics[0]).toContain("must be reviewed before rehosting");
-  });
-
   it("excludes official Lorcana validation images from retained image evidence", () => {
     const result = extractApprovedLorcanaImageEvidence({
       providerKey: "ravensburger-lorcana-official",
       imageUrls: ["https://www.ravensburger.example/lorcana/card-image.jpg"],
-      observedAt: "2026-06-23T00:00:00.000Z",
     });
 
     expect(result.status).toBe("unapproved");

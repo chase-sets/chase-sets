@@ -14,6 +14,7 @@ import { buildPricingSellerMarketEvidenceProjectionHandlers } from "../integrati
 import { readSellerMarketEvidence } from "../read-model/seller-market-evidence-queries";
 import { buildSellerMarketCurve } from "../../repricing-engine/read-model/seller-market-curve";
 import { loadRepricingRoundInputs } from "../../repricing-engine/read-model/queries";
+import type { OwnMarketNamesReader } from "../../repricing-engine/read-model/seller-market-names";
 import { economicsNeverResolved } from "../../repricing-engine/tests/round-capture-fixture";
 import { goalDirective } from "../../repricing-engine/tests/curve-objective-fixture";
 import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE } from "../../repricing-engine/domain/policy";
@@ -515,6 +516,35 @@ describeDb("seller-private market evidence", () => {
     );
     const ambiguousRound = await loadRepricingRoundInputs(pool, { product: ambiguous, ...capture });
     expect(ambiguousRound.sellerMarketCurves).toBeUndefined();
+
+    // Seller A's own matched SKU says what that product is, for a listing known to be a raw card only.
+    const asked: unknown[] = [];
+    const sellerMarketNames: OwnMarketNamesReader = async (input) => {
+      asked.push(input);
+      return input.products.map((named) => ({
+        ...named,
+        condition: "Damaged",
+        printing: "Normal",
+        language: "English",
+      }));
+    };
+    const grade = (grading: string | null) =>
+      pool.query("UPDATE pricing_market_listing_inputs SET grading=$1 WHERE listing_id='lst_round_ambiguous'", [
+        grading,
+      ]);
+    for (const grading of ["graded", null]) {
+      await grade(grading);
+      const unnamed = await loadRepricingRoundInputs(pool, { product: ambiguous, ...capture, sellerMarketNames });
+      expect(unnamed.sellerMarketCurves).toBeUndefined();
+    }
+    expect(asked).toEqual([]);
+    await grade("raw");
+    const ownRound = await loadRepricingRoundInputs(pool, { product: ambiguous, ...capture, sellerMarketNames });
+    expect(ownRound.sellerMarketSources?.get("lst_round_ambiguous")).toEqual(
+      expect.objectContaining({ kind: "seller-tcgplayer", saleCount: 3 }),
+    );
+    expect(ownRound.sellerMarketCurves?.get("lst_round_ambiguous")?.providerCondition).toBe("Damaged");
+    expect(asked).toEqual([{ accountId: "acc_seller_a", products: [ambiguous] }]);
 
     const baselineOnly = await loadRepricingRoundInputs(pool, {
       product,
