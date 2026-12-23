@@ -1242,6 +1242,7 @@ describe("Discovery category host configuration", () => {
       "label-postage",
       "listing-supply",
       "repricing-signal",
+      "observe-retry",
     ]);
     const identifier = (name: string) => name.replaceAll("-", "_");
     const named = (name: string) => ({
