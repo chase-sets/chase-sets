@@ -319,7 +319,8 @@ export function registerSellerPickTests() {
     await page.goto("/sign-in?returnTo=" + encodeURIComponent(path));
     await signInWithPassword(page, new URL(page.url()).origin, marketplaceBrowserE2eSellerCredentials());
     await page.goto(path);
-    await page.getByRole("link", { name: "Pick list", exact: true }).click();
+    // Ready orders offer the pick list themselves; without any, the page links to it.
+    await page.getByRole("link", { name: /^Pick (list|orders)$/ }).click();
     await expect(page.getByRole("heading", { name: "Pick list", level: 1 })).toBeVisible();
     await expect(page.getByRole("heading", { name: /^Ready orders: \d+ · Units: \d+$/ })).toBeVisible();
     await page.getByRole("link", { name: "Back to shipping" }).click();

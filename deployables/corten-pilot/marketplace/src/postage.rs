@@ -10,7 +10,7 @@ use corten::{
     http::{HeaderMap, StatusCode},
     prelude::*,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
@@ -26,6 +26,8 @@ pub(crate) const ROOT: &str = "/api/marketplace/account/sales/channel-postage";
 /// One request's share of a batch's quotes or purchases, which the API bounds well inside this, can
 /// outlast the client's 10 s.
 pub(crate) const WAIT: Duration = Duration::from_secs(60);
+/// How long the shipping home waits to hear what the channel orders need before it is drawn without it.
+const WORK_WAIT: Duration = Duration::from_secs(5);
 /// The most orders one review or batch takes, as the API takes them: a seller's whole day.
 const MAX_ORDERS: usize = 500;
 
@@ -63,8 +65,39 @@ pub struct Choice {
     pub unfinished: Vec<Unfinished>,
 }
 
+/// What the seller's sales-channel orders need now, as the shipping home sums it up: the orders ready
+/// to ship and their units, those the API says cannot ship yet, and the unfinished label batches.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Work {
+    pub order_count: u64,
+    pub quantity: u64,
+    pub blocked_count: u64,
+    /// Some orders are for the account owner to look at.
+    #[serde(default)]
+    pub needs_owner: bool,
+    #[serde(default)]
+    pub unfinished: Vec<Unfinished>,
+}
+
+impl Work {
+    /// Whether any of it needs the seller.
+    pub fn any(&self) -> bool {
+        self.order_count > 0 || self.blocked_count > 0 || self.needs_owner || !self.unfinished.is_empty()
+    }
+}
+
+/// What the seller's sales-channel orders need now; none when the API did not say in time.
+pub(crate) async fn work(config: &Shared, headers: &HeaderMap) -> Option<Work> {
+    let body = json!({});
+    match tokio::time::timeout(WORK_WAIT, call(config, headers, "ready", &body)).await {
+        Ok(Ok((status, value))) if status.is_success() => serde_json::from_value(value).ok(),
+        _ => None,
+    }
+}
+
 /// A recent batch with labels still to buy, being checked or not marked shipped, found again without its link.
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Unfinished {
     pub attempt: String,
