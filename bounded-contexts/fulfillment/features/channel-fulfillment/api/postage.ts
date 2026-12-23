@@ -46,6 +46,7 @@ import {
   type LabelVoid,
   type NotBoughtReason,
 } from "../domain/postage";
+import type { ChannelPackagePlanPorts } from "./package-plan-ports";
 import type { ChannelRecordEntry } from "../read-model/pick-orders";
 import type { ChannelPackagePage } from "../read-model/package-projection";
 import type { PickAccess } from "../read-model/pick-queue";
@@ -118,6 +119,8 @@ type Deps = Readonly<{
   funding: ChannelLabelFunding;
   /** Reads the addresses a channel keeps. Without it, those orders get no label here. */
   shipTo?: ChannelAddressPort["channelShipToResolver"];
+  /** Reads a stock location's address as it is now. Without it, orders keep the one they arrived with. */
+  shipFrom: ChannelPackagePlanPorts["storageLocationShipFromResolver"] | undefined;
   /**
    * The seller's confirmed batches in this tenant that still have a package whose purchase is not
    * closed, or bought packages not yet marked shipped, newest first. The rest are left out before
@@ -681,12 +684,26 @@ export function createChannelPostage(deps: Deps) {
   }
 
   /**
-   * These orders with the addresses their channel keeps, read there now for this request alone:
-   * nothing here stores them. `onHold` names the orders the channel says are no longer ready to
-   * ship. An order whose address could not be read is left without one, and never holds up the
-   * orders of another connection.
+   * These orders with the addresses they ship between now: from their stock locations' current
+   * addresses, and to the addresses their channel keeps, read there for this request alone and
+   * stored nowhere here. `onHold` names the orders the channel says are no longer ready to ship.
+   * An order whose address could not be read is left without one, and never holds up the orders of
+   * another connection.
    */
   async function addressed(access: PickAccess, entries: readonly ChannelRecordEntry[]) {
+    const locations = new Set(
+      entries.flatMap(({ record }) => record.origins.map((origin) => origin.storageLocationId)),
+    );
+    const senders = new Map(
+      deps.shipFrom
+        ? await Promise.all(
+            [...locations].map(async (id) => {
+              const location = await deps.shipFrom!(id, access.accountId);
+              return [id, location?.ship_from_address ?? null] as const;
+            }),
+          )
+        : [],
+    );
     const unread = new Map<string, ChannelRecordEntry[]>();
     for (const entry of entries) {
       const { shipTo, label, connectionId } = entry.record;
@@ -708,8 +725,13 @@ export function createChannelPostage(deps: Deps) {
     for (const [{ record }, shipTo] of addresses) if (!shipTo) onHold.add(record.channelFulfillmentRecordId);
     return {
       entries: entries.map((entry) => {
-        const shipTo = addresses.get(entry);
-        return shipTo ? { ...entry, record: { ...entry.record, shipTo } } : entry;
+        const { record } = entry;
+        const shipTo = addresses.get(entry) ?? record.shipTo;
+        const origins = record.origins.map((origin) => {
+          const shipFrom = senders.get(origin.storageLocationId);
+          return shipFrom === undefined ? origin : { ...origin, shipFrom };
+        });
+        return { ...entry, record: { ...record, shipTo, origins } };
       }),
       onHold,
     };
@@ -729,18 +751,30 @@ export function createChannelPostage(deps: Deps) {
   }
 
   /**
-   * The ship-from address a package's label is bought with, planned exactly as its purchase plans
-   * it. The planned origin is part of the reviewed shipment inputs, so it is printed only while it
-   * still matches them: a slip never names a sender other than its label's.
+   * The ship-from address a package's label was bought with, planned exactly as its purchase plans
+   * it. The planned origin is part of the reviewed shipment inputs, so it is printed only when it
+   * matches them: a slip never names a sender other than its label's. A single order's label may
+   * also have been bought with the address the order arrived with, `recorded`.
    */
-  async function labelSender(pkg: FrozenBatchPackage, entries: readonly ChannelRecordEntry[]) {
-    const planned = entries.length === 1 ? channelLabelPlan(entries[0]!.record) : await combinedPlan(entries);
-    if (typeof planned !== "object" || "excluded" in planned) return null;
-    const plan = asWeighed(pkg, planned);
-    // A batch confirmed before its inputs were kept bought each single order from its own plan.
-    if (pkg.inputs ? shipmentInputs(plan.request) !== pkg.inputs : entries.length > 1) return null;
-    const { name, street1, street2, city, state, postalCode, country } = plan.request.sender;
-    return printed({ name, line1: street1, line2: street2, city, state, postalCode, country });
+  async function labelSender(
+    pkg: FrozenBatchPackage,
+    entries: readonly ChannelRecordEntry[],
+    recorded: ChannelFulfillmentRecordSnapshot["origins"],
+  ) {
+    const single = entries.length === 1 ? entries[0]!.record : null;
+    const plans = single
+      ? [channelLabelPlan(single), channelLabelPlan({ ...single, origins: recorded })]
+      : [await combinedPlan(entries)];
+    // A batch confirmed before its inputs were kept bought each single order as it was recorded.
+    const known = pkg.inputs ? plans : single ? plans.slice(1) : [];
+    for (const planned of known) {
+      if (typeof planned !== "object" || "excluded" in planned) continue;
+      const { request } = asWeighed(pkg, planned);
+      if (pkg.inputs && shipmentInputs(request) !== pkg.inputs) continue;
+      const { name, street1, street2, city, state, postalCode, country } = request.sender;
+      return printed({ name, line1: street1, line2: street2, city, state, postalCode, country });
+    }
+    return null;
   }
 
   /**
@@ -1890,6 +1924,7 @@ export function createChannelPostage(deps: Deps) {
       );
       const { entries } = await addressed(access, recorded);
       const byId = new Map(entries.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
+      const origins = new Map(recorded.map(({ record }) => [record.channelFulfillmentRecordId, record.origins]));
       const packageStates = deps.packageState
         ? await deps.packageState(frozen.packages.map((pkg) => pkg.recordId))
         : new Map<string, ChannelPackagePage>();
@@ -1908,7 +1943,7 @@ export function createChannelPostage(deps: Deps) {
         const slip: PackageSlip = {
           number: index + 1,
           shipTo: lead.shipTo && printed(lead.shipTo),
-          shipFrom: await labelSender(pkg, members as ChannelRecordEntry[]),
+          shipFrom: await labelSender(pkg, members as ChannelRecordEntry[], origins.get(pkg.recordId)!),
           orders: records.map((record) => ({
             externalOrderReference: record.externalOrderReference,
             lines: record.lines.map(({ itemTitle, quantity }) => ({ itemTitle, quantity })),
