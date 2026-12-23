@@ -70,12 +70,12 @@ fn the_pass_and_the_arithmetic_are_the_ones_ported() {
 fn the_cursor_stays_before_a_product_with_tuples_left() {
     let place = |product: &str| (1, "cat".to_owned(), product.to_owned());
     let page = ["a", "b", "b", "b", "c"].map(place);
-    assert_eq!(
-        settled(&page),
-        ["a", "a", "a", "b", "c"].map(place)
-    );
+    assert_eq!(settled(&page), ["a", "a", "a", "b", "c"].map(place));
     // The first product is passed even with tuples left, so every pass moves on.
-    assert_eq!(settled(&["a", "a", "b"].map(place)), ["a", "a", "b"].map(place));
+    assert_eq!(
+        settled(&["a", "a", "b"].map(place)),
+        ["a", "a", "b"].map(place)
+    );
     assert!(settled(&[]).is_empty());
 }
 

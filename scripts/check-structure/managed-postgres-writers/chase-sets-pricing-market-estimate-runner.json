@@ -12,6 +12,6 @@
     "src/postgres/estimate.rs": "48ceb46fe5ee15563dee390e4c47e3f47c7cbbcbce84505da2ec12966556211e",
     "src/postgres/estimates_closer.rs": "3a5da8b52f9a8750047bddf483ac3f90a48570714aa76d561d0ea820a0a54592",
     "src/tests.rs": "758dfa46f0aebd266877c2e1f4df6ffa085f7b6c3c40c40a7e431747ffaf9877",
-    "src/tests/curves.rs": "f0a1072951893b6c69c1ce85477098ad3edac601947a65eadbcc418328b6a844"
+    "src/tests/curves.rs": "2289664634853177a3a55503e6e64cbe53bc247ce8e5d366128131c083ec9fd4"
   }
 }
