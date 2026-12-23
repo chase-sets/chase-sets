@@ -70,7 +70,8 @@ fact. `src/tests.rs` pins the incumbent rules by the hash of their text.
   tries again for a minute and then quarantines it. Either way the order needs an
   operator's retry once the request has its terminal.
 - An order, request, account, item or hold id that is not text is quarantined.
-  The incumbent turns some of them into text. So is a `reservationRequests` that
+  The incumbent turns some of them into text, and passes over a cancelled
+  request whose id then names no reservation. So is a `reservationRequests` that
   is text with characters in it, which the incumbent reads one at a time.
   Ordering writes none of these.
 - A stored hold's time that names a day its month does not have stalls the group
