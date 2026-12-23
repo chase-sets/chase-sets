@@ -25,10 +25,10 @@ describe("staged-import-floor-owner-inventory", () => {
     expect(registry).toContain(
       "    createTcgplayerLiveExportExecutor(ports),\n    ...(orders\n      ? [\n          createTcgplayerTrackingWriteBackExecutor({\n            ...ports,\n            providerOrigin: orders.origin,\n            sellerOrigin: seller?.origin,\n            messageOrigin: messages?.origin,\n            messageAccess: ports.messageAccess,\n          }),\n        ]\n      : []),\n    ...(orders ? [createTcgplayerShipWithoutTrackingExecutor({ ...ports, providerOrigin: orders.origin })] : []),\n    ...stagedImportExecutors(ports.clock),\n    createReadyToShipCanaryExecutor(),\n  ];",
     );
-    // The staged import is built once, from the recorded qualification alone: the registry supplies no record,
-    // no origin and no request port, and registers nothing when that record does not decode.
+    // The staged import is built once, from the two recorded qualifications alone: the registry supplies no
+    // record, no origin and no request port, and registers nothing when either record does not decode.
     expect(registry).toContain(
-      "  try {\n    return [createTcgplayerStagedImportExecutor({ clock, settle: tcgplayerStagedImportRunSettlement })];\n  } catch {\n    return [];\n  }",
+      "  try {\n    return [\n      createTcgplayerStagedImportExecutor({\n        clock,\n        settle: tcgplayerStagedImportRunSettlement,\n        moveToLive: createRecordedTcgplayerMoveToLiveStage(),\n      }),\n    ];\n  } catch {\n    return [];\n  }",
     );
     expect(registry.match(/createTcgplayerStagedImportExecutor\(/g)).toHaveLength(1);
     expect(registry).not.toContain("qualification:");
@@ -50,7 +50,7 @@ describe("staged-import-floor-owner-inventory", () => {
   it("registers no staged import, and so advertises no listing work, when the recorded qualification does not decode", () => {
     const registry = readFileSync(resolve(root, "deployables/tcgplayer-connector-extension/src/executors.ts"), "utf8");
     const named = (key: string, accepts: readonly string[]) => () => ({ key, accepts });
-    const keys = (stagedImport: () => unknown) =>
+    const keys = (stagedImport: (ports: unknown) => unknown, moveStage: () => unknown = () => "recorded-stage") =>
       (
         evaluate(registry, {
           "@chase-sets/channels/client": {
@@ -59,6 +59,7 @@ describe("staged-import-floor-owner-inventory", () => {
             createTcgplayerShipWithoutTrackingExecutor: named("ship-without-tracking", []),
             createTcgplayerTrackingWriteBackExecutor: named("tracking-write-back", []),
             createTcgplayerStagedImportExecutor: stagedImport,
+            createRecordedTcgplayerMoveToLiveStage: moveStage,
             tcgplayerStagedImportRunSettlement: {},
           },
           "./host-registry": { connectorHostRegistry: [] },
@@ -72,6 +73,18 @@ describe("staged-import-floor-owner-inventory", () => {
     });
     expect(undecoded.map((executor) => executor.key)).toEqual(["live-export", "canary"]);
     expect(undecoded.flatMap((executor) => executor.accepts)).toEqual(["tcgplayer-live-export"]);
+    // Without a usable Move to Live record no listing work is taken either: uploads would only pile up in Staged.
+    const stagedOnly = keys(listing, () => {
+      throw new Error("move-to-live-qualification-staged-qualification-mismatch");
+    });
+    expect(stagedOnly.map((executor) => executor.key)).toEqual(["live-export", "canary"]);
+    // The executor is always given the recorded stage.
+    let given: unknown;
+    keys((ports) => {
+      given = ports;
+      return listing();
+    });
+    expect(given).toMatchObject({ moveToLive: "recorded-stage" });
   });
   it("enrolls the exact DB producer test and excludes it from local non-DB unit tests", () => {
     const pkg = JSON.parse(readFileSync(resolve(root, "bounded-contexts/channels/package.json"), "utf8")) as {

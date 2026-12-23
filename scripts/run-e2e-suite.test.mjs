@@ -287,6 +287,7 @@ describe("run e2e suite", () => {
       "createConnectorOperationCoordinator",
       "createConnectorRetentionStore",
       "createReadyToShipCanaryExecutor",
+      "createRecordedTcgplayerMoveToLiveStage",
       "createTcgplayerLiveExportExecutor",
       "createTcgplayerScheduler",
       "createTcgplayerShipWithoutTrackingExecutor",

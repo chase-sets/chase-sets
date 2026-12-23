@@ -264,7 +264,7 @@ jobs:
           record="artifacts/release-health/platform-preview-cleanup-sweep.json"
           if [ ! -f "$record" ]; then
             echo "No scheduled preview cleanup sweep record was written." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+            exit 1
           fi
 
           node - "$record" >> "$GITHUB_STEP_SUMMARY" <<'NODE'
@@ -308,7 +308,7 @@ jobs:
         with:
           name: platform-preview-cleanup-sweep-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/release-health/platform-preview-cleanup-sweep.json
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 14
 
       - name: Upload idle draft re-check record

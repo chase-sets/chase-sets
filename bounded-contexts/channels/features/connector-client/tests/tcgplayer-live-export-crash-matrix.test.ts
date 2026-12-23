@@ -12,6 +12,7 @@ import * as execution from "../domain/order-pull-execution";
 import * as handoff from "../domain/order-pull-handoff";
 import * as retention from "../domain/raw-export-record";
 import * as stagedImport from "../domain/staged-import-dispatch";
+import * as stagedImportFit from "../domain/staged-import-fit";
 import * as journal from "../integrations/connector-indexeddb";
 import { evaluate } from "./coordinator-mutation-support";
 import { connectionId, liveExportFixture } from "./live-export-test-support";
@@ -272,6 +273,7 @@ describe("tcgplayer-live-export-crash-matrix lease-expiry rebind", () => {
         "./order-pull-execution": execution,
         "./live-export-execution": liveExportExecution,
         "./staged-import-dispatch": stagedImport,
+        "./staged-import-fit": stagedImportFit,
         "../../connector-feed/domain/staged-import-dispatch-policy": stagedImportPolicy,
         "../../outbound-sync/domain/order-pull-codec": pullCodec,
         "../../outbound-sync/domain/ready-to-ship-canary": canary,
