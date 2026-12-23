@@ -2213,7 +2213,11 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
                 desired::MARKETPLACE_ORDER
             ),
             ("catalog", desired::CATALOG_KEY, desired::CATALOG_ORDER),
-            ("inventory", desired::INVENTORY_KEY, desired::INVENTORY_ORDER),
+            (
+                "inventory",
+                desired::INVENTORY_KEY,
+                desired::INVENTORY_ORDER
+            ),
             ("channels", desired::CHANNELS_KEY, desired::CHANNELS_ORDER)
         ]
     );
