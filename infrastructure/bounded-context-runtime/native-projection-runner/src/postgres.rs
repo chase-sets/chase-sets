@@ -10,6 +10,20 @@ mod handler;
 pub use handler::{Cursor, Handler};
 pub use source::Audit;
 
+/// The database that holds the request terminals of the owner keys a
+/// projection's writes close: the incumbent's `consumerPool`. The role that
+/// settles there updates them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Terminals {
+    /// The target's own, as for Marketplace.
+    Target,
+    /// The source's, as for Pricing, whose terminals are Marketplace's.
+    Source,
+    /// Another context's, which the host names once (`predicate::terminals`),
+    /// as for Inventory, whose terminals are Marketplace's too.
+    Context(&'static str),
+}
+
 /// A projection supplies fixed replay metadata and only its own handler.
 /// The handler never owns the transaction, checkpoint or session.
 pub trait Projection {
@@ -36,11 +50,8 @@ pub trait Projection {
     /// no positions, as the incumbent's do for every projection. It keeps its
     /// own checkpoint stride and has no cascades. Never set with `REACTION`.
     const SIGNALS: bool = false;
-    /// Where the request terminals of the owner predicates its writes close are:
-    /// the source's database, as for Pricing, whose `consumerPool` is
-    /// Marketplace's, or by default the target's own, as for Marketplace. The
-    /// source session then settles those terminals, so its role updates them.
-    const SOURCE_TERMINALS: bool = false;
+    /// Where the request terminals of the owner keys its writes close are.
+    const TERMINALS: Terminals = Terminals::Target;
     fn apply(
         &self,
         handler: &mut Handler<'_>,
@@ -97,7 +108,7 @@ mod lease;
 #[cfg(feature = "measures")]
 pub mod measures;
 mod member;
-mod predicate;
+pub mod predicate;
 pub mod realtime;
 mod recovery;
 mod reference;

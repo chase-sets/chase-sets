@@ -3,7 +3,7 @@
 //! are compiled once, here, instead of once per projection and verb in the
 //! host that serves them all; only a projection's own handler and the thin entry
 //! points are compiled per projection.
-use super::{Error, Handler, Projection};
+use super::{Error, Handler, Projection, Terminals};
 use crate::{Fact, Replay, recovery::Reset};
 use std::{future::Future, pin::Pin};
 
@@ -35,7 +35,7 @@ pub struct Member<'a> {
     pub(crate) unhandled: &'static [&'static str],
     pub(super) reaction: bool,
     pub(super) signals: bool,
-    pub(super) source_terminals: bool,
+    pub(super) terminals: Terminals,
     handlers: &'a dyn Handles,
 }
 
@@ -48,7 +48,7 @@ impl<'a> Member<'a> {
             unhandled: P::UNHANDLED,
             reaction: P::REACTION,
             signals: P::SIGNALS,
-            source_terminals: P::SOURCE_TERMINALS,
+            terminals: P::TERMINALS,
             handlers: projection,
         }
     }

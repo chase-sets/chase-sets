@@ -1,0 +1,688 @@
+use super::*;
+use crate::receipt::{Attempt, fingerprint};
+use crate::stock::{Held, Item, Stored};
+
+const AT: &str = "2026-12-01T00:00:00.000Z";
+
+fn fact(kind: &str, payload: Value) -> Fact {
+    Fact {
+        id: "evt_1".into(),
+        stream: "ordering.order-ord_1".into(),
+        version: 1,
+        position: 9,
+        kind: kind.into(),
+        payload,
+        recorded_at: AT.into(),
+        occurred_at: AT.into(),
+        trace_id: None,
+    }
+}
+
+fn merged(mut base: Value, members: Value) -> Value {
+    for (name, value) in members.as_object().unwrap() {
+        base[name] = value.clone();
+    }
+    base
+}
+
+fn asked(members: Value) -> Value {
+    merged(
+        json!({
+            "reservationRequestId": "rsv_1", "sellerAccountId": "acc_1",
+            "inventoryItemId": "itm_1", "quantity": 2, "holdId": null, "status": "confirmed",
+        }),
+        members,
+    )
+}
+
+fn order(kind: &str, requests: Value) -> Fact {
+    fact(
+        kind,
+        json!({
+            "orderId": " ord_1 ", "reservationRequests": requests,
+            "cancelledAt": format!(" {AT} "), "reason": " buyer-request ",
+        }),
+    )
+}
+
+/// What the decider makes of the one request of a created order.
+fn with<T>(members: Value, check: impl FnOnce(&Request<'_>) -> T) -> T {
+    let row = order(CREATED, json!([asked(members)]));
+    let requests = created(&row).unwrap().unwrap();
+    check(&requests[0])
+}
+
+fn with_cancelled<T>(members: Value, check: impl FnOnce(&Cancelled<'_>) -> T) -> T {
+    let members = merged(json!({ "holdId": "hld_1" }), members);
+    let row = order(CANCELLED, json!([asked(members)]));
+    let requests = cancelled(&row).unwrap().unwrap();
+    check(&requests[0])
+}
+
+fn placed(members: Value) -> Value {
+    merged(
+        json!({
+            "holdId": "hld_1", "accountId": "acc_1", "itemId": "itm_1", "quantity": 2,
+            "reason": "Checkout", "notes": null, "purpose": "checkout",
+            "sourceRef": { "checkoutSessionId": "chk_1", "lineKey": "line_1" }, "expiresAt": AT,
+        }),
+        members,
+    )
+}
+
+fn for_order(members: Value) -> Value {
+    let base = json!({
+        "purpose": "order", "expiresAt": null,
+        "sourceRef": { "orderId": " ord_1 ", "reservationRequestId": "rsv_1" },
+    });
+    placed(merged(base, members))
+}
+
+fn stored(stream: &str, events: &[(&str, Value)]) -> Vec<Stored> {
+    let head = Some(events.len() as i64);
+    let stored = events.iter().zip(1..).map(|((kind, payload), version)| Stored {
+        stream: stream.into(),
+        version,
+        head,
+        kind: (*kind).into(),
+        payload: payload.clone(),
+        ours: true,
+    });
+    stored.collect()
+}
+
+#[test]
+fn the_replay_matches_the_worker_graph_contract_and_the_context() {
+    let contract: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/worker-graph.contract.json"
+    ))
+    .unwrap();
+    let context: Value = serde_json::from_str(include_str!("../../../../../context.json")).unwrap();
+    let named = |within: &Value, list: &str| -> Value {
+        let found: Vec<_> = within[list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["projectionName"] == json!(REPLAY.projection))
+            .collect();
+        assert_eq!(found.len(), 1, "{list}");
+        found[0].clone()
+    };
+    assert!(REPLAY.valid());
+    let s = named(&contract, "runners");
+    assert_eq!(s["subscriptionName"], json!(REPLAY.subscription));
+    assert_eq!(s["handlerKind"], json!("projection"));
+    assert_eq!(s["sourceContextName"], json!(REPLAY.source));
+    assert_eq!(s["targetContextName"], json!(REPLAY.target));
+    assert_eq!(s["subscriptionVersion"], json!(REPLAY.version));
+    assert_eq!(s["checkpointKey"], json!(REPLAY.checkpoint));
+    assert_eq!(s["errorPolicy"], json!("strict-per-stream"));
+    assert_eq!(
+        s["checkpointBatchSize"],
+        json!(REPLAY.checkpoint_stride.get())
+    );
+    assert!(matches!(REPLAY.cascades, Cascades::Disabled));
+    for unset in [
+        "projectionCascadeChunkSize",
+        "projectionTransactionTimeoutMs",
+        "projectionStatementTimeoutMs",
+        "streamPrefixes",
+    ] {
+        assert_eq!(s[unset], json!("<undefined>"), "{unset}");
+    }
+    assert_eq!(s["inlineApply"], json!(false));
+    assert_eq!(s["eventTypes"], json!(REPLAY.event_types));
+    let projection = REPLAY.projection;
+    assert_eq!(REPLAY.checkpoint, format!("{projection}:ordering:v1"));
+    assert_eq!(
+        REPLAY.lease,
+        format!("projection-group:inventory.{projection}")
+    );
+    let g = named(&context, "projectionGroups");
+    assert_eq!(g["sideEffectOnly"], json!(true));
+    assert_eq!(g["resetStrategy"], json!("replay-only"));
+    assert_eq!(g["ownedTables"], json!([]));
+    assert_eq!(g["requiredDuringBootstrap"], json!(false));
+    assert_eq!(g["sourceContextNames"], json!([REPLAY.source]));
+    assert!(g.get("projectionRevision").is_none());
+    assert_eq!(REPLAY.revision, 1);
+}
+
+/// The incumbent rules this port follows, by the FNV-1a hash of each one's
+/// text. A change to a rule fails here: port it, then pin its new hash.
+#[test]
+fn the_rules_are_the_incumbent_text() {
+    let holds = include_str!("../../../../holds/domain/domain.ts");
+    let holding = include_str!("../../../../holds/api/runtime.ts");
+    let items = include_str!("../../../../inventory-items/domain/domain.ts");
+    let common = include_str!("../../../../../support/runtime-support/common.ts");
+    let attempts = include_str!("../../../../../support/runtime-support/mutation-attempt.ts");
+    let intents = include_str!("../../../../../support/runtime-support/mutation-intent.ts");
+    let snapshot = include_str!("../../../../../support/runtime-support/stock-snapshot.ts");
+    let recovery = include_str!("../../../../../support/runtime-support/recovery-services.ts");
+    let restock = include_str!("../../../../restock-decisions/domain/domain.ts");
+    let deciding = include_str!("../../../../restock-decisions/api/runtime.ts");
+    let index = include_str!("../../../../../index.ts");
+    let workflow = include_str!("../../../api/order-reservation-workflow.ts");
+    let history = include_str!("../../../../../support/runtime-support/stock-history.ts");
+    let pins = [
+        (index, "\"ordering.inventory-order-reservation-workflow\"", "\"fulfillment.inventory-fulfillment-restock-workflow\"", 0),
+        (workflow, "", "", 0),
+        (include_str!("../../../domain/domain.ts"), "", "", 0),
+        (holding, "  const planCreateHold = async", "    createHold: async", 0),
+        (holding, "    releaseHold: async", "    expireDueCheckoutHolds: async", 0),
+        (holds, "export const decideInventoryHold", "", 0),
+        (items, "    case \"ClaimInventoryStockAuthority\":", "    default:", 0),
+        (items, "export const evolveInventoryItem", "function requireCreatedInventoryItem(", 0),
+        (history, "", "", 0),
+        (snapshot, "export async function loadAuthoritativeInventoryStockSnapshot(", "export async function loadInventoryStockSnapshot(", 0),
+        (attempts, "export function withInventoryMutationTargetAccount(", "type Receipt", 0),
+        (attempts, "function validateReceipt(", "export function createInventoryMutationRuntime(", 0),
+        (attempts, "  async function execute<T>(", "  async function read(", 0),
+        (attempts, "  async function child<T>(", "  return { db,", 0),
+        (intents, "    case \"hold-create\": {", "    case \"listing-stock-ensure\": {", 0),
+        (intents, "export function inventoryMutationFingerprint(", "", 0),
+        (recovery, "export function recoverInventoryHolds(", "export function recoverInventoryReductions(", 0),
+        (restock, "    case \"MarkRestockDecisionPending\": {", "    case \"RecordRestockDecision\":", 0),
+        (restock, "function normalizePending(", "", 0),
+        (deciding, "export function restockDecisionId(", "export function createRestockDecisionRuntime(", 0),
+        (common, "export function assert(", "export function ensureNonNegativeInteger(", 0x8119_08a2_d72e_f1a1),
+    ];
+    let changed: Vec<_> = pins
+        .iter()
+        .filter_map(|(text, from, to, pin): &(&str, &str, &str, u64)| {
+            let text = text.replace('\r', "");
+            let start = text.find(from).unwrap();
+            let end = match *to {
+                "" => text.len(),
+                to => start + text[start..].find(to).unwrap(),
+            };
+            let hash = text[start..end]
+                .bytes()
+                .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                    (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+                });
+            (hash != *pin).then(|| format!("{from}|{to} {hash:#018x}"))
+        })
+        .collect();
+    assert!(changed.is_empty(), "{changed:#?}");
+}
+
+/// Each expected digest is Node's `createHash` over the incumbent's text.
+#[test]
+fn a_receipt_is_named_and_fingerprinted_as_the_incumbent_does() {
+    with(json!({}), |request| {
+        let target = request.target().unwrap();
+        assert_eq!(target, "hld_order_reservation_rsv_1");
+        let intent = request.intent(&target);
+        let attempt = Attempt::new("evt_1", "reserve/rsv_1", "hold-create", &target, &intent);
+        assert_eq!(
+            attempt.key,
+            "1cb5bdfcbb4b7afc97e9e7864e4f081e303fad1c136782ffc259fa77fcd0b485"
+        );
+        assert_eq!(
+            attempt.intent,
+            "342481b4004cf6d96986b46ba85029dbf43b3d91129b937c65ff4a0f02eb1772"
+        );
+        let child = attempt.child("planned-reservation");
+        assert_eq!(
+            child.key,
+            "fc1f4ac92819b8ab5f3ecde448ee00790a4b24818e99c006f30e37f97dd84a24"
+        );
+        assert_eq!(
+            (child.family, child.target, child.intent),
+            (attempt.family, attempt.target, attempt.intent)
+        );
+    });
+    with_cancelled(json!({}), |request| {
+        let intent = request.intent().unwrap();
+        assert_eq!(
+            fingerprint(&intent),
+            "d1fb8a9b58ce749ff3782c9a10675dd78bd0712d1a94ad460d3fe02f7224960c"
+        );
+        assert_eq!(receipt::releasing("acc_1", " hld_1 ", request.reason()), intent);
+    });
+    // Members sort by UTF-16 code units, not by code points.
+    assert_eq!(
+        fingerprint(&json!({ "\u{ffff}": 1, "\u{1f600}": [1.5, true, "\u{e9}\n"] })),
+        "3049a6dc553f885a49705b74f43cc35b01c6b79923c1ad46cc14ef20fbb97790"
+    );
+}
+
+#[test]
+fn a_created_order_asks_for_each_request_or_is_refused_whole() {
+    assert_eq!(created(&order(CANCELLED, json!([]))), Ok(None));
+    assert_eq!(created(&fact(CREATED, json!([]))), Err(Stop::Data));
+    for none in [json!(null), json!(""), json!([])] {
+        assert_eq!(created(&order(CREATED, none)), Ok(Some(vec![])));
+    }
+    let row = order(
+        CREATED,
+        json!([asked(json!({})), asked(json!({ "holdId": "hld_9" }))]),
+    );
+    let requests = created(&row).unwrap().unwrap();
+    assert_eq!((requests[0].checkout(), requests[1].checkout()), (None, Some("hld_9")));
+    assert_eq!(requests[1].target().unwrap(), "hld_9");
+    for refused in [
+        json!({}),
+        json!("rsv_1"),
+        json!([null]),
+        json!([asked(json!({ "sellerAccountId": " acc_1" }))]),
+        json!([asked(json!({ "sellerAccountId": "" }))]),
+        json!([asked(json!({ "inventoryItemId": null }))]),
+        json!([asked(json!({ "reservationRequestId": 7 }))]),
+        json!([asked(json!({ "quantity": 0 }))]),
+        json!([asked(json!({ "quantity": 1.5 }))]),
+        json!([asked(json!({ "quantity": "2" }))]),
+        json!([asked(json!({ "holdId": 7 }))]),
+        json!([asked(json!({})), asked(json!({ "quantity": -1 }))]),
+    ] {
+        assert_eq!(created(&order(CREATED, refused)), Err(Stop::Poison));
+    }
+}
+
+/// An empty hold name is kept by the receipt, but the hold is the derived one.
+#[test]
+fn a_hold_is_named_by_the_request_or_after_it() {
+    with(json!({ "holdId": "" }), |request| {
+        assert_eq!(request.target().unwrap(), "");
+        assert_eq!(request.checkout(), None);
+        assert_eq!(request.derived().unwrap(), "hld_order_reservation_rsv_1");
+    });
+    with(json!({ "reservationRequestId": " rsv_1 " }), |request| {
+        assert_eq!(request.derived().unwrap(), "hld_order_reservation_rsv_1");
+    });
+    for unsafe_id in ["", " ", "rsv-1", "rsv.1", "r\u{e9}sv"] {
+        with(json!({ "reservationRequestId": unsafe_id }), |request| {
+            assert_eq!(request.derived(), Err(Stop::Poison), "{unsafe_id:?}");
+        });
+    }
+}
+
+#[test]
+fn a_placement_claims_the_item_and_holds_it_or_rejects_the_reservation() {
+    let place = |members, available| with(members, |request| request.place("hld_1", available));
+    let Ok(Place::Append { claim, placed }) =
+        place(json!({ "inventoryItemId": " itm_1 " }), Some(2))
+    else {
+        panic!("not placed");
+    };
+    assert_eq!(
+        (claim.kind, claim.payload),
+        (
+            CLAIMED,
+            json!({ "itemId": " itm_1 ", "authorityRef": "hld_1", "operation": "hold-placement", "quantity": 2 })
+        )
+    );
+    assert_eq!(
+        (placed.kind, placed.payload),
+        (
+            PLACED,
+            json!({
+                "holdId": "hld_1", "accountId": "acc_1", "itemId": "itm_1", "quantity": 2,
+                "reason": "Ordering commitment", "notes": null, "purpose": "order",
+                "sourceRef": { "orderId": "ord_1", "reservationRequestId": "rsv_1" },
+                "expiresAt": null,
+            })
+        )
+    );
+    for (available, reason) in [(None, MISSING), (Some(1), INSUFFICIENT)] {
+        assert_eq!(
+            place(json!({}), available),
+            Ok(Place::Reject(Decision {
+                kind: REJECTED,
+                payload: json!({
+                    "reservationRequestId": "rsv_1", "orderId": "ord_1", "sellerAccountId": "acc_1",
+                    "inventoryItemId": "itm_1", "quantity": 2, "reason": reason,
+                }),
+            }))
+        );
+    }
+    // The hold needs an order, but a rejection does not ask.
+    let mut row = order(CREATED, json!([asked(json!({}))]));
+    row.payload["orderId"] = " ".into();
+    let request = &created(&row).unwrap().unwrap()[0];
+    assert_eq!(request.place("hld_1", Some(2)), Err(Stop::Poison));
+    assert!(matches!(request.place("hld_1", None), Ok(Place::Reject(_))));
+}
+
+/// `JSON.stringify` compares the source as the workflow passes it, untrimmed.
+#[test]
+fn a_hold_of_that_name_is_this_orders_or_a_conflict() {
+    let already = |history: &[Fact]| with(json!({}), |request| request.placed(history));
+    assert_eq!(already(&[]), Ok(false));
+    assert_eq!(already(&[fact(PLACED, for_order(json!({})))]), Ok(true));
+    let null = [fact(PLACED, for_order(json!({ "holdId": null })))];
+    assert_eq!(already(&null), Ok(false));
+    for other in [
+        json!({ "accountId": "acc_2" }),
+        json!({ "itemId": "itm_2" }),
+        json!({ "quantity": 3 }),
+        json!({ "purpose": "manual" }),
+        json!({ "sourceRef": { "orderId": "ord_1", "reservationRequestId": "rsv_1" } }),
+        json!({ "expiresAt": AT }),
+    ] {
+        let history = [fact(PLACED, for_order(other))];
+        assert_eq!(already(&history), Err(Stop::Poison));
+    }
+    let mut unset = for_order(json!({}));
+    unset.as_object_mut().unwrap().remove("expiresAt");
+    assert_eq!(already(&[fact(PLACED, unset)]), Err(Stop::Poison));
+    let released = [
+        fact(PLACED, for_order(json!({}))),
+        fact(HOLD_RELEASED, json!({})),
+    ];
+    assert_eq!(already(&released), Err(Stop::Poison));
+    let unknown = [fact("inventory.hold.moved", json!({}))];
+    assert_eq!(already(&unknown), Err(Stop::Poison));
+}
+
+#[test]
+fn a_checkout_hold_converts_once_and_only_for_the_same_stock() {
+    let convert = |history: &[Fact]| {
+        with(json!({ "holdId": "hld_1" }), |request| {
+            request.convert(history, "now")
+        })
+    };
+    let checkout = || fact(PLACED, placed(json!({})));
+    let decided = convert(&[checkout()]).unwrap().unwrap();
+    assert_eq!(decided.kind, CONVERTED);
+    assert_eq!(
+        decided.payload,
+        json!({
+            "holdId": "hld_1", "convertedAt": "now", "purpose": "order",
+            "sourceRef": { "orderId": "ord_1", "reservationRequestId": "rsv_1" }, "expiresAt": null,
+        })
+    );
+    // A stored conversion keeps trimmed ids, so it is this order's only when
+    // the order's own ids need no trimming.
+    let source = json!({ "orderId": " ord_1 ", "reservationRequestId": "rsv_1" });
+    let converted = |source: &Value| {
+        let payload = json!({ "holdId": "hld_1", "purpose": "order", "sourceRef": source, "expiresAt": null });
+        [checkout(), fact(CONVERTED, payload)]
+    };
+    assert_eq!(convert(&converted(&source)), Ok(None));
+    assert_eq!(
+        convert(&converted(&decided.payload["sourceRef"])),
+        Err(Stop::Poison)
+    );
+    let extended = [
+        checkout(),
+        fact("inventory.hold.extended", json!({ "expiresAt": "later" })),
+    ];
+    assert!(matches!(convert(&extended), Ok(Some(_))));
+    for ended in [
+        HOLD_RELEASED,
+        "inventory.hold.expired",
+        "inventory.hold.consumed",
+    ] {
+        let history = [checkout(), fact(ended, json!({}))];
+        assert_eq!(convert(&history), Err(Stop::Poison), "{ended}");
+    }
+    for other in [
+        json!({ "accountId": "acc_2" }),
+        json!({ "quantity": 1 }),
+        json!({ "purpose": "manual" }),
+        json!({ "holdId": null }),
+    ] {
+        let history = [fact(PLACED, placed(other))];
+        assert_eq!(convert(&history), Err(Stop::Poison));
+    }
+    assert_eq!(convert(&[]), Err(Stop::Poison));
+}
+
+#[test]
+fn a_cancellation_reads_only_the_requests_that_had_a_hold() {
+    assert!(cancelled(&order(CREATED, json!([]))).unwrap().is_none());
+    let row = order(
+        CANCELLED,
+        json!([
+            asked(json!({ "status": "rejected", "sellerAccountId": 7 })),
+            asked(json!({ "holdId": "" })),
+            asked(json!({})),
+            "text",
+            asked(json!({ "holdId": "hld_1" })),
+        ]),
+    );
+    let requests = cancelled(&row).unwrap().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!((requests[0].hold, requests[0].id), ("hld_1", "rsv_1"));
+    for refused in [
+        json!([null]),
+        json!({}),
+        json!([asked(json!({ "holdId": 7 }))]),
+        json!([asked(json!({ "holdId": "hld_1", "reservationRequestId": null }))]),
+    ] {
+        assert_eq!(cancelled(&order(CANCELLED, refused)), Err(Stop::Poison));
+    }
+    with_cancelled(json!({ "sellerAccountId": " acc_1" }), |request| {
+        assert_eq!(request.intent(), Err(Stop::Poison));
+    });
+}
+
+#[test]
+fn a_release_keeps_what_the_reservation_confirmed() {
+    let confirmed = with(json!({}), |request| request.confirm(" hld_1 "));
+    assert_eq!(confirmed.kind, CONFIRMED);
+    assert_eq!(
+        confirmed.payload,
+        json!({
+            "reservationRequestId": "rsv_1", "orderId": "ord_1", "sellerAccountId": "acc_1",
+            "inventoryItemId": "itm_1", "quantity": 2, "holdId": "hld_1",
+        })
+    );
+    let history = [fact(CONFIRMED, confirmed.payload)];
+    let state = reservation(&history).unwrap().unwrap();
+    let released = with_cancelled(json!({}), |request| state.release(request)).unwrap();
+    assert_eq!(released.kind, RELEASED);
+    assert_eq!(
+        released.payload,
+        json!({
+            "reservationRequestId": "rsv_1", "orderId": "ord_1", "holdId": "hld_1",
+            "sellerAccountId": "acc_1", "releasedAt": AT, "releaseReason": "order-cancelled",
+        })
+    );
+    let mut row = order(CANCELLED, json!([asked(json!({ "holdId": "hld_1" }))]));
+    row.payload["reason"] = "payment-deadline".into();
+    let requests = cancelled(&row).unwrap().unwrap();
+    assert_eq!(
+        requests[0].release_hold("now").payload,
+        json!({ "holdId": "hld_1", "releasedAt": "now", "releaseReason": "payment-deadline" })
+    );
+    row.payload["cancelledAt"] = Value::Null;
+    let requests = cancelled(&row).unwrap().unwrap();
+    assert_eq!(state.release(&requests[0]), Err(Stop::Poison));
+
+    let ended = [fact(CONFIRMED, json!({})), fact(RELEASED, json!({}))];
+    let state = reservation(&ended).unwrap().unwrap();
+    assert_eq!(state.status, "released");
+    assert!(with_cancelled(json!({}), |request| state.release(request)).is_err());
+    assert_eq!(reservation(&[]), Ok(None));
+    assert_eq!(reservation(&[fact(PLACED, json!({}))]), Err(Stop::Poison));
+}
+
+#[test]
+fn stock_that_already_left_opens_one_restock_decision() {
+    let mut row = order(CANCELLED, json!([asked(json!({ "holdId": "hld_1" }))]));
+    row.payload["orderId"] = "ord_1".into();
+    let requests = cancelled(&row).unwrap().unwrap();
+    let mark = |history: &[Fact]| requests[0].mark(history);
+    // Node's digest of `ord_1:itm_1`, cut to 24 digits.
+    let decision = "rstk_059bfd815c748b57126905a9";
+    assert_eq!(requests[0].decision().unwrap(), decision);
+    let decided = mark(&[]).unwrap().unwrap();
+    assert_eq!(decided.kind, PENDING);
+    assert_eq!(
+        decided.payload,
+        json!({
+            "decisionId": decision, "accountId": "acc_1",
+            "orderId": "ord_1", "itemId": "itm_1", "quantity": 2.0,
+            "source": "order-cancelled-after-dispatch",
+            "sourceRef": { "orderId": "ord_1", "reservationRequestId": "rsv_1" },
+            "shipmentId": null, "returnReason": "buyer-request", "pendingAt": AT,
+        })
+    );
+    let marked = fact(PENDING, decided.payload.clone());
+    assert_eq!(mark(&[marked, fact(RECORDED, json!({}))]), Ok(None));
+    let other = fact(PENDING, merged(decided.payload, json!({ "quantity": 3 })));
+    assert_eq!(mark(&[other]), Err(Stop::Poison));
+    assert_eq!(mark(&[fact(PLACED, json!({}))]), Err(Stop::Poison));
+}
+
+#[test]
+fn an_item_is_the_sellers_and_its_history_adds_up() {
+    let created = json!({ "itemId": "itm_1", "accountId": "acc_1", "totalQuantity": 5 });
+    let read = |events: &[(&str, Value)]| {
+        stock::item(&stored("inventory.item-itm_1", events), "itm_1", "acc_1")
+    };
+    let adjust = |delta: i64| {
+        (
+            "inventory.item.adjusted",
+            json!({ "itemId": "itm_1", "quantityDelta": delta, "reason": "count" }),
+        )
+    };
+    let claimed = |members| {
+        let base = json!({ "itemId": "itm_1", "authorityRef": "hld_1", "operation": "hold-placement", "quantity": 1 });
+        (CLAIMED, merged(base, members))
+    };
+    let sold = (
+        "inventory.item.offline-sale-recorded",
+        json!({ "itemId": "itm_1", "quantity": 1 }),
+    );
+    let opened = ("inventory.item.created", created.clone());
+    let item = Item {
+        version: 4,
+        total: 3,
+    };
+    assert_eq!(
+        read(&[opened.clone(), adjust(-2), claimed(json!({})), sold]),
+        Ok(Some(item))
+    );
+    assert_eq!(read(&[]), Ok(None));
+    let theirs = merged(created.clone(), json!({ "accountId": "acc_2" }));
+    // Ownership is asked before the rest of the history is checked.
+    assert_eq!(
+        read(&[("inventory.item.created", theirs), adjust(-9)]),
+        Ok(None)
+    );
+    let empty = merged(created, json!({ "totalQuantity": 0 }));
+    for refused in [
+        vec![opened.clone(), adjust(-6)],
+        vec![opened.clone(), opened.clone()],
+        vec![adjust(1), opened.clone()],
+        vec![opened.clone(), claimed(json!({ "operation": "other" }))],
+        vec![opened.clone(), claimed(json!({ "itemId": "itm_2" }))],
+        vec![opened.clone(), ("inventory.item.moved", json!({}))],
+        vec![("inventory.item.created", empty)],
+    ] {
+        assert_eq!(read(&refused), Err(Stop::Poison), "{refused:?}");
+    }
+    let mut events = stored("inventory.item-itm_1", &[opened]);
+    events[0].ours = false;
+    assert_eq!(stock::item(&events, "itm_1", "acc_1"), Err(Stop::Poison));
+}
+
+#[test]
+fn a_hold_counts_until_it_ends_and_an_unaccountable_one_is_refused() {
+    let fold = |events: &[(&str, Value)]| {
+        stock::hold(&stored("inventory.hold-hld_1", events), "itm_1", "acc_1")
+    };
+    let checkout = || (PLACED, placed(json!({})));
+    let ordered = || (PLACED, for_order(json!({})));
+    let manual = json!({ "purpose": "manual", "sourceRef": null, "expiresAt": null, "notes": "kept" });
+    let source = json!({ "orderId": "ord_1", "reservationRequestId": "rsv_1" });
+    let extended = |count: i64, until: &str| {
+        (
+            "inventory.hold.extended",
+            json!({ "holdId": "hld_1", "extendedAt": AT, "expiresAt": until, "extensionCount": count }),
+        )
+    };
+    let converted = || {
+        (
+            CONVERTED,
+            json!({ "holdId": "hld_1", "convertedAt": AT, "purpose": "order", "sourceRef": source, "expiresAt": null }),
+        )
+    };
+    let released = |reason: &str| {
+        (
+            HOLD_RELEASED,
+            json!({ "holdId": "hld_1", "releasedAt": AT, "releaseReason": reason }),
+        )
+    };
+    let expired = |at: &str| {
+        (
+            "inventory.hold.expired",
+            json!({ "holdId": "hld_1", "expiredAt": at }),
+        )
+    };
+    let consumed = || {
+        (
+            "inventory.hold.consumed",
+            json!({ "holdId": "hld_1", "consumedAt": AT, "consumptionReason": "shipped", "sourceRef": source }),
+        )
+    };
+    let later = "2026-12-01T01:00:00+00:30";
+    for (events, active) in [
+        (vec![checkout()], true),
+        (vec![ordered()], true),
+        (vec![(PLACED, placed(manual.clone()))], true),
+        (vec![checkout(), extended(1, later), converted()], true),
+        (vec![checkout(), converted(), consumed()], false),
+        (vec![checkout(), expired(AT)], false),
+        (vec![ordered(), released("superseded")], false),
+    ] {
+        let held = Held {
+            quantity: 2,
+            active,
+        };
+        assert_eq!(fold(&events), Ok(held), "{events:?}");
+    }
+    let mut unsourced = placed(manual);
+    unsourced.as_object_mut().unwrap().remove("sourceRef");
+    for refused in [
+        vec![],
+        vec![released("manual")],
+        vec![(PLACED, placed(json!({ "extra": 1 })))],
+        vec![(PLACED, placed(json!({ "holdId": "hld_2" })))],
+        vec![(PLACED, placed(json!({ "itemId": "itm_2" })))],
+        vec![(PLACED, placed(json!({ "purpose": "other" })))],
+        vec![(PLACED, placed(json!({ "expiresAt": "2026-12-01" })))],
+        vec![(PLACED, for_order(json!({ "expiresAt": AT })))],
+        vec![(PLACED, unsourced)],
+        vec![checkout(), extended(2, later)],
+        vec![checkout(), extended(1, AT)],
+        vec![checkout(), expired("2026-11-30T23:59:59Z")],
+        vec![ordered(), converted()],
+        vec![ordered(), expired(AT)],
+        vec![ordered(), consumed()],
+        vec![ordered(), released("other")],
+        vec![ordered(), released("manual"), released("manual")],
+    ] {
+        assert_eq!(fold(&refused), Err(Stop::Poison), "{refused:?}");
+    }
+    // `Date.parse` rolls this over to March, which this port does not evaluate.
+    let rolled = placed(json!({ "expiresAt": "2026-02-30T00:00:00Z" }));
+    assert_eq!(fold(&[(PLACED, rolled)]), Err(Stop::Shape));
+}
+
+#[test]
+fn only_active_holds_with_whole_histories_are_counted() {
+    let hold = |id: &str, ended: bool| {
+        let end = json!({ "holdId": id, "releasedAt": AT, "releaseReason": "manual" });
+        let events = [
+            (PLACED, placed(json!({ "holdId": id }))),
+            (HOLD_RELEASED, end),
+        ];
+        let events = if ended { &events[..] } else { &events[..1] };
+        stored(&format!("inventory.hold-{id}"), events)
+    };
+    let count = |events: &[Stored]| stock::held(events, "itm_1", "acc_1");
+    assert_eq!(count(&[]), Ok(0));
+    let events = [hold("a", false), hold("b", true), hold("c", false)].concat();
+    assert_eq!(count(&events), Ok(4));
+    for head in [None, Some(2)] {
+        let mut events = events.clone();
+        events[0].head = head;
+        assert_eq!(count(&events), Err(Stop::Poison));
+    }
+}

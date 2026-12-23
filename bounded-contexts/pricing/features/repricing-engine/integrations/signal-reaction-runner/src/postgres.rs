@@ -9,7 +9,7 @@ pub use chase_sets_projection_runner::postgres::{
 };
 use chase_sets_projection_runner::{
     Fact, Replay, js,
-    postgres::{self, Handler, Projection, row::iso_millis},
+    postgres::{self, Handler, Projection, Terminals, row::iso_millis},
     recovery::Reset,
 };
 use chrono::{DateTime, Datelike, Utc};
@@ -145,7 +145,7 @@ impl Projection for CompetingAsks {
     const REACTION: bool = true;
     // Pricing's `pricingPredicateConsumerPool` is Marketplace's, this member's
     // source.
-    const SOURCE_TERMINALS: bool = true;
+    const TERMINALS: Terminals = Terminals::Source;
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         apply(handler, row).await
     }
