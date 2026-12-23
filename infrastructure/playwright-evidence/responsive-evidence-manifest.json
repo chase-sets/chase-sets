@@ -13,7 +13,7 @@
       "target": {
         "identity": "buy-cart-line",
         "selector": "li[data-cart-line]",
-        "populatedSelector": "input[role='spinbutton']"
+        "populatedSelector": "[data-quantity]"
       },
       "measurements": [
         {
