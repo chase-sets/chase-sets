@@ -1,0 +1,80 @@
+/**
+ * The scheduled jobs the native host can run in place of their TypeScript
+ * runners, by runner name: the context each works on and the worker setting that
+ * holds its interval. The host's registry is native/src/projections/jobs.rs.
+ *
+ * Both runtimes take the same lease and claim the same schedule row, so while a
+ * job moves between them only one runs it for each interval.
+ */
+export const NATIVE_JOBS = Object.freeze({
+  // Marketplace: ends an away window or a pause whose resume time has passed.
+  "marketplace.seller-availability-restore-sweep": Object.freeze({
+    targetContextName: "marketplace",
+    intervalKey: "sellerAvailabilityRestoreSweepIntervalMs",
+  }),
+  // Marketplace: starts an away window whose start time has passed.
+  "marketplace.seller-away-window-start-sweep": Object.freeze({
+    targetContextName: "marketplace",
+    intervalKey: "sellerAwayWindowStartSweepIntervalMs",
+  }),
+} as const);
+
+export type NativeJobName = keyof typeof NATIVE_JOBS;
+type IntervalKey = (typeof NATIVE_JOBS)[NativeJobName]["intervalKey"];
+
+/** A job the host is to serve, at the interval it claims its schedule for. */
+export type NativeJobSchedule = Readonly<{ name: NativeJobName; intervalMs: number }>;
+
+// The schedule row's interval is a Postgres integer.
+const MAX_INTERVAL_MS = 2_147_483_647;
+
+export function isNativeJobName(name: string): name is NativeJobName {
+  return Object.hasOwn(NATIVE_JOBS, name);
+}
+
+export function validNativeJobInterval(intervalMs: number) {
+  return Number.isSafeInteger(intervalMs) && intervalMs >= 1 && intervalMs <= MAX_INTERVAL_MS;
+}
+
+/** The host's environment variable for one of a job's settings. */
+export function nativeJobVariable(name: NativeJobName, setting: "SOCKET" | "INTERVAL_MS" | "WAKES") {
+  return `NATIVE_JOB_${name.toUpperCase().replaceAll(/[.-]/gu, "_")}_${setting}`;
+}
+
+/**
+ * The jobs a worker hands to the native host: a comma-separated list of
+ * registered names, empty by default. They ride the category host's process, so
+ * they need that host.
+ */
+export function loadNativeJobs(value: string | undefined, categoryHost: "off" | "native"): readonly NativeJobName[] {
+  const names = (value ?? "")
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => name.length > 0);
+  if (!names.every((name, i) => isNativeJobName(name) && names.indexOf(name) === i))
+    throw new Error("WORKER_NATIVE_JOBS must list registered native jobs, each once.");
+  if (names.length > 0 && categoryHost !== "native")
+    throw new Error("WORKER_NATIVE_JOBS requires WORKER_DISCOVERY_CATEGORY_HOST=native.");
+  return Object.freeze(names as NativeJobName[]);
+}
+
+/**
+ * The listed jobs that are scheduled at all, each at the whole number of
+ * milliseconds its TypeScript runner would claim. A job without an interval runs
+ * in neither runtime.
+ */
+export function nativeJobSchedules(
+  names: readonly NativeJobName[],
+  intervals: Readonly<Record<IntervalKey, number | null>>,
+): readonly NativeJobSchedule[] {
+  return Object.freeze(
+    names.flatMap((name) => {
+      const configured = intervals[NATIVE_JOBS[name].intervalKey];
+      if (!configured) return [];
+      const intervalMs = Math.max(1, Math.floor(configured));
+      if (!validNativeJobInterval(intervalMs))
+        throw new Error(`${NATIVE_JOBS[name].intervalKey} must be at most ${MAX_INTERVAL_MS} for a native job.`);
+      return [Object.freeze({ name, intervalMs })];
+    }),
+  );
+}

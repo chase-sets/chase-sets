@@ -2762,7 +2762,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_projection_runner::postgres::job::Job;
     assert!(jobs::registry_valid());
     assert_eq!(
-        jobs::JOBS.iter().map(|j| (j.name(), j.verb)).collect::<Vec<_>>(),
+        jobs::JOBS
+            .iter()
+            .map(|j| (j.name(), j.verb))
+            .collect::<Vec<_>>(),
         [
             (
                 <sweeps::Restores as Job>::SCHEDULE.name,

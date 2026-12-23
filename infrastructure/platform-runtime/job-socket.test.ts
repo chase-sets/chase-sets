@@ -1,0 +1,137 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createScheduledRunnerDueProbe } from "./control-plane";
+import { createJobSocket, jobHostFingerprint } from "./worker";
+
+const JOB = "marketplace.seller-availability-restore-sweep";
+const named = (name: string) => ({
+  database: name + "_db",
+  schema: name,
+  role: name + "_role",
+  server: "localhost:5433",
+});
+const databases = {
+  discovery: named("discovery"),
+  control: named("control"),
+  marketplace: named("marketplace"),
+};
+const input = { build: "build-1", job: JOB, targetContextName: "marketplace", intervalMs: 60_000, databases };
+// Byte for byte the line the native host attests for these bindings (its job fingerprint test).
+const LINE =
+  "fingerprint v1 build=build-1 job=marketplace.seller-availability-restore-sweep " +
+  "target=marketplace lease=job:marketplace.seller-availability-restore-sweep " +
+  "interval=60000 marketplace=marketplace_db.marketplace.marketplace_role@localhost:5433 " +
+  "control=control_db.control.control_role@localhost:5433\n";
+
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+async function host(reply: (line: string) => string | undefined) {
+  const root = await mkdtemp(join(tmpdir(), "job-socket-"));
+  cleanups.push(() => rm(root, { recursive: true, force: true }));
+  const path = process.platform === "win32" ? `\\\\.\\pipe\\chase-sets-test-${process.pid}-${Date.now()}` : join(root, "job.sock");
+  const lines: string[] = [];
+  const server = net.createServer({ allowHalfOpen: true }, (socket) => {
+    let line = "";
+    socket.on("error", () => {});
+    socket.on("data", (chunk) => {
+      line += chunk.toString("latin1");
+      if (!line.endsWith("\n")) return;
+      lines.push(line);
+      const answer = reply(line);
+      if (answer !== undefined) socket.end(answer);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(path, resolve));
+  cleanups.push(() => new Promise((resolve) => server.close(() => resolve())));
+  return { path, lines };
+}
+
+describe("scheduled job sockets", () => {
+  it("attests a job's build, context, lease, interval and databases as the native host does", () => {
+    expect(jobHostFingerprint(input)).toBe(LINE);
+    expect(jobHostFingerprint({ ...input, intervalMs: 1 })).toBe(LINE.replace("interval=60000", "interval=1"));
+    for (const bad of [
+      { build: "not a build" },
+      { job: "" },
+      { job: "Marketplace.sweep" },
+      { job: "marketplace sweep" },
+      { targetContextName: "control" },
+      { targetContextName: "ordering" },
+      { targetContextName: "toString" },
+      { intervalMs: 0 },
+      { intervalMs: 1.5 },
+      { intervalMs: 2 ** 31 },
+      { databases: { ...databases, marketplace: { ...named("marketplace"), role: "pg_monitor" } } },
+      { databases: { ...databases, control: { ...named("control"), server: "localhost" } } },
+    ])
+      expect(() => jobHostFingerprint({ ...input, ...bad }), JSON.stringify(bad)).toThrow("unavailable");
+  });
+
+  it("asks for a fingerprint and for a run against exactly that fingerprint", async () => {
+    const { path, lines } = await host((line) => (line === "fingerprint\n" ? LINE : "ran 3 2 1\n"));
+    const socket = createJobSocket(() => path, JOB);
+    const signal = new AbortController().signal;
+    await expect(socket.attest(signal)).resolves.toBe(LINE);
+    await expect(socket.run(LINE, signal)).resolves.toEqual({ kind: "ran", due: 3, ran: 2, acted: 1 });
+    expect(lines).toEqual(["fingerprint\n", `${JOB}.run ${LINE}`]);
+    await expect(socket.run("fingerprint v2 x\n", signal)).rejects.toThrow("unavailable");
+    expect(lines).toHaveLength(2);
+    expect(() => createJobSocket(path, "not a job")).toThrow("unavailable");
+  });
+
+  it("accepts only a reply the host can give", async () => {
+    let reply = "";
+    const { path } = await host(() => reply);
+    const socket = createJobSocket(path, JOB);
+    const run = (text: string) => {
+      reply = text;
+      return socket.run(LINE, new AbortController().signal);
+    };
+    for (const kind of ["not-due", "contended", "failed"]) await expect(run(kind + "\n")).resolves.toEqual({ kind });
+    await expect(run("ran 0 0 0\n")).resolves.toEqual({ kind: "ran", due: 0, ran: 0, acted: 0 });
+    for (const bad of [
+      "",
+      "ran 1 1 1",
+      "ran 1 2 0\n",
+      "ran 2 1 2\n",
+      "ran 01 1 1\n",
+      "ran 1 1\n",
+      "ran -1 0 0\n",
+      "applied native-job 1 1 1\n",
+      "contended\nfailed\n",
+      "x".repeat(200) + "\n",
+    ])
+      await expect(run(bad), JSON.stringify(bad)).rejects.toThrow("unavailable");
+  });
+
+  it("stops waiting for a run when its signal aborts", async () => {
+    const { path, lines } = await host(() => undefined);
+    const socket = createJobSocket(path, JOB);
+    const abort = new AbortController();
+    const running = socket.run(LINE, abort.signal);
+    await vi.waitFor(() => expect(lines).toHaveLength(1));
+    // One request at a time on a job's socket.
+    await expect(socket.run(LINE, new AbortController().signal)).rejects.toThrow("unavailable");
+    abort.abort();
+    await expect(running).rejects.toThrow("unavailable");
+  });
+
+  it("treats a runner as due unless its next run is still ahead by the database clock", async () => {
+    const query = vi.fn(async () => ({ rows: [] as unknown[] }));
+    const due = createScheduledRunnerDueProbe({ query } as never);
+    // Never enrolled, or its time has come.
+    await expect(due(JOB)).resolves.toBe(true);
+    expect(query).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/FROM platform_scheduled_runners\s+WHERE runner_name = \$1 AND next_run_at > now\(\)/u),
+      [JOB],
+    );
+    query.mockResolvedValueOnce({ rows: [{ "?column?": 1 }] });
+    await expect(due(JOB)).resolves.toBe(false);
+  });
+});
