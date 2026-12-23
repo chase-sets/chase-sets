@@ -4,8 +4,8 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 
-const origin = process.argv[2];
-assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+const [origin, catalog] = process.argv.slice(2);
+for (const url of [origin, catalog]) assert.match(url, /^http:\/\/127\.0\.0\.1:\d+$/);
 const browser = await chromium.launch();
 const errors = [];
 const evidence = createRequire(new URL("../../../infrastructure/playwright-evidence/package.json", import.meta.url));
@@ -78,7 +78,53 @@ async function checkLandingFit(page) {
     words: document.querySelector("main").innerText.trim().split(/\s+/).length,
   }));
   console.log("Landing fit:", new URL(page.url()).search, fit);
-  assert.ok(fit.screens <= 8 && fit.words <= 600, JSON.stringify(fit));
+  // The deployed limit is 8 screens. Live prints and announcements vary, so keep room for them here.
+  assert.ok(fit.screens <= 7.6 && fit.words <= 600, JSON.stringify(fit));
+}
+
+// Catalog's newest art and names replace the examples once promoted, and must not stretch the page.
+async function checkCatalogPrints() {
+  const context = await browser.newContext({
+    baseURL: catalog,
+    isMobile: true,
+    hasTouch: true,
+    serviceWorkers: "block",
+  });
+  const art = fileURLToPath(new URL("../public/static/home/bulbasaur-166.webp", import.meta.url));
+  await context.route("**/*", (route) => {
+    const { origin: from } = new URL(route.request().url());
+    if (from === catalog) return route.continue();
+    return from === "https://assets.chasesets.com" ? route.fulfill({ path: art }) : route.abort();
+  });
+  const page = await context.newPage();
+  page.on("pageerror", (error) => errors.push(error.message));
+  for (const [width, height] of [
+    [390, 664],
+    [375, 667],
+    [320, 640],
+  ]) {
+    await page.setViewportSize({ width, height });
+    for (const path of ["/", "/?intent=buy"]) {
+      // The first visit may draw the examples while the read fills the kept prints.
+      await expect(async () => {
+        await page.goto(path);
+        await expect(page.locator("[data-catalog-prints] a")).toHaveCount(3, { timeout: 500 });
+      }).toPass();
+      const gallery = page.locator("[data-catalog-prints]");
+      const heights = await gallery.locator("img").evaluateAll((all) => all.map((img) => img.clientHeight));
+      assert.equal(new Set(heights).size, 1, "prints share one height: " + heights);
+      const frame = await gallery.boundingBox();
+      const guide = await gallery.getByText("From the catalog").boundingBox();
+      for (const link of await gallery.getByRole("link").all()) {
+        const box = await link.boundingBox();
+        assert(box.y >= guide.y + guide.height, "a print covers the gallery's label");
+        assert(box.y + box.height <= frame.y + frame.height && box.height >= 44, "a print leaves its frame");
+      }
+      if (width > 320) await checkLandingFit(page);
+    }
+    await capture(page, "public-catalog-prints-" + width);
+  }
+  await context.close();
 }
 
 async function checkInvitation(page, width) {
@@ -93,6 +139,11 @@ async function checkInvitation(page, width) {
   await expect(scenario).toBeVisible();
   const bounds = await scenario.boundingBox();
   assert(bounds.x >= 0 && bounds.x + bounds.width <= width, "draft qualifier outside the page");
+  const fees = await page.locator('section[data-section="fee_comparison"] table').evaluate((table) => ({
+    columns: table.querySelectorAll("thead th").length,
+    hidden: table.parentElement.scrollWidth - table.parentElement.clientWidth,
+  }));
+  assert.deepEqual(fees, { columns: 4, hidden: 0 }, "every marketplace is compared without a sideways scroll");
   const theme = await page.locator("html").getAttribute("data-theme");
   for (const section of ["game_roster", "fee_comparison", "final_cta"]) {
     const name = `public-${section}-${theme}-${width}.png`;
@@ -281,6 +332,7 @@ try {
     }
     await page.context().close();
   }
+  await checkCatalogPrints();
   for (const width of [390, 1280, 320, 768]) {
     const page = await open(width);
     const theme = page.getByRole("button", { name: "Appearance", exact: true });

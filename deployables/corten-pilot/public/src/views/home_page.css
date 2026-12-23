@@ -16,6 +16,8 @@
   padding: clamp(1.25rem, 4vw, 3.25rem);
   scroll-margin-top: 5.5rem;
   isolation: isolate;
+  /* The corner glow belongs to this section, not to the page behind it. */
+  overflow: clip;
 }
 .section::before {
   position: absolute;
@@ -28,6 +30,10 @@
   background: radial-gradient(circle, color-mix(in srgb, var(--color-primary) 13%, transparent), transparent 68%);
   content: "";
   pointer-events: none;
+}
+.section[data-section="faq"]::before {
+  /* No panel to hold the glow: clipped here it would show a hard edge on the page. */
+  content: none;
 }
 .section::after {
   position: absolute;
@@ -614,6 +620,7 @@
   top: var(--space-3);
   left: 0;
   width: 100%;
+  margin: 0;
   text-align: center;
   color: color-mix(in srgb, var(--color-spotlight-foreground) 88%, var(--color-warning));
   font: 600 0.75rem/1.35 var(--font-body);
@@ -852,6 +859,7 @@
 }
 .highlight {
   display: grid;
+  align-content: start;
   gap: var(--space-1);
   min-width: 0;
   border-left: 2px solid var(--color-primary);
@@ -1130,6 +1138,7 @@
 
 .section[data-section="open_offers"] .card {
   position: relative;
+  overflow: clip;
   min-height: 14rem;
   padding: clamp(1.25rem, 3vw, 2rem);
   border-color: color-mix(in srgb, var(--color-primary) 24%, var(--color-border));
@@ -1164,12 +1173,12 @@
 }
 .section[data-section="open_offers"] .steps {
   gap: var(--space-2);
-  padding-inline-start: var(--space-2);
+  padding-inline-start: 0.8rem;
 }
 .section[data-section="open_offers"] .step {
   position: relative;
   min-height: 3.5rem;
-  padding: var(--space-2) 0 var(--space-2) var(--space-4);
+  padding: var(--space-2) 0 var(--space-2) var(--space-6);
   border-left: 1px solid color-mix(in srgb, var(--color-border-strong) 72%, transparent);
 }
 .section[data-section="open_offers"] .step:last-child {
@@ -1264,7 +1273,60 @@
     font-size: clamp(1.5rem, 7vw, 2.1rem);
   }
   .section[data-section="open_offers"] .card {
-    min-height: 12rem;
+    min-height: 0;
+  }
+  .section[data-section="game_roster"] .button {
+    min-height: 3.5rem;
+    padding-block: var(--space-2);
+  }
+  /* Catalog art and names vary, so the live prints take about the examples' height. */
+  .gallery {
+    padding: 2.25rem var(--space-3) var(--space-3);
+  }
+  .catalog-print-link {
+    gap: 0.125rem;
+  }
+  .catalog-print-link img:not([hidden]) {
+    height: 7rem;
+    aspect-ratio: auto;
+    margin-bottom: 0.25rem;
+  }
+  .catalog-print-link :is(strong, span) {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+  /* One list with dividers, not a stack of cards. */
+  .shelf {
+    gap: 0;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    background: linear-gradient(112deg, var(--color-surface-3), var(--color-surface) 70%);
+  }
+  .department {
+    padding: var(--space-2) var(--space-3);
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+  .department + .department {
+    border-top: 1px solid var(--color-border);
+  }
+  .department span {
+    margin-top: 0;
+  }
+  /* The point is the comparison: every marketplace stays in view without a sideways scroll. */
+  .section[data-section="fee_comparison"] .table {
+    min-width: 0;
+    font-size: 0.8125rem;
+  }
+  .section[data-section="fee_comparison"] .table th,
+  .section[data-section="fee_comparison"] .table td {
+    padding: var(--space-3) var(--space-2);
+  }
+  .footer-links {
+    font-size: 0.875rem;
   }
 }
 @media (width < 30rem) {
