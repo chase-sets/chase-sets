@@ -99,7 +99,8 @@ The next three behave the same on both sides:
 
 The group's reset is replay-only, as `context.json` declares. A replay re-applies
 every payment and refund fact over the kept rows and, apart from the first case above,
-posts nothing again. It raises only the `revision` of a seller's risk row.
+posts nothing again. The rows end with the values they had, except that the
+`revision` of a seller's risk row goes up.
 
 Most of these tables are UNLOGGED, so a server crash empties them. A replay rebuilds
 them, finds each entry in its wallet and posts nothing.

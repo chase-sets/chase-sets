@@ -397,7 +397,8 @@ impl Wallet {
         Ok(events)
     }
 
-    /// `ReleaseSpendHold`: the first hold with the id is released once.
+    /// `ReleaseSpendHold`: the first hold with the id is released once. A hold may
+    /// have been placed without its payment, and its release then says so too.
     pub fn release(
         &self,
         hold: &str,
@@ -409,10 +410,13 @@ impl Wallet {
         let Some(held) = found.filter(|held| held.active) else {
             return Ok(None);
         };
+        if !(held.payment.is_string() || held.payment.is_null()) {
+            return Err(Stop::Data);
+        }
         let data = json!({
             "accountId": account,
             "holdId": hold,
-            "paymentId": held.payment.as_str().ok_or(Stop::Data)?,
+            "paymentId": held.payment,
             "amount": held.amount,
             "reason": reason,
             "releasedAt": timestamp(at)?,

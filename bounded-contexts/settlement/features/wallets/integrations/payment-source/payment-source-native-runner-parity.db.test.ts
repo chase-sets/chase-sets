@@ -626,11 +626,11 @@ it.skipIf(!config)(
         postedAt: "2026-11-02T10:00:00.000Z",
         ...data,
       });
-      const held = (id: string, amount: string) =>
+      const held = (id: string, amount: string, paymentId: string | null = "pay_" + id) =>
         stored(wallet("buyer"), "settlement.wallet.spend-hold-placed", {
           accountId: "acc_buyer",
           holdId: "hold_balance_credit_pay_" + id,
-          paymentId: "pay_" + id,
+          paymentId,
           amount,
           currencyCode: "usd",
           placedAt: at(1),
@@ -734,7 +734,8 @@ it.skipIf(!config)(
         await stored(wallet("buyer"), "settlement.wallet.ledger-entry-posted", entry("buyer", {}));
         await held("a1", "20.00");
         await held("a3", "10.00");
-        await held("a4", "5.00");
+        // One placed without its payment.
+        await held("a4", "5.00", null);
         await review("1", "a1_1", "a", 5);
         await review("2", "a1_1", "a", 4);
         await review("3", "a1_1", "a", 1, "removed");
