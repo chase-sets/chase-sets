@@ -68,19 +68,33 @@ export async function readOrdersToCheck(
       orderNumber: row.order_reference,
       soldAt: row.record ? new Date(row.record.soldAt).toISOString() : null,
       reasons: [...new Set(row.issues.map((issue) => orderCheckReason(issue.reason, issue.lines)))],
-      items: lines.slice(0, shownItems).map((line) => ({
-        ...(names.get(line.skuId ?? "") ?? { title: null, description: null, inventoryItemId: null }),
-        productId: line.productId,
-        quantity: line.quantity,
-      })),
+      items: lines.slice(0, shownItems).map((line) => {
+        const name = names.get(line.skuId ?? "");
+        const words = [name?.setName, name?.number, name?.condition].filter((word) => word);
+        return {
+          title: name?.title ?? null,
+          description: words.length ? words.join(" · ") : null,
+          inventoryItemId: name?.inventoryItemId ?? null,
+          productId: line.productId,
+          quantity: line.quantity,
+        };
+      }),
       moreItems: Math.max(0, lines.length - shownItems),
     })),
   };
 }
 
-type SkuName = Pick<TcgplayerOrderToCheck["items"][number], "title" | "description" | "inventoryItemId">;
+export type SkuName = Readonly<{
+  title: string | null;
+  setName: string | null;
+  number: string | null;
+  condition: string | null;
+  /** The seller's own words for one particular item, such as a card listed with its photo. */
+  ownTitle: string | null;
+  inventoryItemId: string | null;
+}>;
 /** What each SKU is: the stock it is linked to, or what the seller's own TCGplayer exports call it. */
-async function readSkuNames(
+export async function readSkuNames(
   db: PgQueryable,
   connectionId: string,
   skuIds: readonly string[],
@@ -117,12 +131,14 @@ async function readSkuNames(
         const value = row.reference_columns?.[name];
         return typeof value === "string" && value.trim() ? value.trim() : null;
       };
-      const words = [column("Set Name"), column("Number"), column("Condition")].filter((word) => word !== null);
       return [
         row.sku_id,
         {
           title: column("Product Name") ?? row.item_title,
-          description: words.length ? words.join(" · ") : null,
+          setName: column("Set Name"),
+          number: column("Number"),
+          condition: column("Condition"),
+          ownTitle: column("Title"),
           inventoryItemId: row.inventory_item_id,
         },
       ];
