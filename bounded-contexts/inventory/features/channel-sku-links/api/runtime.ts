@@ -1,6 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
+  isTcgplayerFoilPrinting,
+  tcgplayerSharedFoilProductKey,
+} from "@chase-sets/tcgplayer-market-observations/option-vocabulary";
+import {
   readTcgplayerSkuFacts,
   type TcgplayerSkuFacts,
   type TcgplayerSkuObservation,
@@ -40,6 +44,7 @@ import {
   readMatchedChannelSkuNames,
   readTcgplayerProductIdsForSkus,
   refuseChannelSkuCandidate,
+  reopenFoilChannelSkuLinks,
   setChannelSkuFormAssertion,
   setChannelSkuLinkIgnored,
   writeChannelSkuResolution,
@@ -213,9 +218,25 @@ function writeFor(
 export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLinkDeps) {
   const now = deps.now ?? (() => new Date().toISOString());
 
+  /**
+   * The Catalog Item the SKU's TCGplayer product names. TCGplayer lists a foil under its nonfoil's
+   * product, so a foil SKU means the card's active foil Item when Catalog has one.
+   */
+  async function productReference(facts: TcgplayerSkuFacts) {
+    if (isTcgplayerFoilPrinting(facts.printing)) {
+      const foil = await deps.catalogItems.getExternalCatalogItemReference(
+        "tcgplayer",
+        tcgplayerSharedFoilProductKey(facts.productId),
+      );
+      const item = foil ? await deps.catalogItems.getCatalogItem(foil.catalog_item_id) : null;
+      if (item?.status === "active") return foil;
+    }
+    return deps.catalogItems.getExternalCatalogItemReference("tcgplayer", `product:${facts.productId}`);
+  }
+
   async function catalogTarget(facts: TcgplayerSkuFacts): Promise<ChannelSkuCatalogTarget | null> {
     const exact = await deps.catalogItems.getExternalProductReference("tcgplayer", `sku:${facts.skuId}`);
-    const product = await deps.catalogItems.getExternalCatalogItemReference("tcgplayer", `product:${facts.productId}`);
+    const product = await productReference(facts);
     const catalogItemId = exact?.catalog_item_id ?? product?.catalog_item_id;
     if (!catalogItemId) return null;
     const item = await deps.catalogItems.getCatalogItem(catalogItemId);
@@ -382,7 +403,8 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
   return {
     /**
      * Records the SKUs a channel export listed. New SKUs and SKUs whose row evidence changed are
-     * opened for matching; unchanged ones keep their link, so each is enriched once.
+     * opened for matching; unchanged ones keep their link, so each is enriched once. Foil SKUs
+     * whose foil Item Catalog has added since they were held out are matched again.
      */
     async noteListedSkus(
       input: Readonly<{
@@ -424,6 +446,7 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         if (chunk === null) return { opened, superseded: true };
         opened += chunk;
       }
+      await reopenFoilChannelSkuLinks(deps.db, { accountId: input.accountId, now: at });
       return { opened };
     },
 

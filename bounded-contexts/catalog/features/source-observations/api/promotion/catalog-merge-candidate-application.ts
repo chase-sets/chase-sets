@@ -42,6 +42,7 @@ import {
   type CatalogIntegrationRolloutControlPolicy,
 } from "../governance/catalog-integration-rollout-controls";
 import type { CatalogProviderIntegrationProfileVersionRecord } from "../provider-integration-profiles";
+import { magicCardFinishes, magicNonfoilLabel, type MagicCardFinish } from "../providers/magic-finishes";
 import { createCatalogProviderIntegrationProfileVersionStore } from "../providers/provider-integration-profile-store";
 import {
   catalogProviderProfileVersionsCompete,
@@ -577,23 +578,38 @@ const authoredInkColor: AuthoredFactReader = (snapshot, authors, facts, fieldPro
   return authoredFact(snapshot, scrydex.length > 0 ? scrydex : authored, facts, fieldProvenance, "inkColor");
 };
 
+/** The kinds whose printings or finishes are each their own Catalog Item. */
+const cardVariantKinds: ReadonlySet<string> = new Set(["pokemon-card", "magic-card-print"]);
+
 /**
- * Each Pokemon printing (normal, holofoil, reverse foil) is its own candidate
- * and Catalog Item, but the matcher projects only the variant's key into the
- * identity. Without its label the Items of one card look the same to buyers,
- * and a seller's SKU cannot be matched to one of them.
+ * Each Pokemon printing (normal, holofoil, reverse foil) and Magic finish is
+ * its own candidate and Catalog Item, but the matcher projects only the
+ * variant's key into the identity. Without its label the Items of one card look
+ * the same to buyers, and a seller's SKU cannot be matched to one of them.
  */
 const authoredCardVariant: AuthoredFactReader = (snapshot, authors, facts, fieldProvenance) =>
   authoredFact(
     snapshot,
     authors.flatMap((author) => {
-      const value = author.normalized.kind === "pokemon-card" ? author.normalized.cardVariantLabel.trim() : "";
+      const value = cardVariantLabel(author);
       return value ? [{ author, value }] : [];
     }),
     facts,
     fieldProvenance,
     "cardVariant",
   );
+
+function cardVariantLabel({ normalized, revision }: ItemAuthor): string | undefined {
+  if (normalized.kind === "pokemon-card") return normalized.cardVariantLabel.trim();
+  if (normalized.kind !== "magic-card-print") return undefined;
+  // Revisions recorded before each finish had its own observation call every card "Standard", also a
+  // foil-only one, so the finish is read from the card itself.
+  const payload = revision.sourcePayload as {
+    finish?: MagicCardFinish;
+    card?: { finishes?: readonly string[] };
+  } | null;
+  return (payload?.finish ?? magicCardFinishes(payload?.card?.finishes)[0])?.variant ?? magicNonfoilLabel;
+}
 
 type AuthoredFact = Readonly<{ value: string; provenance: readonly CatalogMergeCandidateFieldProvenance[] }>;
 type AuthoredFactReader = (
@@ -965,7 +981,7 @@ async function backfillAppliedCandidateItem(
   const cardVariantProfile =
     plan.mode === "link-existing" || plansCardVariant(plan)
       ? undefined
-      : profiles.find((profile) => profile.normalizedObservationMapping.kind === "pokemon-card");
+      : profiles.find((profile) => cardVariantKinds.has(profile.normalizedObservationMapping.kind));
   const correctable = correctableFields(snapshot, plan, loaded.resolvedConflicts);
   const scopeReference = scopeReferenceCorrection(snapshot, plan, loaded.resolvedConflicts);
   if (!canSupplyPicture && !fallback && !cardVariantProfile && correctable.length === 0 && !scopeReference) return null;
@@ -1599,7 +1615,7 @@ function candidateCatalogMapping(
     .filter(
       ({ factKey }) =>
         (factKey !== "productForm" || "sealedProductForm" in primary.normalized) &&
-        (factKey !== "cardVariant" || primary.normalized.kind === "pokemon-card"),
+        (factKey !== "cardVariant" || cardVariantKinds.has(primary.normalized.kind)),
     )
     .flatMap(({ fieldPath, fieldIdKey, valueKind, factKey, required }) => {
       // Optional fields such as ink color exist only on the profiles that declare them.

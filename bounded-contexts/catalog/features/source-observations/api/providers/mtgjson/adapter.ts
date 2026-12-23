@@ -1,5 +1,6 @@
 import { catalogFixtureTransports, catalogProductionTransport } from "../catalog-fixture-transports";
 import { sendCatalogProviderRequest } from "../provider-send-admission";
+import { magicCardFinishes, type MagicCardFinish } from "../magic-finishes";
 import { createHash } from "node:crypto";
 
 import { t } from "../../../ui/localization/translator";
@@ -41,6 +42,8 @@ export type MtgjsonProviderPayload =
       meta: MtgjsonMeta;
       set: MtgjsonSetSummary;
       card: MtgjsonCardData;
+      /** The foil finish this print is; absent for the nonfoil. */
+      finish?: MagicCardFinish;
       sourceUrl: string;
     }>
   | Readonly<{
@@ -225,47 +228,37 @@ function createMtgjsonAdapter(options: MtgjsonProviderAdapterOptions = {}): Prov
         return;
       }
 
-      if (plan.scope.scopeKey === "set") {
-        const cards = set.cards ?? [];
-        for (let index = 0; index < cards.length; index += 1) {
-          const card = cards[index] ?? {};
+      const selectedCard = plan.scope.scopeKey === "set" ? null : findMtgjsonCard(set.cards ?? [], plan.scope.values);
+      if (plan.scope.scopeKey !== "set" && !selectedCard) {
+        throw new Error(`MTGJSON set '${setCode}' did not include the requested card payload.`);
+      }
+      const cards = selectedCard ? [selectedCard] : (set.cards ?? []);
+      for (const [index, card] of cards.entries()) {
+        const cardKey = `card:${card.uuid ?? `${normalizeSetCode(set.code ?? setCode)}:${card.number ?? card.name ?? "unknown"}`}`;
+        for (const finish of magicCardFinishes(card.finishes)) {
           yield mtgjsonEnvelope({
             unitKey: plan.unitKey,
-            externalKey: `card:${card.uuid ?? `${normalizeSetCode(set.code ?? setCode)}:${card.number ?? card.name ?? "unknown"}`}`,
-            payload: { kind: "single-card", meta: response.meta ?? {}, set: setSummary, card, sourceUrl },
+            externalKey: finish ? `${cardKey}:${finish.key}` : cardKey,
+            payload: {
+              kind: "single-card",
+              meta: response.meta ?? {},
+              set: setSummary,
+              card,
+              ...(finish ? { finish } : {}),
+              sourceUrl,
+            },
             sourceUrl,
             sourceUpdatedAt: response.meta?.date ?? set.releaseDate,
             fetchedAt,
           });
-          await fetchOptions?.onProgress?.({
-            phase: "fetching",
-            completed: index + 1,
-            total: cards.length,
-            currentLabel: card.name ?? card.uuid ?? null,
-          });
         }
-        return;
+        await fetchOptions?.onProgress?.({
+          phase: "fetching",
+          completed: index + 1,
+          total: cards.length,
+          currentLabel: card.name ?? card.uuid ?? null,
+        });
       }
-
-      const card = findMtgjsonCard(set.cards ?? [], plan.scope.values);
-      if (!card) {
-        throw new Error(`MTGJSON set '${setCode}' did not include the requested card payload.`);
-      }
-
-      yield mtgjsonEnvelope({
-        unitKey: plan.unitKey,
-        externalKey: `card:${card.uuid ?? `${normalizeSetCode(set.code ?? setCode)}:${card.number ?? card.name ?? "unknown"}`}`,
-        payload: { kind: "single-card", meta: response.meta ?? {}, set: setSummary, card, sourceUrl },
-        sourceUrl,
-        sourceUpdatedAt: response.meta?.date ?? set.releaseDate,
-        fetchedAt,
-      });
-      await fetchOptions?.onProgress?.({
-        phase: "fetching",
-        completed: 1,
-        total: 1,
-        currentLabel: card.name ?? card.uuid ?? null,
-      });
     },
     async getCredentialReadiness() {
       return mtgjsonUnitKeys().map((unitKey) =>

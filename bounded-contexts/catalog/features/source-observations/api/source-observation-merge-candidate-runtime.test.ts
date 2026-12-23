@@ -1381,6 +1381,7 @@ describe("source observation merge candidate repeat-import re-keying (#12660)", 
       ...row,
       sync_run_id: "job_sync_2",
       source_record_hash: `${row.observation_id}-corrected-hash`,
+      source_mapping_fingerprint: "corrected-mapping",
       normalized: { ...pokemonFacts(row), name: "Charizard ex (corrected)" },
     }));
     harness.rows.splice(0, harness.rows.length, ...corrected);
