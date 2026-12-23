@@ -159,7 +159,13 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
         GRANT SELECT ON inventory_storage_locations TO fulfillment_order_observation_inventory_reader`);
   // Fulfillment's full schema, its event store among it: the handler reads and
   // appends to record streams there, and writes the record's row.
-  for (const target of [native, inc]) await target.query(composeModuleSchemaSql(fulfillment));
+  for (const target of [native, inc]) {
+    await target.query(composeModuleSchemaSql(fulfillment));
+    // Bootstrap adds the pick summary through a migration.
+    await target.query(
+      "ALTER TABLE fulfillment_channel_fulfillment_record_tenant_resolutions ADD COLUMN IF NOT EXISTS pick_summary jsonb",
+    );
+  }
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
   await source.query(
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO fulfillment_order_observation_source_reader",
