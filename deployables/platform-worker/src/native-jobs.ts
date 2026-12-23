@@ -59,6 +59,11 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "settlement",
     intervalKey: "settlementAccountLinkageCloserIntervalMs",
   }),
+  // Platform Operations: resolves, reminds, escalates, closes and releases the support requests whose time has come.
+  "platform-operations.support-request-deadline-sweep": Object.freeze({
+    targetContextName: "platform-operations",
+    intervalKey: "supportRequestDeadlineSweepIntervalMs",
+  }),
 } as const);
 
 export type NativeJobName = keyof typeof NATIVE_JOBS;

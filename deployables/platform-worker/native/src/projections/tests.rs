@@ -2833,6 +2833,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
     use chase_sets_projection_runner::postgres::job::Job;
     use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
+    use chase_sets_support_request_page_runner::postgres::deadlines as support;
     assert!(jobs::registry_valid());
     assert_eq!(
         jobs::JOBS
@@ -2875,6 +2876,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <wallets::AccountLinkage as Job>::SCHEDULE.name,
                 "settlement.account-linkage-closer.run"
+            ),
+            (
+                <support::Deadlines as Job>::SCHEDULE.name,
+                "platform-operations.support-request-deadline-sweep.run"
             ),
         ]
     );

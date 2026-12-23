@@ -107,6 +107,7 @@ describe("native scheduled jobs", () => {
       spendHoldSweepIntervalMs: null,
       sellerFundsReleaseIntervalMs: null,
       settlementAccountLinkageCloserIntervalMs: null,
+      supportRequestDeadlineSweepIntervalMs: null,
     };
     expect(nativeJobSchedules([RESTORES, STARTS], intervals)).toEqual([{ name: RESTORES, intervalMs: 60_000 }]);
     const at = (interval: number) =>

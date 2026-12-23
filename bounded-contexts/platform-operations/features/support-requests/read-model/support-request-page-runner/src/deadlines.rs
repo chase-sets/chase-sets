@@ -1,0 +1,639 @@
+//! `sweepSupportRequestDeadlines`: what each case whose time has come gets, as
+//! the domain decides it again from the case's own stream
+//! (`evolveSupportRequest` and `decideSupportRequest` in `domain.ts`).
+use crate::remedy::auto_close;
+use crate::resolution::normalize;
+use crate::value::{Js, NULL, is, list, member, nullish, object, same, truthy};
+use crate::{
+    AFFECTED, CANCELLED, CLOSED, ESCALATED, EVENT_TYPES, EVIDENCE, OFFER_ACCEPTED, OFFER_DECLINED,
+    OPENED, REMEDY_AUTHORIZED, REMEDY_COMPLETED, RESOLVED, RESPONSE, RESPONSE_REMINDER,
+    RETURN_DELIVERED, RETURN_DISPUTED, RETURN_RELEASED, REVIEW_REMINDER, Stop,
+};
+use chase_sets_projection_runner::{Fact, js, time};
+use serde_json::{Value, json};
+
+#[cfg(test)]
+mod tests;
+
+/// The facts of a case that its page has no handler for.
+const UNPAGED: [&str; 2] = [
+    "platform-operations.csat-outcome-fact.v1",
+    "support.support-request.participant-attempt-recorded",
+];
+const WAITING_ON_SELLER: &str = "waiting-on-seller";
+const READY: &str = "ready-for-support";
+const AWAITING_INSPECTION: &str = "awaiting-return-inspection";
+const RETURN_FOR_REFUND: &str = "return-for-refund";
+/// `returnFlowPolicy.highValueReviewThresholdAmount`.
+const HIGH_VALUE_CENTS: i64 = 25_000;
+/// `MONEY_AMOUNT_MAX_CENTS`.
+const MAX_CENTS: i64 = 999_999_999_999;
+
+/// What the sweep reads of a flow in `supportFlowCatalog`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Flow {
+    pub name: &'static str,
+    /// `defaultResolution`.
+    pub default: &'static str,
+    /// `autoResolvesOnSellerSilence`.
+    pub resolves: bool,
+    /// `allowedResolutions`.
+    pub allowed: &'static [&'static str],
+}
+
+const fn flow(
+    name: &'static str,
+    default: &'static str,
+    resolves: bool,
+    allowed: &'static [&'static str],
+) -> Flow {
+    Flow {
+        name,
+        default,
+        resolves,
+        allowed,
+    }
+}
+
+pub const FLOWS: [Flow; 12] = [
+    flow(
+        "product-not-received",
+        "full-refund",
+        true,
+        &["full-refund", "replacement", "no-action", "support-reviewed"],
+    ),
+    flow(
+        "product-not-as-described",
+        RETURN_FOR_REFUND,
+        true,
+        &[
+            RETURN_FOR_REFUND,
+            "partial-refund",
+            "replacement",
+            "no-action",
+            "support-reviewed",
+        ],
+    ),
+    flow(
+        "product-damaged",
+        RETURN_FOR_REFUND,
+        true,
+        &[
+            "full-refund",
+            "partial-refund",
+            RETURN_FOR_REFUND,
+            "replacement",
+            "support-reviewed",
+        ],
+    ),
+    flow(
+        "wrong-product-received",
+        "replacement",
+        true,
+        &[
+            "full-refund",
+            RETURN_FOR_REFUND,
+            "replacement",
+            "support-reviewed",
+        ],
+    ),
+    flow(
+        "missing-products",
+        "partial-refund",
+        false,
+        &[
+            "partial-refund",
+            "replacement",
+            "full-refund",
+            "support-reviewed",
+        ],
+    ),
+    flow(
+        "authenticity-concern",
+        "support-reviewed",
+        false,
+        &[
+            RETURN_FOR_REFUND,
+            "full-refund",
+            "no-action",
+            "support-reviewed",
+        ],
+    ),
+    flow(
+        "return-request",
+        RETURN_FOR_REFUND,
+        true,
+        &[
+            RETURN_FOR_REFUND,
+            "partial-refund",
+            "no-action",
+            "support-reviewed",
+        ],
+    ),
+    flow(
+        "buyer-cancel-request",
+        "cancel-order",
+        true,
+        &["cancel-order", "no-action", "support-reviewed"],
+    ),
+    flow(
+        "seller-cannot-fulfill",
+        "full-refund",
+        false,
+        &["cancel-order", "full-refund", "support-reviewed"],
+    ),
+    flow(
+        "refund-status",
+        "support-reviewed",
+        false,
+        &["support-reviewed", "no-action"],
+    ),
+    flow(
+        "shipping-label-or-tracking",
+        "support-reviewed",
+        false,
+        &["support-reviewed", "no-action"],
+    ),
+    flow(
+        "payment-problem",
+        "support-reviewed",
+        false,
+        &["support-reviewed", "no-action", "full-refund"],
+    ),
+];
+
+fn flow_of(name: &str) -> Option<&'static Flow> {
+    FLOWS.iter().find(|flow| flow.name == name)
+}
+
+/// Why a command appends nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Halt {
+    /// `SupportDomainError`: the case has moved on since its page was read, and
+    /// the sweep passes over it.
+    Refused,
+    /// Any other throw, or a stored fact this port does not read. It ends the
+    /// pass.
+    Stop(Stop),
+}
+
+impl From<Stop> for Halt {
+    fn from(stop: Stop) -> Self {
+        Self::Stop(stop)
+    }
+}
+
+fn check(holds: bool) -> Result<(), Halt> {
+    if holds { Ok(()) } else { Err(Halt::Refused) }
+}
+
+/// `value === null`: an undefined one is not.
+fn null(value: Js<'_>) -> bool {
+    value == Some(NULL)
+}
+
+/// The members of the folded case the sweep's commands read.
+#[derive(Clone, Debug)]
+struct Case<'a> {
+    id: Js<'a>,
+    order: Js<'a>,
+    total: Js<'a>,
+    buyer: Js<'a>,
+    seller: Js<'a>,
+    flow: Js<'a>,
+    status: &'a str,
+    seller_due: Js<'a>,
+    review_due: Js<'a>,
+    lines: Js<'a>,
+    checklist: Js<'a>,
+    escalated_at: Js<'a>,
+    response_reminded: Js<'a>,
+    review_reminded: Js<'a>,
+    gate: &'a str,
+    release_due: Js<'a>,
+    /// The remedy's id and whether it is completed. A fact or a waiver never
+    /// changes that: only `remedy-completed.v1` completes one.
+    remedy: Option<(Js<'a>, bool)>,
+}
+
+const EMPTY: &Value = &Value::Array(Vec::new());
+
+impl<'a> Case<'a> {
+    /// `initialSupportRequestState`.
+    fn new() -> Self {
+        let null = Some(NULL);
+        Self {
+            id: null,
+            order: null,
+            total: null,
+            buyer: null,
+            seller: null,
+            flow: null,
+            status: "",
+            seller_due: null,
+            review_due: null,
+            lines: Some(EMPTY),
+            checklist: Some(EMPTY),
+            escalated_at: null,
+            response_reminded: null,
+            review_reminded: null,
+            gate: "",
+            release_due: null,
+            remedy: None,
+        }
+    }
+
+    fn fold(history: &'a [Fact]) -> Result<Self, Halt> {
+        let mut case = Self::new();
+        for fact in history {
+            case.evolve(fact)?;
+        }
+        Ok(case)
+    }
+
+    /// `evolveSupportRequest`.
+    fn evolve(&mut self, fact: &'a Fact) -> Result<(), Halt> {
+        if !fact.payload.is_object() {
+            return Err(Stop::Data.into());
+        }
+        let of = |name: &str| fact.payload.get(name);
+        // Only ever compared with the statuses a case can have.
+        let status = || of("status").and_then(Value::as_str).unwrap_or("");
+        match fact.kind.as_str() {
+            OPENED => {
+                *self = Self {
+                    id: of("supportRequestId"),
+                    order: of("orderId"),
+                    total: of("orderTotalAmount"),
+                    buyer: of("buyerAccountId"),
+                    seller: of("sellerAccountId"),
+                    flow: of("flowType"),
+                    status: status(),
+                    seller_due: of("sellerResponseDueAt"),
+                    review_due: of("supportReviewDueAt"),
+                    checklist: of("checklist"),
+                    ..Self::new()
+                }
+            }
+            AFFECTED => self.lines = of("affectedLineItems"),
+            EVIDENCE => {
+                self.status = status();
+                self.checklist = of("updatedChecklist");
+            }
+            RESPONSE | OFFER_DECLINED => self.status = status(),
+            OFFER_ACCEPTED => {
+                if !nullish(of("status")) {
+                    self.status = status();
+                }
+            }
+            ESCALATED => {
+                self.status = READY;
+                self.escalated_at = of("escalatedAt");
+            }
+            RESOLVED => {
+                // A finding its own rules refuse is a domain error too.
+                let kept =
+                    normalize(of("resolution"), of("flowType")).map_err(|stop| match stop {
+                        Stop::Poison => Halt::Refused,
+                        stop => Halt::Stop(stop),
+                    })?;
+                self.status = "resolved";
+                self.gate = if is(kept.get("resolutionType"), RETURN_FOR_REFUND) {
+                    "awaiting-return-delivery"
+                } else {
+                    ""
+                };
+            }
+            CLOSED => self.status = "closed",
+            CANCELLED => self.status = "cancelled",
+            RESPONSE_REMINDER => self.response_reminded = of("remindedAt"),
+            REVIEW_REMINDER => self.review_reminded = of("remindedAt"),
+            RETURN_DELIVERED => {
+                self.gate = AWAITING_INSPECTION;
+                self.release_due = of("returnRefundReleaseDueAt");
+            }
+            RETURN_DISPUTED => self.gate = "return-condition-disputed",
+            RETURN_RELEASED => self.gate = "return-refund-released",
+            REMEDY_AUTHORIZED => self.remedy = Some((of("remedyId"), false)),
+            REMEDY_COMPLETED => {
+                if let Some((id, completed)) = &mut self.remedy {
+                    *completed |= same(*id, of("remedyId"));
+                }
+            }
+            // `assertNever` throws a domain error.
+            kind => check(EVENT_TYPES.contains(&kind) || UNPAGED.contains(&kind))?,
+        }
+        Ok(())
+    }
+
+    fn opened(&self) -> Result<(), Halt> {
+        check(!null(self.id))
+    }
+
+    fn flow(&self) -> Result<&'static Flow, Halt> {
+        self.flow
+            .and_then(Value::as_str)
+            .and_then(flow_of)
+            .ok_or(Halt::Refused)
+    }
+
+    /// `EscalateSupportRequest`.
+    fn escalate(&self, reason: &str, now: &str) -> Result<Option<Event>, Halt> {
+        self.opened()?;
+        check(!["resolved", "closed", "cancelled"].contains(&self.status))?;
+        if self.status == READY {
+            return Ok(None);
+        }
+        let payload = object(&[
+            ("supportRequestId", self.id),
+            ("escalatedAt", Some(&json!(now))),
+            ("reason", Some(&json!(reason))),
+            ("escalatedByAccountId", Some(NULL)),
+            ("escalatedByRole", Some(NULL)),
+        ]);
+        Ok(Some((ESCALATED, payload)))
+    }
+
+    /// `ResolveSupportRequest` to a flow's default, by nobody. A case that is
+    /// already resolved is refused: the incumbent's command does nothing for the
+    /// same decision, and both then leave the case as it is.
+    fn resolve(&self, flow: &Flow, hours: i64, now: &str) -> Result<Event, Halt> {
+        self.opened()?;
+        check(!["closed", "cancelled"].contains(&self.status))?;
+        let own = self.flow()?;
+        check(own.allowed.contains(&flow.default))?;
+        check(null(self.escalated_at))?;
+        let refunds = ["full-refund", "partial-refund", RETURN_FOR_REFUND].contains(&flow.default);
+        if own.name == "return-request" && refunds {
+            for item in list(self.checklist)? {
+                let required = truthy(member(Some(item), "required")?);
+                check(!required || !null(member(Some(item), "satisfiedAt")?))?;
+            }
+            check(null(self.total) || signed_cents(self.total)? < HIGH_VALUE_CENTS)?;
+        }
+        let sum = self.affected()?;
+        let refund = match &sum {
+            _ if !refunds => Some(NULL),
+            Some(sum) => Some(sum),
+            None => self.total,
+        };
+        // The finding's reason belongs to the flow the page names.
+        check(own.name == flow.name)?;
+        check(self.status != "resolved")?;
+        let (responsibility, reference, reason) = match flow.name {
+            "buyer-cancel-request" => (
+                "buyer",
+                "support-policy.buyer-cancellation-seller-silence.v1",
+                "buyer-requested-cancellation",
+            ),
+            _ => (
+                "undetermined",
+                "support-policy.seller-response-deadline.v1",
+                "seller-response-deadline-expired",
+            ),
+        };
+        let resolution = object(&[
+            ("resolutionType", Some(&json!(flow.default))),
+            (
+                "summary",
+                Some(&json!(format!(
+                    "Automatically resolved: the seller did not respond within the {hours}-hour support window."
+                ))),
+            ),
+            ("refundAmount", refund),
+            ("resolvedByAccountId", Some(NULL)),
+            ("resolvedByRole", Some(NULL)),
+            ("resolvedAt", Some(&json!(now))),
+            ("responsibility", Some(&json!(responsibility))),
+            (
+                "evidenceBasis",
+                Some(&json!({ "type": "deterministic-policy", "reference": reference })),
+            ),
+            (
+                "responsibilityReasonCode",
+                Some(&json!(format!("{}.{reason}", flow.name))),
+            ),
+        ]);
+        let payload = object(&[
+            ("supportRequestId", self.id),
+            ("orderId", self.order),
+            ("buyerAccountId", self.buyer),
+            ("sellerAccountId", self.seller),
+            ("flowType", self.flow),
+            ("resolution", Some(&resolution)),
+            ("autoCloseDueAt", Some(&json!(auto_close(Some(&json!(now)))?))),
+        ]);
+        Ok((RESOLVED, payload))
+    }
+
+    /// `selectAffectedLineItems` of every line: their total, or None of a case
+    /// without lines.
+    fn affected(&self) -> Result<Option<Value>, Halt> {
+        let lines = list(self.lines)?;
+        if lines.is_empty() {
+            return Ok(None);
+        }
+        for (at, line) in lines.iter().enumerate() {
+            let id = member(Some(line), "lineId")?;
+            for other in &lines[..at] {
+                check(!same(member(Some(other), "lineId")?, id))?;
+            }
+        }
+        let mut currencies = Vec::new();
+        for line in lines {
+            let Some(Value::String(code)) = member(Some(line), "currencyCode")? else {
+                return Err(Stop::Poison.into());
+            };
+            let code = js::trim(code).to_lowercase();
+            check(code.len() == 3 && code.bytes().all(|b| b.is_ascii_lowercase()))?;
+            currencies.push(code);
+        }
+        check(currencies.iter().all(|code| *code == currencies[0]))?;
+        let mut sum = 0;
+        for line in lines {
+            sum += line
+                .get("amount")
+                .and_then(Value::as_str)
+                .and_then(cents)
+                .ok_or(Stop::Poison)?;
+        }
+        if sum > MAX_CENTS {
+            return Err(Stop::Poison.into());
+        }
+        Ok(Some(json!(format!("{}.{:02}", sum / 100, sum % 100))))
+    }
+
+    /// `EmitSupportResponseReminder`.
+    fn remind_seller(&self, now: &str) -> Result<Event, Halt> {
+        self.opened()?;
+        check(self.status == WAITING_ON_SELLER)?;
+        check(!null(self.seller_due) && null(self.response_reminded))?;
+        let flow = self.flow()?;
+        let outcome = if flow.resolves {
+            json!({ "type": "automatic-resolution", "resolutionType": flow.default })
+        } else {
+            json!({ "type": "support-review" })
+        };
+        let payload = object(&[
+            ("supportRequestId", self.id),
+            ("remindedAt", Some(&json!(now))),
+            ("actingRole", Some(&json!("seller"))),
+            ("dueAt", self.seller_due),
+            ("deadlineOutcome", Some(&outcome)),
+        ]);
+        Ok((RESPONSE_REMINDER, payload))
+    }
+
+    /// `EmitSupportReviewReminder`.
+    fn remind_support(&self, now: &str) -> Result<Event, Halt> {
+        self.opened()?;
+        check(self.status == READY)?;
+        check(!null(self.review_due) && null(self.review_reminded))?;
+        let payload = object(&[
+            ("supportRequestId", self.id),
+            ("remindedAt", Some(&json!(now))),
+            ("dueAt", self.review_due),
+        ]);
+        Ok((REVIEW_REMINDER, payload))
+    }
+
+    /// `CloseSupportRequest`. A closed case is refused where the incumbent does
+    /// nothing, which leaves it alike.
+    fn close(&self, now: &str) -> Result<Event, Halt> {
+        self.opened()?;
+        check(self.status == "resolved")?;
+        check(self.remedy.is_none_or(|(_, completed)| completed))?;
+        let payload = object(&[
+            ("supportRequestId", self.id),
+            ("orderId", self.order),
+            ("closedAt", Some(&json!(now))),
+        ]);
+        Ok((CLOSED, payload))
+    }
+
+    /// `ReleaseReturnRefund` by nobody. Times compare as text.
+    fn release(&self, now: &str) -> Result<Event, Halt> {
+        self.opened()?;
+        check(self.gate == AWAITING_INSPECTION)?;
+        let due = self.release_due.and_then(Value::as_str);
+        check(due.is_some_and(|due| now >= due))?;
+        let payload = object(&[
+            ("supportRequestId", self.id),
+            ("orderId", self.order),
+            ("releasedAt", Some(&json!(now))),
+            ("releasedByAccountId", Some(NULL)),
+            ("releasedByRole", Some(NULL)),
+        ]);
+        Ok((RETURN_RELEASED, payload))
+    }
+}
+
+/// `tryMoneyToCents`.
+fn cents(text: &str) -> Option<i64> {
+    let text = js::trim(text);
+    let (whole, fraction) = text.split_once('.').map_or((text, None), |(w, f)| (w, Some(f)));
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(whole) || fraction.is_some_and(|f| !digits(f) || f.len() > 2) {
+        return None;
+    }
+    // More digits than the largest amount has are above it.
+    let whole = whole.trim_start_matches('0');
+    if whole.len() > 10 {
+        return None;
+    }
+    format!("0{whole}{:0<2}", fraction.unwrap_or("")).parse().ok()
+}
+
+/// `signedMoneyToCents`, which throws a plain error.
+fn signed_cents(value: Js<'_>) -> Result<i64, Stop> {
+    let text = value.and_then(Value::as_str).map(js::trim);
+    let text = text.ok_or(Stop::Poison)?;
+    match text.strip_prefix('-') {
+        // `-` takes no space after it.
+        Some(rest) if js::trim(rest) == rest => cents(rest).map(|cents| -cents),
+        Some(_) => None,
+        None => cents(text),
+    }
+    .ok_or(Stop::Poison)
+}
+
+/// An event's type and data.
+pub type Event = (&'static str, Value);
+
+/// What the sweep does with a case it lists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// The seller let the response deadline pass: the flow's default
+    /// resolution, or support's review.
+    Silence {
+        /// The page's `flow_type`.
+        flow: String,
+        /// The support window stamped on the case.
+        hours: i64,
+    },
+    RemindSeller,
+    RemindSupport,
+    Overdue,
+    Close,
+    Release,
+}
+
+/// The whole hours between two times of a page, as `Math.round` has them.
+pub fn hours(opened: &str, due: &str) -> Result<i64, Stop> {
+    const HOUR: i64 = 60 * 60 * 1000;
+    Ok((millis(due)? - millis(opened)? + HOUR / 2).div_euclid(HOUR))
+}
+
+/// Whether `numerator` quarters of the way from `opened` to `due` have passed
+/// (`fractionalPointIso`, which drops the fraction of a millisecond).
+pub fn reached(opened: &str, due: &str, quarters: i64, now: &str) -> Result<bool, Stop> {
+    let (opened, due) = (millis(opened)?, millis(due)?);
+    Ok((opened * 4 + (due - opened) * quarters) / 4 <= millis(now)?)
+}
+
+fn millis(text: &str) -> Result<i64, Stop> {
+    match time::parse(text) {
+        time::Parsed::Ms(ms) => Ok(ms),
+        time::Parsed::NaN | time::Parsed::Unknown => Err(Stop::Time),
+    }
+}
+
+/// What one step appends to the case whose whole stream this is, or None where
+/// the case has moved past it.
+pub fn decide(history: &[Fact], step: &Step, now: &str) -> Result<Option<Event>, Stop> {
+    let decided = Case::fold(history).and_then(|case| match step {
+        Step::Silence { flow, hours } => silence(&case, flow, *hours, now),
+        Step::RemindSeller => case.remind_seller(now).map(Some),
+        Step::RemindSupport => case.remind_support(now).map(Some),
+        Step::Overdue => case.escalate("Support deadline reached.", now),
+        Step::Close => case.close(now).map(Some),
+        Step::Release => case.release(now).map(Some),
+    });
+    match decided {
+        Ok(event) => Ok(event),
+        Err(Halt::Refused) => Ok(None),
+        Err(Halt::Stop(stop)) => Err(stop),
+    }
+}
+
+/// The seller-silence step: the default resolution where the flow has one that
+/// needs no judgement, and support's review where it has none or it is refused.
+fn silence(case: &Case<'_>, flow: &str, hours: i64, now: &str) -> Result<Option<Event>, Halt> {
+    // The sweep reads the page's flow before it guards a case, so an unknown one
+    // ends the pass.
+    let flow = flow_of(js::trim(flow)).ok_or(Stop::Poison)?;
+    if !flow.resolves {
+        return case.escalate(
+            "Support deadline reached; this flow requires support to determine the remedy.",
+            now,
+        );
+    }
+    match case.resolve(flow, hours, now) {
+        Ok(event) => Ok(Some(event)),
+        Err(Halt::Refused) => case.escalate(
+            "Support deadline reached; the default resolution could not be safely applied automatically.",
+            now,
+        ),
+        Err(stop) => Err(stop),
+    }
+}

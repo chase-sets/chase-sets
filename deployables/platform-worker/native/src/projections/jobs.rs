@@ -10,6 +10,7 @@ use chase_sets_projection_runner::postgres::{
     job::{Job, JobPass, Schedule},
 };
 use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
+use chase_sets_support_request_page_runner::postgres::deadlines as support;
 use std::{future::Future, pin::Pin};
 
 pub type Pass<'a> = Pin<Box<dyn Future<Output = Result<JobPass, Error>> + 'a>>;
@@ -52,6 +53,7 @@ jobs! {
     "settlement.spend-hold-sweep" => wallets::run_spend_holds, SpendHolds;
     "settlement.seller-funds-release" => wallets::run_seller_funds, SellerFunds;
     "settlement.account-linkage-closer" => wallets::run_account_linkage, AccountLinkage;
+    "platform-operations.support-request-deadline-sweep" => support::run_deadlines, Deadlines;
 }
 
 /// The environment variable that carries one of a job's settings: its socket
