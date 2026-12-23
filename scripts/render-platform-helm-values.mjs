@@ -219,11 +219,14 @@ export const doksWorkerPickerHostEnv = [
   { name: "BOOTSTRAP_DATABASE_URL_COLLECTIONS", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_COLLECTIONS" },
 ];
 
-// Staging and production also hand Inventory's registered single-source groups to the same host under the
-// same admission. Their passes read and write Inventory on its direct app-role URL in place of Catalog and
-// Discovery. Their read-only censuses came back clean in both environments by 2026-12-20. For a census,
-// storage locations and items come before the groups whose rows reference them.
-export const doksInventoryNativeProjectionGroups = [
+// Staging and production also hand registered shared groups to the same host under the same admission:
+// Inventory's single-source groups and Identity's, each on a direct app-role binding of its own, Catalog's on the
+// Catalog binding the host always has, and Discovery's Google Shopping feed rows (from Catalog into Discovery, both
+// bindings the host always has). Their read-only censuses came back clean in both environments by 2026-12-21. For a
+// census, parents come before the groups whose rows reference them: Inventory's storage locations and items, Catalog's
+// categories, blueprints and components before the admin page groups, and catalog items before product measures. No
+// Identity read model references another group's table.
+export const doksProductionNativeProjectionGroups = [
   "allocation",
   "storage-location",
   "item",
@@ -234,27 +237,6 @@ export const doksInventoryNativeProjectionGroups = [
   "recovered-item",
   "reservation",
   "turnaround",
-];
-export const doksWorkerInventoryHostEnv = [
-  { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksInventoryNativeProjectionGroups.join(",") },
-  { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
-];
-
-// Staging also hands the host Identity's single-source groups on a direct Identity binding, Catalog's
-// single-source groups on the Catalog binding the host always has, and Discovery's Google Shopping feed rows
-// (from Catalog into Discovery, both bindings the host always has). Their read-only censuses came back clean in
-// staging and production on 2026-12-20, and Catalog's reference data, dimension, blueprint, component, display
-// template, alias, admin page, catalog item and product measures groups on 2026-12-21. For a census, parents
-// come before the groups whose rows reference them: Catalog's categories, blueprints and components before the
-// admin page groups, and catalog items before product measures. No Identity read model references another
-// group's table.
-//
-// Then come the single-source groups of Auth and Commercial Terms (from Identity), Collections and Checkout
-// (from their own facts and from Catalog, Inventory, Marketplace and Payments) and Customer Feedback. Their
-// censuses came back clean in staging and production by 2026-12-22. None of their tables references another
-// group's, but the CSAT invitation group reads the policy group's documents, so the policy group comes first.
-export const doksStagingNativeProjectionGroups = [
-  ...doksInventoryNativeProjectionGroups,
   "identity-user",
   "identity-account",
   "membership",
@@ -280,6 +262,23 @@ export const doksStagingNativeProjectionGroups = [
   "catalog-item",
   "measures",
   "feed-row",
+];
+export const doksProductionWorkerNativeGroupsEnv = [
+  { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
+  // The databases the listed groups read or write that no earlier host entry binds.
+  ...["BOOTSTRAP_DATABASE_URL_INVENTORY", "BOOTSTRAP_DATABASE_URL_IDENTITY"].map((name) => ({
+    name,
+    secret: true,
+    secretKey: name,
+  })),
+];
+
+// Staging then hands the host the single-source groups of Auth and Commercial Terms (from Identity), Collections
+// and Checkout (from their own facts and from Catalog, Inventory, Marketplace and Payments) and Customer Feedback.
+// Their censuses came back clean in staging and production by 2026-12-22. None of their tables references another
+// group's, but the CSAT invitation group reads the policy group's documents, so the policy group comes first.
+export const doksStagingNativeProjectionGroups = [
+  ...doksProductionNativeProjectionGroups,
   "auth-user",
   "auth-account",
   "auth-membership",
@@ -305,14 +304,12 @@ export const doksStagingNativeProjectionGroups = [
   "csat-analytics",
 ];
 export const doksStagingWorkerNativeGroupsEnv = [
-  ...doksWorkerInventoryHostEnv.map((entry) =>
+  ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
     entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
       ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") }
       : entry,
   ),
-  // The databases the listed groups read or write that no earlier host entry binds.
   ...[
-    "BOOTSTRAP_DATABASE_URL_IDENTITY",
     "BOOTSTRAP_DATABASE_URL_AUTH",
     "BOOTSTRAP_DATABASE_URL_COMMERCIAL_TERMS",
     "BOOTSTRAP_DATABASE_URL_CHECKOUT",
@@ -544,12 +541,12 @@ export function buildPlatformHelmValues(options = {}) {
   );
   if (options.deploymentEnvironment === "production" || options.deploymentEnvironment === "preview") {
     // Preview releases run category and search only; production also hands the host the picker and
-    // Inventory's single-source groups, as staging does.
+    // its shared groups, as staging does.
     const hostEnv = [
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
       ...(options.deploymentEnvironment === "production"
-        ? [...doksWorkerPickerHostEnv, ...doksWorkerInventoryHostEnv]
+        ? [...doksWorkerPickerHostEnv, ...doksProductionWorkerNativeGroupsEnv]
         : []),
     ];
     components["platform-worker"] = {
