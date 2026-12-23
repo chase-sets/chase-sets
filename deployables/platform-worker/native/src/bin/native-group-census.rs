@@ -79,6 +79,7 @@ const HISTORY: &[(&str, &[&str])] = &[
     ("shipped-outcome", &["fulfillment.channel-package-"]),
     ("order-source", &["fulfillment.shipment-"]),
     ("fraud-hold", &["fulfillment.shipment-"]),
+    ("group-admission", &["fulfillment.shipment-"]),
     // No further context is bound here, so a report without its record fails.
     (
         "channel-order",
