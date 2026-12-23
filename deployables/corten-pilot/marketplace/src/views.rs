@@ -374,13 +374,8 @@ pub const SHIPPING_SETUP: &[Component] = &[
 pub const PAYOUT_SETUP: &[Component] = &[PayoutSetupPage, payout_setup_page::ConnectSurface, payment_page::stripe::COMPONENT];
 /// A buyer's payment, with Stripe's step and the Stripe.js loader it imports, and starting a payment
 /// for the buyer's orders (`/account/payments/new`, no script).
-pub const PAYMENT: &[Component] = &[
-    PaymentPage,
-    payment_page::PaymentEntry,
-    stripe_paper::StripePaper,
-    payment_page::stripe::COMPONENT,
-    PaymentStartPage,
-];
+pub const PAYMENT: &[Component] =
+    &[PaymentPage, payment_page::PaymentEntry, stripe_paper::StripePaper, payment_page::stripe::COMPONENT, PaymentStartPage];
 /// A guest's payment: the same.
 pub const GUEST_PAYMENT: &[Component] = PAYMENT;
 /// Save this order (`/checkout/claim/{id}`): the payment page's stylesheet, which the claim's view
