@@ -155,8 +155,11 @@ describeDb("Source Observation integration scope summaries", () => {
   it("builds the scope index again when an earlier build was cut short", async () => {
     const index = "catalog_source_observations_integration_scope_idx";
     const valid = async () =>
-      (await pool.query<{ indisvalid: boolean }>("SELECT indisvalid FROM pg_index WHERE indexrelid = $1::regclass", [index]))
-        .rows;
+      (
+        await pool.query<{ indisvalid: boolean }>("SELECT indisvalid FROM pg_index WHERE indexrelid = $1::regclass", [
+          index,
+        ])
+      ).rows;
     expect(await valid()).toEqual([{ indisvalid: true }]);
     await recordBeginnersEdition();
     await pool.query(`DROP INDEX ${index}`);
