@@ -62,7 +62,11 @@ fn payload(kind: &str, version: i64) -> Value {
             "formedAt": AT, "stagedMemberOrderVersion": 1, "memberOrderIds": [ORDER, MEMBER],
         }),
         _ => {
-            let at = if kind == DISSOLVED { "dissolvedAt" } else { "removedAt" };
+            let at = if kind == DISSOLVED {
+                "dissolvedAt"
+            } else {
+                "removedAt"
+            };
             return json!({
                 "contractVersion": "order-group-admission/v1", "requestId": "req",
                 "groupId": GROUP, "anchorOrderId": ORDER, "anchorShipmentId": SHIPMENT,
@@ -71,7 +75,10 @@ fn payload(kind: &str, version: i64) -> Value {
             });
         }
     };
-    with(with(identity(), own), json!({ "anchorOrderVersion": version }))
+    with(
+        with(identity(), own),
+        json!({ "anchorOrderVersion": version }),
+    )
 }
 
 fn ordered(version: i64, kind: &str, payload: Value) -> Fact {
@@ -84,7 +91,11 @@ fn prefix(kinds: &[&str]) -> Vec<Fact> {
 }
 
 fn edited(kinds: &[&str], edit: impl Fn(&str, Value) -> Value) -> Vec<Fact> {
-    let mut stream = vec![ordered(1, "ordering.order.created", json!({ "orderId": ORDER }))];
+    let mut stream = vec![ordered(
+        1,
+        "ordering.order.created",
+        json!({ "orderId": ORDER }),
+    )];
     for (kind, version) in kinds.iter().zip(2..) {
         stream.push(ordered(version, kind, edit(kind, payload(kind, version))));
     }
@@ -115,7 +126,12 @@ fn shipment_with(events: &[(&str, Value)]) -> Vec<Fact> {
             } else {
                 payload.clone()
             };
-            fact(format!("fulfillment.shipment-{SHIPMENT}"), version, kind, payload)
+            fact(
+                format!("fulfillment.shipment-{SHIPMENT}"),
+                version,
+                kind,
+                payload,
+            )
         })
         .collect()
 }
@@ -130,7 +146,10 @@ fn committed(version: i64) -> (&'static str, Value) {
 }
 
 fn release(reason: &str) -> (&'static str, Value) {
-    (admission::RELEASED, json!({ "reason": reason, "releasedAt": AT }))
+    (
+        admission::RELEASED,
+        json!({ "reason": reason, "releasedAt": AT }),
+    )
 }
 
 fn refused() -> (&'static str, Value) {
@@ -296,13 +315,24 @@ fn the_rules_are_the_incumbent_text() {
 fn a_fact_passes_its_closed_schema_on_its_anchors_stream() {
     for kind in EVENT_TYPES {
         let good = payload(kind, 3);
-        assert!(Decoded::of(&ordered(3, kind, good.clone())).is_ok(), "{kind}");
+        assert!(
+            Decoded::of(&ordered(3, kind, good.clone())).is_ok(),
+            "{kind}"
+        );
         let members = good.as_object().unwrap().keys().cloned();
         for name in members.collect::<Vec<_>>() {
             let missing = ordered(3, kind, without(good.clone(), &name));
-            assert_eq!(Decoded::of(&missing).err(), Some(Stop::Poison), "{kind} {name}");
+            assert_eq!(
+                Decoded::of(&missing).err(),
+                Some(Stop::Poison),
+                "{kind} {name}"
+            );
             let wrong = ordered(3, kind, with(good.clone(), json!({ name.as_str(): [] })));
-            assert_eq!(Decoded::of(&wrong).err(), Some(Stop::Poison), "{kind} {name}");
+            assert_eq!(
+                Decoded::of(&wrong).err(),
+                Some(Stop::Poison),
+                "{kind} {name}"
+            );
         }
         let more = ordered(3, kind, with(good.clone(), json!({ "extra": 1 })));
         assert_eq!(Decoded::of(&more).err(), Some(Stop::Poison));
@@ -310,7 +340,10 @@ fn a_fact_passes_its_closed_schema_on_its_anchors_stream() {
         assert_eq!(Decoded::of(&later).err(), Some(Stop::Poison));
         let foreign = fact(format!("ordering.order-{MEMBER}"), 3, kind, good);
         assert_eq!(Decoded::of(&foreign).err(), Some(Stop::Poison));
-        assert_eq!(Decoded::of(&ordered(3, kind, json!([]))).err(), Some(Stop::Data));
+        assert_eq!(
+            Decoded::of(&ordered(3, kind, json!([]))).err(),
+            Some(Stop::Data)
+        );
     }
     let other = "ord_01ARYZ6S41TSV4RRFFQ69G5FA3";
     for (kind, change) in [
@@ -324,7 +357,11 @@ fn a_fact_passes_its_closed_schema_on_its_anchors_stream() {
         (MEMBER_REMOVED, json!({ "reason": "aborted" })),
     ] {
         let changed = ordered(3, kind, with(payload(kind, 3), change.clone()));
-        assert_eq!(Decoded::of(&changed).err(), Some(Stop::Poison), "{kind} {change}");
+        assert_eq!(
+            Decoded::of(&changed).err(),
+            Some(Stop::Poison),
+            "{kind} {change}"
+        );
     }
 }
 
@@ -332,7 +369,10 @@ fn a_fact_passes_its_closed_schema_on_its_anchors_stream() {
 fn a_request_is_reserved_or_refused_once() {
     let facts = prefix(&[REQUESTED]);
     let (events, _, _) = decided(&facts, &[]).unwrap();
-    let base = with(identity(), json!({ "shipmentVersion": 2, "reservedAt": AT }));
+    let base = with(
+        identity(),
+        json!({ "shipmentVersion": 2, "reservedAt": AT }),
+    );
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].kind, admission::RESERVED);
     assert_eq!(
@@ -365,7 +405,12 @@ fn a_request_is_reserved_or_refused_once() {
     let cancelled = ("fulfillment.shipment.cancelled", json!({}));
     assert_eq!(of(&[conflict(), cancelled]), "rejected cancelled");
     // An ended request that shares one of the four members with this one.
-    for name in ["requestId", "groupId", "quoteFingerprint", "sourceGeneration"] {
+    for name in [
+        "requestId",
+        "groupId",
+        "quoteFingerprint",
+        "sourceGeneration",
+    ] {
         let shared = with(apart.clone(), json!({ name: identity()[name] }));
         let ended = [
             another(reserved(), shared.clone()),
@@ -398,10 +443,7 @@ fn a_later_fact_catches_the_shipment_up() {
     let aborted = [REQUESTED, ABORTED];
     assert_eq!(of(&aborted, &[]).unwrap(), "reserved,released aborted");
     assert_eq!(of(&aborted, &[reserved()]).unwrap(), "released aborted");
-    assert_eq!(
-        of(&aborted, &[reserved(), release("aborted")]).unwrap(),
-        ""
-    );
+    assert_eq!(of(&aborted, &[reserved(), release("aborted")]).unwrap(), "");
     assert_eq!(of(&aborted, &[refused()]).unwrap(), "");
     assert_eq!(
         of(&aborted, &[packing()]).unwrap(),
@@ -415,7 +457,10 @@ fn a_later_fact_catches_the_shipment_up() {
         of(&dissolved, &[]).unwrap(),
         "reserved,committed,released group-dissolved"
     );
-    assert_eq!(of(&dissolved, &grouped).unwrap(), "released group-dissolved");
+    assert_eq!(
+        of(&dissolved, &grouped).unwrap(),
+        "released group-dissolved"
+    );
     assert_eq!(of(&dissolved, &ended).unwrap(), "");
     // Only checked: the dissolution releases it.
     let removed = prefix(&dissolved[..3]);
@@ -450,7 +495,10 @@ fn a_lineage_that_contradicts_itself_throws() {
         (MEMBER_REMOVED, json!({ "removedOrderId": ORDER })),
         (MEMBER_REMOVED, json!({ "reason": "fraud" })),
         (MEMBER_REMOVED, json!({ "requestId": "other" })),
-        (REQUESTED, json!({ "anchorShipmentId": "shp_01ARYZ6S41TSV4RRFFQ69G5FA9" })),
+        (
+            REQUESTED,
+            json!({ "anchorShipmentId": "shp_01ARYZ6S41TSV4RRFFQ69G5FA9" }),
+        ),
         (FORMED, json!({ "formedAt": "yesterday" })),
     ] {
         let facts = edited(&whole, |kind, payload| {
@@ -534,11 +582,11 @@ fn a_dissolution_that_removed_the_anchor_cancels_its_shipment() {
 fn a_shipment_that_contradicts_its_history_throws() {
     let facts = prefix(&[REQUESTED]);
     let request = Decoded::of(facts.last().unwrap()).unwrap();
-    let good = shipment_with(&[reserved()]);
-    assert!(anchor(&request, &good).is_ok());
+    let good = || shipment_with(&[reserved()]);
+    assert!(anchor(&request, &good()).is_ok());
     assert_eq!(anchor(&request, &[]).err(), Some(Stop::Poison));
     let changed = |index: usize, change: Value| {
-        let mut history = good.clone();
+        let mut history = good();
         history[index].payload = with(history[index].payload.clone(), change);
         anchor(&request, &history).err()
     };
@@ -550,13 +598,16 @@ fn a_shipment_that_contradicts_its_history_throws() {
         (1, json!({ "shipmentVersion": 3 })),
         (1, json!({ "requestId": " req" })),
     ] {
-        assert_eq!(changed(index, change.clone()), Some(Stop::Poison), "{change}");
+        assert_eq!(
+            changed(index, change.clone()),
+            Some(Stop::Poison),
+            "{change}"
+        );
     }
-    let mut twice = good.clone();
-    twice.push(Fact {
-        version: 3,
-        ..good[0].clone()
-    });
+    let mut twice = good();
+    let mut again = good().swap_remove(0);
+    again.version = 3;
+    twice.push(again);
     assert_eq!(anchor(&request, &twice).err(), Some(Stop::Poison));
-    assert_eq!(anchor(&request, &good[1..]).err(), Some(Stop::Poison));
+    assert_eq!(anchor(&request, &good()[1..]).err(), Some(Stop::Poison));
 }

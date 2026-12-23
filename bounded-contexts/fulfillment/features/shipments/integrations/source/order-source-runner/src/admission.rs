@@ -23,10 +23,7 @@ impl Identity {
     pub fn of(data: &Map<String, Value>) -> Self {
         let texts = IDENTITY.iter().filter_map(|(name, _)| data.get(*name));
         Self {
-            generation: data
-                .get(GENERATION)
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0),
+            generation: data.get(GENERATION).and_then(Value::as_f64).unwrap_or(0.0),
             texts: texts.filter_map(Value::as_str).map(str::to_owned).collect(),
         }
     }
@@ -215,7 +212,10 @@ fn receipt(kind: &str, data: &Map<String, Value>) -> Option<Receipt> {
     admission(data, own).then(|| Receipt {
         kind,
         identity: Identity::of(data),
-        reason: data.get("reason").and_then(Value::as_str).map(str::to_owned),
+        reason: data
+            .get("reason")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         order_version: data.get("anchorOrderVersion").and_then(Value::as_f64),
     })
 }

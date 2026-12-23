@@ -69,7 +69,7 @@ pub enum Command {
 
 /// A stored order group fact that passed its closed schema and its binding to
 /// the anchor order's stream.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct Decoded<'a> {
     event: &'a Fact,
     data: &'a Map<String, Value>,

@@ -168,7 +168,5 @@ fn command_on(
 /// which the cancellation of its anchor asks.
 pub fn released(shipment: &Shipment, identity: &Identity) -> bool {
     let last = shipment.admissions().active();
-    last.is_some_and(|(phase, receipt)| {
-        phase == Phase::Released && receipt.identity == *identity
-    })
+    last.is_some_and(|(phase, receipt)| phase == Phase::Released && receipt.identity == *identity)
 }
