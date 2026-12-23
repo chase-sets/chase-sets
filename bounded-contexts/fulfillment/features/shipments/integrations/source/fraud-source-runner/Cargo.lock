@@ -130,9 +130,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
  "sha2",
- "tokio",
  "tokio-postgres",
- "url",
 ]
 
 [[package]]

@@ -733,6 +733,7 @@ it.skipIf(!config)(
         await page(shipment, order);
         return { shipment, order };
       };
+
       const owner = "fulfillment-sources-incumbent";
       const incumbentPass = async (group: GroupName, db = inc, c = otherControl) =>
         (
@@ -977,8 +978,9 @@ it.skipIf(!config)(
         expect(await quarantined()).toEqual([]);
         console.info("h: handback to the incumbent and back on one fenced target with increasing tokens");
 
-        // A host given Fulfillment as a wake context notifies as the incumbent
-        // does, once for each append and under the fact's own trace.
+        // Fulfillment's commits are not among the ones the wake registry has the
+        // incumbent announce, and the worker tells the host the same. A host
+        // told to announces each append, under the fact's own trace.
         const [w1, w2] = [await shipped(31), await shipped(32, [packing])];
         await placed("ord_w1");
         await ready("ord_w1");
@@ -988,7 +990,7 @@ it.skipIf(!config)(
         note("w", await pass({ wakes: true }));
         const nativeWakes = await drainWakes();
         await ts();
-        expect(nativeWakes).toEqual(await drainWakes());
+        expect(await drainWakes()).toEqual([]);
         const wake = (correlationId: string, type: string) => ({
           correlationId,
           emitted: "string",
