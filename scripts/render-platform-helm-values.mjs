@@ -277,6 +277,12 @@ export const doksProductionWorkerNativeGroupsEnv = [
 // and Checkout (from their own facts and from Catalog, Inventory, Marketplace and Payments) and Customer Feedback.
 // Their censuses came back clean in staging and production by 2026-12-22. None of their tables references another
 // group's, but the CSAT invitation group reads the policy group's documents, so the policy group comes first.
+//
+// Last come the remaining groups of Discovery, Marketplace, Authenticity, Catalog, Checkout, Collections, Pricing,
+// Identity and Inventory that only keep read models; the ones that also queue notifications are left out. Their
+// censuses came back clean in staging by 2026-12-23. Some read several contexts: a pass of the market or the market
+// trades group opens the most, one session for each of its six sources. Every worker already binds Settlement for its
+// own startup step.
 export const doksStagingNativeProjectionGroups = [
   ...doksProductionNativeProjectionGroups,
   "auth-user",
@@ -302,6 +308,51 @@ export const doksStagingNativeProjectionGroups = [
   "feedback-case",
   "case-attention",
   "csat-analytics",
+  "policy-discovery",
+  "market",
+  "item-detail",
+  "discovery-offer",
+  "listing-photo",
+  "alert-page",
+  "policy-market",
+  "listing-catalog",
+  "account-page",
+  "review-account",
+  "metrics-orders",
+  "metrics-ships",
+  "metrics-support",
+  "offer-policy",
+  "offer-payment",
+  "managed-offer",
+  "offer",
+  "review-hold",
+  "review",
+  "listing-page",
+  "authenticity",
+  "product-contents",
+  "admin-item",
+  "seller-accounts",
+  "sell-list",
+  "listing-options",
+  "list-valuation",
+  "economics",
+  "forecast-ledger",
+  "market-estimate",
+  "repricing-halt",
+  "repricing-eval",
+  "repricing-policy",
+  "recommendation",
+  "price-fulfill",
+  "price-market",
+  "price-orders",
+  "price-inventory",
+  "price-catalog",
+  "ship-evidence",
+  "market-trades",
+  "policy-identity",
+  "founder-claim",
+  "inv-catalog",
+  "turnaround-pub",
 ];
 export const doksStagingWorkerNativeGroupsEnv = [
   ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
@@ -316,6 +367,11 @@ export const doksStagingWorkerNativeGroupsEnv = [
     "BOOTSTRAP_DATABASE_URL_MARKETPLACE",
     "BOOTSTRAP_DATABASE_URL_PAYMENTS",
     "BOOTSTRAP_DATABASE_URL_CUSTOMER_FEEDBACK",
+    "BOOTSTRAP_DATABASE_URL_ORDERING",
+    "BOOTSTRAP_DATABASE_URL_FULFILLMENT",
+    "BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS",
+    "BOOTSTRAP_DATABASE_URL_AUTHENTICITY",
+    "BOOTSTRAP_DATABASE_URL_PRICING",
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
