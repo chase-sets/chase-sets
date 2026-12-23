@@ -74,6 +74,11 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "pricing",
     intervalKey: "marketRollupsCloserIntervalMs",
   }),
+  // Pricing: grades the forecasts behind each goal version over the cohorts a day closed.
+  "pricing.forecast-grading": Object.freeze({
+    targetContextName: "pricing",
+    intervalKey: "marketRollupsCloserIntervalMs",
+  }),
 } as const);
 
 export type NativeJobName = keyof typeof NATIVE_JOBS;

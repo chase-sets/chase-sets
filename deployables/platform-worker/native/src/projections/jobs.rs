@@ -5,6 +5,7 @@
 use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
 use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
 use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as seller_availability;
+use chase_sets_pricing_forecast_ledger_runner::postgres as forecasts;
 use chase_sets_pricing_market_rollups_runner::postgres as market_rollups;
 use chase_sets_pricing_repricing_evaluation_runner::postgres as evaluations;
 use chase_sets_pricing_repricing_signal_runner::postgres as repricing;
@@ -58,6 +59,7 @@ jobs! {
     "pricing.market-rollups-closer" => market_rollups::run_market_rollups, MarketRollups;
     "pricing.repricing-drift-sweep" => repricing::run_drift_sweep, DriftSweep;
     "pricing.repricing-activity-digest" => evaluations::run_activity_digest, ActivityDigest;
+    "pricing.forecast-grading" => forecasts::run_forecast_grading, ForecastGrading;
 }
 
 /// The environment variable that carries one of a job's settings: its socket

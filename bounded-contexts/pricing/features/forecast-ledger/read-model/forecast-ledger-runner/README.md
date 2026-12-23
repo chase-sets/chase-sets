@@ -1,4 +1,4 @@
-# Pricing Forecast Ledger projection runner
+# Pricing Forecast Ledger projection and grading runner
 
 The opt-in `native-postgres` feature runs one leased pass of
 `pricing-forecast-ledger-projection` (source and target Pricing, subscription
@@ -42,6 +42,59 @@ The group's reset is replay-only, as `context.json` declares: an entry is
 written once and a replayed evaluation does nothing over it, so a replay in
 order converges over the kept rows.
 
+## The forecast grading
+
+`postgres::run_forecast_grading` is one leased pass of the scheduled job
+`pricing.forecast-grading` on the shared runner's `postgres::job`. It takes the
+incumbent worker's lease `job:pricing.forecast-grading` and claims the job's row
+in `platform_scheduled_runners`, so one of the two workers runs it for each
+interval. A pass reads the policy `pricing.forecast-ledger` once, lists each goal
+version and role priced within the two longest horizons before today's UTC
+midnight, and gives each a transaction of its own:
+
+1. It takes the incumbent's advisory lock on the scope's day.
+2. A scope graded under the same rules and checked within the hour is passed
+   over. After the hour, one whose input version is unchanged is only marked
+   checked.
+3. Otherwise it reads the scope's entries, realized sales and stock, builds the
+   cohort of each horizon, Forecast Kind and model as `buildForecastCohort` does,
+   and grades it as `gradeForecast` does.
+4. It appends one `pricing.forecast.graded` for each grade, replaces the scope's
+   rows of the day in `pricing_forecast_grades` and records the rules and inputs.
+   A grade whose stream exists is not recorded again.
+
+It differs from the incumbent in these ways:
+
+- The facts and the cache commit together. The incumbent appends each fact by
+  itself before the cache moves, and a pass that ends between the two finds its
+  facts recorded at the next one. The native pass goes on from that state too.
+- The incumbent takes the lock only while it replaces the grades.
+- An entry with a forecast that has no text `model` or no numeric
+  `medianSellDays` fails the pass before its scope writes anything, and the
+  worker logs the failed job at each interval. The incumbent leaves an entry
+  without days out of the cohort. For one without a model it can record a fact
+  and then fail on the cache. No Forecast Kind writes either. Before cutover,
+  count such entries priced within the window.
+- A power is computed by the host's C library, and by Node for the incumbent. The
+  two differ in the last bits for some inputs, so `expectedShare` and `brier`
+  can too. A grade's values are not part of its stream's name, so a handover
+  records nothing twice.
+- A pass has 60 seconds and starts no scope after 30. The scopes it did not reach
+  run at the next interval.
+
+The input version renders the newest sale's time in the session's `TimeZone`. If
+the native target role and the incumbent's pool resolve different defaults, each
+handover regrades every scope of the day once.
+
+Its Pricing target needs SELECT on `platform_policy_documents`,
+`pricing_forecast_ledger_entries`, `pricing_market_listing_inputs`,
+`pricing_market_trades` and `pricing_own_sale_observations`; SELECT, INSERT and
+DELETE on `pricing_forecast_grades`; SELECT, INSERT and UPDATE on
+`pricing_forecast_grading_inputs` and `event_store_streams`; and SELECT and
+INSERT on `event_store_events` with its position sequence. Its control role needs
+SELECT, INSERT and UPDATE on `platform_scheduled_runners` beside the lease
+grants.
+
 ## Differences from the incumbent
 
 Each of these stalls the group without writing, so it needs a handback to
@@ -72,7 +125,18 @@ text), the ledger and quarantine through incumbent and shadow entries, quoting
 and JavaScript rendering, repeated and duplicate entries, an evaluation that
 prices nothing, handback in both directions, replay-only recovery, an
 operator rebuild, the derivation's throws, PostgreSQL rejections with their
-retries, and the object and array stalls with their handback. The cutover
+retries, and the object and array stalls with their handback.
+
+It also compares the grading with the worker's own scheduled runner over the
+same entries, sales and stock: the grades, the facts with their streams, and the
+recorded inputs, through a first grade of three scopes, a scope checked within
+the hour, unchanged after it, changed by a sale and by stock, changed and refused
+dials, facts recorded before the cache moved, and handover both ways. Grade
+values are compared to twelve significant digits. The unit tests reproduce the
+parity app's recorded cohorts and grades. Before the grading's cutover, time its
+version, entries and sales statements on the target against their 15 seconds.
+
+The cutover
 needs the runbook's readiness fingerprint and handback rehearsal like any
 other group. The group is not required during bootstrap; its readers are the
 forecast ledger's own queries in `queries.ts`.
