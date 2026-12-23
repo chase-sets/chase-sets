@@ -232,7 +232,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "  async function ensureWallet(",
             "  async function commitSpendHoldChange(",
-            0xd8d7_29b9_0f7f_5e15,
+            0x34e3_1785_f347_faff,
         ),
         (
             RUNTIME,
@@ -244,7 +244,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "    async creditSellerCapture(params, context) {",
             "Wallet ledger entry posting did not converge.",
-            0x665c_ce31_dd95_ca24,
+            0xaa39_9e59_4a12_8ec1,
         ),
         (
             DOMAIN,
@@ -268,13 +268,13 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "    case \"PostLedgerEntry\":",
             "    case \"MarkLedgerEntryAvailable\": {",
-            0x74e7_1790_feee_0ae2,
+            0xda90_ddc1_d4a1_efd7,
         ),
         (
             DOMAIN,
             "    case \"ReleaseSpendHold\": {",
             "    case \"RetireSpendHold\": {",
-            0,
+            0x878b_2a9a_fb43_cafa,
         ),
         (
             DOMAIN,
@@ -1068,9 +1068,7 @@ fn a_debit_that_may_not_overdraw_needs_the_funds() {
 #[test]
 fn a_hold_is_released_once() {
     let at = json!(AT);
-    let hold = |id: &str| {
-        json!({ "accountId": "acc_s", "holdId": id, "paymentId": "pay_1", "amount": "20.00" })
-    };
+    let hold = |id: &str| json!({ "accountId": "acc_s", "holdId": id, "paymentId": "pay_1", "amount": "20.00" });
     let placed = |id: &str| (wallet::HOLD_PLACED, hold(id));
     let release = |history: &[(&str, Value)]| {
         let wallet = fold(history)?;

@@ -204,12 +204,7 @@ fn the_rules_are_the_incumbent_text() {
             "export function normalizeSupportRequestRemedyCompletedV1(",
             0,
         ),
-        (
-            facts,
-            "function normalizeAllocationFact(",
-            "/**",
-            0,
-        ),
+        (facts, "function normalizeAllocationFact(", "/**", 0),
         (
             include_str!("../../../../../../../contracts/primitives/platform-coverage.ts"),
             "export function classifyLiabilityFundingKind(",
@@ -655,14 +650,24 @@ fn a_reserved_coverage_is_settled_for_one_refund() {
     assert_eq!(settle(&history, command), Ok(Some(expected.clone())));
     expected["allocation"]["sellerFundedAmount"] = json!("0.00");
     expected["allocation"]["fundingKind"] = json!("platform-funded");
-    let whole = Settle { seller: 0, ..command };
+    let whole = Settle {
+        seller: 0,
+        ..command
+    };
     assert_eq!(settle(&history, whole), Ok(Some(expected.clone())));
     // The refund that settled it is left alone, whatever else it says now.
     let after = [reserved_for(json!("sup_1")), fact(SETTLED, expected)];
     let euros = json!("eur");
-    let again = Settle { currency: &euros, platform: 1, ..command };
+    let again = Settle {
+        currency: &euros,
+        platform: 1,
+        ..command
+    };
     assert_eq!(settle(&after, again), Ok(None));
-    let other = Settle { refund: "rfd_2", ..command };
+    let other = Settle {
+        refund: "rfd_2",
+        ..command
+    };
     assert_eq!(settle(&after, other), Err(Stop::Poison));
     let ends = [RELEASED, EXPIRED].map(|kind| [reserved_for(json!("sup_1")), ended(kind, "cov_1")]);
     for history in &ends {
@@ -671,20 +676,50 @@ fn a_reserved_coverage_is_settled_for_one_refund() {
     assert_eq!(settle(&[], command), Err(Stop::Poison));
     let (late, blank) = (json!("later"), json!(null));
     for refused in [
-        Settle { currency: &euros, ..command },
-        Settle { currency: &blank, ..command },
-        Settle { platform: 3999, ..command },
-        Settle { seller: -1, ..command },
-        Settle { coverage: "toString", ..command },
-        Settle { refund: " ", ..command },
-        Settle { policy: "", ..command },
-        Settle { at: &late, ..command },
-        Settle { at: &blank, ..command },
+        Settle {
+            currency: &euros,
+            ..command
+        },
+        Settle {
+            currency: &blank,
+            ..command
+        },
+        Settle {
+            platform: 3999,
+            ..command
+        },
+        Settle {
+            seller: -1,
+            ..command
+        },
+        Settle {
+            coverage: "toString",
+            ..command
+        },
+        Settle {
+            refund: " ",
+            ..command
+        },
+        Settle {
+            policy: "",
+            ..command
+        },
+        Settle {
+            at: &late,
+            ..command
+        },
+        Settle {
+            at: &blank,
+            ..command
+        },
     ] {
         assert_eq!(settle(&history, refused), Err(Stop::Poison), "{refused:?}");
     }
     let unread = json!("December 1, 2026");
-    let unread = Settle { at: &unread, ..command };
+    let unread = Settle {
+        at: &unread,
+        ..command
+    };
     assert_eq!(settle(&history, unread), Err(Stop::Shape));
     // A reservation without its request cannot say whose it was.
     let nameless = [reserved_for(json!(null))];

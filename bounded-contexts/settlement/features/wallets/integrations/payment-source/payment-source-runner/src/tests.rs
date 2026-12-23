@@ -12,12 +12,10 @@ const RUNTIME: &str = include_str!("../../../../api/runtime.ts");
 const DOMAIN: &str = include_str!("../../../../domain/domain.ts");
 const LIABILITY_TS: &str =
     include_str!("../../../../../liability-allocation/domain/liability-allocation.ts");
-const STORE_TS: &str = include_str!(
-    "../../../../../liability-allocation/read-model/liability-allocation-store.ts"
-);
-const COVERAGE_TS: &str = include_str!(
-    "../../../../../protection-coverage/read-model/protection-coverage-queries.ts"
-);
+const STORE_TS: &str =
+    include_str!("../../../../../liability-allocation/read-model/liability-allocation-store.ts");
+const COVERAGE_TS: &str =
+    include_str!("../../../../../protection-coverage/read-model/protection-coverage-queries.ts");
 const COMMON: &str = include_str!("../../../../../../support/runtime-support/common.ts");
 const MONEY: &str = include_str!("../../../../../../../../contracts/primitives/money.ts");
 const PLATFORM_COVERAGE: &str =
@@ -274,12 +272,42 @@ fn the_rules_are_the_incumbent_text() {
             "        \"platform-operations.settlement-support-hold-projection\"",
             0,
         ),
-        (PROJECTION_TS, "async function debitAppliedBalanceCredit(", "", 0),
-        (RISK_TS, "export async function refreshAccountReviews(", "\n}\n", 0),
-        (LIABILITY_TS, "export const refundLiabilityQuarantineReasons", "", 0),
-        (STORE_TS, "export async function recordAuthorizedRefundAllocation(", "", 0),
-        (COVERAGE_TS, "export async function getProtectionCoverage(", "\n}\n", 0),
-        (RUNTIME, "  async function ensureWallet(", "  async function commitSpendHoldChange(", 0),
+        (
+            PROJECTION_TS,
+            "async function debitAppliedBalanceCredit(",
+            "",
+            0,
+        ),
+        (
+            RISK_TS,
+            "export async function refreshAccountReviews(",
+            "\n}\n",
+            0,
+        ),
+        (
+            LIABILITY_TS,
+            "export const refundLiabilityQuarantineReasons",
+            "",
+            0,
+        ),
+        (
+            STORE_TS,
+            "export async function recordAuthorizedRefundAllocation(",
+            "",
+            0,
+        ),
+        (
+            COVERAGE_TS,
+            "export async function getProtectionCoverage(",
+            "\n}\n",
+            0,
+        ),
+        (
+            RUNTIME,
+            "  async function ensureWallet(",
+            "  async function commitSpendHoldChange(",
+            0,
+        ),
         (
             RUNTIME,
             "    async creditSellerCapture(params, context) {",
@@ -293,14 +321,19 @@ fn the_rules_are_the_incumbent_text() {
             0,
         ),
         (DOMAIN, "export function balanceCreditHoldId(", "\n}\n", 0),
+        (COMMON, "export function normalizeCurrencyCode(", "\n}\n", 0),
         (
-            COMMON,
-            "export function normalizeCurrencyCode(",
-            "\n}\n",
+            MONEY,
+            "",
+            "export function grossUpMoneyAmountByBasisPoints(",
             0,
         ),
-        (MONEY, "", "export function grossUpMoneyAmountByBasisPoints(", 0),
-        (MONEY, "export function allocateMoneyByLargestRemainder(", "", 0),
+        (
+            MONEY,
+            "export function allocateMoneyByLargestRemainder(",
+            "",
+            0,
+        ),
         (
             PLATFORM_COVERAGE,
             "export function normalizePlatformCoverageCurrencyCode(",
@@ -383,7 +416,10 @@ fn a_created_payment_records_its_row_its_orders_and_its_sellers() {
     let (trust, review) = (sql::TRUST, REVIEW_REFRESH);
     assert_eq!(sql, [sql::CREATED, trust, trust, trust, review, review]);
     let values = &statements[0].values;
-    assert_eq!(values[..3], [s("pay_1"), s("acc_buyer"), s("[\"ord_1\",\"ord_2\"]")]);
+    assert_eq!(
+        values[..3],
+        [s("pay_1"), s("acc_buyer"), s("[\"ord_1\",\"ord_2\"]")]
+    );
     assert_eq!(
         values[4..],
         [
@@ -411,7 +447,10 @@ fn a_created_payment_records_its_row_its_orders_and_its_sellers() {
             "protectionOverageAmount": zero, "sellerPayoutAmount": "45.00",
         })
     );
-    assert_eq!(statements[1].values, [s("ord_1"), s("acc_a"), s("true"), s(AT)]);
+    assert_eq!(
+        statements[1].values,
+        [s("ord_1"), s("acc_a"), s("true"), s(AT)]
+    );
     assert_eq!(statements[4].values, [s("acc_a"), s(AT)]);
     assert_eq!(statements[5].values, [s("acc_b"), s(AT)]);
 }
@@ -420,7 +459,9 @@ fn a_created_payment_records_its_row_its_orders_and_its_sellers() {
 fn a_created_payment_falls_back_as_the_incumbent_does() {
     let made = |data: Value| {
         let statements = rows(CREATED, with(created_fact(), data))?;
-        let eligible = statements.get(1).map(|trust| trust.values[2].clone().unwrap());
+        let eligible = statements
+            .get(1)
+            .map(|trust| trust.values[2].clone().unwrap());
         Ok((statements[0].values[4..7].to_vec(), eligible))
     };
     let missing = json!({ "balanceCreditAmount": null, "processorAmount": null });
@@ -443,7 +484,10 @@ fn a_created_payment_falls_back_as_the_incumbent_does() {
     ] {
         assert_eq!(eligible(data.clone()), Err(Stop::Poison), "{data}");
     }
-    assert_eq!(eligible(json!({ "amount": ["150.00"] })), Err(Stop::Coercion));
+    assert_eq!(
+        eligible(json!({ "amount": ["150.00"] })),
+        Err(Stop::Coercion)
+    );
     // Without orders there is nothing to serialize.
     let mut bare = created_fact();
     bare.as_object_mut().unwrap().remove("orderIds");
@@ -464,10 +508,16 @@ fn a_payout_is_normalized_and_has_to_reconcile() {
     let kept = read(mixed).unwrap();
     assert_eq!(kept.len(), 1);
     let payout = &kept[0];
-    assert_eq!((payout.order.as_str(), payout.seller.as_str()), ("ord_1", "acc_a"));
+    assert_eq!(
+        (payout.order.as_str(), payout.seller.as_str()),
+        ("ord_1", "acc_a")
+    );
     let funding = (payout.protection, payout.allowance, payout.overage);
     assert_eq!(funding, (300, 200, 100));
-    assert_eq!((payout.net, payout.shipping, payout.worth), (9000, 500, 9300));
+    assert_eq!(
+        (payout.net, payout.shipping, payout.worth),
+        (9000, 500, 9300)
+    );
     // An older payout names its shipping only as an allowance, and may carry no
     // list of lines.
     let older = json!({
@@ -659,7 +709,10 @@ fn a_payment_that_ends_gives_its_reservation_back() {
     }
     assert_eq!(failed(json!({ "failedAt": null })), Err(Stop::Data));
     assert_eq!(failed(json!({ "buyerAccountId": 5 })), Err(Stop::Data));
-    assert_eq!(failed(json!({ "balanceCreditAmount": "all" })), Err(Stop::Poison));
+    assert_eq!(
+        failed(json!({ "balanceCreditAmount": "all" })),
+        Err(Stop::Poison)
+    );
     let cancelled = |row: Option<Value>| {
         let data = json!({ "paymentId": "pay_1", "cancelledAt": AT });
         money(CANCELLED, data, |payment| {
@@ -702,7 +755,10 @@ fn taken(cents: [i64; 2], release: bool) -> Vec<String> {
 fn a_dispute_takes_back_a_share_and_a_won_one_returns_it() {
     // 138.00 of 150.00 was the sellers', so 9.20 of 10.00 is.
     let shares = [620, 300];
-    assert_eq!(disputed(json!({}), Some(stored())), Ok(taken(shares, false)));
+    assert_eq!(
+        disputed(json!({}), Some(stored())),
+        Ok(taken(shares, false))
+    );
     let ended = |lifecycle: Value, status: Value, message: Value| {
         let data = json!({
             "disputeLifecycleState": lifecycle, "disputeStatus": status, "disputeMessage": message,
@@ -721,7 +777,11 @@ fn a_dispute_takes_back_a_share_and_a_won_one_returns_it() {
         (none(), json!("closed"), none(), false),
     ] {
         let case = format!("{lifecycle} {status} {message}");
-        assert_eq!(ended(lifecycle, status, message), Ok(taken(shares, won)), "{case}");
+        assert_eq!(
+            ended(lifecycle, status, message),
+            Ok(taken(shares, won)),
+            "{case}"
+        );
     }
     // Without a row, the fact's own amount and payouts are the payment's.
     let own = json!({ "sellerPayouts": both() });
@@ -787,7 +847,9 @@ fn entry(amount: &str) -> Value {
 }
 
 fn owes(data: Value) -> Result<Vec<i64>, Stop> {
-    refunding(data, Some(stored()), |refund, source| refund.seller_funded(source))
+    refunding(data, Some(stored()), |refund, source| {
+        refund.seller_funded(source)
+    })
 }
 
 #[test]
@@ -1084,7 +1146,9 @@ fn a_requested_refund_records_who_was_authorized_to_pay() {
     assert_eq!(statements[0].values, values.map(s));
     assert_eq!(statements[1].sql, sql::REFUND_REQUESTED);
     let orders = "[\"ord_1\"]";
-    let values = ["rfd_1", "pay_1", orders, "54.00", "usd", "late", "stripe", AT, "7"];
+    let values = [
+        "rfd_1", "pay_1", orders, "54.00", "usd", "late", "stripe", AT, "7",
+    ];
     assert_eq!(statements[1].values, values.map(s));
     // The least an authorization says, and what is none.
     let least = json!({ "remedyId": "rmd_1", "allocation": { "fundingKind": "seller-funded" } });
