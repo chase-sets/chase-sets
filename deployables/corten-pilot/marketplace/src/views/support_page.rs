@@ -15,7 +15,10 @@ use corten::{
 };
 use corten_ui::RequiredWhen;
 
-use super::{order_page::display_reference, support_list_page::resolution as outcome};
+use super::{
+    order_page::display_reference,
+    support_list_page::{case_status, resolution as outcome},
+};
 use crate::{
     api::{SupportChecklistItem, SupportOffer, SupportRequest},
     app::url,
@@ -111,6 +114,8 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
     let acts = screen.next_actor == Some(screen.viewer_role);
     let tone = if over {
         "success"
+    } else if acts && screen.countdown.as_ref().is_some_and(|c| c.overdue) {
+        "danger"
     } else if acts {
         "warning"
     } else {
@@ -124,8 +129,8 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
         <header class={Header}>
             <div class={Tight}>
                 <p class={Eyebrow}>{t.page_eyebrow()}</p>
-                <h1 class={Title}>{reference}</h1>
-                <p class={Muted}>{&request.flow.title}</p>
+                <h1 class={Title}>{&request.flow.title}</h1>
+                <p class={Muted}>{reference}</p>
             </div>
             <a class={(Button, Secondary)} href={url::SupportList::default()}>{t.page_back()}</a>
         </header>
@@ -157,12 +162,11 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
         </div>
         <section class={(Banner, Next)} data-tone={tone} aria-labelledby="support-next-title">
             <h2 id="support-next-title" class={PartTitle}>{next_title(t, screen)}</h2>
-            <p>{t.page_current_status(status(t, &request.status))}</p>
             if !over {
                 match &screen.countdown {
                     Some(c) => {
                         <p>
-                            <span class={Badge} data-tone={if c.overdue { "danger" } else { "warning" }}>
+                            <span class={Strong}>
                                 if c.overdue {
                                     {t.deadline_overdue(crate::text::support_msg::DeadlineOverdue { value: c.value, unit: c.unit })}
                                 } else {
@@ -202,8 +206,8 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
                 <div>
                     <dt>{t.page_overview_status()}</dt>
                     <dd>
-                        <span class={Badge} data-tone={if over { "success" } else { "warning" }}>
-                            {status(t, &request.status)}
+                        <span class={Badge} data-tone={case_status(t, &request.status, screen.viewer_role).1}>
+                            {case_status(t, &request.status, screen.viewer_role).0}
                         </span>
                     </dd>
                 </div>

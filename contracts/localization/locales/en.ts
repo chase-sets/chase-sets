@@ -13366,6 +13366,8 @@ export const englishTranslations = {
   "support.features.supportRequests.ui.supportRequestListPage.buyer.requests": "Cases on your purchases",
   "support.features.supportRequests.ui.supportRequestListPage.case": "Case",
   "support.features.supportRequests.ui.supportRequestListPage.cases": "Your cases",
+  "support.features.supportRequests.ui.supportRequestListPage.cases.reload": "Load support again",
+  "support.features.supportRequests.ui.supportRequestListPage.cases.unread": "Some of your cases could not load.",
   "support.features.supportRequests.ui.supportRequestListPage.checklist": "Checklist",
   "support.features.supportRequests.ui.supportRequestListPage.checklist.summary": "{satisfied} of {required} required items done",
   "support.features.supportRequests.ui.supportRequestListPage.default.outcome": "Usual outcome",

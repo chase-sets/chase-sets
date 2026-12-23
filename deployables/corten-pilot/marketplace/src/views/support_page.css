@@ -37,11 +37,11 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-/* A fact's link: a control's height, so a thumb can take it. */
+/* A fact's link: a control's height for a thumb, and a line's in the layout. */
 .link {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--control-height);
+  display: inline-block;
+  padding-block: calc((var(--control-height) - 1.5em) / 2);
+  margin-block: calc((1.5em - var(--control-height)) / 2);
 }
 .section {
   display: grid;
@@ -132,10 +132,6 @@
 }
 .badge[data-tone="warning"] {
   background: var(--color-warning-soft);
-}
-.badge[data-tone="danger"] {
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
 }
 .facts {
   display: grid;

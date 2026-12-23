@@ -55,7 +55,7 @@ fn when(t: SupportMsg, at: Option<&str>) -> String {
 }
 
 /// A case's status as `role` reads it, and its badge's tone: the one that waits on them stands out.
-fn case_status(t: SupportMsg, status: &str, role: Role) -> (&'static str, &'static str) {
+pub(super) fn case_status(t: SupportMsg, status: &str, role: Role) -> (&'static str, &'static str) {
     match (status, role) {
         ("waiting-on-buyer", Role::Buyer) | ("waiting-on-seller", Role::Seller) => (t.list_status_waiting_on_you(), "warning"),
         ("resolved" | "closed", _) => (support_page::status(t, status), "success"),
@@ -172,7 +172,12 @@ pub fn SupportListPage<'a>(t: SupportMsg, screen: &'a SupportListScreen) -> impl
                 }
             }
         </section>
-        if none {
+        if screen.cases_unread {
+            <section class={Section} aria-labelledby="support-cases-title">
+                <h2 id="support-cases-title" class={PartTitle}>{t.list_cases()}</h2>
+                <p>{t.list_cases_unread()} " " <a class={Link} href={url::SupportList::default()}>{t.list_cases_reload()}</a></p>
+            </section>
+        } else if none {
             <section class={Section} aria-labelledby="support-cases-title">
                 <h2 id="support-cases-title" class={PartTitle}>{t.list_cases()}</h2>
                 <EmptyState title={t.list_no_requests()}>

@@ -141,6 +141,9 @@ async function cases(width, theme, { js = true, forced = false } = {}) {
   await expect(main.getByText("A case is already open for this order")).toBeVisible();
   await check(page, "duplicate", theme, js, forced);
   await visit(page, support + "/sup_offer");
+  await expect(main.getByRole("heading", { level: 1, name: "Product arrived damaged" })).toBeVisible();
+  await expect(main.getByText("SUP-1001", { exact: true })).toBeVisible();
+  await expect(main.getByText("Waiting on you", { exact: true })).toBeVisible();
   await expect(main.getByRole("link", { name: "ord_case" })).toHaveAttribute("href", "/account/purchases/ord_case");
   await check(page, "case", theme, js, forced);
   await context.close();

@@ -4,6 +4,8 @@
   "list.buyer.requests": "Cases on your purchases",
   "list.seller.requests": "Cases on your sales",
   "list.cases": "Your cases",
+  "list.cases.unread": "Some of your cases could not load.",
+  "list.cases.reload": "Load support again",
   "list.case": "Case",
   "list.no.requests": "No support cases",
   "list.no.requests.description": "When you or the other party reports a problem with an order, the case appears here.",

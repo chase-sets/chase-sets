@@ -41,6 +41,8 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.supportRequestListPage.buyer.requests": "Cases on your purchases",
   "support.features.supportRequests.ui.supportRequestListPage.seller.requests": "Cases on your sales",
   "support.features.supportRequests.ui.supportRequestListPage.cases": "Your cases",
+  "support.features.supportRequests.ui.supportRequestListPage.cases.unread": "Some of your cases could not load.",
+  "support.features.supportRequests.ui.supportRequestListPage.cases.reload": "Load support again",
   "support.features.supportRequests.ui.supportRequestListPage.case": "Case",
   "support.features.supportRequests.ui.supportRequestListPage.no.requests": "No support cases",
   "support.features.supportRequests.ui.supportRequestListPage.no.requests.description":
