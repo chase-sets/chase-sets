@@ -1,12 +1,12 @@
 {
   "dir": "bounded-contexts/settlement/features/wallets/integrations/payment-source/payment-source-runner",
   "holds": "Binds Settlement's payment input projection to the shared runner's handler, which writes the payments, refunds, refund allocations and protection reserve facts, reads the sellers' reviews, the coverage reservations and the wallet and reserve streams, and appends the wallet entries and the reserve settlement a payment, refund or dispute causes.",
-  "manifest": "0000000000000000000000000000000000000000000000000000000000000000",
+  "manifest": "5a59843366456a9944709c2d3e5d60f02ae55209e1da0958a5d8dc4dcd5d1f8a",
   "consumers": {
-    "examples/settlement_payment_source_runner_parity.rs": "0000000000000000000000000000000000000000000000000000000000000000",
-    "src/lib.rs": "0000000000000000000000000000000000000000000000000000000000000000",
-    "src/liability.rs": "0000000000000000000000000000000000000000000000000000000000000000",
-    "src/postgres.rs": "0000000000000000000000000000000000000000000000000000000000000000",
-    "src/tests.rs": "0000000000000000000000000000000000000000000000000000000000000000"
+    "examples/settlement_payment_source_runner_parity.rs": "fd22a2b0e9aaf3029ecf999b659cd235b9ebb35a85785519b74cad8284b87a15",
+    "src/lib.rs": "103f3f27645e4320e981e37c64bd92a11e0af0a4628ab1a1b4227cc3607bbee8",
+    "src/liability.rs": "7bb2379be0332ddb3a516eae2ef631d7de8df2356e990c8e532bc9f3aa0876d7",
+    "src/postgres.rs": "0944d8bd5fcfa39b33643512a768823bc37914ab598feb8ecbd3aaf8b4920276",
+    "src/tests.rs": "3032d36074880fce6fea61e1f7b9088999983b72fbaabef2bd609b9e8eb307b3"
   }
 }
