@@ -129,6 +129,34 @@ describe("inventory ordering cancellation subscription", () => {
     expect(markPending).not.toHaveBeenCalled();
   });
 
+  it.each([{ status: "released" }, { status: "expired" }, null])(
+    "releases only the reservation when its hold no longer holds stock (%j)",
+    async (hold) => {
+      const releaseHold = vi.fn();
+      const reservationCommandHandler = vi.fn(async () => ({ version: 2, storedEvents: [] }));
+      const services = {
+        mutations: { execute: createMutationExecutor() },
+        holds: { getHoldState: vi.fn(async () => hold), releaseHold },
+        reservations: {
+          getReservationState: vi.fn(async () => ({ status: "confirmed" })),
+          commandHandler: reservationCommandHandler,
+        },
+        restockDecisions: { markPending: vi.fn() },
+        appendToStreams: vi.fn(),
+        db: { query: vi.fn(async () => ({ rows: [] })) },
+        projectors: [],
+        pool: {},
+      } as unknown as InventoryServices;
+
+      await getOrderingCancellationHandler(services)(createCancellationEvent("buyer-cancelled"));
+
+      expect(releaseHold).not.toHaveBeenCalled();
+      expect(reservationCommandHandler).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ streamId: "inventory.reservation-rsv_1" }),
+      );
+    },
+  );
+
   it("routes consumed holds to a restock decision instead of releasing stock", async () => {
     const releaseHold = vi.fn();
     const reservationCommandHandler = vi.fn();
