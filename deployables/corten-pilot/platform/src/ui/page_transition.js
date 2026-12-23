@@ -1,6 +1,7 @@
 // @ts-check
 // The page's entrance after a visit. Corten restores scroll and focus on Back and forward, and
-// keeps the place in data-keep-place swaps.
+// keeps the place in data-keep-place swaps. New destinations without an intentional keep-place
+// marker start at the top; traversal restoration remains owned by Corten and the browser.
 
 /**
  * Mount once on a stable layout main. A browser without the Navigation API loads each page in
@@ -13,6 +14,7 @@ export function mount(main, signal) {
   if (!navigation) return;
 
   let visiting = false;
+  let startsAtTop = false;
   navigation.addEventListener(
     "navigate",
     (event) => {
@@ -23,6 +25,13 @@ export function mount(main, signal) {
         !event.hashChange &&
         event.downloadRequest === null &&
         (event.navigationType === "traverse" || !event.destination.sameDocument);
+      const source = event.sourceElement;
+      startsAtTop =
+        visiting &&
+        event.navigationType === "push" &&
+        source instanceof Element &&
+        !source.closest("[data-keep-place]") &&
+        new URL(event.destination.url).hash === "";
     },
     { signal },
   );
@@ -31,6 +40,9 @@ export function mount(main, signal) {
     () => {
       if (!visiting) return;
       visiting = false;
+      // A destination opened from below the fold must not inherit the source page's scroll. This
+      // is a one-time forward-navigation invariant, not a traversal restoration loop.
+      if (startsAtTop && scrollY > 0) scrollTo({ top: 0, behavior: "instant" });
       main.dataset.uiTransitionState = "entering";
       const clear = () => {
         if (main.dataset.uiTransitionState === "entering") delete main.dataset.uiTransitionState;
