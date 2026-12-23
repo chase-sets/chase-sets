@@ -13,6 +13,7 @@ import {
   type PgQueryable,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
+import type { ChannelOrderFulfillmentAcceptedPayload } from "@chase-sets/event-core/public-event-payloads";
 import { executeRetentionSweepBatch } from "@chase-sets/platform-runtime/retention-sweep";
 import { module as channelsModule } from "../../../index";
 import { admitConnectorInbound, createConnectorInboundReader } from "../../connector-feed/read-model/inbound";
@@ -112,6 +113,120 @@ describeDb("accepted RTS owner", () => {
     await runtime().interpretConnection("connection-1");
     expect(await listReadyChannelPickOrders(pools.channels, "account-1")).toEqual([]);
     expect(await read()).toEqual([null, null, null, null]);
+  });
+
+  describe("orders whose cards are not matched to stock", () => {
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    /** An order for SKU 103, which nothing here is linked to, after any of the given linked cards. */
+    const unlinked = (orderReference: string, linked = 0): ChannelOrderFulfillmentObservation => {
+      const order = fulfillmentFixture(orderReference);
+      const line = { productId: "204", skuId: "103", quantity: 1, unitPriceAmount: "5.00" };
+      const identity = tcgplayerSaleKey("account-1", "connection-1", orderReference, line).orderLineIdentity;
+      return { ...order, lines: [...order.lines.slice(0, linked), { ...line, providerOrderLineIdentity: identity }] };
+    };
+    const accepted = async () =>
+      (await events())
+        .filter((event) => event.event_type === "channels.order-fulfillment-observation.accepted")
+        .map((event) => event.payload as ChannelOrderFulfillmentAcceptedPayload);
+    const due = () => runtime().interpretDueConnections();
+
+    it("hands over an unlinked card by its listing's words after its wait, and ships it as ready", async () => {
+      await seedListing({ Condition: "Near Mint", Number: "13/75" });
+      await admit(unlinked("new"), minutesAgo(5));
+      await admit(unlinked("old"), minutesAgo(31));
+      await due();
+      expect(await accepted()).toMatchObject([
+        {
+          externalOrderReference: "old",
+          status: "active",
+          shipTo: null,
+          lines: [
+            {
+              inventoryItemId: null,
+              catalogItemId: null,
+              productId: null,
+              storageLocationId: "location-1",
+              itemTitle: "Umbreon · Neo Discovery · 13/75",
+              quantity: 1,
+              listing: { condition: "Near Mint", singleCard: true },
+            },
+          ],
+        },
+      ]);
+      expect(await membership(["new", "old"])).toEqual(["old"]);
+      const [payload] = await accepted();
+      const line = payload!.lines[0]!;
+      const request = { connectionId: "connection-1", externalOrderReference: "old", ...line };
+      const read = (seller = "account-1") =>
+        readReadyChannelPickSales(pools.channels, seller, [
+          request,
+          { ...request, inventoryItemId: "item-1" },
+          { ...request, quantity: 2 },
+        ]);
+      expect(await read()).toEqual([{ sku: "103", refusedQuantity: 0 }, null, null]);
+      expect(await read("other")).toEqual([null, null, null]);
+      const before = await snapshot();
+      await due();
+      expect(await snapshot()).toEqual(before);
+      await admit({ ...status("Shipped - In Transit"), externalOrderReference: "old" });
+      await due();
+      expect(await read()).toEqual([null, null, null]);
+    });
+
+    it("keeps the seller's own stock on a linked line whose sale is not recorded", async () => {
+      await seedListing({ Condition: "Near Mint", Number: "13/75" });
+      await admit(unlinked("mixed", 1), minutesAgo(31));
+      await due();
+      expect((await accepted())[0]!.lines).toMatchObject([
+        { inventoryItemId: null, catalogItemId: "catalog-1", productId: "catalog-1::raw", itemTitle: "Synthetic item" },
+        { inventoryItemId: null, catalogItemId: null, listing: { singleCard: true } },
+      ]);
+      expect((await accepted())[0]!.lines[0]).not.toHaveProperty("listing");
+    });
+
+    it("takes a recorded sale over the wait, and changes nothing about a matched order", async () => {
+      await seedSale(fulfillmentFixture());
+      await admit(fulfillmentFixture(), minutesAgo(31));
+      await due();
+      expect((await accepted())[0]!.lines).toEqual([
+        expect.objectContaining({ inventoryItemId: "item-1", productId: "catalog-1::raw" }),
+      ]);
+      expect(await accepted()).toHaveLength(1);
+    });
+
+    it("waits a day for a name no inventory export has given, then uses TCGplayer's own number", async () => {
+      await admit(unlinked("unnamed"), minutesAgo(60));
+      await due();
+      expect(await accepted()).toEqual([]);
+      await admit(unlinked("nameless"), minutesAgo(25 * 60));
+      await due();
+      expect(await accepted()).toMatchObject([
+        {
+          externalOrderReference: "nameless",
+          lines: [{ itemTitle: "TCGplayer 204", listing: { condition: null, singleCard: false } }],
+        },
+      ]);
+    });
+
+    it("hands over nothing that shipped, was cancelled, or has nowhere to ship from", async () => {
+      await seedListing({ Condition: "Near Mint", Number: "13/75" });
+      for (const [name, value] of [
+        ["shipped", "Shipped - In Transit"],
+        ["cancelled", "Canceled"],
+      ] as const) {
+        await admit(unlinked(name), minutesAgo(40));
+        await admit({ ...status(value), externalOrderReference: name }, minutesAgo(35));
+      }
+      await due();
+      expect(await accepted()).toEqual([]);
+      await admit(unlinked("nowhere"), minutesAgo(40));
+      await pools.channels.query("UPDATE channel_connections SET bindings='[]'");
+      await due();
+      expect(await accepted()).toEqual([]);
+      await pools.channels.query(`UPDATE channel_connections SET bindings='[{"storageLocationId":"location-1"}]'`);
+      await due();
+      expect(await accepted()).toMatchObject([{ externalOrderReference: "nowhere" }]);
+    });
   });
 
   it("accepted-rts-acceptance: full and status-only changes retain qualified status while translated active stays unchanged", async () => {
@@ -543,6 +658,24 @@ async function seedSale(observation: Extract<ChannelOrderFulfillmentObservation,
         requestedQuantity: line.quantity,
       }),
     ],
+  );
+}
+/** What the seller's own TCGplayer export says SKU 103 is. */
+async function seedListing(columns: Readonly<Record<string, string>>) {
+  await pools.channels.query(
+    `INSERT INTO channel_inventory_snapshots
+      (snapshot_id,snapshot_generation,connection_id,provider_key,surface,parsed_row_count,completeness,
+        ingested_at,captured_at,captured_at_source)
+     VALUES ('snapshot-1',1,'connection-1','tcgplayer','live',1,'unverified',now(),now(),'connector-captured')`,
+  );
+  await pools.channels.query(
+    `INSERT INTO channel_inventory_snapshot_rows
+      (snapshot_id,snapshot_generation,connection_id,provider_key,surface,external_key,condition_text,total_quantity,
+       pending_quantity_delta,price_amount_text,price_amount_minor,currency,reference_columns,row_number,ingested_at,
+       captured_at,captured_at_source)
+     VALUES ('snapshot-1',1,'connection-1','tcgplayer','live','product:103','Near Mint',2,0,'5.00',500,'USD',
+       $1::jsonb,2,now(),now(),'connector-captured')`,
+    [JSON.stringify({ "Product Name": "Umbreon", "Set Name": "Neo Discovery", ...columns })],
   );
 }
 async function seedTargets() {
