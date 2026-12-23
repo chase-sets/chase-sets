@@ -38,7 +38,7 @@ use serde_json::json;
 use crate::{
     api::{
         ApiError, CheckoutSessions as _, ConfirmError, LabelChoice, ReadinessDecisions, ReadinessEntry, ReadinessError,
-        SavedAddress, SellList as _, SellListConfirmation, SellListReview, SellListRow, SellListSnapshot, SellPayoutReadiness,
+        SaleEstimate, SaleEstimateLine, SavedAddress, SellList as _, SellListConfirmation, SellListReview, SellListRow, SellListSnapshot, SellPayoutReadiness,
         SellerChoices, ShipFromChoice,
     },
     app::{Shared, read_failed, sign_in_back_to, url},
@@ -302,6 +302,8 @@ pub struct Screen {
     /// The lines seller checkout takes (all of them while it cannot go on).
     pub lines: Vec<SellListRow>,
     pub readiness: Option<SellListSnapshot>,
+    /// What the sale pays, for the lines it takes.
+    pub estimate: Option<SaleEstimate>,
     pub recovery: Option<Recovery>,
     pub values: Values,
     pub errors: Errors,
@@ -356,18 +358,16 @@ impl LineResult {
 }
 
 impl Screen {
-    /// The estimated payout in cents (`totalLineValue`): each line's offer price, else its minimum
-    /// listing price, times its quantity.
-    pub fn total(&self) -> i64 {
-        self.lines.iter().map(line_value).sum()
+    /// The estimated payout in cents: Checkout's, after sales fees and without new listings. `None`
+    /// when it is not quoted, which is never shown as an amount.
+    pub fn payout_cents(&self) -> Option<i64> {
+        self.estimate.as_ref()?.payout_amount.as_deref().and_then(money::cents)
     }
-}
 
-/// A line's value in cents (`lineValue`).
-pub fn line_value(line: &SellListRow) -> i64 {
-    let price = line.offer_price_amount.as_deref().or(line.minimum_listing_price_amount.as_deref());
-    let cents = price.and_then(money::cents).unwrap_or(0);
-    cents.saturating_mul(i64::try_from(line.quantity).unwrap_or(i64::MAX))
+    /// What Checkout estimates for the line `id`.
+    pub fn line_estimate(&self, id: &str) -> Option<&SaleEstimateLine> {
+        self.estimate.as_ref()?.lines.iter().find(|line| line.line_id == id)
+    }
 }
 
 /// The snapshot the address or the form says the review started from.
@@ -486,6 +486,7 @@ async fn load(
         account,
         lines: Vec::new(),
         readiness: None,
+        estimate: None,
         recovery: None,
         values: Values::default(),
         errors: Errors::new(),
@@ -523,19 +524,16 @@ async fn load(
     // An account's review is the one Checkout kept with the snapshot; a guest's is its readiness now.
     let read = match owner {
         None => match caller.stored_sell_list_review(&started.snapshot_id, &started.revision, &confirmation_id(id)).await {
-            Ok(SellListReview { readiness, review_plan: Some(_), decisions: Some(decisions) }) => {
-                Ok((readiness, Some(decisions)))
-            }
+            Ok(review @ SellListReview { review_plan: Some(_), decisions: Some(_), .. }) => Ok(review),
             Ok(_) => Err("the kept review has no plan or decisions".to_owned()),
             Err(error) => Err(error.to_string()),
         },
-        Some(guest) => {
-            caller.guest_sell_list_readiness(guest).await.map(|(readiness, _)| (readiness, None)).map_err(|e| e.to_string())
-        }
+        Some(guest) => caller.guest_sell_list_readiness(guest).await.map(|(review, _)| review).map_err(|e| e.to_string()),
     };
     let readiness = match read {
-        Ok((readiness, decisions)) => {
+        Ok(SellListReview { readiness, decisions, sale_estimate, .. }) => {
             screen.decisions = decisions;
+            screen.estimate = sale_estimate;
             readiness
         }
         Err(error) => {
@@ -552,6 +550,10 @@ async fn load(
         screen.lines.retain(|l| readiness.included_line_ids.contains(&l.line_id));
         None
     };
+    // A review that cannot go on may leave lines out of its estimate, which would pass for the whole.
+    if screen.recovery.is_some() {
+        screen.estimate = None;
+    }
     screen.readiness = Some(readiness);
     Ok(screen)
 }

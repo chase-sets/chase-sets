@@ -2079,6 +2079,36 @@ describe("durable API-owned review plans", () => {
     );
   });
 
+  it("answers what the reviewed offer pays after fees, and nothing for terms it did not review", async () => {
+    const f = checkoutOwnerRuntimeFixture();
+    f.setLines([{ ...fixtureLine, quantity: 2 }]);
+    const { offerReviews, screen } = await f.services.loadCompositeReview("acc_seller");
+    const terms = offerReviews[0]!.terms!;
+    if (!("fee_quote_fingerprint" in terms)) throw new Error("The fixture quotes the account's own terms.");
+    const issue = (selectedOfferFeeQuoteFingerprint: string) =>
+      f.services.createReviewReadiness(
+        {
+          sellerAccountId: "acc_seller",
+          selections: { lines: [{ lineId: fixtureLine.line_id, selectedOfferFeeQuoteFingerprint }] },
+        },
+        context,
+      );
+    expect((await issue(terms.fee_quote_fingerprint)).saleEstimate).toEqual({
+      payoutAmount: screen.expectedSellerPayout,
+      lines: [
+        {
+          lineId: fixtureLine.line_id,
+          saleQuantity: 2,
+          payoutAmount: screen.expectedSellerPayout,
+          listing: null,
+        },
+      ],
+    });
+    expect((await issue("quote")).saleEstimate.payoutAmount).toBeNull();
+    const kept = f.memory.allEvents.filter((event) => event.eventType === "checkout.sell-list.review-planned");
+    expect(kept.every((event) => !("saleEstimate" in event.payload))).toBe(true);
+  });
+
   it.each(["missing", "foreign", "revision", "stale"])("refuses %s plans", async (kind) => {
     const f = checkoutOwnerRuntimeFixture();
     const issued = await f.services.createReviewReadiness({ sellerAccountId: "acc_seller", selections }, context);
