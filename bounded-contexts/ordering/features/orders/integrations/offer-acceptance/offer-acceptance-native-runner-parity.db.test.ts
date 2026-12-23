@@ -1244,6 +1244,7 @@ it.skipIf(!config)(
         const many = await created();
         note("f-orders", String(many.length));
         note("f-refused", String((await blocked()).length - already));
+        note("f-batched", String(many.filter((order) => order.sourceReferenceId.startsWith("bat_f")).length));
         note("f-postage", JSON.stringify([...new Set(many.map((order) => order.shippingBaseAmount))].sort().slice(0, 6)));
         expect(JSON.stringify(many)).toContain("policy-current");
         console.info("f: generated offers under stored policies");
