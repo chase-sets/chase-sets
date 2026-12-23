@@ -62,6 +62,9 @@ It differs from the incumbent in this:
 - A sweep that is not done by midnight UTC starts again with the new day, so the
   last products would be missed every day. At the default interval of five minutes
   a day has 288 passes, which is at most 1,440,000 products.
+- A pass that goes on from an earlier one judges each round at its own start, not
+  at the start of the day's first pass, so a round whose cooldown ended in between
+  is evaluated that day and not passed over.
 - Each product commits with its job. One that fails ends the pass where it is and
   leaves the place as it was, and the next pass passes over the jobs stored
   already.
@@ -138,7 +141,8 @@ checkpoints, the ledger and the quarantine through:
 - the daily sweep against the worker's own scheduled runner: nothing assigned, a
   day that is done, a new day, two listings of one product, paused, withdrawn and
   unassigned listings, rounds that wait, a job stored already, every form of the
-  stored place, a pass that runs out of time, and handover both ways
+  stored place, a pass that runs out of time, the incumbent going on
+  from its place, and handover both ways
 
 Before the sweep's cutover, time the statement that lists its products on the
 target: the assignment view ranks every policy of every listing.

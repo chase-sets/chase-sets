@@ -1070,14 +1070,23 @@ it.skipIf(!config)(
 
         // A pass that uses up its time keeps its place, and the next serves the
         // rest of the day. The incumbent has no such limit.
-        await newDay();
-        await native.query(`CREATE FUNCTION slow_job() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(11); RETURN NEW; END';
+        const cutShort = async () => {
+          await newDay();
+          await native.query(`CREATE FUNCTION slow_job() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(11); RETURN NEW; END';
           CREATE TRIGGER slow_job BEFORE INSERT ON pricing_repricing_evaluation_jobs FOR EACH ROW EXECUTE FUNCTION slow_job()`);
-        await comeDue();
-        note("w-cut-short", [await probe({ sweep: sweepIntervalMs }), await place(native)].join(" | "));
-        await native.query("DROP TRIGGER slow_job ON pricing_repricing_evaluation_jobs; DROP FUNCTION slow_job()");
-        await comeDue();
+          await comeDue();
+          const receipt = [await probe({ sweep: sweepIntervalMs }), await place(native)].join(" | ");
+          await native.query("DROP TRIGGER slow_job ON pricing_repricing_evaluation_jobs; DROP FUNCTION slow_job()");
+          await comeDue();
+          return receipt;
+        };
+        note("w-cut-short", await cutShort());
         note("w-the-rest", [await probe({ sweep: sweepIntervalMs }), await swept(), await place(native)].join(" | "));
+        await sweepParity();
+
+        // The incumbent goes on from the place a native pass kept.
+        note("w-cut-again", await cutShort());
+        note("w-incumbent-goes-on", [await swept(native, control, ours), await swept()].join(" | "));
         await sweepParity();
 
         // Both workers know the job during a handover, and one runs each interval.
@@ -1154,6 +1163,8 @@ const RECEIPTS = [
   'w-another-day=ran 6 6 4 | processed 4 | [{"sweep_name":"assigned-products","ago":0,"item":null,"product":null,"completed":true}]',
   'w-cut-short=ran 6 5 3 | [{"sweep_name":"assigned-products","ago":0,"item":"cat_w8","product":"prod_w8","completed":false}]',
   'w-the-rest=ran 1 1 1 | processed 4 | [{"sweep_name":"assigned-products","ago":0,"item":null,"product":null,"completed":true}]',
+  'w-cut-again=ran 6 5 3 | [{"sweep_name":"assigned-products","ago":0,"item":"cat_w8","product":"prod_w8","completed":false}]',
+  "w-incumbent-goes-on=processed 1 | processed 4",
   "w-native=ran 6 6 4",
   "w-incumbent-waits=processed 0",
   "w-incumbent=processed 4",
