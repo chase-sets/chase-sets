@@ -1235,8 +1235,7 @@ export function createNativeJobDispatch(
   const job = NATIVE_JOBS[name];
   const pendingSql = "pendingSql" in job ? job.pendingSql : undefined;
   const { target } = input;
-  const waiting = async () =>
-    pendingSql === undefined || !target || (await target.query(pendingSql)).rows.length > 0;
+  const waiting = async () => pendingSql === undefined || !target || (await target.query(pendingSql)).rows.length > 0;
   const result = (processed: number) => ({ processed, lastGlobalPosition: "0" as never });
   return {
     name,
@@ -1831,8 +1830,8 @@ export async function startDiscoveryCategoryNative(
      * context it works on. Category must be native for this.
      */
     jobs?: readonly NativeJobSchedule[];
-    /** This worker's own pool for a context, which a frequent job asks for work before the host. */
-    pools?: Readonly<Partial<Record<string, PgQueryable>>>;
+    /** This worker's own pool for a job's context, which a frequent job asks for work before the host. */
+    pools?: Readonly<Partial<Record<(typeof NATIVE_JOBS)[NativeJobName]["targetContextName"], PgQueryable>>>;
     /**
      * The worker's marketplace indexing decision, attested by the host of a group
      * that reads it (the market group).
@@ -2053,9 +2052,9 @@ export async function startDiscoveryCategoryNative(
       const job = createNativeJobDispatch(name, {
         host,
         control: input.control,
-        ...(target ? { target } : {}),
         admission,
         logger: input.logger,
+        ...(target ? { target } : {}),
       });
       const attested = await attestSharedGroup(
         createJobSocket(() => served.socket, name),
