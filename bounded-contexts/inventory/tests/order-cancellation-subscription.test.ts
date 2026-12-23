@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { isTransientProjectionError } from "@chase-sets/event-core/projector";
 import type { TransportEvent } from "@chase-sets/event-core/transport";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import { module as inventoryModule } from "../index";
@@ -8,6 +9,17 @@ import {
   withInventoryMutationAttempt,
   withInventoryMutationTargetAccount,
 } from "../support/runtime-support/mutation-attempt";
+
+/** Inventory's own record of the reservation, which decides whatever the order recorded. */
+const confirmedReservation = {
+  reservationRequestId: "rsv_1",
+  orderId: "ord_1",
+  sellerAccountId: "acc_seller",
+  inventoryItemId: "inv_1",
+  quantity: 1,
+  holdId: "hld_1",
+  status: "confirmed",
+};
 
 function createMutationExecutor() {
   const execute: InventoryServices["mutations"]["execute"] = async (
@@ -21,7 +33,10 @@ function createMutationExecutor() {
   return vi.fn(execute);
 }
 
-function createCancellationEvent(reason: string): TransportEvent {
+function createCancellationEvent(
+  reason: string,
+  recorded: Readonly<{ status: string; holdId: string | null }> = { status: "confirmed", holdId: "hld_1" },
+): TransportEvent {
   return buildTransportEvent(
     "ordering.order.cancelled",
     {
@@ -35,8 +50,7 @@ function createCancellationEvent(reason: string): TransportEvent {
           inventoryItemId: "inv_1",
           sellerAccountId: "acc_seller",
           quantity: 1,
-          holdId: "hld_1",
-          status: "confirmed",
+          ...recorded,
         },
       ],
     },
@@ -79,7 +93,7 @@ describe("inventory ordering cancellation subscription", () => {
         releaseHold,
       },
       reservations: {
-        getReservationState: vi.fn(async () => ({ status: "confirmed" })),
+        getReservationState: vi.fn(async () => confirmedReservation),
         commandHandler: reservationCommandHandler,
       },
       restockDecisions: { markPending },
@@ -138,7 +152,7 @@ describe("inventory ordering cancellation subscription", () => {
         mutations: { execute: createMutationExecutor() },
         holds: { getHoldState: vi.fn(async () => hold), releaseHold },
         reservations: {
-          getReservationState: vi.fn(async () => ({ status: "confirmed" })),
+          getReservationState: vi.fn(async () => confirmedReservation),
           commandHandler: reservationCommandHandler,
         },
         restockDecisions: { markPending: vi.fn() },
@@ -157,6 +171,70 @@ describe("inventory ordering cancellation subscription", () => {
     },
   );
 
+  function releasingServices(getHoldState: () => Promise<unknown>, reservation: object = confirmedReservation) {
+    const releaseHold = vi.fn(async () => ({ holdId: "hld_1", version: 2 }));
+    const commandHandler = vi.fn(async () => ({ version: 2, storedEvents: [] }));
+    const services = {
+      mutations: { execute: createMutationExecutor() },
+      holds: { getHoldState: vi.fn(getHoldState), releaseHold },
+      reservations: { getReservationState: vi.fn(async () => reservation), commandHandler },
+      restockDecisions: { markPending: vi.fn() },
+      appendToStreams: vi.fn(),
+      db: { query: vi.fn(async () => ({ rows: [] })) },
+      projectors: [],
+      pool: {},
+    } as unknown as InventoryServices;
+    return { services, releaseHold, commandHandler };
+  }
+
+  it("releases a hold the order was cancelled without recording", async () => {
+    const { services, releaseHold, commandHandler } = releasingServices(async () => ({ status: "active" }));
+
+    await getOrderingCancellationHandler(services)(
+      createCancellationEvent("inventory-unavailable", { status: "pending", holdId: null }),
+    );
+
+    expect(releaseHold).toHaveBeenCalledExactlyOnceWith(
+      { accountId: "acc_seller", holdId: "hld_1", releaseReason: "order-cancelled" },
+      expect.anything(),
+    );
+    expect(commandHandler).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["rejected", "released", null])("leaves a reservation that is %s alone", async (status) => {
+    const { services, releaseHold, commandHandler } = releasingServices(async () => ({ status: "active" }), {
+      ...confirmedReservation,
+      status,
+    });
+
+    await getOrderingCancellationHandler(services)(createCancellationEvent("buyer-cancelled"));
+
+    expect(releaseHold).not.toHaveBeenCalled();
+    expect(commandHandler).not.toHaveBeenCalled();
+  });
+
+  it("retries when the hold ends during the cancel, and reports any other failure as it is", async () => {
+    const failure = new Error("Only active holds can be released.");
+    for (const [after, transient] of [
+      ["consumed", true],
+      ["active", false],
+    ] as const) {
+      const statuses = ["active", after];
+      const { services, releaseHold } = releasingServices(async () => ({ status: statuses.shift() }));
+      releaseHold.mockRejectedValue(failure);
+
+      const error = await Promise.resolve(
+        getOrderingCancellationHandler(services)(createCancellationEvent("buyer-cancelled")),
+      ).then(
+        () => null,
+        (reason: unknown) => reason,
+      );
+
+      expect(isTransientProjectionError(error)).toBe(transient);
+      expect(transient ? (error as Error).cause : error).toBe(failure);
+    }
+  });
+
   it("routes consumed holds to a restock decision instead of releasing stock", async () => {
     const releaseHold = vi.fn();
     const reservationCommandHandler = vi.fn();
@@ -169,7 +247,7 @@ describe("inventory ordering cancellation subscription", () => {
         releaseHold,
       },
       reservations: {
-        getReservationState: vi.fn(async () => ({ status: "confirmed" })),
+        getReservationState: vi.fn(async () => confirmedReservation),
         commandHandler: reservationCommandHandler,
       },
       restockDecisions: { markPending },
