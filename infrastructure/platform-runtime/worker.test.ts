@@ -466,15 +466,21 @@ describe("native projection transport", () => {
         binding: { ...binding, sourceContextName: "inventory" },
         databases: { ...databases, collections: named("collections") },
       }),
-    ).toThrow("unavailable"); // Never Discovery or control as a source, an inherited key, or a malformed name.
-    for (const sourceContextName of [
-      "discovery",
-      "control",
-      "toString",
-      "constructor",
-      "Collections",
-      "collections ",
-    ]) {
+    ).toThrow("unavailable");
+    // Discovery is a source for its own groups, named once, and for no other context's.
+    const own = { ...binding, sourceContextName: "discovery" };
+    expect(categoryHostFingerprint({ build: "0123abc", binding: own, databases })).toContain(
+      ".line-added discovery=discovery_db.discovery.discovery_role@localhost:5433 control=control_db.",
+    );
+    expect(() =>
+      categoryHostFingerprint({
+        build: "0123abc",
+        binding: { ...own, targetContextName: "catalog" },
+        databases: { ...databases, catalog: named("catalog") },
+      }),
+    ).toThrow("unavailable");
+    // Never control as a source, an inherited key, or a malformed name.
+    for (const sourceContextName of ["control", "toString", "constructor", "Collections", "collections "]) {
       const all = { ...databases, collections: named("collections"), catalog: named("catalog") };
       expect(() =>
         categoryHostFingerprint({ build: "0123abc", binding: { ...binding, sourceContextName }, databases: all }),
