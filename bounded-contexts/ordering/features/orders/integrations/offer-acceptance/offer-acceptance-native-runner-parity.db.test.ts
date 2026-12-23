@@ -702,7 +702,7 @@ it.skipIf(!config)(
         };
         // Neither side passes a fact whose inputs may still come.
         const waits = async (label: string) => {
-          expect(await probe(), label).toBe("source refused");
+          expect(await probe(), label).toBe("page refused");
           const transient = await ts().then(
             () => false,
             (error: unknown) => isTransientProjectionError(error),
