@@ -293,6 +293,8 @@ function executeKeptSpecsStep(run, { modes = {}, marker = "SYNTHETIC_MARKER" } =
     const cwd = join(root, "infrastructure", "digitalocean", "platform");
     mkdirSync(bin, { recursive: true });
     mkdirSync(cwd, { recursive: true });
+    mkdirSync(join(root, "scripts"), { recursive: true });
+    writeFileSync(join(root, "scripts", "validate-responsive-evidence-artifacts.mjs"), "process.exit(0);\n");
     const calls = join(root, "calls.jsonl");
     writeFileSync(
       join(bin, "stub-playwright.mjs"),
@@ -402,6 +404,11 @@ process.exit(failures.length ? 1 : 0);
     writeFileSync(join(bin, "pnpm"), '#!/usr/bin/env bash\nexec node "$(dirname "$0")/stub-playwright.mjs" "$@"\n', {
       mode: 0o755,
     });
+    writeFileSync(
+      join(bin, "git"),
+      '#!/usr/bin/env bash\ncase "$1 $2" in\n  "rev-parse --verify") printf "synthetic-tree\\n" ;;\n  "show -s") printf "synthetic-base\\n" ;;\n  *) exit 1 ;;\nesac\n',
+      { mode: 0o755 },
+    );
     const bash = process.platform === "win32" ? "C:\\Program Files\\Git\\usr\\bin\\bash.exe" : "bash";
     const env = { ...process.env };
     const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
@@ -419,6 +426,10 @@ process.exit(failures.length ? 1 : 0);
       env: {
         ...env,
         RUNNER_TEMP: root.replaceAll("\\", "/"),
+        RELEASE_COMMIT: "a".repeat(40),
+        GITHUB_RUN_ID: "synthetic-run",
+        GITHUB_RUN_ATTEMPT: "1",
+        GITHUB_REPOSITORY: "chase-sets/chase-sets",
         STUB_CALLS: calls,
         STUB_MODES: JSON.stringify(modes),
         STUB_MARKER: marker,
@@ -7194,7 +7205,8 @@ cat "$GITHUB_OUTPUT"`,
     expect(advisoryEvidenceJob).toContain("failedPhases:$failedPhases");
     expect(stagingAdvisoryEvidenceUploadStep).toContain("if: always()");
     expect(stagingAdvisoryEvidenceUploadStep).not.toContain("if: failure()");
-    expect(stagingAdvisoryEvidenceUploadStep).toContain("path: artifacts/staging-advisory-evidence/summary.json");
+    expect(stagingAdvisoryEvidenceUploadStep).toContain("artifacts/staging-advisory-evidence/summary.json");
+    expect(stagingAdvisoryEvidenceUploadStep).toContain("artifacts/hosted-responsive-evidence");
     expect(stagingAdvisoryEvidenceUploadStep).toContain("if-no-files-found: error");
     expect(stagingAdvisoryEvidenceUploadStep).toContain("retention-days: 30");
     expect(stagingAdvisoryEvidenceUploadStep).not.toContain("artifacts/playwright");
@@ -7315,6 +7327,8 @@ cat "$GITHUB_OUTPUT"`,
     expect(stagingCriticalFlowStep).toContain(
       "Required staging admin, marketplace, or landing domain was not present in Terraform outputs.",
     );
+    expect(stagingCriticalFlowStep).toContain("--prepare-hosted-artifact --suite-batch=staging-advisory");
+    expect(stagingCriticalFlowStep).toContain("RESPONSIVE_EVIDENCE_PRODUCER_REPORTS");
     expect(stagingMoneySmokeStep).not.toContain("continue-on-error");
     expect(platformStagingAdvisoryEvidenceWorkflow).toContain("staging-advisory-evidence");
     expect(stagingBuyNowProbesStep).toContain("GUEST_BUY_NOW_PROBE_SEARCH_QUERY");
