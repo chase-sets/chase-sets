@@ -949,6 +949,16 @@ multi_groups! {
         sources: [inventory, channels],
         reaction: Sales,
         members: [(SALES, SALE_ORDER, &[]), (LISTINGS, LISTING_ORDER, &[])];
+    "desired-state" => chase_sets_channels_desired_state_runner,
+        sources: [marketplace, catalog, inventory, channels],
+        named: Sources,
+        reaction: Marketplace,
+        members: [
+            (MARKETPLACE, MARKETPLACE_ORDER, &[]),
+            (CATALOG, CATALOG_ORDER, &[]),
+            (INVENTORY, INVENTORY_ORDER, &[]),
+            (CHANNELS, CHANNELS_ORDER, &[])
+        ];
 }
 
 /// The environment variable that carries a group's indexing decision, `on` or
