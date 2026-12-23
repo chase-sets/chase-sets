@@ -7179,7 +7179,8 @@ cat "$GITHUB_OUTPUT"`,
     expect(advisoryEvidenceJob).toContain("failedPhases:$failedPhases");
     expect(stagingAdvisoryEvidenceUploadStep).toContain("if: always()");
     expect(stagingAdvisoryEvidenceUploadStep).not.toContain("if: failure()");
-    expect(stagingAdvisoryEvidenceUploadStep).toContain("path: artifacts/staging-advisory-evidence/summary.json");
+    expect(stagingAdvisoryEvidenceUploadStep).toContain("artifacts/staging-advisory-evidence/summary.json");
+    expect(stagingAdvisoryEvidenceUploadStep).toContain("artifacts/hosted-responsive-evidence");
     expect(stagingAdvisoryEvidenceUploadStep).toContain("if-no-files-found: error");
     expect(stagingAdvisoryEvidenceUploadStep).toContain("retention-days: 30");
     expect(stagingAdvisoryEvidenceUploadStep).not.toContain("artifacts/playwright");
@@ -7300,6 +7301,8 @@ cat "$GITHUB_OUTPUT"`,
     expect(stagingCriticalFlowStep).toContain(
       "Required staging admin, marketplace, or landing domain was not present in Terraform outputs.",
     );
+    expect(stagingCriticalFlowStep).toContain("--prepare-hosted-artifact --suite-batch=staging-advisory");
+    expect(stagingCriticalFlowStep).toContain("RESPONSIVE_EVIDENCE_PRODUCER_REPORTS");
     expect(stagingMoneySmokeStep).not.toContain("continue-on-error");
     expect(platformStagingAdvisoryEvidenceWorkflow).toContain("staging-advisory-evidence");
     expect(stagingBuyNowProbesStep).toContain("GUEST_BUY_NOW_PROBE_SEARCH_QUERY");
