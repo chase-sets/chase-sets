@@ -342,8 +342,15 @@ mod closer {
         let pinned = [
             lf(include_str!("../../../domain/blended-estimate.ts")),
             lf(POLICY_SOURCE),
-            domain[domain.find("export const decideMarketPriceEstimate").unwrap()..].to_owned(),
-            part(&runtime, "  const runMarketPriceEstimateCloser = async", "\n  };\n"),
+            domain[domain
+                .find("export const decideMarketPriceEstimate")
+                .unwrap()..]
+                .to_owned(),
+            part(
+                &runtime,
+                "  const runMarketPriceEstimateCloser = async",
+                "\n  };\n",
+            ),
             part(&runtime, "function recomputeCommand", "\n}\n"),
         ];
         assert_eq!(
@@ -364,7 +371,9 @@ mod closer {
         let jobs = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
         let name = MarketEstimates::SCHEDULE.name;
         assert!(jobs.contains(&format!("\"{name}\"")));
-        assert!(jobs.contains(&format!("runMarketPriceEstimateCloser({{ limit: {LIMIT} }})")));
+        assert!(jobs.contains(&format!(
+            "runMarketPriceEstimateCloser({{ limit: {LIMIT} }})"
+        )));
         assert!(MarketEstimates::SCHEDULE.valid());
         assert!(POLICY_SOURCE.contains(&format!("policyKey: \"{POLICY_KEY}\"")));
         assert!(RUNTIME.contains(&format!("return `{STREAM}${{productId}}`;")));
@@ -410,8 +419,16 @@ mod closer {
         assert_eq!(Policy::decode(&first), Some(Policy::LAUNCH));
         // `Number` reads a text and a null.
         assert_eq!(dial("/lookbackDays", json!(" 90 ")), Some(Policy::LAUNCH));
-        assert_eq!(dial("/bandLowPercentile", json!(null)).unwrap().band_low, 0.0);
-        assert_eq!(dial("/outlierPriceRatio", json!(2.5)).unwrap().outlier_ratio, 2.5);
+        assert_eq!(
+            dial("/bandLowPercentile", json!(null)).unwrap().band_low,
+            0.0
+        );
+        assert_eq!(
+            dial("/outlierPriceRatio", json!(2.5))
+                .unwrap()
+                .outlier_ratio,
+            2.5
+        );
         for (path, refused) in [
             ("/decayHalfLifeDays", json!(0)),
             ("/decayHalfLifeDays", json!(7.5)),
@@ -489,12 +506,21 @@ mod closer {
             ("below the minimum", THREE[..2].to_vec(), "-"),
             (
                 "one buyer of many",
-                vec![('v', 10.0, 24, "a", "s"), ('v', 11.0, 24, "a", "t"), ('v', 12.0, 24, "a", "u")],
+                vec![
+                    ('v', 10.0, 24, "a", "s"),
+                    ('v', 11.0, 24, "a", "t"),
+                    ('v', 12.0, 24, "a", "u"),
+                ],
                 "-",
             ),
             (
                 "a pair's latest",
-                vec![('v', 10.0, 240, "a", "s"), THREE[1], ('p', 20.0, 24, " a ", "s"), THREE[2]],
+                vec![
+                    ('v', 10.0, 240, "a", "s"),
+                    THREE[1],
+                    ('p', 20.0, 24, " a ", "s"),
+                    THREE[2],
+                ],
                 "13.37 12.00 17.14 low 0 2 1",
             ),
             (
@@ -515,7 +541,11 @@ mod closer {
             ),
             (
                 "stale beside fresh",
-                vec![('v', 10.0, 2000, "a", "s"), ('v', 10.0, 2000, "b", "s"), ('v', 12.0, 1, "c", "s")],
+                vec![
+                    ('v', 10.0, 2000, "a", "s"),
+                    ('v', 10.0, 2000, "b", "s"),
+                    ('v', 12.0, 1, "c", "s"),
+                ],
                 "10.00 10.00 10.67 low 3 0 0",
             ),
             (
@@ -525,16 +555,29 @@ mod closer {
             ),
             (
                 "externals only",
-                vec![('x', 10.0, 1, "", ""), ('x', 11.0, 2, "", ""), ('x', 500.0, 3, "", ""), ('x', 12.0, 4, "", "")],
+                vec![
+                    ('x', 10.0, 1, "", ""),
+                    ('x', 11.0, 2, "", ""),
+                    ('x', 500.0, 3, "", ""),
+                    ('x', 12.0, 4, "", ""),
+                ],
                 "10.99 10.00 31.42 low 0 0 4",
             ),
             (
                 "unusable prices",
-                beside(&[('p', 0.0, 1, "", ""), ('x', -4.0, 1, "", ""), ('p', f64::NAN, 1, "", "")]),
+                beside(&[
+                    ('p', 0.0, 1, "", ""),
+                    ('x', -4.0, 1, "", ""),
+                    ('p', f64::NAN, 1, "", ""),
+                ]),
                 "10.85 10.00 12.61 low 1 1 1",
             ),
             ("no buyer", beside(&[('p', 5.0, 1, " ", "s")]), "throws"),
-            ("a sale ahead", beside(&[('v', 14.0, -30, "c", "s")]), "11.35 10.00 13.47 low 2 1 1"),
+            (
+                "a sale ahead",
+                beside(&[('v', 14.0, -30, "c", "s")]),
+                "11.35 10.00 13.47 low 2 1 1",
+            ),
         ] {
             let sales = rows.into_iter().map(sale).collect();
             assert_eq!(blend(sales, &launch), expected, "{name}");
@@ -558,16 +601,29 @@ mod closer {
             blend(many(20, 'p', |i| 5.0 + i * 0.37, 30, 3), &launch),
             "6.46 5.24 8.58 high 0 20 0"
         );
-        let uncapped = Policy { maximum_share: 1.0, ..launch.clone() };
+        let uncapped = Policy {
+            maximum_share: 1.0,
+            ..launch.clone()
+        };
         let sales = [
             ('v', 10.0, 1, "a", "s"),
             ('v', 11.0, 1, "a", "t"),
             ('v', 12.0, 1, "b", "s"),
             ('x', 30.0, 1, "", ""),
         ];
-        assert_eq!(blend(sales.map(sale).to_vec(), &uncapped), "10.70 10.00 11.72 low 3 0 1");
-        let widest = Policy { band_low: 0.0, band_high: 100.0, ..launch };
-        let sales = beside(&[('v', 9.99, 5, "c", "s")]).into_iter().map(sale).collect();
+        assert_eq!(
+            blend(sales.map(sale).to_vec(), &uncapped),
+            "10.70 10.00 11.72 low 3 0 1"
+        );
+        let widest = Policy {
+            band_low: 0.0,
+            band_high: 100.0,
+            ..launch
+        };
+        let sales = beside(&[('v', 9.99, 5, "c", "s")])
+            .into_iter()
+            .map(sale)
+            .collect();
         assert_eq!(blend(sales, &widest), "10.00 9.99 15.00 low 2 1 1");
     }
 
@@ -594,7 +650,10 @@ mod closer {
                 let hours = i64::from(next(2160)) - 10;
                 let (named, seller) = (format!("b{}", next(5)), format!("s{}", next(3)));
                 let mut sale = sale((source, price, hours, "", ""));
-                if let Source::Platform { buyer, seller: of, .. } = &mut sale.source {
+                if let Source::Platform {
+                    buyer, seller: of, ..
+                } = &mut sale.source
+                {
                     (*buyer, *of) = (named, seller);
                 }
                 sale
@@ -603,7 +662,12 @@ mod closer {
             answers.push(blend(sales, &policy));
         }
         assert_eq!(answers.iter().filter(|answer| *answer != "-").count(), 324);
-        assert_eq!(fnv(&answers.join("\n")), 0x0b9f_0300_2bfd_8860, "{:?}", &answers[..4]);
+        assert_eq!(
+            fnv(&answers.join("\n")),
+            0x0b9f_0300_2bfd_8860,
+            "{:?}",
+            &answers[..4]
+        );
     }
 
     fn three() -> Estimate {
@@ -638,12 +702,24 @@ mod closer {
         let Decision::Publish(next) = published(later + 1, &launch, Some(&first)) else {
             panic!("the next day publishes");
         };
-        assert_eq!((&next["estimateVersion"], &next["previousAmount"]), (&json!("2"), &json!("10.85")));
+        assert_eq!(
+            (&next["estimateVersion"], &next["previousAmount"]),
+            (&json!("2"), &json!("10.85"))
+        );
         for policy in [
-            Policy { fresh_for_hours: 47, ..launch.clone() },
-            Policy { lookback_days: 89, ..launch.clone() },
+            Policy {
+                fresh_for_hours: 47,
+                ..launch.clone()
+            },
+            Policy {
+                lookback_days: 89,
+                ..launch.clone()
+            },
         ] {
-            assert!(matches!(published(later, &policy, Some(&first)), Decision::Publish(_)));
+            assert!(matches!(
+                published(later, &policy, Some(&first)),
+                Decision::Publish(_)
+            ));
         }
         for (path, other) in [
             ("/amount", json!("10.86")),
@@ -656,12 +732,22 @@ mod closer {
         ] {
             let mut stored = first.clone();
             *stored.pointer_mut(path).unwrap() = other;
-            assert!(matches!(published(later, &launch, Some(&stored)), Decision::Publish(_)), "{path}");
+            assert!(
+                matches!(
+                    published(later, &launch, Some(&stored)),
+                    Decision::Publish(_)
+                ),
+                "{path}"
+            );
         }
         for (item, product) in [(" ", "prd_1"), ("cat_1", "\u{feff}")] {
-            assert_eq!(decide(item, product, &three(), &launch, NOW, None), Decision::Refused);
+            assert_eq!(
+                decide(item, product, &three(), &launch, NOW, None),
+                Decision::Refused
+            );
         }
-        let Decision::Publish(trimmed) = decide(" cat_1", "prd_1 ", &three(), &launch, NOW, None) else {
+        let Decision::Publish(trimmed) = decide(" cat_1", "prd_1 ", &three(), &launch, NOW, None)
+        else {
             panic!("not published");
         };
         assert_eq!(trimmed, first);

@@ -3,12 +3,12 @@
   "holds": "The Pricing market price estimate runner holds Pricing's market price estimate upsert, the expiry of an estimate its sales no longer support and the closer's cursor, reads the shared Fact, and binds the market estimates closer job to the shared runner.",
   "manifest": "67acdca79508d127a9094a122bf910bc08e4e9601d8f935347a49d54d86f8da3",
   "consumers": {
-    "examples/market_estimate_runner_parity.rs": "cb53c05f86d99e332de9fb4110ac3ea83d4ac388f7810ef9e61bc82f9143f266",
+    "examples/market_estimate_runner_parity.rs": "004b6b38b280e169e6ea683fd57451dd171fccec3cbffb6b9ea202d3513140c1",
     "src/js.rs": "3b6f4fdf5df4047868caeb803a9146dd2faaeaed9d94318754b73a58171b4c50",
     "src/lib.rs": "33eb950e4ea1ca4a44e7e6e589e908bf4fe17456333f7cc15c54f714dd771baf",
-    "src/postgres.rs": "78c52d1db9d7349035f4a2b8810a4c3235c4dd39e1f10442f3e7b4cc8da2a5dc",
-    "src/postgres/estimate.rs": "0000000000000000000000000000000000000000000000000000000000000000",
-    "src/postgres/estimates_closer.rs": "0000000000000000000000000000000000000000000000000000000000000000",
-    "src/tests.rs": "2177a20a427c89526a8476e4b5b4eb113cbe8e3ad428bbce2e6b40f090459816"
+    "src/postgres.rs": "614ddeec98d56964848f102bdaed3c8f1fb61f27a82960c1d4676d57dfcf1882",
+    "src/postgres/estimate.rs": "e9a46043221ccfb183792dc99994a4cb8841669b12724e9145678037265b0ddf",
+    "src/postgres/estimates_closer.rs": "305ecabfc16b272f10f85a057135fb8d44f85290fa7e1c5c0648ef890a9c32db",
+    "src/tests.rs": "4f0eaf5eeb9550515585cd8a7c9897f391849d17727c7ca1a4a86967cc1ba6a1"
   }
 }

@@ -442,9 +442,8 @@ fn unchanged(
     window_ms: i64,
     fresh_ms: i64,
 ) -> bool {
-    let text = |path: &str, expected: &str| {
-        stored.pointer(path).and_then(Value::as_str) == Some(expected)
-    };
+    let text =
+        |path: &str, expected: &str| stored.pointer(path).and_then(Value::as_str) == Some(expected);
     let at = |path: &str| match stored.pointer(path).and_then(Value::as_str).map(parse) {
         Some(Parsed::Ms(at)) => Some(at),
         _ => None,

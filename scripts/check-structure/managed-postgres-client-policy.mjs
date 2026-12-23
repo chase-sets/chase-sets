@@ -220,9 +220,9 @@ const projectionRunner = {
     // Product Measure Publication checks, assembly and digest.
     "src/measures.rs": "590593e69b16eb3efbbf0e78d0334cf12dfc7ecc17d2c5d34222a6c69f1e13c0",
     // Decides stored realtime payload text and topic normalization.
-    "src/js.rs": "60b277d368aacd5a707c91c5eaeebb0ed868b06ae062e71995235cf64f026af5",
+    "src/js.rs": "3f4413c4f2b2c41f8c6c40b7658f170b74759f5e873f45a9d060465a07a9f7e7",
     // Decides the package plan an order or a shipment stores.
-    "src/package_plan.rs": "c146990f70fd67e6dbfadb4a9899dc3ce6ebd32915aee2d3f99609f158d7e5af",
+    "src/package_plan.rs": "e952cd03013c28166cb00cb0cbe8a35d0fbd85d1a08676cff181f2d3bf8df73d",
     // Reads and renders stored times as JavaScript does.
     "src/time.rs": "ac5d1091c6b4a435a8ec1d7eade888f885beb036a8e7a80c7c99845943965f8c",
     "../../event-core-postgres/native-read-model/Cargo.toml":
@@ -266,7 +266,7 @@ const projectionRunner = {
     "src/postgres/recovery.rs": "35f39e3beb554bf3fc09312056c136dcf6983c7d5718270de13b84a3d322481a",
     "src/postgres/retry.rs": "9039639cfbf79b680c96260b566994b995a7662a97d38a536e457dee211a6b98",
     "src/pass.rs": "03ed364dbed78eca289a07cc81f8741490d28af5cf356191dd623dbd3428898d",
-    "src/postgres.rs": "33dff447e219e1313c20cc08f13484ee165d02250e5268906d9891d91104e3c7",
+    "src/postgres.rs": "8e41a265188ea778c16b8689e8e4a8eef8fb09ac392b35d4f0c508c7be815189",
     // Census only: copies a group's reference tables from a read-only source into the target.
     "src/postgres/reference.rs": "49dc4da361152ec8097627951d3bf197ece6ddd69ed66febaba5e6cd74332cf6",
     "src/postgres/row.rs": "f69e4ffc24f9bd412e7b0ef05548bb7cf227fcfc4c393927f91dea8f6af00ea2",
@@ -330,8 +330,8 @@ const categoryHost = {
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "21070230587930c36e1f0b51b7c2f486394b7899f14be6a5bb3a6f5baa7f6e22",
     // The registry of scheduled jobs served through the shared runner's job pass.
-    "src/projections/jobs.rs": "f24c888d1be9ab5efd3ff98f835f355fc16584303c826ef772789eb4be8eb63f",
-    "src/projections/tests.rs": "06610754ce1cad7404b3c59e0b3284bae01ba2df9ce71aad27a9641bdf950839",
+    "src/projections/jobs.rs": "41021eee00ae517ce5e4a2446b3d98568ab111f326741245c1e70068e1de9f8e",
+    "src/projections/tests.rs": "f9d28d2e7468f0601f7ee2c9359747c7cf00c6ff471bcc0012df0b063ef0a47c",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "6fab1d8225f485f758d0daef5189b008a65c90fe3f34715c2df18d28cd92b9f9",
   },

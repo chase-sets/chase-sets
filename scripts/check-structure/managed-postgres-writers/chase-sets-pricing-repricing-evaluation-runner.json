@@ -6,7 +6,7 @@
     "examples/pricing_repricing_evaluation_runner_parity.rs": "debe020aef99f5213f92523616b10277268e31f29f23b8a7a5e27f4513ab7239",
     "src/lib.rs": "e7cb4110d6e202c5b9005ea748370a60b70347f98c1300c0a24275e9af58a446",
     "src/postgres.rs": "e1b52624fbc68e96de4006ab12fd36552da7b75dd53d86ecdea1d4bdc2361153",
-    "src/postgres/activity_digest.rs": "411ff1b8ce8dfbc626e43a9fcc8bbb6ec9f008f830f9b5c8bc46975861881b94",
+    "src/postgres/activity_digest.rs": "1ad1288f0b8dde4af20c0d51e78f82ac440637b8bf6178fc32c3f40f7c483c0b",
     "src/tests.rs": "9be597f401601a5bb31b2d0da5acdcf663468e2bd6fdf84245fb7a721f3d7789"
   }
 }

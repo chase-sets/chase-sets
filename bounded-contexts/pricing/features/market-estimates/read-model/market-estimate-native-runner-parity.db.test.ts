@@ -316,8 +316,7 @@ const all = async (db: PgQueryable, sql: string) => (await db.query<Record<strin
 // What the closer records and keeps. Times are the pass's own, so each is
 // compared with its neighbours.
 async function closed(db: PgQueryable) {
-  const recent = (column: string, as: string) =>
-    `${column} BETWEEN now()-interval '30 minutes' AND now() AS ${as}`;
+  const recent = (column: string, as: string) => `${column} BETWEEN now()-interval '30 minutes' AND now() AS ${as}`;
   const time = (member: string) => `(payload#>>'{${member}}')::timestamptz`;
   return {
     estimates: await all(
@@ -800,7 +799,10 @@ it.skipIf(!config)(
         // Enough buyers for high confidence.
         await traded(
           "p_many",
-          Array.from({ length: 24 }, (_, i): Sale => [`acc_m${i}`, 5 + i * 0.37, i / 2 + 0.1, { verified: i % 3 === 0 }]),
+          Array.from(
+            { length: 24 },
+            (_, i): Sale => [`acc_m${i}`, 5 + i * 0.37, i / 2 + 0.1, { verified: i % 3 === 0 }],
+          ),
         );
         // Signals alone: one superseded by a newer price of its reference.
         await signalled("p_signals", "ref_3", 3.1, 1);
@@ -977,6 +979,35 @@ it.skipIf(!config)(
         "e-steps=reset,recovery database error",
         "e-incumbent=Projection group 'pricing.pricing-market-price-estimate-projection' cannot complete rebuild with blocked streams.",
         'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+        // Due, ran and published natively, how many the incumbent published, and what is stored.
+        "m-contended=contended",
+        "m-first=ran 7 7 5 | 5 | fresh 0 of 0 facts 5",
+        // Version, amount and band, confidence, then verified, other and external comparables.
+        'm-estimates=["p_faded: v1 20.50 in 20.00-21.33 low 0/3/0 was","p_many: v1 7.80 in 5.75-10.62 high 8/16/0 was","p_mixed: v1 11.14 in 9.76-11.86 low 2/5/2 was","p_signals: v1 3.22 in 3.10-3.50 low 0/0/3 was","p spaced: v1 30.55 in 30.00-31.86 low 0/3/0 was"]',
+        "m-waits=not due | not due",
+        "m-unchanged=ran 8 8 0 | 0 | fresh 4 of 5 facts 5",
+        "m-unchanged-again=ran 7 7 0 | 0 | fresh 4 of 5 facts 5",
+        "m-dials=ran 7 7 5 | 5 | fresh 4 of 5 facts 10",
+        "m-refused=closer refused | threw | fresh 5 of 5 facts 10",
+        "m-other-dials=ran 8 8 5 | 5 | fresh 4 of 5 facts 15",
+        'm-other-estimates=["p_faded: v3 20.00 in 20.00-20.00 medium 0/3/0 was 20.50","p_many: v3 5.49 in 5.00-7.93 high 8/16/0 was 7.80","p_mixed: v3 9.77 in 9.62-11.46 high 2/5/2 was 11.14","p_signals: v3 3.10 in 3.10-3.44 medium 0/0/3 was 3.22","p spaced: v3 30.00 in 30.00-31.23 medium 0/3/0 was 30.55"]',
+        "m-launch-again=ran 8 8 5 | 5 | fresh 4 of 5 facts 20",
+        "m-settled=ran 8 8 0 | 0 | fresh 4 of 5 facts 20",
+        "m-next-day=ran 7 7 1 | 1 | fresh 4 of 5 facts 21",
+        "m-sale=ran 7 7 1 | 1 | fresh 4 of 5 facts 22",
+        'm-sale-estimate=["p_signals: v5 3.42 in 3.10-4.32 low 0/1/3 was 3.22"]',
+        "m-gone=ran 7 7 0 | 0 | fresh 3 of 5 facts 22",
+        "m-gone-again=ran 6 6 0 | 0 | fresh 3 of 5 facts 22",
+        "m-resumed=ran 3 3 0 | 0 | fresh 3 of 5 facts 22",
+        "m-restarted=ran 6 6 1 | 1 | fresh 3 of 5 facts 23",
+        "m-page=ran 500 500 0 | 0 | fresh 3 of 5 facts 23 after p_n0494",
+        "m-next-page=ran 26 26 0 | 0 | fresh 3 of 5 facts 23",
+        "m-handed-over=1 | not due | 1",
+        "m-handed-back=ran 6 6 1 | not due | 1",
+        "m-no-buyer=closer refused | threw | fresh 3 of 5 facts 26",
+        "m-no-date=closer refused | threw | fresh 3 of 5 facts 27",
+        "m-last=ran 3 3 0 | 0 | fresh 0 of 5 facts 27",
+        "m-empty=ran 0 0 0 | 0 | fresh 0 of 5 facts 27",
       ]);
     } finally {
       await closeMultiContextTestPools(pools);

@@ -82,8 +82,7 @@ pub(crate) const EXPIRE: &str = "UPDATE pricing_market_price_estimates
        AND updated_at = $4::text::timestamptz";
 /// A published estimate replaces the whole of the incumbent's state, so the
 /// newest stands for the stream.
-pub(crate) const NEWEST: &str =
-    "SELECT stream_version, event_type, payload FROM event_store_events
+pub(crate) const NEWEST: &str = "SELECT stream_version, event_type, payload FROM event_store_events
      WHERE stream_id = $1 ORDER BY stream_version DESC LIMIT 1";
 
 /// One leased pass of the closer.
