@@ -33,7 +33,9 @@ test.describe("marketplace search scroll restoration", () => {
     const correctedQuery = "charzard 4/102";
     const searchPath = `/search?q=${encodeURIComponent(correctedQuery)}`;
     const notice = `No exact matches for ${correctedQuery}. Showing close spellings.`;
-    await page.goto(searchPath, { waitUntil: "domcontentloaded" });
+    // Corten restores focus only between pages it swapped. A link followed before `load` is the
+    // browser's own full navigation (corten-run/corten#3613), so wait for `load` first.
+    await page.goto(searchPath);
     await expect(page.getByText(notice, { exact: true })).toBeVisible();
     const detail = page.getByRole("link", { name: /^View details for / }).first();
     await expect(detail).toBeVisible();

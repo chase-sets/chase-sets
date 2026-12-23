@@ -8,7 +8,9 @@ import {
   CHASE_SETS_READ_TARGET_CONTEXT_HEADER,
   decodeCommitReceipt,
   decodeFreshWriteReceipt,
+  encodeCommitEventIds,
   encodeCommitReceipt,
+  mergeCommitEventIds,
   type FreshWriteReceipt,
   type SourceCommitPosition,
 } from "@chase-sets/http/responses";
@@ -445,7 +447,7 @@ function mergeSourceCommitPositions(sources: readonly SourceCommitPosition[]) {
       sourceContextName: source.sourceContextName,
       maxGlobalPosition:
         maxCommitPosition(current.maxGlobalPosition, source.maxGlobalPosition) ?? source.maxGlobalPosition,
-      eventIds: [...new Set([...current.eventIds, ...source.eventIds])],
+      eventIds: mergeCommitEventIds(current.eventIds, source.eventIds),
     });
   }
 
@@ -480,14 +482,12 @@ function writeConsistencyHeaders(
     headers.push([CHASE_SETS_COMMIT_RECEIPT_HEADER, encodeCommitReceipt(commitPositions)]);
   }
 
-  const compactEventIds = [
-    ...new Set([
-      ...commaSeparatedHeaderValues(existingHeaders?.get("Chase-Sets-Commit-Event-Ids")),
-      ...metadata.eventIds,
-    ]),
-  ].join(",");
-  if (compactEventIds.length <= 4_000) {
-    headers.push(["Chase-Sets-Commit-Event-Ids", compactEventIds]);
+  const commitEventIds = encodeCommitEventIds([
+    ...commaSeparatedHeaderValues(existingHeaders?.get("Chase-Sets-Commit-Event-Ids")),
+    ...metadata.eventIds,
+  ]);
+  if (commitEventIds) {
+    headers.push(["Chase-Sets-Commit-Event-Ids", commitEventIds]);
   }
 
   return headers;
@@ -720,6 +720,7 @@ async function findPendingProjectionFreshness(
         )),
   );
   const outputPositionsByContext = new Map<string, Set<string>>();
+  const unlistedOutputContexts = new Set<string>();
   let reactionsPending = false;
 
   if (dependencies) {
@@ -741,6 +742,16 @@ async function findPendingProjectionFreshness(
           state: status.state,
           lastError: status.lastError ?? null,
         };
+        if (source.eventIds.length === 0) {
+          // A write too large to list its events cannot name the reaction's outputs either.
+          if (BigInt(status.lastGlobalPosition) < BigInt(source.maxGlobalPosition)) {
+            pending.push(item);
+            reactionsPending = true;
+          } else {
+            unlistedOutputContexts.add(group.targetContextName);
+          }
+          continue;
+        }
         let outputs = input.reactionOutputs.get(runner);
         const application = await runner.readReceiptApplicationOutputs?.(source.eventIds);
         if (application?.state === "failed") {
@@ -812,6 +823,26 @@ async function findPendingProjectionFreshness(
   if (dependencies && !reactionsPending && failed.length === 0) {
     for (const group of selectedGroups.filter((candidate) => candidate.handlerKind !== "reaction")) {
       for (const runner of group.subscriptionRunners) {
+        if (unlistedOutputContexts.has(runner.sourceContextName)) {
+          // The reaction has finished, so all it wrote is at or below where its context's events end now.
+          const status = await runner.refreshStatus();
+          const required = input.destinationTargets.get(runner) ?? status.sourceHeadGlobalPosition ?? null;
+          input.destinationTargets.set(runner, required);
+          if (required === null || BigInt(status.lastGlobalPosition) < BigInt(required)) {
+            pending.push({
+              targetContextName: group.targetContextName,
+              projectionName: group.projectionName,
+              sourceContextName: runner.sourceContextName,
+              checkpointKey: runner.checkpointKey ?? null,
+              requiredGlobalPosition: required ?? status.lastGlobalPosition,
+              sourceHeadGlobalPosition: status.sourceHeadGlobalPosition ?? null,
+              lastGlobalPosition: status.lastGlobalPosition,
+              state: status.state,
+              lastError: status.lastError ?? null,
+            });
+          }
+          continue;
+        }
         const positions = [...(outputPositionsByContext.get(runner.sourceContextName) ?? [])];
         if (positions.length === 0) continue;
         const application = await runner.readOutputApplicationStatus?.(positions);

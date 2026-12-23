@@ -3,6 +3,7 @@ import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import {
   getMutationResultCommandReceipt,
+  mergeCommitEventIds,
   readApiErrorCode,
   type SourceCommitPosition,
 } from "@chase-sets/http/responses";
@@ -371,7 +372,7 @@ function checkoutCommitMetadataFromSources(sources: readonly unknown[]): CommitM
         sourceContextName: position.sourceContextName,
         maxGlobalPosition:
           maxCommitPosition(current.maxGlobalPosition, position.maxGlobalPosition) ?? position.maxGlobalPosition,
-        eventIds: [...new Set([...current.eventIds, ...position.eventIds])],
+        eventIds: mergeCommitEventIds(current.eventIds, position.eventIds),
       });
     }
   }
