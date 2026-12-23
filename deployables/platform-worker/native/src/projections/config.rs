@@ -82,8 +82,7 @@ pub struct Config {
 
 /// Every context the host can bind beyond Catalog, Discovery and control: the
 /// picker's Collections, each registered group's source and target and the
-/// context that holds its request terminals. None of them may be the control
-/// plane.
+/// further contexts it opens. None of them may be the control plane.
 fn optional_contexts() -> Option<Vec<&'static str>> {
     let mut contexts = vec!["collections"];
     let multi = MULTI_GROUPS
@@ -95,7 +94,7 @@ fn optional_contexts() -> Option<Vec<&'static str>> {
         .map(|group| group.replay)
         .chain(multi)
         .flat_map(|replay| [replay.source, replay.target])
-        .chain(GROUPS.iter().filter_map(|group| group.terminals));
+        .chain(GROUPS.iter().flat_map(|group| group.further()));
     for context in named {
         if context == "control" {
             return None;
@@ -108,31 +107,27 @@ fn optional_contexts() -> Option<Vec<&'static str>> {
 }
 
 /// Each registered group is well formed and named apart from the others and
-/// from the dedicated services. The process keeps one context's request
-/// terminals, so every group that names one names the same, and none names a
-/// context its runner already holds a session on.
+/// from the dedicated services, and names each further context it opens once and
+/// none its runner already holds a session on.
 fn registry_valid() -> bool {
-    let mut terminals = GROUPS.iter().filter_map(|group| group.terminals);
-    let kept = terminals.next();
-    terminals.all(|context| Some(context) == kept)
-        && GROUPS.iter().enumerate().all(|(i, group)| {
-            shared::valid_name(group.name)
-                && group.terminals.is_none_or(|context| {
-                    context != group.replay.source && context != group.replay.target
-                })
-                && !["category", "search", "picker"].contains(&group.name)
-                && group.replay.valid()
-                && GROUPS[..i].iter().all(|other| other.name != group.name)
-        })
-        && MULTI_GROUPS.iter().enumerate().all(|(i, group)| {
-            shared::valid_name(group.name)
-                && !["category", "search", "picker"].contains(&group.name)
-                && group.valid()
-                && GROUPS.iter().all(|other| other.name != group.name)
-                && MULTI_GROUPS[..i]
-                    .iter()
-                    .all(|other| other.name != group.name)
-        })
+    GROUPS.iter().enumerate().all(|(i, group)| {
+        shared::valid_name(group.name)
+            && group.further().enumerate().all(|(i, context)| {
+                ![group.replay.source, group.replay.target, "discovery"].contains(&context)
+                    && !group.further().take(i).any(|other| other == context)
+            })
+            && !["category", "search", "picker"].contains(&group.name)
+            && group.replay.valid()
+            && GROUPS[..i].iter().all(|other| other.name != group.name)
+    }) && MULTI_GROUPS.iter().enumerate().all(|(i, group)| {
+        shared::valid_name(group.name)
+            && !["category", "search", "picker"].contains(&group.name)
+            && group.valid()
+            && GROUPS.iter().all(|other| other.name != group.name)
+            && MULTI_GROUPS[..i]
+                .iter()
+                .all(|other| other.name != group.name)
+    })
 }
 
 /// An absolute socket path in normal form (no `.`, `..`, repeated or trailing
@@ -297,7 +292,7 @@ impl Config {
                 shared
                     .iter()
                     .flat_map(|s| [s.group.replay.source, s.group.replay.target])
-                    .chain(shared.iter().filter_map(|s| s.group.terminals)),
+                    .chain(shared.iter().flat_map(|s| s.group.further())),
             )
             .chain(
                 multi
@@ -373,12 +368,17 @@ impl Config {
         }
     }
 
-    /// The database of the request terminals a selected group settles on a
-    /// session of their own, with its context.
-    pub fn terminals(&self) -> Option<(&'static str, Endpoint<'_>)> {
-        let context = self.shared.iter().find_map(|s| s.group.terminals)?;
-        let endpoint = self.bound(context)?.endpoint(self.comment.as_deref());
-        Some((context, endpoint))
+    /// The database of each further context the selected groups open a session
+    /// on, once. None: one of them is not bound.
+    pub fn further(&self) -> Option<Vec<(&'static str, Endpoint<'_>)>> {
+        let mut further: Vec<(&str, Endpoint<'_>)> = Vec::new();
+        for context in self.shared.iter().flat_map(|s| s.group.further()) {
+            if !further.iter().any(|(named, _)| *named == context) {
+                let target = self.bound(context)?;
+                further.push((context, target.endpoint(self.comment.as_deref())));
+            }
+        }
+        Some(further)
     }
 
     /// A projection's attested binding: its source, its target when that is
@@ -451,7 +451,7 @@ impl Config {
     pub fn shared_binding(&self, group: &Group) -> Option<String> {
         self.shared_socket(group.name)?;
         let mut contexts = vec![group.replay.source, group.replay.target];
-        contexts.extend(group.terminals);
+        contexts.extend(group.further());
         self.attest_all(&contexts)
     }
 

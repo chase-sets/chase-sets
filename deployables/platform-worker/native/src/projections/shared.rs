@@ -21,9 +21,9 @@ pub type Boxed<'a, T> = Pin<Box<dyn Future<Output = Result<Option<T>, Error>> + 
 /// attests that it is one, and is served only with the worker's decision whether
 /// its appends notify the wake relay (`wakes_variable`); so is a projection that
 /// signals, which appends too but attests nothing more. A group whose runner
-/// settles requests on a database it neither reads nor writes otherwise
-/// (`Terminals::Context`) is served only with that context's binding, which it
-/// attests after its target's.
+/// opens further databases, to settle requests (`Terminals::Context`) or to read
+/// (`Projection::READS`), is served only with those contexts' bindings, which it
+/// attests after its target's in that order.
 pub struct Group {
     pub name: &'static str,
     pub replay: &'static Replay,
@@ -32,6 +32,7 @@ pub struct Group {
     pub reaction: bool,
     pub signals: bool,
     pub terminals: Option<&'static str>,
+    pub reads: &'static [&'static str],
     /// Its run, recover, rebuild and retry verbs: `<name>.run` and so on.
     pub verbs: [&'static str; 4],
     pub run: for<'a> fn(Endpoints<'a>, &'a str, bool) -> Boxed<'a, Applied>,
@@ -40,6 +41,11 @@ pub struct Group {
 }
 
 impl Group {
+    /// The contexts it opens beyond its source, target and control plane.
+    pub fn further(&self) -> impl Iterator<Item = &'static str> {
+        self.terminals.into_iter().chain(self.reads.iter().copied())
+    }
+
     /// Whether its handlers append events to its target.
     pub const fn appends(&self) -> bool {
         self.reaction || self.signals
@@ -122,6 +128,10 @@ macro_rules! groups {
                 $(<runner::postgres::$reaction as Projection>::TERMINALS,)?
                 $(<runner::postgres::$signals as Projection>::TERMINALS,)?
             ];
+            const READS: &[&[&str]] = &[
+                $(<runner::postgres::$reaction as Projection>::READS,)?
+                $(<runner::postgres::$signals as Projection>::READS,)?
+            ];
             Group {
                 name: $name,
                 replay: replay_of!(runner $($context)? $(replay $replay)? $(selects $select)?),
@@ -132,6 +142,10 @@ macro_rules! groups {
                 terminals: match TERMINALS {
                     [Terminals::Context(context)] => Some(context),
                     _ => None,
+                },
+                reads: match READS {
+                    [reads] => reads,
+                    _ => &[],
                 },
                 verbs: [
                     concat!($name, ".run"),
@@ -310,6 +324,9 @@ groups! {
     "balance-pause" => chase_sets_marketplace_collections_pause_runner,
         signals: CollectionsPause,
         streams: &[];
+    "inventory-supply" => chase_sets_marketplace_inventory_supply_runner,
+        signals: InventorySupply,
+        streams: &[];
     "payout-hold" => chase_sets_settlement_payout_hold_migration_runner,
         signals: PayoutHoldMigration,
         streams: &[];
@@ -338,11 +355,20 @@ groups! {
     "order-reserve" => chase_sets_inventory_order_reservation_runner,
         signals: OrderReservations,
         streams: &[];
+    "group-admission" => chase_sets_fulfillment_group_admission_runner,
+        signals: GroupAdmissions,
+        streams: &[];
     "order-source" => chase_sets_fulfillment_order_source_runner,
         signals: OrderSources,
         streams: &[];
     "fraud-hold" => chase_sets_fulfillment_fraud_source_runner,
         signals: FraudSources,
+        streams: &[];
+    "channel-order" => chase_sets_fulfillment_order_observation_runner,
+        signals: OrderObservations,
+        streams: &[];
+    "label-postage" => chase_sets_settlement_fulfillment_source_runner,
+        signals: FulfillmentSources,
         streams: &[];
     "economics" => chase_sets_pricing_economics_override_runner,
         streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;
