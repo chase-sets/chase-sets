@@ -1260,6 +1260,42 @@ export async function readMatchedChannelSkuLinks(
   return result.rows.map(toRow);
 }
 
+/**
+ * What TCGplayer calls each product, from the seller's own matched SKUs: one row per distinct
+ * condition, printing and language, so a product matched by differing SKUs has more than one.
+ */
+export async function readMatchedChannelSkuNames(
+  db: PgQueryable,
+  input: Readonly<{
+    accountId: string;
+    products: readonly Readonly<{ catalogItemId: string; productId: string }>[];
+  }>,
+) {
+  if (input.products.length === 0) return [];
+  const result = await db.query<{
+    catalog_item_id: string;
+    product_id: string;
+    condition: string;
+    printing: string;
+    language: string;
+  }>(
+    `SELECT DISTINCT link.catalog_item_id, link.product_id, link.facts->>'condition' AS condition,
+       link.facts->>'printing' AS printing, link.facts->>'language' AS language
+     FROM unnest($2::text[], $3::text[]) AS wanted(catalog_item_id, product_id)
+     JOIN inventory_channel_sku_links AS link USING (catalog_item_id, product_id)
+     WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.state = 'matched'
+       AND NOT link.ignored AND link.facts IS NOT NULL`,
+    [input.accountId, input.products.map((row) => row.catalogItemId), input.products.map((row) => row.productId)],
+  );
+  return result.rows.map((row) => ({
+    catalogItemId: row.catalog_item_id,
+    productId: row.product_id,
+    condition: row.condition,
+    printing: row.printing,
+    language: row.language,
+  }));
+}
+
 function compareSku(left: string, right: string): number {
   return left.length - right.length || (left < right ? -1 : left > right ? 1 : 0);
 }

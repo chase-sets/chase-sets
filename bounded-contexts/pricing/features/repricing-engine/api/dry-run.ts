@@ -22,6 +22,7 @@ import { marketStatHygienePolicy } from "../../market-trades/domain/stat-hygiene
 import { providerObservationPolicy } from "../../price-signals/domain/provider-observation-policy";
 import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
 import type { SellerMarketCurvePolicies } from "../read-model/seller-market-curve";
+import type { OwnMarketNamesReader } from "../read-model/seller-market-names";
 import {
   buildHealthContributions,
   summarizeHealth,
@@ -116,6 +117,7 @@ export function createRepricingDryRunServices(
   db: PgTransactionalPool,
   resolvePolicy: () => Promise<RepricingEnginePolicyValue>,
   economics: Pick<EconomicsServices, "resolve">,
+  sellerMarketNames?: OwnMarketNamesReader,
 ) {
   const sellerPolicyResolver = createPolicyResolver({ db });
   const store = createPostgresDurableJobStore<Payload, Progress, RepricingDryRunSummary>(db, tables);
@@ -287,6 +289,7 @@ export function createRepricingDryRunServices(
             economics,
             includeHealth: true,
             sellerMarketPolicies,
+            ...(sellerMarketNames ? { sellerMarketNames } : {}),
           });
           const traces: RepricingPolicyListingTrace[] = [];
           const healthContributions: RepricingHealthContribution[] = [];
