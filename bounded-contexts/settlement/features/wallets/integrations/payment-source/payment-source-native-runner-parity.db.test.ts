@@ -671,6 +671,7 @@ it.skipIf(!config)(
           rebuildProjectionGroup(incumbent(db, source).group, ctx),
         );
       async function parity() {
+        for (const db of [native, inc]) console.info("DBG", JSON.stringify((await db.query("SELECT event_type,stream_id,error_message FROM event_projection_poison_events ORDER BY global_position")).rows));
         const appended = await events(native);
         expect(appended).toEqual(await events(inc));
         for (const event of appended) expect(event).toMatchObject({ minted: true, one_time: true, recent: true });
@@ -703,6 +704,7 @@ it.skipIf(!config)(
       const receipts: string[] = [];
       const note = (label: string, receipt: string) => {
         receipts.push(label + "=" + receipt);
+        console.info("DBG", label, receipt);
         return receipt;
       };
       const settledSteps = ["completed", "current", "recovery refused", "recovery database error", "recovery stalled"];
