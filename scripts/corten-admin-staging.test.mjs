@@ -51,7 +51,8 @@ describe("Corten admin staging deployment", () => {
       // Then for refusing managed PostgreSQL major changes before applying the saved plan.
       // Then for pooled production query URLs outside the landing profile (#12534).
       // Promotion verifies registry manifests without starting a builder.
-      "deploy-production": "2fe622920dc726545a15c35e0a67ae2da42401fb1832b0788bb3618a22c3034a",
+      // Then for giving the worker production's tax-provider requirement (#13447).
+      "deploy-production": "7bb6b089033398976cae71c97794a9aa1253759bc71968b7709f40f558ac23c0",
       "notify-production-deploy-incident": "5dc71a8ede89c4398c474610a6649d85999bc9318febeef75fd77630035c40b7",
       "notify-production-rollback-incident": "1e0678d269ac8786b26137cfe55aff92a8b044ba54346b8fba9ca4658a599616",
     };
@@ -77,7 +78,8 @@ describe("Corten admin staging deployment", () => {
       // Then for the upload routes' own Ingress entries (#13285).
       // Then for giving the bootstrap Jobs the worker's marketplace indexing decision.
       // Then for lowering the disabled worker autoscaler's maximum to staging's two workers.
-      "values.yaml": "62e7ee3628b894d3e3e65885fcbe9678ede8632802065e036b6f4798a622e07b",
+      // Then for giving the worker production's tax-provider requirement (#13447).
+      "values.yaml": "8297e90530d019908705315d137d7f42edefcad79675c4fa9467b559b93e556b",
       // Then for retiring admin-web: production keeps no admin-web resources and disables it.
       // Then for retiring public-web: production keeps no public-web resources and disables it.
       // Then for removing public-web from the base values: production no longer needs to disable it.
@@ -86,7 +88,8 @@ describe("Corten admin staging deployment", () => {
       // Then for the native Discovery search host: the production worker gets WORKER_DISCOVERY_SEARCH_HOST=native.
       // Then for the native picker and allocation groups: the production worker binds Collections and Inventory.
       // Then for Inventory's other single-source groups: the production worker lists all ten.
-      "values.production.yaml": "95ecb8ba7a5d4c802669c03d86b919b0379ec11976234e9e5ee9bd53fec93afa",
+      // Then for giving the worker production's tax-provider requirement (#13447).
+      "values.production.yaml": "1b8299ecebb8504f0e253b5edcecfa908dc6db2e5c6d4d4d48db8af90df8f6e9",
     })) {
       expect(
         createHash("sha256")

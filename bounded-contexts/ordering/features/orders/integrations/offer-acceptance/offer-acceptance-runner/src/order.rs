@@ -1,0 +1,264 @@
+//! Priced offers become orders: one per seller and origin, for each buyer and
+//! destination, with the two events `CreateOrder` decides over an empty stream.
+use crate::{
+    SOURCE_TYPE, Stop,
+    money::Cents,
+    plan::{Priced, optional, required},
+    rates::Rates,
+};
+use chase_sets_projection_runner::package_plan::{self, Line, Policy};
+use serde_json::{Value, json};
+
+/// `ORDER_PROTECTION_PERCENTAGE_BPS`.
+const PROTECTION_BPS: i64 = 100;
+const OPTION: &str = "standard";
+
+/// The orders of one buyer to one destination, which the incumbent creates
+/// together.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    pub buyer: String,
+    pub destination: Value,
+    pub drafts: Vec<Draft>,
+}
+
+/// One order: a seller's lines from one origin.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Draft {
+    pub seller: String,
+    origin: Value,
+    pub lines: Vec<Priced>,
+}
+
+/// The offers grouped as `createOrdersFromAcceptedOfferBatch` groups them, each
+/// group and order in the place of its first offer.
+pub fn groups(offers: Vec<Priced>) -> Vec<Group> {
+    let mut groups: Vec<Group> = Vec::new();
+    for line in offers {
+        let found = groups
+            .iter()
+            .position(|group| group.buyer == line.buyer && group.destination == line.destination);
+        let at = found.unwrap_or_else(|| {
+            groups.push(Group {
+                buyer: line.buyer.clone(),
+                destination: line.destination.clone(),
+                drafts: Vec::new(),
+            });
+            groups.len() - 1
+        });
+        let drafts = &mut groups[at].drafts;
+        let same = |draft: &&mut Draft| draft.seller == line.seller && draft.origin == line.origin;
+        match drafts.iter_mut().find(same) {
+            Some(draft) => draft.lines.push(line),
+            None => drafts.push(Draft {
+                seller: line.seller.clone(),
+                origin: line.origin.clone(),
+                lines: vec![line],
+            }),
+        }
+    }
+    groups
+}
+
+/// The ids minted for an order, and for each line and its reservation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ids {
+    pub order: String,
+    pub parts: Vec<(String, String)>,
+}
+
+/// What every order of one fact shares.
+#[derive(Clone, Debug)]
+pub struct Terms {
+    /// The offer, or the batch it came in.
+    pub source: String,
+    pub policy: Policy,
+    pub rates: Rates,
+    pub now: String,
+}
+
+/// `calculateOrderFulfillmentEconomics`: the allowance pays the protection
+/// first, then the postage. The buyer pays what is over it.
+struct Economics {
+    allowance: Cents,
+    overage: Cents,
+    protection: Cents,
+    protection_allowance: Cents,
+    protection_overage: Cents,
+    charge: Cents,
+}
+
+impl Economics {
+    fn of(subtotal: Cents, postage: Cents, allowance_bps: i64) -> Result<Self, Stop> {
+        let limit = subtotal.share_down(allowance_bps)?;
+        let protection = subtotal.share_up(PROTECTION_BPS)?;
+        let protection_allowance = protection.min(limit);
+        let allowance = postage.min(limit.less(protection_allowance)?);
+        let overage = postage.less(allowance)?;
+        let protection_overage = protection.less(protection_allowance)?;
+        Ok(Self {
+            allowance,
+            overage,
+            protection,
+            protection_allowance,
+            protection_overage,
+            charge: overage.plus(protection_overage)?,
+        })
+    }
+}
+
+/// The value every line shares, or none.
+fn shared(lines: &[Priced], of: fn(&Priced) -> Option<&str>) -> Option<&str> {
+    let first = of(lines.first()?);
+    lines
+        .iter()
+        .all(|line| of(line) == first)
+        .then_some(first)
+        .flatten()
+}
+
+/// The payloads of `ordering.order.created` and
+/// `ordering.order.line-item-amounts-published`.
+pub fn events(group: &Group, draft: &Draft, ids: &Ids, terms: &Terms) -> Result<[Value; 2], Stop> {
+    let lines = &draft.lines;
+    if ids.parts.len() != lines.len() {
+        return Err(Stop::Shape);
+    }
+    let seller = required(&draft.seller)?;
+    if group.buyer == seller {
+        return Err(Stop::Poison);
+    }
+    let sum = |of: fn(&Priced) -> Cents| Cents::sum(lines.iter().map(of));
+    let subtotal = sum(|line| line.total)?;
+    let package = package(lines, subtotal, terms)?;
+    let postage = terms.rates.quote(&package)?;
+    let allowance_bps = lines.iter().map(|line| line.allowance_bps).min();
+    let allowance_bps = allowance_bps.ok_or(Stop::Shape)?;
+    let economics = Economics::of(subtotal, postage, allowance_bps)?;
+    let (fee, net) = (sum(|line| line.fee_total)?, sum(|line| line.net_total)?);
+    let payout = net
+        .plus(economics.overage)?
+        .less(economics.protection_allowance)?;
+    let numbered = || lines.iter().zip(&ids.parts);
+    let resolved_at = shared(lines, |line| line.resolved_at.as_deref()).unwrap_or(&terms.now);
+    let upper = |name: &str| optional(group.destination[name].as_str()).map(str::to_uppercase);
+    let created = json!({
+        "orderId": ids.order,
+        "sourceType": SOURCE_TYPE,
+        "sourceReferenceId": optional(Some(&terms.source)),
+        "buyerAccountId": group.buyer,
+        "sellerAccountId": seller,
+        "shippingOption": OPTION,
+        "itemSubtotalAmount": subtotal,
+        "shippingBaseAmount": postage,
+        "shippingDiscountAmount": economics.allowance,
+        "shippingAllowanceAmount": economics.allowance,
+        "shippingOverageAmount": economics.overage,
+        "protectionAmount": economics.protection,
+        "protectionAllowanceAmount": economics.protection_allowance,
+        "protectionOverageAmount": economics.protection_overage,
+        "shippingChargeAmount": economics.charge,
+        "shippingPlanSnapshot": package,
+        "salesTaxAmount": Cents::default(),
+        "totalAmount": subtotal.plus(economics.charge)?,
+        // `zeroTaxQuoteResolver`, the only one the worker is given.
+        "taxSnapshot": {
+            "taxableAmount": Cents::default(),
+            "salesTaxAmount": Cents::default(),
+            "jurisdictionCountry": upper("country"),
+            "jurisdictionState": upper("state"),
+            "rateBps": 0,
+            "providerName": "ordering-zero-tax",
+            "providerQuoteReference": null,
+            "quotedAt": terms.now,
+        },
+        "commercialTermsSnapshot": {
+            "marketplaceSalesFeeAmount": fee,
+            "marketplaceSalesFeeLines": numbered()
+                .map(|(line, (id, _))| fee_line(line, id))
+                .collect::<Vec<_>>(),
+            "sellerNetAmount": net,
+            "sellerItemNetAmount": net,
+            "shippingAllowanceAmount": economics.allowance,
+            "sellerShippingPayoutAmount": economics.overage,
+            "protectionAmount": economics.protection,
+            "protectionAllowanceAmount": economics.protection_allowance,
+            "protectionOverageAmount": economics.protection_overage,
+            "sellerPayoutAmount": payout,
+            "shippingAllowancePercentageBps": allowance_bps,
+            "shippingRates": terms.rates.snapshot,
+            "termsScheduleId": optional(shared(lines, |line| line.schedule.as_deref())),
+            "termsAgreementId": optional(shared(lines, |line| line.agreement.as_deref())),
+            "termsResolvedAt": required(resolved_at)?,
+        },
+        "authenticityPlanSnapshot": null,
+        "shippingDestinationSnapshot": group.destination,
+        "shippingOriginSnapshot": draft.origin,
+        "lines": numbered()
+            .map(|(line, (id, _))| order_line(line, id))
+            .collect::<Vec<_>>(),
+        "reservationRequests": numbered()
+            .map(|(line, (_, reservation))| json!({
+                "reservationRequestId": reservation,
+                "inventoryItemId": line.item,
+                "sellerAccountId": seller,
+                "quantity": line.quantity,
+                "holdId": null,
+            }))
+            .collect::<Vec<_>>(),
+    });
+    let amounts = json!({
+        "orderId": ids.order,
+        "lineItems": numbered()
+            .map(|(line, (id, _))| json!({"lineId": id, "amount": line.total}))
+            .collect::<Vec<_>>(),
+    });
+    Ok([created, amounts])
+}
+
+/// The measured package the order ships in. A product without a measure throws.
+fn package(lines: &[Priced], subtotal: Cents, terms: &Terms) -> Result<Value, Stop> {
+    if lines.iter().any(|line| line.measure.is_none()) {
+        return Err(Stop::Poison);
+    }
+    let lines: Vec<_> = lines
+        .iter()
+        .map(|line| Line {
+            product: line.product.clone(),
+            quantity: line.quantity as f64,
+            measure: line.measure.clone(),
+        })
+        .collect();
+    let subtotal = package_plan::money(&subtotal.to_string());
+    Ok(package_plan::build(
+        &json!(OPTION),
+        subtotal,
+        &terms.policy,
+        &lines,
+    ))
+}
+
+/// The members a line and its fee record share.
+fn fee_line(line: &Priced, id: &str) -> Value {
+    json!({
+        "lineId": id,
+        "unitPriceAmount": line.unit_price,
+        "quantity": line.quantity,
+        "marketplaceSalesFeePercentageBps": line.fee_bps,
+        "marketplaceSalesFeeFixedAmount": line.fee_fixed,
+        "marketplaceSalesFeeCapAmount": line.fee_cap,
+        "marketplaceSalesFeeUnitAmount": line.fee_unit,
+        "marketplaceSalesFeeTotalAmount": line.fee_total,
+    })
+}
+
+fn order_line(line: &Priced, id: &str) -> Value {
+    let mut whole = fee_line(line, id);
+    for (name, value) in &line.described {
+        whole[name] = value.clone();
+    }
+    whole["lineTotalAmount"] = json!(line.total);
+    whole["sellerNetUnitAmount"] = json!(line.net_unit);
+    whole["sellerNetTotalAmount"] = json!(line.net_total);
+    whole
+}
