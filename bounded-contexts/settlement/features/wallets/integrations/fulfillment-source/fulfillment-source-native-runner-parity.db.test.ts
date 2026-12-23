@@ -933,9 +933,10 @@ it.skipIf(!config)(
         await labelled("q11", "q", null);
         await refund("q11", null);
         await labelled("q12", "q");
-        await refund("q12", "refunded", { resolvedAt: undefined });
         await labelled("q13", "euro", 50, { postageCurrency: "eur" });
         await labelled("k1", "k");
+        // Last, because the incumbent spends positions on it before its row refuses.
+        await refund("q12", "refunded", { resolvedAt: undefined });
         const thrown = await size();
         note("d", await probe());
         await ts();
