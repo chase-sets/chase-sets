@@ -747,6 +747,36 @@ describe("DB duration scheduling", () => {
     }
   });
 
+  it("balances measured DB work independently of unknown suites, then runs the unknown suites first", async () => {
+    const api = "@chase-sets/app-platform-api";
+    const known = ["alpha", "bravo", "charlie", "delta"].map((name) => `@chase-sets/${name}`);
+    const future = ["@chase-sets/echo", "@chase-sets/foxtrot"];
+    const registry = durationRegistry([
+      durationEntry(api, "test:db", 927),
+      ...known.map((name, index) => durationEntry(name, "test:db", 40 - index * 10)),
+    ]);
+    const run = (shard, extra) =>
+      captureDbRun({
+        workspaces: [api, ...known, ...extra].map((name) => workspace(name, { "test:db": "db" }, "db")),
+        registry,
+        argv: ["--db-workspace-group=other", `--shard=${shard}`],
+      });
+    for (const [index, shard] of ["1/2", "2/2"].entries()) {
+      const baseline = await run(shard, []);
+      for (const extra of [future.slice(0, 1), future]) {
+        const result = await run(shard, extra);
+        expect(result.result).toBeUndefined();
+        expect(result.invocations.map((args) => args[1])).toEqual([
+          ...extra.slice(index, index + 1),
+          ...baseline.invocations.map((args) => args[1]),
+        ]);
+        expect(
+          result.summary.tasks.filter((task) => task.usedFallback).map((task) => task.estimatedDurationSeconds),
+        ).toEqual(index < extra.length ? [927] : []);
+      }
+    }
+  });
+
   it("keeps a new workspace's ordered DB scripts and failures together on one shard", async () => {
     const future = workspace("@chase-sets/future-db", { "test:db:2": "two", "test:db:1": "one" }, "db");
     const known = workspace("@chase-sets/known-db", { "test:db": "db" }, "db");

@@ -5248,10 +5248,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(dbProfileJob).toContain("path: deployables/platform-api/artifacts/bootstrap-db-evidence");
     expect(dbProfileJob).toContain("if-no-files-found: error");
     expect(dbProfileJob).toContain(
-      "DB_WORKSPACE_CONCURRENCY: ${{ matrix.db-workspace-group == 'other' && '3' || '2' }}",
-    );
-    expect(dbProfileJob).toContain(
-      'run: node ./scripts/run-workspaces.mjs "test:db*" --concurrency="$DB_WORKSPACE_CONCURRENCY" --workspace-list="${{ needs[\'change-scope\'].outputs.affected_workspaces }}" --db-workspace-group=${{ matrix.db-workspace-group }} --command-timeout-ms=${{ matrix.db-workspace-group == \'api\' && 600000 || 900000 }}',
+      "DB_WORKSPACE_CONCURRENCY: ${{ matrix.db-workspace-group == 'api' && '2' || '3' }}",
     );
     expect(readFileSync(resolve("package.json"), "utf8")).toContain(
       '"verify:test-db": "node ./scripts/db-test-preflight.mjs && node ./scripts/run-workspaces.mjs \\"test:db*\\" --concurrency=2"',
@@ -5363,14 +5360,53 @@ cat "$GITHUB_OUTPUT"`,
     }
   });
 
-  it("requires both isolated DB cells and any selected parity cell before aggregation or preview", () => {
+  it("runs API and both shards of the other DB workspaces, and refuses an unknown matrix group", () => {
+    const job = parse(platformPrWorkflow).jobs["db-tests"];
+    const step = job.steps.find((candidate) => candidate.name === "Run DB-profile tests");
+    expect(step.env).toEqual({
+      AFFECTED_WORKSPACES: "${{ needs['change-scope'].outputs.affected_workspaces }}",
+      DB_WORKSPACE_GROUP: "${{ matrix.db-workspace-group }}",
+    });
+    const run = (group) =>
+      spawnSync(operatorBash, ["-c", `node() { printf '%s\\n' "$@"; }\n${step.run}`], {
+        env: {
+          ...process.env,
+          AFFECTED_WORKSPACES: "@chase-sets/a,@chase-sets/b",
+          DB_WORKSPACE_CONCURRENCY: "3",
+          DB_WORKSPACE_GROUP: group,
+        },
+        encoding: "utf8",
+      });
+    for (const [group, selection] of [
+      ["api", ["--db-workspace-group=api", "--command-timeout-ms=600000"]],
+      ["other-1", ["--db-workspace-group=other", "--shard=1/2", "--command-timeout-ms=900000"]],
+      ["other-2", ["--db-workspace-group=other", "--shard=2/2", "--command-timeout-ms=900000"]],
+    ]) {
+      const result = run(group);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout.trim().split(/\r?\n/)).toEqual([
+        "./scripts/run-workspaces.mjs",
+        "test:db*",
+        "--concurrency=3",
+        "--workspace-list=@chase-sets/a,@chase-sets/b",
+        ...selection,
+      ]);
+    }
+    for (const group of ["", "other", "other-3", "discovery-parity"]) {
+      const result = run(group);
+      expect(result.status, group).toBe(1);
+      expect(result.stdout, group).toBe("");
+    }
+  });
+
+  it("requires every isolated DB cell and any selected parity cell before aggregation or preview", () => {
     const job = parse(platformPrWorkflow).jobs["db-tests"];
     expect(job.name).toBe("DB Profile Tests (${{ matrix.db-workspace-group }})");
     expect(job.strategy).toEqual({
       "fail-fast": false,
       matrix: {
         "db-workspace-group":
-          '${{ fromJSON(needs[\'change-scope\'].outputs.discovery_parity == \'false\' && \'["api","other"]\' || \'["api","other","discovery-parity"]\') }}',
+          '${{ fromJSON(needs[\'change-scope\'].outputs.discovery_parity == \'false\' && \'["api","other-1","other-2"]\' || \'["api","other-1","other-2","discovery-parity"]\') }}',
       },
     });
     expect(job["continue-on-error"]).toBeUndefined();
