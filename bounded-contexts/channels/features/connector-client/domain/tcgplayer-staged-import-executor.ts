@@ -16,7 +16,8 @@ import {
   type ExecutorResult,
   type OperationUnit,
 } from "./operation-protocol";
-import type { StagedBasisRun } from "./staged-basis";
+import { stagedPendingOf } from "../../connector-feed/domain/staged-live-basis";
+import { stagedRowBasisOf, type StagedBasisRun } from "./staged-basis";
 import { stagedSellerIdentityTimeoutMs } from "./staged-seller-identity";
 import {
   boundedResponseBody,
@@ -357,10 +358,12 @@ function basisStillHolds(
     if (absent.has(member.operationId)) return !row;
     if (!row) return false;
     const columns: Readonly<Record<string, string>> = { ...row.marketColumns, ...row.sellerColumns };
+    const pending = stagedPendingOf(member);
     if (
+      pending === null ||
       tcgplayerExternalListingId(member.externalKey, columns.Condition || null) !== member.externalListingId ||
-      columns["Total Quantity"] !== String(member.basisTotalQuantity) ||
-      columns["Add to Quantity"] !== "0" ||
+      columns["Total Quantity"] !== String(member.basisTotalQuantity + pending) ||
+      columns["Add to Quantity"] !== String(pending) ||
       priceMinor(columns["TCG Marketplace Price"]) !== member.basisPriceAmountMinor
     )
       return false;
@@ -403,8 +406,7 @@ function readbackMembers(run: StagedBasisRun): TcgplayerStagedImportReadbackMemb
       ? [
           {
             externalKey: member.externalKey,
-            basisTotalQuantity: member.basisTotalQuantity,
-            basisPriceAmountMinor: member.basisPriceAmountMinor,
+            ...stagedRowBasisOf(member),
             ...(absent.has(member.operationId) ? { basisAbsentFromStaged: true as const } : {}),
             csvRow: {
               "Add to Quantity": member.csvRow["Add to Quantity"] ?? "",
@@ -707,6 +709,7 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
         expected,
         post: live.post,
         sales: await liveSales(expected),
+        acknowledged: false,
         authority: live.authority,
       }),
     );
@@ -973,6 +976,7 @@ export function createTcgplayerStagedImportExecutor(ports: TcgplayerStagedImport
           expected: liveExpected,
           post: live.post,
           sales: await liveSales(liveExpected),
+          acknowledged: true,
           authority: live.authority,
         }),
       });

@@ -129,6 +129,63 @@ export async function readExtensionLiveChanges(
   }));
 }
 
+/** One upload of a listing's Staged row by a connector-readback run. */
+export type StagedUpload = Readonly<{
+  provenOnLive: boolean;
+  provenInStaged: boolean;
+  basisTotalQuantity: number;
+  targetQuantity: number;
+  targetPriceAmountMinor: number;
+}>;
+
+/**
+ * Each listing's newest uploads to Staged, newest first, with what their run proved. A move is only journaled after
+ * the upload was proven in Staged, so a moved run proves its upload whatever its Live result was.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/13387
+ */
+export async function readStagedUploads(
+  db: PgQueryable,
+  input: Readonly<{ connectionId: string; channelListingIds: readonly string[]; perListing: number }>,
+): Promise<ReadonlyMap<string, readonly StagedUpload[]>> {
+  const uploads = new Map<string, StagedUpload[]>();
+  if (!input.channelListingIds.length) return uploads;
+  const found = await db.query<{
+    channel_listing_id: string;
+    proven_on_live: boolean;
+    proven_in_staged: boolean;
+    basis_total_quantity: number;
+    target_quantity: number;
+    target_price_amount_minor: string;
+  }>(
+    `SELECT channel_listing_id, proven_on_live, proven_in_staged, basis_total_quantity, target_quantity,
+            target_price_amount_minor
+     FROM (
+       SELECT r.channel_listing_id, s.state='applied' AS proven_on_live,
+              (s.state='staged-applied' OR s.move_attempted_at IS NOT NULL) AS proven_in_staged,
+              r.basis_total_quantity, r.target_quantity, r.target_price_amount_minor::text AS target_price_amount_minor,
+              row_number() OVER (PARTITION BY r.channel_listing_id ORDER BY s.sequence DESC, s.run_id DESC) AS newest
+       FROM channel_sync_run_rows r JOIN channel_sync_runs s ON s.run_id=r.run_id
+       WHERE r.channel_listing_id = ANY($1::text[]) AND r.member_kind='composed' AND s.connection_id=$2
+         AND s.basis_kind='connector-readback' AND s.upload_attempted_at IS NOT NULL
+     ) AS uploads
+     WHERE newest <= $3
+     ORDER BY channel_listing_id, newest`,
+    [input.channelListingIds, input.connectionId, input.perListing],
+  );
+  for (const row of found.rows) {
+    const listing = uploads.get(row.channel_listing_id) ?? [];
+    listing.push({
+      provenOnLive: row.proven_on_live,
+      provenInStaged: row.proven_in_staged,
+      basisTotalQuantity: row.basis_total_quantity,
+      targetQuantity: row.target_quantity,
+      targetPriceAmountMinor: Number(row.target_price_amount_minor),
+    });
+    uploads.set(row.channel_listing_id, listing);
+  }
+  return uploads;
+}
+
 /**
  * Locks a reservation's claimed operations with the seller's current link for exactly each claimed desire.
  * Returns null unless every operation under the reservation is in flight for this pairing and unexpired.

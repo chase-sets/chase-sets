@@ -162,7 +162,7 @@ const csvCell = (value: string) => (/[",\r\n]/.test(value) ? `"${value.replaceAl
 
 /**
  * Stand-in Staged provider on loopback. It models the readback verdict's Staged semantics:
- * finalize applies uploaded rows (Total += Add to Quantity, Add to Quantity shows the delta, price set).
+ * finalize applies uploaded rows (Total and Add to Quantity both grow by the uploaded delta, price set).
  * It also answers the seller identity read, and frames the Staged export as the read-only window observed
  * it: a declared length and a final CRLF.
  */
@@ -336,7 +336,7 @@ export function standInProvider() {
             }
             if (!target) continue;
             target["Total Quantity"] = String(Number(target["Total Quantity"]) + delta);
-            target["Add to Quantity"] = String(delta);
+            target["Add to Quantity"] = String(Number(target["Add to Quantity"]) + delta);
             target["TCG Marketplace Price"] = upload.get(`data[${index}][MyPrice]`) ?? "";
           }
       if (state.dropFinalize || state.applyThenDropFinalize) {
@@ -500,6 +500,8 @@ export async function executorFixture(
     liveBasis: new Map<string, unknown>(),
     /** The price Chase Sets last proved for each member's listing, by operation id; by default none. */
     chaseSetsPrice: new Map<string, number>(),
+    /** What Chase Sets' own unfinished uploads may have left in Staged for each member, by operation id. */
+    leftovers: new Map<string, unknown>(),
   };
   const binds: unknown[] = [];
   const admissions: unknown[] = [];
@@ -561,6 +563,7 @@ export async function executorFixture(
           ? settings.liveBasis.get(member.operationId)
           : storedLiveBasis(provider.state.live, String(101 + i)),
         chaseSetsPriceAmountMinor: settings.chaseSetsPrice.get(member.operationId) ?? null,
+        stagedLeftovers: settings.leftovers.get(member.operationId) ?? [],
       }));
       return Response.json({ dispatch, maxRows: 250, members: answered, seller: settings.boundSeller });
     }

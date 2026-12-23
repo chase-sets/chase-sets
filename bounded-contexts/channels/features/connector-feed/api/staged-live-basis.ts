@@ -1,18 +1,31 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { parseTcgplayerExternalListingId, tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
-import { resolveStagedLiveBasis, type StagedLiveBasis } from "../domain/staged-live-basis";
+import { readStagedUploads } from "../../tcgplayer-csv/read-model/queries";
+import {
+  resolveStagedLiveBasis,
+  stagedLeftoverMaxUploads,
+  stagedLeftoversOf,
+  type StagedLeftover,
+  type StagedLiveBasis,
+} from "../domain/staged-live-basis";
 
 type BasisMember = Readonly<{ channelListingId: string; externalListingId: string | null }>;
+export type StagedMemberBasis = Readonly<{
+  liveBasis: StagedLiveBasis;
+  chaseSetsPriceAmountMinor: number | null;
+  stagedLeftovers: readonly StagedLeftover[];
+}>;
 
 /**
- * Each member's Live basis for a sparse Staged inventory, and the price Chase Sets itself last proved in Staged or on
- * Live for the listing. Read-only, inside the caller's authorized transaction; it never reserves or writes.
+ * Each member's Live basis for a sparse Staged inventory, the price Chase Sets itself last proved in Staged or on
+ * Live for the listing, and what its own unfinished uploads may have left in Staged. Read-only, inside the caller's
+ * authorized transaction; it never reserves or writes.
  * Issue: https://github.com/chase-sets/chase-sets/issues/12625
  */
 export async function readStagedLiveBasis(
   db: PgQueryable,
   input: Readonly<{ connectionId: string; at: string; members: readonly BasisMember[] }>,
-): Promise<ReadonlyMap<string, Readonly<{ liveBasis: StagedLiveBasis; chaseSetsPriceAmountMinor: number | null }>>> {
+): Promise<ReadonlyMap<string, StagedMemberBasis>> {
   const listingIds = input.members.map((member) => member.channelListingId);
   const snapshot = (
     await db.query<{ snapshot_id: string; captured_at: Date | string }>(
@@ -75,35 +88,17 @@ export async function readStagedLiveBasis(
           )
         ).rows.map((row) => row.channel_listing_id),
   );
-  // The newest connector run that attempted an upload for each listing. Only a proven one names a price Chase Sets
-  // itself left in Staged; an unproven one names none, so a staged price can only be ours when it was proven.
-  const own = new Map<string, number | null>();
-  if (listingIds.length) {
-    const runs = await db.query<{
-      channel_listing_id: string;
-      state: string;
-      target_price_amount_minor: string | null;
-    }>(
-      `SELECT DISTINCT ON (r.channel_listing_id) r.channel_listing_id, s.state,
-              r.target_price_amount_minor::text AS target_price_amount_minor
-       FROM channel_sync_run_rows r JOIN channel_sync_runs s ON s.run_id=r.run_id
-       WHERE r.channel_listing_id = ANY($1::text[]) AND r.member_kind='composed' AND s.connection_id=$2
-         AND s.basis_kind='connector-readback' AND s.upload_attempted_at IS NOT NULL
-       ORDER BY r.channel_listing_id, s.sequence DESC, s.run_id DESC`,
-      [listingIds, input.connectionId],
-    );
-    for (const row of runs.rows)
-      own.set(
-        row.channel_listing_id,
-        ["staged-applied", "awaiting-live-verification", "applied"].includes(row.state) &&
-          row.target_price_amount_minor !== null
-          ? Number(row.target_price_amount_minor)
-          : null,
-      );
-  }
-  const result = new Map<string, Readonly<{ liveBasis: StagedLiveBasis; chaseSetsPriceAmountMinor: number | null }>>();
+  const uploads = await readStagedUploads(db, {
+    connectionId: input.connectionId,
+    channelListingIds: listingIds,
+    perListing: stagedLeftoverMaxUploads,
+  });
+  const result = new Map<string, StagedMemberBasis>();
   for (const member of input.members) {
     const listing = member.externalListingId;
+    const own = uploads.get(member.channelListingId) ?? [];
+    // Only the newest upload, once proven, names a price Chase Sets itself put there.
+    const newest = own[0];
     result.set(member.channelListingId, {
       liveBasis:
         listing === null || !keys.has(member.channelListingId)
@@ -114,7 +109,9 @@ export async function readStagedLiveBasis(
               movedSinceCapture: moved.has(member.channelListingId),
               row: rows.get(listing) ?? null,
             }),
-      chaseSetsPriceAmountMinor: own.get(member.channelListingId) ?? null,
+      chaseSetsPriceAmountMinor:
+        newest && (newest.provenOnLive || newest.provenInStaged) ? newest.targetPriceAmountMinor : null,
+      stagedLeftovers: stagedLeftoversOf(own),
     });
   }
   return result;

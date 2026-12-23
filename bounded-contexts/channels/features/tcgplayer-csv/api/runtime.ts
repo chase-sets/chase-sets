@@ -56,8 +56,10 @@ import {
   connectorReadbackRunId,
   decodeConnectorReadbackRunBinding,
 } from "../domain/connector-readback-run";
+import { stagedLeftoverMaxUploads, stagedLeftoversOf } from "../../connector-feed/domain/staged-live-basis";
 import {
   lockConnectorReadbackRunOperations,
+  readStagedUploads,
   readChannelSyncRunByReservation,
   readLatestSnapshotRows,
   readRun,
@@ -454,12 +456,18 @@ export function createTcgplayerCsvRuntime(dependencies: TcgplayerCsvRuntimeDepen
       at: input.boundAt,
     });
     if (!operations) throw new ChannelSyncRunError("stale-fence");
+    const uploads = await readStagedUploads(db, {
+      connectionId: input.connectionId,
+      channelListingIds: operations.map((operation) => operation.channelListingId),
+      perListing: stagedLeftoverMaxUploads,
+    });
     const bound = await composeConnectorReadbackRun({
       connectionId: input.connectionId,
       reservationId: input.reservationId,
       claimant: input.claimant,
       binding,
       operations,
+      leftovers: new Map([...uploads].map(([listing, own]) => [listing, stagedLeftoversOf(own)])),
       sequence: await readNextRunSequence(db, input.connectionId),
       boundAt: input.boundAt,
     });

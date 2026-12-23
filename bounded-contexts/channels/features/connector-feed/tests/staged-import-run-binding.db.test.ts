@@ -7,6 +7,7 @@ import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/compositi
 import { formatTcgplayerMinorUnits } from "../../tcgplayer-csv/domain/csv";
 import { lockConnectorReadbackRunOperations } from "../../tcgplayer-csv/read-model/queries";
 import { tcgplayerCsvSchemaMigrations } from "../../tcgplayer-csv/read-model/schema";
+import { readStagedLiveBasis } from "../api/staged-live-basis";
 import { describeDb, target, transportDatabase } from "./transport-test-support";
 
 // A connector-composed Staged run is bound through the production report route before the first write,
@@ -37,8 +38,11 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
     );
     return work!;
   }
-  /** The extension's own composed basis run for one member Staged at `basisQuantity`, digested as it digests it. */
-  function binding(work: ClaimedOperationReservation, basisQuantity: number, digest?: string) {
+  /**
+   * The extension's own composed basis run for one member Live at `basisQuantity` with `pending` more already waiting
+   * in Staged, digested as it digests it.
+   */
+  function binding(work: ClaimedOperationReservation, basisQuantity: number, digest?: string, pending = 0) {
     const operation = work.operations[0]!;
     if (operation.payload.kind !== "draft") throw new Error("missing-draft");
     const targetQuantity = operation.payload.draft.quantity;
@@ -60,7 +64,7 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
           "TCGplayer Id": "101",
           "Product Line": "Magic",
           Condition: "Near Mint",
-          "Add to Quantity": String(targetQuantity - basisQuantity),
+          "Add to Quantity": String(targetQuantity - basisQuantity - pending),
           "TCG Marketplace Price": formatTcgplayerMinorUnits(targetPriceAmountMinor),
         },
       },
@@ -333,6 +337,66 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
     );
     expect((await h.request("report", forged)).status).toBe(200);
     expect((await runs())[0]).toMatchObject({ state: "application-unknown", live_readback: unproven });
+  });
+
+  // Issue: https://github.com/chase-sets/chase-sets/issues/13387
+  it("names what its own unconfirmed uploads left in Staged, and binds a finishing delta only over those", async () => {
+    const basis = async (work: ClaimedOperationReservation) => {
+      const { channelListingId } = work.operations[0]!;
+      const read = await readStagedLiveBasis(h.db, {
+        connectionId: target.connectionId,
+        at: new Date().toISOString(),
+        members: [{ channelListingId, externalListingId }],
+      });
+      const { stagedLeftovers, chaseSetsPriceAmountMinor } = read.get(channelListingId)!;
+      return { stagedLeftovers, chaseSetsPriceAmountMinor };
+    };
+    const bind = async (work: ClaimedOperationReservation, pending: number) => {
+      const bound = binding(work, 3, undefined, pending);
+      const { status } = await h.request("report", bound);
+      return { status, runId: `tcgplayer-staged-${bound.stagedRun.batchDigest}` };
+    };
+    // An unconfirmed change stops the listing until Live was read again.
+    const resumed = () =>
+      h.db.query("UPDATE channel_outbound_lanes SET blocked_operation_id=NULL,blocked_reason=NULL,blocked_at=NULL");
+    const at100 = (addToQuantity: number) => ({ addToQuantity, priceAmountMinor: 100 });
+
+    // Live holds 3 throughout, and each change asks for one more than the last: 1, 2, then 3.
+    const first = await claim();
+    expect(await basis(first)).toEqual({ stagedLeftovers: [], chaseSetsPriceAmountMinor: null });
+    expect((await bind(first, -2)).status).toBe(400);
+    const staged = await bind(first, 0);
+    expect(staged.status).toBe(200);
+    expect((await h.request("report", settlement(first, staged.runId, "staged-applied"))).status).toBe(200);
+    await resumed();
+
+    // Proven in Staged and never moved: the row waits with exactly that change.
+    const second = await claim();
+    expect(await basis(second)).toEqual({ stagedLeftovers: [at100(-2)], chaseSetsPriceAmountMinor: 100 });
+    expect((await bind(second, -1)).status).toBe(400);
+    expect(await runs()).toHaveLength(1);
+    const unproven = await bind(second, -2);
+    expect(unproven.status).toBe(200);
+    expect((await h.request("report", settlement(second, unproven.runId, "application-unknown"))).status).toBe(200);
+    await resumed();
+
+    // The second upload may or may not have landed on top of the first.
+    const third = await claim();
+    expect(await basis(third)).toEqual({ stagedLeftovers: [at100(-1), at100(-2)], chaseSetsPriceAmountMinor: null });
+    const finished = await bind(third, -1);
+    expect(finished.status).toBe(200);
+    expect(
+      (
+        await h.db.query(
+          "SELECT member_kind,basis_total_quantity,target_quantity FROM channel_sync_run_rows WHERE run_id=$1",
+          [finished.runId],
+        )
+      ).rows,
+    ).toEqual([{ member_kind: "composed", basis_total_quantity: 3, target_quantity: 3 }]);
+    expect((await h.request("report", admission(third, finished.runId))).status).toBe(200);
+    expect((await h.request("report", liveSettlement(third, finished.runId, liveApplied))).status).toBe(200);
+    // Proven on Live: nothing of Chase Sets' own waits any more.
+    expect(await basis(third)).toEqual({ stagedLeftovers: [], chaseSetsPriceAmountMinor: 100 });
   });
 
   it("re-runs the Live move migration idempotently, validates its checks and swaps the open-run index", async () => {
