@@ -6,6 +6,8 @@ const PROJECTION_LENGTH: usize = 2020;
 const PROJECTION_FNV: u64 = 0xcae0_3a0c_5725_0cec;
 const OUTCOMES_LENGTH: usize = 4766;
 const OUTCOMES_FNV: u64 = 0x29fd_9737_724f_1dff;
+const DIGEST_LENGTH: usize = 12313;
+const DIGEST_FNV: u64 = 0x3af1_9ab3_168f_a514;
 
 fn fact(kind: &str, payload: Value) -> Fact {
     Fact {
@@ -370,5 +372,210 @@ fn the_recompute_collects_listing_ids_after_the_facts() {
     assert_eq!(outcomes(json!([null])), Err(Stop::Poison("listing")));
     for listings in [json!(null), json!("x"), json!({}), json!(3)] {
         assert_eq!(outcomes(listings), Err(Stop::Poison("listings")));
+    }
+}
+
+#[cfg(feature = "native-postgres")]
+mod digest {
+    use super::*;
+    use crate::postgres::activity_digest::*;
+    use chase_sets_projection_runner::postgres::job::Job;
+
+    const SOURCE: &str = include_str!("../../../api/activity-digest.ts");
+    const POLICY_SOURCE: &str = include_str!("../../../domain/management-policy.ts");
+    const LAUNCH: Dials = Dials {
+        settle_minutes: 10,
+        warn_hours: 6,
+    };
+
+    /// A statement without the casts that give this port's binds their types.
+    fn bare(sql: &str) -> String {
+        let flat: Vec<&str> = sql.split_whitespace().collect();
+        ["::text::date", "::text::timestamptz", "::date", "::timestamptz"]
+            .iter()
+            .fold(flat.join(" "), |sql, cast| sql.replace(cast, ""))
+    }
+
+    #[test]
+    fn the_statements_are_the_incumbents() {
+        let source = bare(SOURCE);
+        for sql in [
+            NEWEST,
+            PENDING,
+            BASELINE,
+            CLAIM,
+            MEMBERS,
+            FLOOR,
+            LOCK_WINDOW,
+            LAST_MEMBER,
+            INCOMPLETE,
+            COUNTS,
+            EMITTED,
+            HORIZON,
+        ] {
+            assert!(source.contains(&bare(sql)), "{sql}");
+        }
+        let digested = SOURCE
+            .split_once("return `(")
+            .and_then(|(_, rest)| rest.split_once("`;\n}"))
+            .unwrap()
+            .0
+            .replace(
+                "${emittedThrough === null ? \"NULL::date\" : `'${emittedThrough}'::date`}",
+                "$3",
+            );
+        let outcomes = include_str!("../../listing-outcomes.ts")
+            .replace("${input.digestedSql}", &format!("({digested}"));
+        assert!(bare(&outcomes).contains(&bare(LOCK_OUTCOMES)));
+        assert!(bare(&outcomes).contains(&bare(COMPACT)));
+        let checkpoints = include_str!(
+            "../../../../../../../infrastructure/bounded-context-runtime/subscription-store.ts"
+        )
+        .replace(
+            "${SUBSCRIPTION_CHECKPOINTS_TABLE}",
+            "event_subscription_checkpoints",
+        );
+        let position = POSITION.replace("last_global_position::text", "last_global_position");
+        assert!(bare(&checkpoints).contains(&bare(&position)));
+        assert!(MEMBERS.contains(&format!("event_type = '{EVALUATED}'")));
+        assert_eq!(
+            (SOURCE.len(), fnv(SOURCE)),
+            (DIGEST_LENGTH, DIGEST_FNV),
+            "the activity digest changed: revisit the port"
+        );
+    }
+
+    #[test]
+    fn the_job_and_its_policy_carry_the_incumbents_names() {
+        let jobs = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
+        assert!(jobs.contains(&format!("\"{}\"", ActivityDigest::SCHEDULE.name)));
+        assert!(ActivityDigest::SCHEDULE.valid());
+        assert!(POLICY_SOURCE.contains(&format!("policyKey: \"{POLICY_KEY}\"")));
+        assert!(SOURCE.contains(&format!("eventType: \"{REQUESTED}\"")));
+        assert!(SOURCE.contains(&format!("streamId: `{STREAM}${{digestId}}`")));
+    }
+
+    #[test]
+    fn a_policy_decodes_as_the_incumbents_does() {
+        for launch in [
+            "floorBindingAlertDays: 7,",
+            "digestSettleMinutes: 10,",
+            "digestLagWarnHours: 6,",
+        ] {
+            assert!(POLICY_SOURCE.contains(launch), "{launch}");
+        }
+        let decode = |value: Value| Dials::decode(&value);
+        assert_eq!(decode(json!({})), Some(LAUNCH));
+        assert_eq!(
+            decode(json!({ "floorBindingAlertDays": 90, "digestSettleMinutes": 120.0, "digestLagWarnHours": 48 })),
+            Some(Dials { settle_minutes: 120, warn_hours: 48 })
+        );
+        for refused in [
+            json!(null),
+            json!([]),
+            json!("x"),
+            json!({ "other": 1 }),
+            json!({ "floorBindingAlertDays": 91 }),
+            json!({ "floorBindingAlertDays": null }),
+            json!({ "digestSettleMinutes": 0 }),
+            json!({ "digestSettleMinutes": 121 }),
+            json!({ "digestSettleMinutes": 1.5 }),
+            json!({ "digestSettleMinutes": "10" }),
+            json!({ "digestLagWarnHours": 49 }),
+            json!({ "digestLagWarnHours": true }),
+        ] {
+            assert_eq!(decode(refused.clone()), None, "{refused}");
+        }
+    }
+
+    fn day(text: &str) -> Day {
+        Day::read(text).unwrap()
+    }
+
+    /// Milliseconds since 1970 of an instant.
+    fn at(text: &str) -> i64 {
+        match chase_sets_projection_runner::time::parse(text) {
+            chase_sets_projection_runner::time::Parsed::Ms(at) => at,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_day_reads_and_writes_its_utc_date() {
+        assert_eq!(day("2026-12-31").next(), day("2027-01-01"));
+        assert_eq!(day("2028-02-28").next().text().unwrap(), "2028-02-29");
+        assert_eq!(Day::of(at("2026-12-23T23:59:59.999Z")), day("2026-12-23"));
+        assert_eq!(Day::of(-1), day("1969-12-31"));
+        assert!(Day::read("infinity").is_err());
+    }
+
+    #[test]
+    fn a_first_pass_takes_yesterday_as_its_baseline() {
+        assert_eq!(
+            steps(None, Vec::new(), at("2026-12-23T00:00:00.000Z"), LAUNCH),
+            [
+                Step::Baseline(day("2026-12-22")),
+                Step::Compact,
+                Step::Report
+            ]
+        );
+    }
+
+    #[test]
+    fn a_day_is_captured_once_it_has_settled_and_requested_after_the_days_before_it() {
+        let newest = Some(day("2026-12-20"));
+        let held = || vec![day("2026-12-19"), day("2026-12-20")];
+        assert_eq!(
+            steps(newest, held(), at("2026-12-22T00:09:59.999Z"), LAUNCH),
+            [
+                Step::Emit(day("2026-12-19")),
+                Step::Emit(day("2026-12-20")),
+                Step::Compact,
+                Step::Report,
+            ]
+        );
+        assert_eq!(
+            steps(newest, held(), at("2026-12-23T00:10:00.000Z"), LAUNCH),
+            [
+                Step::Capture(day("2026-12-21")),
+                Step::Capture(day("2026-12-22")),
+                Step::Emit(day("2026-12-19")),
+                Step::Emit(day("2026-12-20")),
+                Step::Emit(day("2026-12-21")),
+                Step::Emit(day("2026-12-22")),
+                Step::Compact,
+                Step::Report,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_day_is_late_the_warning_time_after_it_closed() {
+        let late = |now| delayed(day("2026-12-21"), at(now), LAUNCH);
+        assert!(!late("2026-12-22T05:59:59.999Z"));
+        assert!(late("2026-12-22T06:00:00.000Z"));
+    }
+
+    #[test]
+    fn a_request_names_its_seller_and_day() {
+        let counts = json!({ "sellerAccountId": "acc_1", "policiesEvaluated": 2 });
+        let Value::Object(counts) = counts else {
+            unreachable!()
+        };
+        assert_eq!(
+            request("2026-12-21", counts),
+            Some((
+                "acc_1".into(),
+                "pricing.repricing-activity-digest-acc_1-2026-12-21".into(),
+                json!({
+                    "schemaVersion": 1,
+                    "digestId": "acc_1-2026-12-21",
+                    "day": "2026-12-21",
+                    "sellerAccountId": "acc_1",
+                    "policiesEvaluated": 2,
+                }),
+            ))
+        );
+        assert_eq!(request("2026-12-21", Map::new()), None);
     }
 }

@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   composeModuleSchemaSql,
   createProjectionAwarePool,
@@ -27,10 +27,14 @@ import {
 } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import type { JsonObject } from "@chase-sets/primitives/json";
-import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
+import {
+  createPostgresPlatformControlPlane,
+  platformControlPlaneSchemaSql,
+} from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import { module as pricingModule } from "../../../index";
+import { createPricingMaintenanceRunners } from "../../../support/runtime-support/worker-jobs";
 import { compactListingOutcomeFacts } from "./listing-outcomes";
 
 const name = "pricing_repricing_evaluation_runner_parity";
@@ -38,6 +42,8 @@ const identity = "pricing-repricing-evaluation-projection";
 const key = identity + ":pricing:v1";
 const leaseName = "projection-group:pricing." + identity;
 const eventTypes = ["pricing.repricing-policy.evaluated"];
+const digest = "pricing.repricing-activity-digest";
+const digestIntervalMs = 300_000;
 
 const roles = [
   "repricing_evaluation_source_reader",
@@ -141,26 +147,44 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   );
   // A pass adds evaluations and facts and locks and updates outcomes;
   // replay-only recovery truncates nothing.
-  // The reset clears the subscription's ledger, checkpoint and marker.
+  // The reset clears the subscription's ledger, checkpoint and marker. The digest
+  // keeps its windows, deletes facts and appends its requests.
   await native.query(`GRANT SELECT,INSERT ON pricing_repricing_policy_evaluations,pricing_repricing_listing_outcome_facts TO repricing_evaluation_target_writer;
         GRANT SELECT,INSERT,UPDATE ON pricing_repricing_listing_outcomes TO repricing_evaluation_target_writer;
+        GRANT DELETE ON pricing_repricing_listing_outcome_facts TO repricing_evaluation_target_writer;
+        GRANT SELECT,INSERT,UPDATE ON pricing_repricing_digest_windows,event_store_streams TO repricing_evaluation_target_writer;
+        GRANT SELECT,INSERT ON pricing_repricing_digest_window_members,event_store_events TO repricing_evaluation_target_writer;
+        GRANT USAGE,SELECT ON SEQUENCE event_store_events_global_position_seq TO repricing_evaluation_target_writer;
+        GRANT SELECT ON platform_policy_documents TO repricing_evaluation_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_cascade_progress TO repricing_evaluation_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_poison_events,event_projection_blocked_streams TO repricing_evaluation_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO repricing_evaluation_target_writer`);
-  await control.query(
-    "GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO repricing_evaluation_lease_writer",
-  );
+  await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO repricing_evaluation_lease_writer;
+        GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO repricing_evaluation_lease_writer`);
   return { source, native, control, inc, otherControl, passwords };
 }
 
+const pricing = (target: PgTransactionalPool) =>
+  pricingModule.createServices(createProjectionAwarePool(target), {
+    commercialTermsResolver: createNoopCommercialTermsResolver(),
+    channelConnectionIdentityReader: { resolve: async () => null },
+  });
+/** The worker's own scheduled runner of the daily digest, over this target and control plane. */
+function incumbentDigest(target: PgTransactionalPool, control: PgTransactionalPool) {
+  const runners = createPricingMaintenanceRunners({
+    services: { pricing: pricing(target) },
+    config: { marketRollupsCloserIntervalMs: digestIntervalMs },
+    controlPlane: createPostgresPlatformControlPlane(control),
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+  } as never).filter((runner) => runner.name === digest);
+  expect(runners.map(({ kind, leaseName }) => ({ kind, leaseName }))).toEqual([{ kind: "job", leaseName: undefined }]);
+  return runners[0]!;
+}
 // The worker builds Pricing's own repricing evaluation subscription from its
 // handler set; the runner reads its source from a separate schema here so the
 // native side can hold a read-only source role.
 function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
-  const services = pricingModule.createServices(createProjectionAwarePool(target), {
-    commercialTermsResolver: createNoopCommercialTermsResolver(),
-    channelConnectionIdentityReader: { resolve: async () => null },
-  });
+  const services = pricing(target);
   const sets = pricingModule.projectionHandlerSets!(services).filter((s) => s.projectionName === identity);
   expect(sets).toHaveLength(1);
   const set = sets[0]!;
@@ -211,10 +235,15 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
   return { runner, group: group! };
 }
 
-async function leased<T>(control: PgQueryable, owner: string, work: (context: ProjectionRunContext) => Promise<T>) {
+async function leased<T>(
+  control: PgQueryable,
+  owner: string,
+  work: (context: ProjectionRunContext) => Promise<T>,
+  lease = leaseName,
+) {
   const result = await tryRunWithRenewedLease(
     createPostgresWorkerLeasePort(control),
-    { leaseName, ownerId: owner, ttlMs: 20000, renewIntervalMs: 1500 },
+    { leaseName: lease, ownerId: owner, ttlMs: 20000, renewIntervalMs: 1500 },
     work,
   );
   if (!result.acquired) throw new Error("incumbent could not acquire the repricing evaluation lease");
@@ -293,7 +322,32 @@ async function generation(db: PgQueryable) {
   ).rows[0];
 }
 
-type ProbeInput = { step?: "recover" | "rebuild"; retry?: string };
+const all = async (db: PgQueryable, sql: string) => (await db.query<Record<string, unknown>>(sql)).rows;
+const today = "(now() AT TIME ZONE 'UTC')::date";
+// What the digest keeps and requests. Times are the pass's own and days move
+// with the clock, so each is compared with its neighbours and as days back.
+async function digests(db: PgQueryable) {
+  return {
+    windows: await all(
+      db,
+      `SELECT ${today}-window_day AS ago,kind,assigned_floor,emitted_at IS NOT NULL AS emitted,updated_at=COALESCE(emitted_at,captured_at) AS updated,
+        captured_at BETWEEN now()-interval '10 minutes' AND now() AS recent FROM pricing_repricing_digest_windows ORDER BY window_day`,
+    ),
+    members: await all(
+      db,
+      `SELECT global_position,${today}-window_day AS ago FROM pricing_repricing_digest_window_members ORDER BY 1`,
+    ),
+    requests: await all(
+      db,
+      `SELECT (to_jsonb(e)-'event_id'-'occurred_at'-'recorded_at')::text AS event,event_id LIKE 'evt\\_%' AS own_id,occurred_at<=recorded_at AS after,
+        recorded_at BETWEEN now()-interval '10 minutes' AND now() AS recent
+        FROM event_store_events e WHERE event_type='pricing.repricing-activity.digest-requested' ORDER BY global_position`,
+    ),
+    streams: await all(db, "SELECT stream_id,current_version FROM event_store_streams ORDER BY 1"),
+  };
+}
+
+type ProbeInput = { step?: "recover" | "rebuild"; retry?: string; digest?: number };
 
 /** The file the managed client trusts under RUNNER_TEMP in CI mode. */
 const fixtureCaPath = (dir: string) => join(dir, "digitalocean-managed-postgres-ca.pem");
@@ -360,7 +414,7 @@ async function withProbe(
 
 const config = configuration();
 it.skipIf(!config)(
-  "replays stored repricing evaluations natively with the incumbent's rows, ledger, quarantine, compaction, replay and handback",
+  "replays stored repricing evaluations and requests their daily digests natively with the incumbent's rows, ledger, quarantine, compaction, replay and handback",
   async () => {
     if (!config) throw new Error("missing repricing evaluation fixture");
     const pools = createMultiContextTestPools({ admin: config.url.href });
@@ -583,6 +637,211 @@ it.skipIf(!config)(
         note("g-compacted", await compact(6));
         await parity();
         console.info("g: operator rebuild and the next compaction");
+
+        // The daily activity digest: a job on a schedule. It reads a fact, its
+        // evaluation and its day in one store, so each target gets a copy of the
+        // facts. A day settles ten minutes after UTC midnight, and the receipts
+        // are those of a run that starts later than that.
+        const onBoth = async (sql: string, values: readonly unknown[] = []) => {
+          for (const db of [native, inc]) await db.query(sql, values);
+        };
+        const back = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+        /** The source's next facts take positions above those the stores append at. */
+        const room = () =>
+          source.query(
+            "SELECT setval('event_store_events_global_position_seq',(last_value/100+1)*100) FROM event_store_events_global_position_seq",
+          );
+        /** Copies the facts since the last copy to both stores, each recorded at noon as many days back as it says. */
+        const share = async (recorded: Record<string, number> = {}) => {
+          await onBoth(
+            `INSERT INTO event_store_streams SELECT * FROM ${schemas[0]}.event_store_streams
+              ON CONFLICT (stream_id) DO UPDATE SET current_version=EXCLUDED.current_version`,
+          );
+          await onBoth(
+            `INSERT INTO event_store_events SELECT (jsonb_populate_record(e,CASE WHEN $1::jsonb ? (e.payload->>'evaluationId')
+                THEN jsonb_build_object('recorded_at',(${today}-($1::jsonb->>(e.payload->>'evaluationId'))::int+time '12:00') AT TIME ZONE 'UTC')
+                ELSE '{}' END)).*
+              FROM ${schemas[0]}.event_store_events e
+              WHERE global_position>(SELECT COALESCE(max(global_position),0) FROM event_store_events)`,
+            [JSON.stringify(recorded)],
+          );
+          await onBoth(
+            "SELECT setval('event_store_events_global_position_seq',max(global_position)) FROM event_store_events",
+          );
+          await room();
+        };
+        const project = async () => {
+          await probe();
+          await ts();
+        };
+        const warnings: unknown[] = [];
+        const warn = vi.spyOn(console, "warn").mockImplementation((...told) => void warnings.push(told));
+        const started = async (c: PgQueryable) =>
+          JSON.stringify(await all(c, "SELECT last_started_at::text FROM platform_scheduled_runners"));
+        const digested = async (db = inc, c = otherControl) => {
+          const before = await started(c);
+          warnings.length = 0;
+          const run = () => incumbentDigest(db, c).runOnce({} as never);
+          try {
+            await leased(c, "digest-incumbent", run, "job:" + digest);
+          } catch {
+            return "threw";
+          }
+          if ((await started(c)) === before) return "not due";
+          return warnings.length === 0 ? "done" : "late";
+        };
+        const comeDue = async () => {
+          for (const c of [control, otherControl])
+            await c.query("UPDATE platform_scheduled_runners SET next_run_at=now()");
+        };
+        // Days back and their floors, those not requested yet, the requests and the facts kept.
+        const summary = async (db: PgQueryable) => {
+          const { windows, requests } = await digests(db);
+          const days = windows.map(
+            (w) => `${w.kind === "baseline" ? "b" : ""}${w.ago}@${w.assigned_floor}${w.emitted ? "" : "?"}`,
+          );
+          const facts = (await rows(db)).pricing_repricing_listing_outcome_facts!.length;
+          return `${days.join(" ")} requests ${requests.length} facts ${facts}`;
+        };
+        const digestParity = async () => {
+          await parity();
+          expect(await digests(native)).toEqual(await digests(inc));
+          const schedules = (db: PgQueryable) =>
+            all(
+              db,
+              `SELECT runner_name,interval_ms,next_run_at-last_started_at=interval_ms*interval '1 millisecond' AS on_interval
+                FROM platform_scheduled_runners ORDER BY 1`,
+            );
+          expect(await schedules(control)).toEqual(await schedules(otherControl));
+        };
+        const passes = async (tag: string) => {
+          await comeDue();
+          note(tag, [await probe({ digest: digestIntervalMs }), await digested(), await summary(native)].join(" | "));
+          await digestParity();
+        };
+        /** As if no pass had closed the last two days yet. */
+        const reopen = async () => {
+          for (const table of ["pricing_repricing_digest_window_members", "pricing_repricing_digest_windows"])
+            await onBoth(`DELETE FROM ${table} WHERE window_day>=${today}-2`);
+        };
+        const dials = async (value?: unknown) => {
+          await onBoth("DELETE FROM platform_policy_documents");
+          if (value !== undefined)
+            await onBoth(
+              `INSERT INTO platform_policy_documents (document_id,policy_key,context_name,schema_summary,status,value,effective_from,created_at,updated_at)
+                VALUES ('dials','pricing.repricing-management','pricing','fixture','active',$1::text::jsonb,'2026-12-01Z','2026-12-01Z','2026-12-01Z')`,
+              [JSON.stringify(value)],
+            );
+        };
+        const patient = { digestLagWarnHours: 48 };
+        const moved = (evaluationId: string, seller: string, policyId: string, days: number, listings: unknown) =>
+          evaluated(
+            evaluationId,
+            1,
+            listings,
+            { sellerAccountId: "acc_" + seller, policyId, evaluatedAt: back(days) },
+            stream(policyId),
+          );
+
+        // The facts of the phases before are dated, so they would come due for
+        // compaction as the year goes on.
+        await onBoth("DELETE FROM pricing_repricing_listing_outcome_facts");
+        await dials(patient);
+        const contended = async () => note("w-contended", await probe({ digest: digestIntervalMs }));
+        await leased(control, "another-worker", contended, "job:" + digest);
+        // The first pass takes every fact so far as digested, old ones included.
+        await moved("ev_w01", "a", "pol_wa", 100, [trace("lst_w0", true)]);
+        await moved("ev_w02", "a", "pol_wa", 99, [trace("lst_w0", true, held)]);
+        await project();
+        await share();
+        await passes("w-baseline");
+        note("w-waits", [await probe({ digest: digestIntervalMs }), await digested()].join(" | "));
+
+        // Five days at once: every count, two policies and two sellers, a fact
+        // that came after a later day's, a day whose evaluation has no
+        // listings, a day without any and facts of today, which stay whatever
+        // their age.
+        await onBoth("UPDATE pricing_repricing_digest_windows SET window_day=window_day-5");
+        const frozen = { flags: ["spiral-breaker"], frozenUntil: day(20) };
+        await moved("ev_w1", "a", "pol_wa", 98, [trace("lst_w1", true)]);
+        await moved("ev_w2", "a", "pol_wa2", 97, [
+          trace("lst_w1", false, { clamps: { floor: false, ceiling: true, maxMove: true } }),
+          trace("lst_w2", true, { outcome: "skipped", skipReason: "budget-exhausted" }),
+        ]);
+        await moved("ev_w3", "b", "pol_wb", 97, [
+          trace("lst_w3", false, { outcome: "pause-requested" }),
+          trace("lst_w4", false, { ...held, ...frozen }),
+          trace("lst_w5", false, frozen),
+        ]);
+        await moved("ev_w4", "b", "pol_wb", 96, [trace("lst_w3", true)]);
+        await moved("ev_w5", "c", "pol_wc", 97, [trace("lst_w6", false)]);
+        await moved("ev_w6", "a", "pol_wa", 96, []);
+        await moved("ev_w7", "a", "pol_wa", 95, [trace("lst_w1", true, held)]);
+        await moved("ev_w8", "a", "pol_wa", 94, [trace("lst_w7", false)]);
+        await moved("ev_w9", "a", "pol_wa", 93, [trace("lst_w7", true)]);
+        await project();
+        await share({ ev_w1: 5, ev_w2: 5, ev_w3: 5, ev_w4: 3, ev_w5: 6, ev_w6: 4, ev_w7: 1, ev_w8: 0, ev_w9: 0 });
+        await passes("w-days");
+        note(
+          "w-requests",
+          JSON.stringify(
+            await all(
+              native,
+              `SELECT ${today}-(payload->>'day')::date AS ago,stream_id='pricing.repricing-activity-digest-'||(payload->>'digestId')
+                  AND payload->>'digestId'=(payload->>'sellerAccountId')||'-'||(payload->>'day') AS named,
+                for_account_id AS seller,payload-'day'-'digestId'-'sellerAccountId' AS counts
+                FROM event_store_events WHERE event_type='pricing.repricing-activity.digest-requested' ORDER BY global_position`,
+            ),
+          ),
+        );
+        await passes("w-nothing-new");
+
+        // A pass that ended before it marked its day asked already: only the
+        // seller without a request gets one.
+        await reopen();
+        await moved("ev_w10", "d", "pol_wd", 92, [trace("lst_w8", true)]);
+        await project();
+        await share({ ev_w10: 1 });
+        await passes("w-asked-already");
+
+        // A day waits for its evaluations, and the day after it for that day.
+        // Once it is late the native pass fails where the incumbent warns.
+        await reopen();
+        await moved("ev_w11", "e", "pol_we", 91, [trace("lst_w9", true)]);
+        await share({ ev_w11: 2 });
+        await passes("w-behind");
+        await dials();
+        await passes("w-late");
+        await project();
+        await passes("w-caught-up");
+        await reopen();
+        await onBoth("UPDATE pricing_repricing_policy_evaluations SET evaluation_id='gone' WHERE evaluation_id='ev_w11'");
+        await passes("w-missing");
+        await onBoth("UPDATE pricing_repricing_policy_evaluations SET evaluation_id='ev_w11' WHERE evaluation_id='gone'");
+        await passes("w-found");
+
+        // Dials the policy refuses end the pass before it does anything.
+        await reopen();
+        await dials({ digestSettleMinutes: 0 });
+        await passes("w-refused");
+        await dials(patient);
+        await passes("w-corrected");
+
+        // The incumbent goes on from a day a native pass held, and during a
+        // handover one of them runs each interval.
+        await reopen();
+        await moved("ev_w12", "f", "pol_wf", 91, [trace("lst_w9", false)]);
+        await share({ ev_w12: 1 });
+        await comeDue();
+        note("w-held", [await probe({ digest: digestIntervalMs }), await summary(native)].join(" | "));
+        note("w-incumbent-waits", await digested(native, control));
+        await project();
+        await comeDue();
+        note("w-goes-on", [await digested(native, control), await digested(), await summary(native)].join(" | "));
+        note("w-native-waits", await probe({ digest: digestIntervalMs }));
+        await digestParity();
+        warn.mockRestore();
+        console.info("w: the daily activity digest");
 
         // The handler's throw and PostgreSQL's rejections: no trigger (and a
         // later fact on that stream), a trigger without members, listings

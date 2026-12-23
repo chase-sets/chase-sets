@@ -69,6 +69,11 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "pricing",
     intervalKey: "marketRollupsCloserIntervalMs",
   }),
+  // Pricing: requests each seller's digest of a closed day's repricing and compacts the facts behind it.
+  "pricing.repricing-activity-digest": Object.freeze({
+    targetContextName: "pricing",
+    intervalKey: "marketRollupsCloserIntervalMs",
+  }),
 } as const);
 
 export type NativeJobName = keyof typeof NATIVE_JOBS;
