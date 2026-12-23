@@ -183,6 +183,10 @@ export function assertCompleteJournal(journal: OperationJournal): void {
 
 export function createOperationJournal(indexedDB: IDBFactory, ranges: typeof IDBKeyRange) {
   const connectionRange = (connectionId: string) => ranges.bound([connectionId], [connectionId, []]);
+  const without = (state: OperationJournal, reservationIds: ReadonlySet<string>): OperationJournal => ({
+    members: state.members.filter((row) => !reservationIds.has(row.reservationId)),
+    reservations: state.reservations.filter((row) => !reservationIds.has(row.reservationId)),
+  });
 
   async function expireReceipts(connectionId: string, serverTime: number) {
     const db = await openConnectorDatabase(indexedDB);
@@ -226,6 +230,7 @@ export function createOperationJournal(indexedDB: IDBFactory, ranges: typeof IDB
     expected?: OperationJournal,
     replacement?: OperationJournal,
     archive = false,
+    lapsed?: Readonly<{ serverTime: number; spent: ReadonlySet<string> }>,
   ): Promise<OperationJournal> {
     const db = await openConnectorDatabase(indexedDB);
     try {
@@ -384,15 +389,20 @@ export function createOperationJournal(indexedDB: IDBFactory, ranges: typeof IDB
                   "executorKey" in row &&
                   row.stagedImport &&
                   !unstartedStagedAdmission(row, result.members) &&
-                  (row.phase !== "acked" || row.stagedImport.state !== "released")
+                  (row.phase !== "acked" || row.stagedImport.state !== "released") &&
+                  // The server settles a reservation itself once its own clock is past the lease.
+                  !(lapsed && lapsed.serverTime >= Date.parse(row.leaseExpiresAt))
                 )
                   throw new OperationProtocolError("stale-fence");
-                if (archive && "executorKey" in row) {
-                  if (row.phase !== "acked" || !row.serverAckedAt) throw new OperationProtocolError("stale-fence");
+                if ((archive || lapsed?.spent.has(key)) && "executorKey" in row) {
+                  const settledAt = lapsed
+                    ? lapsed.serverTime
+                    : row.phase === "acked" && Date.parse(row.serverAckedAt!);
+                  if (!settledAt) throw new OperationProtocolError("stale-fence");
                   receipts.add({
                     connectionId,
                     reservationId: row.reservationId,
-                    expiresAt: Date.parse(row.serverAckedAt) + 86_400_000,
+                    expiresAt: settledAt + 86_400_000,
                     operationKeys: row.memberOperationIds.map((operationId) => [connectionId, operationId]),
                   });
                 }
@@ -450,14 +460,23 @@ export function createOperationJournal(indexedDB: IDBFactory, ranges: typeof IDB
     capacity,
     expireReceipts,
     archive: (connectionId: string, expected: OperationJournal, reservationIds: ReadonlySet<string>) =>
+      transaction(connectionId, expected, without(expected, reservationIds), true),
+    /**
+     * Removes reservations whose lease the server's own clock has passed. A `spent` one may have changed the
+     * provider, so it leaves a replay receipt: its operations can never be admitted again from here.
+     * Issue: https://github.com/chase-sets/chase-sets/issues/13499
+     */
+    retire: (
+      connectionId: string,
+      expected: OperationJournal,
+      lapsed: Readonly<{ serverTime: number; unspent: ReadonlySet<string>; spent: ReadonlySet<string> }>,
+    ) =>
       transaction(
         connectionId,
         expected,
-        {
-          members: expected.members.filter((row) => !reservationIds.has(row.reservationId)),
-          reservations: expected.reservations.filter((row) => !reservationIds.has(row.reservationId)),
-        },
-        true,
+        without(expected, new Set([...lapsed.unspent, ...lapsed.spent])),
+        false,
+        lapsed,
       ),
     read: (connectionId: string) => transaction(connectionId),
     change: (connectionId: string, expected: OperationJournal, replacement: OperationJournal) =>

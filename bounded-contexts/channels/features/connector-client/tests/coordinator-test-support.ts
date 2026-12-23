@@ -100,13 +100,15 @@ export async function coordinatorFixture(
   const request = vi.fn(async (request: Request) => {
     const headers = { "X-Channel-Server-Time": new Date(now).toISOString() };
     if (new URL(request.url).pathname.endsWith("/claim")) {
-      const window = (await request.clone().json()).providerWindow;
+      const { providerWindow: window, maxOperations } = await request.clone().json();
       if (window)
         return Response.json(
           { reservation: null, pollWindowSeconds: 60 },
           { headers: { "X-Channel-Provider-Window": window.nonce } },
         );
-      return Response.json({ reservation: claims.shift() ?? null, pollWindowSeconds: 60 }, { headers });
+      // Like the server: work is leased only to an extension with room for it.
+      const reservation = maxOperations === 0 ? null : (claims.shift() ?? null);
+      return Response.json({ reservation, pollWindowSeconds: 60 }, { headers });
     }
     reports.push(await request.text());
     return new Response("{}", {
