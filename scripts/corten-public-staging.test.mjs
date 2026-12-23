@@ -56,7 +56,8 @@ describe("Corten public staging, first slice", () => {
       // Then for the native Discovery search host: the production worker gets WORKER_DISCOVERY_SEARCH_HOST=native.
       // Then for the native picker and allocation groups: the production worker binds Collections and Inventory.
       // Then for Inventory's other single-source groups: the production worker lists all ten.
-      "values.production.yaml": "95ecb8ba7a5d4c802669c03d86b919b0379ec11976234e9e5ee9bd53fec93afa",
+      // Then for the native Identity, Catalog and feed row groups: the production worker lists them and binds Identity.
+      "values.production.yaml": "9df82afbcdf9ab7a5b0cc948b2160a9df8aa68380072c39ff57e2056f22e965e",
     })) {
       expect(
         createHash("sha256")
