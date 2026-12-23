@@ -38,7 +38,11 @@ describe("representative commerce state refresh guardrails", () => {
 
   // As a resolved sourced group does, the group's own refresh never reports it caught up; only its
   // status after the runners' checkpoints are refreshed against their source heads does.
-  function nativeHostGroup(projectionName: string, caughtUpAfterRunnerRefreshes: number) {
+  function nativeHostGroup(
+    projectionName: string,
+    caughtUpAfterRunnerRefreshes: number,
+    later: Readonly<{ appendedPerRefresh?: number; blockedStreamCount?: number }> = {},
+  ) {
     let runnerRefreshes = 0;
     const runner = {
       order: 1,
@@ -52,7 +56,17 @@ describe("representative commerce state refresh guardrails", () => {
       projectionName,
       subscriptionRunners: [runner],
       refreshStatus: vi.fn(async () => ({ caughtUp: false })),
-      getStatus: vi.fn(() => ({ caughtUp: runnerRefreshes >= caughtUpAfterRunnerRefreshes })),
+      getStatus: vi.fn(() => ({
+        blockedStreamCount: later.blockedStreamCount ?? 0,
+        subscriptions: [
+          {
+            checkpointKey: "synthetic-checkpoint",
+            // The wait began at head 100.
+            lastGlobalPosition: runnerRefreshes >= caughtUpAfterRunnerRefreshes ? "100" : "99",
+            sourceHeadGlobalPosition: String(100 + (later.appendedPerRefresh ?? 0) * (runnerRefreshes - 1)),
+          },
+        ],
+      })),
       apply: vi.fn(),
     };
     return { group, runner };
@@ -101,6 +115,43 @@ describe("representative commerce state refresh guardrails", () => {
     expect(removed.mock.calls.map(([, listener]) => listener)).toEqual(
       added.mock.calls.map(([, listener]) => listener),
     );
+  });
+
+  it("waits only for what the sources held at the start while an import keeps appending", async () => {
+    const { group, runner } = nativeHostGroup("discovery-search-item-projection", 3, { appendedPerRefresh: 7 });
+    const controller = new AbortController();
+    // Without a fixed target the wait never ends, so end it as the step timeout would.
+    const timer = setTimeout(() => controller.abort(new Error("step timed out")), 1_000);
+    const runStep = (async (_name: string, run: (signal: AbortSignal) => Promise<unknown>) =>
+      run(controller.signal)) as never;
+
+    await awaitNativeHostProjection(
+      { projectionGroups: [group] } as never,
+      "discovery",
+      "discovery-search-item-projection",
+      { pollIntervalMs: 0 },
+      runStep,
+    ).finally(() => clearTimeout(timer));
+
+    expect(runner.refreshStatus).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not accept a group with blocked streams", async () => {
+    const { group } = nativeHostGroup("discovery-search-item-projection", 1, { blockedStreamCount: 1 });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error("step timed out")), 20);
+    const runStep = (async (_name: string, run: (signal: AbortSignal) => Promise<unknown>) =>
+      run(controller.signal)) as never;
+
+    await expect(
+      awaitNativeHostProjection(
+        { projectionGroups: [group] } as never,
+        "discovery",
+        "discovery-search-item-projection",
+        { pollIntervalMs: 0 },
+        runStep,
+      ).finally(() => clearTimeout(timer)),
+    ).rejects.toThrow("step timed out");
   });
 
   it("stops waiting for the native Discovery host when the step is aborted", async () => {

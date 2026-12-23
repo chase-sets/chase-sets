@@ -16,6 +16,81 @@
       "lockScope": "job:pricing.market-rollups-closer"
     },
     {
+      "id": "pricing.market-estimates-closer",
+      "schedule": {
+        "kind": "configured-interval",
+        "configKey": "marketRollupsCloserIntervalMs"
+      },
+      "runnerExport": "createPricingMaintenanceRunners",
+      "group": "scheduled",
+      "order": 114,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:pricing.market-estimates-closer"
+    },
+    {
+      "id": "pricing.demand-curve-closer",
+      "schedule": {
+        "kind": "configured-interval",
+        "configKey": "marketRollupsCloserIntervalMs"
+      },
+      "runnerExport": "createPricingMaintenanceRunners",
+      "group": "scheduled",
+      "order": 114,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:pricing.demand-curve-closer"
+    },
+    {
+      "id": "pricing.repricing-drift-sweep",
+      "schedule": {
+        "kind": "configured-interval",
+        "configKey": "marketRollupsCloserIntervalMs"
+      },
+      "runnerExport": "createPricingMaintenanceRunners",
+      "group": "scheduled",
+      "order": 114,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:pricing.repricing-drift-sweep"
+    },
+    {
+      "id": "pricing.repricing-activity-digest",
+      "schedule": {
+        "kind": "configured-interval",
+        "configKey": "marketRollupsCloserIntervalMs"
+      },
+      "runnerExport": "createPricingMaintenanceRunners",
+      "group": "scheduled",
+      "order": 114,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:pricing.repricing-activity-digest"
+    },
+    {
+      "id": "pricing.forecast-grading",
+      "schedule": {
+        "kind": "configured-interval",
+        "configKey": "marketRollupsCloserIntervalMs"
+      },
+      "runnerExport": "createPricingMaintenanceRunners",
+      "group": "scheduled",
+      "order": 114,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:pricing.forecast-grading"
+    },
+    {
       "id": "pricing.evaluated-decision-recovery",
       "schedule": {
         "kind": "interval",
@@ -1262,7 +1337,7 @@
     },
     "market-estimates": {
       "classification": "slice",
-      "purpose": "Own the blended Market-Value Estimate: the event-sourced Market Price aggregate publishing pricing.market-price.estimated per resolved product (platform verified trades weighted highest, unverified next, external comps by the market-estimate policy, all time-decayed), its minimum-input gate, the current-estimate read model, and the estimate recompute pass riding the market-rollups closer job.",
+      "purpose": "Own the blended Market-Value Estimate: the event-sourced Market Price aggregate publishing pricing.market-price.estimated per resolved product (platform verified trades weighted highest, unverified next, external comps by the market-estimate policy, all time-decayed), its minimum-input gate, the current-estimate read model, and the estimate recompute pass, run by its own scheduled job.",
       "expectedConsumers": [
         "Internal pricing module composition"
       ]

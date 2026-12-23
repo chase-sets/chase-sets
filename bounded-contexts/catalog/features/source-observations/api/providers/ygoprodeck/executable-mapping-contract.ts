@@ -532,8 +532,19 @@ function ygoprodeckCardNormalizedObservation(): YgoprodeckNormalizedObservation 
       race: ygoprodeckOptionalPathExpression("card.race", "catalog-truth", ["normalized-observation"]),
       attribute: ygoprodeckOptionalPathExpression("card.attribute", "catalog-truth", ["normalized-observation"]),
       archetype: ygoprodeckOptionalPathExpression("card.archetype", "catalog-truth", ["normalized-observation"]),
-      imageEvidenceCount: ygoprodeckConstantExpression(null, "operations", ["source-payload"]),
-      imageUrls: ygoprodeckConstantExpression([], "catalog-truth", ["normalized-observation", "hash-material"]),
+      imageUrls: {
+        selector: {
+          kind: "coalesce",
+          selectors: [
+            { kind: "path", path: "imageUrls", required: false, nullPolicy: "omit" },
+            { kind: "constant", value: [] },
+          ],
+          required: true,
+        },
+        owner: "catalog-truth",
+        uses: ["normalized-observation", "hash-material"],
+        redaction: "none",
+      },
       mergeIdentity: ygoprodeckObjectExpression(
         {
           tcg: ygoprodeckConstantExpression("yugioh", "catalog-merge-evidence", ["merge-identity"]),
@@ -570,6 +581,7 @@ function ygoprodeckCardNormalizedObservation(): YgoprodeckNormalizedObservation 
           rarity: ygoprodeckOptionalPathExpression("selectedPrint.set_rarity", "catalog-truth", ["hash-material"]),
           cardType: ygoprodeckOptionalPathExpression("card.type", "catalog-truth", ["hash-material"]),
           frameType: ygoprodeckOptionalPathExpression("card.frameType", "catalog-truth", ["hash-material"]),
+          imageUrls: ygoprodeckOptionalPathExpression("imageUrls", "catalog-truth", ["hash-material"]),
         },
         "catalog-truth",
         ["hash-material"],

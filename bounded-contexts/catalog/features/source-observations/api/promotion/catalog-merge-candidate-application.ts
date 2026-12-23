@@ -1035,9 +1035,12 @@ async function backfillAppliedCandidateItem(
     ? await readScopeMaterial(ports.deps, authors, snapshot.identity.scopeRecordId)
     : null;
   const corrections = scopeReference && scopeMaterial ? [...factCorrections, scopeReference] : factCorrections;
-  const pictureAuthors = needsPicture
-    ? authors.filter(({ normalized }) => isCatalogOwnedPromotionImageKind(normalized.kind))
-    : [];
+  const approvedPictureAuthors = needsPicture ? authors.filter(authorsCatalogOwnedPicture) : [];
+  // Evidence approved without any picture takes the one its provider has supplied since.
+  const pictureAuthors =
+    needsPicture && !approvedPictureAuthors.some(imageEvidence)
+      ? (await resolveCurrentAuthors(ports, describing)).filter(authorsCatalogOwnedPicture)
+      : approvedPictureAuthors;
   const cardVariantFrom = (describers: readonly ItemAuthor[]) =>
     needsCardVariant
       ? authoredCardVariant(snapshot, describers, snapshot.proposedCatalogItemFacts, snapshot.fieldProvenance)
@@ -1058,9 +1061,11 @@ async function backfillAppliedCandidateItem(
     blueprintId: String(plan.catalogMapping.blueprintId),
     validateAuthority: pinnedProfileAuthority(
       uniqueProfiles(
-        [...authors, ...(corrections.length > 0 || (cardVariant && !approvedCardVariant) ? currentAuthors : [])].map(
-          ({ version }) => version,
-        ),
+        [
+          ...authors,
+          ...pictureAuthors,
+          ...(corrections.length > 0 || (cardVariant && !approvedCardVariant) ? currentAuthors : []),
+        ].map(({ version }) => version),
       ),
     ),
     context: unit.context,
@@ -1074,7 +1079,11 @@ async function backfillAppliedCandidateItem(
     return null;
   verifyBoundTargetHistory(baseline, plan, "applied-prefix");
   const assets = needsCandidatePicture(target, baseline)
-    ? await prepareCandidateAssets(ports.deps, pictureAuthors, target.id!, target)
+    ? await prepareCandidateAssets(ports.deps, pictureAuthors, target.id!, target).catch((error: unknown) => {
+        // Pictures that disagree add none; the Item's other repairs still apply.
+        if (isAmbiguousPicture(error)) return null;
+        throw error;
+      })
     : null;
   const diagnostic = assets?.diagnosticCode ? { diagnosticCode: assets.diagnosticCode } : {};
   const events = [
@@ -1716,6 +1725,17 @@ async function prepareCandidateAssets(
     }
     throw new CatalogMergeCandidateApplicationError("asset-processing-failed", errorText(error));
   }
+}
+
+function isAmbiguousPicture(error: unknown): boolean {
+  return (
+    error instanceof CatalogMergeCandidateApplicationError &&
+    error.code === "promotion-plan-blocked:asset-provenance-ambiguous"
+  );
+}
+
+function authorsCatalogOwnedPicture({ normalized }: ItemAuthor): boolean {
+  return isCatalogOwnedPromotionImageKind(normalized.kind);
 }
 
 function imageEvidence({ normalized, revision }: ItemAuthor): JsonObject | null {

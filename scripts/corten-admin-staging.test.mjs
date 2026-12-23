@@ -88,8 +88,9 @@ describe("Corten admin staging deployment", () => {
       // Then for the native Discovery search host: the production worker gets WORKER_DISCOVERY_SEARCH_HOST=native.
       // Then for the native picker and allocation groups: the production worker binds Collections and Inventory.
       // Then for Inventory's other single-source groups: the production worker lists all ten.
+      // Then for the native Identity, Catalog and feed row groups: the production worker lists them and binds Identity.
       // Then for giving the worker production's tax-provider requirement (#13447).
-      "values.production.yaml": "1b8299ecebb8504f0e253b5edcecfa908dc6db2e5c6d4d4d48db8af90df8f6e9",
+      "values.production.yaml": "3bc0c3e3837c412b24b51d5c7c9c759cee377e470b7b94d3397e30ace9b71614",
     })) {
       expect(
         createHash("sha256")

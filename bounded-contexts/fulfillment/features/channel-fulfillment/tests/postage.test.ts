@@ -549,7 +549,7 @@ function setup(
   const unavailable = new Set<string>();
   /** Orders changed outside this flow since they were read: their version moved on. */
   const changed = new Map<string, number>();
-  /** Orders whose ship-from address changed without a new version, as a location's address can. */
+  /** Stock locations whose address changed after their orders arrived. No order gets a new version. */
   const moved = new Set<string>();
   /** Orders read in another tenant. */
   const tenants = new Map<string, string>();
@@ -569,15 +569,7 @@ function setup(
         continue;
       const record = readChannelRecordSnapshot(events) as ChannelFulfillmentRecordSnapshot;
       entries.push({
-        record: moved.has(id)
-          ? {
-              ...record,
-              origins: record.origins.map((origin) => ({
-                ...origin,
-                shipFrom: origin.shipFrom && { ...origin.shipFrom, line1: "5 New St" },
-              })),
-            }
-          : record,
+        record,
         tenantId: tenants.get(id) ?? tenant,
         version: events.at(-1)!.streamVersion + (changed.get(id) ?? 0),
         labeled: events.some((event) => event.eventType === labelType),
@@ -722,6 +714,12 @@ function setup(
     funding: options.funding ?? createTestModeLabelFunding(provider.provider),
     entries,
     shipTo: options.shipTo,
+    shipFrom: async (id, account) => {
+      const location = await resolvers.storageLocationShipFromResolver(id, account);
+      return location && moved.has(id)
+        ? { ...location, ship_from_address: { ...location.ship_from_address, line1: "5 New St" } }
+        : location;
+    },
     ...(options.combine
       ? { plan: (order: ChannelOrderFulfillmentAcceptedPayload) => planChannelRecord(order, resolvers) }
       : {}),
@@ -2316,14 +2314,53 @@ describe("combined packages and batch documents", () => {
       vi
         .mocked(provider.provider.createUspsShipment!)
         .mock.calls.find(([request]) => request.subjectId === subjectId)![0].sender.street1;
-    expect([sender(a), sender(c)]).toEqual(["99 Changed Place", "2 Test St"]);
+    expect([sender(a), sender(c)]).toEqual(["99 Changed Place", "99 Changed Place"]);
     const documents = (await postage.documents(actor, context, preview.attempt)) as PostageDocuments;
-    expect(documents.packages.map((pkg) => pkg.shipFrom?.line1)).toEqual(["99 Changed Place", "2 Test St"]);
+    expect(documents.packages.map((pkg) => pkg.shipFrom?.line1)).toEqual(["99 Changed Place", "99 Changed Place"]);
     // Once the address changes again, the sender the label was bought from can no longer be shown,
     // so the slip names none rather than another.
     resolvers.storageLocationShipFromResolver.mockImplementation(async () => location);
     const later = (await postage.documents(actor, context, preview.attempt)) as PostageDocuments;
-    expect(later.packages.map((pkg) => pkg.shipFrom?.line1 ?? null)).toEqual([null, "2 Test St"]);
+    expect(later.packages.map((pkg) => pkg.shipFrom?.line1 ?? null)).toEqual([null, null]);
+  });
+
+  it("still names the sender of a label bought before its location's address changed", async () => {
+    const { accept, postage, moved, buyAll } = setup();
+    const { preview } = await buyAll([await accept()]);
+    moved.add("loc_1");
+    const documents = (await postage.documents(actor, context, preview.attempt)) as PostageDocuments;
+    expect(documents.packages[0]!.shipFrom?.line1).toBe("2 Test St");
+  });
+
+  it("buys no label for an order whose stock location is gone", async () => {
+    const { accept, postage, resolvers, provider } = setup();
+    const id = await accept();
+    resolvers.storageLocationShipFromResolver.mockResolvedValue(null);
+    expect(await postage.preview(actor, context, [id])).toMatchObject({
+      packageCount: 0,
+      excluded: [{ recordId: id, nextAction: expect.stringContaining("ship-from") }],
+    });
+    expect(provider.shipments.size).toBe(0);
+  });
+
+  it("reviews and buys nothing while stock locations cannot be read, and still prints", async () => {
+    const { accept, postage, resolvers, provider, confirm, buyAll } = setup();
+    const { preview: printed } = await buyAll([await accept()]);
+    const id = await accept();
+    const { input } = await confirm([id]);
+    const location = resolvers.storageLocationShipFromResolver.getMockImplementation()!;
+    const down = async () => Promise.reject(new Error("connection lost"));
+    resolvers.storageLocationShipFromResolver.mockImplementation(down);
+    expect(await postage.preview(actor, context, [id])).toEqual({ error: "sources_unavailable" });
+    expect(await postage.buy(actor, context, input)).toEqual({ error: "sources_unavailable" });
+    const documents = (await postage.documents(actor, context, printed.attempt)) as PostageDocuments;
+    expect(documents.packages[0]!.shipFrom?.line1).toBe("2 Test St");
+    // The confirmation is reviewed again with the locations read, then its purchase finds them down.
+    resolvers.storageLocationShipFromResolver.mockImplementationOnce(location);
+    expect(await postage.buy(actor, context, input)).toMatchObject({ waitingCount: 1, boughtCount: 0 });
+    expect(provider.shipmentsFor(id)).toBe(0);
+    resolvers.storageLocationShipFromResolver.mockImplementation(location);
+    expect(await postage.buy(actor, context, input)).toMatchObject({ waitingCount: 0, boughtCount: 1 });
   });
 
   it("never combines orders whose lines now ship from different addresses", async () => {
@@ -2374,11 +2411,11 @@ describe("combined packages and batch documents", () => {
 
   it("binds the reviewed addresses, parcel and service, and refuses to buy after a ship-from change", async () => {
     const { accept, postage, provider, moved, records, confirm } = setup({ combine: true });
-    const a = await accept();
+    const a = await accept("letter", { storageLocationId: "loc_2" });
     const b = await accept("parcel", { shipTo: { ...fixture.shipTo, line1: "9 Other St" } });
     const { preview, input } = await confirm([a, b]);
     // Changed before the confirmation is recorded: it is refused as a changed review.
-    moved.add(a);
+    moved.add("loc_2");
     expect(((await postage.preview(actor, context, [a, b])) as PostagePreview).digest).not.toBe(preview.digest);
     expect(await postage.buy(actor, context, input)).toMatchObject({ error: "rates_changed" });
     moved.clear();
@@ -2389,7 +2426,7 @@ describe("combined packages and batch documents", () => {
       .mockImplementationOnce(async () => null)
       .mockImplementationOnce(async () => null);
     expect(await postage.buy(actor, context, input)).toMatchObject({ waitingCount: 2 });
-    moved.add(a);
+    moved.add("loc_2");
     const batch = (await postage.buy(actor, context, input)) as PostageBatch;
     expect(batch.packages.map((pkg) => [pkg.state, pkg.reason])).toEqual([
       ["not-bought", "changed"],
@@ -2403,7 +2440,10 @@ describe("combined packages and batch documents", () => {
     const { accept, postage, provider, changed, moved, check, confirm } = setup({ combine: true });
     const a = await accept();
     const b = await accept();
-    const c = await accept("parcel", { shipTo: { ...fixture.shipTo, line1: "9 Other St" } });
+    const c = await accept("parcel", {
+      shipTo: { ...fixture.shipTo, line1: "9 Other St" },
+      storageLocationId: "loc_2",
+    });
     provider.setBehavior(() => "dropped");
     const { input, preview } = await confirm([a, b, c]);
     const first = (await postage.buy(actor, context, input)) as PostageBatch;
@@ -2414,7 +2454,7 @@ describe("combined packages and batch documents", () => {
     changed.set(b, 1);
     expect((await check(preview.attempt, a)).packages[0]!.state).toBe("checking");
     // The other package's sender changed without a new version: nothing new is bought either.
-    moved.add(c);
+    moved.add("loc_2");
     expect((await check(preview.attempt, c)).packages[1]!.state).toBe("checking");
     expect(provider.buys).toHaveLength(buys);
     changed.clear();

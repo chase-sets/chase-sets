@@ -91,6 +91,7 @@ const adapters: OperatorAdapters = {
   sealedProducts: createTcgplayerSealedFetch(connectorRequest),
   // The same keepalive the connector's staged imports hold, so one timer serves both.
   keepAlive,
+  providerReadsArePaced: true,
 };
 const operator = createOperatorBackground(adapters);
 // This profile replaces the separately packaged operator extension in place. It keeps the
