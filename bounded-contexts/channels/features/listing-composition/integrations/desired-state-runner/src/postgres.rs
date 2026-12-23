@@ -161,7 +161,12 @@ pub struct Sources<'a> {
 
 impl<'a> Sources<'a> {
     fn members(self) -> [Endpoint<'a>; 4] {
-        [self.marketplace, self.catalog, self.inventory, self.channels]
+        [
+            self.marketplace,
+            self.catalog,
+            self.inventory,
+            self.channels,
+        ]
     }
 }
 
@@ -186,7 +191,8 @@ pub async fn recover_group_fenced(
     owner: &str,
     request: Request,
 ) -> Result<Option<GroupRecovered>, Error> {
-    postgres::recover_group_fenced(MEMBERS, &sources.members(), target, control, owner, request).await
+    postgres::recover_group_fenced(MEMBERS, &sources.members(), target, control, owner, request)
+        .await
 }
 
 /// An operator's retry of one blocked stream of the member whose checkpoint is
@@ -200,7 +206,13 @@ pub async fn retry_group_fenced(
     stream: &str,
 ) -> Result<Option<Retried>, Error> {
     postgres::retry_group_fenced(
-        MEMBERS, &sources.members(), target, control, owner, checkpoint, stream,
+        MEMBERS,
+        &sources.members(),
+        target,
+        control,
+        owner,
+        checkpoint,
+        stream,
     )
     .await
 }
