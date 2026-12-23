@@ -62,7 +62,6 @@ import {
 } from "../seeding/product-asset-normalization";
 import {
   resolvePromotionReferenceHierarchy,
-  resolvePromotionReferenceHierarchyReadOnly,
   type CatalogItemPromotableSourceObservationNormalized,
 } from "../source-observation-promotion-reference-hierarchy";
 import type {
@@ -95,7 +94,7 @@ import {
   DISPLAY_IDENTITY_UNRESOLVABLE_CODE,
   type CatalogPromotionDisplayIdentityFailureEvidence,
 } from "./promotion-display-identity";
-import { guardPromotionMaterial } from "./promotion-material-guards";
+import { guardPromotionMaterial, readPromotionMaterial } from "./promotion-material-guards";
 import {
   foldPromotionTargetSource,
   locatedPromotionSourceTargets,
@@ -1008,10 +1007,10 @@ async function backfillAppliedCandidateItem(
     ports,
     members.map(({ approved }) => approved),
   );
-  const corrections =
-    needsScopeReference && (await resolveToScope(ports.deps, authors, snapshot.identity.scopeRecordId))
-      ? [...factCorrections, scopeReference]
-      : factCorrections;
+  const scopeMaterial = needsScopeReference
+    ? await readScopeMaterial(ports.deps, authors, snapshot.identity.scopeRecordId)
+    : null;
+  const corrections = scopeReference && scopeMaterial ? [...factCorrections, scopeReference] : factCorrections;
   const pictureAuthors = needsPicture
     ? authors.filter(({ normalized }) => isCatalogOwnedPromotionImageKind(normalized.kind))
     : [];
@@ -1034,6 +1033,7 @@ async function backfillAppliedCandidateItem(
     ),
     context: unit.context,
   });
+  for (const [material, version] of scopeMaterial ?? []) session.guard(material, version);
   const target = session.evidence.items.get(plan.catalogItemId)!;
   const baseline = session.evidence.histories.get(streamId) ?? [];
   if (
@@ -1108,14 +1108,24 @@ function correctableFields(
   return correctableFactKeys.flatMap((factKey) => {
     const fieldPath = `catalogItem.${factKey}`;
     const fieldId = mapped.find((field) => field.fieldPath === fieldPath)?.fieldId;
-    const reviewed =
-      snapshot.fieldProvenance.some((entry) => entry.fieldPath === fieldPath && entry.confidence === "manual") ||
-      resolvedConflicts.some((resolution) => resolution.fieldPath === fieldPath);
     const planned = planCommands(plan).some(
       (command) => command.type === "SetCatalogItemFieldValue" && command.fieldId === fieldId,
     );
-    return typeof fieldId === "string" && planned && !reviewed ? [{ factKey, fieldId }] : [];
+    return typeof fieldId === "string" && planned && !isReviewed(fieldPath, snapshot, resolvedConflicts)
+      ? [{ factKey, fieldId }]
+      : [];
   });
+}
+
+function isReviewed(
+  fieldPath: unknown,
+  snapshot: CatalogMergeCandidateReviewSnapshot,
+  resolvedConflicts: readonly CatalogMergeCandidateConflictResolution[],
+): boolean {
+  return (
+    snapshot.fieldProvenance.some((entry) => entry.fieldPath === fieldPath && entry.confidence === "manual") ||
+    resolvedConflicts.some((resolution) => resolution.fieldPath === fieldPath)
+  );
 }
 
 /**
@@ -1134,27 +1144,34 @@ function scopeReferenceCorrection(
   const { scopeRecordId } = snapshot.identity;
   return typeof mapped?.fieldId === "string" &&
     mapped.referenceRecordId !== scopeRecordId &&
-    !resolvedConflicts.some((resolution) => resolution.fieldPath === mapped.fieldPath)
+    !isReviewed(mapped.fieldPath, snapshot, resolvedConflicts)
     ? { fieldId: mapped.fieldId, value: { referenceId: scopeRecordId } }
     : null;
 }
 
-/** Whether promotion would now give every author's Item the scope's own record. */
-async function resolveToScope(
+/** The stream versions that show promotion would now give every author's Item the scope's own record, or null. */
+async function readScopeMaterial(
   deps: CatalogRuntimeDeps,
   authors: readonly ItemAuthor[],
   scopeRecordId: string,
-): Promise<boolean> {
+): Promise<readonly (readonly [string, number])[] | null> {
+  const material: (readonly [string, number])[] = [];
   for (const { version, normalized } of authors) {
-    const { targetReferenceRecordId } = await resolvePromotionReferenceHierarchyReadOnly({
-      deps,
-      profile: version.profile,
-      normalized,
-      scopeRecordId,
-    });
-    if (targetReferenceRecordId !== scopeRecordId) return false;
+    try {
+      const { targetReferenceRecordId, versions } = await readPromotionMaterial({
+        deps,
+        profile: version.profile,
+        normalized,
+        scopeRecordId,
+      });
+      if (targetReferenceRecordId !== scopeRecordId) return null;
+      material.push(...versions);
+    } catch {
+      // Evidence that no longer resolves moves nothing; the Item's other repairs still apply.
+      return null;
+    }
   }
-  return authors.length > 0;
+  return material;
 }
 
 /** Whether a member's latest evidence states a correctable fact other than the Item does. */

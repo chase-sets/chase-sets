@@ -1107,6 +1107,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
         recordedAt: at as StoredEvent["recordedAt"],
         metadata: event.metadata ?? {},
       }));
+    const guard = vi.fn();
     const readStream = vi.fn<EventStore["readStream"]>(async ({ streamId, fromVersion = 1, limit = 1000 }) =>
       rows(streamId).slice(fromVersion - 1, fromVersion - 1 + limit),
     );
@@ -1145,7 +1146,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
             );
             return rows(itemStream).slice(previousLength);
           },
-          guard: vi.fn(),
+          guard,
           preparePlan: async () => 0,
           commandHandler: async ({ command }) => {
             const events = decideCatalogItem(item, command);
@@ -1212,6 +1213,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       fetcher,
       putObject,
       readStream,
+      guard,
       listProfileVersions,
       plan: () => candidateState.promotionPlan!,
       item: () => item,
@@ -1313,12 +1315,16 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
   });
 
   const { scopeRecordId } = reviewSnapshot().identity;
-  const scopeSet = { targetReferenceRecordId: scopeRecordId as ReferenceRecordId, referenceRecordIdsByTypeKey: {} };
+  const scopeSet = {
+    targetReferenceRecordId: scopeRecordId as ReferenceRecordId,
+    referenceRecordIdsByTypeKey: { set: scopeRecordId },
+  };
 
   describe("an applied Item promoted to a Set other than its scope's", () => {
     const setOf = (item: CatalogItemState) => item.fieldValues.find(({ fieldId }) => String(fieldId) === "set")?.value;
-    const promoted = async () => {
-      const fixture = await arrange([member("scrydex", "one-piece-card-print", "")]);
+    const card = () => member("scrydex", "one-piece-card-print", "");
+    const promoted = async (snapshotOverrides: Partial<CatalogMergeCandidateReviewSnapshot> = {}) => {
+      const fixture = await arrange([card()], null, undefined, snapshotOverrides);
       await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
       expect(setOf(fixture.item())).toEqual({ referenceId });
       return fixture;
@@ -1328,8 +1334,10 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       const fixture = await promoted();
       const before = fixture.itemEvents().length;
       vi.mocked(referenceHierarchy.resolvePromotionReferenceHierarchyReadOnly).mockResolvedValue(scopeSet);
+      fixture.guard.mockClear();
 
       await expect(fixture.apply("job_synthetic_scope_set")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.guard.mock.calls).toEqual([[`catalog.reference-record-${scopeRecordId}`, 0]]);
       expect(fixture.itemEvents().slice(before)).toEqual([
         {
           type: "catalog.catalog-item.field-value-set",
@@ -1363,6 +1371,39 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
         status: "skipped-not-eligible",
       });
       expect(setOf(fixture.item())).toEqual(chosen);
+    });
+
+    it("stays when a reviewer chose the Set", async () => {
+      const { observation } = card();
+      const fixture = await promoted({
+        fieldProvenance: [
+          {
+            fieldPath: "catalogItem.setName",
+            value: "Reviewed set",
+            observationId: observation.observationId,
+            providerKey: observation.providerKey,
+            sourceProfileKey: observation.sourceProfileKey,
+            sourceProfileVersion: observation.sourceProfileVersion,
+            confidence: "manual",
+            evidence: {},
+          },
+        ],
+      });
+      vi.mocked(referenceHierarchy.resolvePromotionReferenceHierarchyReadOnly).mockResolvedValue(scopeSet);
+      await expect(fixture.apply("job_synthetic_reviewed_set")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(setOf(fixture.item())).toEqual({ referenceId });
+    });
+
+    it("stays, and still gets its missing card back, when its reference evidence no longer resolves", async () => {
+      const fixture = await arrangeAppliedWithoutCardBack(member("scryfall", "magic-card-print", ""));
+      vi.mocked(referenceHierarchy.resolvePromotionReferenceHierarchyReadOnly).mockRejectedValue(
+        new Error("promotion-reference-history-invalid:synthetic"),
+      );
+      await expect(fixture.apply("job_synthetic_unresolvable")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item().imageFallback).not.toBeNull();
+      expect(setOf(fixture.item())).toEqual({ referenceId });
     });
   });
 
