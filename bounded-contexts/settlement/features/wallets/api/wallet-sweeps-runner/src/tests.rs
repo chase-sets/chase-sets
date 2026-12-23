@@ -380,10 +380,30 @@ fn the_rules_are_the_incumbent_text() {
             "\n};\n",
             0x00ac_7f7b_79ab_6244,
         ),
-        (LINKAGE_TS, "export const decideAccountLinkage", "\n};\n", 0xbe0d_9a7b_e9b4_0b57),
-        (LINKAGE_TS, "export const evolveAccountLinkage", "\n};\n", 0x844d_4866_0097_bb3e),
-        (LINKAGE_TS, "function assertSameCluster(", "\n}\n", 0x138a_83f4_9917_786e),
-        (LINKAGE_TS, "function sameAccountSet(", "\n}\n", 0x069d_47a1_c5c4_fd94),
+        (
+            LINKAGE_TS,
+            "export const decideAccountLinkage",
+            "\n};\n",
+            0xbe0d_9a7b_e9b4_0b57,
+        ),
+        (
+            LINKAGE_TS,
+            "export const evolveAccountLinkage",
+            "\n};\n",
+            0x844d_4866_0097_bb3e,
+        ),
+        (
+            LINKAGE_TS,
+            "function assertSameCluster(",
+            "\n}\n",
+            0x138a_83f4_9917_786e,
+        ),
+        (
+            LINKAGE_TS,
+            "function sameAccountSet(",
+            "\n}\n",
+            0x069d_47a1_c5c4_fd94,
+        ),
         (
             LINKAGE_TS,
             "export function accountLinkageStreamId(",
@@ -396,7 +416,12 @@ fn the_rules_are_the_incumbent_text() {
             "\n};\n",
             0xa2e2_a8b0_8ccf_d4a4,
         ),
-        (LINKAGE_POLICY_TS, "const MIN_CLUSTER_SIZE", "\n});\n", 0xf495_359a_9717_837e),
+        (
+            LINKAGE_POLICY_TS,
+            "const MIN_CLUSTER_SIZE",
+            "\n});\n",
+            0xf495_359a_9717_837e,
+        ),
         (
             LINKAGE_FACTS_TS,
             "export const accountLinkageFactTypes",

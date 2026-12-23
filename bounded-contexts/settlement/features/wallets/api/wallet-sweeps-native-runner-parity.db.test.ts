@@ -602,7 +602,10 @@ it.skipIf(!config)(
       await withProbe(config, passwords, async (probe) => {
         // The native sweep and the incumbent's over the same facts.
         const both = async (tag: string, job: Job) => {
-          const [before] = await all(native, "SELECT COALESCE(max(global_position),0)::text AS at FROM event_store_events");
+          const [before] = await all(
+            native,
+            "SELECT COALESCE(max(global_position),0)::text AS at FROM event_store_events",
+          );
           const receipt = await probe(job);
           // One pass gives everything it appends the same time.
           const stamps = await all(
