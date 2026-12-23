@@ -3643,7 +3643,11 @@ describe("Discovery category host supervisor", () => {
           socketRoot: root,
           buildFile: await buildFile(root),
           readyTimeoutMs: 5_000,
-          sharedAttest: { attemptMs: 250, budgetMs: silent === Infinity ? 1_000 : 30_000, leastMs: 50, retryMs: 10 },
+          // Long enough that a slow runner's answer is never asked for twice.
+          sharedAttest:
+            silent === Infinity
+              ? { attemptMs: 250, budgetMs: 1_000, leastMs: 50, retryMs: 10 }
+              : { attemptMs: 1_500, budgetMs: 30_000, leastMs: 50, retryMs: 10 },
         },
       });
       await waitFor(() => children.length === 1, 5_000);

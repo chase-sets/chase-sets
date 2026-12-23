@@ -314,15 +314,17 @@ export const DISCOVERY_CATEGORY_HOST_STOP_TIMEOUT_MS = STOP_GRACE_MS + 5_000;
 const READY_TIMEOUT_MS = 90_000;
 /**
  * A ready host answers its fingerprint at once, but a worker short of CPU or
- * memory can miss the answer. A shared group's boot check asks again while it is
- * unanswered, for as long as all the groups' checks together have left; a group
- * reached after that is asked once, briefly. The rest of a start may already have
- * used STARTUP_ADMISSION_DEADLINE_MS and READY_TIMEOUT_MS of the startup probe's 300 s.
+ * memory can miss the answer. A shared group's boot check asks again while it has
+ * no valid answer, for as long as all the groups' checks together have left; a
+ * group reached after that is asked once, briefly. Those brief checks count too:
+ * with 60 groups they add 15 s, which still fits beside
+ * STARTUP_ADMISSION_DEADLINE_MS and READY_TIMEOUT_MS in the startup probe's 300 s.
+ * The socket itself ends an unanswered request after 5 s.
  */
 const SHARED_ATTEST: SharedAttestTiming = Object.freeze({
-  attemptMs: 10_000,
-  budgetMs: 45_000,
-  leastMs: 1_000,
+  attemptMs: 5_000,
+  budgetMs: 40_000,
+  leastMs: 250,
   retryMs: 500,
 });
 type SharedAttestTiming = Readonly<{ attemptMs: number; budgetMs: number; leastMs: number; retryMs: number }>;
@@ -1617,9 +1619,9 @@ export async function admitDiscoveryCategoryStartup(
 }
 
 /**
- * The fingerprint a shared group's socket attests, or undefined when it has not
- * answered by `deadline`. Only a missing answer is asked for again: whatever the
- * host does attest is its answer.
+ * The fingerprint a shared group's socket attests, or undefined when it has given
+ * no valid one by `deadline` (on the monotonic clock). Only that is asked for
+ * again: whatever the host does attest is its answer.
  */
 async function attestSharedGroup(
   socket: Pick<ProjectionPort, "attest">,
@@ -1627,11 +1629,11 @@ async function attestSharedGroup(
   timing: SharedAttestTiming,
 ): Promise<string | undefined> {
   for (;;) {
-    const left = deadline - Date.now();
+    const left = deadline - performance.now();
     try {
       return await socket.attest(AbortSignal.timeout(Math.max(timing.leastMs, Math.min(timing.attemptMs, left))));
     } catch {
-      if (Date.now() + timing.retryMs >= deadline) return undefined;
+      if (performance.now() + timing.retryMs >= deadline) return undefined;
       await new Promise((resolve) => setTimeout(resolve, timing.retryMs));
     }
   }
@@ -1814,7 +1816,7 @@ export async function startDiscoveryCategoryNative(
     // Each shared group likewise keeps its TypeScript runner when its dispatcher refuses.
     const sharedDispatches: Partial<Record<NativeSharedGroupName, ProjectionDispatch>> = {};
     const attestTiming = input.launch?.sharedAttest ?? SHARED_ATTEST;
-    const attestDeadline = Date.now() + attestTiming.budgetMs;
+    const attestDeadline = performance.now() + attestTiming.budgetMs;
     for (const name of shared) {
       stage = name;
       const served = host.shared[name];
