@@ -6,12 +6,13 @@
 //! environment is only read. stdin carries one JSON document:
 //! `{"groups": [...], "sources": {context: url}, "target": url, "control": url,
 //! "indexing": bool?, "stepLimit": n?}`. stdout carries one JSON document with
-//! each group's outcome, step count, processed events and checkpoints, and each
-//! reference table it copied with its row count. No URL, payload, stream or
-//! event identifier is ever written.
+//! each group's outcome, step count, processed events and checkpoints, each
+//! reference table it copied with its row count, and each kind of stream it
+//! copied with its event count and how many events the source has gained since
+//! (`later`, null if it could not be counted). No URL, payload, stream or event identifier is ever written.
 use chase_sets_projection_runner::postgres::{
     Endpoint, Endpoints, Error, GroupRecovered, GroupRecovery, Recovered, Recovery, Request,
-    copy_reference_rows, read_only_sources,
+    copy_reference_rows, copy_stream_history, count_stream_history, read_only_sources,
 };
 use serde_json::{Map, Value, json};
 // The host's registry; this tool uses only each group's replay contract and recovery.
@@ -37,6 +38,32 @@ const REFERENCE: &[(&str, &[&str])] = &[(
         "catalog_product_content_inclusion_policies",
     ],
 )];
+
+/// The streams a group's handler reads from its own context's event store,
+/// beside the fact it applies, by group and stream prefix. The disposable event
+/// store starts empty, so the census copies them from the (read-only) source
+/// context, which is also the target context, before it rebuilds any group.
+const HISTORY: &[(&str, &[&str])] = &[
+    (
+        "admin-item",
+        &["catalog.item-", "catalog.reference-record-"],
+    ),
+    ("product-contents", &["catalog.product-contents-"]),
+    ("ebay-setup", &["channels.connection-"]),
+    // Its offers' streams and their policies' (marketplace.offer-policy-).
+    ("offer", &["marketplace.offer-"]),
+    (
+        "channel-record",
+        &["fulfillment.channel-fulfillment-record-"],
+    ),
+];
+
+fn history(name: &str) -> &'static [&'static str] {
+    HISTORY
+        .iter()
+        .find(|(group, _)| *group == name)
+        .map_or(&[], |(_, prefixes)| prefixes)
+}
 
 fn reference(name: &str) -> &'static [&'static str] {
     REFERENCE
@@ -206,13 +233,32 @@ async fn census(input: Value) -> Option<Value> {
     read_only_sources();
     let mut results = Vec::new();
     let mut copied: Vec<Value> = Vec::new();
+    // Before any rebuild, so a group that appends writes past every copied position.
+    let mut histories: Vec<(&str, Endpoint<'_>, u64)> = Vec::new();
+    let mut unread = None;
+    for (name, group) in names.iter().zip(&selected) {
+        for prefix in history(name) {
+            // Only a single-source group writing its own context names one.
+            let Selected::Single(g) = group else {
+                return None;
+            };
+            let from = source(g.replay.source)?.endpoint();
+            match copy_stream_history(from, target.endpoint(), prefix).await {
+                Ok(events) => histories.push((*prefix, from, events)),
+                Err(error) => {
+                    unread.get_or_insert(error);
+                }
+            }
+        }
+    }
     for (name, group) in names.iter().zip(&selected) {
         let mut request = Request::Rebuild;
         let mut steps = 0u64;
         let mut processed = 0u64;
         let mut entry = Map::new();
         entry.insert("group".into(), json!(name));
-        let mut refused = None;
+        // Without its history a group would refuse facts the deployed runner applies.
+        let mut refused = unread.filter(|_| !history(name).is_empty());
         for table in reference(name) {
             if copied.iter().any(|c| c["table"] == *table) {
                 continue;
@@ -295,12 +341,51 @@ async fn census(input: Value) -> Option<Value> {
         entry.insert("processed".into(), json!(processed));
         results.push(Value::Object(entry));
     }
-    Some(json!({"target": target_context, "groups": results, "reference": copied}))
+    // A fact committed after its stream was copied is replayed against a stream
+    // that ends before it, so a refusal of it says nothing about the port.
+    let mut history = Vec::new();
+    for (prefix, from, events) in histories {
+        // Null when the count is unknown: the rebuilds above still count.
+        let now = count_stream_history(from, prefix).await.ok();
+        let later = now.and_then(|now| now.checked_sub(events));
+        history.push(json!({"streams": prefix, "events": events, "later": later}));
+    }
+    Some(
+        json!({"target": target_context, "groups": results, "reference": copied, "history": history}),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_history_is_of_a_registered_group_that_reads_its_own_context() {
+        let mut seen: Vec<&str> = Vec::new();
+        for (name, prefixes) in HISTORY {
+            let Some(Selected::Single(group)) = Selected::find(name) else {
+                panic!("{name} is not a registered single-source group");
+            };
+            assert_eq!(group.replay.source, group.replay.target, "{name}");
+            assert!(!prefixes.is_empty(), "{name}");
+            for prefix in *prefixes {
+                assert_eq!(
+                    prefix.split_once('.').map(|(context, _)| context),
+                    Some(group.replay.source),
+                    "{name}"
+                );
+                // Two that overlap would copy the same facts twice.
+                assert!(
+                    !seen
+                        .iter()
+                        .any(|s| s.starts_with(prefix) || prefix.starts_with(s)),
+                    "{prefix}"
+                );
+                seen.push(prefix);
+            }
+        }
+        assert!(history("catalog-item").is_empty());
+    }
 
     #[test]
     fn each_reference_belongs_to_a_registered_group_of_its_own_context() {
