@@ -221,6 +221,8 @@ const projectionRunner = {
     "src/measures.rs": "590593e69b16eb3efbbf0e78d0334cf12dfc7ecc17d2c5d34222a6c69f1e13c0",
     // Decides stored realtime payload text and topic normalization.
     "src/js.rs": "03e421a9d9a51e848af8d329aec57c824eab1fe12e2470c980087a1094126142",
+    // Decides the package plan an order or a shipment stores.
+    "src/package_plan.rs": "c146990f70fd67e6dbfadb4a9899dc3ce6ebd32915aee2d3f99609f158d7e5af",
     // Reads and renders stored times as JavaScript does.
     "src/time.rs": "ac5d1091c6b4a435a8ec1d7eade888f885beb036a8e7a80c7c99845943965f8c",
     "../../event-core-postgres/native-read-model/Cargo.toml":

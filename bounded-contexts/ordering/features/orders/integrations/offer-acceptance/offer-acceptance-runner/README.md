@@ -15,8 +15,10 @@ offer in dollars then becomes the orders the incumbent's
 `createOrdersFromAcceptedOffer` and `createOrdersFromAcceptedOfferBatch` create:
 
 - An offer outside a batch is ordered at once. A batch is ordered by the fact
-  that completes its size, and one without a size by every fact that arrives.
-  An offer or batch the order pages already show is not ordered again.
+  that completes its size. One without a size is ordered by each fact that
+  arrives until the order pages show it, so an offer that arrives after that is
+  never ordered, as with the incumbent. An offer or batch the order pages
+  already show is not ordered again.
 - The listing, its item at the version the seller accepted against and that
   item's holds have to be here first. While they are not, a fact less than
   fifteen minutes old holds the whole group, as it does the incumbent's, and an
@@ -55,7 +57,9 @@ tracks. Whatever changes it there has to change here.
   letters, digits, `-` and `_`. A dimension id with any other character stalls
   the group rather than order an event's options another way.
 - An id that is not text, or a stored value the plan does not read as
-  JavaScript would, stalls the group. No source writes one.
+  JavaScript would, stalls the group: a postage policy or a listing's measure
+  without its members, or a grading company that is an object. No current source
+  writes one; a census reads the stored ones.
 - A batch reads its terms' time back from its row as PostgreSQL renders it,
   which depends on the session's time zone. The host's sessions and the
   worker's both use the server's. Compare them before cutover.

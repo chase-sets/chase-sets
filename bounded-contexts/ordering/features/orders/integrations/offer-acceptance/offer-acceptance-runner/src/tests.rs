@@ -458,12 +458,13 @@ fn the_offer_is_priced_as_it_was_accepted() {
             .as_object()
             .unwrap(),
     );
-    let share = price(
-        &share.unwrap(),
-        &listing(json!({})).unwrap(),
-        Usage::default(),
-    );
-    assert_eq!(share.unwrap().allowance_bps, 500);
+    let share = share.unwrap();
+    let from = |listed: Value| price(&share, &listing(listed).unwrap(), Usage::default());
+    assert_eq!(from(json!({})).unwrap().allowance_bps, 500);
+    // Only then is the listing's share checked.
+    let over = json!({"shippingAllowancePercentageBps": 12000});
+    assert_eq!(from(over.clone()), Err(Stop::Poison));
+    assert_eq!(priced(json!({}), over).unwrap().allowance_bps, 1000);
     // The cap decides the fee once the share passes it.
     let capped = json!({"marketplaceSalesFeeCapAmount": "0.20",
         "marketplaceSalesFeeUnitAmount": "0.20"});

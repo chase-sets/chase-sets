@@ -120,7 +120,8 @@ pub struct Listing {
     measure: Value,
     graded: Value,
     origin: Value,
-    allowance_bps: i64,
+    /// Checked only for an offer without a share of its own.
+    allowance_bps: Value,
     available: i64,
     /// Units per order, per day and per customer account.
     limits: [Option<i64>; 3],
@@ -160,9 +161,10 @@ impl Listing {
             measure: row.get("productMeasureSnapshot").cloned().into(),
             graded: row.get("gradedCard").cloned().into(),
             origin: row.get("shipFromAddress").cloned().into(),
-            allowance_bps: bps(row
+            allowance_bps: row
                 .get("shippingAllowancePercentageBps")
-                .ok_or(Stop::Shape)?)?,
+                .cloned()
+                .ok_or(Stop::Shape)?,
             available: count("availableQuantity")?
                 .filter(|available| *available > 0)
                 .ok_or(Stop::Poison)?,
@@ -276,7 +278,10 @@ pub fn price(offer: &Offer, listing: &Listing, usage: Usage) -> Result<Priced, S
         fee_total: fee_unit.times(offer.quantity)?,
         net_unit,
         net_total: net_unit.times(offer.quantity)?,
-        allowance_bps: offer.allowance_bps.unwrap_or(listing.allowance_bps),
+        allowance_bps: match offer.allowance_bps {
+            Some(share) => share,
+            None => bps(&listing.allowance_bps)?,
+        },
         schedule: offer.schedule.clone(),
         agreement: offer.agreement.clone(),
         resolved_at: offer.resolved_at.clone(),
