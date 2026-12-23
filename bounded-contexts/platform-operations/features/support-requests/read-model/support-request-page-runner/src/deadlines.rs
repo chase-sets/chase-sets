@@ -60,7 +60,12 @@ pub const FLOWS: [Flow; 12] = [
         "product-not-received",
         "full-refund",
         true,
-        &["full-refund", "replacement", "no-action", "support-reviewed"],
+        &[
+            "full-refund",
+            "replacement",
+            "no-action",
+            "support-reviewed",
+        ],
     ),
     flow(
         "product-not-as-described",
@@ -421,7 +426,10 @@ impl<'a> Case<'a> {
             ("sellerAccountId", self.seller),
             ("flowType", self.flow),
             ("resolution", Some(&resolution)),
-            ("autoCloseDueAt", Some(&json!(auto_close(Some(&json!(now)))?))),
+            (
+                "autoCloseDueAt",
+                Some(&json!(auto_close(Some(&json!(now)))?)),
+            ),
         ]);
         Ok((RESOLVED, payload))
     }
@@ -531,7 +539,9 @@ impl<'a> Case<'a> {
 /// `tryMoneyToCents`.
 fn cents(text: &str) -> Option<i64> {
     let text = js::trim(text);
-    let (whole, fraction) = text.split_once('.').map_or((text, None), |(w, f)| (w, Some(f)));
+    let (whole, fraction) = text
+        .split_once('.')
+        .map_or((text, None), |(w, f)| (w, Some(f)));
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     if !digits(whole) || fraction.is_some_and(|f| !digits(f) || f.len() > 2) {
         return None;
@@ -541,7 +551,9 @@ fn cents(text: &str) -> Option<i64> {
     if whole.len() > 10 {
         return None;
     }
-    format!("0{whole}{:0<2}", fraction.unwrap_or("")).parse().ok()
+    format!("0{whole}{:0<2}", fraction.unwrap_or(""))
+        .parse()
+        .ok()
 }
 
 /// `signedMoneyToCents`, which throws a plain error.

@@ -15,7 +15,8 @@ use tokio_postgres::Row;
 const LIMIT: i64 = 100;
 
 /// `listSupportRequestsPastSellerResponseDeadline`.
-pub(crate) const SILENT: &str = "SELECT support_request_id, flow_type, opened_at::text AS opened_at,
+pub(crate) const SILENT: &str =
+    "SELECT support_request_id, flow_type, opened_at::text AS opened_at,
             seller_response_due_at::text AS seller_response_due_at
      FROM support_request_pages
      WHERE status = 'waiting-on-seller'
@@ -25,7 +26,8 @@ pub(crate) const SILENT: &str = "SELECT support_request_id, flow_type, opened_at
      LIMIT $2";
 
 /// `listSupportRequestsNeedingResponseReminder`.
-pub(crate) const RESPONSE: &str = "SELECT support_request_id, flow_type, opened_at::text AS opened_at,
+pub(crate) const RESPONSE: &str =
+    "SELECT support_request_id, flow_type, opened_at::text AS opened_at,
             seller_response_due_at::text AS seller_response_due_at
      FROM support_request_pages
      WHERE status = 'waiting-on-seller'
@@ -36,7 +38,8 @@ pub(crate) const RESPONSE: &str = "SELECT support_request_id, flow_type, opened_
      LIMIT $2";
 
 /// `listSupportRequestsNeedingReviewReminder`.
-pub(crate) const REVIEW: &str = "SELECT support_request_id, flow_type, opened_at::text AS opened_at,
+pub(crate) const REVIEW: &str =
+    "SELECT support_request_id, flow_type, opened_at::text AS opened_at,
             support_review_due_at::text AS support_review_due_at
      FROM support_request_pages
      WHERE status = 'ready-for-support'
@@ -116,8 +119,12 @@ impl Job for Deadlines {
         let now = now()?;
         let lists: [(&str, Read); 6] = [
             (SILENT, silent),
-            (RESPONSE, |row, now| reminder(row, 2, Step::RemindSeller, now)),
-            (REVIEW, |row, now| reminder(row, 3, Step::RemindSupport, now)),
+            (RESPONSE, |row, now| {
+                reminder(row, 2, Step::RemindSeller, now)
+            }),
+            (REVIEW, |row, now| {
+                reminder(row, 3, Step::RemindSupport, now)
+            }),
             (OVERDUE, |_, _| Ok(Some(Step::Overdue))),
             (CLOSABLE, |_, _| Ok(Some(Step::Close))),
             (RELEASABLE, |_, _| Ok(Some(Step::Release))),

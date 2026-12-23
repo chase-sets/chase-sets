@@ -82,7 +82,10 @@ fn the_flows_are_the_catalogs() {
             &entry[at..]
         };
         assert_eq!(entry.split('"').next(), Some(flow.name));
-        assert_eq!(after("defaultResolution").split('"').nth(1), Some(flow.default));
+        assert_eq!(
+            after("defaultResolution").split('"').nth(1),
+            Some(flow.default)
+        );
         let resolves = after("autoResolvesOnSellerSilence").split(',').next();
         assert_eq!(resolves, Some(if flow.resolves { "true" } else { "false" }));
         let allowed = after("allowedResolutions").split(']').next().unwrap();
@@ -121,7 +124,13 @@ fn the_rules_are_the_incumbent_text() {
         "EmitSupportReviewReminder",
     ]
     .iter()
-    .map(|name| part(&domain, &format!("    case \"{name}\": {{\n"), "\n    case \""))
+    .map(|name| {
+        part(
+            &domain,
+            &format!("    case \"{name}\": {{\n"),
+            "\n    case \"",
+        )
+    })
     .collect();
     let release = "    case \"ReleaseReturnRefund\": {\n";
     let sweep = "    sweepSupportRequestDeadlines: async (params, context) => {\n";
@@ -223,11 +232,17 @@ fn a_silent_seller_resolves_the_case_to_its_flows_default() {
 fn affected_lines_cap_the_refund() {
     let line = |id: &str, amount: &str, code: &str| json!({ "lineId": id, "amount": amount, "currencyCode": code });
     let refund = |items: Value| {
-        let (kind, data) = one(&[opened(json!({})), lines(items)], &silent("product-damaged"));
+        let (kind, data) = one(
+            &[opened(json!({})), lines(items)],
+            &silent("product-damaged"),
+        );
         (kind, data["resolution"]["refundAmount"].clone())
     };
     assert_eq!(
-        refund(json!([line("l1", "10.5", " USD "), line("l2", "0.05", "usd")])),
+        refund(json!([
+            line("l1", "10.5", " USD "),
+            line("l2", "0.05", "usd")
+        ])),
         (RESOLVED, json!("10.55"))
     );
     assert_eq!(refund(json!([])), (RESOLVED, json!("80.00")));
@@ -242,7 +257,10 @@ fn affected_lines_cap_the_refund() {
     // What throws a plain error ends the pass.
     for thrown in [
         json!([line("l1", "ten", "usd")]),
-        json!([line("l1", "9999999999.99", "usd"), line("l2", "0.01", "usd")]),
+        json!([
+            line("l1", "9999999999.99", "usd"),
+            line("l2", "0.01", "usd")
+        ]),
         json!([{ "lineId": "l1", "amount": "1.00" }]),
     ] {
         let history = [opened(json!({})), lines(thrown)];
@@ -258,17 +276,27 @@ fn a_return_without_evidence_or_of_high_value_goes_to_support() {
         one(&[opened(case)], &silent(flow))
     };
     let item = |required: bool, at: Value| json!([{ "required": required, "satisfiedAt": at }]);
-    assert_eq!(run(json!({ "checklist": item(true, json!(OPEN)) })).0, RESOLVED);
-    assert_eq!(run(json!({ "checklist": item(false, Value::Null) })).0, RESOLVED);
+    assert_eq!(
+        run(json!({ "checklist": item(true, json!(OPEN)) })).0,
+        RESOLVED
+    );
+    assert_eq!(
+        run(json!({ "checklist": item(false, Value::Null) })).0,
+        RESOLVED
+    );
     assert_eq!(run(json!({ "orderTotalAmount": null })).0, RESOLVED);
     assert_eq!(run(json!({ "orderTotalAmount": "249.99" })).0, RESOLVED);
     assert_eq!(
         run(json!({ "checklist": item(true, Value::Null) })),
         escalation(UNSAFE)
     );
-    assert_eq!(run(json!({ "orderTotalAmount": "250.00" })), escalation(UNSAFE));
+    assert_eq!(
+        run(json!({ "orderTotalAmount": "250.00" })),
+        escalation(UNSAFE)
+    );
     // Evidence replaces the checklist.
-    let evidence = json!({ "status": "waiting-on-seller", "updatedChecklist": item(true, json!(OPEN)) });
+    let evidence =
+        json!({ "status": "waiting-on-seller", "updatedChecklist": item(true, json!(OPEN)) });
     let history = [
         opened(json!({ "flowType": flow, "checklist": item(true, Value::Null) })),
         fact(EVIDENCE, evidence),
@@ -285,13 +313,17 @@ fn a_silent_case_that_moved_on_is_escalated_or_left() {
         escalation("Support deadline reached; this flow requires support to determine the remedy.")
     );
     // Escalated since, and back with the seller: only support resolves it now.
-    let escalated = fact(ESCALATED, json!({ "escalatedAt": DUE }));
+    let escalated = || fact(ESCALATED, json!({ "escalatedAt": DUE }));
     let step = silent("product-damaged");
-    let history = [opened(json!({})), escalated.clone(), moved("waiting-on-seller")];
+    let history = [
+        opened(json!({})),
+        escalated(),
+        moved("waiting-on-seller"),
+    ];
     assert_eq!(one(&history, &step), escalation(UNSAFE));
     // Already with support, decided, or over.
     for last in [
-        escalated,
+        escalated(),
         decision("full-refund"),
         fact(CLOSED, json!({})),
         fact(CANCELLED, json!({})),
@@ -334,7 +366,10 @@ fn a_reminder_is_sent_once_to_the_party_that_is_waited_on() {
     let sent = fact(RESPONSE_REMINDER, json!({ "remindedAt": OPEN }));
     left(&[opened(json!({})), sent], &Step::RemindSeller);
     left(&[opened(json!({})), moved(READY)], &Step::RemindSeller);
-    left(&[opened(json!({ "sellerResponseDueAt": null }))], &Step::RemindSeller);
+    left(
+        &[opened(json!({ "sellerResponseDueAt": null }))],
+        &Step::RemindSeller,
+    );
 
     let review = opened(json!({ "status": READY, "supportReviewDueAt": DUE }));
     assert_eq!(
@@ -347,7 +382,10 @@ fn a_reminder_is_sent_once_to_the_party_that_is_waited_on() {
     let sent = fact(REVIEW_REMINDER, json!({ "remindedAt": OPEN }));
     left(&[review, sent], &Step::RemindSupport);
     left(&[opened(json!({ "status": READY }))], &Step::RemindSupport);
-    left(&[opened(json!({ "supportReviewDueAt": DUE }))], &Step::RemindSupport);
+    left(
+        &[opened(json!({ "supportReviewDueAt": DUE }))],
+        &Step::RemindSupport,
+    );
 }
 
 #[test]
