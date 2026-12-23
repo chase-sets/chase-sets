@@ -57,15 +57,19 @@ describe("connector-coordinator-resume-law", () => {
       operations,
     });
     f.claims.push(redeliver("reservation-2", [f.claim.operations[0]]));
+    f.claims.push(redeliver("reservation-3", [second]));
+    // The split is already durable when the first half prepares; an empty claim would let the other half go.
+    let split: Awaited<ReturnType<typeof f.journal.read>> | undefined;
+    f.prepare.mockImplementationOnce(async () => {
+      split = await f.journal.read(f.input.connectionId);
+      return { ready: true };
+    });
     await f.coordinator().coordinate(f.input);
-    let state = await f.journal.read(f.input.connectionId);
-    expect(state.reservations.find((row) => row.reservationId === f.claim.reservationId)?.memberOperationIds).toEqual([
+    expect(split!.reservations.find((row) => row.reservationId === f.claim.reservationId)?.memberOperationIds).toEqual([
       "operation-2",
     ]);
-    expect(state.members.find((row) => row.operationId === "operation-1")?.reservationId).toBe("reservation-2");
-    f.claims.push(redeliver("reservation-3", [second]));
-    await f.coordinator().coordinate(f.input);
-    state = await f.journal.read(f.input.connectionId);
+    expect(split!.members.find((row) => row.operationId === "operation-1")?.reservationId).toBe("reservation-2");
+    const state = await f.journal.read(f.input.connectionId);
     expect(state.reservations.some((row) => row.reservationId === f.claim.reservationId)).toBe(false);
     expect(f.dispatchOnce).toHaveBeenCalledTimes(2);
   });

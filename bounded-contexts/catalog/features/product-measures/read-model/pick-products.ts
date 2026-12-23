@@ -13,6 +13,8 @@ const conditionCodes = Object.fromEntries(
 );
 
 type PickProduct = Readonly<{ providerKey: string; sku: string; catalogItemId: string; productId: string }>;
+/** What TCGplayer calls a SKU, from the seller's own link of that SKU to this exact Product. */
+type LinkedSku = Readonly<{ sku: string; productId: string; printing: string; language: string }>;
 type PickVariantRow = PickProduct & {
   condition: string;
   printing: string | null;
@@ -21,13 +23,25 @@ type PickVariantRow = PickProduct & {
   evidenceVersion: string | null;
 };
 
-export async function readChannelPickProducts(db: PgQueryable, products: readonly PickProduct[]) {
-  // Only TCGplayer sells by its own SKU. Other channels sell exactly the Product the seller listed here.
-  const bySku = products.filter((product) => product.providerKey === "tcgplayer");
-  const byProduct = products.filter((product) => product.providerKey !== "tcgplayer");
+export async function readChannelPickProducts(
+  db: PgQueryable,
+  products: readonly PickProduct[],
+  linkedSkus: readonly LinkedSku[] = [],
+) {
+  const linked = new Map(linkedSkus.map((link) => [JSON.stringify([link.sku, link.productId]), link]));
+  const linkOf = ({ providerKey, sku, productId }: PickProduct) =>
+    providerKey === "tcgplayer" ? linked.get(JSON.stringify([sku, productId])) : undefined;
+  // Only TCGplayer sells by its own SKU, so its Product is confirmed by the seller's link or by Catalog.
+  // Other channels sell exactly the Product the seller listed here.
+  const bySku = products.filter((product) => product.providerKey === "tcgplayer" && !linkOf(product));
+  const byProduct = products.filter((product) => product.providerKey !== "tcgplayer" || linkOf(product));
   const rows = [
     ...(bySku.length ? await readBySku(db, bySku) : []),
-    ...(byProduct.length ? await readByProduct(db, byProduct) : []),
+    ...(byProduct.length ? await readByProduct(db, byProduct) : []).map((row) => {
+      const link = linkOf(row);
+      // TCGplayer gives a sealed product a printing too, but it says nothing about a box.
+      return link ? { ...row, printing: row.condition ? link.printing : "", language: link.language } : row;
+    }),
   ];
   return rows.map((row) => ({
     ...row,
