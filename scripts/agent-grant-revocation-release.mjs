@@ -301,8 +301,7 @@ function servingMemberUids(pods) {
  * leaves between the reports and the census. Advance waits on this receipt.
  */
 function captureSessionGenerationFloor(options, { run, now }) {
-  const readPods = () =>
-    JSON.parse(run("kubectl", ["get", "pods", "-n", options.namespace, "--chunk-size=0", "-o", "json"]));
+  const readPods = () => JSON.parse(run("kubectl", podListArgs(options.namespace)));
   const initial = readPods();
   const reports = new Map();
   for (const pod of initial.items ?? []) {
@@ -412,6 +411,24 @@ function writeJson(path, value) {
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
+/**
+ * Lists every pod that can still serve. A pod whose phase is Failed or Succeeded
+ * never runs again, and evicted pods stay listed for days: enough of them
+ * overflow the output limit above and would stop every later release.
+ */
+function podListArgs(namespace) {
+  return [
+    "get",
+    "pods",
+    "-n",
+    namespace,
+    "--field-selector=status.phase!=Failed,status.phase!=Succeeded",
+    "--chunk-size=0",
+    "-o",
+    "json",
+  ];
+}
+
 function readFloor(namespace, run) {
   const raw = run("kubectl", [
     "get",
@@ -479,7 +496,7 @@ function readStatusJson(run, args, step) {
 }
 
 function activationStatus(namespace, run) {
-  const pods = readStatusJson(run, ["get", "pods", "-n", namespace, "--chunk-size=0", "-o", "json"], "pods");
+  const pods = readStatusJson(run, podListArgs(namespace), "pods");
   if (!Array.isArray(pods?.items)) throw new Error("revocation_status_pods_invalid");
   const pod = pods.items.find(
     (pod) =>
@@ -586,8 +603,7 @@ async function activate(options, { run, spawn }) {
   assertCompatible(options.releaseCommit, minimumCommit, run);
   const imageDigests = floor ? JSON.parse(floor.metadata.annotations["chase-sets.com/revocation-image-digests"]) : [];
   imageDigests.push(options.imageDigest);
-  const readPods = () =>
-    JSON.parse(run("kubectl", ["get", "pods", "-n", options.namespace, "--chunk-size=0", "-o", "json"]));
+  const readPods = () => JSON.parse(run("kubectl", podListArgs(options.namespace)));
   const support = new Map();
   const initial = readPods();
   for (const pod of initial.items) {
@@ -738,7 +754,7 @@ function containsLogTail(lines, tail) {
 }
 
 function runtimeLogs(namespace, run) {
-  const pods = JSON.parse(run("kubectl", ["get", "pods", "-n", namespace, "--chunk-size=0", "-o", "json"]));
+  const pods = JSON.parse(run("kubectl", podListArgs(namespace)));
   const members = (pods.items ?? []).flatMap((pod) =>
     (pod.spec?.containers ?? [])
       .filter((container) => roles.includes(container.name))

@@ -31,6 +31,21 @@ import { module as authModule } from "../bounded-contexts/auth/index.ts";
 import { SESSION_GENERATION_CAPABILITY_VERSION as COMPILED_SESSION_GENERATION_CAPABILITY_VERSION } from "../bounded-contexts/auth/server.ts";
 import { readSessionGenerationCapability } from "../deployables/platform-api/scripts/report-session-generation-capability.mts";
 
+/** Answers a pod read as the API server does, and overflows the way staging did when evicted pods are not excluded. */
+function listPods(pods, command) {
+  const selector = command.find((arg) => arg.startsWith("--field-selector="))?.slice("--field-selector=".length) ?? "";
+  const excluded = selector.split(",").map((term) => term.replace(/^status\.phase!=/, ""));
+  const items = pods.items.filter((pod) => !excluded.includes(pod.status.phase));
+  if (items.some((pod) => pod.status.phase === "Failed"))
+    throw Object.assign(new Error("spawnSync kubectl ENOBUFS"), { code: "ENOBUFS" });
+  return { ...pods, items };
+}
+/** A worker the kubelet evicted: it never runs again, and its spec still names a release that is gone. */
+const evictedWorker = {
+  metadata: { name: "synthetic-evicted-worker", namespace: "synthetic", uid: "synthetic-uid-evicted-worker" },
+  spec: { containers: [{ name: "platform-worker", image: "registry.example/synthetic@sha256:old" }] },
+  status: { phase: "Failed", reason: "Evicted" },
+};
 const secretMarker = "synthetic-secret-marker-7f3c";
 const syntheticRow = "revocation_synthetic_row_value";
 const permissionDenied = "revocation_status_database_permission_denied";
@@ -96,6 +111,7 @@ describe("revocation release CLI decisions", () => {
     forbidden = null,
     logs = "",
     childDiagnostic = null,
+    leftovers = [],
   } = {}) {
     let floor = absent
       ? null
@@ -143,7 +159,8 @@ describe("revocation release CLI decisions", () => {
         return supported ? "AGENT_GRANT_REVOCATION_SUPPORT_VERSION = 1;" : "synthetic pre-support source";
       if (file !== "kubectl") throw new Error(`Unexpected synthetic command: ${file}`);
       if (command[0] === "get" && command[1] === "validatingadmissionpolicy") return floor ? JSON.stringify(floor) : "";
-      if (command[0] === "get" && command[1] === "pods") return JSON.stringify(pods, null, 2);
+      if (command[0] === "get" && command[1] === "pods")
+        return JSON.stringify(listPods({ items: [...leftovers, ...pods.items] }, command), null, 2);
       if (command[0] === "exec" && command.at(-1) === "--status") {
         const status = statuses[Math.min(statusIndex++, statuses.length - 1)];
         if (status instanceof Error) throw status;
@@ -437,6 +454,19 @@ describe("revocation release CLI decisions", () => {
       proof: f.writes[0],
       receipt: { state: "activated", proofDigest: proofDigest(f.writes[0]) },
     });
+  });
+  it.each(["prepare", "activate"])("%s passes over evicted pods that will never run again", async (action) => {
+    const f = fixture({ statuses: [dormant], leftovers: [evictedWorker] });
+    await main(args(action), f);
+    expect(status()).toMatchObject({ refusal: null, logs: { complete: true } });
+    expect(status().logs.pods.map((pod) => pod.pod)).toEqual(["synthetic-platform-api", "synthetic-platform-worker"]);
+    for (const write of f.writes)
+      expect(write.expectedReplicas).toEqual(["synthetic-platform-api", "synthetic-platform-worker"]);
+  });
+  it.each(["Pending", "Unknown"])("activate still refuses while a %s pod could yet serve", async (phase) => {
+    const f = fixture({ statuses: [dormant], leftovers: [{ ...evictedWorker, status: { phase } }] });
+    await expect(main(args("activate"), f)).rejects.toThrow("revocation_census_unsupported_member");
+    expect(f.applied).toEqual([]);
   });
   it.each(["staging", "production"])("activate binds the %s proof to its selected environment", async (environment) => {
     const f = fixture({ statuses: [dormant] });
@@ -1143,7 +1173,7 @@ describe("session-generation-floor-receipt", () => {
       const run = vi.fn((file, commandArgs) => {
         calls.push([file, ...commandArgs]);
         if (file === "kubectl" && commandArgs[0] === "get" && commandArgs[1] === "pods")
-          return JSON.stringify(reads[Math.min(podReads++, reads.length - 1)]);
+          return JSON.stringify(listPods(reads[Math.min(podReads++, reads.length - 1)], commandArgs));
         if (file === "kubectl" && commandArgs[0] === "exec") return pnpmStdout(JSON.stringify(report()));
         throw new Error(`unexpected command ${file} ${commandArgs.join(" ")}`);
       });
@@ -1191,6 +1221,20 @@ describe("session-generation-floor-receipt", () => {
           ),
         ),
       ).toBe(true);
+    });
+
+    it("passes over a worker evicted between the reports and the census", async () => {
+      const evicted = pods();
+      evicted.items.push(evictedWorker);
+      const f = cluster([pods(), evicted]);
+
+      await main(args(), { run: f.run, now: () => options.now });
+
+      expect(JSON.parse(readFileSync(out, "utf8")).expectedReplicas).toEqual([
+        "platform-api-a",
+        "platform-api-b",
+        "platform-worker-a",
+      ]);
     });
 
     it("refuses a membership change between the reports and the census", async () => {

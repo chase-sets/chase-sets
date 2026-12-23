@@ -10,6 +10,9 @@ import { marketplaceBrowserE2eBuyerCredentials, marketplaceBrowserE2eSeedContrac
 import { onCortenMarketplace, onDeployedMarketplace } from "./support/system";
 
 test.describe("marketplace buyer purchase journey", () => {
+  // The staging advisory runs the cart steps in the desktop project, which has no touch of its own.
+  test.use({ hasTouch: true });
+
   test("phone buyer searches, adds a product and reaches payment review @marketplace-checkout @mobile @browser-e2e-seed", async ({
     page,
   }, testInfo) => {
@@ -134,6 +137,7 @@ test.describe("marketplace buyer purchase journey", () => {
   }, testInfo) => {
     test.skip(!onCortenMarketplace, "Exercises the Corten NumberField and cart patch form.");
     test.setTimeout(120_000);
+    await page.setViewportSize({ width: 390, height: 844 });
 
     await page.goto("/");
     const origin = new URL(page.url()).origin;

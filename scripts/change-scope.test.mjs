@@ -12,6 +12,7 @@ import {
   listChangedFiles,
   parseNameStatusZ,
   resolveChangeScope,
+  resolveHostedChangeScopeArgs,
   toGithubOutputMap,
   toOutputMap,
 } from "./change-scope.mjs";
@@ -1057,11 +1058,44 @@ it("canonical proof sets: keeps an ordinary unrelated empty selection valid", ()
 
 it("enables first-parent scope for both hosted PR merge events", () => {
   const workflow = readFileSync(path.join(repoRoot, ".github/workflows/platform-pr.yml"), "utf8");
-  expect(workflow).toContain(
-    'if [ "${{ github.event_name }}" = "pull_request" ] || [ "${{ github.event_name }}" = "merge_group" ]; then',
-  );
-  expect(workflow).toContain('first_parent="--first-parent"');
-  expect(workflow).toContain('github-output --base="${base}" --head="${head}" $first_parent');
+  expect(workflow).toContain("CHANGE_SCOPE_EVENT_NAME: ${{ github.event_name }}");
+  expect(workflow).toContain("node ./scripts/change-scope.mjs hosted-github-output");
+  expect(workflow).not.toContain('first_parent="--first-parent"');
+});
+
+it("resolves hosted event inputs without inline workflow shell", () => {
+  const git = (args) => {
+    if (args[0] === "rev-parse") return "main-head";
+    if (args[0] === "rev-list") return "root-head";
+    throw new Error(`unexpected git call: ${args.join(" ")}`);
+  };
+  expect(
+    resolveHostedChangeScopeArgs({
+      eventName: "pull_request",
+      pullRequestBase: "base-pr",
+      sha: "head-pr",
+      execGit: git,
+    }),
+  ).toEqual({ base: "base-pr", head: "head-pr", firstParent: true });
+  expect(
+    resolveHostedChangeScopeArgs({
+      eventName: "merge_group",
+      mergeGroupBase: "base-merge",
+      mergeGroupHead: "head-merge",
+      sha: "fallback-sha",
+      execGit: git,
+    }),
+  ).toEqual({ base: "base-merge", head: "head-merge", firstParent: true });
+  expect(resolveHostedChangeScopeArgs({ eventName: "push", before: "0", sha: "head-push", execGit: git })).toEqual({
+    base: "root-head",
+    head: "head-push",
+    firstParent: false,
+  });
+  expect(resolveHostedChangeScopeArgs({ eventName: "push", before: "", sha: "head-push", execGit: git })).toEqual({
+    base: "main-head",
+    head: "head-push",
+    firstParent: false,
+  });
 });
 
 async function importChangeScopeVariant(source, e2eSpecifier) {
