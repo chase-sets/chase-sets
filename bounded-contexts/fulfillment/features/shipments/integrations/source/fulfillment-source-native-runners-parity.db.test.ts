@@ -1281,7 +1281,7 @@ it.skipIf(!config)(
           }
           return steps;
         };
-        const times = (n: number) => pick([at(n), at(n), ` ${at(n)} `, at(n, "10:00:00+02:00"), at(n).slice(0, 10)]);
+        const times = (n: number) => pick([at(n), at(n), ` ${at(n)} `, at(n, "10:00:00+02:00"), at(n, "08:00:00Z")]);
         const generated = async (n: number, broken: boolean) => {
           const [order, shipment, id] = [ulid("ord", n), ulid("shp", n), "g" + n];
           const facts: [string, string, Facts][] = [];
