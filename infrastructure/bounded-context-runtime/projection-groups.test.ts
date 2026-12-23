@@ -169,7 +169,8 @@ describe("bounded context projection groups", () => {
           order,
         });
       const items = subscription("catalog-item-projection", 1, (position) => {
-        if (options.stuck === "items" && position !== "1") throw createProjectionDependencyWaitError("items stuck", "stuck");
+        if (options.stuck === "items" && position !== "1")
+          throw createProjectionDependencyWaitError("items stuck", "stuck");
       });
       const reaction = subscription("catalog-measure-resolution", 100, (position) => {
         if (options.stuck === "reaction" && position !== "1") {
@@ -242,18 +243,21 @@ describe("bounded context projection groups", () => {
       expect(catalog.resolved).not.toContain("2");
     });
 
-    it.each(["sync", "drain"] as const)("fails a %s held twice on one event while another group progresses", async (path) => {
-      const catalog = liveCatalog({ stuck: "reaction" });
-      const runWithLease = catalog.appendBeforeReaction(5);
+    it.each(["sync", "drain"] as const)(
+      "fails a %s held twice on one event while another group progresses",
+      async (path) => {
+        const catalog = liveCatalog({ stuck: "reaction" });
+        const runWithLease = catalog.appendBeforeReaction(5);
 
-      await expect(
-        path === "sync"
-          ? syncContextProjectionGroups(catalog.runtime, "catalog", { runWithLease })
-          : drainProjectionGroups(catalog.runtime, undefined, runWithLease),
-      ).rejects.toThrow("reaction stuck");
-      expect(catalog.checkpoint(itemKey)).toBe(2);
-      expect(catalog.events).toHaveLength(3);
-    });
+        await expect(
+          path === "sync"
+            ? syncContextProjectionGroups(catalog.runtime, "catalog", { runWithLease })
+            : drainProjectionGroups(catalog.runtime, undefined, runWithLease),
+        ).rejects.toThrow("reaction stuck");
+        expect(catalog.checkpoint(itemKey)).toBe(2);
+        expect(catalog.events).toHaveLength(3);
+      },
+    );
 
     it("fails a rebuild that a second attempt leaves unfinished, without recording its revision", async () => {
       const catalog = liveCatalog({ reactionRevision: 2 });
