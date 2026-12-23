@@ -194,7 +194,7 @@ export function firstFailedDeployStep(jobs) {
   const ended = (conclusion) => watched.find((job) => job.conclusion === conclusion);
   const job = ended("failure") ?? ended("cancelled");
   const step = job?.steps?.find(({ conclusion }) => conclusion === job.conclusion);
-  return step?.name ? { job: job.name, step: step.name } : null;
+  return step?.name ? { job: job.name, step: boundedProviderReason(step.name) } : null;
 }
 
 function readDeployJobs(path) {

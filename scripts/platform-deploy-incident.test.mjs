@@ -611,6 +611,9 @@ describe("incident named by the failed step", () => {
   });
 
   it("names the job the incident is attributed to when several failed, whatever their order", () => {
+    const multiline = [{ name: "Deploy Staging", conclusion: "failure", steps: [failed("Smoke check\naction=close")] }];
+    expect(firstFailedDeployStep(multiline)?.step).toBe("Smoke check action=close");
+
     const other = (name) => ({ name, conclusion: "failure", steps: [failed(`${name} step`)] });
     const jobs = [
       other("Notify Staging Advisory Dispatch Failure"),
