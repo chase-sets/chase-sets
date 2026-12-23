@@ -176,7 +176,7 @@ fn the_rules_are_the_incumbent_text() {
             runtime,
             "async function loadCatalogProductRow(",
             "",
-            0xaa05_beda_7c11_0940,
+            0x3bc7_31d9_f28f_9a7d,
         ),
         (
             publication,

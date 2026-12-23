@@ -69,7 +69,7 @@ function createMeasureDb(item: CatalogItemRow) {
           profile_id: String(params?.[0] ?? ""),
           key: String(params?.[1] ?? ""),
           name: String(params?.[2] ?? ""),
-          status: "active",
+          status: String(params?.[9] ?? ""),
           match_blueprint_id: typeof params?.[3] === "string" ? String(params[3]) : null,
           match_category_ids: parseJson(params?.[4]),
           match_selected_options: parseJson(params?.[5]),
@@ -685,6 +685,32 @@ describe("product measure runtime", () => {
         expect(await measured(blueprintId, categoryId, [{ fieldId, value: form }]), `${game} ${form}`).toEqual([]);
       expect(await measured(blueprintId, categoryId, [other]), game).toEqual([]);
     }
+  });
+
+  it("keeps profiles that match a form from a release that cannot read the form", async () => {
+    const { db } = createMeasureDb({
+      catalog_item_id: "cat_1",
+      blueprint_id: null,
+      category_ids: [],
+      canonical_dimension_order: [],
+      dimension_rules: [],
+    });
+    const services = createProductMeasureRuntime({
+      db,
+      eventStore: createEventStore().eventStore,
+      checkpointStore: createCheckpointStore(),
+    });
+    await seedProductMeasureProfiles({ productMeasures: services } as unknown as CatalogServices);
+    const { rows } = await db.query<ProfileRow>("SELECT * FROM catalog_product_measure_profiles");
+    // Earlier releases take every active profile by its Blueprint, Categories and Options alone.
+    const taken = rows.filter(({ status }) => status === "active");
+    expect(taken.filter(({ match_field_values: values }) => (values as unknown[]).length)).toEqual([]);
+    for (const [blueprint, keys] of [
+      [catalogSeedIds.blueprints.lorcanaSealedProduct, ["lorcana-booster-box-category"]],
+      [catalogSeedIds.blueprints.yugiohSealedProduct, []],
+    ] as const)
+      expect(taken.filter((row) => row.match_blueprint_id === blueprint).map(({ key }) => key)).toEqual(keys);
+    expect(rows.filter(({ status }) => status === "active-by-field")).toHaveLength(10);
   });
 
   it("issue-6299-acceptance-control appends after a complete 501-event history at the final stream version", async () => {

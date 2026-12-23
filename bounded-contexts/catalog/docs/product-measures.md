@@ -10,7 +10,7 @@ Profiles match Catalog Items and resolved Products by:
 
 - Blueprint.
 - Category.
-- Field values the Catalog Item records, such as a sealed product's form.
+- Field values the Catalog Item records, such as a sealed product's form. These profiles are stored as `active-by-field`, which releases that cannot read the values skip.
 - Selected Product Options.
 
 The profile produces a `Resolved Product Measure` for each matching Product. Downstream contexts consume the resolved snapshot rather than reading Catalog profile tables.
@@ -56,7 +56,7 @@ The seeded profiles cover, for every game:
 
 Pokemon also has an Elite Trainer Box profile, matched by Category.
 
-An import records a sealed product's form in a field and assigns the same Category to every form, so booster packs and booster boxes are matched by that field. Any other form, such as a bundle, a deck, a case or a product whose form the import could not tell, resolves no measure rather than a guessed one. Hand-seeded items that record no form are matched by their booster Category.
+An import records a sealed product's form in a field and assigns the same Category to every form, so booster packs and booster boxes are matched by that field. Any other form, such as a bundle, a deck, a case or a product whose form the import could not tell, resolves no measure rather than a guessed one. The seeded Pokemon packs and boxes and the seeded Magic, One Piece and Lorcana boxes record no form and are matched by their booster Category instead. No profile matches Magic's Booster Packs Category, because imports assign it to every Magic sealed product.
 
 Irregular products such as metal cards, jumbo cards, and collection boxes should receive a more specific profile or override before checkout is allowed.
 

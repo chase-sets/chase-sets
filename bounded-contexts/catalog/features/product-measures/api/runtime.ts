@@ -119,6 +119,13 @@ export function createProductMeasureRuntime(deps: CatalogRuntimeDeps): ProductMe
   };
 }
 
+/**
+ * The status of a profile that matches Field values. Releases before that match existed ignore the values, and
+ * would size every sealed product by such a profile's Blueprint; they skip every status but `active`. An older
+ * worker reads these rows while a release replaces it and after a rollback.
+ */
+const activeByFieldStatus = "active-by-field";
+
 async function upsertProfile(db: PgQueryable, profile: ProductMeasureProfileInput) {
   const measure: Omit<ProductMeasureSnapshot, "catalogItemId" | "productId" | "selectedOptions"> = {
     measureVersion: `${profile.key}:v1`,
@@ -145,7 +152,7 @@ async function upsertProfile(db: PgQueryable, profile: ProductMeasureProfileInpu
        precedence,
        match_field_values,
        updated_at
-     ) VALUES ($1, $2, $3, 'active', $4, $5, $6, $7, $8, $9, now())
+     ) VALUES ($1, $2, $3, $10, $4, $5, $6, $7, $8, $9, now())
      ON CONFLICT (profile_id) DO UPDATE SET
        key = EXCLUDED.key,
        name = EXCLUDED.name,
@@ -167,6 +174,7 @@ async function upsertProfile(db: PgQueryable, profile: ProductMeasureProfileInpu
       JSON.stringify(measure),
       profile.precedence ?? 100,
       JSON.stringify(profile.matchFieldValues ?? []),
+      profile.matchFieldValues?.length ? activeByFieldStatus : "active",
     ],
   );
 }
@@ -495,7 +503,7 @@ function profileMatches(
   item: CatalogProductRow,
   selectedOptions: readonly { dimensionId: string; optionId: string }[],
 ) {
-  if (profile.status !== "active") {
+  if (profile.status !== "active" && profile.status !== activeByFieldStatus) {
     return false;
   }
   if (profile.match_blueprint_id && profile.match_blueprint_id !== item.blueprint_id) {

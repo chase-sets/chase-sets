@@ -12,7 +12,8 @@ has no grant, readiness, session or serving change.
 
 When a Catalog Item is published, or a Category is assigned to it or removed from
 it, the reaction resolves the measures of every Product its Blueprint allows. Each
-Product takes the snapshot of the first active Product Measure Profile it matches,
+Product takes the snapshot of the first active Product Measure Profile it matches
+(status `active`, or `active-by-field` for one that matches Field values),
 by precedence and then key. The reaction appends the result to
 `catalog.product-measures-<item>` unless the stream's latest complete publication
 already says the same. A result past 64,512 bytes is appended in parts, followed by

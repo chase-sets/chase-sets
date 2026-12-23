@@ -155,7 +155,10 @@ async fn profiles(handler: &Handler<'_>) -> Result<Vec<Profile>, Error> {
     rows.iter()
         .map(|row| {
             Ok(Profile {
-                active: get::<String>(row, 0)? == "active",
+                active: matches!(
+                    get::<String>(row, 0)?.as_str(),
+                    "active" | "active-by-field"
+                ),
                 blueprint: get(row, 1)?,
                 categories: get(row, 2)?,
                 options: get(row, 3)?,

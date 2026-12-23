@@ -620,6 +620,7 @@ it.skipIf(!config)(
         const form = (value: unknown) => ({ fieldId: "fld_form", value });
         await profile("box", snapshot("mv_box"), { blueprint: "bp_box" });
         await profile("box_pack", snapshot("mv_pack"), {
+          status: "active-by-field",
           blueprint: "bp_box",
           fields: [form("booster-pack")],
           precedence: 1,
@@ -628,7 +629,7 @@ it.skipIf(!config)(
           "box_form",
           { ...snapshot("mv_form"), productId: "stored", note: "\u00e9\u2028", big: 1e21 },
           // An entry without two texts asks for nothing.
-          { blueprint: "bp_box", fields: [form("booster-box"), form(24)], precedence: 2 },
+          { status: "active-by-field", blueprint: "bp_box", fields: [form("booster-box"), form(24)], precedence: 2 },
         );
         await item("card", { categories: ["cat_new", "cat_card"] });
         await item("box", {
