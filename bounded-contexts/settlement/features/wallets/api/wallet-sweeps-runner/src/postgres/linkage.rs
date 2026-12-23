@@ -150,7 +150,8 @@ pub struct Candidate {
 }
 
 /// What the pass does with its cursor once it has served a candidate. Only the
-/// last one moves it, so a pass that fails starts again where it did.
+/// last one of a page moves it, and `cut_short` when time ends the pass first,
+/// so a pass that fails starts again where it did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum After {
     Keep,

@@ -88,7 +88,8 @@ Before cutover:
 - Time the matured entries statement on the target. No index covers pending
   entries, so it reads the whole ledger, and a statement may take 15 seconds.
 - Time the linkage closer's statement on the target too. It groups every active
-  payment instrument and address on every pass.
+  payment instrument and address on every pass. A listing that takes half
+  the pass leaves no time for a cluster, so no pass would get anywhere.
 
 The target role needs SELECT on `settlement_ledger_entry_pages`,
 `settlement_wallet_spend_holds`, `settlement_order_fulfillment_sources`,
