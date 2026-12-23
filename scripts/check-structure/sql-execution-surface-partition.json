@@ -171,6 +171,7 @@
     "bounded-contexts/channels/features/outbound-sync/api/order-pull-progress.ts",
     "bounded-contexts/channels/features/outbound-sync/api/order-pull.ts",
     "bounded-contexts/channels/features/outbound-sync/api/ready-to-ship-canary.ts",
+    "bounded-contexts/channels/features/outbound-sync/api/resume-listings.ts",
     "bounded-contexts/channels/features/outbound-sync/api/runtime.ts",
     "bounded-contexts/channels/features/outbound-sync/api/staged-holds.ts",
     "bounded-contexts/channels/features/outbound-sync/api/store.ts",
@@ -644,10 +645,7 @@
     "infrastructure/web-notifications/index.ts",
     "scripts/catalog-provider-send-window.ts"
   ],
-  "unprovableForm": [
-    "bounded-contexts/channels/features/outbound-sync/api/resume-listings.ts",
-    "infrastructure/platform-runtime/realtime-stream-limiter.ts"
-  ],
+  "unprovableForm": ["infrastructure/platform-runtime/realtime-stream-limiter.ts"],
   "unresolvedMemberRoots": {
     "count": 295,
     "fileCounts": {
