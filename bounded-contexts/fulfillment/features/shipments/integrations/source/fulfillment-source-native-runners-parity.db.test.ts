@@ -641,6 +641,7 @@ const RECEIPTS: string[] = [
   "u-later=applied 898 0; applied 898 0",
   'u-later-appended={"cancelled":42,"cancellation-conflict-recorded":6}',
   'v-stopped={"orders":28,"fraud":6}',
+  'v-reasons=[["nested",33],["receivedAt \\"é\\"",1]]',
   "v=applied 1622 0; applied 1622 0",
   "v-blocked=[58,16]",
   "e-steps=reset,recovery stalled; reset,recovery stalled",
