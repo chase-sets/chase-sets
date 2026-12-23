@@ -257,7 +257,7 @@ async function collectSourceData({ options, policy, client, queryStart }) {
     ]);
   const { pulls = [], mergeTime = null } = pullHistory ?? {};
 
-  const platformPrRuns = selectWorkflowActivity(platformPrHistory, window);
+  const platformPrRuns = selectWorkflowRuns(platformPrHistory, window);
   const attemptCache = new Map();
   const runIdCounts = countBy(platformPrRuns, (run) => String(run.id));
   await mapConcurrent(platformPrRuns, policy.collection.concurrency, async (run) => {
@@ -1514,7 +1514,7 @@ function summarizeWindow(source, window, policy) {
   const pulls = selectByWindow(source.pulls, window, (pull) => pull.updatedAt ?? pull.createdAt);
   const platformRuns = selectByWindow(source.platformPrRuns, window, runTimestamp);
   const dispatchRuns = selectByWindow(source.dispatchRuns, window, runTimestamp);
-  const deployRuns = selectByWindow(source.deployRuns, window, deployAttemptTimestamp);
+  const deployRuns = selectByWindow(source.deployRuns, window, runTimestamp);
   const ephemeralRuns = selectByWindow(source.ephemeralRuns, window, runTimestamp);
   const circuits = selectByWindow(source.circuits, window, circuitTimestamp);
   const lastNSeries = [
@@ -1752,7 +1752,7 @@ function summarizeReleases(dispatchRuns, deployRuns, ephemeralRuns, window) {
   const recoveryRuns = deployRuns.filter(
     (run) => platformDeployRunScope(run) === "staging-only" && !hasProductionReleaseArtifact(run),
   );
-  const actualRuns = selectMetricSeries(fullRuns, window, deployAttemptTimestamp);
+  const actualRuns = selectMetricSeries(fullRuns, window, runTimestamp);
   const actualOutcomes = actualRuns.map((run) => actualReleaseOutcome(run));
   const actualCounts = countBy(actualOutcomes, (entry) => entry.outcome);
   const actualNumerator = sumOutcomes(actualCounts, SUCCESS_OUTCOMES);
@@ -1762,7 +1762,7 @@ function summarizeReleases(dispatchRuns, deployRuns, ephemeralRuns, window) {
     selectMetricSeries(
       [...fullRuns, ...recoveryRuns.filter((run) => stagingRecoveryEvidence(run))],
       window,
-      deployAttemptTimestamp,
+      runTimestamp,
     ),
     "staging",
   );
@@ -2041,12 +2041,12 @@ function lastNReleaseGaps(source, lastN, gapsByRun) {
   const releases = selectMetricSeries(
     source.deployRuns.filter((run) => platformDeployRunScope(run) === "full" && isActualReleaseRun(run)),
     lastN,
-    deployAttemptTimestamp,
+    runTimestamp,
   );
-  const oldest = releases.length === lastN.limit ? Date.parse(deployAttemptTimestamp(releases.at(-1))) : null;
+  const oldest = releases.length === lastN.limit ? Date.parse(runTimestamp(releases.at(-1))) : null;
   const older = new Set(
     source.deployRuns
-      .filter((run) => oldest !== null && Date.parse(deployAttemptTimestamp(run) ?? "") < oldest)
+      .filter((run) => oldest !== null && Date.parse(runTimestamp(run) ?? "") < oldest)
       .map((run) => String(run.id)),
   );
   const deployRunIds = new Set(source.deployRuns.map((run) => String(run.id)));
@@ -2236,7 +2236,7 @@ export function renderDeliveryHealthMarkdown(record) {
     "### First-attempt workflow success (advisory)",
     "",
     "First-attempt workflow success is completed attempt-1 success over determinate completed success/failure outcomes (failure, timed_out, startup_failure, action_required). Cancelled, skipped, neutral and pending are exclusions.",
-    "Attempt-one outcomes of the existing latest-activity run cohort (updated_at ?? completedAt ?? created_at ?? createdAt), not a created-at or first-push cohort. Latest/recovered and attempt-one views use identical selected run IDs. Partial counts are observed only; unknown authority makes the rate unavailable. This is not flake attribution or an SLI/gate.",
+    "Attempt-one outcomes of the runs whose latest attempt started in the window, not a created-at or first-push cohort. Latest/recovered and attempt-one views use identical selected run IDs. Partial counts are observed only; unknown authority makes the rate unavailable. This is not flake attribution or an SLI/gate.",
     "",
     "| Window | Event | Latest/recovered | Attempt-one | Coverage | Unknown | Exclusions (cancelled / skipped / neutral / pending) |",
     "| --- | --- | ---: | ---: | --- | ---: | --- |",
@@ -2632,7 +2632,7 @@ export function createGitHubClient(options, collection = {}) {
 }
 
 // A created-date window alone loses old runs retried today. Reconcile disjoint
-// historical partitions before selecting latest-activity and independent last-N series.
+// historical partitions before selecting by latest attempt and independent last-N series.
 async function collectPartitionedHistory({
   end,
   maxPages,
@@ -2915,7 +2915,7 @@ async function enrichPullRequestWindow(client, pulls, maxPages, concurrency) {
 }
 
 async function fetchWorkflowRuns(client, workflow, window, maxPages) {
-  return selectWorkflowActivity(await fetchWorkflowRunHistory(client, workflow, window.end, maxPages), window);
+  return selectWorkflowRuns(await fetchWorkflowRunHistory(client, workflow, window.end, maxPages), window);
 }
 
 async function fetchPlatformDeployRuns(client, workflow, window, maxPages) {
@@ -2925,19 +2925,18 @@ async function fetchPlatformDeployRuns(client, workflow, window, maxPages) {
   const runs = (
     await fetchWorkflowRunHistory(client, workflow, window.end, maxPages, { concurrency: 2, firstSplitStart })
   ).filter((run) => run.event === "workflow_dispatch");
-  if (runs.some((run) => !deployAttemptTimestamp(run))) throw new Error("deploy_attempt_start_unavailable");
   // Before opening jobs or artifacts, retain independent full, recovery and unknown-scope
   // candidates. The enrichment step can still reject scope; a title alone is not deployment proof.
-  return selectCollectedWindow(runs, window, deployScopeSeries(runs), deployAttemptTimestamp);
+  return selectCollectedWindow(runs, window, deployScopeSeries(runs));
 }
 
 function deployScopeSeries(runs) {
   const byScope = Map.groupBy(runs, (run) => platformDeployRunScope(run, []));
-  return [...byScope.values()].map((group) => [group, deployAttemptTimestamp]);
+  return [...byScope.values()].map((group) => [group, runTimestamp]);
 }
 
 async function fetchWorkflowRunHistory(client, workflow, end, maxPages, { concurrency = 1, firstSplitStart } = {}) {
-  return collectPartitionedHistory({
+  const runs = await collectPartitionedHistory({
     end,
     maxPages,
     concurrency,
@@ -2964,9 +2963,11 @@ async function fetchWorkflowRunHistory(client, workflow, end, maxPages, { concur
       };
     },
   });
+  if (runs.some((run) => !runTimestamp(run))) throw new Error("run_attempt_start_unavailable");
+  return runs;
 }
 
-function selectWorkflowActivity(runs, window) {
+function selectWorkflowRuns(runs, window) {
   return selectCollectedWindow(
     runs,
     window,
@@ -2987,7 +2988,7 @@ async function collectPlatformPrTiming({
   client,
 }) {
   // The list supplies the latest attempt's start, not its finish. Keep both last-N event series
-  // independently of the mutable outcome/activity cohort before looking up terminal witnesses.
+  // independently of the outcome cohort before looking up terminal witnesses.
   const terminal = history.filter(
     (run) => run.status === "completed" && ["pull_request", "merge_group"].includes(run.event),
   );
@@ -3003,13 +3004,16 @@ async function collectPlatformPrTiming({
   const recent = terminal
     .filter((run) => inBounds(startedAt(run), window))
     .sort((left, right) => Date.parse(startedAt(right)) - Date.parse(startedAt(left)));
-  const ordered = [...new Set([...recent.filter((run) => startedAt(run) >= recentStart), ...lastN, ...recent])];
+  const priority = new Set([...recent.filter((run) => startedAt(run) >= recentStart), ...lastN]);
+  const ordered = [...new Set([...priority, ...recent])];
   // Keep separate bounds for ordinary runs and bursts. Do not consume the remaining quota
   // needed by issue publication, or substitute list timestamps for unavailable attempts.
+  // One missing sample withholds the 24-hour p90, so a busy day may look up more than 300 runs.
   const { rateLimitRemaining } = client.status();
   const available = Number.isSafeInteger(rateLimitRemaining) ? Math.max(0, rateLimitRemaining - 50) : 0;
-  const admitted = new Set(ordered.slice(0, Math.min(300, available)));
-  const signal = AbortSignal.timeout(20_000);
+  const limit = Math.min(Math.max(300, priority.size), 900);
+  const admitted = new Set(ordered.slice(0, Math.min(limit, available)));
+  const signal = AbortSignal.timeout(60_000);
   const runs = await mapConcurrent(ordered, concurrency, async (run) => {
     const started = startedAt(run);
     const timing = { event: run.event, startedAt: started, seconds: null };
@@ -3025,15 +3029,18 @@ async function collectPlatformPrTiming({
         validateWorkflowAttempt(exact, run, repository, run.run_attempt)?.status !== "completed" ||
         exact.conclusion !== run.conclusion ||
         normalizeIso(exact.run_started_at) !== started ||
-        !inBounds(exact.updated_at, { start: started, end: window.end })
+        !(Date.parse(exact.updated_at) >= Date.parse(started))
       )
         return timing;
+      // The history read takes minutes. A run that finished after the cutoff was still running
+      // at the cutoff, so it is not a missing sample.
+      if (Date.parse(exact.updated_at) > Date.parse(window.end)) return null;
       return { ...timing, seconds: durationSeconds(started, exact.updated_at) };
     } catch {
       return timing;
     }
   });
-  return { historyComplete: true, runs };
+  return { historyComplete: true, runs: runs.filter(Boolean) };
 }
 
 async function fetchRunJobs(client, runId, maxPages, runAttempt = null) {
@@ -3526,11 +3533,9 @@ function circuitTimestamp(circuit) {
   return circuit.lastObservedAt ?? circuit.firstObservedAt ?? null;
 }
 
+// Place a run by when its latest attempt started. GitHub also moves `updated_at` on runs that
+// finished months ago, which would count their old outcomes as today's.
 function runTimestamp(run) {
-  return run.updated_at ?? run.completedAt ?? run.created_at ?? run.createdAt ?? null;
-}
-
-function deployAttemptTimestamp(run) {
   const started = normalizeIso(run.run_started_at ?? run.runStartedAt);
   const attempt = run.run_attempt ?? run.runAttempt ?? 1;
   // A first attempt can be skipped or cancelled without a start. The original run creation
