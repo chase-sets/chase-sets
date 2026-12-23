@@ -95,6 +95,7 @@ import {
   type CatalogPromotionDisplayIdentityFailureEvidence,
 } from "./promotion-display-identity";
 import { guardPromotionMaterial, readPromotionMaterial } from "./promotion-material-guards";
+import { CatalogPromotionReferenceTargetUnresolvedError } from "./provider-reference-hierarchy-provisioner";
 import {
   foldPromotionTargetSource,
   locatedPromotionSourceTargets,
@@ -1033,7 +1034,6 @@ async function backfillAppliedCandidateItem(
     ),
     context: unit.context,
   });
-  for (const [material, version] of scopeMaterial ?? []) session.guard(material, version);
   const target = session.evidence.items.get(plan.catalogItemId)!;
   const baseline = session.evidence.histories.get(streamId) ?? [];
   if (
@@ -1065,11 +1065,14 @@ async function backfillAppliedCandidateItem(
         })
       : []),
   ];
-  const correctionEvents = corrections
-    .filter((correction) => acceptsCorrection(target, baseline, plan, unit.candidateId, correction))
-    .flatMap(({ fieldId, value }) =>
-      decideCatalogItem(target, { type: "SetCatalogItemFieldValue", fieldId: fieldId as FieldId, value }),
-    );
+  const accepted = corrections.filter((correction) =>
+    acceptsCorrection(target, baseline, plan, unit.candidateId, correction),
+  );
+  if (scopeMaterial && accepted.some((correction) => correction === scopeReference))
+    for (const [material, version] of scopeMaterial) session.guard(material, version);
+  const correctionEvents = accepted.flatMap(({ fieldId, value }) =>
+    decideCatalogItem(target, { type: "SetCatalogItemFieldValue", fieldId: fieldId as FieldId, value }),
+  );
   if (events.length === 0 && correctionEvents.length === 0) return { changed: false, ...diagnostic };
   // Both projections advance from one fenced Item append. If another writer
   // changes the Item before this append, that version wins and this unit retries.
@@ -1149,6 +1152,15 @@ function scopeReferenceCorrection(
     : null;
 }
 
+function isUnresolvableReference(error: unknown): boolean {
+  return (
+    error instanceof CatalogPromotionReferenceTargetUnresolvedError ||
+    (error instanceof Error &&
+      (error.message.startsWith("promotion-reference-") ||
+        error.message.startsWith("YGOJSON sealed product promotion is blocked")))
+  );
+}
+
 /** The stream versions that show promotion would now give every author's Item the scope's own record, or null. */
 async function readScopeMaterial(
   deps: CatalogRuntimeDeps,
@@ -1166,9 +1178,10 @@ async function readScopeMaterial(
       });
       if (targetReferenceRecordId !== scopeRecordId) return null;
       material.push(...versions);
-    } catch {
+    } catch (error) {
       // Evidence that no longer resolves moves nothing; the Item's other repairs still apply.
-      return null;
+      if (isUnresolvableReference(error)) return null;
+      throw error;
     }
   }
   return material;

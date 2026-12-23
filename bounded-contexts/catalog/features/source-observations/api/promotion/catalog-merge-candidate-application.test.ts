@@ -1405,6 +1405,14 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       expect(fixture.item().imageFallback).not.toBeNull();
       expect(setOf(fixture.item())).toEqual({ referenceId });
     });
+
+    it("fails, so it is retried, when its reference evidence cannot be read", async () => {
+      const fixture = await promoted();
+      vi.mocked(referenceHierarchy.resolvePromotionReferenceHierarchyReadOnly).mockRejectedValue(
+        new Error("synthetic connection failure"),
+      );
+      await expect(fixture.apply("job_synthetic_outage")).rejects.toThrow("synthetic connection failure");
+    });
   });
 
   it("gives both reference reads the candidate's scope", async () => {
