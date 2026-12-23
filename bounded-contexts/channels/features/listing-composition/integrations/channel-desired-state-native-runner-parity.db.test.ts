@@ -1062,9 +1062,10 @@ it.skipIf(!config)(
           note(tag, said.replace(/publish m-\d+ 2000x3; /gu, ""));
         };
         await inventory("item.adjusted", { itemId: "item-many" });
+        await probe();
         const started = Date.now();
         await probe();
-        console.info(`g: a native pass over 205 listings took ${Date.now() - started} ms`);
+        console.info(`g: a native pass that composes 100 listings took ${Date.now() - started} ms`);
         await counted("g-many");
         for (let i = 0; i < 3; i++) await inventory("item.adjusted", { itemId: "item-many" });
         await counted("g-again");
@@ -1176,7 +1177,13 @@ it.skipIf(!config)(
         console.info("l: what the incumbent refuses quarantines the stream until it is corrected");
 
         // A blocked member holds the later ones back, so each of the others is met alone.
-        const corrected = async (tag: string, key: (typeof keys)[number], on: PgQueryable[], id: string, value: JsonObject) => {
+        const corrected = async (
+          tag: string,
+          key: (typeof keys)[number],
+          on: PgQueryable[],
+          id: string,
+          value: JsonObject,
+        ) => {
           await both(tag);
           note(tag + "-blocked", await blocked());
           for (const db of on)
@@ -1222,4 +1229,98 @@ it.skipIf(!config)(
 );
 
 // What the native passes applied of Marketplace, Catalog, Inventory and Channels, then what they appended.
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "empty=0,0,0,0 | ",
+  "a-published=1,0,0,1 | publish l-a 2000x4",
+  "a-same=1,0,0,0 | ",
+  "a-repriced=1,0,0,1 | publish l-a 2150x4",
+  "a-reported=1,0,0,0 | ",
+  "a-held=0,0,1,3 | run a/inventory-item:item-l-a; update l-a 2150x3; complete 1",
+  "a-raised=0,0,0,4 | run a/connection:a; update l-a 2301x2; complete 1",
+  "a-sold-out=0,0,1,3 | run a/inventory-item:item-l-a; delist l-a 2301x2 sold-out; complete 1",
+  "a-delisted=0,0,1,2 | run a/inventory-item:item-l-a; complete 1",
+  "a-back=0,0,1,3 | run a/inventory-item:item-l-a; update l-a 2301x2; complete 1",
+  "a-refused=0,0,1,2 | run a/inventory-item:item-l-a; complete 1",
+  "b-allowed=0,0,0,4 | run a/connection:a; update l-a 2150x4; complete 1",
+  "b-category=0,1,0,3 | run a/catalog-item:catalog-1; delist l-a 2301x0 category-not-allowed; complete 1",
+  "b-nothing-allowed=0,0,0,3 | run a/connection:a; complete 1",
+  "b-excluded=0,0,0,4 | run a/connection:a; delist l-a 2301x0 listing-excluded; complete 1",
+  "b-withheld=0,0,0,4 | run a/connection:a; delist l-a 2301x0 low-stock-withheld; complete 1",
+  "b-unavailable=1,0,0,3 | run a/account:account-1; delist l-a 2301x0 seller-unavailable; complete 1",
+  "b-available=1,0,0,3 | run a/account:account-1; update l-a 2150x4; complete 1",
+  "b-draft=1,0,0,1 | delist l-a 2301x0 listing-not-active",
+  "b-paused=1,0,0,1 | delist l-a 2301x0 listing-not-active",
+  "b-dark=1,0,0,1 | update l-a 2000x4",
+  "b-euro=1,0,0,1 | delist l-a 2301x0 invalid-currency",
+  "b-unpriced=1,0,0,1 | delist l-a 2301x0 missing-price",
+  "b-no-currency=1,0,0,1 | delist l-a 2301x0 missing-price",
+  "b-scarce=1,0,0,1 | delist l-a 2301x0 sold-out",
+  "b-no-item=1,0,0,0 | blocked l-a inventory-facts-unavailable",
+  "b-graded=1,0,0,1 | update l-a 2000x4",
+  "b-graded-null=1,0,0,1 | update l-a 2000x4",
+  "b-unset=0,0,0,3 | run a/connection:a; blocked l-a publication-settings-missing+provider-catalog-item-reference-ambiguous; complete 1",
+  "b-ambiguous=0,1,0,2 | run a/catalog-item:catalog-1; blocked l-a provider-catalog-item-reference-ambiguous; complete 1",
+  "b-unlinked=0,1,0,2 | run a/catalog-item:catalog-1; blocked l-a provider-catalog-item-reference-unlinked; complete 1",
+  "b-connection-paused=0,0,0,4 | run a/connection:a; delist l-a 2301x0 connection-not-active; complete 1",
+  "b-connection-resumed=0,0,0,4 | run a/connection:a; update l-a 2000x4; complete 1",
+  "b-unregistered=1,0,0,0 | blocked l-other provider-composition-profile-unregistered+inventory-facts-unavailable",
+  "c-buffered=0,0,1,3 | run a/inventory-item:item-l-a; update l-a 2000x3; complete 1",
+  "c-fallback=0,0,1,3 | run a/inventory-item:item-l-a; update l-a 2000x4; complete 1",
+  "c-partitioned=0,0,1,3 | run a/inventory-item:item-l-a; update l-a 2000x3; complete 1",
+  "c-no-partition=0,0,1,3 | run a/inventory-item:item-l-a; delist l-a 2301x0 sold-out; complete 1",
+  "c-shared=0,0,1,3 | run a/inventory-item:item-l-a; update l-a 2000x4; complete 1",
+  "c-older=0,0,1,0 | ",
+  "e-own=0,0,0,3 | run e/connection:e; complete 1",
+  "e-sold-out=0,0,0,4 | run e/connection:e; delist l-e 2200x0 sold-out; complete 1",
+  "e-linked=0,0,0,4 | run e/connection:e; update l-e 2200x3; complete 1",
+  "e-held=0,0,0,3 | run e/connection:e; blocked l-e provider-scope-not-current; complete 1",
+  "e-elsewhere=0,0,0,3 | run e/connection:e; complete 1",
+  "e-unidentified=0,0,0,3 | run e/connection:e; complete 1",
+  "e-assigned=0,0,0,4 | run e/connection:e; update l-e 2200x3; complete 1",
+  "e-generation=0,0,0,3 | run e/connection:e; blocked l-e provider-scope-not-current; complete 1",
+  "e-held-product=0,0,0,3 | run e/connection:e; complete 1",
+  "e-checking=0,0,0,3 | run e/connection:e; complete 1",
+  "e-checked=0,0,0,4 | run e/connection:e; update l-e 2200x3; complete 1",
+  "e-ended=0,0,0,3 | run e/connection:e; complete 1",
+  "f-first=1,0,0,1 | publish l-lane 100x2",
+  "f-superseded=1,0,0,1 | publish l-lane 200x2",
+  "f-replaced=repair:1:failed:4:superseded-by-newer-desired-state repush:1:failed:4:superseded-by-newer-desired-state derived:2:pending:2:",
+  "f-in-flight=1,0,0,1 | publish l-lane 300x2",
+  "f-behind=repair:1:failed:4:superseded-by-newer-desired-state repush:1:failed:4:superseded-by-newer-desired-state derived:2:in-flight:2: derived:3:pending:1:",
+  "f-newer=1,0,0,1 | publish l-lane 400x2",
+  "f-kept=repair:1:failed:4:superseded-by-newer-desired-state repush:1:failed:4:superseded-by-newer-desired-state derived:2:in-flight:2: derived:3:pending:1: newer:40:succeeded:3:",
+  "g-many=0,0,0,208 | run m/inventory-item:item-many; chunk 100; chunk 100; complete 205",
+  "g-again=0,0,3,7 | run m/inventory-item:item-many; run m/inventory-item:item-many; run m/inventory-item:item-many; restart; chunk 100; chunk 100; complete 205",
+  "g-miscounted=0,0,0,3 | run m/inventory-item:item-many; chunk 999; failed",
+  "h=5,2,4,18 | blocked l-a listing-excluded; run a/account:account-1; run a2/account:account-1; run a/catalog-item:catalog-1; run a2/catalog-item:catalog-1; run m/catalog-item:catalog-1; run other/catalog-item:catalog-1; run gone/connection:gone; complete 2; publish l-lane 400x2; complete 2; complete 2; complete 2; chunk 100; complete 1; complete 0; chunk 100; complete 205",
+  "i-incumbent=update l-a 3000x4; run a/catalog-item:catalog-1; run a2/catalog-item:catalog-1; run m/catalog-item:catalog-1; run other/catalog-item:catalog-1; run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; run a2/connection:a2; complete 2; complete 2; chunk 100; complete 1; complete 1; complete 1; complete 2; chunk 100; complete 205",
+  "i-native=1,1,1,18 | update l-a 3100x4; run a/catalog-item:catalog-1; run a2/catalog-item:catalog-1; run m/catalog-item:catalog-1; run other/catalog-item:catalog-1; run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; run a2/connection:a2; complete 2; complete 2; chunk 100; complete 1; complete 1; complete 1; complete 2; chunk 100; complete 205",
+  "j-stall=source refused",
+  "j-settles=1,0,0,0 | ",
+  "k-steps=reset,completed",
+  "k-incumbent=completed",
+  "k-appended=110",
+  "k-current=current",
+  "l=2 blocked 1 | ",
+  "l-blocked=marketplace.listing-l-bad:blocked:1",
+  "l-retry=still blocked",
+  "l-retry-incumbent=still-blocked",
+  "l-corrected=resolved",
+  "l-corrected-incumbent=resolved",
+  "l-composed=publish l-bad 2000x1; publish l-bad 2000x1",
+  "l-none=already resolved",
+  "l-foreign=retry refused",
+  "l-mode=0,0,1 blocked 0,0,1 | ",
+  "l-mode-blocked=inventory.channel-stock-allocation-item-odd:blocked:0",
+  "l-mode-corrected=resolved",
+  "l-mode-incumbent=resolved",
+  "l-run=0,0,0,3 blocked 0,0,0,1 | run undefined/undefined:undefined",
+  "l-run-blocked=channels.channel-listing-reconciliation-scope-odd:blocked:0",
+  "l-run-corrected=resolved",
+  "l-run-incumbent=resolved",
+  "l-desired=0,0,0,1 blocked 0,0,0,1 | ",
+  "l-stream=0,1 blocked 0,1 | ",
+  "l-left=catalog.other-x:blocked:0 channels.channel-listing-odd:blocked:0",
+  "n-steps=reset,recovery stalled",
+  "n-incumbent=Projection group 'channels.channel-listing-desired-state-reaction' cannot complete rebuild with blocked streams.",
+];
