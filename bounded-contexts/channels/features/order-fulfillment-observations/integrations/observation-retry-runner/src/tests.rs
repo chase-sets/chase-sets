@@ -654,12 +654,12 @@ fn the_decisions_are_the_incumbents() {
         (
             "interpret",
             interpret,
-            "0d38b402f6932ccbea19b6da6422c6efe12b057c5b3405b4a2d760f38932bd52",
+            "750786ea8b86da2944abba3b34c18c2cdb7d2f283215626117e9e46f0f595a7b",
         ),
         (
             "contracts.ts",
             include_str!("../../../domain/contracts.ts"),
-            "d3ab16769e6237a46e2d054e25640cadfe1b70b70a9eb537c63ea6e2d75b948d",
+            "be6363505a763429e7cb7583e729a7457adca890748d3b2e5f1b2c77185666fd",
         ),
         (
             "publish.ts",

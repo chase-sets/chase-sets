@@ -2,7 +2,10 @@ import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { buildTransportEvent, createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import type { ChannelOrderFulfillmentAcceptedPayload } from "@chase-sets/event-core/public-event-payloads";
+import type {
+  ChannelFulfillmentRecordSnapshot,
+  ChannelOrderFulfillmentAcceptedPayload,
+} from "@chase-sets/event-core/public-event-payloads";
 import type { FulfillmentApiEnv } from "../../../api";
 import type { ChannelPickList, ChannelPickPorts } from "../api/pick-contract";
 import { createChannelPickRoutes } from "../api/pick-route";
@@ -11,7 +14,7 @@ import { channelFulfillmentRecordId } from "../domain/record";
 import { buildChannelObservationHandlers } from "../integrations/observations";
 import { readChannelRecordSnapshot } from "../integrations/snapshot";
 import { createChannelPickReader } from "../read-model/pick-orders";
-import { accepted, largeObservation, ports } from "./fixtures";
+import { accepted, largeObservation, ports, unlinkedLine } from "./fixtures";
 
 const actor = {
   accountId: accepted.accountId,
@@ -54,6 +57,18 @@ function setup(unrepairable?: string) {
   const candidates: ChannelOrderFulfillmentAcceptedPayload[] = [];
   let failed = false;
   const query = vi.fn(async (_sql: string, values: readonly unknown[]) => {
+    if (_sql.includes("AS missing")) {
+      const events = await store.readAll();
+      return {
+        rows: (values[0] as string[]).flatMap((id) =>
+          events
+            .filter((event) => event.streamId === "fulfillment.channel-fulfillment-record-" + id)
+            .map(({ payload }) => payload as ChannelFulfillmentRecordSnapshot)
+            .filter(({ exceptions }) => exceptions?.join() === "missing-product-measures")
+            .map(({ packagePlan }) => ({ id, missing: packagePlan.missingProductIds })),
+        ),
+      };
+    }
     if (_sql.includes("FROM unnest($1::text[]) AS selected")) {
       const events = await store.readAll();
       return {
@@ -88,9 +103,7 @@ function setup(unrepairable?: string) {
                 );
                 if (!requested.includes(id) || history.some((event) => event.eventType.endsWith(".dispatched")))
                   return [];
-                const record = readChannelRecordSnapshot(
-                  history,
-                ) as import("@chase-sets/event-core/public-event-payloads").ChannelFulfillmentRecordSnapshot;
+                const record = readChannelRecordSnapshot(history) as ChannelFulfillmentRecordSnapshot;
                 if (scope && record.lines.some((line) => !scope.includes(line.storageLocationId))) return [];
                 const last = events
                   .filter(
@@ -236,6 +249,63 @@ describe("seller channel picks", () => {
     expect(await (await app().request(base + "/ready")).json()).toMatchObject({ blockedCount: 1 });
     variant("", null);
     expect(await (await app().request(base + "/ready")).json()).toMatchObject({ blockedCount: 1 });
+  });
+
+  it("picks a card that is not linked to stock by what its listing says, beside the seller's own cards", async () => {
+    const { accept, app, session, products } = setup();
+    const linked = { ...accepted.lines[0]!, inventoryItemId: "inv_2" };
+    const recordIds = [await accept({ ...accepted, lines: [linked, unlinkedLine()] })];
+    expect(await (await app().request(base + "/ready")).json()).toMatchObject({
+      orderCount: 1,
+      blockedCount: 0,
+      quantity: 3,
+      items: [{ quantity: 3 }],
+    });
+    const list = (await (await session({ recordIds })).json()) as ChannelPickList & { revision: string };
+    expect(list).toMatchObject({ status: "ready", blockedCount: 0, quantity: 3 });
+    const row = list.rows.find((entry) => entry.unlinked)!;
+    expect(row).toMatchObject({
+      sku: "101",
+      catalogItemId: null,
+      productId: null,
+      itemTitle: "Umbreon · Neo Discovery · 13/75",
+      condition: "Near Mint",
+      printing: "",
+      language: "",
+      blocker: null,
+      allocations: [{ inventoryItemId: null, quantity: 1 }],
+    });
+    expect(list.rows.find((entry) => !entry.unlinked)).toMatchObject({ productId: "prod_1", printing: "Normal" });
+    // Only the seller's own Products are looked up.
+    expect(products.mock.calls.flatMap(([asked]) => asked.map(({ productId }) => productId))).toEqual([
+      "prod_1",
+      "prod_1",
+    ]);
+    const counts = list.rows.map(({ rowId, quantity }) => ({ rowId, pickedQuantity: quantity, shortageQuantity: 0 }));
+    expect(await (await session({ recordIds, counts, revision: list.revision })).json()).toMatchObject({
+      status: "picked",
+      readyToPack: true,
+    });
+  });
+
+  it("says why an item of unknown size cannot be packed here, and only when that is the reason", async () => {
+    const { accept, app, resolvers } = setup();
+    const sealed = unlinkedLine({ condition: "Unopened", singleCard: false });
+    await accept({ ...accepted, externalOrderReference: "sealed", lines: [accepted.lines[0]!, sealed] });
+    resolvers.productMeasureResolver.mockResolvedValueOnce([]);
+    await accept({ ...accepted, externalOrderReference: "unmeasured", lines: [accepted.lines[0]!, unlinkedLine()] });
+    expect(await (await app().request(base + "/ready")).json()).toMatchObject({
+      orderCount: 0,
+      blockedCount: 2,
+      blocked: [
+        {
+          externalOrderReference: "sealed",
+          reason: "An item in this order isn't linked to your stock, so its size is unknown.",
+          nextAction: "Pack and ship this order on TCGplayer.",
+        },
+        { externalOrderReference: "unmeasured", reason: "This order does not have a complete package plan." },
+      ],
+    });
   });
 
   it("restores a shortage and package split across devices, without overwriting another count or writing packing facts", async () => {

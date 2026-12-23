@@ -543,6 +543,7 @@ fn Identity<'a>(t: Pilot, row: &'a Row) -> impl Render {
             <strong>{&row.item_title}</strong>
             if let Some(variant) = variant { <span>{variant}</span> }
             if !row.sku.is_empty() { <span class={Muted}>{t.picks_sku(&row.sku)}</span> }
+            if row.unlinked { <span class={Muted}>{t.picks_unlinked()}</span> }
             if let Some(block) = &row.blocker {
                 <div class={Warning}>
                     <strong>{&block.reason}</strong>
