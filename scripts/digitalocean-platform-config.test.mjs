@@ -7329,6 +7329,7 @@ cat "$GITHUB_OUTPUT"`,
     );
     expect(stagingCriticalFlowStep).toContain("--prepare-hosted-artifact --suite-batch=staging-advisory");
     expect(stagingCriticalFlowStep).toContain("RESPONSIVE_EVIDENCE_PRODUCER_REPORTS");
+    expect(stagingCriticalFlowStep).toContain("export RESPONSIVE_EVIDENCE_JOB_INDEX=0");
     expect(stagingMoneySmokeStep).not.toContain("continue-on-error");
     expect(platformStagingAdvisoryEvidenceWorkflow).toContain("staging-advisory-evidence");
     expect(stagingBuyNowProbesStep).toContain("GUEST_BUY_NOW_PROBE_SEARCH_QUERY");
