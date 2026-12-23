@@ -13,6 +13,8 @@ export type ListingLinkChange = Readonly<{
   listingId: string;
   inventoryItemId: string;
   externalListingId: string | null;
+  /** The SKU whose row this listing gives up to the one that replaced it. */
+  handedOverSkuId?: string;
 }>;
 
 const notForSale = new Set(["draft", "withdrawn", "auto-unlisted"]);
@@ -42,6 +44,7 @@ export function planListingLinks(
 
   const next = new Map<string, string | null>();
   const holders = new Map<string, LinkableListing[]>();
+  const handedOver = new Map<string, string>();
   for (const listing of input.listings) {
     const held = listing.externalListingId;
     const skuId = held === null ? null : input.skuOf(held);
@@ -73,13 +76,18 @@ export function planListingLinks(
     // Only a listing no longer for sale gives its row up to the one that is.
     const held = holders.get(skuId) ?? [];
     if (held.some((holder) => !notForSale.has(holder.status) || stillSending.has(holder.publishState ?? ""))) continue;
-    for (const holder of held) next.set(holder.listingId, null);
+    for (const holder of held) {
+      next.set(holder.listingId, null);
+      handedOver.set(holder.listingId, skuId);
+    }
     next.set(listing.listingId, row);
   }
 
   const changes = input.listings.flatMap(({ listingId, inventoryItemId, externalListingId }) => {
     const wanted = next.get(listingId) ?? null;
-    return wanted === externalListingId ? [] : [{ listingId, inventoryItemId, externalListingId: wanted }];
+    if (wanted === externalListingId) return [];
+    const handedOverSkuId = handedOver.get(listingId);
+    return [{ listingId, inventoryItemId, externalListingId: wanted, ...(handedOverSkuId ? { handedOverSkuId } : {}) }];
   });
   return [
     ...changes.filter((change) => change.externalListingId === null),

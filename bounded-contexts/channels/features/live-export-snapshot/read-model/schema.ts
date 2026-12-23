@@ -17,7 +17,16 @@ const linksNotedSequence =
 const listingsLinkedAt =
   "ALTER TABLE channel_live_export_consumer ADD COLUMN IF NOT EXISTS listings_linked_at timestamptz NULL";
 
-export const liveExportSnapshotSchemaSql = `${createChannelLiveExportConsumerSql};\n${linksNotedSequence};\n${listingsLinkedAt};`;
+/** Which listing managed a SKU's TCGplayer row until another took it over, so an earlier sale still finds its stock. */
+const createRowHandoversSql = `CREATE TABLE IF NOT EXISTS channel_tcgplayer_row_handovers (
+  connection_id text NOT NULL,
+  sku_id text NOT NULL,
+  handed_over_at timestamptz NOT NULL,
+  listing_id text NOT NULL,
+  PRIMARY KEY (connection_id,sku_id,handed_over_at,listing_id)
+)`;
+
+export const liveExportSnapshotSchemaSql = `${createChannelLiveExportConsumerSql};\n${linksNotedSequence};\n${listingsLinkedAt};\n${createRowHandoversSql};`;
 export const liveExportSnapshotSchemaMigrations: readonly BcSchemaMigration[] = [
   {
     migrationId: "20261010_channels_live_export_consumer",
@@ -31,7 +40,8 @@ export const liveExportSnapshotSchemaMigrations: readonly BcSchemaMigration[] = 
   },
   {
     migrationId: "20261230_channels_live_export_listings_linked",
-    description: "Track when a connection's listings were last matched to the seller's existing TCGplayer listings.",
-    statements: ["SET LOCAL lock_timeout = '5s'", listingsLinkedAt],
+    description:
+      "Track when a connection's listings were last matched to the seller's existing TCGplayer listings, and which listing gave a row up.",
+    statements: ["SET LOCAL lock_timeout = '5s'", listingsLinkedAt, createRowHandoversSql],
   },
 ];

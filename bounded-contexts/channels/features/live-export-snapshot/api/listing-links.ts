@@ -85,11 +85,25 @@ export function createLiveExportListingLinks(deps: Dependencies) {
           product && productKey(product.catalogItemId, deriveChannelSelectedOptionKey(product.selectedOptions)),
         );
     const changes = planListingLinks({ rows, listings, products, skuOf });
+    const now = changes.slice(0, changesPerPass);
+    // Recorded first: a sale made before the row changes hands belongs to the listing that held it.
+    const handovers = now.filter((change) => change.handedOverSkuId !== undefined);
+    if (handovers.length)
+      await deps.db.query(
+        `INSERT INTO channel_tcgplayer_row_handovers (connection_id,sku_id,handed_over_at,listing_id)
+         SELECT $1,handover.sku_id,now(),handover.listing_id
+         FROM unnest($2::text[],$3::text[]) AS handover(sku_id,listing_id) ON CONFLICT DO NOTHING`,
+        [connectionId, handovers.map((change) => change.handedOverSkuId), handovers.map((change) => change.listingId)],
+      );
     const context = deps.context(accountId);
     let changed = 0;
     // A listing that moved meanwhile is refused here and planned again on the next pass.
-    for (const change of changes.slice(0, changesPerPass))
-      if ((await deps.linkListing({ connectionId, ...change }, context)).kind === "applied") changed += 1;
+    for (const { listingId, inventoryItemId, externalListingId } of now)
+      if (
+        (await deps.linkListing({ connectionId, listingId, inventoryItemId, externalListingId }, context)).kind ===
+        "applied"
+      )
+        changed += 1;
     return { changed, finished: changes.length <= changesPerPass };
   }
 

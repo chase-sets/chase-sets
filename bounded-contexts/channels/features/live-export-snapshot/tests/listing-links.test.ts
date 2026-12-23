@@ -112,10 +112,17 @@ describe("which TCGplayer listing each of the seller's listings manages", () => 
   });
 });
 
-type Connection = Readonly<{ id: string; skus: readonly string[]; listings: readonly string[] }>;
+type Connection = Readonly<{
+  id: string;
+  skus: readonly string[];
+  listings: readonly string[];
+  /** Listings no longer for sale that still hold their SKU's row. */
+  replaced?: readonly string[];
+}>;
 /** Each listing `n` is the product whose SKU is `n`. */
 function harness(connections: readonly Connection[]) {
   const stamped: string[] = [];
+  const steps: unknown[] = [];
   const unfinished: string[] = [];
   const query = async (sql: string, values: readonly unknown[] = []) => {
     if (sql.includes("FROM channel_connections AS connection"))
@@ -130,20 +137,28 @@ function harness(connections: readonly Connection[]) {
           .find(({ id }) => `snapshot_${id}` === values[0])!
           .skus.map((sku) => ({ external_key: `product:${sku}`, condition_text: "Near Mint" })),
       };
-    if (sql.includes("FROM channels_listing_publication_facts AS listing"))
+    if (sql.includes("FROM channels_listing_publication_facts AS listing")) {
+      const connection = connections.find(({ id }) => id === values[0])!;
+      const fact = (sku: string, held: boolean) => ({
+        listing_id: `${held ? "old" : "listing"}-${sku}`,
+        inventory_item_id: `${held ? "old-item" : "item"}-${sku}`,
+        catalog_item_id: `cat-${sku}`,
+        selected_option_key: deriveChannelSelectedOptionKey([{ dimensionId: "form", optionId: "raw" }]),
+        listing_status: held ? "withdrawn" : "active",
+        external_listing_id: held ? rowId(sku) : null,
+        publish_state: held ? "delisted" : null,
+      });
       return {
-        rows: connections
-          .find(({ id }) => id === values[0])!
-          .listings.map((sku) => ({
-            listing_id: `listing-${sku}`,
-            inventory_item_id: `item-${sku}`,
-            catalog_item_id: `cat-${sku}`,
-            selected_option_key: deriveChannelSelectedOptionKey([{ dimensionId: "form", optionId: "raw" }]),
-            listing_status: "active",
-            external_listing_id: null,
-            publish_state: null,
-          })),
+        rows: [
+          ...connection.listings.map((sku) => fact(sku, false)),
+          ...(connection.replaced ?? []).map((sku) => fact(sku, true)),
+        ],
       };
+    }
+    if (sql.includes("INSERT INTO channel_tcgplayer_row_handovers")) {
+      steps.push(["handed over", ...values]);
+      return { rows: [] };
+    }
     if (sql.includes("INSERT INTO channel_live_export_consumer")) {
       if (values[1]) stamped.push(String(values[0]));
       else unfinished.push(String(values[0]));
@@ -157,11 +172,10 @@ function harness(connections: readonly Connection[]) {
       product: { catalogItemId: `cat-${skuId}`, selectedOptions: [{ dimensionId: "form", optionId: "raw" }] },
     })),
   );
-  const linkListing = vi.fn(async () => ({
-    kind: "applied" as const,
-    value: { channelListingId: "cl" },
-    streamVersion: 2,
-  }));
+  const linkListing = vi.fn(async (change: unknown) => {
+    steps.push(change);
+    return { kind: "applied" as const, value: { channelListingId: "cl" }, streamVersion: 2 };
+  });
   const context = (accountId: string) => ({ tenantId: "tnt", audit: { forAccountId: accountId } }) as never;
   const links = (reader?: typeof readSkuProducts) =>
     createLiveExportListingLinks({
@@ -170,7 +184,7 @@ function harness(connections: readonly Connection[]) {
       linkListing: linkListing as never,
       context,
     });
-  return { stamped, unfinished, readSkuProducts, linkListing, links };
+  return { stamped, steps, unfinished, readSkuProducts, linkListing, links };
 }
 const skus = (count: number) => Array.from({ length: count }, (_, index) => String(index + 1));
 
@@ -204,6 +218,23 @@ describe("linking the listings a Live export names", () => {
     ]);
     expect(await links.linkDueListings()).toBe(0);
     expect(h.linkListing).toHaveBeenCalledTimes(2);
+  });
+
+  it("remembers which listing gave its row up, before the row changes hands", async () => {
+    const h = harness([{ id: "one", skus: ["1", "2"], listings: ["1", "2"], replaced: ["1"] }]);
+    expect(await h.links(h.readSkuProducts).linkDueListings()).toBe(3);
+    const change = (listingId: string, inventoryItemId: string, externalListingId: string | null) => ({
+      connectionId: "one",
+      listingId,
+      inventoryItemId,
+      externalListingId,
+    });
+    expect(h.steps).toEqual([
+      ["handed over", "one", ["1"], ["old-1"]],
+      change("old-1", "old-item-1", null),
+      change("listing-1", "item-1", rowId("1")),
+      change("listing-2", "item-2", rowId("2")),
+    ]);
   });
 
   it("reports a failure, still links the others, and tries the failed connection again when it is next due", async () => {
