@@ -13,6 +13,11 @@ mod founder_worker;
 #[path = "projections/shared.rs"]
 pub mod shared;
 
+/// The host's registry of scheduled jobs, in the library for the same reason.
+#[cfg(feature = "discovery-projections")]
+#[path = "projections/jobs.rs"]
+pub mod jobs;
+
 use chase_sets_bounded_context_runtime::{
     ApplicationLease, IdleCheckpointClock, SubscriptionHandlerFailureEvidence,
 };
