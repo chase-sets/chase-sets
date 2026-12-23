@@ -34,7 +34,6 @@ import {
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import { module as pricingModule } from "../../../index";
-import { createPricingMaintenanceRunners } from "../../../support/runtime-support/worker-jobs";
 import { PROVIDER_OBSERVATION_LAUNCH_POLICY_VALUE } from "../../price-signals/domain/provider-observation-policy";
 import { MARKET_STAT_HYGIENE_LAUNCH_POLICY_VALUE } from "../../market-trades/domain/stat-hygiene-policy";
 import { DEMAND_CURVE_LAUNCH_POLICY_VALUE } from "../domain/demand-curve-policy";
@@ -178,7 +177,7 @@ const pricing = (target: PgTransactionalPool) =>
   });
 /** The worker's own scheduled runner of a closer, over this target and control plane. */
 function incumbentCloser(target: PgTransactionalPool, control: PgTransactionalPool, name: string) {
-  const runners = createPricingMaintenanceRunners({
+  const runners = pricingModule.workerJobFactories.createPricingMaintenanceRunners({
     services: { pricing: pricing(target) },
     config: { marketRollupsCloserIntervalMs: closerIntervalMs },
     controlPlane: createPostgresPlatformControlPlane(control),
