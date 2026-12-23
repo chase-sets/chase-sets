@@ -977,7 +977,7 @@ function findLorcanajsonCard(
   const cardNumber = stringValue(values.cardNumber ?? values.collectorNumber ?? values.number);
 
   return (
-    cards.find((card) => cardId && card.id === cardId) ??
+    cards.find((card) => cardId && stringValue(card.id) === cardId) ??
     cards.find(
       (card) =>
         cardName &&

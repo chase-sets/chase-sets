@@ -167,8 +167,8 @@ function lorcanajsonCardNormalizedObservation(): CatalogProviderExecutableMappin
         "merge-identity",
       ]),
       rarity: optionalPathExpression("rarity", "catalog-truth", ["normalized-observation", "hash-material"]),
-      cardVariantKey: optionalPathExpression("cardVariantKey", "catalog-truth", ["normalized-observation"]),
-      cardVariantLabel: optionalPathExpression("cardVariantLabel", "catalog-truth", ["normalized-observation"]),
+      cardVariantKey: knownPathExpression("cardVariantKey", "catalog-truth", ["normalized-observation"]),
+      cardVariantLabel: knownPathExpression("cardVariantLabel", "catalog-truth", ["normalized-observation"]),
       cardType: optionalPathExpression("cardType", "catalog-truth", ["normalized-observation", "hash-material"]),
       inkColor: optionalPathExpression("inkColor", "catalog-truth", ["normalized-observation", "hash-material"]),
       releaseDate: optionalPathExpression("releaseDate", "catalog-truth", ["normalized-observation", "hash-material"]),
@@ -306,6 +306,20 @@ function optionalPathExpression(
   };
 }
 
+/** A fact that is left out when the record does not have it. */
+function knownPathExpression(
+  path: string,
+  owner: CatalogProviderMappingEvidenceOwner,
+  uses: readonly CatalogProviderMappingEvidenceUse[],
+): CatalogProviderMappingValueExpression {
+  return {
+    selector: { kind: "path", path, required: false, nullPolicy: "omit" },
+    owner,
+    uses,
+    redaction: "none",
+  };
+}
+
 function constantExpression(
   value: JsonValue,
   owner: CatalogProviderMappingEvidenceOwner,
@@ -325,7 +339,7 @@ function finishKeyExpression(
   separator: ":" | "_",
   values: Readonly<Record<string, CatalogProviderMappingValueExpression>>,
 ): CatalogProviderMappingValueExpression {
-  const cardVariantKey = optionalPathExpression("cardVariantKey", "external-reference", ["external-reference"]);
+  const cardVariantKey = knownPathExpression("cardVariantKey", "external-reference", ["external-reference"]);
   const plain = templateExpression(template, values);
   const finish = templateExpression(`${template}${separator}{cardVariantKey}`, { ...values, cardVariantKey }, false);
   return {
