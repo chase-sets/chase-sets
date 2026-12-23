@@ -11,6 +11,13 @@ const errors = [];
 const evidence = createRequire(new URL("../../../infrastructure/playwright-evidence/package.json", import.meta.url));
 const axe = createRequire(evidence.resolve("@axe-core/playwright"))("axe-core");
 
+// A lazy example starts loading only once chosen, and decode() can reject before it has loaded.
+async function shown(panel) {
+  const art = panel.locator("img:visible");
+  await expect.poll(() => art.evaluate((image) => image.complete && image.naturalWidth > 0)).toBe(true);
+  await art.evaluate((image) => image.decode());
+}
+
 async function checkPrintFrame(hand) {
   // Centering a focused control must not pan the artwork inside the fieldset.
   await hand
@@ -360,7 +367,7 @@ try {
       await left.tap();
       await expect(left).toBeChecked();
       await expect(hand.getByText("Monkey.D.Luffy")).toBeVisible();
-      await hand.locator("img:visible").evaluate((image) => image.decode());
+      await shown(hand);
       await checkPrintFrame(hand);
       await capture(page, "hand-left");
       await left.press("ArrowRight");
@@ -369,7 +376,7 @@ try {
       await center.press("ArrowRight");
       await expect(hand.getByRole("radio", { name: /137\/204/i })).toBeChecked();
       await expect(hand.getByText("Ariel - Whoseit Collector")).toBeVisible();
-      await hand.locator("img:visible").evaluate((image) => image.decode());
+      await shown(hand);
       await checkPrintFrame(hand);
       await capture(page, "hand-right");
       await expect(page.locator('#waitlist-form input[value="both"]')).toBeChecked();
@@ -481,7 +488,7 @@ try {
     await expect(panel.getByText(title)).toBeVisible();
     await expect(panel.locator('img[fetchpriority="high"]')).toBeVisible();
     await expect(panel.locator("img:visible")).toHaveCount(1);
-    await panel.locator("img:visible").evaluate((image) => image.decode());
+    await shown(panel);
   }
   await noScript.goto("/");
   await noScript.locator('[data-cta="game_roster"][data-target="one-piece-card-game"]').tap();
