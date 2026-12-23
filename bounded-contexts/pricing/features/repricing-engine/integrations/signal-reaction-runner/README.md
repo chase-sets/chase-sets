@@ -33,7 +33,7 @@ A product's first round closes its freeze to exact repricing requests, as the
 incumbent's `applyOwnerPredicateChange` does: each open request that holds the
 freeze gets its final outcome in Marketplace, on the Marketplace source session,
 before the round is written. The shared runner does this through
-`Projection::SOURCE_TERMINALS` and `Handler::predicate_write`.
+`Projection::TERMINALS` and `Handler::predicate_write`.
 
 ## Grants
 

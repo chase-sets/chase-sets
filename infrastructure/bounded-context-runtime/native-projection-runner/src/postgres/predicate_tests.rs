@@ -10,6 +10,10 @@ const REPRICING_ENGINE: &str = include_str!(
     "../../../../../bounded-contexts/pricing/features/repricing-engine/domain/policy.ts"
 );
 
+const INVENTORY: &str = include_str!(
+    "../../../../../bounded-contexts/inventory/features/inventory-items/api/stock-reservations.ts"
+);
+
 fn decided(kinds: &[&'static str]) -> Vec<Decided> {
     let event = |kind: &&'static str| Decided {
         kind,
@@ -75,6 +79,83 @@ fn refuses_the_predicates_it_does_not_port() {
     }
     let revised = decided(&["catalog.catalog-item.metadata-revised"]);
     assert_eq!(key("catalog.item-item_1", &revised), Ok(None));
+}
+
+#[test]
+fn finds_the_item_behind_each_stock_stream_inventory_enrols() {
+    for text in [
+        r#"if (input.streamId.startsWith("inventory.item-")) itemId = input.streamId.slice("inventory.item-".length);"#,
+        r#"else if (input.streamId.startsWith("inventory.channel-stock-allocation-"))"#,
+        r#"        input.streamId.startsWith("inventory.hold-") &&
+        !input.streamId.startsWith("inventory.hold-collision-")"#,
+        r#"const placed = input.events.find((event) => event.eventType === "inventory.hold.placed")?.payload;"#,
+        r#"if (!first || typeof first.itemId !== "string")"#,
+        "          writingAccount ??\n          stockAccounts.get(itemId) ??\n",
+        r#"predicates.add(ownerPredicateKey("repricing-stock", retained, itemId));"#,
+        "return [`inventory.channel-stock-allocation-${itemId}`, `inventory.item-${itemId}`];",
+        "    await enrollOwnerPredicateWriteInTransaction(db, predicates);\n    await enrollInventoryStockStreamsInTransaction(db, streams);\n",
+    ] {
+        assert!(INVENTORY.contains(text), "{text}");
+    }
+    for stream in [
+        "inventory.hold-collision-1",
+        "inventory.reservation-1",
+        "marketplace.listing-1",
+    ] {
+        assert!(!stocked(stream), "{stream}");
+    }
+    let hold = "inventory.hold-hld_1";
+    let place = |item: Value| Decided {
+        kind: HOLD_PLACED,
+        payload: json!({ "itemId": item }),
+    };
+    let first = json!({ "itemId": "itm_2" });
+    let itm = |id: &str| Ok(id.to_owned());
+    assert!(stocked(hold));
+    for (stream, events, first, item) in [
+        ("inventory.item-itm_1", vec![], None, itm("itm_1")),
+        (
+            "inventory.channel-stock-allocation-itm_1",
+            vec![],
+            None,
+            itm("itm_1"),
+        ),
+        (
+            hold,
+            vec![place(json!("itm_1"))],
+            Some(&first),
+            itm("itm_1"),
+        ),
+        (
+            hold,
+            vec![place(json!(1))],
+            Some(&first),
+            Err(Error::Handler),
+        ),
+        (
+            hold,
+            decided(&["inventory.hold.released"]),
+            Some(&first),
+            itm("itm_2"),
+        ),
+        (
+            hold,
+            decided(&["inventory.hold.released"]),
+            None,
+            Err(Error::Handler),
+        ),
+    ] {
+        assert!(stocked(stream));
+        assert_eq!(stock_item(stream, &events, first), item, "{stream}");
+    }
+    assert_eq!(account(&json!({ "accountId": "acc_1" })), Some("acc_1"));
+    for none in [
+        json!({ "accountId": "" }),
+        json!({ "accountId": 1 }),
+        json!([]),
+    ] {
+        assert_eq!(account(&none), None);
+    }
 }
 
 /// A key a handler names for a write of its own is the incumbent's text:

@@ -173,8 +173,8 @@ pub struct Handler<'a> {
     /// Whether a projection's handler may append.
     signals: bool,
     on_rejection: Option<OnRejection>,
-    /// The owner predicate an append could not close.
-    unsettled: Option<String>,
+    /// The owner keys a write could not close.
+    unsettled: Vec<String>,
 }
 
 fn rejection(error: tokio_postgres::Error) -> Error {
@@ -243,7 +243,7 @@ impl<'a> Handler<'a> {
             appended: None,
             signals: false,
             on_rejection: None,
-            unsettled: None,
+            unsettled: Vec::new(),
         }
     }
 
@@ -356,13 +356,13 @@ impl<'a> Handler<'a> {
         self.on_rejection.take()
     }
 
-    /// Keeps the predicate the group must settle once this fact rolls back.
-    pub(super) fn leave_unsettled(&mut self, key: &str) {
-        self.unsettled = Some(key.to_owned());
+    /// Keeps the owner keys the group must settle once this fact rolls back.
+    pub(super) fn leave_unsettled(&mut self, keys: Vec<String>) {
+        self.unsettled = keys;
     }
 
-    pub(super) fn take_unsettled(&mut self) -> Option<String> {
-        self.unsettled.take()
+    pub(super) fn take_unsettled(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.unsettled)
     }
 
     pub fn remaining(&self) -> Option<u32> {

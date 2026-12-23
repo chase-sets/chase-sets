@@ -50,6 +50,7 @@ import {
 } from "../src/discovery-category-host";
 import { loadDiscoveryPickerHostMode, loadDiscoverySearchHostMode } from "../src/config";
 import {
+  contextEnvironmentToken,
   isMultiSourceGroup,
   loadNativeProjectionGroups,
   NATIVE_HOST_CONTEXTS,
@@ -61,6 +62,7 @@ import {
   sharedGroupReacts,
   sharedGroupReadsIndexing,
   sharedGroupSources,
+  sharedGroupTerminals,
   sharedGroupWakesVariable,
   type NativeSharedGroupName,
 } from "../src/native-shared-groups";
@@ -1182,6 +1184,7 @@ describe("Discovery category host configuration", () => {
       "returned-stock",
       "recovered-intake",
       "shipment-source",
+      "order-reserve",
       "order-source",
       "fraud-hold",
       "listing-supply",
@@ -1208,10 +1211,14 @@ describe("Discovery category host configuration", () => {
       ["returned-stock", "NATIVE_HOST_RETURNED_STOCK", ""],
       ["recovered-intake", "NATIVE_HOST_RECOVERED_INTAKE", ""],
       ["shipment-source", "NATIVE_HOST_SHIPMENT_SOURCE", ""],
+      ["order-reserve", "NATIVE_HOST_ORDER_RESERVE", ""],
       ["order-source", "NATIVE_HOST_ORDER_SOURCE", ""],
       ["fraud-hold", "NATIVE_HOST_FRAUD_HOLD", ""],
     ] as const) {
       const { projectionName, sourceContextName, targetContextName } = NATIVE_SHARED_GROUPS[name];
+      // The context whose request terminals its runner settles on a session of their own.
+      const terminals = sharedGroupTerminals(name);
+      expect(terminals).toBe(name === "order-reserve" ? "marketplace" : undefined);
       const runners = graph(targetContextName).runners.filter((r) => r.projectionName === projectionName);
       expect(runners).toHaveLength(1);
       const runner = runners[0]!;
@@ -1227,10 +1234,12 @@ describe("Discovery category host configuration", () => {
         order: runner.order as number,
         eventTypes: Object.freeze([...runner.eventTypes]),
         ...(Array.isArray(runner.streamPrefixes) ? { streamPrefixes: runner.streamPrefixes } : {}),
+        ...(terminals === undefined ? {} : { terminalsContextName: terminals }),
       });
       expect(sharedGroupBinding([categoryGroup(), projectionGroup(b)], name)).toEqual(b);
+      const read = [sourceContextName, targetContextName];
       const contexts = Object.fromEntries(
-        [sourceContextName, targetContextName].map((c) => [
+        [...read, ...(terminals === undefined ? [] : [terminals])].map((c) => [
           c,
           url(`cs_production_${identifier(c)}`, `chase_sets_production_${identifier(c)}`),
         ]),
@@ -1252,29 +1261,42 @@ describe("Discovery category host configuration", () => {
       expect(environment(true)).toMatchObject({
         [variable + "_SOCKET"]: "/tmp/x/group-0.sock",
         [variable + "_WAKES"]: "on",
+        ...(terminals === undefined
+          ? {}
+          : { [`DISCOVERY_CATEGORY_${contextEnvironmentToken(terminals)}_ROLE`]: targets[terminals]!.database.role }),
       });
       expect(environment(false)[variable + "_WAKES"]).toBe("off");
       expect(asked).toEqual([targetContextName, targetContextName]);
       expect(() => environment()).toThrow("refused");
-      const read = sourceContextName === targetContextName ? "" : bound(sourceContextName);
+      const databases = {
+        catalog: named("catalog"),
+        discovery: named("discovery"),
+        control: named("control"),
+        [sourceContextName]: named(sourceContextName),
+        [targetContextName]: named(targetContextName),
+      };
+      if (terminals !== undefined) {
+        // The host is never trusted with a terminals database the worker did not configure, or one named twice.
+        const refused = { build: "build-1", databases: { ...databases, [terminals]: named(terminals) } };
+        expect(() => categoryHostFingerprint({ build: "build-1", binding: b, databases })).toThrow("unavailable");
+        for (const context of [sourceContextName, targetContextName, "discovery", "control"])
+          expect(() =>
+            categoryHostFingerprint({ ...refused, binding: { ...b, terminalsContextName: context } }),
+          ).toThrow("unavailable");
+      }
       // Byte for byte the line the native host attests for these bindings (its signalling test).
       expect(
         categoryHostFingerprint({
           build: "build-1",
           binding: b,
-          databases: {
-            catalog: named("catalog"),
-            discovery: named("discovery"),
-            control: named("control"),
-            [sourceContextName]: named(sourceContextName),
-            [targetContextName]: named(targetContextName),
-          },
+          databases: { ...databases, ...(terminals === undefined ? {} : { [terminals]: named(terminals) }) },
         }),
       ).toBe(
         `fingerprint v1 build=build-1 source=${sourceContextName} target=${targetContextName} ` +
           `subscription=${b.subscriptionName}@${b.subscriptionVersion} projection=${projectionName}@1 checkpoint=${b.checkpointKey} ` +
-          `lease=projection-group:${targetContextName}.${projectionName} events=${[...b.eventTypes].sort().join(",")} ${streams}${read}` +
-          bound(targetContextName) +
+          `lease=projection-group:${targetContextName}.${projectionName} events=${[...b.eventTypes].sort().join(",")} ${streams}` +
+          [...new Set(read)].map(bound).join("") +
+          (terminals === undefined ? "" : bound(terminals)) +
           "control=control_db.control.control_role@localhost:5433\n",
       );
     }
