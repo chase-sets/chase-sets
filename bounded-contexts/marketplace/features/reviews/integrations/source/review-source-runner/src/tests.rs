@@ -1083,8 +1083,30 @@ fn the_message_is_the_incumbent_json() {
             "{unsafe_id:?}"
         );
     }
-    assert!(message(&OPPORTUNITY, &"a".repeat(257), "acc_b", Role::Buyer, None, None, AT).is_none());
-    assert!(message(&OPPORTUNITY, &"a".repeat(256), "acc_b", Role::Buyer, None, None, AT).is_some());
+    assert!(
+        message(
+            &OPPORTUNITY,
+            &"a".repeat(257),
+            "acc_b",
+            Role::Buyer,
+            None,
+            None,
+            AT
+        )
+        .is_none()
+    );
+    assert!(
+        message(
+            &OPPORTUNITY,
+            &"a".repeat(256),
+            "acc_b",
+            Role::Buyer,
+            None,
+            None,
+            AT
+        )
+        .is_some()
+    );
 }
 
 #[test]
