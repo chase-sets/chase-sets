@@ -507,7 +507,7 @@ components:
     source:
       digitalOceanKind: "worker"
       instanceCountExpression: "local.worker_instances"
-    command: "pnpm --filter @chase-sets/app-platform-worker run start:production"
+    command: "cd deployables/platform-worker && exec node --enable-source-maps dist/main.js"
     env:
       - name: "CHASE_SETS_DEPLOYMENT_INSTANCE"
         value: ""

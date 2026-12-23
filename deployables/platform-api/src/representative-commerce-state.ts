@@ -28,6 +28,7 @@ import {
   type ProjectionGroupLeasePort,
 } from "@chase-sets/platform-runtime/api";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { compareGlobalPosition, type GlobalPosition } from "@chase-sets/event-core/storage";
 import { settlementOperationLogFields } from "@chase-sets/settlement/server";
 import { reconcileRepresentativeProductContentsScenario } from "@chase-sets/catalog/server";
 import type { MarketplaceServices } from "@chase-sets/marketplace/server";
@@ -1047,7 +1048,11 @@ export async function syncRepresentativeProjection(
 
 const NATIVE_HOST_POLL_INTERVAL_MS = 2_000;
 
-/** Waits for the running native Discovery host to catch the group up; this command never applies it. */
+/**
+ * Waits for the running native Discovery host to apply everything its sources held when the wait began;
+ * this command never applies it. A Catalog import can append faster than any poll could see the group at
+ * its live head, and those later facts are not this command's.
+ */
 export async function awaitNativeHostProjection(
   runtime: Parameters<typeof getProjectionGroup>[0],
   contextName: string,
@@ -1061,8 +1066,20 @@ export async function awaitNativeHostProjection(
       const group = getProjectionGroup(runtime, contextName, projectionName);
       // A group's own refresh reads no runner checkpoints; the shared status refresh reads each
       // runner's checkpoint against its source head, which the native host advances.
-      const caughtUp = async () =>
-        (await refreshProjectionGroupStatuses({ projectionGroups: [group] }))[0]?.caughtUp === true;
+      const targets = new Map<string, GlobalPosition>();
+      const caughtUp = async () => {
+        const status = (await refreshProjectionGroupStatuses({ projectionGroups: [group] }))[0];
+        if (!status || status.recoveryRequired || status.blockedStreamCount > 0) return false;
+        for (const { checkpointKey, sourceHeadGlobalPosition } of status.subscriptions)
+          if (!targets.has(checkpointKey)) targets.set(checkpointKey, sourceHeadGlobalPosition);
+        return (
+          status.subscriptions.length > 0 &&
+          status.subscriptions.every(
+            ({ checkpointKey, lastGlobalPosition }) =>
+              compareGlobalPosition(lastGlobalPosition, targets.get(checkpointKey)!) >= 0,
+          )
+        );
+      };
       while (!(await caughtUp())) {
         signal.throwIfAborted();
         await new Promise<void>((resolve) => {

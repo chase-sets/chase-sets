@@ -42,7 +42,13 @@ vi.mock("@chase-sets/bounded-context-runtime", async (original) => ({
   drainProjectionGroups: vi.fn(),
   // Staging runs the native Discovery host, which these runs wait on; it has caught up.
   refreshProjectionGroupStatuses: vi.fn(async ({ projectionGroups }: { projectionGroups: readonly object[] }) =>
-    projectionGroups.map((group) => ({ ...group, caughtUp: true })),
+    projectionGroups.map((group) => ({
+      ...group,
+      blockedStreamCount: 0,
+      subscriptions: [
+        { checkpointKey: "synthetic-checkpoint", lastGlobalPosition: "1", sourceHeadGlobalPosition: "1" },
+      ],
+    })),
   ),
 }));
 vi.mock("@chase-sets/catalog/server", async (original) => ({

@@ -433,7 +433,7 @@ const previewWorkflowPaths = [
 ];
 const previewProcesses = new Map([
   ["pnpm --filter @chase-sets/app-platform-api run start:production", "api"],
-  ["pnpm --filter @chase-sets/app-platform-worker run start:production", "worker"],
+  ["cd deployables/platform-worker && exec node --enable-source-maps dist/main.js", "worker"],
   ["pnpm --filter @chase-sets/app-platform-api run bootstrap:production", "api-bootstrap"],
 ]);
 // Commands a preview workflow `kubectl exec`s inside a runtime pod, mapped to that pod's component.
