@@ -40,24 +40,24 @@ async fn probe(data: Value) -> Option<String> {
     let source = |key: &str, schema: &'static str, role: &'static str| {
         endpoint(&data, key, schema, role, &comment)
     };
-    let sources = [
-        source(
+    let sources = Sources {
+        marketplace: source(
             "marketplace",
             "desired_marketplace_events",
             "desired_marketplace_reader",
         )?,
-        source(
+        catalog: source(
             "catalog",
             "desired_catalog_events",
             "desired_catalog_reader",
         )?,
-        source(
+        inventory: source(
             "inventory",
             "desired_inventory_events",
             "desired_inventory_reader",
         )?,
-        source("channels", "desired_native", "desired_channels_reader")?,
-    ];
+        channels: source("channels", "desired_native", "desired_channels_reader")?,
+    };
     let target = endpoint(
         &data,
         "target",

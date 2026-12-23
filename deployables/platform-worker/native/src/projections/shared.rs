@@ -951,6 +951,7 @@ multi_groups! {
         members: [(SALES, SALE_ORDER, &[]), (LISTINGS, LISTING_ORDER, &[])];
     "desired-state" => chase_sets_channels_desired_state_runner,
         sources: [marketplace, catalog, inventory, channels],
+        named: Sources,
         reaction: Marketplace,
         members: [
             (MARKETPLACE, MARKETPLACE_ORDER, &[]),

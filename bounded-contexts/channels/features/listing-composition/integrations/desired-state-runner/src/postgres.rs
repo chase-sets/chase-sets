@@ -150,34 +150,49 @@ pub(crate) const ENQUEUE: &str = "INSERT INTO channel_outbound_operations (
                  source_occurred_at, enqueued_at
                ) VALUES ($1,$2,$3,$4,$5,'desired-state',$6,$7,$8::jsonb,$9,'pending',1,$10,$11,$12,$13,$14,$15,$16,$10)";
 
+/// The group's source endpoints, one per member in its order.
+#[derive(Clone, Copy)]
+pub struct Sources<'a> {
+    pub marketplace: Endpoint<'a>,
+    pub catalog: Endpoint<'a>,
+    pub inventory: Endpoint<'a>,
+    pub channels: Endpoint<'a>,
+}
+
+impl<'a> Sources<'a> {
+    fn members(self) -> [Endpoint<'a>; 4] {
+        [self.marketplace, self.catalog, self.inventory, self.channels]
+    }
+}
+
 /// Marketplace, Catalog, Inventory, then Channels under the group lease, each
 /// from its own source endpoint. None means contention. The result is returned
 /// only once the drain and the lease release are confirmed.
 pub async fn run_group_fenced(
-    sources: [Endpoint<'_>; 4],
+    sources: Sources<'_>,
     target: Endpoint<'_>,
     control: Endpoint<'_>,
     owner: &str,
 ) -> Result<Option<GroupApplied>, Error> {
-    postgres::run_group_fenced(MEMBERS, &sources, target, control, owner).await
+    postgres::run_group_fenced(MEMBERS, &sources.members(), target, control, owner).await
 }
 
 /// One leased step of the group's replay-only reset and replay over its four
 /// subscriptions (see the shared runner's `recover_group_fenced`).
 pub async fn recover_group_fenced(
-    sources: [Endpoint<'_>; 4],
+    sources: Sources<'_>,
     target: Endpoint<'_>,
     control: Endpoint<'_>,
     owner: &str,
     request: Request,
 ) -> Result<Option<GroupRecovered>, Error> {
-    postgres::recover_group_fenced(MEMBERS, &sources, target, control, owner, request).await
+    postgres::recover_group_fenced(MEMBERS, &sources.members(), target, control, owner, request).await
 }
 
 /// An operator's retry of one blocked stream of the member whose checkpoint is
 /// `checkpoint` (see the shared runner's `retry_group_fenced`).
 pub async fn retry_group_fenced(
-    sources: [Endpoint<'_>; 4],
+    sources: Sources<'_>,
     target: Endpoint<'_>,
     control: Endpoint<'_>,
     owner: &str,
@@ -185,7 +200,7 @@ pub async fn retry_group_fenced(
     stream: &str,
 ) -> Result<Option<Retried>, Error> {
     postgres::retry_group_fenced(
-        MEMBERS, &sources, target, control, owner, checkpoint, stream,
+        MEMBERS, &sources.members(), target, control, owner, checkpoint, stream,
     )
     .await
 }
