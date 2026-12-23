@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -18,7 +20,8 @@ import {
   doksStagingWorkerAutoscaling,
   doksWorkerSearchHostEnv,
   doksWorkerPickerHostEnv,
-  doksWorkerInventoryHostEnv,
+  doksProductionNativeProjectionGroups,
+  doksProductionWorkerNativeGroupsEnv,
   doksStagingNativeProjectionGroups,
   doksStagingWorkerNativeGroupsEnv,
   doksWorkerCategoryHostEnv,
@@ -602,6 +605,38 @@ describe("render platform Helm values", () => {
     );
   });
 
+  it("runs the worker's start:production in place of the container shell, so the pod's SIGTERM starts its drain", () => {
+    const manifest = JSON.parse(readFileSync(path.join(repoRoot, "deployables/platform-worker/package.json"), "utf8"));
+
+    // `sh -lc "pnpm ..."` stays PID 1 and never forwards SIGTERM: the worker keeps
+    // working through its whole termination grace and is then killed with its leases held.
+    expect(buildPlatformHelmValues({ repoRoot }).components["platform-worker"].command).toBe(
+      `cd deployables/platform-worker && exec ${manifest.scripts["start:production"]}`,
+    );
+  });
+
+  it.skipIf(process.platform === "win32")("delivers SIGTERM to the worker through the chart's shell", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "worker-sigterm-"));
+    let child;
+    try {
+      const dist = path.join(root, "deployables/platform-worker/dist");
+      mkdirSync(dist, { recursive: true });
+      writeFileSync(
+        path.join(dist, "main.js"),
+        'process.once("SIGTERM", () => process.exit(42)); setInterval(() => {}, 1000); console.log("ready");',
+      );
+      const { command } = buildPlatformHelmValues({ repoRoot }).components["platform-worker"];
+      child = spawn("sh", ["-lc", command], { cwd: root, stdio: ["ignore", "pipe", "inherit"] });
+      const exited = once(child, "exit");
+      await once(child.stdout, "data");
+      child.kill("SIGTERM");
+      expect(await exited).toEqual([42, null]);
+    } finally {
+      child?.kill("SIGKILL");
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("derives the in-cluster platform-api service name from the Helm fullname", () => {
     expect(platformHelmFullname()).toBe("chase-sets-platform-chase-sets-platform");
     expect(platformHelmComponentName("platform-api")).toBe("chase-sets-platform-chase-sets-platform-platform-api");
@@ -741,7 +776,7 @@ describe("render platform Helm values", () => {
     // Staging lists Inventory's censused single-source groups, parents first, on one Inventory binding, then
     // Identity's on a direct Identity binding and Catalog's on the Catalog binding the host always has, then
     // Auth's, Commercial Terms', Collections', Checkout's and Customer Feedback's with the bindings they add.
-    // Production lists the Inventory groups alone.
+    // Production lists the Inventory, Identity, Catalog and feed row groups.
     expect(doksStagingWorkerNativeGroupsEnv).toEqual([
       {
         name: "WORKER_NATIVE_PROJECTION_GROUPS",
@@ -766,14 +801,18 @@ describe("render platform Helm values", () => {
       },
     ]);
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
-    // Staging and production hand Inventory's groups to the host, binding Inventory directly.
-    expect(doksWorkerInventoryHostEnv).toEqual([
+    // Staging hands the host every group production does, in the same order, before its own.
+    expect(doksStagingNativeProjectionGroups.slice(0, doksProductionNativeProjectionGroups.length)).toEqual(
+      doksProductionNativeProjectionGroups,
+    );
+    expect(doksProductionWorkerNativeGroupsEnv).toEqual([
       {
         name: "WORKER_NATIVE_PROJECTION_GROUPS",
         value:
-          "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround",
+          "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row",
       },
       { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
+      { name: "BOOTSTRAP_DATABASE_URL_IDENTITY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_IDENTITY" },
     ]);
     expect(baselineWorker.env.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
     // Staging and production hand the Saved List picker to the host, binding Collections directly.
@@ -801,9 +840,9 @@ describe("render platform Helm values", () => {
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
       ...doksWorkerPickerHostEnv,
-      ...doksWorkerInventoryHostEnv,
+      ...doksProductionWorkerNativeGroupsEnv,
     ]);
-    // Preview releases keep the picker and Inventory groups on the TypeScript runtime.
+    // Preview releases keep the picker and the shared groups on the TypeScript runtime.
     const previewWorkerEnv = buildPlatformHelmPreviewValues().components["platform-worker"].env;
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_DISCOVERY_PICKER_HOST")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);

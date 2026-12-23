@@ -53,6 +53,9 @@ page-local hex values for this role.
   distinct. Do not merge catalog art, an estimate, and a delivered total into one figure.
 - Use status words such as `estimated`, `exact`, `unavailable`, `coming`, and `draft` when the
   underlying state requires them. Never turn missing data into zero.
+- Muted text is still read: hints, captions, and unselected choices. Primary, secondary, and muted
+  text keep 4.5:1 on every surface in both color modes, and `text-status-contrast.test.ts` measures
+  it. Use the disabled tone only for controls that cannot be used.
 
 ## Imagery And Claims
 

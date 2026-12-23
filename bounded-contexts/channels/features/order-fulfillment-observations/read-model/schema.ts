@@ -37,11 +37,20 @@ const indexes = [
 // Every read of one order: its latest accepted address, and what the seller is still asked about it.
 const orderIndex = `channel_fulfillment_observation_order_idx ON channel_fulfillment_observations
     (connection_id,order_reference,sequence)`;
+// Orders whose stock the seller settled by hand, which are packed without a recorded sale.
+const settledIndex = `channel_fulfillment_settled_idx ON channel_fulfillment_observations
+    (connection_id,order_reference,received_at) WHERE state='refused' AND reason='settled-by-seller'`;
 const acceptedStatusColumns = [
   `ALTER TABLE channel_fulfillment_orders ADD COLUMN IF NOT EXISTS provider_order_status jsonb`,
 ] as const;
 export const fulfillmentObservationSchemaSql =
-  [...tables, ...acceptedStatusColumns, ...indexes, `CREATE INDEX IF NOT EXISTS ${orderIndex}`].join(";\n") + ";";
+  [
+    ...tables,
+    ...acceptedStatusColumns,
+    ...indexes,
+    `CREATE INDEX IF NOT EXISTS ${orderIndex}`,
+    `CREATE INDEX IF NOT EXISTS ${settledIndex}`,
+  ].join(";\n") + ";";
 export const fulfillmentObservationSchemaMigrations: readonly BcSchemaMigration[] = [
   {
     migrationId: "20261008_channels_fulfillment_observations",
@@ -73,6 +82,11 @@ export const fulfillmentObservationSchemaMigrations: readonly BcSchemaMigration[
     migrationId: "20261227_channels_fulfillment_observation_order",
     description: "Find every read of one order.",
     statements: [`CREATE INDEX CONCURRENTLY IF NOT EXISTS ${orderIndex}`],
+  },
+  {
+    migrationId: "20261231_channels_fulfillment_settled_orders",
+    description: "Find the orders whose stock the seller settled by hand.",
+    statements: [`CREATE INDEX CONCURRENTLY IF NOT EXISTS ${settledIndex}`],
   },
 ];
 export const fulfillmentObservationRetentionSweeps: readonly BcRetentionSweep[] = [
