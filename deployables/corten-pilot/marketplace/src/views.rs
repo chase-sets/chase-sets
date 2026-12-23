@@ -228,7 +228,6 @@ pub const INVENTORY: &[Component] = &[
     SkuReviewPage,
     platform::ui::badge::Badge,
     crate::ledger::LedgerPage,
-    platform::ui::button::Button,
     listing_new_page::handlers::COMPONENT,
     corten_ui::dialog::COMPONENT,
 ];
@@ -343,7 +342,6 @@ pub const SELLER_LISTING: &[Component] = &[
     SellerListingPage,
     ListingRecoveryNotice,
     platform::ui::alert::Alert,
-    platform::ui::button::Button,
     NewListingPage,
 ];
 
@@ -372,7 +370,6 @@ pub const PAYOUT: &[Component] = &[MoneyPage, platform::ui::steps::Steps];
 pub const SHIPPING_SETUP: &[Component] = &[
     ShippingSetupPage,
     platform::ui::alert::Alert,
-    platform::ui::button::Button,
     platform::ui::field::Field,
     platform::ui::select::Select,
 ];
@@ -412,7 +409,7 @@ pub const REPRICING: &[Component] = &[RepricingPage, repricing_page::handlers::C
 pub const RECOMMENDATIONS: &[Component] = &[RecommendationsPage, platform::ui::stats::Stats, EmptyState];
 /// Pricing health (`/account/desk/pricing-health`).
 pub const PRICING_HEALTH: &[Component] = &[PricingHealthPage];
-pub const CHANNELS: &[Component] = &[ChannelsPage, ListingDifferencesPage, platform::ui::button::Button, EmptyState];
+pub const CHANNELS: &[Component] = &[ChannelsPage, ListingDifferencesPage, EmptyState];
 /// Bulk reprice (`/account/bulk-reprice`) and the kit's Stats for its job's counts.
 pub const BULK_REPRICE: &[Component] = &[BulkRepricePage, platform::ui::stats::Stats];
 
@@ -429,7 +426,6 @@ pub const ORDERS: &[Component] = &[
     OrderReviewPage,
     order_review_page::draft::COMPONENT,
     crate::order_history::HistoryPage,
-    platform::ui::button::Button,
 ];
 /// The buyer's shipment pages (Fulfillment's).
 pub const SHIPMENTS: &[Component] = &[ShipmentPage];
@@ -441,7 +437,6 @@ pub const SALE_SHIPMENTS: &[Component] = &[
     PickPage,
     PostagePage,
     BatchDocumentsPage,
-    platform::ui::button::Button,
     platform::ui::table::Table,
     ShipmentPage,
     PackingPage,
@@ -458,7 +453,6 @@ pub const SALE_SHIPMENTS: &[Component] = &[
 pub const LISTING: &[Component] = &[
     ListingPage,
     listing_evidence::ListingEvidence,
-    platform::ui::button::Button,
     platform::ui::motion::gesture::COMPONENT,
     CheckoutStartPage,
 ];

@@ -20,7 +20,6 @@ pub const INTAKE: &[Component] = &[IntakePage];
 pub const PAYOUTS: &[Component] = &[
     platform::ui::alert::Alert,
     platform::ui::badge::Badge,
-    platform::ui::button::Button,
     platform::ui::card::Card,
     MoneyHealthPage,
 ];

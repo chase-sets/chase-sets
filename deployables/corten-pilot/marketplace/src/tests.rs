@@ -4257,8 +4257,7 @@ async fn an_error_page_offers_the_way_on_that_is_safe() {
     assert!(html.contains("Your last action may not have been saved.") && !html.contains(retry), "{html}");
     assert!(html.contains(browse), "{html}");
     // The same address would answer the same.
-    for (path, who, expected) in
-        [("/account/nowhere", "seller", StatusCode::NOT_FOUND), (SCREEN, "other", StatusCode::FORBIDDEN)]
+    for (path, who, expected) in [("/account/nowhere", "seller", StatusCode::NOT_FOUND), (SCREEN, "other", StatusCode::FORBIDDEN)]
     {
         let (status, _, html) = pilot.send(get(path, Some(who))).await;
         assert_eq!(status, expected, "{path}");
