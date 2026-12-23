@@ -78,7 +78,7 @@ describeDb("managing the TCGplayer listings a seller already has", () => {
         global_position: string;
       }>(
         `SELECT event_type,payload,stream_id,stream_version::text,global_position::text FROM event_store_events
-         WHERE stream_id LIKE 'channels.channel-listing-cl_%' ORDER BY global_position`,
+         WHERE stream_id LIKE 'channels.channel-listing-cl_%' ORDER BY event_store_events.global_position`,
       )
     ).rows;
   const project = async () => {
