@@ -43,7 +43,7 @@ use crate::{
     auth::{PaymentBuyer, Viewer},
     email_verification::{self, Purpose},
     payment::Place,
-    text::PaymentStartMsg,
+    text::{OrdersMsg, PaymentStartMsg},
     views::{self, Layout},
 };
 
@@ -101,8 +101,6 @@ pub struct StartForm {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Totals {
     pub total: i64,
-    pub sales_fee: i64,
-    pub payout: i64,
     pub tax: i64,
     /// The most of the wallet to ask for: the total or the balance, whichever is less, and never
     /// below nothing.
@@ -116,8 +114,6 @@ impl Totals {
         let total = sum(|o| &o.total_amount)?;
         Some(Totals {
             total,
-            sales_fee: sum(|o| &o.marketplace_sales_fee_amount)?,
-            payout: sum(|o| &o.seller_payout_amount)?,
             tax: sum(|o| o.sales_tax_amount.as_deref().unwrap_or("0.00"))?,
             max_credit: total.max(0).min(available.max(0)),
         })
@@ -171,6 +167,14 @@ impl StartScreen {
     /// it (marketplace's `walletAvailable`).
     pub fn wallet_usable(&self) -> bool {
         !self.wallet_withheld() && self.wallet_credit().0 > 0
+    }
+
+    /// Whether the page has anything to say about the wallet: it holds something, or Payments says
+    /// why it may not pay. An empty wallet, or one that could not be read, is one line instead of
+    /// choices the buyer cannot make.
+    pub fn wallet_shown(&self) -> bool {
+        let holds = self.wallet.as_ref().and_then(|w| cents(&w.available_balance_amount)).is_some_and(|c| c > 0);
+        holds || self.pending || !self.quote.unavailable_reason_details.is_empty()
     }
 }
 
@@ -471,13 +475,13 @@ async fn again(
 }
 
 fn draw(req: &Req, viewer: &Viewer, screen: &StartScreen, status: StatusCode) -> HtmlResult {
-    let t: PaymentStartMsg = req.t();
+    let (t, orders): (PaymentStartMsg, OrdersMsg) = (req.t(), req.t());
     let head = html! { <meta name="robots" content="noindex"> };
     req.page_with_status(
         status,
         html! {
             <Layout req={req} viewer={Some(viewer)} title={t.start_payment_marketplace()} head={head}>
-                <views::PaymentStartPage t={t} screen={screen} />
+                <views::PaymentStartPage t={t} orders={orders} screen={screen} />
             </Layout>
         },
     )
@@ -502,11 +506,9 @@ mod tests {
     use super::{Totals, amount, order_ids};
     use crate::api::PaymentOrder;
 
-    fn order(total: &str, fee: &str, payout: &str, tax: Option<&str>) -> PaymentOrder {
+    fn order(total: &str, tax: Option<&str>) -> PaymentOrder {
         PaymentOrder {
             total_amount: total.to_owned(),
-            marketplace_sales_fee_amount: fee.to_owned(),
-            seller_payout_amount: payout.to_owned(),
             sales_tax_amount: tax.map(str::to_owned),
             ..PaymentOrder::default()
         }
@@ -514,13 +516,13 @@ mod tests {
 
     #[test]
     fn the_wallet_covers_at_most_the_total_and_never_a_negative_balance() {
-        let orders = [order("21.50", "1.08", "20.42", Some("1.60")), order("3.00", "0.15", "2.85", None)];
+        let orders = [order("21.50", Some("1.60")), order("3.00", None)];
         let rich = Totals::of(&orders, 10_000).unwrap();
-        assert_eq!((rich.total, rich.sales_fee, rich.payout, rich.tax), (2450, 123, 2327, 160));
+        assert_eq!((rich.total, rich.tax), (2450, 160));
         assert_eq!(rich.max_credit, 2450);
         assert_eq!(Totals::of(&orders, 1000).unwrap().max_credit, 1000);
         assert_eq!(Totals::of(&orders, -500).unwrap().max_credit, 0);
-        assert_eq!(Totals::of(&[order("21.505", "0", "0", None)], 0), None);
+        assert_eq!(Totals::of(&[order("21.505", None)], 0), None);
     }
 
     #[test]

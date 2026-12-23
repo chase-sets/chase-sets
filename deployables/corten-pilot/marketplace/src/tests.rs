@@ -18877,7 +18877,7 @@ async fn a_new_card_is_entered_in_the_payment_step_and_pay_now_waits_for_it() {
     assert!(html.contains(r#"name="confirmationTokenId" value="""#), "{html}");
     // Pay now is off until the fields are ready, in the form and in the bar.
     assert_eq!(html.matches(r#"data-commit="pay" disabled"#).count(), 2, "{html}");
-    assert!(text(&html).contains("Stripe can only load in the browser"), "the noscript note: {html}");
+    assert!(text(&html).contains("Entering payment details needs JavaScript."), "the noscript note: {html}");
 
     // Another method, or no Stripe key: no card entry, and Pay now is on.
     let (_, _, html) = pilot.send(get(&format!("{CHECKOUT_SCREEN}?paymentMethodCategory=bank-account"), Some("payer"))).await;
@@ -18978,11 +18978,15 @@ async fn orders_waiting_for_payment_go_to_the_payment_payments_recorded_or_hold_
 }
 
 #[tokio::test]
-async fn a_payment_confirmed_with_the_checkouts_card_says_the_provider_is_updating_it() {
+async fn a_payment_confirmed_with_the_checkouts_card_says_it_is_in_progress() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/account/payments/pay_deferred", Some("payer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Payment in progress The payment is being updated by the secure processor."), "{html}");
+    let page = text(&html);
+    assert!(page.contains("Payment in progress We are confirming this with Stripe. It can take a moment."), "{page}");
+    // The buyer has paid, so nothing asks them to: no step, no deadline, and a history that says so.
+    assert!(!html.contains("data-payment-entry") && !page.contains("Waiting for payment"), "{html}");
+    assert!(!page.contains("to keep this order"), "{page}");
     // The page reads the payment after Payments asked the provider for its status.
     let read = pilot
         .stand
@@ -19025,14 +19029,21 @@ async fn a_payment_waiting_for_the_buyer_mounts_stripe_and_watches_its_status() 
     assert!(elsewhere.contains("trusted-types corten;") || elsewhere.ends_with("trusted-types corten"), "{elsewhere}");
     assert!(headers["permissions-policy"].to_str().unwrap().contains("payment=()"), "elsewhere payment is denied");
     let page = text(&html);
-    assert!(page.contains("Secure Checkout Payment pay_1"), "{page}");
-    assert!(page.contains("Complete payment by deadline"), "the order's deadline: {page}");
     assert!(
-        page.contains("Wallet balance used $25.00 External payment $613.83 Marketplace Checkout Fee $18.83 Payment method card Processor stripe Payment Summary $638.83"),
+        page.contains("Secure Checkout Complete your payment Your order is waiting for payment. Payment pay_1"),
         "{page}"
     );
-    assert!(page.contains("Payment Status Ready for payment Your checkout is ready."), "{page}");
-    assert!(page.contains("Covers 1 purchase."), "{page}");
+    assert!(page.contains("Pay by ") && page.contains(" to keep this order."), "the order's deadline: {page}");
+    // The total and the fee in it, then how it is paid.
+    assert!(
+        page.contains(
+            "Total $638.83 Includes Marketplace Checkout Fee $18.83 Wallet balance $25.00 Card $613.83 Covers 1 purchase."
+        ),
+        "{page}"
+    );
+    assert!(page.contains("Payment history Payment started") && page.contains("Waiting for payment"), "{page}");
+    // The provider's own codes are for staff.
+    assert!(!page.contains("requires_payment_method") && !page.contains("Processor"), "{page}");
     assert!(page.contains("Purchase ord_pay"), "{page}");
     assert!(html.contains(r#"href="/account/purchases/ord_pay""#), "the pilot's purchase: {html}");
     assert!(!page.contains("Support Details"), "a buyer is not staff: {page}");
@@ -19041,7 +19052,7 @@ async fn a_payment_waiting_for_the_buyer_mounts_stripe_and_watches_its_status() 
     assert!(html.contains("pk_stand_in_1") && html.contains("pi_1_secret_abc"), "{html}");
     assert!(html.contains("collector@chasesets.test") && html.contains("60201"), "the billing details: {html}");
     assert_eq!(html.matches("data-payment-confirm").count(), 2, "{html}");
-    assert!(page.contains("Stripe can only load in the browser."), "{page}");
+    assert!(page.contains("Entering payment details needs JavaScript."), "{page}");
     // The watch over its status, and the step's status form, which Confirm sends for the runtime
     // to read the part (a script's markup string would be refused under Trusted Types).
     assert!(html.contains("/account/payments/pay_1/status?since=pending-confirmation&amp;until="), "{html}");
@@ -19080,7 +19091,8 @@ async fn the_status_part_waits_while_the_status_holds_and_redraws_the_page_once_
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(r#"id="payment-content""#), "{html}");
     let page = text(&html);
-    assert!(page.contains("Payment Status Paid") && page.contains("Provider captured payment"), "{page}");
+    assert!(page.contains("Payment complete We received your payment."), "{page}");
+    assert_eq!(page.matches("Payment received").count(), 1, "the provider's report is the history's last step: {page}");
     assert!(!html.contains("data-payment-confirm") && !html.contains("payment-watch"), "{html}");
     // Without a script, the page.
     let (status, headers, _) =
@@ -19102,10 +19114,14 @@ async fn a_closed_or_paid_payment_has_no_secure_step_and_staff_see_the_providers
     let (status, _, html) = pilot.send(get("/account/payments/pay_failed", Some("payer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Payment issue Your card was declined."), "the provider's words: {page}");
+    assert!(
+        page.contains("Your card was declined. Try again or use another payment method."),
+        "the provider's words, then what to do: {page}"
+    );
+    assert!(page.contains("Your payment did not go through Payment pay_failed"), "{page}");
     assert!(html.contains(r#"href="/account/payments/new?orderIds=ord_pay""#), "Retry payment: {html}");
     assert!(!html.contains("data-payment-confirm") && !html.contains("payment-watch"), "{html}");
-    assert!(!page.contains("Complete payment by deadline"), "{page}");
+    assert!(!page.contains("to keep this order"), "{page}");
     assert!(page.contains("Payment failed"), "the timeline's last step: {page}");
     // Staff see the provider's side, open for a failed payment.
     let (_, _, html) = pilot.send(get("/account/payments/pay_failed", Some("payment_staff"))).await;
@@ -19115,7 +19131,7 @@ async fn a_closed_or_paid_payment_has_no_secure_step_and_staff_see_the_providers
     // Paid: the timeline's capture.
     let (_, _, html) = pilot.send(get("/account/payments/pay_paid", Some("payer"))).await;
     let page = text(&html);
-    assert!(page.contains("Payment captured") && !html.contains("data-payment-confirm"), "{page}");
+    assert!(page.contains("Payment received") && !html.contains("data-payment-confirm"), "{page}");
     // An order with no email: Stripe needs one, so the step says so and mounts nothing.
     let (_, _, html) = pilot.send(get("/account/payments/pay_noemail", Some("payer"))).await;
     assert!(text(&html).contains("A buyer email address is required to confirm this payment."), "{html}");
@@ -19154,22 +19170,20 @@ async fn starting_a_payment_shows_the_orders_quote_and_wallet_and_continue_start
     let (status, _, html) = pilot.send(get("/account/payments/new?orderIds=ord_pay", Some("payer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Secure Checkout Start payment"), "{page}");
-    assert!(page.contains("Payment covers 1 purchase created by checkout."), "{page}");
-    // The summary: the orders' fees and payout, Payments' card quote, and the wallet.
+    assert!(page.contains("Secure Checkout Choose how to pay"), "{page}");
+    assert!(page.contains("This payment covers 1 purchase."), "{page}");
+    // The summary: what the total due is made of, and what of it the wallet pays.
     for shown in [
-        "Purchases 1",
-        "Marketplace Sales Fee $31.00",
-        "Seller payout $589.00",
-        "Sales tax $0.00",
-        "Marketplace Checkout Fee $18.83",
-        "Available balance 25.00 USD",
-        "Wallet credit applied $0.00",
-        "Card charge $638.83",
-        "Total due $638.83",
-        "Seller evidence at acceptance Charizard Base Set",
+        "Purchases $620.00 Marketplace Checkout Fee $18.83 Total due $638.83",
+        "Total due $638.83 Wallet credit applied $0.00 Card charge $638.83",
+        "Available balance $25.00.",
+        "Photos from the seller Charizard Base Set",
     ] {
         assert!(page.contains(shown), "{shown}: {page}");
+    }
+    // What the seller pays and earns is the seller's, and no tax is no row.
+    for absent in ["Seller payout", "Marketplace Sales Fee", "sales tax"] {
+        assert!(!page.contains(absent), "{absent}: {page}");
     }
     assert!(
         html.contains(r#"src="https://img.test/ph_1-d.webp""#) && html.contains(r#"alt="Charizard Base Set evidence""#),
@@ -19177,17 +19191,17 @@ async fn starting_a_payment_shows_the_orders_quote_and_wallet_and_continue_start
     );
     // Every method's quote.
     assert!(
-        page.contains("Bank account $6.20 Marketplace Checkout Fee $12.63 reduction from card Final payment: $626.20"),
+        page.contains("Bank account $6.20 Marketplace Checkout Fee $12.63 less than card Total: $626.20"),
         "{page}"
     );
-    assert!(page.contains("Card $18.83 Marketplace Checkout Fee Base card checkout fee Final payment: $638.83"), "{page}");
+    assert!(page.contains("Card $18.83 Marketplace Checkout Fee Total: $638.83"), "{page}");
     // The form. Payments withholds the wallet until the terms are accepted, so the page says so
     // and offers no wallet balance (the terms' part is `a_buyer_whose_wallet_awaits_the_terms_..`).
     assert!(html.contains(r#"<form id="#) && html.contains(r#"method="post" action="/account/payments/new""#), "{html}");
     assert!(page.contains("Accept the current Terms of Service to use wallet balance as payment."), "{page}");
     assert!(html.contains(r#"<option value="max" disabled>Use up to $0.00</option>"#), "{html}");
-    assert!(html.contains(r#"<option value="platform-credit" disabled>Platform credit only</option>"#), "{html}");
-    assert!(page.contains("Continue without wallet balance to pay the quoted external charge."), "{page}");
+    assert!(html.contains(r#"<option value="platform-credit" disabled>Wallet balance only</option>"#), "{html}");
+    assert!(page.contains("You can continue without your wallet and pay the full amount by card or bank account."), "{page}");
     // The phone's bar submits the same form.
     assert!(
         html.contains(r#"<button type="submit" class="#) && html.matches("Continue to payment</button>").count() == 2,
@@ -19333,7 +19347,7 @@ async fn a_buyer_who_has_accepted_the_terms_is_offered_no_terms_action() {
     }
     assert!(!html.contains(r#"name="intent""#), "{html}");
     assert!(html.contains(r#"<option value="max" selected>Use up to $25.00</option>"#), "{html}");
-    assert!(page.contains("Using the maximum leaves $613.83 for secure external payment."), "{page}");
+    assert!(page.contains("Using the most you can leaves $613.83 to pay by card or bank account."), "{page}");
     assert_eq!(terms_accepts(&pilot), 0);
 }
 
@@ -19342,7 +19356,8 @@ async fn a_buyer_who_has_accepted_the_terms_is_offered_no_terms_action() {
 fn wallet_choices(html: &str) -> (bool, bool, bool, bool) {
     let max_off = html.contains(r#"<option value="max" disabled>"#);
     let custom_off = html.contains(r#"<option value="custom" disabled>"#);
-    let input_off = html.contains(r#"inputmode="decimal" disabled aria-describedby="start-custom-says""#);
+    // The amount's field is drawn only for a wallet that may pay.
+    let input_off = !html.contains(r#"name="requested_balance_credit_amount""#);
     let credit_only_off = html.contains(r#"<option value="platform-credit" disabled>"#);
     (max_off, custom_off, input_off, credit_only_off)
 }
@@ -19353,23 +19368,23 @@ async fn shows_withheld_wallet_credit_and_the_authoritative_charge_before_paymen
     // Balances below, at a tenth of and far above the $638.83 total: Payments applies none of any
     // while it withholds the wallet, so the page says so and quotes the whole charge.
     for (session, balance, asked) in
-        [("withheld_small", "26.83", "26.83"), ("withheld_ten", "10.00", "10.00"), ("withheld_rich", "99999.00", "638.83")]
+        [("withheld_small", "26.83", "26.83"), ("withheld_ten", "10.00", "10.00"), ("withheld_rich", "99,999.00", "638.83")]
     {
         let (status, _, html) = pilot.send(get("/account/payments/new?orderIds=ord_pay", Some(session))).await;
         assert_eq!(status, StatusCode::OK, "{session}: {html}");
         let page = text(&html);
         for shown in [
-            format!("Available balance {balance} USD"),
+            format!("Available balance ${balance}."),
             "Wallet credit applied $0.00".to_owned(),
             "Card charge $638.83".to_owned(),
             "Total due $638.83".to_owned(),
             "Accept the current Terms of Service to use wallet balance as payment.".to_owned(),
-            "Continue without wallet balance to pay the quoted external charge.".to_owned(),
+            "You can continue without your wallet and pay the full amount by card or bank account.".to_owned(),
         ] {
             assert!(page.contains(&shown), "{session}: {shown}: {page}");
         }
         // No remainder is promised from a balance Payments will not apply.
-        assert!(!page.contains("Using the maximum leaves"), "{session}: {page}");
+        assert!(!page.contains("Using the most you can"), "{session}: {page}");
         assert!(!page.contains(&format!("Use up to ${balance}")), "{session}: {page}");
         assert_eq!(wallet_choices(&html), (true, true, true, true), "{session}: {html}");
         assert!(html.contains(r#"<option value="none" selected>"#), "{session}: {html}");
@@ -19442,7 +19457,7 @@ async fn a_wallet_request_payments_withholds_for_another_reason_starts_nothing_u
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{form}: {html}");
         let page = text(&html);
         assert!(page.contains("Wallet credit is on hold while a review completes."), "{form}: {page}");
-        assert!(page.contains("Continue without wallet balance to pay the quoted external charge."), "{form}: {page}");
+        assert!(page.contains("You can continue without your wallet and pay the full amount by card or bank account."), "{form}: {page}");
         assert!(page.contains("Wallet credit applied $0.00") && page.contains("Card charge $638.83"), "{form}: {page}");
         assert!(!page.contains("Accept the current Terms of Service"), "{form}: {page}");
         assert_eq!(wallet_choices(&html), (true, true, true, true), "{form}: {html}");
@@ -19469,11 +19484,11 @@ async fn preserves_eligible_and_no_wallet_payment_paths() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     for shown in [
-        "Available balance 99999.00 USD",
+        "Available balance $99,999.00.",
         "Wallet credit applied $638.83",
         "Card charge $0.00",
         "Total due $638.83",
-        "Using the maximum leaves $0.00 for secure external payment.",
+        "Your wallet covers the full amount.",
     ] {
         assert!(page.contains(shown), "{shown}: {page}");
     }
@@ -19495,31 +19510,31 @@ async fn preserves_eligible_and_no_wallet_payment_paths() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     for shown in [
-        "Available balance 99999.00 USD",
+        "Available balance $99,999.00.",
         "Wallet credit applied $500.00",
         "Card charge $138.83",
-        "Using the maximum leaves $138.83 for secure external payment.",
+        "Using the most you can leaves $138.83 to pay by card or bank account.",
     ] {
         assert!(page.contains(shown), "{shown}: {page}");
     }
     assert!(html.contains(r#"<option value="max" selected>Use up to $500.00</option>"#), "{html}");
     assert_eq!(wallet_choices(&html), (false, false, false, true), "{html}");
 
-    // Nothing in the wallet, and a wallet that cannot be read: no wallet to use and no Terms
-    // reason Payments did not give.
-    for (session, balance) in [("wallet_empty", Some("Available balance 0.00 USD")), ("wallet_unread", None)] {
+    // Nothing in the wallet, and a wallet that cannot be read: one line says there is no wallet to
+    // use, with no choices the buyer cannot make and no Terms reason Payments did not give.
+    for session in ["wallet_empty", "wallet_unread"] {
         let (status, _, html) = pilot.send(get("/account/payments/new?orderIds=ord_pay", Some(session))).await;
         assert_eq!(status, StatusCode::OK, "{session}: {html}");
         let page = text(&html);
         assert!(page.contains("No wallet balance is available for this checkout."), "{session}: {page}");
-        assert!(page.contains("Wallet credit applied $0.00") && page.contains("Card charge $638.83"), "{session}: {page}");
-        assert_eq!(balance.is_some_and(|b| page.contains(b)), balance.is_some(), "{session}: {page}");
-        assert!(!page.contains("Available balance") || balance.is_some(), "{session}: {page}");
-        for absent in ["Accept the current Terms of Service", "Wallet balance is not available", "Using the maximum leaves"] {
+        assert!(page.contains("Total due $638.83"), "{session}: {page}");
+        assert!(!page.contains("Wallet credit applied") && !page.contains("Available balance"), "{session}: {page}");
+        for absent in ["Accept the current Terms of Service", "Wallet balance is not available", "Using the most you can"] {
             assert!(!page.contains(absent), "{session}: {absent}: {page}");
         }
-        assert!(html.contains(r#"<option value="none" selected>"#), "{session}: {html}");
-        assert_eq!(wallet_choices(&html), (true, true, true, true), "{session}: {html}");
+        for absent in ["balance_credit_mode", "requested_balance_credit_amount", "platform-credit\""] {
+            assert!(!html.contains(absent), "{session}: {absent}: {html}");
+        }
     }
 
     // A quote whose wallet credit is not money is not drawn and starts nothing.
@@ -19626,7 +19641,8 @@ async fn starting_a_payment_needs_orders_and_orders_manage() {
     // Orders the account does not have.
     let (status, _, html) = pilot.send(get("/account/payments/new?orderIds=ord_gone", Some("payer"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{html}");
-    assert!(text(&html).contains("Purchase not found."), "{html}");
+    assert!(text(&html).contains("Purchase not found. "), "{html}");
+    assert!(text(&html).contains("It may belong to another account."), "{html}");
     // Seeing payments is not enough to start one. Rather than a bare Forbidden, the buyer goes back
     // to the purchase, which says this account cannot pay.
     let location = |headers: &HeaderMap| headers[header::LOCATION].to_str().unwrap().to_owned();
