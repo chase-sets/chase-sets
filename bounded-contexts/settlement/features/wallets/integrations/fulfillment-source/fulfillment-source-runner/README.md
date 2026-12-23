@@ -68,14 +68,19 @@ One race ends better here. When another command moves the wallet's stream betwee
 the read and the append, this runner rolls the page back and decides the fact again
 in the same pass, up to the shared runner's limit.
 
-A staging proof credit in a wallet's history is accepted as it stands. It moves no
-balance that a label reads.
+A staging proof credit's receipt in a wallet's history is not checked here. The
+incumbent validates it on every fold, so a receipt that no longer matches its
+constants would quarantine that seller's labels there while this runner posts them.
+Settlement validates a receipt before it stores one, and only staging has them. Hand
+this group back before changing those constants.
 
 These throws quarantine the shipment on both sides and matter to an operator: a
 label whose shipment has no row, a refund for a label nobody recorded, a refund
 without its time, a refund status that contradicts the recorded one, and a refund
-that Settlement cannot match to its own entry. A debit whose wallet holds another
-currency is not one of them: the label is refused and marked for review.
+that Settlement cannot match to its own entry. A label in another currency than its
+seller's wallet is not one of them: it is refused and marked for review. A label in
+the currency of a wallet that does not hold US dollars is one, and Settlement opens no
+such wallet.
 
 ## Replay
 
