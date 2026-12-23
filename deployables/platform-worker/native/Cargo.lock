@@ -1845,6 +1845,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-native-fresh-policy-window"
+version = "0.1.0"
+dependencies = [
+ "time",
+]
+
+[[package]]
 name = "chase-sets-notification-source-facts-runner"
 version = "0.1.0"
 dependencies = [
@@ -2300,6 +2307,7 @@ dependencies = [
  "chase-sets-pricing-inventory-input-runner",
  "chase-sets-pricing-market-estimate-runner",
  "chase-sets-pricing-market-input-runner",
+ "chase-sets-pricing-market-rollups-runner",
  "chase-sets-pricing-market-trades-runner",
  "chase-sets-pricing-order-input-runner",
  "chase-sets-pricing-recommendation-runner",
@@ -2318,6 +2326,7 @@ dependencies = [
  "chase-sets-settlement-account-risk-runner",
  "chase-sets-settlement-coverage-command-runner",
  "chase-sets-settlement-fulfillment-source-runner",
+ "chase-sets-settlement-payment-source-runner",
  "chase-sets-settlement-payout-email-runner",
  "chase-sets-settlement-payout-hold-migration-runner",
  "chase-sets-settlement-payout-readiness-runner",
@@ -2325,6 +2334,7 @@ dependencies = [
  "chase-sets-settlement-protection-coverage-runner",
  "chase-sets-settlement-support-hold-facts-runner",
  "chase-sets-settlement-support-hold-runner",
+ "chase-sets-settlement-wallet-sweeps-runner",
  "chase-sets-support-affected-line-amount-runner",
  "chase-sets-support-cleanup-locator-runner",
  "chase-sets-support-hold-collision-runner",
@@ -2420,6 +2430,17 @@ name = "chase-sets-pricing-market-input-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-pricing-market-rollups-runner"
+version = "0.1.0"
+dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
  "tokio",
@@ -2645,6 +2666,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-settlement-clearance-window"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-native-fresh-policy-window",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-settlement-coverage-command-runner"
 version = "0.1.0"
 dependencies = [
@@ -2664,6 +2693,19 @@ dependencies = [
  "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-settlement-payment-source-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-account-risk-runner",
+ "chase-sets-settlement-coverage-command-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "serde_json",
+ "tokio",
  "url",
 ]
 
@@ -2745,6 +2787,18 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-settlement-wallet-sweeps-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-clearance-window",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "serde_json",
+ "tokio",
  "url",
 ]
 

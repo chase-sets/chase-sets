@@ -38,6 +38,26 @@ describe("a first import's reads", () => {
     expect(waits).toEqual([]);
   });
 
+  // Issue: https://github.com/chase-sets/chase-sets/issues/13508
+  it("sends a day's order updates one after another, each after the platform's pause", async () => {
+    const waits: number[] = [];
+    let waiting = 3;
+    const coordinate = vi.fn(
+      async (): Promise<CoordinatorResult> =>
+        waiting-- > 0 ? { outcome: "ok", waitingForWindow: true, resumeAfterMs: 10_500 } : nothingDue,
+    );
+    const f = backgroundFixture("paired-idle", { coordinate }, undefined, {
+      wait: async (ms) => {
+        waits.push(ms);
+      },
+    });
+    await f.alarm("connector-work");
+    await vi.waitFor(() => expect(coordinate).toHaveBeenCalledTimes(4));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(coordinate).toHaveBeenCalledTimes(4);
+    expect(waits).toEqual([10_500, 10_500, 10_500]);
+  });
+
   it("stops as soon as the seller pauses it", async () => {
     const paused = deferred<void>();
     const coordinate = vi.fn(async (): Promise<CoordinatorResult> => answered);

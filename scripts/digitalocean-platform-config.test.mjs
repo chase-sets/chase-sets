@@ -1708,7 +1708,8 @@ describe("production Catalog integration deploy preflight (#8072)", () => {
   const cortenPilots = ["admin", "marketplace", "public"];
 
   // Executes the real step body in a scratch root holding a copy of the shipped runtime values,
-  // with every other production requirement satisfied by synthetic values.
+  // with every other production requirement satisfied by synthetic values. The git stand-in serves
+  // the working tree's checker, and only for the workflow commit the step must name.
   function runCatalogPreflight(overrides = {}, controlPlaneMode, optionalVariables = {}) {
     const root = mkdtempSync(join(tmpdir(), "catalog-integration-preflight-"));
     try {
@@ -1720,6 +1721,10 @@ describe("production Catalog integration deploy preflight (#8072)", () => {
       writeFileSync(join(root, "infrastructure/helm/platform/runtime-values.json"), JSON.stringify(runtimeValues));
       const env = {
         ...process.env,
+        GITHUB_SHA: "c".repeat(40),
+        GITHUB_WORKSPACE: root.replaceAll("\\", "/"),
+        RUNNER_TEMP: "runner-temp",
+        CHECKER_SOURCE: resolve(".").replaceAll("\\", "/"),
         ...Object.fromEntries(
           [
             "AWS_ACCESS_KEY_ID",
@@ -1750,7 +1755,14 @@ describe("production Catalog integration deploy preflight (#8072)", () => {
         ...overrides,
       };
       const result = spawnSync(operatorBash, ["-s"], {
-        input: jobStep("Validate production configuration").run,
+        input: [
+          "git() {",
+          '  [ "$1" = archive ] && [ "$2" = "$GITHUB_SHA" ] || return 97',
+          "  shift 2",
+          '  (cd "$CHECKER_SOURCE" && tar -cf - "$@")',
+          "}",
+          jobStep("Validate production configuration").run,
+        ].join("\n"),
         cwd: root,
         env,
         encoding: "utf8",
@@ -1884,7 +1896,9 @@ describe("production Catalog integration deploy preflight (#8072)", () => {
     // Preserved, not rebuilt: the production environment's provider secrets reach the API and worker
     // runtime Secret through the same step as Stripe and EasyPost.
     const secretStep = jobStep("Apply production Kubernetes runtime secrets").run;
-    expect(jobStep("Validate production configuration").run).not.toContain("TCGPLAYER_AUTOMATION_TCG_AUTH_COOKIE");
+    expect(readFileSync(resolve("scripts/deployment-configuration.mjs"), "utf8")).not.toContain(
+      "TCGPLAYER_AUTOMATION_TCG_AUTH_COOKIE",
+    );
     expect(secretStep).not.toContain("TCGPLAYER_AUTOMATION_TCG_AUTH_COOKIE");
     for (const [name, envName] of [
       ...providerCredentials,
@@ -5247,12 +5261,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(dbProfileJob).toContain("name: bootstrap-db-evidence-${{ github.run_id }}-${{ github.run_attempt }}");
     expect(dbProfileJob).toContain("path: deployables/platform-api/artifacts/bootstrap-db-evidence");
     expect(dbProfileJob).toContain("if-no-files-found: error");
-    expect(dbProfileJob).toContain(
-      "DB_WORKSPACE_CONCURRENCY: ${{ matrix.db-workspace-group == 'other' && '3' || '2' }}",
-    );
-    expect(dbProfileJob).toContain(
-      'run: node ./scripts/run-workspaces.mjs "test:db*" --concurrency="$DB_WORKSPACE_CONCURRENCY" --workspace-list="${{ needs[\'change-scope\'].outputs.affected_workspaces }}" --db-workspace-group=${{ matrix.db-workspace-group }} --command-timeout-ms=${{ matrix.db-workspace-group == \'api\' && 600000 || 900000 }}',
-    );
+    expect(dbProfileJob).toContain("DB_WORKSPACE_CONCURRENCY: ${{ matrix.db-workspace-group == 'api' && '2' || '3' }}");
     expect(readFileSync(resolve("package.json"), "utf8")).toContain(
       '"verify:test-db": "node ./scripts/db-test-preflight.mjs && node ./scripts/run-workspaces.mjs \\"test:db*\\" --concurrency=2"',
     );
@@ -5363,14 +5372,53 @@ cat "$GITHUB_OUTPUT"`,
     }
   });
 
-  it("requires both isolated DB cells and any selected parity cell before aggregation or preview", () => {
+  it("runs API and both shards of the other DB workspaces, and refuses an unknown matrix group", () => {
+    const job = parse(platformPrWorkflow).jobs["db-tests"];
+    const step = job.steps.find((candidate) => candidate.name === "Run DB-profile tests");
+    expect(step.env).toEqual({
+      AFFECTED_WORKSPACES: "${{ needs['change-scope'].outputs.affected_workspaces }}",
+      DB_WORKSPACE_GROUP: "${{ matrix.db-workspace-group }}",
+    });
+    const run = (group) =>
+      spawnSync(operatorBash, ["-c", `node() { printf '%s\\n' "$@"; }\n${step.run}`], {
+        env: {
+          ...process.env,
+          AFFECTED_WORKSPACES: "@chase-sets/a,@chase-sets/b",
+          DB_WORKSPACE_CONCURRENCY: "3",
+          DB_WORKSPACE_GROUP: group,
+        },
+        encoding: "utf8",
+      });
+    for (const [group, selection] of [
+      ["api", ["--db-workspace-group=api", "--command-timeout-ms=600000"]],
+      ["other-1", ["--db-workspace-group=other", "--shard=1/2", "--command-timeout-ms=900000"]],
+      ["other-2", ["--db-workspace-group=other", "--shard=2/2", "--command-timeout-ms=900000"]],
+    ]) {
+      const result = run(group);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout.trim().split(/\r?\n/)).toEqual([
+        "./scripts/run-workspaces.mjs",
+        "test:db*",
+        "--concurrency=3",
+        "--workspace-list=@chase-sets/a,@chase-sets/b",
+        ...selection,
+      ]);
+    }
+    for (const group of ["", "other", "other-3", "discovery-parity"]) {
+      const result = run(group);
+      expect(result.status, group).toBe(1);
+      expect(result.stdout, group).toBe("");
+    }
+  });
+
+  it("requires every isolated DB cell and any selected parity cell before aggregation or preview", () => {
     const job = parse(platformPrWorkflow).jobs["db-tests"];
     expect(job.name).toBe("DB Profile Tests (${{ matrix.db-workspace-group }})");
     expect(job.strategy).toEqual({
       "fail-fast": false,
       matrix: {
         "db-workspace-group":
-          '${{ fromJSON(needs[\'change-scope\'].outputs.discovery_parity == \'false\' && \'["api","other"]\' || \'["api","other","discovery-parity"]\') }}',
+          '${{ fromJSON(needs[\'change-scope\'].outputs.discovery_parity == \'false\' && \'["api","other-1","other-2"]\' || \'["api","other-1","other-2","discovery-parity"]\') }}',
       },
     });
     expect(job["continue-on-error"]).toBeUndefined();
@@ -7485,11 +7533,9 @@ cat "$GITHUB_OUTPUT"`,
     // Staging's marketplace host is served by the Corten marketplace, so its smoke loads the payout setup page.
     expect(stagingMoneySmokeStep).not.toContain("STRIPE_MONEY_SMOKE_MARKETPLACE_WEB");
 
-    expect(platformProductionWorkflow).toContain("Staging requires dedicated Stripe test-mode keys");
     expect(platformProductionWorkflow).not.toContain("STAGING_STRIPE_WEBHOOK_DELIVERY_EVIDENCE_REFERENCE");
     expect(platformProductionWorkflow).not.toContain("STAGING_STRIPE_PAYMENT_WEBHOOK_DELIVERY_EVENT_ID");
     expect(platformProductionWorkflow).not.toContain("STAGING_STRIPE_CONNECT_WEBHOOK_DELIVERY_EVENT_ID");
-    expect(platformPrWorkflow).toContain("Preview deployments require Stripe test-mode keys.");
     expect(previewMoneySmokeStep).toContain("SMOKE_REGISTER_SELLER");
     // The Kubernetes preview job no longer exports TF_VAR_platform_admin_* at
     // job scope, so the money smoke reads admin credentials straight from

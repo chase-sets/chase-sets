@@ -452,34 +452,5 @@ pub fn summary(
 /// `rate`: `(numerator / denominator).toFixed(4)` when the denominator is
 /// positive, else null.
 pub fn rate(numerator: i32, denominator: i32) -> Option<String> {
-    (denominator > 0).then(|| to_fixed_4(f64::from(numerator) / f64::from(denominator)))
-}
-
-/// `Number.prototype.toFixed(4)` of a finite non-negative double below 1e21:
-/// the integer n nearest to x * 10^4 on the double's exact value, the larger
-/// on a tie, written with four fraction digits.
-pub fn to_fixed_4(x: f64) -> String {
-    debug_assert!((0.0..1e21).contains(&x));
-    let bits = x.to_bits();
-    let exponent = ((bits >> 52) & 0x7ff) as i32;
-    let fraction = bits & ((1 << 52) - 1);
-    // x = mantissa * 2^shift exactly.
-    let (mantissa, shift) = if exponent == 0 {
-        (u128::from(fraction), -1074)
-    } else {
-        (u128::from(fraction | (1 << 52)), exponent - 1075)
-    };
-    let scaled = mantissa * 10_000;
-    let n = if shift >= 0 {
-        scaled << shift
-    } else if -shift >= 120 {
-        // Below 2^-67: nowhere near half of 10^-4.
-        0
-    } else {
-        let s = (-shift) as u32;
-        let q = scaled >> s;
-        let r = scaled - (q << s);
-        if r >= 1u128 << (s - 1) { q + 1 } else { q }
-    };
-    format!("{}.{:04}", n / 10_000, n % 10_000)
+    (denominator > 0).then(|| js::to_fixed_4(f64::from(numerator) / f64::from(denominator)))
 }
