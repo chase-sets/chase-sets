@@ -1,0 +1,745 @@
+use crate::compose::{
+    self, Buffer, Composed, Connection, EBAY, Facts, Listing, Quantity, Reference, Settings, Stock,
+};
+use crate::link::{self, Link};
+use crate::policy::{self, Candidate};
+use crate::run::{self, LIMIT, Run, Scope};
+use crate::shape::normal;
+use crate::{
+    CATALOG, CATALOG_ORDER, CHANNELS, CHANNELS_ORDER, INVENTORY, INVENTORY_ORDER, MARKETPLACE,
+    MARKETPLACE_ORDER, Stop, Work, allocation, id, outbound, work,
+};
+pub use chase_sets_projection_runner::postgres::{
+    BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Error, GroupApplied, GroupRecovered,
+    GroupRecovery, MemberPass, Request, Retried, STREAM_ID_LIMIT, StillBlocked,
+};
+use chase_sets_projection_runner::{
+    Fact, Replay,
+    postgres::{
+        self, Handler, Projection,
+        append::{Context, Decided},
+    },
+    recovery::Reset,
+};
+use chrono::{DateTime, Datelike, Utc};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio_postgres::{
+    Row, Statement,
+    types::{FromSql, ToSql},
+};
+
+// The statements keep the incumbent's text; the tests compare them with it.
+pub(crate) const LISTING_CONNECTIONS: &str = "SELECT connection.connection_id FROM channels_connection_facts AS connection
+       JOIN channels_listing_publication_facts AS listing ON listing.account_id=connection.account_id
+       WHERE listing.listing_id=$1 ORDER BY connection.connection_id";
+pub(crate) const ACCOUNT_CONNECTIONS: &str =
+    "SELECT connection_id FROM channels_connection_facts WHERE account_id=$1 ORDER BY connection_id";
+pub(crate) const CATALOG_ITEM_CONNECTIONS: &str = "SELECT DISTINCT connection.connection_id FROM channels_connection_facts AS connection
+       JOIN channels_listing_publication_facts AS listing ON listing.account_id=connection.account_id
+       WHERE listing.catalog_item_id=$1 ORDER BY connection.connection_id";
+pub(crate) const INVENTORY_ITEM_CONNECTIONS: &str = "SELECT DISTINCT connection.connection_id FROM channels_connection_facts AS connection
+     JOIN channels_listing_publication_facts AS listing ON listing.account_id=connection.account_id
+     WHERE listing.inventory_item_id=$1 ORDER BY connection.connection_id";
+pub(crate) const HOLD_ITEM: &str =
+    "SELECT item_id FROM channels_inventory_hold_facts WHERE hold_id=$1";
+pub(crate) const ALLOCATION: &str = "INSERT INTO channels_inventory_allocation_facts
+       (item_id,account_id,mode,partitions,updated_at,allocation_stream_version)
+     VALUES ($1,$2,$3,$4::jsonb,$5,$6)
+     ON CONFLICT (item_id) DO UPDATE SET
+       account_id=EXCLUDED.account_id, mode=EXCLUDED.mode, partitions=EXCLUDED.partitions,
+       updated_at=EXCLUDED.updated_at, allocation_stream_version=EXCLUDED.allocation_stream_version
+     WHERE channels_inventory_allocation_facts.allocation_stream_version < EXCLUDED.allocation_stream_version";
+pub(crate) const COLLISION: &str = "SELECT connection_id,listing_id FROM channels_channel_listing_links WHERE channel_listing_id=$1";
+pub(crate) const CONNECTION: &str = "SELECT connection_id,account_id,provider_key,environment,status FROM channels_connection_facts WHERE connection_id=$1";
+pub(crate) const SETTINGS: &str = "SELECT title_prefix,title_suffix,description_footer,category_allowlist,excluded_listing_ids,publish_quantity_cap,
+            low_stock_withhold_units,price_increase_percent
+      FROM channels_connection_publication_settings WHERE connection_id=$1";
+pub(crate) const LISTING: &str = "SELECT listing.*,COALESCE(availability.status,'available') AS seller_availability_status
+     FROM channels_listing_publication_facts AS listing
+     LEFT JOIN channels_seller_availability_facts AS availability ON availability.account_id=listing.account_id
+     WHERE listing.listing_id=$1 AND listing.account_id=$2";
+pub(crate) const QUANTITY: &str = "SELECT listing.quantity_cap, item.total_quantity, settings.publish_quantity_cap, settings.low_stock_withhold_units,
+            allocation.mode AS allocation_mode, allocation.partitions AS allocation_partitions,
+            COALESCE(SUM(hold.quantity) FILTER (WHERE hold.status='active'),0) AS held_quantity
+     FROM channels_listing_publication_facts AS listing
+     LEFT JOIN channels_inventory_item_facts AS item ON item.item_id=listing.inventory_item_id
+     LEFT JOIN channels_inventory_hold_facts AS hold ON hold.item_id=item.item_id
+     LEFT JOIN channels_inventory_allocation_facts AS allocation
+       ON allocation.item_id=listing.inventory_item_id AND allocation.account_id=listing.account_id
+     LEFT JOIN channels_connection_publication_settings AS settings ON settings.connection_id=$2
+     WHERE listing.listing_id=$1
+     GROUP BY listing.quantity_cap,item.total_quantity,allocation.mode,allocation.partitions,
+              settings.publish_quantity_cap,settings.low_stock_withhold_units";
+pub(crate) const CATEGORIES: &str = "SELECT category_id FROM channels_catalog_item_category_facts WHERE catalog_item_id=$1 AND assigned=true ORDER BY category_id";
+pub(crate) const REFERENCE: &str = "SELECT provider_key,external_key FROM channels_external_catalog_item_reference_facts
+     WHERE provider_key=$1 AND catalog_item_id=$2 AND link_state='linked' ORDER BY external_key LIMIT 2";
+/// `ebayPublicationScope`.
+pub(crate) const SCOPE: &str = "SELECT 1 FROM channels_ebay_seller_bindings b
+      JOIN channels_ebay_seller_setup s ON s.connection_id=b.current_connection_id AND s.account_id=b.account_id
+      JOIN event_store_streams h ON h.stream_id='channels.ebay-listing-scan-' || b.binding_id
+      JOIN event_store_events e ON e.stream_id=h.stream_id AND e.stream_version=h.current_version
+      JOIN channels_listing_publication_facts l ON l.account_id=b.account_id AND l.listing_id=$3
+     WHERE b.account_id=$1 AND b.current_connection_id=$2
+       AND e.event_type='channels.ebay-listing-scan.completed' AND e.for_account_id=b.account_id
+       AND e.payload->>'connectionId'=b.current_connection_id AND e.payload->>'bindingId'=b.binding_id
+       AND e.payload->>'setupGeneration'=s.setup_generation::text
+       AND NOT EXISTS (SELECT 1 FROM channels_ebay_listing_checks c WHERE c.binding_id=b.binding_id
+         AND c.connection_id=b.current_connection_id AND c.account_id=b.account_id AND c.state<>'complete')
+       AND NOT (e.payload->'heldItems' ? l.inventory_item_id)
+       AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(e.payload->'assigned') a
+         WHERE a->>'inventoryItemId'=l.inventory_item_id AND
+          (a->>'listingId'<>l.listing_id OR a->>'managed' IS DISTINCT FROM 'true' OR a->>'connectionId' IS DISTINCT FROM b.current_connection_id))
+       AND ((e.payload->>'unidentified'='false' AND e.payload->>'legacy'='complete') OR EXISTS (
+         SELECT 1 FROM jsonb_array_elements(e.payload->'assigned') a
+          WHERE a->>'listingId'=l.listing_id AND a->>'managed'='true' AND a->>'connectionId'=b.current_connection_id))
+       AND NOT EXISTS (SELECT 1 FROM channels_external_product_reference_facts r
+         WHERE r.provider_key='ebay' AND r.link_state='linked' AND r.catalog_item_id=l.catalog_item_id
+           AND r.selected_option_key=l.selected_option_key AND e.payload->'heldProducts' ? r.external_key)";
+pub(crate) const AFFECTED: &str = "SELECT listing.listing_id FROM channels_listing_publication_facts AS listing
+     JOIN channels_connection_facts AS connection ON connection.connection_id=$1 AND connection.account_id=listing.account_id
+     WHERE ($2='connection' AND connection.connection_id=$3 OR $2='account' AND listing.account_id=$3
+       OR $2='catalog-item' AND listing.catalog_item_id=$3 OR $2='inventory-item' AND listing.inventory_item_id=$3)
+       AND ($4::text IS NULL OR listing.listing_id>$4)
+     ORDER BY listing.listing_id LIMIT $5";
+pub(crate) const AFFECTED_COUNT: &str = "SELECT COUNT(*) AS total FROM channels_listing_publication_facts AS listing
+     JOIN channels_connection_facts AS connection ON connection.connection_id=$1 AND connection.account_id=listing.account_id
+     WHERE ($2='connection' AND connection.connection_id=$3 OR $2='account' AND listing.account_id=$3
+       OR $2='catalog-item' AND listing.catalog_item_id=$3 OR $2='inventory-item' AND listing.inventory_item_id=$3)";
+pub(crate) const LANE: &str = "INSERT INTO channel_outbound_lanes (connection_id, channel_listing_id)
+           VALUES ($1, $2)
+           ON CONFLICT (connection_id, channel_listing_id) DO NOTHING";
+pub(crate) const LANE_LOCK: &str = "SELECT revision FROM channel_outbound_lanes
+           WHERE connection_id = $1 AND channel_listing_id = $2
+           FOR UPDATE";
+pub(crate) const OPERATIONS: &str =
+    "SELECT operation_id, operation_origin, status, revision, source_desired_state_sequence
+           FROM channel_outbound_operations
+           WHERE connection_id = $1 AND channel_listing_id = $2
+           ORDER BY source_desired_state_sequence DESC
+           FOR UPDATE";
+pub(crate) const SUPERSEDE: &str = "WITH candidates AS (
+             SELECT * FROM jsonb_to_recordset($1::jsonb) AS candidate(operation_id text,revision bigint)
+           )
+           UPDATE channel_outbound_operations AS operation
+           SET status='failed',revision=operation.revision+1,
+               terminal_reason='superseded-by-newer-desired-state',terminal_at=$2
+           FROM candidates AS candidate
+           WHERE operation.operation_id=candidate.operation_id AND operation.revision=candidate.revision
+             AND operation.status='pending' AND operation.operation_origin<>'desired-state'";
+// The incumbent returns the row the next two write, which the reaction drops.
+pub(crate) const REPLACE: &str = "UPDATE channel_outbound_operations
+               SET operation_id = $1, listing_id = $2, operation_kind = $3, operation_origin = 'desired-state', listing_revision = $4,
+                   source_desired_state_sequence = $5, payload = $6::jsonb, payload_digest = $7,
+                   revision = revision + 1, attempt_id = NULL, claimant_kind = NULL,
+                   claim_owner_id = NULL, reservation_id = NULL, claimed_until = NULL,
+                   next_attempt_at = $8, last_rejection_code = NULL, terminal_reason = NULL,
+                   link_write_state = 'pending', source_event_id = $9, source_stream_id = $10,
+                   source_stream_version = $11, source_global_position = $12,
+                   source_desired_state_hash = $13, source_occurred_at = $14, enqueued_at = $8,
+                   first_claimed_at = NULL, terminal_at = NULL, attempt_count = 0, staged_hold_count = 0
+               WHERE operation_id = $15 AND status = 'pending' AND revision = $16";
+pub(crate) const ENQUEUE: &str = "INSERT INTO channel_outbound_operations (
+                 operation_id, connection_id, channel_listing_id, listing_id, operation_kind, operation_origin,
+                 listing_revision, source_desired_state_sequence, payload, payload_digest,
+                 status, revision, next_attempt_at, source_event_id, source_stream_id,
+                 source_stream_version, source_global_position, source_desired_state_hash,
+                 source_occurred_at, enqueued_at
+               ) VALUES ($1,$2,$3,$4,$5,'desired-state',$6,$7,$8::jsonb,$9,'pending',1,$10,$11,$12,$13,$14,$15,$16,$10)";
+
+/// Marketplace, Catalog, Inventory, then Channels under the group lease, each
+/// from its own source endpoint. None means contention. The result is returned
+/// only once the drain and the lease release are confirmed.
+pub async fn run_group_fenced(
+    sources: [Endpoint<'_>; 4],
+    target: Endpoint<'_>,
+    control: Endpoint<'_>,
+    owner: &str,
+) -> Result<Option<GroupApplied>, Error> {
+    postgres::run_group_fenced(MEMBERS, &sources, target, control, owner).await
+}
+
+/// One leased step of the group's replay-only reset and replay over its four
+/// subscriptions (see the shared runner's `recover_group_fenced`).
+pub async fn recover_group_fenced(
+    sources: [Endpoint<'_>; 4],
+    target: Endpoint<'_>,
+    control: Endpoint<'_>,
+    owner: &str,
+    request: Request,
+) -> Result<Option<GroupRecovered>, Error> {
+    postgres::recover_group_fenced(MEMBERS, &sources, target, control, owner, request).await
+}
+
+/// An operator's retry of one blocked stream of the member whose checkpoint is
+/// `checkpoint` (see the shared runner's `retry_group_fenced`).
+pub async fn retry_group_fenced(
+    sources: [Endpoint<'_>; 4],
+    target: Endpoint<'_>,
+    control: Endpoint<'_>,
+    owner: &str,
+    checkpoint: &str,
+    stream: &str,
+) -> Result<Option<Retried>, Error> {
+    postgres::retry_group_fenced(
+        MEMBERS, &sources, target, control, owner, checkpoint, stream,
+    )
+    .await
+}
+
+const MEMBERS: (Marketplace, Catalog, Inventory, Channels) =
+    (Marketplace, Catalog, Inventory, Channels);
+
+macro_rules! member {
+    ($name:ident, $replay:ident, $order:ident) => {
+        /// Public so the host's registry reads that this group is a reaction.
+        pub struct $name;
+        impl Projection for $name {
+            const REPLAY: Replay = $replay;
+            const ORDER: u32 = $order;
+            // context.json: the group resets by replay alone.
+            const RESET: Option<Reset> = Some(Reset::ReplayOnly);
+            const REACTION: bool = true;
+            async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
+                apply(handler, row).await
+            }
+        }
+    };
+}
+member!(Marketplace, MARKETPLACE, MARKETPLACE_ORDER);
+member!(Catalog, CATALOG, CATALOG_ORDER);
+member!(Inventory, INVENTORY, INVENTORY_ORDER);
+member!(Channels, CHANNELS, CHANNELS_ORDER);
+
+fn stopped(stop: Stop) -> Error {
+    match stop {
+        // The incumbent stalls on the first itself, and this port does not
+        // decide the other.
+        Stop::Data | Stop::Shape => Error::State,
+        Stop::Poison => Error::Handler,
+    }
+}
+
+fn get<'a, T: FromSql<'a>>(row: &'a Row, name: &str) -> Result<T, Error> {
+    row.try_get(name).map_err(|_| Error::State)
+}
+
+/// `Date.now()`: whole milliseconds since the epoch.
+fn now_ms() -> Result<i64, Error> {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    let millis = since.ok().map(|since| since.as_millis());
+    millis
+        .and_then(|millis| i64::try_from(millis).ok())
+        .ok_or(Error::State)
+}
+
+/// A stored time as the fact renders it.
+fn time(text: &str) -> Result<DateTime<Utc>, Error> {
+    let at = DateTime::parse_from_rfc3339(text).map_err(|_| Error::State)?;
+    Ok(at.with_timezone(&Utc))
+}
+
+/// The strings of a stored list, as `strings` keeps them.
+fn strings(value: &Value) -> Vec<String> {
+    let items = value.as_array().into_iter().flatten();
+    items.filter_map(Value::as_str).map(Into::into).collect()
+}
+
+/// One fact's application. What it reads more than once stays for the fact: its
+/// own transaction alone could change it.
+struct Session<'s, 'h> {
+    handler: &'s mut Handler<'h>,
+    statements: HashMap<&'static str, Statement>,
+    context: Option<Context>,
+    buffer: Option<Buffer>,
+    connections: HashMap<String, Option<Arc<Channel>>>,
+}
+
+/// A connection and its publication settings.
+struct Channel {
+    connection: Connection,
+    settings: Option<Settings>,
+}
+
+async fn apply(handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
+    let work = work(row).map_err(stopped)?;
+    let mut session = Session {
+        handler,
+        statements: HashMap::new(),
+        context: None,
+        buffer: None,
+        connections: HashMap::new(),
+    };
+    match &work {
+        Work::Nothing => Ok(()),
+        Work::Listing(listing) => {
+            for connection in session.ids(LISTING_CONNECTIONS, listing).await? {
+                session.compose(&connection, listing).await?;
+            }
+            Ok(())
+        }
+        Work::Account(account) => {
+            let found = session.ids(ACCOUNT_CONNECTIONS, account).await?;
+            session.enqueue(&found, run::ACCOUNT, account).await
+        }
+        Work::CatalogItem(item) => {
+            let found = session.ids(CATALOG_ITEM_CONNECTIONS, item).await?;
+            session.enqueue(&found, run::CATALOG_ITEM, item).await
+        }
+        Work::InventoryItem(item) => session.inventory_item(item).await,
+        Work::Hold(hold) => match session.ids(HOLD_ITEM, hold).await?.first() {
+            Some(item) => session.inventory_item(item).await,
+            None => Ok(()),
+        },
+        Work::Allocation(item) => {
+            session.allocate(row).await?;
+            session.inventory_item(item).await
+        }
+        Work::Connection(connection) => {
+            let found = std::slice::from_ref(connection);
+            session.enqueue(found, run::CONNECTION, connection).await
+        }
+        Work::Run(run) => session.drain(run).await,
+        Work::Operation => session.operation(row).await,
+    }
+}
+
+impl Session<'_, '_> {
+    async fn prepare(&mut self, sql: &'static str) -> Result<Statement, Error> {
+        if let Some(statement) = self.statements.get(sql) {
+            return Ok(statement.clone());
+        }
+        let statement = self.handler.prepare(sql).await?;
+        self.statements.insert(sql, statement.clone());
+        Ok(statement)
+    }
+
+    async fn rows(
+        &mut self,
+        sql: &'static str,
+        values: &[&(dyn ToSql + Sync)],
+    ) -> Result<Vec<Row>, Error> {
+        let statement = self.prepare(sql).await?;
+        self.handler.query(&statement, values).await
+    }
+
+    async fn execute(
+        &mut self,
+        sql: &'static str,
+        values: &[&(dyn ToSql + Sync)],
+    ) -> Result<u64, Error> {
+        let statement = self.prepare(sql).await?;
+        self.handler.execute(&statement, values).await
+    }
+
+    /// The ids a statement of one text finds.
+    async fn ids(&mut self, sql: &'static str, of: &str) -> Result<Vec<String>, Error> {
+        let found = self.rows(sql, &[&of]).await?;
+        let id = |row: &Row| row.try_get(0).map_err(|_| Error::State);
+        found.iter().map(id).collect()
+    }
+
+    /// One event with the fact's tenant, audit and trace.
+    async fn append(
+        &mut self,
+        stream: &str,
+        loaded: i64,
+        kind: &'static str,
+        payload: Value,
+    ) -> Result<(), Error> {
+        let context = match self.context.take() {
+            Some(context) => context,
+            None => self.handler.source_context().await?,
+        };
+        let events = [Decided { kind, payload }];
+        let appended = self.handler.append(&context, stream, loaded, &events).await;
+        self.context = Some(context);
+        appended
+    }
+
+    async fn inventory_item(&mut self, item: &str) -> Result<(), Error> {
+        if item.is_empty() {
+            return Ok(());
+        }
+        let found = self.ids(INVENTORY_ITEM_CONNECTIONS, item).await?;
+        self.enqueue(&found, run::INVENTORY_ITEM, item).await
+    }
+
+    /// `projectChannelInventoryAllocationFact`.
+    async fn allocate(&mut self, row: &Fact) -> Result<(), Error> {
+        let ([item, account, mode], partitions) = allocation(row).map_err(stopped)?;
+        let recorded = time(&row.recorded_at)?;
+        let values: [&(dyn ToSql + Sync); 6] =
+            [&item, &account, &mode, &partitions, &recorded, &row.version];
+        self.execute(ALLOCATION, &values).await?;
+        Ok(())
+    }
+
+    /// `enqueueChannelListingDesiredStateReconciliation` on each connection.
+    async fn enqueue(
+        &mut self,
+        connections: &[String],
+        kind: &'static str,
+        key: &str,
+    ) -> Result<(), Error> {
+        for connection in connections {
+            let scope = Scope::new(connection, kind, key).map_err(stopped)?;
+            let stream = scope.stream();
+            let history = self.handler.target_stream(&stream).await?;
+            let run = Run::load(&history).map_err(stopped)?;
+            let payload = run.enqueued(&scope, &stream);
+            self.append(&stream, run.version, run::ENQUEUED, payload)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// `drainChannelListingDesiredStateReconciliation`.
+    async fn drain(&mut self, name: &str) -> Result<(), Error> {
+        let stream = run::stream_of(name).map_err(stopped)?;
+        let history = self.handler.target_stream(&stream).await?;
+        let run = Run::load(&history).map_err(stopped)?;
+        let Some(scope) = run.live(name) else {
+            return Ok(());
+        };
+        if run.restart {
+            let payload = run.restarted(name);
+            return self
+                .append(&stream, run.version, run::DRAINED, payload)
+                .await;
+        }
+        let Scope {
+            connection,
+            kind,
+            key,
+        } = scope;
+        let more = LIMIT as i64 + 1;
+        let values: [&(dyn ToSql + Sync); 5] = [connection, kind, key, &run.cursor, &more];
+        let found = self.rows(AFFECTED, &values).await?;
+        let mut page = found
+            .iter()
+            .map(|row| get(row, "listing_id"))
+            .collect::<Result<Vec<String>, _>>()?;
+        let remaining = page.len() > LIMIT;
+        page.truncate(LIMIT);
+        for listing in &page {
+            self.compose(connection, listing).await?;
+        }
+        if remaining {
+            let payload = run.drained(name, &page);
+            return self
+                .append(&stream, run.version, run::DRAINED, payload)
+                .await;
+        }
+        let counted = self.rows(AFFECTED_COUNT, &[connection, kind, key]).await?;
+        let total = get(counted.first().ok_or(Error::State)?, "total")?;
+        let payload = run.settled(name, page.len(), total);
+        self.append(&stream, run.version, run::SETTLED, payload)
+            .await
+    }
+
+    /// `recordChannelListingDesiredState`.
+    async fn compose(&mut self, connection: &str, listing: &str) -> Result<(), Error> {
+        id(connection).map_err(stopped)?;
+        id(listing).map_err(stopped)?;
+        let named = compose::channel_listing(connection, listing);
+        if let Some(row) = self.rows(COLLISION, &[&named]).await?.first()
+            && (get::<&str>(row, "connection_id")? != connection
+                || get::<&str>(row, "listing_id")? != listing)
+        {
+            return Ok(());
+        }
+        let stream = link::stream(&named);
+        let history = self.handler.target_stream(&stream).await?;
+        let link = Link::load(&history).map_err(stopped)?;
+        let Some(channel) = self.channel(connection).await? else {
+            return Ok(());
+        };
+        let Channel {
+            connection: seller,
+            settings,
+        } = channel.as_ref();
+        // eBay listings are the seller's own until they are linked.
+        let ebay = seller.provider == EBAY;
+        if ebay && link.external_listing.is_none() {
+            return Ok(());
+        }
+        let found = self.listing(seller, settings.as_ref(), listing).await?;
+        let reference = match &found {
+            Some(found) => self.reference(&seller.provider, &found.catalog_item).await?,
+            None => Reference::Unlinked,
+        };
+        let current = ebay && {
+            let values: [&(dyn ToSql + Sync); 3] = [&seller.account, &connection, &listing];
+            self.rows(SCOPE, &values).await?.len() == 1
+        };
+        let facts = Facts {
+            connection: seller,
+            settings: settings.as_ref(),
+            listing_id: listing,
+            listing: found.as_ref(),
+            reference,
+            current,
+            link: &link,
+        };
+        let composed: Composed = compose::compose(&facts).map_err(stopped)?;
+        let revision = found.as_ref().map_or(0, |found| found.revision);
+        let ids = [connection, named.as_str(), listing];
+        match link.decide(ids, revision, composed) {
+            Some((kind, payload)) => self.append(&stream, link.version, kind, payload).await,
+            None => Ok(()),
+        }
+    }
+
+    async fn channel(&mut self, id: &str) -> Result<Option<Arc<Channel>>, Error> {
+        if let Some(channel) = self.connections.get(id) {
+            return Ok(channel.clone());
+        }
+        let connection = match self.rows(CONNECTION, &[&id]).await?.first() {
+            Some(row) => Some(Connection {
+                id: get(row, "connection_id")?,
+                account: get(row, "account_id")?,
+                provider: get(row, "provider_key")?,
+                active: get::<&str>(row, "status")? == "active",
+            }),
+            None => None,
+        };
+        let channel = match connection {
+            Some(connection) => {
+                let settings = self.rows(SETTINGS, &[&id]).await?;
+                let settings = settings.first().map(settled).transpose()?;
+                Some(Arc::new(Channel {
+                    connection,
+                    settings,
+                }))
+            }
+            None => None,
+        };
+        self.connections.insert(id.into(), channel.clone());
+        Ok(channel)
+    }
+
+    /// The listing's facts, None when the connection's seller has none here.
+    async fn listing(
+        &mut self,
+        seller: &Connection,
+        settings: Option<&Settings>,
+        listing: &str,
+    ) -> Result<Option<Listing>, Error> {
+        let found = self.rows(LISTING, &[&listing, &seller.account]).await?;
+        let Some(row) = found.first() else {
+            return Ok(None);
+        };
+        let quantity = self.quantity(&seller.id, settings, listing).await?;
+        let catalog_item: String = get(row, "catalog_item_id")?;
+        let categories = self.ids(CATEGORIES, &catalog_item).await?;
+        let amount: Option<String> = get(row, "price_amount")?;
+        Ok(Some(Listing {
+            revision: get(row, "listing_stream_version")?,
+            status: get(row, "listing_status")?,
+            pause: get(row, "pause_reason")?,
+            available: get::<&str>(row, "seller_availability_status")? == "available",
+            catalog_item,
+            options: get(row, "selected_options")?,
+            option_key: get(row, "selected_option_key")?,
+            categories,
+            texts: [
+                get(row, "item_title")?,
+                get(row, "item_subtitle")?,
+                get(row, "product_summary")?,
+            ],
+            graded: get::<Option<Value>>(row, "graded_card")?.filter(|graded| !graded.is_null()),
+            price: amount.zip(get(row, "price_currency_code")?),
+            quantity,
+        }))
+    }
+
+    /// `resolveChannelPublishableQuantity`.
+    async fn quantity(
+        &mut self,
+        connection: &str,
+        settings: Option<&Settings>,
+        listing: &str,
+    ) -> Result<Quantity, Error> {
+        let buffer = self.buffer().await?;
+        let found = self.rows(QUANTITY, &[&listing, &connection]).await?;
+        let row = found.first().ok_or(Error::State)?;
+        let Some(total) = get(row, "total_quantity")? else {
+            return Ok(Quantity::Unavailable);
+        };
+        let shared = get::<Option<&str>>(row, "allocation_mode")?.is_none_or(|m| m == "shared-pool");
+        let partitions: Option<Value> = get(row, "allocation_partitions")?;
+        // One with no list has no units for any connection.
+        let partitions = partitions.unwrap_or(Value::Null);
+        let stock = Stock {
+            connection,
+            cap: get(row, "quantity_cap")?,
+            total,
+            held: get(row, "held_quantity")?,
+            partitions: (!shared).then_some(&partitions),
+            units: settings.map_or([None; 2], |settings| settings.units),
+            buffer,
+        };
+        Ok(stock.quantity())
+    }
+
+    /// The stock buffer policy in force now.
+    async fn buffer(&mut self) -> Result<Buffer, Error> {
+        if let Some(buffer) = self.buffer {
+            return Ok(buffer);
+        }
+        let found = self.rows(policy::ACTIVE_SQL, &[&policy::POLICY_KEY]).await?;
+        let candidates = found.iter().map(candidate).collect::<Result<Vec<_>, _>>()?;
+        let buffer = policy::resolve(&candidates, now_ms()?).map_err(stopped)?;
+        self.buffer = Some(buffer);
+        Ok(buffer)
+    }
+
+    async fn reference(&mut self, provider: &str, item: &str) -> Result<Reference, Error> {
+        let found = self.rows(REFERENCE, &[&provider, &item]).await?;
+        Ok(match found.as_slice() {
+            [] => Reference::Unlinked,
+            [row] => Reference::Linked(get(row, "external_key")?),
+            _ => Reference::Ambiguous,
+        })
+    }
+
+    /// `enqueueDesiredState`: the lane's next operation, unless the lane is
+    /// there already.
+    async fn operation(&mut self, row: &Fact) -> Result<(), Error> {
+        let operation = outbound::operation(row).map_err(stopped)?;
+        let outbound::Operation {
+            id,
+            desired,
+            digest,
+            ..
+        } = &operation;
+        let lane: [&(dyn ToSql + Sync); 2] = [&desired.connection, &desired.channel_listing];
+        self.execute(LANE, &lane).await?;
+        self.rows(LANE_LOCK, &lane).await?;
+        let mut superseded = Vec::new();
+        let mut pending: Option<(String, i64)> = None;
+        for row in &self.rows(OPERATIONS, &lane).await? {
+            if get::<i64>(row, "source_desired_state_sequence")? >= desired.sequence {
+                return Ok(());
+            }
+            if get::<&str>(row, "status")? != "pending" {
+                continue;
+            }
+            let (id, revision): (String, i64) = (get(row, "operation_id")?, get(row, "revision")?);
+            if get::<&str>(row, "operation_origin")? != "desired-state" {
+                superseded.push(json!({ "operation_id": id, "revision": revision }));
+            } else if pending.is_none() {
+                pending = Some((id, revision));
+            }
+        }
+        let now = DateTime::from_timestamp_millis(now_ms()?).ok_or(Error::State)?;
+        let count = superseded.len() as u64;
+        let superseded = Value::Array(superseded);
+        if self.execute(SUPERSEDE, &[&superseded, &now]).await? != count {
+            return Err(Error::Handler);
+        }
+        let payload = normal(&operation.payload);
+        let occurred = time(&row.occurred_at)?;
+        let written = if let Some((replaced, revision)) = &pending {
+            let values: [&(dyn ToSql + Sync); 16] = [
+                id,
+                &desired.listing,
+                &desired.intent,
+                &desired.revision,
+                &desired.sequence,
+                &payload,
+                digest,
+                &now,
+                &row.id,
+                &row.stream,
+                &row.version,
+                &row.position,
+                &desired.hash,
+                &occurred,
+                replaced,
+                revision,
+            ];
+            self.execute(REPLACE, &values).await?
+        } else {
+            let values: [&(dyn ToSql + Sync); 16] = [
+                id,
+                &desired.connection,
+                &desired.channel_listing,
+                &desired.listing,
+                &desired.intent,
+                &desired.revision,
+                &desired.sequence,
+                &payload,
+                digest,
+                &now,
+                &row.id,
+                &row.stream,
+                &row.version,
+                &row.position,
+                &desired.hash,
+                &occurred,
+            ];
+            self.execute(ENQUEUE, &values).await?
+        };
+        if written == 1 {
+            Ok(())
+        } else {
+            Err(Error::Handler)
+        }
+    }
+}
+
+/// `readSettings`' row.
+fn settled(row: &Row) -> Result<Settings, Error> {
+    let allowed: Option<Value> = get(row, "category_allowlist")?;
+    let excluded: Option<Value> = get(row, "excluded_listing_ids")?;
+    Ok(Settings {
+        texts: [
+            get(row, "title_prefix")?,
+            get(row, "title_suffix")?,
+            get(row, "description_footer")?,
+        ],
+        categories: allowed.filter(|allowed| !allowed.is_null()).as_ref().map(strings),
+        excluded: excluded.as_ref().map(strings).unwrap_or_default(),
+        units: [
+            get(row, "publish_quantity_cap")?,
+            get(row, "low_stock_withhold_units")?,
+        ],
+        percent: get(row, "price_increase_percent")?,
+    })
+}
+
+/// One active document: its value and `Date.parse` of each window bound as
+/// node-postgres parses them, `None` outside the years read plainly.
+fn candidate(row: &Row) -> Result<Candidate, Error> {
+    let millis = |at: DateTime<Utc>| {
+        (100..=9999)
+            .contains(&at.year())
+            .then(|| at.timestamp_millis())
+    };
+    let until: Option<DateTime<Utc>> = get(row, "effective_until")?;
+    Ok(Candidate {
+        value: get(row, "value")?,
+        from_ms: millis(get(row, "effective_from")?),
+        until_ms: match until {
+            None => Some(None),
+            Some(until) => millis(until).map(Some),
+        },
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_throw_quarantines() {
+        assert!(matches!(stopped(Stop::Poison), Error::Handler));
+        for stall in [Stop::Data, Stop::Shape] {
+            assert!(matches!(stopped(stall), Error::State));
+        }
+    }
+}
