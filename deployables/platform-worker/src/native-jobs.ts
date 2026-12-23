@@ -1,7 +1,8 @@
 /**
  * The scheduled jobs the native host can run in place of their TypeScript
- * runners, by runner name: the context each works on and the worker setting that
- * holds its interval. The host's registry is native/src/projections/jobs.rs.
+ * runners, by runner name: the context each works on, and the worker setting that
+ * holds its interval or, where its context fixes one, the interval itself. The
+ * host's registry is native/src/projections/jobs.rs.
  *
  * Both runtimes take the same lease and claim the same schedule row, so while a
  * job moves between them only one runs it for each interval.
@@ -27,10 +28,20 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "marketplace",
     intervalKey: "reviewOpportunityReminderSweepIntervalMs",
   }),
+  // Marketplace: publishes what each party to an order may still review.
+  "marketplace.review-opportunity-publication": Object.freeze({
+    targetContextName: "marketplace",
+    intervalMs: 1_000,
+  }),
+  // Marketplace: marks every order for publication again after a source rebuild.
+  "marketplace.review-opportunity-backfill": Object.freeze({
+    targetContextName: "marketplace",
+    intervalMs: 60_000,
+  }),
 } as const);
 
 export type NativeJobName = keyof typeof NATIVE_JOBS;
-type IntervalKey = (typeof NATIVE_JOBS)[NativeJobName]["intervalKey"];
+type IntervalKey = Extract<(typeof NATIVE_JOBS)[NativeJobName], { intervalKey: string }>["intervalKey"];
 
 /** A job the host is to serve, at the interval it claims its schedule for. */
 export type NativeJobSchedule = Readonly<{ name: NativeJobName; intervalMs: number }>;
@@ -79,11 +90,13 @@ export function nativeJobSchedules(
 ): readonly NativeJobSchedule[] {
   return Object.freeze(
     names.flatMap((name) => {
-      const configured = intervals[NATIVE_JOBS[name].intervalKey];
+      const job = NATIVE_JOBS[name];
+      if ("intervalMs" in job) return [Object.freeze({ name, intervalMs: job.intervalMs })];
+      const configured = intervals[job.intervalKey];
       if (!configured) return [];
       const intervalMs = Math.max(1, Math.floor(configured));
       if (!validNativeJobInterval(intervalMs))
-        throw new Error(`${NATIVE_JOBS[name].intervalKey} must be at most ${MAX_INTERVAL_MS} for a native job.`);
+        throw new Error(`${job.intervalKey} must be at most ${MAX_INTERVAL_MS} for a native job.`);
       return [Object.freeze({ name, intervalMs })];
     }),
   );

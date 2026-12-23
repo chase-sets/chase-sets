@@ -288,7 +288,7 @@ const projectionRunner = {
     "src/postgres/contexts.rs": "f54fda5c58443aa8ae997c15d1ed33886fcb2785d3e6aa6f65a2b32461ccda75",
     // Reads and settles the reservation an append to a listing must respect.
     "src/postgres/predicate.rs": "1a0a6a430af8acc94cfb8d13e029fe121959f9837a8e497737bbcfc74f969f3c",
-    "src/postgres/handler.rs": "03328e529cd0f5b90aca21f0717fcba43432fac266751ae94832d860b8feb7d0",
+    "src/postgres/handler.rs": "f04266e8a2cd87d6462a6fd7439b53b7d2e3b7c0040ad38cf1152ac6e7aa968f",
   },
 };
 const categoryWriter = {
@@ -317,7 +317,7 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "bac911d9df2918e719d3ac6048500c0cd9bba854196729fe25c2523e2266b59b",
+  manifest: "7140a49ae80fc65287e6ebb839485dc62bbd795f6b7a2f7d1329cb09699697ff",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "00d37bc360ff749d8e6160f1d3798a92217759ba3ba122a3ed7a5c79677a4eff",
@@ -326,8 +326,8 @@ const categoryHost = {
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "71f50855410cd0407ae317833cabd723c68f4b978b6dbbe0d27a14c51fbc4c9a",
     // The registry of scheduled jobs served through the shared runner's job pass.
-    "src/projections/jobs.rs": "3874d70de495b3e2286f97f4f82a7e33ee365c9c2dee3db6d5b26d974547ca7d",
-    "src/projections/tests.rs": "aa295d888067f67fc7f259685afbac7f5a9ba986336d61fbc477fdf0c211956c",
+    "src/projections/jobs.rs": "d9664ffb8dab412f7c21b615ce91507769165550aa4e3c0d455090817b9b30df",
+    "src/projections/tests.rs": "a878a59618d9b314ee3d82a41879b5256a3d24636e39de5806d7684dc8d4ff8f",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "a8e6b5728508ab943c96216e145fdbf1303e431d1246c99336620abc489adeaf",
   },

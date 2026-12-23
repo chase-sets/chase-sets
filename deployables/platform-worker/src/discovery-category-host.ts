@@ -1192,6 +1192,9 @@ export function createSharedGroupDispatch(
   });
 }
 
+/** A job more frequent than this logs a pass only when it found something due. */
+const QUIET_JOB_INTERVAL_MS = 60_000;
+
 /** What a hosted job's socket must attest, and the runner that polls it. */
 export type NativeJobDispatch = Readonly<{ name: NativeJobName; fingerprint: string; runner: WorkerRunner }>;
 
@@ -1244,14 +1247,16 @@ export function createNativeJobDispatch(
         const { reply, runMs } = pass.value;
         if (reply.kind === "failed") throw new Error(`Native job failed: ${name}.`);
         if (reply.kind !== "ran") return result(0);
-        input.logger.info("Native scheduled job completed.", {
-          type: name,
-          runtime: "native",
-          due: reply.due,
-          ran: reply.ran,
-          acted: reply.acted,
-          runMs,
-        });
+        // A job that runs every few seconds reports only the passes that found work.
+        if (reply.due > 0 || served.intervalMs >= QUIET_JOB_INTERVAL_MS)
+          input.logger.info("Native scheduled job completed.", {
+            type: name,
+            runtime: "native",
+            due: reply.due,
+            ran: reply.ran,
+            acted: reply.acted,
+            runMs,
+          });
         return result(reply.ran);
       },
     },

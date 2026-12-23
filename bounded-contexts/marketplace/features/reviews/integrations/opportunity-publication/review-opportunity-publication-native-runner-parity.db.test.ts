@@ -142,7 +142,6 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
 function incumbent(job: Job, target: PgTransactionalPool, control: PgTransactionalPool) {
   const runners = createMarketplaceReviewOpportunityPublicationRunners({
     services: { marketplace: marketplaceModule.createServices(createProjectionAwarePool(target), {}) },
-    config: {},
     controlPlane: createPostgresPlatformControlPlane(control),
     logger: { info: () => {}, warn: () => {}, error: () => {} },
   });
@@ -268,7 +267,9 @@ async function withProbe(
           proc.once("close", (code) => resolve(code === 0));
         });
         proc.stdin.on("error", () => proc.kill());
-        proc.stdin.end(JSON.stringify({ target, control, marker: config.marker, job, interval: jobs[job].intervalMs, ...input }));
+        proc.stdin.end(
+          JSON.stringify({ target, control, marker: config.marker, job, interval: jobs[job].intervalMs, ...input }),
+        );
         if (!(await done)) throw new Error("marketplace review opportunity runner exited without receipt");
         const receipt: unknown = JSON.parse(result);
         if (typeof receipt !== "string" || receipt.length > 48) throw new Error("invalid runner receipt");
@@ -529,10 +530,13 @@ it.skipIf(!config)(
         // Each change is published once, at the next version of the order's stream.
         // An order whose source is gone keeps its parties; one never published is
         // left alone.
-        await onBoth("UPDATE marketplace_review_eligibility_pages SET submission_state='held' WHERE order_id='b-plain'");
-        await onBoth("UPDATE marketplace_review_pages SET revealed_at=$1,held=false WHERE review_id='b-written-buyer'", [
-          at(5),
-        ]);
+        await onBoth(
+          "UPDATE marketplace_review_eligibility_pages SET submission_state='held' WHERE order_id='b-plain'",
+        );
+        await onBoth(
+          "UPDATE marketplace_review_pages SET revealed_at=$1,held=false WHERE review_id='b-written-buyer'",
+          [at(5)],
+        );
         await onBoth("UPDATE marketplace_review_pages SET rating=5 WHERE review_id='b-written-seller'");
         await onBoth("DELETE FROM marketplace_review_order_sources WHERE order_id='b-held'");
         await onBoth("INSERT INTO marketplace_review_opportunity_work (order_id) VALUES ('b-unknown')");
@@ -543,7 +547,9 @@ it.skipIf(!config)(
 
         // Nothing is published while a source projection cannot be trusted. The
         // facts themselves do not move the review head.
-        await onBoth("UPDATE marketplace_review_eligibility_pages SET submission_state='allowed' WHERE order_id='b-plain'");
+        await onBoth(
+          "UPDATE marketplace_review_eligibility_pages SET submission_state='allowed' WHERE order_id='b-plain'",
+        );
         await stored("marketplace.review-rev_c", "marketplace.review.submitted", { reviewId: "rev_c" });
         const [head] = await all(
           native,
@@ -560,12 +566,19 @@ it.skipIf(!config)(
           "reviews-behind": () => move(6, Number(head!.n) - 1),
           "holds-behind": () => move(7, Number(head!.n) - 1),
           "marker-behind": () =>
-            onBoth("UPDATE event_projection_recovery_markers SET last_global_position=1 WHERE projection_key=$1", [key(0)]),
-          "marker-missing": () => onBoth("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key(1)]),
+            onBoth("UPDATE event_projection_recovery_markers SET last_global_position=1 WHERE projection_key=$1", [
+              key(0),
+            ]),
+          "marker-missing": () =>
+            onBoth("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key(1)]),
           rebuilding: () =>
-            onBoth("UPDATE event_projection_group_generations SET state='rebuilding' WHERE projection_name=$1", [named(2)]),
+            onBoth("UPDATE event_projection_group_generations SET state='rebuilding' WHERE projection_name=$1", [
+              named(2),
+            ]),
           "older-revision": () =>
-            onBoth("UPDATE event_projection_group_revisions SET projection_revision=1 WHERE projection_name=$1", [named(6)]),
+            onBoth("UPDATE event_projection_group_revisions SET projection_revision=1 WHERE projection_name=$1", [
+              named(6),
+            ]),
           blocked: () =>
             onBoth(
               `INSERT INTO event_projection_blocked_streams (projection_key,stream_id,first_blocked_global_position,first_blocked_stream_version,last_seen_global_position,state,updated_at)
@@ -602,7 +615,9 @@ it.skipIf(!config)(
           await order(id);
           await eligibility(id, "seller");
         }
-        await onBoth("UPDATE marketplace_review_eligibility_pages SET effective_deadline_at='infinity' WHERE order_id='e-2'");
+        await onBoth(
+          "UPDATE marketplace_review_eligibility_pages SET effective_deadline_at='infinity' WHERE order_id='e-2'",
+        );
         await both("e-no-time", "publication");
         await onBoth(
           "UPDATE marketplace_review_eligibility_pages SET effective_deadline_at=$1,submission_state='closed' WHERE order_id='e-2'",
@@ -635,9 +650,10 @@ it.skipIf(!config)(
         await onBoth("UPDATE marketplace_review_eligibility_pages SET submission_state='allowed' WHERE order_id='e-1'");
         const waitsFor = async (schema: string, table: string) => {
           for (let waited = 0; ; waited++) {
-            const { rows } = await pools.admin.query("SELECT 1 FROM pg_locks WHERE NOT granted AND relation=$1::text::regclass", [
-              `${schema}.${table}`,
-            ]);
+            const { rows } = await pools.admin.query(
+              "SELECT 1 FROM pg_locks WHERE NOT granted AND relation=$1::text::regclass",
+              [`${schema}.${table}`],
+            );
             if (rows.length > 0) return;
             if (waited > 400) throw new Error("the pass never waited for " + table);
             await new Promise((resolve) => setTimeout(resolve, 10));
@@ -653,7 +669,9 @@ it.skipIf(!config)(
             await store.query("BEGIN; LOCK TABLE event_store_events IN ACCESS EXCLUSIVE MODE");
             await pages.query("COMMIT");
             await waitsFor(schema, "event_store_events");
-            await db.query("UPDATE marketplace_review_eligibility_pages SET submission_state='expired' WHERE order_id='e-1'");
+            await db.query(
+              "UPDATE marketplace_review_eligibility_pages SET submission_state='expired' WHERE order_id='e-1'",
+            );
             await store.query("COMMIT");
             return await running;
           } finally {
@@ -675,7 +693,9 @@ it.skipIf(!config)(
         await parity();
         await both("g-again", "publication");
         // One that is changing right now is passed over.
-        await onBoth("UPDATE marketplace_review_eligibility_pages SET submission_state='held' WHERE order_id IN ('e-1','e-3')");
+        await onBoth(
+          "UPDATE marketplace_review_eligibility_pages SET submission_state='held' WHERE order_id IN ('e-1','e-3')",
+        );
         const changing = async (db: PgTransactionalPool, pass: () => Promise<string>) => {
           const held = await db.connect();
           try {
@@ -729,7 +749,9 @@ it.skipIf(!config)(
         // time, those without a source too. Exactly a hundred takes a second, empty
         // page.
         await onBoth("DELETE FROM marketplace_review_order_sources WHERE order_id NOT LIKE 'd-%' OR order_id='d-101'");
-        await onBoth("DELETE FROM marketplace_review_opportunity_work WHERE order_id NOT LIKE 'd-%' OR order_id='d-101'");
+        await onBoth(
+          "DELETE FROM marketplace_review_opportunity_work WHERE order_id NOT LIKE 'd-%' OR order_id='d-101'",
+        );
         await both("i-first", "backfill");
         await both("i-empty", "backfill");
         await both("i-done", "backfill");
@@ -775,4 +797,58 @@ it.skipIf(!config)(
 );
 
 // What the native job read as due, ran and changed; what the incumbent's did; what the native one published.
-const RECEIPTS: string[] = [];
+const RECEIPTS: string[] = [
+  "a-contended=contended",
+  "a-unproven-backfill=ran 0 0 0 | processed 0 | ",
+  "a-unproven-publication=ran 0 0 0 | processed 0 | ",
+  "a-again=ran 0 0 0 | processed 0",
+  "a-shorter=not due",
+  "b-orders=ran 6 6 6 | processed 6 | a@1 none, none; b-held@2 held on hold, none; b-plain@3 allowed, expired; b-role@2 none, none; b-withdrawn@4 allowed, none; b-written@5 allowed on hold written, allowed seen",
+  "b-again=ran 0 0 0 | processed 0 | ",
+  "b-changed=ran 3 3 3 | processed 3 | b-held@3 none, none; b-plain@5 held on hold, held on hold; b-written@7 allowed seen, allowed seen",
+  "b-settled=ran 0 0 0 | processed 0 | ",
+  "c-reaction-behind-publication=ran 0 0 0 | processed 0 | ",
+  "c-reaction-behind-backfill=ran 0 0 0 | processed 0 | ",
+  "c-reviews-behind-publication=ran 0 0 0 | processed 0 | ",
+  "c-reviews-behind-backfill=ran 1 1 0 | processed 0 | ",
+  "c-holds-behind-publication=ran 0 0 0 | processed 0 | ",
+  "c-holds-behind-backfill=ran 1 1 0 | processed 0 | ",
+  "c-marker-behind-publication=ran 0 0 0 | processed 0 | ",
+  "c-marker-behind-backfill=ran 0 0 0 | processed 0 | ",
+  "c-marker-missing-publication=ran 0 0 0 | processed 0 | ",
+  "c-marker-missing-backfill=ran 0 0 0 | processed 0 | ",
+  "c-rebuilding-publication=ran 0 0 0 | processed 0 | ",
+  "c-rebuilding-backfill=ran 0 0 0 | processed 0 | ",
+  "c-older-revision-publication=ran 0 0 0 | processed 0 | ",
+  "c-older-revision-backfill=ran 0 0 0 | processed 0 | ",
+  "c-blocked-publication=ran 0 0 0 | processed 0 | ",
+  "c-blocked-backfill=ran 0 0 0 | processed 0 | ",
+  "c-trusted=ran 1 1 1 | processed 1 | b-plain@7 allowed, allowed",
+  "d-hundred=ran 100 100 100 | processed 100 | 100 orders",
+  "d-rest=ran 1 1 1 | processed 1 | d-101@1 none, none",
+  "e-no-time=item refused | failed | e-1@2 none, allowed",
+  "e-no-state=item refused | failed | ",
+  "e-mended=ran 2 2 2 | processed 2 | e-2@5 none, expired; e-3@2 none, allowed",
+  "f-refused=item refused | failed | ",
+  "f-stale-version=database refused | failed | ",
+  "f-mended=ran 1 1 1 | processed 1 | e-1@3 none, held on hold",
+  "g-overtaken=ran 1 1 0 | processed 0 | ",
+  "g-again=ran 1 1 1 | processed 1 | e-1@5 none, expired",
+  "g-changing=ran 2 2 1 | processed 1 | e-3@3 none, held on hold",
+  "g-changed=ran 1 1 1 | processed 1 | e-1@6 none, held on hold",
+  "h-woke=ran 1 1 1",
+  "i-first=ran 1 1 1 | processed 100 | ",
+  "i-empty=ran 1 1 1 | processed 0 | ",
+  "i-done=ran 0 0 0 | processed 0 | ",
+  "i-republished=ran 100 100 100 | processed 100 | 100 orders",
+  "i-new-generation=ran 1 1 1 | processed 100 | ",
+  "i-moved-on=ran 1 1 1 | processed 100 | ",
+  "i-last-page=ran 1 1 1 | processed 1 | ",
+  "i-finished=ran 0 0 0 | processed 0 | ",
+  "i-not-due=not due",
+  "j-native=ran 0 0 0",
+  "j-incumbent-waits=processed 0",
+  "j-incumbent=processed 0",
+  "j-native-waits=not due",
+  "j-handed-back=ran 100 100 100 | processed 100 | 100 orders"
+];

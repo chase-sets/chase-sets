@@ -20,6 +20,8 @@ import { hostContexts, NATIVE_HOST_CONTEXTS } from "../src/native-shared-groups"
 
 const RESTORES = "marketplace.seller-availability-restore-sweep";
 const STARTS = "marketplace.seller-away-window-start-sweep";
+const PUBLICATION = "marketplace.review-opportunity-publication";
+const BACKFILL = "marketplace.review-opportunity-backfill";
 const url = (name: string) =>
   `postgresql://cs_production_${name}:s3cret-value@private-db.example.ondigitalocean.com:25060/chase_sets_production_${name}?sslmode=verify-full&sslrootcert=/var/run/ca.crt`;
 const urls = { catalog: url("catalog"), discovery: url("discovery"), control: url("control") };
@@ -111,6 +113,24 @@ describe("native scheduled jobs", () => {
     expect(at(2 ** 31 - 1)).toHaveLength(1);
     // The host would refuse its whole configuration, and every projection with it.
     expect(() => at(2 ** 31)).toThrow("sellerAvailabilityRestoreSweepIntervalMs must be at most");
+    expect(nativeJobSchedules([PUBLICATION, BACKFILL], intervals)).toEqual([
+      { name: PUBLICATION, intervalMs: 1_000 },
+      { name: BACKFILL, intervalMs: 60_000 },
+    ]);
+  });
+
+  it("takes each job's interval from where its context's own schedule does", () => {
+    const contexts = new URL("../../../bounded-contexts/", import.meta.url);
+    for (const [name, job] of Object.entries(NATIVE_JOBS)) {
+      const context = JSON.parse(
+        readFileSync(new URL(`${job.targetContextName}/context.json`, contexts), "utf8"),
+      ) as Readonly<{ scheduledJobs: readonly Readonly<{ id: string; schedule: unknown }>[] }>;
+      expect(context.scheduledJobs.find(({ id }) => id === name)?.schedule, name).toEqual(
+        "intervalMs" in job
+          ? { kind: "interval", intervalMs: job.intervalMs }
+          : { kind: "configured-interval", configKey: job.intervalKey },
+      );
+    }
   });
 
   it("gives the host a job's socket, interval and wake decision with its context, or refuses", () => {
@@ -165,6 +185,7 @@ describe("a native job's runner", () => {
     answer: (line: string) => string | undefined,
     options: Readonly<{
       notDue?: boolean;
+      intervalMs?: number;
       admission?: typeof admitted | { pass: () => Promise<{ admitted: false }> };
     }> = {},
   ) => {
@@ -178,7 +199,7 @@ describe("a native job's runner", () => {
     const info = vi.fn();
     const query = vi.fn(async () => ({ rows: options.notDue ? [{}] : [] }));
     const dispatch = createNativeJobDispatch(RESTORES, {
-      host: { build, databases, jobs: { [RESTORES]: { socket, intervalMs: 60_000 } } },
+      host: { build, databases, jobs: { [RESTORES]: { socket, intervalMs: options.intervalMs ?? 60_000 } } },
       control: { query } as never,
       admission: (options.admission ?? admitted) as never,
       logger: { info, warn: vi.fn(), error: vi.fn() },
@@ -199,6 +220,21 @@ describe("a native job's runner", () => {
       "Native scheduled job completed.",
       expect.objectContaining({ type: RESTORES, runtime: "native", due: 3, ran: 2, acted: 1 }),
     );
+  });
+
+  it("reports an idle pass only of a job that runs a minute apart or more", async () => {
+    if (process.platform === "win32") return;
+    for (const [intervalMs, reply, reported] of [
+      [60_000, "ran 0 0 0\n", 1],
+      [59_999, "ran 0 0 0\n", 0],
+      [1_000, "ran 0 0 0\n", 0],
+      [1_000, "ran 1 1 0\n", 1],
+    ] as const) {
+      const { dispatch, info, lines } = await setup(() => reply, { intervalMs });
+      await dispatch.runner.runOnce();
+      expect(lines).toHaveLength(1);
+      expect(info, `${intervalMs} ${reply}`).toHaveBeenCalledTimes(reported);
+    }
   });
 
   it("asks nothing of the host while the job is not due or the host is not admitted", async () => {
