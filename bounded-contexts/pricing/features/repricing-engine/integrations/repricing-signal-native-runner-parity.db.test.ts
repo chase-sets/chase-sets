@@ -424,7 +424,7 @@ async function withProbe(
 
 const config = configuration();
 it.skipIf(!config)(
-  "queues one evaluation for each changed ask and moved price natively with the incumbent's jobs, rounds, notifications, ledger, quarantine, replay and handback",
+  "queues one evaluation for each changed ask, moved price and daily sweep natively with the incumbent's jobs, rounds, notifications, ledger, quarantine, replay, place and handback",
   async () => {
     if (!config) throw new Error("missing repricing signal fixture");
     const pools = createMultiContextTestPools({ admin: config.url.href });
@@ -1142,4 +1142,20 @@ const RECEIPTS = [
   "d-retry-foreign=retry refused",
   "h-steps=reset,recovery stalled",
   "h-incumbent=Projection group 'pricing.pricing-repricing-evaluation-reaction' cannot complete rebuild with blocked streams.",
+  // The sweep's receipts are due, ran and acted, then what the incumbent queued, then the place both left.
+  "w-contended=contended",
+  'w-unassigned=ran 0 0 0 | processed 0 | [{"sweep_name":"assigned-products","ago":0,"item":null,"product":null,"completed":true}]',
+  "w-waits=not due | processed 0",
+  'w-day-done=ran 0 0 0 | processed 0 | [{"sweep_name":"assigned-products","ago":0,"item":null,"product":null,"completed":true}]',
+  'w-new-day=ran 6 6 3 | processed 3 | [{"sweep_name":"assigned-products","ago":0,"item":null,"product":null,"completed":true}]',
+  'w-same-day=ran 0 0 0 | processed 0 | [{"sweep_name":"assigned-products","ago":0,"item":null,"product":null,"completed":true}]',
+  'w-behind=ran 2 2 2 | processed 2 | [{"sweep_name":"assigned-products","ago":0,"item":null,"product":null,"completed":true}]',
+  'w-half-named=ran 6 6 4 | processed 4 | [{"sweep_name":"assigned-products","ago":0,"item":null,"product":null,"completed":true}]',
+  'w-another-day=ran 6 6 4 | processed 4 | [{"sweep_name":"assigned-products","ago":0,"item":null,"product":null,"completed":true}]',
+  'w-cut-short=ran 6 5 3 | [{"sweep_name":"assigned-products","ago":0,"item":"cat_w8","product":"prod_w8","completed":false}]',
+  'w-the-rest=ran 1 1 1 | processed 4 | [{"sweep_name":"assigned-products","ago":0,"item":null,"product":null,"completed":true}]',
+  "w-native=ran 6 6 4",
+  "w-incumbent-waits=processed 0",
+  "w-incumbent=processed 4",
+  "w-native-waits=not due",
 ];

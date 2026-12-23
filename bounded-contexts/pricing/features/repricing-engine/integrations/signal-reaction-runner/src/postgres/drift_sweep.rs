@@ -18,7 +18,8 @@ pub(crate) const SWEEP: &str = "assigned-products";
 /// reads them by the five hundred and serves them all.
 const LIMIT: i64 = 5_000;
 
-pub(crate) const CURSOR: &str = "SELECT sweep_day::text, after_catalog_item_id, after_product_id, completed
+pub(crate) const CURSOR: &str =
+    "SELECT sweep_day::text, after_catalog_item_id, after_product_id, completed
        FROM pricing_repricing_daily_sweep_cursor
        WHERE sweep_name = $1";
 /// `listAssignedRepricingProducts`.
