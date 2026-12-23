@@ -356,6 +356,7 @@
         "marketplace.listing.published": "<function>",
         "marketplace.listing.paused": "<function>",
         "marketplace.listing.auto-unlisted": "<function>",
+        "marketplace.listing.operator-unlisted": "<function>",
         "marketplace.listing.withdrawn": "<function>",
         "marketplace.seller-listing-availability.enabled": "<function>",
         "marketplace.seller-listing-availability.disabled": "<function>"
@@ -373,6 +374,7 @@
         "marketplace.listing.published",
         "marketplace.listing.paused",
         "marketplace.listing.auto-unlisted",
+        "marketplace.listing.operator-unlisted",
         "marketplace.listing.withdrawn",
         "marketplace.seller-listing-availability.enabled",
         "marketplace.seller-listing-availability.disabled"
@@ -396,6 +398,7 @@
         "marketplace.listing.published": "<function>",
         "marketplace.listing.paused": "<function>",
         "marketplace.listing.auto-unlisted": "<function>",
+        "marketplace.listing.operator-unlisted": "<function>",
         "marketplace.listing.withdrawn": "<function>",
         "marketplace.seller-listing-availability.enabled": "<function>",
         "marketplace.seller-listing-availability.disabled": "<function>"
@@ -414,6 +417,7 @@
         "marketplace.listing.published",
         "marketplace.listing.paused",
         "marketplace.listing.auto-unlisted",
+        "marketplace.listing.operator-unlisted",
         "marketplace.listing.withdrawn",
         "marketplace.seller-listing-availability.enabled",
         "marketplace.seller-listing-availability.disabled"
@@ -812,6 +816,7 @@
         "marketplace.listing.published": "<function>",
         "marketplace.listing.paused": "<function>",
         "marketplace.listing.auto-unlisted": "<function>",
+        "marketplace.listing.operator-unlisted": "<function>",
         "marketplace.listing.withdrawn": "<function>",
         "marketplace.seller-listing-availability.enabled": "<function>",
         "marketplace.seller-listing-availability.disabled": "<function>"
@@ -823,6 +828,7 @@
         "marketplace.listing.published",
         "marketplace.listing.paused",
         "marketplace.listing.auto-unlisted",
+        "marketplace.listing.operator-unlisted",
         "marketplace.listing.withdrawn",
         "marketplace.seller-listing-availability.enabled",
         "marketplace.seller-listing-availability.disabled"
@@ -845,6 +851,7 @@
         "marketplace.listing.published": "<function>",
         "marketplace.listing.paused": "<function>",
         "marketplace.listing.auto-unlisted": "<function>",
+        "marketplace.listing.operator-unlisted": "<function>",
         "marketplace.listing.withdrawn": "<function>",
         "marketplace.seller-listing-availability.enabled": "<function>",
         "marketplace.seller-listing-availability.disabled": "<function>"
@@ -857,6 +864,7 @@
         "marketplace.listing.published",
         "marketplace.listing.paused",
         "marketplace.listing.auto-unlisted",
+        "marketplace.listing.operator-unlisted",
         "marketplace.listing.withdrawn",
         "marketplace.seller-listing-availability.enabled",
         "marketplace.seller-listing-availability.disabled"

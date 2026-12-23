@@ -1158,6 +1158,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextNames: Object.freeze(["marketplace", "pricing"] as const),
     reaction: true,
   }),
+  // A reaction: a recorded sale or a changed listing has a connection's unsettled order reads tried again.
+  "observe-retry": Object.freeze({
+    targetContextName: "channels",
+    projectionName: "channel-fulfillment-observation-retry",
+    sourceContextNames: Object.freeze(["inventory", "channels"] as const),
+    reaction: true,
+  }),
 } as const);
 
 export type NativeSharedGroupName = keyof typeof NATIVE_SHARED_GROUPS;

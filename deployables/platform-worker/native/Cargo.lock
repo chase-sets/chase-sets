@@ -556,6 +556,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-channels-observation-retry-runner"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "bytes",
+ "chase-sets-projection-runner",
+ "chrono",
+ "icu_collator",
+ "icu_locale_core",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-channels-sync-run-runner"
 version = "0.1.0"
 dependencies = [
@@ -2086,6 +2103,7 @@ dependencies = [
  "chase-sets-channel-tracking-writeback-runner",
  "chase-sets-channels-connection-runner",
  "chase-sets-channels-ebay-setup-runner",
+ "chase-sets-channels-observation-retry-runner",
  "chase-sets-channels-sync-run-runner",
  "chase-sets-checkout-cart-runner",
  "chase-sets-checkout-catalog-item-runner",
