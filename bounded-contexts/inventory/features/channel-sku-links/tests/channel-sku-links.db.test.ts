@@ -526,6 +526,13 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     ]);
     expect(await service.readMatchedNames({ accountId: "acc_other", products })).toEqual([]);
     expect(await service.readMatchedNames({ accountId: "acc_seller", products: [] })).toEqual([]);
+    const skuIds = ["7001001", "7001002"];
+    const label = { sku: "7001002", productId: product.productId, printing, language };
+    expect(await service.readLabels({ accountId: "acc_seller", skuIds })).toEqual([label]);
+    expect(await service.readLabels({ accountId: "acc_other", skuIds })).toEqual([]);
+    // Ignoring a listing stops managing it, but a card already sold from it is still picked.
+    await pools.inventory.query("UPDATE inventory_channel_sku_links SET ignored=true WHERE sku_id='7001002'");
+    expect(await service.readLabels({ accountId: "acc_seller", skuIds })).toEqual([label]);
   });
 
   it("retries incomplete work after a backoff and after a lapsed lease", async () => {
