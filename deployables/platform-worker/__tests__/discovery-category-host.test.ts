@@ -3649,6 +3649,7 @@ describe("Discovery category host supervisor", () => {
       await waitFor(() => children.length === 1, 5_000);
       const line = reason === "contract" ? allocationLine("src-" + "b".repeat(40)) : allocationLine();
       let asked = 0;
+      const held: import("node:net").Socket[] = [];
       for (const [name, reply] of [
         ["DISCOVERY_CATEGORY_SOCKET", undefined],
         ["NATIVE_HOST_ALLOCATION_SOCKET", line],
@@ -3657,8 +3658,8 @@ describe("Discovery category host supervisor", () => {
         const server = createServer({ allowHalfOpen: true }, (socket) => {
           socket.on("data", () => {});
           socket.on("error", () => {});
-          // A silent answer leaves the worker waiting until its own attempt ends.
-          if (reply !== undefined && ++asked <= silent) return void socket.once("close", () => socket.destroy());
+          // An unanswered request stays open until the worker's own attempt ends.
+          if (reply !== undefined && ++asked <= silent) return void held.push(socket);
           socket.once("end", () => socket.end(reply ?? ""));
         });
         await new Promise<void>((resolve) => server.listen(children[0]!.env[name], resolve));
@@ -3682,6 +3683,7 @@ describe("Discovery category host supervisor", () => {
           ],
         ]);
       }
+      for (const socket of held) socket.destroy();
       for (const server of servers) await new Promise((resolve) => server.close(resolve));
       const stopping = started.host.stop();
       children[0]!.exit(0);
