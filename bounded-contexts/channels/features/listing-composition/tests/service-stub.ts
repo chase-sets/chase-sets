@@ -10,6 +10,7 @@ export function createUnavailableListingCompositionServices(): ChannelListingCom
     recordChannelMappingCandidates: unavailable,
     decideChannelMappingReview: unavailable,
     recordChannelListingDesiredState: unavailable,
+    linkExistingChannelListing: unavailable,
     recordChannelListingPublicationOutcome: unavailable,
     recordChannelListingPublicationOutcomeInTransaction: unavailable,
     enqueueChannelListingDesiredStateBackfill: unavailable,

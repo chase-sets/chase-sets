@@ -343,6 +343,7 @@ function validChannelsCandidate(
     liveExportSnapshots: {
       consumeConnection: vi.fn<ChannelsServices["liveExportSnapshots"]["consumeConnection"]>(),
       consumeDueConnections: vi.fn<ChannelsServices["liveExportSnapshots"]["consumeDueConnections"]>(),
+      linkDueListings: vi.fn<ChannelsServices["liveExportSnapshots"]["linkDueListings"]>(),
     } satisfies ChannelsServices["liveExportSnapshots"],
     fulfillmentObservations: {
       interpretConnection: vi.fn(),

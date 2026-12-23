@@ -63,6 +63,17 @@ export type ChannelSkuReadPort = Readonly<{
     input: Readonly<{ accountId: string; limit: number; leaseSeconds: number }>,
   ): Promise<readonly Readonly<{ skuId: string; evidenceDigest: string; claim: number; productId: string | null }>[]>;
   record(input: Readonly<{ accountId: string; results: readonly SkuReadResult[] }>): Promise<unknown>;
+  /**
+   * The exact product each SKU is matched to, or null when the seller ignored it. A SKU that is not
+   * settled yet is left out.
+   */
+  products(
+    input: Readonly<{ accountId: string; skuIds: readonly string[] }>,
+  ): Promise<readonly Readonly<{ skuId: string; product: SkuProduct | null }>[]>;
+}>;
+export type SkuProduct = Readonly<{
+  catalogItemId: string;
+  selectedOptions: readonly Readonly<{ dimensionId: string; optionId: string }>[];
 }>;
 
 const ID = /^[1-9]\d{0,15}$/;

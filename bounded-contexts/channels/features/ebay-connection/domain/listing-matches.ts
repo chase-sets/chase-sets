@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { EbaySetupError } from "./setup-material";
-import type { ChannelExistingListingManaged } from "../../listing-composition/domain/contracts";
+import type { ChannelExistingOffer } from "../../listing-composition/domain/contracts";
 import { deriveChannelListingId } from "../../listing-composition/domain/canonical";
 import {
   legacyBlocker,
@@ -52,7 +52,7 @@ export type Stock = Readonly<{
   subtitle: string | null;
 }>;
 
-type Link = ChannelExistingListingManaged["data"];
+type Link = ChannelExistingOffer;
 export type Assignment = Link & { managed: boolean };
 export type MatchScope = Readonly<{
   connectionId: string;

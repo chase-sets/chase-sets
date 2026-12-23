@@ -153,6 +153,8 @@ export function createInventoryChannelSkuReadPort(getInventoryServices: () => un
       links().claimProductReadWork(input),
     record: (input: Parameters<InventoryChannelSkuLinkServices["recordEnrichment"]>[0]) =>
       links().recordEnrichment(input),
+    products: (input: Parameters<InventoryChannelSkuLinkServices["readDecidedProducts"]>[0]) =>
+      links().readDecidedProducts(input),
   };
 }
 

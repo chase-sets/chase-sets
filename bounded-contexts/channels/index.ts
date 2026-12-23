@@ -265,6 +265,7 @@ import {
 import { createConnectorTransportRoutes } from "./features/connector-feed/api/transport-routes";
 import { connectorTransportPolicy, decodeConnectorPolicy } from "./features/connector-feed/domain/policy";
 import { createTcgplayerOrderRuntime } from "./features/tcgplayer-orders/api/runtime";
+import { createLiveExportListingLinks } from "./features/live-export-snapshot/api/listing-links";
 import { createTcgplayerLiveExportSnapshotRuntime } from "./features/live-export-snapshot/api/runtime";
 import type { LiveExportShadowImportPort } from "./features/live-export-snapshot/domain/shadow-import";
 import {
@@ -647,14 +648,22 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         backdatingAttentionAfterMs: async () =>
           (await policies.resolvePolicy(channelReconciliationPolicy)).value.backdatingAttentionAfterMs,
       }),
-      liveExportSnapshots: createTcgplayerLiveExportSnapshotRuntime({
-        db: pool,
-        readAdmittedConnectorInboundEvents: createConnectorInboundReader(pool),
-        resolveConnectorPolicy: async () =>
-          decodeConnectorPolicy((await policies.resolvePolicy(connectorTransportPolicy)).value),
-        ...(ports.liveExportShadowImports ? { shadowImport: ports.liveExportShadowImports } : {}),
-        ...(ports.channelSkuReads ? { noteListed: ports.channelSkuReads.noteListed } : {}),
-      }),
+      liveExportSnapshots: {
+        ...createTcgplayerLiveExportSnapshotRuntime({
+          db: pool,
+          readAdmittedConnectorInboundEvents: createConnectorInboundReader(pool),
+          resolveConnectorPolicy: async () =>
+            decodeConnectorPolicy((await policies.resolvePolicy(connectorTransportPolicy)).value),
+          ...(ports.liveExportShadowImports ? { shadowImport: ports.liveExportShadowImports } : {}),
+          ...(ports.channelSkuReads ? { noteListed: ports.channelSkuReads.noteListed } : {}),
+        }),
+        ...createLiveExportListingLinks({
+          db: pool,
+          ...(ports.channelSkuReads ? { readSkuProducts: ports.channelSkuReads.products } : {}),
+          linkListing: listingComposition.linkExistingChannelListing,
+          context: accountScopedWorkerContext,
+        }),
+      },
       tcgplayerCsv,
       manualSync,
       connectorFeed: {
