@@ -273,7 +273,7 @@ automountServiceAccountToken: {{ $component.automountServiceAccountToken }}
 terminationGracePeriodSeconds: {{ int $grace }}
 {{- end }}
 {{ include "chase-sets-platform.imagePullSecrets" $root }}
-{{- with $root.Values.global.nodeSelector }}
+{{- with merge (dict) (default dict $component.nodeSelector) (default dict $root.Values.global.nodeSelector) }}
 nodeSelector:
 {{ toYaml . | nindent 2 }}
 {{- end }}
