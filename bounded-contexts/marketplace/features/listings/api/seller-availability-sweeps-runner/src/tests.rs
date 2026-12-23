@@ -261,7 +261,12 @@ fn the_rules_are_the_incumbent_text() {
             "\n}\n",
             0x41fb_a85a_71ce_125e,
         ),
-        (DOMAIN_TS, "function assert(", "\nexport const decide", 0xd16a_9181_66ea_7546),
+        (
+            DOMAIN_TS,
+            "function assert(",
+            "\nexport const decide",
+            0xd16a_9181_66ea_7546,
+        ),
         (DOMAIN_TS, disable, "\n    case ", 0x615b_142e_3540_e78d),
         (DOMAIN_TS, enable, "\n    case ", 0x7995_19e0_6a45_73b3),
         (
@@ -282,7 +287,12 @@ fn the_rules_are_the_incumbent_text() {
             "\n    },\n",
             0x8ae6_b95d_ba7f_0003,
         ),
-        (JOBS_TS, "const SYSTEM_CONTEXT", "\n};\n", 0xa2a2_28da_8eb2_225b),
+        (
+            JOBS_TS,
+            "const SYSTEM_CONTEXT",
+            "\n};\n",
+            0xa2a2_28da_8eb2_225b,
+        ),
         (JOBS_TS, restores, "\n      ),\n", 0xc680_fb50_d441_9ddd),
         (JOBS_TS, starts, "\n      ),\n", 0x4985_a18d_aacc_4168),
     ];
