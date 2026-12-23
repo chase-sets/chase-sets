@@ -1389,6 +1389,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-inventory-order-reservation-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-inventory-recovered-item-runner"
 version = "0.1.0"
 dependencies = [
@@ -2072,6 +2084,7 @@ dependencies = [
  "chase-sets-inventory-hold-runner",
  "chase-sets-inventory-item-ledger-runner",
  "chase-sets-inventory-item-runner",
+ "chase-sets-inventory-order-reservation-runner",
  "chase-sets-inventory-recovered-item-runner",
  "chase-sets-inventory-reservation-runner",
  "chase-sets-inventory-restock-decision-runner",

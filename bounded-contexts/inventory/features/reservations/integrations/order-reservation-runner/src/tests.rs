@@ -176,7 +176,12 @@ fn the_rules_are_the_incumbent_text() {
             0x6301_888e_104e_5862,
         ),
         (workflow, "", "", 0x6a53_24c4_9aab_c0ad),
-        (include_str!("../../../domain/domain.ts"), "", "", 0x89ec_bfad_8d8d_9939),
+        (
+            include_str!("../../../domain/domain.ts"),
+            "",
+            "",
+            0x89ec_bfad_8d8d_9939,
+        ),
         (
             holding,
             "  const planCreateHold = async",
@@ -189,7 +194,12 @@ fn the_rules_are_the_incumbent_text() {
             "    expireDueCheckoutHolds: async",
             0x65da_ca0b_dd61_9685,
         ),
-        (holds, "export const decideInventoryHold", "", 0xa28d_8834_7849_dee3),
+        (
+            holds,
+            "export const decideInventoryHold",
+            "",
+            0xa28d_8834_7849_dee3,
+        ),
         (
             items,
             "    case \"ClaimInventoryStockAuthority\":",
@@ -227,7 +237,12 @@ fn the_rules_are_the_incumbent_text() {
             "  async function read(",
             0x4e29_c24d_963b_4aca,
         ),
-        (attempts, "  async function child<T>(", "  return { db,", 0xd5ea_1b02_3039_8a48),
+        (
+            attempts,
+            "  async function child<T>(",
+            "  return { db,",
+            0xd5ea_1b02_3039_8a48,
+        ),
         (
             intents,
             "    case \"hold-create\": {",
@@ -252,7 +267,12 @@ fn the_rules_are_the_incumbent_text() {
             "    case \"RecordRestockDecision\":",
             0x19ae_f9e7_a276_73ee,
         ),
-        (restock, "function normalizePending(", "", 0x5ecd_2231_e396_a51c),
+        (
+            restock,
+            "function normalizePending(",
+            "",
+            0x5ecd_2231_e396_a51c,
+        ),
         (
             deciding,
             "export function restockDecisionId(",

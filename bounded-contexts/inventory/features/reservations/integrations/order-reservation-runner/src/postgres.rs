@@ -460,7 +460,12 @@ async fn release_hold(
     item: &str,
 ) -> Result<i64, Error> {
     let stream = format!("inventory.hold-{}", request.hold);
-    let events = histories(handler, &context.audit.tenant_id, std::slice::from_ref(&stream)).await?;
+    let events = histories(
+        handler,
+        &context.audit.tenant_id,
+        std::slice::from_ref(&stream),
+    )
+    .await?;
     let hold = stock::hold(&events, item, request.seller).map_err(stopped)?;
     if !hold.active {
         return Err(Error::Handler);

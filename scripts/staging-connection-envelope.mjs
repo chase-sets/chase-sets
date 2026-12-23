@@ -131,7 +131,10 @@ export function deriveWorkerWakeListeners({ baseValues, environmentValues, regis
  */
 export function nativeHostPassSessions(groups, native) {
   const names = loadNativeProjectionGroups(groups, native ? "native" : "off");
-  return Math.max(3, ...names.map((name) => sharedGroupSources(name).length + 2 + (sharedGroupTerminals(name) ? 1 : 0)));
+  return Math.max(
+    3,
+    ...names.map((name) => sharedGroupSources(name).length + 2 + (sharedGroupTerminals(name) ? 1 : 0)),
+  );
 }
 
 export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), options = {}) {
