@@ -638,4 +638,51 @@ describe("inventory hold runtime", () => {
       }),
     });
   });
+
+  it("releases a hold the read model does not have yet, for its own account only", async () => {
+    const { eventStore, readAllEvents } = createInMemoryEventStore();
+    const services = createInventoryHoldRuntime({
+      eventStore,
+      checkpointStore: {} as never,
+      db: createInventoryDb({ holdRows: [] }),
+    });
+    await eventStore.appendToStream({
+      streamId: "inventory.hold-hld_unprojected",
+      expectedVersion: "no_stream",
+      events: [
+        {
+          eventType: "inventory.hold.placed",
+          payload: {
+            holdId: "hld_unprojected",
+            accountId: "acc_seller",
+            itemId: "inv_1",
+            quantity: 1,
+            reason: "Ordering commitment",
+            notes: null,
+            purpose: "order",
+            sourceRef: { orderId: "ord_1", reservationRequestId: "rsv_1" },
+            expiresAt: null,
+          },
+        },
+      ],
+      context,
+    });
+    const release = (holdId: string, accountId: string) =>
+      services.releaseHold(
+        { accountId, holdId, releaseReason: "order-cancelled" },
+        withInventorySystemHoldReleaseAuthority(context),
+      );
+
+    expect(await services.getHoldState("hld_unprojected", "acc_other")).toBeNull();
+    expect(await services.getHoldState("hld_missing", "acc_seller")).toBeNull();
+    await expect(release("hld_unprojected", "acc_other")).rejects.toThrow("Inventory hold not found.");
+    await expect(release("hld_missing", "acc_seller")).rejects.toThrow("Inventory hold not found.");
+    await expect(
+      services.releaseHold({ accountId: "acc_seller", holdId: "hld_unprojected", releaseReason: "manual" }, context),
+    ).rejects.toThrow("Only manual inventory holds can be released by sellers.");
+    expect(readAllEvents().some((event) => event.eventType === "inventory.hold.released")).toBe(false);
+
+    await expect(release("hld_unprojected", "acc_seller")).resolves.toEqual({ holdId: "hld_unprojected", version: 2 });
+    expect(await services.getHoldState("hld_unprojected", "acc_seller")).toMatchObject({ status: "released" });
+  });
 });
