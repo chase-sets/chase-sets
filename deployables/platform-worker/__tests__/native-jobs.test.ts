@@ -90,7 +90,9 @@ async function listen(path: string, answer: (line: string) => string | undefined
 describe("native scheduled jobs", () => {
   it("registers the jobs the host's registry serves, on the contexts each works on", () => {
     const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
-    const listed = [...registry.matchAll(/^ {4}"([a-z.-]+)" => \w+::\w+, \w+(?:, FURTHER)?;$/gmu)].map((match) => match[1]);
+    const listed = [...registry.matchAll(/^ {4}"([a-z.-]+)" => \w+::\w+, \w+(?:, FURTHER)?;$/gmu)].map(
+      (match) => match[1],
+    );
     expect(Object.keys(NATIVE_JOBS).sort()).toEqual(listed.sort());
     expect(hostContexts(false, [], [RESTORES, STARTS])).toEqual(["marketplace"]);
     expect(hostContexts(false, [], [])).toEqual([]);

@@ -163,7 +163,7 @@ export function nativeJobSchedules(
   settings: Readonly<Record<IntervalKey, number | null> & Record<RecipientsKey, readonly string[]>>,
 ): readonly NativeJobSchedule[] {
   return Object.freeze(
-    names.flatMap((name) => {
+    names.flatMap((name): readonly NativeJobSchedule[] => {
       const job = NATIVE_JOBS[name];
       if ("intervalMs" in job) return [Object.freeze({ name, intervalMs: job.intervalMs })];
       const configured = settings[job.intervalKey];

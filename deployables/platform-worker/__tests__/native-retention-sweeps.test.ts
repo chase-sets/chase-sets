@@ -29,10 +29,7 @@ type Sweep = Readonly<{
 /** Each `sweep(name, table, predicate, order, hours, batch)` in a constant, with the context a tuple gives it. */
 function sweeps(body: string): readonly Readonly<{ contextName?: string; sweep: Sweep }>[] {
   const text = '"([^"]*)",\\s*';
-  const call = new RegExp(
-    `(?:\\(\\s*${text})?sweep\\(\\s*${text.repeat(4)}(\\d+),\\s*(\\d+),?\\s*(?:\\)|$)`,
-    "gu",
-  );
+  const call = new RegExp(`(?:\\(\\s*${text})?sweep\\(\\s*${text.repeat(4)}(\\d+),\\s*(\\d+),?\\s*(?:\\)|$)`, "gu");
   const found = [...body.matchAll(call)].map(([, contextName, name, tableName, predicate, order, hours, batch]) => ({
     ...(contextName === undefined ? {} : { contextName }),
     sweep: {
@@ -55,7 +52,7 @@ describe("the native host's retention sweeps", () => {
     } as unknown as WorkerHostRuntime,
     {} as never,
   );
-  const declared = Map.groupBy(targets, ({ contextName }) => contextName);
+  const declared = new Set(targets.map(({ contextName }) => contextName));
 
   it("delete what each context's module, its event store, its outbox and the control plane declare", () => {
     const own = sweeps(constant("OWN"));
@@ -74,13 +71,15 @@ describe("the native host's retention sweeps", () => {
         ...(outboxes.includes(context) ? outbox : []),
       ],
     ]);
-    const incumbent = [...declared].map(([context, listed]) => [
+    const incumbent = [...declared].map((context) => [
       context,
-      listed.map(({ sweep }) => ({
-        ...sweep,
-        predicateSql: flat(sweep.predicateSql),
-        orderBySql: flat(sweep.orderBySql),
-      })),
+      targets
+        .filter(({ contextName }) => contextName === context)
+        .map(({ sweep }) => ({
+          ...sweep,
+          predicateSql: flat(sweep.predicateSql),
+          orderBySql: flat(sweep.orderBySql),
+        })),
     ]);
     expect(Object.fromEntries(native)).toEqual(Object.fromEntries(incumbent));
     // Nothing is listed for a context the table does not name.
@@ -92,7 +91,7 @@ describe("the native host's retention sweeps", () => {
     const further = strings(constant("FURTHER"));
     expect(nativeJobFurtherContexts("retention-sweeps")).toEqual(further);
     expect([NATIVE_JOBS["retention-sweeps"].targetContextName, ...further].sort()).toEqual(
-      [...declared.keys()].filter((context) => context !== "platform-control").sort(),
+      [...declared].filter((context) => context !== "platform-control").sort(),
     );
   });
 });

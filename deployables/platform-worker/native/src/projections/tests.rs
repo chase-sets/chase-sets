@@ -3016,10 +3016,7 @@ fn a_job_over_several_contexts_binds_and_attests_them_all() {
         .split(' ')
         .map(|bound| bound.split_once('=').unwrap().0)
         .collect();
-    assert_eq!(
-        named,
-        job.contexts().chain(["control"]).collect::<Vec<_>>()
-    );
+    assert_eq!(named, job.contexts().chain(["control"]).collect::<Vec<_>>());
     let further: Vec<_> = on.further().unwrap().iter().map(|(c, _)| *c).collect();
     assert_eq!(further, retention::FURTHER);
 

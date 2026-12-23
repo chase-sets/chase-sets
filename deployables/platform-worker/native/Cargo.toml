@@ -23,6 +23,10 @@ required-features = ["discovery-projections"]
 name = "native-group-census"
 required-features = ["discovery-projections"]
 
+[[example]]
+name = "retention_sweeps_runner_parity"
+required-features = ["discovery-projections"]
+
 [dependencies]
 chase-sets-account-appeal-interest-runner = { path = "../../../bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-interest-runner", features = ["native-postgres"], optional = true }
 chase-sets-account-appeal-runner = { path = "../../../bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner", features = ["native-postgres"], optional = true }
