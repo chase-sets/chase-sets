@@ -754,11 +754,9 @@ it.skipIf(!config)(
         };
         await comeDue();
         const lost = await raced(native, "moved_1", () => probe());
-        const retried = await raced(inc, "moved_1", () => ts());
-        note("j-raced", [lost, retried, await news()].join(" | "));
-        await control.query("UPDATE platform_scheduled_runners SET next_run_at=now()");
-        note("j-again", [await probe(), await news()].join(" | "));
-        await parity();
+        const incumbentLost = await raced(inc, "moved_1", () => ts());
+        note("j-raced", [lost, incumbentLost, await news()].join(" | "));
+        await again("j-again");
         await gone();
         console.info("j: a case that moved meanwhile");
 
@@ -844,8 +842,8 @@ const RECEIPTS = [
   "h-moved=ran 5 5 2 | processed 2 | h_answered resolved return-for-refund 15.15; h_back escalated unsafe",
   "i-hundred=ran 100 100 100 | processed 100 | 100 events",
   "i-rest=ran 1 1 1 | processed 1 | i_101 escalated overdue",
-  "j-raced=database refused | processed 1 | ",
-  "j-again=ran 1 1 1 | j resolved return-for-refund 15.15",
+  "j-raced=database refused | failed | ",
+  "j-again=ran 1 1 1 | processed 1 | j resolved return-for-refund 15.15",
   "k-woke=ran 1 1 1",
   "l-native=ran 1 1 1",
   "l-incumbent-waits=processed 0",
