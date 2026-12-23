@@ -1,0 +1,884 @@
+use super::wallet::{Wallet, amount, signed_cents};
+use super::*;
+use serde_json::json;
+
+const AT: &str = "2026-12-01T00:00:00.000Z";
+/// The fixture's activation, a day before its facts.
+const STARTED: i64 = 1_795_996_800_000;
+const CONTRACT: &str = include_str!("../../../../../../tests/worker-graph.contract.json");
+const MANIFEST: &str = include_str!("../../../../../../context.json");
+const INDEX: &str = include_str!("../../../../../../index.ts");
+const PROJECTION_TS: &str = include_str!("../../fulfillment-source-projection.ts");
+const POLICY_TS: &str = include_str!("../../label-postage-policy.ts");
+const RUNTIME: &str = include_str!("../../../../api/runtime.ts");
+const DOMAIN: &str = include_str!("../../../../domain/domain.ts");
+const COMMON: &str = include_str!("../../../../../../support/runtime-support/common.ts");
+const MONEY: &str = include_str!("../../../../../../../../contracts/primitives/money.ts");
+
+const PROVIDER: &str = "lbl_1";
+/// sha256 of `shp_1`, a NUL and `lbl_1`, its first 26 hexadecimal digits.
+const DIGEST: &str = "89232ac43303b75433fab8bccc";
+
+fn fact(kind: &str, payload: Value) -> Fact {
+    Fact {
+        id: "evt_1".into(),
+        stream: "fulfillment.shipment-shp_1".into(),
+        version: 7,
+        position: 9,
+        kind: kind.into(),
+        payload,
+        recorded_at: AT.into(),
+        occurred_at: AT.into(),
+        trace_id: None,
+    }
+}
+
+fn s(text: &str) -> Option<String> {
+    Some(text.to_owned())
+}
+
+/// `base` with members replaced; a member given as null is stored null.
+fn with(mut base: Value, extra: Value) -> Value {
+    for (key, value) in extra.as_object().unwrap() {
+        base[key] = value.clone();
+    }
+    base
+}
+
+fn without(mut base: Value, member: &str) -> Value {
+    base.as_object_mut().unwrap().remove(member).unwrap();
+    base
+}
+
+fn attached() -> Value {
+    json!({
+        "shipmentId": "shp_1", "postageProviderLabelId": " lbl_1 ", "postageAmountCents": 512,
+        "postageCurrency": " USD ", "attachedAt": "2026-12-01T09:00:00+02:00",
+    })
+}
+
+fn shipment() -> Value {
+    json!({ "order_id": "ord_1", "seller_account_id": "acc_s" })
+}
+
+/// What `then` makes of the attached label.
+fn label<T>(data: Value, then: impl FnOnce(Label<'_>) -> T) -> Result<T, Stop> {
+    let row = fact(LABEL_ATTACHED, data);
+    let source = shipment();
+    let read = Label::read(
+        &row,
+        row.payload.as_object().unwrap(),
+        source.as_object().unwrap(),
+        STARTED,
+    )?;
+    Ok(then(read))
+}
+
+/// The label's outcome for a wallet in `currency`.
+fn outcome(data: Value, currency: &str) -> Result<Outcome, Stop> {
+    label(data, |label| match label.cents() {
+        Err(outcome) => Ok(outcome),
+        Ok(cents) => label.outcome(cents, currency),
+    })?
+}
+
+/// The recorded postage of the attached label.
+fn recorded() -> Value {
+    json!({
+        "shipment_id": "shp_1", "label_identity": "provider:lbl_1",
+        "postage_provider_label_id": PROVIDER, "order_id": "ord_1", "seller_account_id": "acc_s",
+        "postage_amount_cents": 512, "postage_currency": "usd", "outcome": "debit-posted",
+        "debit_ledger_entry_id": format!("led_postage_debit_{DIGEST}"),
+        "refund_ledger_entry_id": null, "refund_reference": null, "refund_status": null,
+        "policy_version": POLICY,
+    })
+}
+
+fn refund() -> Value {
+    json!({
+        "shipmentId": "shp_1", "postageProviderLabelId": " lbl_1", "refundStatus": " Refunded ",
+        "refundReference": "ref_1", "resolvedAt": "2026-12-03T00:00:00.000Z",
+    })
+}
+
+fn settle<T>(
+    data: Value,
+    row: Option<Value>,
+    then: impl FnOnce(Settled<'_>) -> T,
+) -> Result<T, Stop> {
+    let event = fact(LABEL_REFUND, data);
+    let refund = Refund::read(&event, event.payload.as_object().unwrap())?;
+    let settled = refund.settle(row.as_ref().and_then(Value::as_object))?;
+    Ok(then(settled))
+}
+
+fn fold(history: &[(&str, Value)]) -> Result<Wallet, Stop> {
+    let history: Vec<_> = history
+        .iter()
+        .map(|(kind, data)| fact(kind, data.clone()))
+        .collect();
+    Wallet::fold(&history)
+}
+
+fn opened(currency: &str) -> (&'static str, Value) {
+    let data = json!({ "accountId": "acc_s", "currencyCode": currency, "openedAt": AT });
+    (wallet::OPENED, data)
+}
+
+fn entry(id: &str, direction: &str, amount: &str, extra: Value) -> (&'static str, Value) {
+    let data = json!({
+        "accountId": "acc_s", "ledgerEntryId": id, "kind": "sale", "direction": direction,
+        "amount": amount, "currencyCode": "usd", "fundsStatus": "available", "orderId": null,
+        "paymentId": null, "payoutId": null, "description": null, "postedAt": AT,
+    });
+    (wallet::POSTED, with(data, extra))
+}
+
+fn posting(at: &Value) -> Posting<'_> {
+    Posting {
+        account: "acc_s".into(),
+        entry: "led_1".into(),
+        credit: false,
+        cents: 512,
+        order: "ord_1".into(),
+        description: "Postage ".into(),
+        at: Some(at),
+    }
+}
+#[test]
+fn the_replay_matches_the_worker_graph_contract_and_the_context() {
+    let contract: Value = serde_json::from_str(CONTRACT).unwrap();
+    let context: Value = serde_json::from_str(MANIFEST).unwrap();
+    let named = |within: &Value, list: &str| -> Value {
+        let found: Vec<_> = within[list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["projectionName"] == json!(PROJECTION))
+            .collect();
+        assert_eq!(found.len(), 1);
+        found[0].clone()
+    };
+    assert!(REPLAY.valid());
+    let runner = named(&contract, "runners");
+    assert_eq!(runner["subscriptionName"], json!(REPLAY.subscription));
+    assert_eq!(runner["handlerKind"], json!("projection"));
+    assert_eq!(runner["sourceContextName"], json!(REPLAY.source));
+    assert_eq!(runner["targetContextName"], json!(REPLAY.target));
+    assert_eq!(runner["subscriptionVersion"], json!(REPLAY.version));
+    assert_eq!(runner["checkpointKey"], json!(REPLAY.checkpoint));
+    assert_eq!(runner["errorPolicy"], json!("strict-per-stream"));
+    assert_eq!(
+        runner["checkpointBatchSize"],
+        json!(REPLAY.checkpoint_stride.get())
+    );
+    assert!(matches!(REPLAY.cascades, Cascades::Disabled));
+    for unset in [
+        "projectionCascadeChunkSize",
+        "projectionTransactionTimeoutMs",
+        "projectionStatementTimeoutMs",
+        "streamPrefixes",
+    ] {
+        assert_eq!(runner[unset], json!("<undefined>"), "{unset}");
+    }
+    assert_eq!(runner["inlineApply"], json!(false));
+    assert_eq!(runner["eventTypes"], json!(EVENT_TYPES));
+    assert_eq!(
+        REPLAY.lease,
+        format!("projection-group:{}.{}", REPLAY.target, REPLAY.projection)
+    );
+    let group = named(&context, "projectionGroups");
+    assert_eq!(group["resetStrategy"], json!("replay-only"));
+    assert_eq!(group["ownedTables"], json!(OWNED_TABLES));
+    assert_eq!(group["sourceContextNames"], json!([REPLAY.source]));
+    assert_eq!(group["requiredDuringBootstrap"], json!(true));
+    // Its handlers append, but it is not declared a reaction.
+    assert!(group.get("handlerKind").is_none());
+    assert!(group.get("projectionRevision").is_none());
+    assert_eq!(REPLAY.revision, 1);
+    let subscription = named(&context, "eventSubscriptions");
+    assert_eq!(subscription["sourceContextName"], json!(REPLAY.source));
+
+/// The incumbent rules this port follows, by the FNV-1a hash of each one's
+/// text. A change to a rule fails here: port it, then pin its new hash.
+#[test]
+fn the_rules_are_the_incumbent_text() {
+    let pins = [
+        (
+            INDEX,
+            "              \"fulfillment.settlement-fulfillment-source-projection\": () =>",
+            "        \"inventory.settlement-inventory-recovery-workflow\"",
+            0x1,
+        ),
+        (PROJECTION_TS, "function stableLedgerEntryId(", "", 0x2),
+        (
+            POLICY_TS,
+            "export const MARKETPLACE_LABEL_POSTAGE_POLICY_VERSION",
+            "",
+            0x3,
+        ),
+        (
+            RUNTIME,
+            "  async function ensureWallet(",
+            "  async function releaseSpendHoldImpl(",
+            0x4,
+        ),
+        (
+            RUNTIME,
+            "    loadWalletState: async (accountId) => {",
+            "    getWallet: (accountId)",
+            0x5,
+        ),
+        (
+            RUNTIME,
+            "    async postEntry(params, context) {",
+            "Wallet ledger entry posting did not converge.",
+            0x6,
+        ),
+        (
+            DOMAIN,
+            "export const initialWalletState",
+            "/** Spendable balance",
+            0x7,
+        ),
+        (
+            DOMAIN,
+            "function hasLedgerEntry(",
+            "export const decideWallet",
+            0x8,
+        ),
+        (
+            DOMAIN,
+            "    case \"OpenWallet\":",
+            "    case \"CreditSellerCapture\": {",
+            0x9,
+        ),
+        (
+            DOMAIN,
+            "    case \"PostLedgerEntry\":",
+            "    case \"MarkLedgerEntryAvailable\": {",
+            0xa,
+        ),
+        (DOMAIN, "export const evolveWallet", "", 0xb),
+        (
+            COMMON,
+            "export function normalizeOptionalText(",
+            "export function normalizePayoutStatus(",
+            0xc,
+        ),
+        (
+            MONEY,
+            "export const MONEY_AMOUNT_MAX_CENTS",
+            "export function normalizeMoneyAmount(",
+            0xd,
+        ),
+        (
+            MONEY,
+            "export function addSignedMoneyAmounts(",
+            "export function subtractNonNegativeMoneyAmounts(",
+            0xe,
+        ),
+        (MONEY, "function formatCents(", "", 0xf),
+    ];
+    let changed: Vec<_> = pins
+        .iter()
+        .filter_map(|(text, from, to, pin): &(&str, &str, &str, u64)| {
+            let text = text.replace('\r', "");
+            let start = text.find(from).unwrap();
+            let end = match *to {
+                "" => text.len(),
+                to => start + text[start..].find(to).unwrap(),
+            };
+            let hash = text[start..end]
+                .bytes()
+                .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                    (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+                });
+            (hash != *pin).then(|| format!("{from}|{to} {hash:#018x}"))
+        })
+        .collect();
+    assert!(changed.is_empty(), "{changed:#?}");
+}
+
+#[test]
+fn every_statement_is_the_incumbent_text() {
+    let (projection, policy) = (PROJECTION_TS.replace('\r', ""), POLICY_TS.replace('\r', ""));
+    for (source, sql) in [
+        (&projection, CREATED_SQL),
+        (&projection, DISPATCHED_SQL),
+        (&projection, DELIVERED_SQL),
+        (&projection, RETURNED_SQL),
+        (&projection, EXCEPTION_SQL),
+        (&policy, ACTIVATION_SQL),
+        (&projection, SOURCE_SQL),
+        (&projection, LABEL_SQL),
+        (&projection, RECORDED_SQL),
+        (&projection, CONFLICT_SQL),
+        (&projection, REFUND_LABEL_SQL),
+        (&projection, LINKED_SQL),
+        (&projection, STATUS_SQL),
+        (&projection, REFUNDED_SQL),
+    ] {
+        assert_eq!(source.matches(&format!("`{sql}`,")).count(), 1, "{sql}");
+    }
+}
+
+#[test]
+fn a_shipment_fact_writes_its_row() {
+    let values = |kind: &str, data: Value| match plan(&fact(kind, data)).unwrap().unwrap() {
+        Step::Row(statement) => (statement.sql, statement.values),
+        step => panic!("{step:?}"),
+    };
+    let created = json!({
+        "shipmentId": "shp_1", "orderId": "ord_1", "buyerAccountId": "acc_b",
+        "sellerAccountId": "acc_s", "createdAt": AT, "trackingIdentifier": "ignored",
+    });
+    assert_eq!(
+        values(CREATED, created),
+        (
+            CREATED_SQL,
+            vec![
+                s("shp_1"),
+                s("ord_1"),
+                s("acc_b"),
+                s("acc_s"),
+                None,
+                s(AT),
+                s("7")
+            ]
+        )
+    );
+    for (kind, sql, at) in [
+        (DISPATCHED, DISPATCHED_SQL, "dispatchedAt"),
+        (RETURNED, RETURNED_SQL, "returnedAt"),
+        (EXCEPTION_RAISED, EXCEPTION_SQL, "raisedAt"),
+    ] {
+        assert_eq!(
+            values(kind, json!({ "shipmentId": 5, at: AT })),
+            (sql, vec![s("5"), s(AT), s("7")])
+        );
+    }
+    for (tracking, bound) in [
+        (json!({ "trackingIdentifier": "1Z" }), s("1Z")),
+        (json!({ "trackingIdentifier": null }), None),
+        (json!({}), None),
+    ] {
+        let data = with(json!({ "shipmentId": "shp_1", "deliveredAt": AT }), tracking);
+        assert_eq!(
+            values(DELIVERED, data),
+            (DELIVERED_SQL, vec![s("shp_1"), bound, s(AT), s("7")])
+        );
+    }
+    assert_eq!(
+        plan(&fact(DISPATCHED, json!({ "shipmentId": [] }))),
+        Err(Stop::Coercion)
+    );
+}
+
+#[test]
+fn a_void_does_nothing_and_a_payload_that_is_no_object_stalls() {
+    assert_eq!(
+        plan(&fact(LABEL_VOIDED, json!({ "shipmentId": [] }))),
+        Ok(Some(Step::Nothing))
+    );
+    assert_eq!(plan(&fact("fulfillment.shipment.packed", json!([]))), Ok(None));
+    for kind in EVENT_TYPES {
+        assert_eq!(plan(&fact(kind, json!([]))), Err(Stop::Data), "{kind}");
+    }
+}
+
+#[test]
+fn postage_needs_its_activation() {
+    let row = |policy: Value, at: Value| {
+        let row = json!({ "policy_version": policy, "activated_at": at });
+        activated(row.as_object())
+    };
+    assert_eq!(
+        row(json!(POLICY), json!("2026-11-30T00:00:00.000Z")),
+        Ok(STARTED)
+    );
+    assert_eq!(row(json!("v0"), json!(AT)), Err(Stop::Data));
+    assert_eq!(row(json!(POLICY), json!("never")), Err(Stop::Data));
+    assert_eq!(activated(None), Err(Stop::Data));
+}
+
+#[test]
+fn a_label_is_debited_skipped_or_refused_in_the_incumbent_order() {
+    let given = |extra: Value| outcome(with(attached(), extra), "usd");
+    assert_eq!(given(json!({})), Ok(Outcome::Posted(512)));
+    assert_eq!(
+        given(json!({ "postageAmountCents": 512.0 })),
+        Ok(Outcome::Posted(512))
+    );
+    assert_eq!(
+        given(json!({ "postageAmountCents": null, "postageProviderLabelId": null })),
+        Ok(Outcome::NullAmount)
+    );
+    // A missing amount is not a null one.
+    assert_eq!(
+        outcome(without(attached(), "postageAmountCents"), "usd"),
+        Ok(Outcome::InvalidAmount)
+    );
+    for id in [json!(null), json!(" \u{feff}")] {
+        assert_eq!(
+            given(json!({ "postageProviderLabelId": id, "postageAmountCents": 0 })),
+            Ok(Outcome::MissingLabel)
+        );
+    }
+    for cents in [
+        json!(0),
+        json!(-5),
+        json!(1.5),
+        json!("512"),
+        json!(true),
+        json!([]),
+        json!(9_007_199_254_740_992_u64),
+    ] {
+        assert_eq!(
+            given(json!({ "postageAmountCents": cents, "postageCurrency": "eur" })),
+            Ok(Outcome::InvalidAmount)
+        );
+    }
+    for currency in [json!("eur"), json!(""), json!(null)] {
+        assert_eq!(
+            given(json!({ "postageCurrency": currency })),
+            Ok(Outcome::CurrencyMismatch)
+        );
+    }
+    assert_eq!(outcome(attached(), "eur"), Ok(Outcome::CurrencyMismatch));
+    // `centsToMoneyAmount` holds no more than this.
+    assert_eq!(
+        given(json!({ "postageAmountCents": 999_999_999_999_i64 })),
+        Ok(Outcome::Posted(999_999_999_999))
+    );
+    assert_eq!(
+        given(json!({ "postageAmountCents": 1_000_000_000_000_i64 })),
+        Err(Stop::Poison)
+    );
+    // Only text has a `trim`.
+    for member in ["postageProviderLabelId", "postageCurrency"] {
+        assert_eq!(given(json!({ member: 5 })), Err(Stop::Poison));
+    }
+    // Before the activation nothing else is asked.
+    let row = fact(LABEL_ATTACHED, json!({ "postageAmountCents": null }));
+    let data = row.payload.as_object().unwrap();
+    let source = shipment();
+    let read = |at| Label::read(&row, data, source.as_object().unwrap(), at).unwrap();
+    let recorded = instant(AT).unwrap();
+    assert_eq!(read(recorded + 1).cents(), Err(Outcome::Historical));
+    assert_eq!(read(recorded).cents(), Err(Outcome::NullAmount));
+}
+
+#[test]
+fn an_attached_label_is_recorded_with_its_outcome() {
+    let entry = format!("led_postage_debit_{DIGEST}");
+    let insert = |data: Value, outcome| label(data, |label| label.insert(outcome)).unwrap();
+    let head = |identity: &str, provider: Option<String>| {
+        vec![
+            s("shp_1"),
+            s(identity),
+            provider,
+            s("evt_1"),
+            s("ord_1"),
+            s("acc_s"),
+            s("512"),
+            s("usd"),
+        ]
+    };
+    let tail = [s(POLICY), s(AT), s("2026-12-01T09:00:00+02:00"), s("7")];
+    let mut values = head("provider:lbl_1", s(PROVIDER));
+    values.extend([s("debit-posted"), None, s("false"), s(&entry)]);
+    values.extend(tail.clone());
+    assert_eq!(
+        insert(attached(), Outcome::Posted(512)),
+        Ok(Statement {
+            sql: LABEL_SQL,
+            values
+        })
+    );
+    let unnamed = with(attached(), json!({ "postageProviderLabelId": null }));
+    let mut values = head("event:evt_1", None);
+    values.extend([
+        s("refused-missing-provider-label-id"),
+        s("missing-provider-label-id"),
+        s("true"),
+        None,
+    ]);
+    values.extend(tail);
+    assert_eq!(
+        insert(unnamed, Outcome::MissingLabel),
+        Ok(Statement {
+            sql: LABEL_SQL,
+            values
+        })
+    );
+    for (outcome, name, reason, review) in [
+        (
+            Outcome::Historical,
+            "skipped-historical",
+            "historical",
+            "false",
+        ),
+        (
+            Outcome::NullAmount,
+            "skipped-null-amount",
+            "null-amount",
+            "false",
+        ),
+        (
+            Outcome::InvalidAmount,
+            "refused-invalid-amount",
+            "invalid-amount",
+            "true",
+        ),
+        (
+            Outcome::CurrencyMismatch,
+            "refused-currency-mismatch",
+            "currency-mismatch",
+            "true",
+        ),
+    ] {
+        let values = insert(attached(), outcome).unwrap().values;
+        assert_eq!(values[8..12], [s(name), s(reason), s(review), None]);
+    }
+    let debit = label(attached(), |label| {
+        let posting = label.debit(512).unwrap();
+        assert_eq!(posting.at, Some(&json!("2026-12-01T09:00:00+02:00")));
+        (posting.account, posting.entry, posting.credit, posting.order, posting.description)
+    });
+    assert_eq!(
+        debit,
+        Ok((
+            "acc_s".into(),
+            entry,
+            false,
+            "ord_1".into(),
+            "Marketplace label postage for shipment shp_1".into()
+        ))
+    );
+}
+
+#[test]
+fn a_repeated_label_changes_nothing_and_a_conflicting_one_is_marked() {
+    let conflict = |data: Value, row: Value, outcome| {
+        label(data, |label| label.conflict(row.as_object(), outcome)).unwrap()
+    };
+    let posted = Outcome::Posted(512);
+    assert_eq!(conflict(attached(), recorded(), posted), Ok(None));
+    let marked = Statement {
+        sql: CONFLICT_SQL,
+        values: vec![s("shp_1"), s("provider:lbl_1"), s("7"), s(AT)],
+    };
+    for changed in [
+        json!({ "order_id": "ord_2" }),
+        json!({ "seller_account_id": "acc_2" }),
+        json!({ "postage_amount_cents": 513 }),
+        json!({ "postage_amount_cents": null }),
+        json!({ "postage_currency": null }),
+        json!({ "outcome": "skipped-historical" }),
+        json!({ "policy_version": "v0" }),
+    ] {
+        let row = with(recorded(), changed);
+        assert_eq!(
+            conflict(attached(), row, posted),
+            Ok(Some(marked.clone()))
+        );
+    }
+    // A null amount equals the stored NULL, and a missing one never does.
+    let skipped = |outcome: Outcome| {
+        with(
+            recorded(),
+            json!({ "postage_amount_cents": null, "outcome": outcome.name() }),
+        )
+    };
+    let null = with(attached(), json!({ "postageAmountCents": null }));
+    assert_eq!(
+        conflict(null, skipped(Outcome::NullAmount), Outcome::NullAmount),
+        Ok(None)
+    );
+    let missing = without(attached(), "postageAmountCents");
+    assert_eq!(
+        conflict(missing, skipped(Outcome::InvalidAmount), Outcome::InvalidAmount),
+        Ok(Some(marked))
+    );
+    let lost = label(attached(), |label| label.conflict(None, posted)).unwrap();
+    assert_eq!(lost, Err(Stop::Poison));
+}
+
+#[test]
+fn a_refund_is_credited_once_and_linked() {
+    let entry = format!("led_postage_refund_{DIGEST}");
+    let at = s("2026-12-03T00:00:00.000Z");
+    let credited = |posting: &Posting<'_>| {
+        assert_eq!(posting.account, "acc_s");
+        assert_eq!(posting.entry, entry);
+        assert!(posting.credit);
+        assert_eq!((posting.cents, posting.order.as_str()), (512, "ord_1"));
+        assert_eq!(
+            posting.description,
+            format!(
+                "Refund of marketplace label postage for shipment shp_1; reverses led_postage_debit_{DIGEST}"
+            )
+        );
+    };
+    let key = [s("shp_1"), s("provider:lbl_1")];
+    settle(refund(), Some(recorded()), |settled| {
+        let Settled::Credit(posting, update) = settled else {
+            panic!("{settled:?}");
+        };
+        credited(&posting);
+        assert_eq!(update.sql, REFUNDED_SQL);
+        assert_eq!(update.values[..2], key);
+        assert_eq!(
+            update.values[2..],
+            [s(&entry), s("ref_1"), at.clone(), s("7")]
+        );
+    })
+    .unwrap();
+    // Said again, the refund's entry has to match and only the version moves.
+    let linked = with(
+        recorded(),
+        json!({ "refund_ledger_entry_id": entry, "refund_status": "refunded" }),
+    );
+    settle(refund(), Some(linked.clone()), |settled| {
+        let Settled::Linked(posting, update) = settled else {
+            panic!("{settled:?}");
+        };
+        credited(&posting);
+        assert_eq!(update.sql, LINKED_SQL);
+        assert_eq!(update.values[2..], [s("7"), at.clone()]);
+    })
+    .unwrap();
+    // Another status, or a label that was never debited, moves no money.
+    for (data, row, status) in [
+        (json!({ "refundStatus": "Rejected" }), json!({}), "rejected"),
+        (
+            json!({}),
+            json!({ "outcome": "skipped-historical" }),
+            "refunded",
+        ),
+    ] {
+        let row = with(recorded(), row);
+        settle(with(refund(), data), Some(row), |settled| {
+            let Settled::Status(update) = settled else {
+                panic!("{settled:?}");
+            };
+            assert_eq!(update.sql, STATUS_SQL);
+            assert_eq!(update.values[2..], [s(status), s("7"), at.clone()]);
+        })
+        .unwrap();
+    }
+    // A label that is not the fact's, a second outcome, or a refund whose basis
+    // or link is not what was recorded.
+    let refused = |data: Value, row: Option<Value>| settle(data, row, drop).unwrap_err();
+    assert_eq!(refused(refund(), None), Stop::Poison);
+    for data in [
+        json!({ "refundStatus": null }),
+        json!({ "refundStatus": 5 }),
+        json!({ "postageProviderLabelId": " " }),
+        json!({ "postageProviderLabelId": null }),
+        json!({ "resolvedAt": null }),
+    ] {
+        let data = with(refund(), data);
+        assert_eq!(refused(data, Some(recorded())), Stop::Poison);
+    }
+    for row in [
+        json!({ "refund_status": "rejected" }),
+        json!({ "postage_amount_cents": null }),
+        json!({ "postage_currency": "eur" }),
+        json!({ "postage_provider_label_id": null }),
+    ] {
+        assert_eq!(
+            refused(refund(), Some(with(recorded(), row))),
+            Stop::Poison
+        );
+    }
+    for row in [
+        json!({ "refund_ledger_entry_id": "led_other" }),
+        json!({ "outcome": "skipped-historical" }),
+    ] {
+        assert_eq!(
+            refused(refund(), Some(with(linked.clone(), row))),
+            Stop::Poison
+        );
+    }
+}
+
+#[test]
+fn money_is_read_as_the_incumbent_reads_it() {
+    for (text, cents) in [
+        ("0", Some(0)),
+        ("-0.00", Some(0)),
+        (" 12.5 ", Some(1250)),
+        ("-3.07", Some(-307)),
+        ("0009999999999.99", Some(999_999_999_999)),
+        ("10000000000", None),
+        ("99999999999999999999999", None),
+        ("--1", None),
+        ("- 1", None),
+        ("1.", None),
+        (".5", None),
+        ("1.234", None),
+        ("+1", None),
+        ("1e2", None),
+        ("", None),
+        ("-", None),
+    ] {
+        assert_eq!(signed_cents(text), cents, "{text}");
+    }
+    assert_eq!(amount(5), Ok("0.05".into()));
+    assert_eq!(amount(999_999_999_999), Ok("9999999999.99".into()));
+    assert_eq!(amount(1_000_000_000_000), Err(Stop::Poison));
+    assert_eq!(amount(-1), Err(Stop::Poison));
+}
+
+#[test]
+fn a_posting_opens_the_wallet_and_moves_its_standing() {
+    let at = json!("2026-12-01T09:00:00+02:00");
+    let posting = posting(&at);
+    let mut wallet = fold(&[]).unwrap();
+    assert_eq!(wallet.currency(), "usd");
+    assert_eq!(wallet.post(&posting), Err(Stop::Poison));
+    assert_eq!(
+        wallet.open(&posting),
+        Ok(Some((
+            wallet::OPENED,
+            json!({ "accountId": "acc_s", "currencyCode": "usd", "openedAt": at })
+        )))
+    );
+    assert_eq!(wallet.open(&posting), Ok(None));
+    let posted = json!({
+        "accountId": "acc_s", "ledgerEntryId": "led_1", "kind": "platform-purchase",
+        "direction": "debit", "amount": "5.12", "currencyCode": "usd",
+        "fundsStatus": "available", "orderId": "ord_1", "paymentId": null, "payoutId": null,
+        "description": "Postage", "postedAt": at,
+    });
+    let entered = json!({ "accountId": "acc_s", "balanceAmount": "-5.12", "enteredAt": at });
+    assert_eq!(
+        wallet.post(&posting),
+        Ok(vec![
+            (wallet::POSTED, posted.clone()),
+            (wallet::ENTERED, entered.clone())
+        ])
+    );
+    // A wallet that covers it stays in good standing, and one already below
+    // zero is not entered again.
+    let sale = entry("led_0", "credit", "5.12", json!({}));
+    let covered = fold(&[opened("usd"), sale.clone()]).unwrap();
+    assert_eq!(
+        covered.post(&posting),
+        Ok(vec![(wallet::POSTED, posted.clone())])
+    );
+    let debt = entry("led_0", "debit", "1.00", json!({}));
+    for standing in [wallet::ENTERED, wallet::COLLECTIONS] {
+        let below = fold(&[opened("usd"), debt.clone(), (standing, json!({}))]).unwrap();
+        assert_eq!(below.post(&posting).unwrap().len(), 1);
+        // A credit that clears the debt recovers it.
+        let credit = Posting {
+            credit: true,
+            ..posting.clone()
+        };
+        let events = below.post(&credit).unwrap();
+        let recovered = json!({ "accountId": "acc_s", "balanceAmount": "4.12", "recoveredAt": at });
+        assert_eq!(events[1], (wallet::RECOVERED, recovered));
+    }
+    // Posted already, it is left alone if it is the same entry.
+    let same = fold(&[opened("usd"), (wallet::POSTED, posted.clone())]).unwrap();
+    assert_eq!(same.post(&posting), Ok(vec![]));
+    for other in [
+        json!({ "kind": "sale" }),
+        json!({ "direction": "credit" }),
+        json!({ "amount": "5.13" }),
+        json!({ "amount": "05.12" }),
+        json!({ "currencyCode": "eur" }),
+        json!({ "fundsStatus": "pending" }),
+        json!({ "orderId": null }),
+    ] {
+        let held = [opened("usd"), (wallet::POSTED, with(posted.clone(), other))];
+        assert_eq!(fold(&held).unwrap().post(&posting), Err(Stop::Poison));
+    }
+    // Another currency, a total past the largest amount and a time that is none.
+    let eur = fold(&[opened("eur")]).unwrap();
+    assert_eq!(eur.currency(), "eur");
+    assert_eq!(eur.post(&posting), Err(Stop::Poison));
+    let floor = entry("led_0", "debit", "9999999999.99", json!({}));
+    let floor = fold(&[opened("usd"), floor]).unwrap();
+    assert_eq!(floor.post(&posting), Err(Stop::Poison));
+    for (at, stop) in [
+        (json!("soon"), Stop::Poison),
+        (json!(null), Stop::Poison),
+        (json!("December 1, 2026"), Stop::Time),
+        (json!(5), Stop::Time),
+    ] {
+        let posting = self::posting(&at);
+        assert_eq!(covered.post(&posting), Err(stop));
+        assert_eq!(fold(&[]).unwrap().open(&posting), Err(stop));
+    }
+}
+
+#[test]
+fn a_wallet_is_its_whole_history() {
+    let at = json!(AT);
+    let balance = |history: &[(&str, Value)]| {
+        let wallet = fold(history)?;
+        // The entry's effect shows the balance it was decided from.
+        let debit = Posting {
+            cents: 1,
+            ..posting(&at)
+        };
+        Ok(wallet.post(&debit)?.len())
+    };
+    // Pending funds do not cover a debit until they are available.
+    let pending = entry("led_0", "credit", "5.00", json!({ "fundsStatus": "pending" }));
+    let cleared = (
+        wallet::AVAILABLE,
+        json!({ "ledgerEntryId": "led_0", "amount": "5.00" }),
+    );
+    assert_eq!(balance(&[opened("usd"), pending.clone()]), Ok(2));
+    assert_eq!(balance(&[opened("usd"), pending, cleared.clone()]), Ok(1));
+    // Holds and proof credits change neither, and a wallet opened again is new.
+    let hold = |amount: &str| json!({ "holdId": "hold_1", "amount": amount });
+    let history = [
+        (wallet::PROOF_CREDIT, json!({})),
+        opened("usd"),
+        entry("led_0", "credit", "5.00", json!({})),
+        (wallet::HOLD_PLACED, hold("5.00")),
+        (wallet::HOLD_RELEASED, hold("5.00")),
+        (wallet::HOLD_RETIRED, json!({})),
+        (wallet::HOLD_EXPIRY_SET, json!({})),
+        (wallet::ENTERED, json!({})),
+        (wallet::RECOVERED, json!({})),
+    ];
+    assert_eq!(balance(&history), Ok(1));
+    let mut again = history.to_vec();
+    again.push(opened("usd"));
+    assert_eq!(balance(&again), Ok(2));
+    // What the aggregate throws on, and what this port does not read.
+    for (event, stop) in [
+        (("settlement.wallet.closed", json!({})), Stop::Poison),
+        ((wallet::OPENED, json!([])), Stop::Poison),
+        ((wallet::OPENED, json!({ "accountId": "acc_s" })), Stop::Data),
+        (entry("led_2", "credit", "five", json!({})), Stop::Poison),
+        (entry("led_2", "debit", "-1.00", json!({})), Stop::Poison),
+        (
+            entry("led_2", "credit", "9999999999.99", json!({})),
+            Stop::Poison,
+        ),
+        (
+            entry("led_2", "credit", "1.00", json!({ "amount": 1 })),
+            Stop::Data,
+        ),
+        (
+            entry("led_2", "credit", "1.00", json!({ "orderId": 1 })),
+            Stop::Data,
+        ),
+        ((wallet::AVAILABLE, json!({ "ledgerEntryId": "led_0" })), Stop::Data),
+        ((wallet::HOLD_PLACED, hold("-")), Stop::Poison),
+        ((wallet::HOLD_RELEASED, hold("")), Stop::Poison),
+    ] {
+        let credit = entry("led_0", "credit", "5.00", json!({}));
+        let kind = event.0;
+        let history = [opened("usd"), credit, event];
+        assert_eq!(fold(&history).err(), Some(stop), "{kind}");
+    }
+}
