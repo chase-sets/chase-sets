@@ -48,6 +48,8 @@ export type CatalogProviderPromotionResolvedCatalogMapping = Readonly<{
     expansion: FieldId;
     rarity: FieldId;
     cardVariant: FieldId;
+    /** The Card Variant field, on profiles whose `cardVariant` names the card type instead. */
+    finish?: FieldId;
     cardIllustrator: FieldId;
     releaseYear: FieldId;
     packCount?: FieldId;
@@ -1670,6 +1672,9 @@ function lorcanaCardPrintFieldCommands(
 
   if (fieldIds.inkColor && normalized.inkColor?.trim()) {
     commands.push({ type: "SetCatalogItemFieldValue", fieldId: fieldIds.inkColor, value: normalized.inkColor });
+  }
+  if (fieldIds.finish && normalized.cardVariantLabel) {
+    commands.push({ type: "SetCatalogItemFieldValue", fieldId: fieldIds.finish, value: normalized.cardVariantLabel });
   }
   if (normalized.rarity) {
     commands.push({ type: "SetCatalogItemFieldValue", fieldId: fieldIds.rarity, value: normalized.rarity });

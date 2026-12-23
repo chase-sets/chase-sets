@@ -3514,6 +3514,67 @@ describe("Discovery category host supervisor", () => {
     await expect(stopping).resolves.toBe(true);
   });
 
+  it.each([undefined, false, true])(
+    "hosts offer acceptance only where zero-tax orders are allowed: %s",
+    async (allowed) => {
+      if (process.platform === "win32") return;
+      const root = await socketRoot();
+      const { children, spawnProcess } = fakeSpawn();
+      const errors: unknown[][] = [];
+      const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
+      const { createServer } = await import("node:net");
+      const { startup } = await nativeStartup();
+      const reads = Object.fromEntries(
+        ["marketplace", "ordering"].map((context) => [
+          context,
+          url(`cs_production_${context}`, `chase_sets_production_${context}`),
+        ]),
+      );
+      const starting = startDiscoveryCategoryNative({
+        startup,
+        projectionGroups: [categoryGroup()],
+        urls: { ...urls, ...reads },
+        control: { query: async () => ({ rows: [] }) } as never,
+        logger: recording,
+        shared: ["offer-accept"],
+        commitWakes: () => false,
+        ...(allowed === undefined ? {} : { zeroTaxOrders: allowed }),
+        launch: {
+          spawnProcess,
+          socketRoot: root,
+          buildFile: await buildFile(root),
+          readyTimeoutMs: 5_000,
+          sharedAttest: { attemptMs: 250, budgetMs: 1_000, leastMs: 50, retryMs: 10 },
+        },
+      });
+      await waitFor(() => children.length === 1, 5_000);
+      const offers = children[0]!.env.NATIVE_HOST_OFFER_ACCEPT_SOCKET;
+      expect(offers !== undefined).toBe(allowed === true);
+      const servers = [children[0]!.env.DISCOVERY_CATEGORY_SOCKET, ...(offers ? [offers] : [])].map((socket) => {
+        const server = createServer((client) => client.on("error", () => {}).end());
+        return { server, listening: new Promise<void>((resolve) => server.listen(socket, resolve)) };
+      });
+      await Promise.all(servers.map(({ listening }) => listening));
+      const native = await starting;
+      if (native.state !== "native") throw new Error("expected native");
+      expect(Object.keys(native.sharedDispatches)).toEqual([]);
+      // Where it is allowed the host is given the group, and only this fixture's silent socket refuses it.
+      expect(errors).toEqual([
+        [
+          expect.stringContaining("TypeScript runner keeps the group"),
+          expect.objectContaining({
+            type: "discovery-offer-accept-host.boot_refused",
+            stage: allowed ? "dispatcher" : "host",
+          }),
+        ],
+      ]);
+      for (const { server } of servers) await new Promise((resolve) => server.close(resolve));
+      const stopping = native.host.stop();
+      children[0]!.exit(0);
+      await expect(stopping).resolves.toBe(true);
+    },
+  );
+
   it("keeps category native without the market group when the worker gives no indexing decision", async () => {
     if (process.platform === "win32") return;
     const root = await socketRoot();
@@ -3925,6 +3986,8 @@ describe("platform-worker category host wiring", () => {
       );
     const flat = mainSource.replace(/\s+/gu, "");
     expect(flat).toContain("...(config.nativeProjectionGroups.length>0?{shared:config.nativeProjectionGroups}:{}),");
+    // The worker's own tax port decides whether a group may create untaxed orders.
+    expect(flat).toContain("zeroTaxOrders:taxQuoteHostPort.taxQuoteResolver===undefined,});");
     // Each group's recovery, retry and pass events name its own host.
     expect(flat).toContain(
       "constshared=sharedGroupDispatches.find((candidate)=>candidate.dispatch===dispatch);if(shared)returnshared.host;",
