@@ -2601,11 +2601,11 @@ describe("source observation runtime: provider integration jobs", () => {
       (item) =>
         item.active && catalogProviderProfileVersionIngestionUnitKey(item) === "mtgjson:mtg:single-card:reference-data",
     )!;
-    const rarities = new Map([
+    const cards: Array<[uuid: string, rarity: string]> = [
       ["card-1", "common"],
       ["card-2", "common"],
       ["card-3", "common"],
-    ]);
+    ];
     const adapter: ProviderAdapter = {
       providerKey: "mtgjson",
       capabilities: { supportsOptionQueries: false, supportsImportPlanning: true, supportsPayloadFetch: true },
@@ -2613,7 +2613,7 @@ describe("source observation runtime: provider integration jobs", () => {
       listOptions: async () => ({ items: [] }),
       planImport: async (scope) => ({ unitKey: scope.unitKey, planKey: "set", scope, transportSteps: [] }),
       fetchPayloads: async function* (plan) {
-        for (const [uuid, rarity] of rarities) {
+        for (const [uuid, rarity] of cards) {
           yield {
             unitKey: plan.unitKey,
             providerKey: "mtgjson",
@@ -2721,7 +2721,7 @@ describe("source observation runtime: provider integration jobs", () => {
       ]);
 
       // A card that changed at the source, or that this release maps differently, is recorded again.
-      rarities.set("card-2", "rare");
+      cards[1] = ["card-2", "rare"];
       const third = [...projected.values()].find(
         (row) => (row.normalized as { cardNumber?: string }).cardNumber === "3",
       )!;
@@ -2733,6 +2733,13 @@ describe("source observation runtime: provider integration jobs", () => {
       await attempt("job_run_2", "2026-07-14T13:00:00.000Z");
       expect(recorded).toEqual(["card:card-1", "card:card-2", "card:card-3"]);
       expect([...streams.keys()].filter((id) => id.startsWith("catalog.source-observation-"))).toHaveLength(3);
+
+      // A card sent twice with different facts ends with the last ones, on every attempt.
+      cards.push(["card-1", "rare"]);
+      await attempt("job_run_2", "2026-07-14T13:10:00.000Z");
+      expect(recorded).toEqual(["card:card-1"]);
+      await attempt("job_run_2", "2026-07-14T13:20:00.000Z");
+      expect(recorded).toEqual(["card:card-1", "card:card-1"]);
     } finally {
       vi.useRealTimers();
     }

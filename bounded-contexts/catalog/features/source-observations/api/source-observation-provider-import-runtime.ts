@@ -156,11 +156,12 @@ export function createSourceObservationProviderImportRuntime({
   // A worker that takes over an interrupted import fetches the whole target again. Recording the
   // same facts again for the same run changes nothing, and on a large set it can use up the time
   // the next worker has, so the import would never finish. The rows come from the projection: one
-  // that is not there yet is only recorded again.
+  // that is not there yet is only recorded again. One that is behind can hide a card the last attempt
+  // changed just before it stopped; the next import of the set records that card.
   async function observationsAlreadyRecordedBy(
     syncRunId: string | null | undefined,
     providerKey: string,
-  ): Promise<ReadonlyMap<string, SyncRunRecordedObservationRow>> {
+  ): Promise<Map<string, SyncRunRecordedObservationRow>> {
     const runId = syncRunId?.trim();
     if (!runId) return new Map();
     const rows = await listSourceObservationsRecordedBySyncRun(deps.db, { syncRunId: runId, providerKey });
@@ -510,6 +511,8 @@ export function createSourceObservationProviderImportRuntime({
           } else {
             await writeObservation();
           }
+          // The row no longer describes this card, should the provider send it twice in one set.
+          alreadyRecorded.delete(observation.observationId);
         }
         recordedObservations.push({
           observation: { ...observation, syncRunId: input.syncRunId ?? null },
