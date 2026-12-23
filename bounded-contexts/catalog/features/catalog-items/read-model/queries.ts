@@ -581,13 +581,14 @@ function buildCatalogItemConditions(params: CatalogItemListParams): { where: str
     );
   }
 
+  // A promoted picture can live in the asset set without a plain picture address.
   if (params.hasImages === "true") {
     conditions.push(
       `EXISTS (
         SELECT 1
         FROM catalog_admin_catalog_item_detail_pages AS detail
         WHERE detail.catalog_item_id = item.catalog_item_id
-          AND jsonb_array_length(detail.image_urls) > 0
+          AND (jsonb_array_length(detail.image_urls) > 0 OR jsonb_array_length(detail.product_asset_sets) > 0)
       )`,
     );
   } else if (params.hasImages === "false") {
@@ -596,7 +597,7 @@ function buildCatalogItemConditions(params: CatalogItemListParams): { where: str
         SELECT 1
         FROM catalog_admin_catalog_item_detail_pages AS detail
         WHERE detail.catalog_item_id = item.catalog_item_id
-          AND jsonb_array_length(detail.image_urls) > 0
+          AND (jsonb_array_length(detail.image_urls) > 0 OR jsonb_array_length(detail.product_asset_sets) > 0)
       )`,
     );
   }
