@@ -157,20 +157,23 @@ describeDb("accepted RTS owner", () => {
       const [payload] = await accepted();
       const line = payload!.lines[0]!;
       const request = { connectionId: "connection-1", externalOrderReference: "old", ...line };
+      const sold = { productId: "204", skuId: "103", quantity: 1, unitPriceAmount: "5.00" };
+      const waiting = tcgplayerSaleKey("account-1", "connection-1", "new", sold);
       const read = (seller = "account-1") =>
         readReadyChannelPickSales(pools.channels, seller, [
           request,
           { ...request, inventoryItemId: "item-1" },
-          { ...request, quantity: 2 },
+          { ...request, externalOrderReference: "new", saleKey: waiting },
+          { ...request, saleKey: waiting },
         ]);
-      expect(await read()).toEqual([{ sku: "103", refusedQuantity: 0 }, null, null]);
-      expect(await read("other")).toEqual([null, null, null]);
+      expect(await read()).toEqual([{ sku: "103", refusedQuantity: 0 }, null, null, null]);
+      expect(await read("other")).toEqual([null, null, null, null]);
       const before = await snapshot();
       await due();
       expect(await snapshot()).toEqual(before);
       await admit({ ...status("Shipped - In Transit"), externalOrderReference: "old" });
       await due();
-      expect(await read()).toEqual([null, null, null]);
+      expect(await read()).toEqual([null, null, null, null]);
     });
 
     it("keeps the seller's own stock on a linked line whose sale is not recorded", async () => {
