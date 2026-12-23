@@ -38,7 +38,10 @@ export const YGOPRODECK_PRODUCTION_PROFILE_VERSION = "2026.10.18";
 // Promotion follows each member's own reviewed version, so cards observed and reviewed under
 // 2026.10.18 stay reference-only; a single needs a fresh observation under this version, reviewed,
 // before it can be promoted.
-export const YGOPRODECK_YUGIOH_CARD_PRINT_PROFILE_VERSION = "2026.12.16";
+// 2026.12.23 records each rarity of a card number as its own print.
+export const YGOPRODECK_YUGIOH_CARD_PRINT_PROFILE_VERSION = "2026.12.23";
+/** Stands in for the rarity in a print's keys when the provider lists none. */
+export const YGOPRODECK_UNLISTED_RARITY_KEY = "unlisted";
 export const YGOPRODECK_VALIDATION_PROFILE_VERSION = "ygoprodeck-validation-2026.06.21";
 
 export type YgoprodeckProviderPayload =
@@ -246,15 +249,15 @@ function createYgoprodeckAdapter(
         const cards = await fetchAllYgoprodeckCards({ cardset: setName }, options);
         for (let index = 0; index < cards.length; index += 1) {
           const card = sanitizeYgoprodeckCard(cards[index] ?? {});
-          const selectedPrint = findYgoprodeckCardPrint(card, { setIdentity: setName });
-          yield ygoprodeckEnvelope({
-            unitKey: plan.unitKey,
-            externalKey: ygoprodeckCardExternalKey(card, selectedPrint),
-            payload: { kind: "single-card", card, selectedPrint, sourceUrl },
-            sourceUrl,
-            sourceUpdatedAt: selectedPrint?.set_name === setName ? undefined : undefined,
-            fetchedAt,
-          });
+          for (const selectedPrint of ygoprodeckPrintsInSet(card, setName)) {
+            yield ygoprodeckEnvelope({
+              unitKey: plan.unitKey,
+              externalKey: ygoprodeckCardExternalKey(card, selectedPrint),
+              payload: { kind: "single-card", card, selectedPrint, sourceUrl },
+              sourceUrl,
+              fetchedAt,
+            });
+          }
           await fetchOptions?.onProgress?.({
             phase: "fetching",
             completed: index + 1,
@@ -273,16 +276,15 @@ function createYgoprodeckAdapter(
         throw new Error("YGOPRODeck card payload was not found for the requested scope.");
       }
       const sanitizedCard = sanitizeYgoprodeckCard(card);
-      const selectedPrint = findYgoprodeckCardPrint(sanitizedCard, plan.scope.values);
-
-      yield ygoprodeckEnvelope({
-        unitKey: plan.unitKey,
-        externalKey: ygoprodeckCardExternalKey(sanitizedCard, selectedPrint),
-        payload: { kind: "single-card", card: sanitizedCard, selectedPrint, sourceUrl },
-        sourceUrl,
-        sourceUpdatedAt: undefined,
-        fetchedAt,
-      });
+      for (const selectedPrint of selectYgoprodeckCardPrints(sanitizedCard, plan.scope.values)) {
+        yield ygoprodeckEnvelope({
+          unitKey: plan.unitKey,
+          externalKey: ygoprodeckCardExternalKey(sanitizedCard, selectedPrint),
+          payload: { kind: "single-card", card: sanitizedCard, selectedPrint, sourceUrl },
+          sourceUrl,
+          fetchedAt,
+        });
+      }
       await fetchOptions?.onProgress?.({
         phase: "fetching",
         completed: 1,
@@ -451,10 +453,14 @@ async function listYgoprodeckOptions(
     );
     const cards = await fetchAllYgoprodeckCards({ cardset: setName }, options);
     return {
-      items: cards.map((card) => {
+      items: cards.flatMap((card) => {
         const sanitizedCard = sanitizeYgoprodeckCard(card);
-        const selectedPrint = findYgoprodeckCardPrint(sanitizedCard, { setIdentity: setName });
-        return cardOptionItem(sanitizedCard, selectedPrint, setName);
+        const printsByNumber = new Map<string | null, YgoprodeckCardSetPrint[]>();
+        for (const print of ygoprodeckPrintsInSet(sanitizedCard, setName)) {
+          const number = stringValue(print.set_code);
+          printsByNumber.set(number, [...(printsByNumber.get(number) ?? []), print]);
+        }
+        return [...printsByNumber.values()].map((prints) => cardOptionItem(sanitizedCard, prints, setName));
       }),
     };
   }
@@ -568,27 +574,78 @@ function findYgoprodeckCard(
   );
 }
 
-function findYgoprodeckCardPrint(
+function ygoprodeckPrintsInSet(card: YgoprodeckCard, setName: string): readonly YgoprodeckCardSetPrint[] {
+  return ygoprodeckCardPrints(card).filter((print) => normalizeLookup(print.set_name) === normalizeLookup(setName));
+}
+
+/** Every rarity at the requested number, then every print in the requested set, then the first print listed. */
+function selectYgoprodeckCardPrints(
   card: YgoprodeckCard,
   values: Readonly<Record<string, string>>,
-): YgoprodeckCardSetPrint | null {
-  const printCode = stringValue(values.printCode ?? values.setCode);
-  const setIdentity = stringValue(values.setIdentity ?? values.setName ?? values.cardset);
-  const prints = card.card_sets ?? [];
+): readonly (YgoprodeckCardSetPrint | null)[] {
+  const printCode = normalizeLookup(values.printCode ?? values.setCode);
+  const setName = normalizeLookup(values.setIdentity ?? values.setName ?? values.cardset);
+  const prints = ygoprodeckCardPrints(card);
+  const atNumber = prints.filter((print) => printCode && normalizeLookup(print.set_code) === printCode);
+  const inSet = (print: YgoprodeckCardSetPrint) => Boolean(setName) && normalizeLookup(print.set_name) === setName;
 
   return (
-    prints.find((print) => printCode && normalizeLookup(print.set_code) === normalizeLookup(printCode)) ??
-    prints.find((print) => setIdentity && normalizeLookup(print.set_name) === normalizeLookup(setIdentity)) ??
-    prints[0] ??
-    null
+    [atNumber.filter(inSet), atNumber, prints.filter(inSet)].find((matches) => matches.length > 0) ?? [
+      prints[0] ?? null,
+    ]
   );
+}
+
+/**
+ * The card's distinct prints: one per set, number and rarity. YGOPRODeck lists some prints twice under
+ * two spellings, and adds rows whose rarity is only a note about the print beside or instead of the real one.
+ */
+function ygoprodeckCardPrints(card: YgoprodeckCard): readonly YgoprodeckCardSetPrint[] {
+  const prints = (card.card_sets ?? []).map(({ set_rarity, ...print }) => {
+    const rarity = printedRarity(set_rarity);
+    return {
+      number: `${normalizeLookup(print.set_name)}|${normalizeLookup(print.set_code)}`,
+      rarity,
+      print: rarity ? { ...print, set_rarity: rarity } : print,
+    };
+  });
+  const numbersWithRarity = new Set(prints.filter(({ rarity }) => rarity).map(({ number }) => number));
+  const distinct = new Map<string, YgoprodeckCardSetPrint>();
+  for (const { number, rarity, print } of prints) {
+    const key = `${number}|${normalizeLookup(rarity)}`;
+    if ((rarity || !numbersWithRarity.has(number)) && !distinct.has(key)) {
+      distinct.set(key, print);
+    }
+  }
+  return [...distinct.values()];
+}
+
+const RARITY_NOTE = /^(?:\d+|new(?: artwork)?|reprint|force-smw|.*\bdebut)$/i;
+
+/** Short prints are commons packed less often; the card itself is a Common. */
+const RARITY_SPELLINGS: Readonly<Record<string, string>> = {
+  cr: "Collector's Rare",
+  "extra secret": "Extra Secret Rare",
+  "platinum secret rare": "Platinum Secret Rare",
+  "short print": "Common",
+  starfoil: "Starfoil Rare",
+  "super short print": "Common",
+};
+
+function printedRarity(value: unknown): string | null {
+  const rarity = stringValue(value);
+  if (!rarity || RARITY_NOTE.test(rarity)) {
+    return null;
+  }
+  return RARITY_SPELLINGS[rarity.toLowerCase()] ?? rarity;
 }
 
 function cardOptionItem(
   card: YgoprodeckCard,
-  selectedPrint: YgoprodeckCardSetPrint | null,
+  printsAtNumber: readonly YgoprodeckCardSetPrint[],
   setName: string,
 ): ProviderOptionItem {
+  const selectedPrint = printsAtNumber[0];
   const cardId = requireString(card.id, "YGOPRODeck card option is missing id.");
   const printCode = stringValue(selectedPrint?.set_code);
   return {
@@ -599,7 +656,7 @@ function cardOptionItem(
       cardId,
       setName: selectedPrint?.set_name ?? setName,
       setCode: selectedPrint?.set_code ?? null,
-      rarity: selectedPrint?.set_rarity ?? null,
+      rarity: printsAtNumber.flatMap((print) => print.set_rarity ?? []).join(", "),
       cardType: card.type ?? null,
       frameType: card.frameType ?? null,
       race: card.race ?? null,
@@ -640,10 +697,15 @@ function ygoprodeckEnvelope(input: {
   };
 }
 
+/** Matches the external key the card mapping contract records. Reprint sets reuse numbers, so the set is part of it. */
 function ygoprodeckCardExternalKey(card: YgoprodeckCard, selectedPrint: YgoprodeckCardSetPrint | null): string {
-  return `card:${requireString(card.id, "YGOPRODeck card payload is missing id.")}:${
-    stringValue(selectedPrint?.set_code) ?? "unknown-print"
-  }`;
+  return [
+    "card",
+    requireString(card.id, "YGOPRODeck card payload is missing id."),
+    stringValue(selectedPrint?.set_code) ?? "unknown-print",
+    normalizePlanSegment(selectedPrint?.set_name ?? "unknown-set"),
+    normalizePlanSegment(selectedPrint?.set_rarity ?? YGOPRODECK_UNLISTED_RARITY_KEY),
+  ].join(":");
 }
 
 function ygoprodeckCardInfoUrl(

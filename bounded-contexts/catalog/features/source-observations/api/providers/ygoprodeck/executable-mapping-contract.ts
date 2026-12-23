@@ -2,6 +2,7 @@ import type { JsonValue } from "@chase-sets/primitives/json";
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import {
   YGOPRODECK_PRODUCTION_PROFILE_VERSION,
+  YGOPRODECK_UNLISTED_RARITY_KEY,
   YGOPRODECK_YUGIOH_CARD_PRINT_PROFILE_VERSION,
   YGOPRODECK_YUGIOH_SET_REFERENCE_DATA_UNIT_KEY,
   YGOPRODECK_YUGIOH_SINGLE_CARD_REFERENCE_DATA_UNIT_KEY,
@@ -202,7 +203,10 @@ export const ygoprodeckYugiohCardReferenceSourceObservationMappingContract = {
   sourceContract: ygoprodeckSourceContract,
   connector: ygoprodeckConnectorContract,
   fixtures: cardFixtures,
-  sourceObservation: ygoprodeckSourceObservationContract("ygoprodeck_yugioh_card_{passcode}_{setCode}", "card"),
+  sourceObservation: ygoprodeckSourceObservationContract(
+    "ygoprodeck_yugioh_card_{passcode}_{setCode}_{setName}_{rarity}",
+    "card",
+  ),
   normalizedObservation: ygoprodeckCardNormalizedObservation(),
   externalReferences: [],
   referenceHierarchy: ygoprodeckReferenceHierarchy("selectedPrint.set_name"),
@@ -448,15 +452,31 @@ function ygoprodeckSourceObservationContract(
     };
   }
 
+  // A number alone is not one print: it is printed in several rarities, and anniversary sets reuse the
+  // original set's numbers.
+  const printKey = {
+    passcode: ygoprodeckPathExpression("card.id", "external-reference", ["external-reference"]),
+    setCode: ygoprodeckPathExpression("selectedPrint.set_code", "external-reference", ["external-reference"]),
+    setName: slugExpression(
+      ygoprodeckPathExpression("selectedPrint.set_name", "external-reference", ["external-reference"]),
+    ),
+    rarity: slugExpression({
+      selector: {
+        kind: "coalesce",
+        selectors: [
+          { kind: "path", path: "selectedPrint.set_rarity", required: false, nullPolicy: "omit" },
+          { kind: "constant", value: YGOPRODECK_UNLISTED_RARITY_KEY },
+        ],
+        required: true,
+      },
+      owner: "external-reference",
+      uses: ["external-reference"],
+      redaction: "none",
+    }),
+  };
   return {
-    observationId: ygoprodeckTemplateExpression(observationTemplate, {
-      passcode: ygoprodeckPathExpression("card.id", "external-reference", ["external-reference"]),
-      setCode: ygoprodeckPathExpression("selectedPrint.set_code", "external-reference", ["external-reference"]),
-    }),
-    externalKey: ygoprodeckTemplateExpression("card:{passcode}:{setCode}", {
-      passcode: ygoprodeckPathExpression("card.id", "external-reference", ["external-reference"]),
-      setCode: ygoprodeckPathExpression("selectedPrint.set_code", "external-reference", ["external-reference"]),
-    }),
+    observationId: ygoprodeckTemplateExpression(observationTemplate, printKey),
+    externalKey: ygoprodeckTemplateExpression("card:{passcode}:{setCode}:{setName}:{rarity}", printKey),
     sourceUrl: ygoprodeckPathExpression("sourceUrl", "operations", ["source-payload"]),
     sourceUpdatedAt: ygoprodeckConstantExpression(null, "catalog-truth", ["normalized-observation"]),
     sourcePayload: ygoprodeckPathExpression(".", "catalog-merge-evidence", ["source-payload"]),
@@ -494,6 +514,13 @@ function ygoprodeckCardNormalizedObservation(): YgoprodeckNormalizedObservation 
         "normalized-observation",
         "hash-material",
       ]),
+      // Each rarity of a number is its own Catalog Item, so it joins the merge identity as the variant.
+      cardVariantKey: slugExpression(
+        ygoprodeckOptionalPathExpression("selectedPrint.set_rarity", "catalog-merge-evidence", [
+          "normalized-observation",
+          "merge-identity",
+        ]),
+      ),
       cardType: ygoprodeckOptionalPathExpression("card.type", "catalog-truth", [
         "normalized-observation",
         "hash-material",
@@ -716,6 +743,10 @@ function ygoprodeckOptionalPathExpression(
     uses,
     redaction: "none",
   };
+}
+
+function slugExpression(expression: CatalogProviderMappingValueExpression): CatalogProviderMappingValueExpression {
+  return { ...expression, transforms: [{ kind: "string", operation: "slug" }] };
 }
 
 function ygoprodeckTemplateExpression(
