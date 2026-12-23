@@ -24,6 +24,20 @@ fn fact(kind: &str, payload: Value) -> Fact {
     }
 }
 
+fn copy(fact: &Fact) -> Fact {
+    Fact {
+        id: fact.id.clone(),
+        stream: fact.stream.clone(),
+        version: fact.version,
+        position: fact.position,
+        kind: fact.kind.clone(),
+        payload: fact.payload.clone(),
+        recorded_at: fact.recorded_at.clone(),
+        occurred_at: fact.occurred_at.clone(),
+        trace_id: fact.trace_id.clone(),
+    }
+}
+
 fn with(mut value: Value, path: &str, to: Value) -> Value {
     *value.pointer_mut(path).expect(path) = to;
     value
@@ -336,7 +350,10 @@ fn existing(kind: &str) -> Fact {
         "inventoryItemId": "itm_1", "externalListingId": "ext_1",
         "externalOfferId": "off_1", "variation": "a".repeat(64),
     });
-    fact(&format!("channels.channel-listing.existing-{kind}"), payload)
+    fact(
+        &format!("channels.channel-listing.existing-{kind}"),
+        payload,
+    )
 }
 
 const RECORDED: &str = "channels.channel-listing.publication-recorded";
@@ -503,12 +520,25 @@ fn every_reason_a_listing_is_refused_for_is_named_in_order() {
     assert_eq!(clamped.hash().0, "publish");
     let contracts = include_str!("../../../domain/contracts.ts");
     let list = |name: &str| -> Vec<&str> {
-        let after = contracts.split_once(&format!("export const {name} = [")).unwrap().1;
-        after.split_once("] as const;").unwrap().0.split('"').skip(1).step_by(2).collect()
+        let after = contracts
+            .split_once(&format!("export const {name} = ["))
+            .unwrap()
+            .1;
+        after
+            .split_once("] as const;")
+            .unwrap()
+            .0
+            .split('"')
+            .skip(1)
+            .step_by(2)
+            .collect()
     };
     let configuration = list("channelPublicationConfigurationBlockingReasons");
     assert_eq!(REASONS[..configuration.len()], configuration[..]);
-    assert_eq!(LISTING_REASONS, list("channelPublicationListingBlockingReasons"));
+    assert_eq!(
+        LISTING_REASONS,
+        list("channelPublicationListingBlockingReasons")
+    );
 }
 
 #[test]
@@ -522,17 +552,28 @@ fn a_listing_the_seller_already_had_on_ebay_stops_once_it_is_sold_out() {
         })
     };
     let offer = |case: &Case| match case.composed().unwrap() {
-        Composed::Desired { intent: "delist", content, .. } => {
-            (content["lastPublishedPrice"]["amountMinor"].clone(), content["lastPublishedQuantity"].clone())
-        }
+        Composed::Desired {
+            intent: "delist",
+            content,
+            ..
+        } => (
+            content["lastPublishedPrice"]["amountMinor"].clone(),
+            content["lastPublishedQuantity"].clone(),
+        ),
         other => panic!("{other:?}"),
     };
     let sold = managed(Quantity::Units(0), Some(("20.00", "USD")));
     assert_eq!(offer(&sold), (json!(2140), json!(0)));
     let unpriced = managed(Quantity::Units(0), None);
     assert_eq!(offer(&unpriced), (json!(0), json!(0)));
-    assert_eq!(managed(Quantity::Withheld, None).reasons(), ["low-stock-withheld", "missing-price"]);
-    assert_eq!(managed(Quantity::Units(1), Some(("20.00", "USD"))).hash().0, "update");
+    assert_eq!(
+        managed(Quantity::Withheld, None).reasons(),
+        ["low-stock-withheld", "missing-price"]
+    );
+    assert_eq!(
+        managed(Quantity::Units(1), Some(("20.00", "USD"))).hash().0,
+        "update"
+    );
     // Once it has ended there is nothing to take off.
     let ended = changed("ebay", |case| {
         case.link = Link::load(&[existing("managed"), existing("ended")]).unwrap();
@@ -560,7 +601,10 @@ fn facts_outside_the_incumbents_bounds_are_refused() {
         |case| case.listed().pause = Some("x".repeat(129)),
         |case| case.listed().catalog_item = String::new(),
         |case| case.listed().option_key = "condition:lp".into(),
-        |case| case.listed().options = json!([{ "dimensionId": "condition", "optionId": "nm", "x": 1 }]),
+        |case| {
+            case.listed().options =
+                json!([{ "dimensionId": "condition", "optionId": "nm", "x": 1 }])
+        },
         |case| case.listed().categories = vec!["a".repeat(129)],
         |case| case.listed().texts[1] = Some("x".repeat(100_001)),
         |case| case.listed().graded = Some(json!({ "grade": "10" })),
@@ -569,7 +613,11 @@ fn facts_outside_the_incumbents_bounds_are_refused() {
         |case| case.listed().price = Some(("20.00".into(), "usd".into())),
     ];
     for (at, change) in refused.into_iter().enumerate() {
-        assert_eq!(changed("tcgplayer", change).composed(), Err(Stop::Poison), "{at}");
+        assert_eq!(
+            changed("tcgplayer", change).composed(),
+            Err(Stop::Poison),
+            "{at}"
+        );
     }
     // A refusal comes before a reason.
     let both = changed("ebay", |case| {
@@ -620,7 +668,11 @@ fn a_price_rises_to_the_nearest_cent() {
             case.listed().price = Some((amount.into(), "USD".into()));
         });
         let (_, data) = case.decided().unwrap();
-        assert_eq!(data["draft"]["price"]["amountMinor"], json!(cents), "{amount}");
+        assert_eq!(
+            data["draft"]["price"]["amountMinor"],
+            json!(cents),
+            "{amount}"
+        );
     }
 }
 
@@ -641,7 +693,10 @@ fn a_connection_offers_the_units_it_may() {
         units,
         buffer: Buffer::default(),
     };
-    let buffer = Buffer { threshold: 5, holdback: 3 };
+    let buffer = Buffer {
+        threshold: 5,
+        holdback: 3,
+    };
     for (stock, quantity) in [
         (stock(4, 1, [None, None]), Quantity::Units(3)),
         (stock(4, 9, [None, None]), Quantity::Units(0)),
@@ -651,20 +706,48 @@ fn a_connection_offers_the_units_it_may() {
         (stock(4, 0, [None, Some(3)]), Quantity::Units(4)),
         // Nothing free is sold out, not withheld.
         (stock(3, 3, [None, Some(3)]), Quantity::Units(0)),
-        (Stock { buffer, ..stock(4, 0, [None; 2]) }, Quantity::Units(1)),
-        (Stock { buffer, ..stock(2, 0, [None; 2]) }, Quantity::Units(0)),
-        (Stock { buffer, ..stock(5, 0, [None; 2]) }, Quantity::Units(5)),
-        // Its own units are neither withheld nor held back.
         (
-            Stock { partitions: Some(&mine), buffer, ..stock(4, 0, [None, Some(9)]) },
-            Quantity::Units(2),
-        ),
-        (
-            Stock { partitions: Some(&mine), ..stock(1, 0, [None; 2]) },
+            Stock {
+                buffer,
+                ..stock(4, 0, [None; 2])
+            },
             Quantity::Units(1),
         ),
         (
-            Stock { partitions: Some(&Value::Null), ..stock(4, 0, [None; 2]) },
+            Stock {
+                buffer,
+                ..stock(2, 0, [None; 2])
+            },
+            Quantity::Units(0),
+        ),
+        (
+            Stock {
+                buffer,
+                ..stock(5, 0, [None; 2])
+            },
+            Quantity::Units(5),
+        ),
+        // Its own units are neither withheld nor held back.
+        (
+            Stock {
+                partitions: Some(&mine),
+                buffer,
+                ..stock(4, 0, [None, Some(9)])
+            },
+            Quantity::Units(2),
+        ),
+        (
+            Stock {
+                partitions: Some(&mine),
+                ..stock(1, 0, [None; 2])
+            },
+            Quantity::Units(1),
+        ),
+        (
+            Stock {
+                partitions: Some(&Value::Null),
+                ..stock(4, 0, [None; 2])
+            },
             Quantity::Units(0),
         ),
     ] {
@@ -699,14 +782,17 @@ fn a_link_says_again_only_what_changed() {
     assert_eq!(linked(&pending, |_| {}), None);
     let failed = |outcome: Value| {
         let report = with(recorded(1, "none"), "/outcome", outcome);
-        let mut history = pending.to_vec();
+        let mut history: Vec<Fact> = pending.iter().map(copy).collect();
         history.push(fact(RECORDED, report));
         history
     };
     let rejected = failed(json!({ "kind": "rejected", "code": "conflict" }));
     assert_eq!(linked(&rejected, |_| {}), None);
     let unknown = failed(json!({ "kind": "outcome-unknown" }));
-    assert_eq!(linked(&unknown, |case| case.listed().revision = 4), Some(link::DESIRED));
+    assert_eq!(
+        linked(&unknown, |case| case.listed().revision = 4),
+        Some(link::DESIRED)
+    );
     // A listing off the channel stays as it is while only its own reasons hold.
     let mut off = published();
     let gone = changed("tcgplayer", |case| {
@@ -729,11 +815,21 @@ fn a_link_holds_what_its_channel_reported() {
     let link = load(&published()).unwrap();
     assert_eq!(link.state, State::Published);
     assert_eq!(link.external_listing.as_deref(), Some("ext_1"));
-    let price = Price { amount: 2140, currency: "USD".into() };
-    assert_eq!((link.pushed.price, link.pushed.quantity), (Some(price), Some(3)));
+    let price = Price {
+        amount: 2140,
+        currency: "USD".into(),
+    };
+    assert_eq!(
+        (link.pushed.price, link.pushed.quantity),
+        (Some(price), Some(3))
+    );
     // An adopted identity neither publishes nor replaces the one it has.
     let mut adopted = published();
-    let other = with(recorded(1, "identity-adopted"), "/outcome/externalListingId", json!("ext_2"));
+    let other = with(
+        recorded(1, "identity-adopted"),
+        "/outcome/externalListingId",
+        json!("ext_2"),
+    );
     adopted.push(fact(RECORDED, other.clone()));
     let link = load(&adopted).unwrap();
     assert_eq!(link.external_listing.as_deref(), Some("ext_1"));
@@ -742,7 +838,10 @@ fn a_link_holds_what_its_channel_reported() {
     assert_eq!((link.state, link.pushed.quantity), (State::Pending, None));
     assert_eq!(link.external_listing.as_deref(), Some("ext_2"));
     // An applied report must name a desired state the link has.
-    let unknown = [fact(link::DESIRED, desired(1)), fact(RECORDED, recorded(2, "identity-and-state-applied"))];
+    let unknown = [
+        fact(link::DESIRED, desired(1)),
+        fact(RECORDED, recorded(2, "identity-and-state-applied")),
+    ];
     assert_eq!(load(&unknown), Err(Stop::Poison));
     let ended = load(&[existing("ended")]).unwrap();
     assert_eq!((ended.ids, ended.state), (None, State::Blocked));
@@ -780,8 +879,14 @@ fn only_events_the_codec_admits_are_folded() {
     report("/adoption", json!("all"));
     report("/outcome", json!({ "kind": "rejected", "code": "other" }));
     report("/outcome", json!({ "kind": "succeeded" }));
-    report("/outcome", json!({ "kind": "succeeded", "externalListingId": "e", "externalOfferId": null }));
-    report("/outcome", json!({ "kind": "outcome-unknown", "code": "conflict" }));
+    report(
+        "/outcome",
+        json!({ "kind": "succeeded", "externalListingId": "e", "externalOfferId": null }),
+    );
+    report(
+        "/outcome",
+        json!({ "kind": "outcome-unknown", "code": "conflict" }),
+    );
     let mut managed = existing("managed");
     managed.payload["variation"] = json!("v");
     refused(managed);
@@ -806,7 +911,10 @@ fn a_run_belongs_to_its_scope() {
         assert_eq!(stream_of(&run), Err(Stop::Poison), "{run}");
     }
     assert_eq!(Scope::new("", ACCOUNT, "a"), Err(Stop::Poison));
-    assert_eq!(Scope::new("c", ACCOUNT, &"a".repeat(129)), Err(Stop::Poison));
+    assert_eq!(
+        Scope::new("c", ACCOUNT, &"a".repeat(129)),
+        Err(Stop::Poison)
+    );
     let first = Run::default().enqueued(&scope, &stream);
     assert_eq!(
         first,
@@ -824,7 +932,7 @@ fn a_run_drains_in_pages_and_starts_over_when_it_is_asked_for_again() {
     let enqueued = fact(ENQUEUED, Run::default().enqueued(&scope, &stream));
     let name = enqueued.payload["runId"].as_str().unwrap().to_owned();
     let page: Vec<String> = (0..LIMIT).map(|at| format!("lst_{at:03}")).collect();
-    let mut history = vec![enqueued.clone()];
+    let mut history = vec![copy(&enqueued)];
     let run = Run::load(&history).unwrap();
     assert_eq!(run.live(&name), Some(&scope));
     assert_eq!(run.live("clr_other"), None);
@@ -838,8 +946,12 @@ fn a_run_drains_in_pages_and_starts_over_when_it_is_asked_for_again() {
     );
     history.push(fact(DRAINED, chunk));
     let run = Run::load(&history).unwrap();
-    assert_eq!((run.cursor.as_deref(), run.processed), (Some("lst_099"), 100));
-    let complete = json!({ "runId": name, "outcome": { "kind": "complete", "processedCount": 103 } });
+    assert_eq!(
+        (run.cursor.as_deref(), run.processed),
+        (Some("lst_099"), 100)
+    );
+    let complete =
+        json!({ "runId": name, "outcome": { "kind": "complete", "processedCount": 103 } });
     assert_eq!(run.settled(&name, 3, 103), complete);
     assert_eq!(
         run.settled(&name, 3, 104),
@@ -847,20 +959,29 @@ fn a_run_drains_in_pages_and_starts_over_when_it_is_asked_for_again() {
     );
     // Asked for again while it runs, it keeps its id and drains from the start.
     assert_eq!(run.enqueued(&scope, &stream), enqueued.payload);
-    history.push(enqueued.clone());
+    history.push(copy(&enqueued));
     let run = Run::load(&history).unwrap();
     assert!(run.restart);
     let restarted = run.restarted(&name);
-    assert_eq!((&restarted["fromCursor"], &restarted["toCursor"]), (&json!("lst_099"), &json!(null)));
+    assert_eq!(
+        (&restarted["fromCursor"], &restarted["toCursor"]),
+        (&json!("lst_099"), &json!(null))
+    );
     history.push(fact(DRAINED, restarted));
     let run = Run::load(&history).unwrap();
-    assert_eq!((run.restart, run.cursor.as_deref(), run.processed), (false, None, 0));
+    assert_eq!(
+        (run.restart, run.cursor.as_deref(), run.processed),
+        (false, None, 0)
+    );
     // A settled run is over, and the next has the stream's next version.
     history.push(fact(SETTLED, complete));
     let run = Run::load(&history).unwrap();
     assert_eq!(run.live(&name), None);
     let next = run.enqueued(&scope, &stream);
-    assert_eq!(next["runId"], json!(format!("{}_6", name.rsplit_once('_').unwrap().0)));
+    assert_eq!(
+        next["runId"],
+        json!(format!("{}_6", name.rsplit_once('_').unwrap().0))
+    );
     for (kind, path, to) in [
         (ENQUEUED, "/scope", json!("seller")),
         (ENQUEUED, "/scopeKey", json!("")),
@@ -882,10 +1003,19 @@ fn a_desired_state_becomes_its_lanes_operation() {
     row.stream = link::stream(CHANNEL_LISTING);
     let operation = outbound::operation(&row).unwrap();
     assert_eq!(operation.id, "cop_c0141d6c1ca792d9ae1bbf1467256bb4a3646853");
-    assert_eq!(operation.digest, "150ebc071f375ef05011ecd3530df563b0091a3f6cdb8579fbe2d5b364386a27");
-    assert_eq!(operation.payload, json!({ "kind": "draft", "draft": row.payload["draft"] }));
+    assert_eq!(
+        operation.digest,
+        "150ebc071f375ef05011ecd3530df563b0091a3f6cdb8579fbe2d5b364386a27"
+    );
+    assert_eq!(
+        operation.payload,
+        json!({ "kind": "draft", "draft": row.payload["draft"] })
+    );
     let refused = |payload: Value| {
-        let odd = Fact { payload, ..row.clone() };
+        let odd = Fact {
+            payload,
+            ..copy(&row)
+        };
         assert_eq!(outbound::operation(&odd), Err(Stop::Poison));
     };
     for (path, to) in [
@@ -898,7 +1028,10 @@ fn a_desired_state_becomes_its_lanes_operation() {
         ("/draft/categoryKey", json!("x".repeat(257))),
         ("/draft/quantity", json!(1_000_001)),
         ("/draft/price/currency", json!("usd")),
-        ("/draft/attributes", json!([{ "key": "a", "value": "1" }, { "key": "a", "value": "2" }])),
+        (
+            "/draft/attributes",
+            json!([{ "key": "a", "value": "1" }, { "key": "a", "value": "2" }]),
+        ),
     ] {
         refused(with(row.payload.clone(), path, to));
     }
@@ -908,7 +1041,11 @@ fn a_desired_state_becomes_its_lanes_operation() {
         case.listed().quantity = Quantity::Units(0);
     });
     let (_, payload) = off.decided().unwrap();
-    let off = Fact { payload, version: 3, ..row };
+    let off = Fact {
+        payload,
+        version: 3,
+        ..row
+    };
     assert_eq!(
         outbound::operation(&off).unwrap().digest,
         "d56e49198311918beec57adb417017ed24f6742bff742df6cd5c979b556f0df8"
@@ -917,16 +1054,26 @@ fn a_desired_state_becomes_its_lanes_operation() {
 
 #[test]
 fn the_buffer_is_the_policy_in_force() {
-    let value = |threshold: i64| json!({ "bufferThresholdUnits": threshold, "bufferHoldbackUnits": 1 });
+    let value =
+        |threshold: i64| json!({ "bufferThresholdUnits": threshold, "bufferHoldbackUnits": 1 });
     let one = |value: Value, from: i64, until: Option<i64>| policy::Candidate {
         value,
         from_ms: Some(from),
         until_ms: Some(until),
     };
     let at = |candidates: &[policy::Candidate]| policy::resolve(candidates, 100);
-    let buffer = |threshold| Ok(Buffer { threshold, holdback: 1 });
+    let buffer = |threshold| {
+        Ok(Buffer {
+            threshold,
+            holdback: 1,
+        })
+    };
     assert_eq!(at(&[]), Ok(Buffer::default()));
-    let newest_first = [one(value(1), 101, None), one(value(2), 90, Some(100)), one(value(3), 80, Some(101))];
+    let newest_first = [
+        one(value(1), 101, None),
+        one(value(2), 90, Some(100)),
+        one(value(3), 80, Some(101)),
+    ];
     assert_eq!(at(&newest_first), buffer(3));
     // A value the policy refuses is the fallback, not the next document.
     for odd in [
@@ -936,9 +1083,16 @@ fn the_buffer_is_the_policy_in_force() {
         json!({ "bufferThresholdUnits": 1, "bufferHoldbackUnits": 0.5 }),
         json!({ "bufferThresholdUnits": 1, "bufferHoldbackUnits": 1, "x": 1 }),
     ] {
-        assert_eq!(at(&[one(odd, 0, None), one(value(4), 0, None)]), Ok(Buffer::default()));
+        assert_eq!(
+            at(&[one(odd, 0, None), one(value(4), 0, None)]),
+            Ok(Buffer::default())
+        );
     }
-    let unread = policy::Candidate { value: value(1), from_ms: None, until_ms: Some(None) };
+    let unread = policy::Candidate {
+        value: value(1),
+        from_ms: None,
+        until_ms: Some(None),
+    };
     assert_eq!(at(&[unread]), Err(Stop::Shape));
     let allocation = include_str!("../../../domain/allocation.ts");
     assert!(allocation.contains(&format!("policyKey: \"{}\"", policy::POLICY_KEY)));
@@ -964,16 +1118,43 @@ fn the_statements_are_the_incumbents() {
     for (source, statements) in [
         (
             REACTIONS,
-            &[LISTING_CONNECTIONS, ACCOUNT_CONNECTIONS, CATALOG_ITEM_CONNECTIONS, INVENTORY_ITEM_CONNECTIONS, HOLD_ITEM][..],
+            &[
+                LISTING_CONNECTIONS,
+                ACCOUNT_CONNECTIONS,
+                CATALOG_ITEM_CONNECTIONS,
+                INVENTORY_ITEM_CONNECTIONS,
+                HOLD_ITEM,
+            ][..],
         ),
-        (include_str!("../../../read-model/facts-projection.ts"), &[ALLOCATION]),
-        (include_str!("../../../api/listing-publication-application.ts"), &[COLLISION]),
+        (
+            include_str!("../../../read-model/facts-projection.ts"),
+            &[ALLOCATION],
+        ),
+        (
+            include_str!("../../../api/listing-publication-application.ts"),
+            &[COLLISION],
+        ),
         (
             queries,
-            &[super::postgres::CONNECTION, SETTINGS, LISTING, QUANTITY, CATEGORIES, REFERENCE, AFFECTED, AFFECTED_COUNT],
+            &[
+                super::postgres::CONNECTION,
+                SETTINGS,
+                LISTING,
+                QUANTITY,
+                CATEGORIES,
+                REFERENCE,
+                AFFECTED,
+                AFFECTED_COUNT,
+            ],
         ),
-        (include_str!("../../../../ebay-connection/read-model/listing-matches.ts"), &[SCOPE]),
-        (store, &[LANE, LANE_LOCK, OPERATIONS, SUPERSEDE, REPLACE, ENQUEUE]),
+        (
+            include_str!("../../../../ebay-connection/read-model/listing-matches.ts"),
+            &[SCOPE],
+        ),
+        (
+            store,
+            &[LANE, LANE_LOCK, OPERATIONS, SUPERSEDE, REPLACE, ENQUEUE],
+        ),
     ] {
         let source = plain(source);
         for sql in statements {
@@ -997,23 +1178,117 @@ fn the_decisions_are_the_incumbents() {
     let checks = include_str!("../../../../outbound-sync/domain/validation.ts");
     let drafts = include_str!("../../../../publication-port/domain/validation.ts");
     for (name, text, pin) in [
-        ("reactions.ts", REACTIONS, "2282058aecfd0cea3fc3cc04558df00938c8c66ad91a4af2781ef67cc2ac3fd5"),
-        ("listing-publication-application.ts", include_str!("../../../api/listing-publication-application.ts"), "f257423c63faf7fcc0caefaaa2c68e755d0da3a3e70f3b7a551e3703b7100241"),
-        ("enqueue", between(RUNTIME, "  async function enqueue(\n", "  async function applyConfigurationDecision("), "8bee08f0d858e1584c1f8daec86ba0b990cf0ae1ed72aa5fdd771a96966e3acb"),
-        ("drain", between(RUNTIME, "    drainChannelListingDesiredStateReconciliation: async (input, context) => {\n", "    resolveChannelPublishableQuantity: async (input) =>\n"), "497c7ce25fa9bfc551d120ade4f045d7d6f54ec639e24e900b23e19f3d71a6ec"),
-        ("the facts", between(queries, "export async function resolveChannelPublishableQuantity(\n", "export async function readChannelListingProviderProductReferences("), "4f4f73f23641d7b766a1ead66348b526d88d6aa82754ec1493307565b38eaefe"),
-        ("compose.ts", include_str!("../../../domain/compose.ts"), "2a43f57c6b513a375dfa394f80e22b2dfca5147c9606f760a283ca9978fe6ba0"),
-        ("link.ts", include_str!("../../../domain/link.ts"), "9836e264a9333a358a47d8ee3f8a574ee28e2fd5f10d8f33b333a7e181d330f4"),
-        ("parse.ts", include_str!("../../../domain/parse.ts"), "f3acdd57fb47d861b89a3d6b563844f30fec31e23e03d82c66dd13975f5a143a"),
-        ("codecs.ts", include_str!("../../../domain/codecs.ts"), "a135d44897bb5ac2310c8ba49c853f61a3dbb20ea4de6a41ca8c66dddb53b7ec"),
-        ("reconciliation.ts", include_str!("../../../domain/reconciliation.ts"), "19161a3b7713f30c981023ee88c03e859f9cac7de157e16c82495525530577ab"),
-        ("allocation.ts", include_str!("../../../domain/allocation.ts"), "225f8d4797b5309d577907f5540b760337c2357e0eeea437e3b7833473577d00"),
-        ("price-increase.ts", include_str!("../../../domain/price-increase.ts"), "a2e07a455f1bc1eeb67dd9d3049f4f14721011941da3512f54119aa34c47c837"),
-        ("eBay's profile", between(include_str!("../../../../ebay-publication/domain/profile.ts"), "export const ebayCompositionProfiles", "/** An eBay outage"), "768bdc793a43dd85f2546d5c9641576cdcf21709c469c496b235097eefbca362"),
-        ("TCGplayer's profile", csv.split_once("export const tcgplayerCompositionProfiles").unwrap().1, "dc9775e7502fd06ae3f0897b4dca776b0d1f71533fcf1c2728df575119a130d4"),
-        ("an operation", between(checks, "export function assertEnqueueOutboundOperation(\n", "export function assertClaimedOperationClaimant("), "bb3c7f153290dad5b0e68cd0b139de8fdb96f220e9cac4b589b9d6b1cfcfa4bb"),
-        ("a draft", between(drafts, "export function assertChannelPublicationDraft(\n", "export function assertPublishListingInput("), "f6fa698848d7a8e16e46583b7675d0fee355c26929722753eaf6a155466ca428"),
-        ("payload-digest.ts", include_str!("../../../../outbound-sync/api/payload-digest.ts"), "3b0b9ea081d28108412fe8da84e784027ec3a97bbd4fa0c1f3f5431e698de3a0"),
+        (
+            "reactions.ts",
+            REACTIONS,
+            "2282058aecfd0cea3fc3cc04558df00938c8c66ad91a4af2781ef67cc2ac3fd5",
+        ),
+        (
+            "listing-publication-application.ts",
+            include_str!("../../../api/listing-publication-application.ts"),
+            "f257423c63faf7fcc0caefaaa2c68e755d0da3a3e70f3b7a551e3703b7100241",
+        ),
+        (
+            "enqueue",
+            between(
+                RUNTIME,
+                "  async function enqueue(\n",
+                "  async function applyConfigurationDecision(",
+            ),
+            "8bee08f0d858e1584c1f8daec86ba0b990cf0ae1ed72aa5fdd771a96966e3acb",
+        ),
+        (
+            "drain",
+            between(
+                RUNTIME,
+                "    drainChannelListingDesiredStateReconciliation: async (input, context) => {\n",
+                "    resolveChannelPublishableQuantity: async (input) =>\n",
+            ),
+            "497c7ce25fa9bfc551d120ade4f045d7d6f54ec639e24e900b23e19f3d71a6ec",
+        ),
+        (
+            "the facts",
+            between(
+                queries,
+                "export async function resolveChannelPublishableQuantity(\n",
+                "export async function readChannelListingProviderProductReferences(",
+            ),
+            "4f4f73f23641d7b766a1ead66348b526d88d6aa82754ec1493307565b38eaefe",
+        ),
+        (
+            "compose.ts",
+            include_str!("../../../domain/compose.ts"),
+            "2a43f57c6b513a375dfa394f80e22b2dfca5147c9606f760a283ca9978fe6ba0",
+        ),
+        (
+            "link.ts",
+            include_str!("../../../domain/link.ts"),
+            "9836e264a9333a358a47d8ee3f8a574ee28e2fd5f10d8f33b333a7e181d330f4",
+        ),
+        (
+            "parse.ts",
+            include_str!("../../../domain/parse.ts"),
+            "f3acdd57fb47d861b89a3d6b563844f30fec31e23e03d82c66dd13975f5a143a",
+        ),
+        (
+            "codecs.ts",
+            include_str!("../../../domain/codecs.ts"),
+            "a135d44897bb5ac2310c8ba49c853f61a3dbb20ea4de6a41ca8c66dddb53b7ec",
+        ),
+        (
+            "reconciliation.ts",
+            include_str!("../../../domain/reconciliation.ts"),
+            "19161a3b7713f30c981023ee88c03e859f9cac7de157e16c82495525530577ab",
+        ),
+        (
+            "allocation.ts",
+            include_str!("../../../domain/allocation.ts"),
+            "225f8d4797b5309d577907f5540b760337c2357e0eeea437e3b7833473577d00",
+        ),
+        (
+            "price-increase.ts",
+            include_str!("../../../domain/price-increase.ts"),
+            "a2e07a455f1bc1eeb67dd9d3049f4f14721011941da3512f54119aa34c47c837",
+        ),
+        (
+            "eBay's profile",
+            between(
+                include_str!("../../../../ebay-publication/domain/profile.ts"),
+                "export const ebayCompositionProfiles",
+                "/** An eBay outage",
+            ),
+            "768bdc793a43dd85f2546d5c9641576cdcf21709c469c496b235097eefbca362",
+        ),
+        (
+            "TCGplayer's profile",
+            csv.split_once("export const tcgplayerCompositionProfiles")
+                .unwrap()
+                .1,
+            "dc9775e7502fd06ae3f0897b4dca776b0d1f71533fcf1c2728df575119a130d4",
+        ),
+        (
+            "an operation",
+            between(
+                checks,
+                "export function assertEnqueueOutboundOperation(\n",
+                "export function assertClaimedOperationClaimant(",
+            ),
+            "bb3c7f153290dad5b0e68cd0b139de8fdb96f220e9cac4b589b9d6b1cfcfa4bb",
+        ),
+        (
+            "a draft",
+            between(
+                drafts,
+                "export function assertChannelPublicationDraft(\n",
+                "export function assertPublishListingInput(",
+            ),
+            "f6fa698848d7a8e16e46583b7675d0fee355c26929722753eaf6a155466ca428",
+        ),
+        (
+            "payload-digest.ts",
+            include_str!("../../../../outbound-sync/api/payload-digest.ts"),
+            "3b0b9ea081d28108412fe8da84e784027ec3a97bbd4fa0c1f3f5431e698de3a0",
+        ),
     ] {
         assert_eq!(sha256(text), pin, "{name}");
     }
