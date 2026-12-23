@@ -45,8 +45,8 @@ fn stream_prefix(prefix: &str) -> bool {
     })
 }
 
-/// Whether a copy reads one database role and writes another, so it can never
-/// write the deployed context it reads.
+/// Whether a copy's source and target are different logins, so an input naming
+/// one endpoint twice is refused. The census itself keeps the target on loopback.
 fn apart(source: &Endpoint<'_>, target: &Endpoint<'_>) -> bool {
     source.role != target.role && source.url != target.url
 }
