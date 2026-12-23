@@ -209,6 +209,15 @@ describe("platform-compose-smoke", () => {
     }
   });
 
+  it("starts the worker with the chart's own shell command", () => {
+    const compose = parseYaml(readFileSync("docker-compose.pr-smoke.yml", "utf8"));
+    expect(compose.services["platform-worker"].command).toEqual([
+      "sh",
+      "-lc",
+      buildComposeSmokeValues().components["platform-worker"].command,
+    ]);
+  });
+
   it("points platform-api's internal API origin at the compose platform-api service", () => {
     // platform-worker talks to Postgres directly and never calls
     // platform-api over HTTP, so it (correctly) has no

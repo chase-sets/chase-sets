@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -600,6 +602,38 @@ describe("render platform Helm values", () => {
     expect(values.components["platform-bootstrap"].command).toBe(
       "pnpm --filter @chase-sets/app-platform-api run bootstrap:production",
     );
+  });
+
+  it("runs the worker's start:production in place of the container shell, so the pod's SIGTERM starts its drain", () => {
+    const manifest = JSON.parse(readFileSync(path.join(repoRoot, "deployables/platform-worker/package.json"), "utf8"));
+
+    // `sh -lc "pnpm ..."` stays PID 1 and never forwards SIGTERM: the worker keeps
+    // working through its whole termination grace and is then killed with its leases held.
+    expect(buildPlatformHelmValues({ repoRoot }).components["platform-worker"].command).toBe(
+      `cd deployables/platform-worker && exec ${manifest.scripts["start:production"]}`,
+    );
+  });
+
+  it.skipIf(process.platform === "win32")("delivers SIGTERM to the worker through the chart's shell", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "worker-sigterm-"));
+    let child;
+    try {
+      const dist = path.join(root, "deployables/platform-worker/dist");
+      mkdirSync(dist, { recursive: true });
+      writeFileSync(
+        path.join(dist, "main.js"),
+        'process.once("SIGTERM", () => process.exit(42)); setInterval(() => {}, 1000); console.log("ready");',
+      );
+      const { command } = buildPlatformHelmValues({ repoRoot }).components["platform-worker"];
+      child = spawn("sh", ["-lc", command], { cwd: root, stdio: ["ignore", "pipe", "inherit"] });
+      const exited = once(child, "exit");
+      await once(child.stdout, "data");
+      child.kill("SIGTERM");
+      expect(await exited).toEqual([42, null]);
+    } finally {
+      child?.kill("SIGKILL");
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("derives the in-cluster platform-api service name from the Helm fullname", () => {
