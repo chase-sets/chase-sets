@@ -3666,9 +3666,7 @@ function workerGraphRunners(targetContextName: string, projectionName: string) {
       "utf8",
     ),
   ) as { runners: Array<Record<string, unknown> & { eventTypes: string[]; streamPrefixes: string[] | string }> };
-  return graph.runners.filter(
-    (r) => r.projectionName === projectionName && r.targetContextName === targetContextName,
-  );
+  return graph.runners.filter((r) => r.projectionName === projectionName && r.targetContextName === targetContextName);
 }
 
 /** A registered group's members, as its context's worker graph declares them, in run order. */
