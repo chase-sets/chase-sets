@@ -660,6 +660,39 @@ async function panels(width, theme) {
   await context.close();
 }
 
+// Rows below the fold are skipped until they are scrolled near. Their controls must arrive in their
+// own colors, not fade in from the browser's default link color.
+async function steadyRows() {
+  const page = await browser.newPage({
+    baseURL: origin,
+    viewport: { width: 390, height: 500 },
+    serviceWorkers: "block",
+  });
+  await page.context().addCookies([{ name: "chase_sets_session", value: "seller", url: origin }]);
+  await visit(page, imports);
+  const skipped = page.getByRole("main").getByRole("link", { name: "Open", exact: true });
+  const drawn = () =>
+    skipped.evaluateAll((all) => all.filter((el) => el.checkVisibility({ contentVisibilityAuto: true })).length);
+  const before = await drawn();
+  await page.evaluate(() => {
+    window.faded = [];
+    addEventListener("transitionrun", (event) => {
+      if (event.propertyName.endsWith("color")) window.faded.push(event.target.textContent.trim());
+    });
+  });
+  await page.mouse.move(1, 250);
+  await expect(async () => {
+    await page.mouse.wheel(0, 300);
+    assert.ok((await drawn()) > before, "scrolling draws a skipped row");
+  }).toPass({ intervals: [50] });
+  for (let turn = 0; turn < 10; turn++) {
+    await page.mouse.wheel(0, 300);
+    await page.waitForTimeout(50);
+  }
+  assert.deepEqual(await page.evaluate(() => window.faded), [], "a row scrolled into view keeps its colors");
+  await page.close();
+}
+
 // Move the second listing into first place using the real server's next window of
 // fixture rows. A live patch must not transfer keyboard focus to a different offer.
 async function liveListingFocus() {
@@ -696,6 +729,7 @@ async function liveListingFocus() {
 
 try {
   await liveListingFocus();
+  await steadyRows();
   await seller(390, "dark", false);
   await seller(390, "dark", true, "active");
   for (const width of [390, 1280, 320, 768]) {
