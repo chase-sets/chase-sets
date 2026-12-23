@@ -1202,9 +1202,6 @@
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-lg);
 }
-.section[data-section="fee_comparison"] .table {
-  min-width: 42rem;
-}
 .section[data-section="fee_comparison"] .table th,
 .section[data-section="fee_comparison"] .table td {
   padding: var(--space-4);
@@ -1321,7 +1318,6 @@
   }
   /* The point is the comparison: every marketplace stays in view without a sideways scroll. */
   .section[data-section="fee_comparison"] .table {
-    min-width: 0;
     font-size: 0.8125rem;
   }
   .section[data-section="fee_comparison"] .table th,
@@ -1330,12 +1326,6 @@
   }
   .footer-links {
     font-size: 0.875rem;
-  }
-}
-@media (width < 24rem) {
-  .section[data-section="fee_comparison"] .table th,
-  .section[data-section="fee_comparison"] .table td {
-    padding-inline: var(--space-1);
   }
 }
 @media (width < 30rem) {
