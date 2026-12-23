@@ -3,11 +3,11 @@
   "holds": "Runs three of Settlement's leased scheduled jobs, which append the release of an expired spend hold, the availability of a seller's credit whose clearance window has passed, and the accounts that share a payment instrument or an address, whose clusters and cursor it keeps.",
   "manifest": "390583624abd3b0d255f77389bd1812c8bfca9477262f0c727bac072f78b7b8e",
   "consumers": {
-    "examples/settlement_wallet_sweeps_runner_parity.rs": "d0d167319e8158f4979e2c17350473148071f826c6857bd14cf775dcef1385af",
-    "src/linkage.rs": "0000000000000000000000000000000000000000000000000000000000000000",
-    "src/lib.rs": "cfa9c119b1905a9879f0a70c2ecbc78a148d3527c7eb7c531b04930fc82198f0",
-    "src/postgres.rs": "1718f68662fa94ae31cd8ab09b5b097781fd5bd3d99b23ae18222957ef0d429e",
-    "src/postgres/linkage.rs": "0000000000000000000000000000000000000000000000000000000000000000",
-    "src/tests.rs": "7005923cb04a5da1a1d5ef2fe583a974fdc82d0b3d86a0423e1c5e7685af0ac8"
+    "examples/settlement_wallet_sweeps_runner_parity.rs": "91affe344fe12bf013a0d9a27bbeb1350ff808a230a11918991641f22ee188af",
+    "src/linkage.rs": "94f4e62cc8ea3b126f669418f8b0573cd465aca765984d079d75e095405eaa32",
+    "src/lib.rs": "cb397905297b14df9b85181522d617ffdbfac54ebd73fba97fff7dbf23d1a3e7",
+    "src/postgres.rs": "f9d93aae6a3c13bbbbadaea19d713082886e13d8943eb79c413f204a632d30bc",
+    "src/postgres/linkage.rs": "181b8c34f72ebbbc7a8b11c8745258086ad0546f4ba9331e880a3fc5e60d8732",
+    "src/tests.rs": "d522f7eaf30178adbb267466cad9ffbafc91ee8315e640f23fa39344be6bb18a"
   }
 }

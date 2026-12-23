@@ -279,7 +279,7 @@ const projectionRunner = {
     "src/postgres/target.rs": "9a718be741eb289c5315a2d364233e25ae29a21fa397e2dfc7f321cd65633480",
     "src/postgres/lease.rs": "292fd7fc5615c9d5cbabd20aa93fd197133ba3b78a213dd55981bef43dcd4820",
     // Runs a scheduled job's due items under its lease and schedule row.
-    "src/postgres/job.rs": "6df9ce483039d07905117474ed4bebb21a19b0ca253a59bf2af48e681fc78556",
+    "src/postgres/job.rs": "fa27b7d08b9fcc07502bdfb10e2c9c3750e5f8710d95fff675a4efb83f11ce83",
     // Runs a group's member subscriptions under its one lease.
     "src/postgres/group.rs": "2ba89ea8d6e02896d4a696f4bd50cd20e60f807660d87eec22e1fcae26647f53",
     // Recovers and retries a group's member subscriptions under its one lease.
@@ -328,8 +328,8 @@ const categoryHost = {
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "21070230587930c36e1f0b51b7c2f486394b7899f14be6a5bb3a6f5baa7f6e22",
     // The registry of scheduled jobs served through the shared runner's job pass.
-    "src/projections/jobs.rs": "c8598e172125a23084d8448b1247755139aaca183532d537e4df6dbcb5c25013",
-    "src/projections/tests.rs": "89473faabda5d967e4925de77083dbcee48a6a28a9488f3c0bf3f7e11b3e6fce",
+    "src/projections/jobs.rs": "1d5158c57fab00596cc06c4057f0cec6944347e8a05b5c0081fd069802e94aaa",
+    "src/projections/tests.rs": "11a97422665799a80922b7e52614e04a3b9f927757b4f204a0b918ae2869667f",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "6fab1d8225f485f758d0daef5189b008a65c90fe3f34715c2df18d28cd92b9f9",
   },
