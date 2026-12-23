@@ -8,6 +8,7 @@ import {
   type CatalogProviderMappingValueExpression,
   type CatalogProviderSourceObservationContract,
 } from "../provider-integration-mapping-contract";
+import { magicNonfoilLabel } from "../magic-finishes";
 
 const mtgjsonSourceContract = {
   owner: "chase-sets/catalog",
@@ -146,12 +147,12 @@ function mtgjsonSourceObservationContract(
   externalValue: CatalogProviderMappingValueExpression,
 ): CatalogProviderSourceObservationContract {
   return {
-    observationId: mtgjsonTemplateExpression(observationTemplate, {
+    observationId: mtgjsonFinishKeyExpression(observationTemplate, "_", {
       languageCode: mtgjsonConstantExpression("en", "catalog-truth", ["normalized-observation", "hash-material"]),
       cardUuid: externalValue,
       setCode: externalValue,
     }),
-    externalKey: mtgjsonTemplateExpression(`${externalKeyPrefix}:{externalValue}`, {
+    externalKey: mtgjsonFinishKeyExpression(`${externalKeyPrefix}:{externalValue}`, ":", {
       externalValue,
     }),
     sourceUrl: mtgjsonPathExpression("sourceUrl", "operations", ["source-payload"]),
@@ -194,8 +195,16 @@ function mtgjsonCardNormalizedObservation(): CatalogProviderExecutableMappingCon
         "hash-material",
       ]),
       releaseYear: mtgjsonConstantExpression(null, "catalog-truth", ["normalized-observation"]),
-      cardVariantKey: mtgjsonConstantExpression("standard", "catalog-truth", ["normalized-observation"]),
-      cardVariantLabel: mtgjsonConstantExpression("Standard", "catalog-truth", ["normalized-observation"]),
+      cardVariantKey: mtgjsonCoalesceExpression(
+        [mtgjsonPathSelector("finish.key", false), { kind: "constant", value: "standard" }],
+        "catalog-truth",
+        ["normalized-observation"],
+      ),
+      cardVariantLabel: mtgjsonCoalesceExpression(
+        [mtgjsonPathSelector("finish.label", false), { kind: "constant", value: magicNonfoilLabel }],
+        "catalog-truth",
+        ["normalized-observation"],
+      ),
       imageUrls: mtgjsonConstantExpression([], "catalog-truth", ["normalized-observation", "hash-material"]),
       mergeIdentity: mtgjsonCardMergeIdentity(),
       externalCatalogItemReferences: mtgjsonArrayExpression(
@@ -203,18 +212,20 @@ function mtgjsonCardNormalizedObservation(): CatalogProviderExecutableMappingCon
           mtgjsonObjectExpression(
             {
               providerKey: mtgjsonConstantExpression("scryfall", "external-reference", ["external-reference"]),
-              externalKey: mtgjsonTemplateExpression(
+              externalKey: mtgjsonFinishKeyExpression(
                 "card:{scryfallId}",
+                ":",
                 {
                   scryfallId: mtgjsonOptionalPathExpression("card.identifiers.scryfallId", "external-reference", [
                     "external-reference",
                   ]),
                 },
-                false,
+                { required: false },
               ),
             },
             "external-reference",
             ["external-reference"],
+            ["externalKey"],
           ),
         ],
         "external-reference",
@@ -237,6 +248,7 @@ function mtgjsonCardNormalizedObservation(): CatalogProviderExecutableMappingCon
             "hash-material",
           ]),
           mtgjsonVersion: mtgjsonOptionalPathExpression("meta.version", "operations", ["hash-material"]),
+          finish: mtgjsonOptionalPathExpression("finish.key", "catalog-truth", ["hash-material"]),
         },
         "catalog-truth",
         ["hash-material"],
@@ -407,6 +419,45 @@ function mtgjsonPathSelector(path: string, required: boolean): CatalogProviderMa
   };
 }
 
+/** The nonfoil's plain key, or that key ended with the finish's own. */
+function mtgjsonFinishKeyExpression(
+  template: string,
+  separator: ":" | "_",
+  values: Readonly<Record<string, CatalogProviderMappingValueExpression>>,
+  options: Readonly<{ finishPath?: string; required?: boolean }> = {},
+): CatalogProviderMappingValueExpression {
+  const finishKey = mtgjsonOptionalPathExpression(options.finishPath ?? "finish.key", "external-reference", [
+    "external-reference",
+  ]);
+  return mtgjsonCoalesceExpression(
+    [
+      mtgjsonTemplateExpression(`${template}${separator}{finishKey}`, { ...values, finishKey }, false).selector,
+      mtgjsonTemplateExpression(template, values, false).selector,
+    ],
+    "external-reference",
+    ["external-reference"],
+    options.required ?? true,
+  );
+}
+
+function mtgjsonCoalesceExpression(
+  selectors: readonly CatalogProviderMappingValueExpression["selector"][],
+  owner: CatalogProviderMappingEvidenceOwner,
+  uses: readonly CatalogProviderMappingEvidenceUse[],
+  required = true,
+): CatalogProviderMappingValueExpression {
+  return {
+    selector: {
+      kind: "coalesce",
+      selectors,
+      required,
+    },
+    owner,
+    uses,
+    redaction: "none",
+  };
+}
+
 function mtgjsonTemplateExpression(
   template: string,
   values: Readonly<Record<string, CatalogProviderMappingValueExpression>>,
@@ -429,12 +480,10 @@ function mtgjsonObjectExpression(
   fields: Readonly<Record<string, CatalogProviderMappingValueExpression>>,
   owner: CatalogProviderMappingEvidenceOwner,
   uses: readonly CatalogProviderMappingEvidenceUse[],
+  omitIfMissing?: readonly string[],
 ): CatalogProviderMappingValueExpression {
   return {
-    selector: {
-      kind: "object",
-      fields,
-    },
+    selector: { kind: "object", fields, ...(omitIfMissing ? { omitIfMissing } : {}) },
     owner,
     uses,
     redaction: "none",

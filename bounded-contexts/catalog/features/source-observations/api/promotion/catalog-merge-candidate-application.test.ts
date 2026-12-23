@@ -1868,9 +1868,36 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
   });
 
   it("leaves the card variant of other games alone", async () => {
-    const fixture = await arrange([member("scryfall", "magic-card-print")]);
+    const fixture = await arrange([
+      member("scrydex", "lorcana-card-print", "", { cardVariantKey: "foil", cardVariantLabel: "Foil" }),
+    ]);
     await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
     expect(variantValues(fixture.item())).toEqual([]);
+  });
+
+  const magicPrint = (sourcePayload: JsonObject, normalized: JsonObject) => {
+    const printed = member("scryfall", "magic-card-print", "", normalized);
+    return { ...printed, observation: { ...printed.observation, sourcePayload } };
+  };
+  it.each([
+    ["a nonfoil", { card: { finishes: ["nonfoil", "foil"] } }, "Nonfoil"],
+    ["a foil", { card: { finishes: ["nonfoil", "foil"] }, finish: { key: "foil", label: "Foil" } }, "Foil"],
+    [
+      "an etched foil",
+      { card: { finishes: ["etched"] }, finish: { key: "etched", label: "Etched Foil" } },
+      "Etched Foil",
+    ],
+    ["a foil-only card recorded before finishes were split", { card: { finishes: ["foil"] } }, "Foil"],
+    ["a card whose finishes are not listed", {}, "Nonfoil"],
+  ])("records which finish a promoted Magic card is: %s", async (_case, sourcePayload, label) => {
+    const fixture = await arrange([magicPrint(sourcePayload, { cardVariantLabel: "Standard" })]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+    expect(variantValues(fixture.item())).toEqual([label]);
+
+    // A Magic candidate promoted before its finish was recorded gets it on the next pass.
+    fixture.forgetCardVariant();
+    await expect(fixture.apply("job_synthetic_magic_finish")).resolves.toMatchObject({ status: "promoted" });
+    expect(variantValues(fixture.item())).toEqual([label]);
   });
 
   it("sets an already-applied Pokemon candidate's missing card variant once", async () => {

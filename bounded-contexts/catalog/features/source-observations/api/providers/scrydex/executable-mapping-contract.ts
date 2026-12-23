@@ -5,6 +5,7 @@ import type {
   CatalogProviderMappingEvidenceUse,
   CatalogProviderMappingValueExpression,
 } from "../provider-integration-mapping-contract";
+import { magicNonfoilLabel } from "../magic-finishes";
 
 export const scrydexScryfallCardSourceObservationMappingContract = {
   providerKey: "scrydex",
@@ -84,7 +85,7 @@ export const scrydexScryfallCardSourceObservationMappingContract = {
       ]),
       releaseYear: scrydexConstantExpression(null, "catalog-truth", ["normalized-observation"]),
       cardVariantKey: scrydexConstantExpression("standard", "catalog-truth", ["normalized-observation"]),
-      cardVariantLabel: scrydexConstantExpression("Standard", "catalog-truth", ["normalized-observation"]),
+      cardVariantLabel: scrydexConstantExpression(magicNonfoilLabel, "catalog-truth", ["normalized-observation"]),
       imageUrls: scrydexArrayExpression(
         [
           scrydexOptionalPathExpression("image_uris.normal", "catalog-truth", [

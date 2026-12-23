@@ -137,7 +137,8 @@ const dueProductSkus = marketSkusSql({
 
 /**
  * The seller's in-stock catalog items with a linked TCGplayer product and at least one TCGplayer
- * SKU to read, least recently requested on this connection first.
+ * SKU to read, least recently requested on this connection first. A request names one Item per
+ * product, so a card and its foil listed under the same product take turns.
  */
 async function readDueProducts(
   db: PgQueryable,
@@ -146,24 +147,28 @@ async function readDueProducts(
 ): Promise<SellerMarketEvidenceRequestInput["products"]> {
   const rows = await db.query<{ catalog_item_id: string; product_id: string; sku_ids: string[] }>(
     `WITH products AS (
-       SELECT DISTINCT ref.catalog_item_id, substring(ref.external_key FROM 9)::bigint AS product_id
+       SELECT DISTINCT ref.catalog_item_id, split_part(ref.external_key, ':', 2)::bigint AS product_id
        FROM channels_inventory_item_facts item
        JOIN channels_external_catalog_item_reference_facts ref
          ON ref.provider_key='tcgplayer' AND ref.catalog_item_id=item.catalog_item_id AND ref.link_state='linked'
-        AND ref.external_key ~ '^product:[1-9][0-9]{0,9}$'
+        AND ref.external_key ~ '^product:[1-9][0-9]{0,9}(:foil)?$'
        WHERE item.account_id=$2 AND item.total_quantity > 0
          AND item.catalog_item_id ~ '^[A-Za-z0-9_:-]{1,128}$'
      ), requested AS (
-       SELECT key::bigint AS product_id, max(issued_at) AS requested_at
-       FROM channel_seller_market_evidence_requests, jsonb_object_keys(catalog_items) AS key
-       WHERE connection_id=$1 GROUP BY 1
+       SELECT asked.key::bigint AS product_id, asked.value AS catalog_item_id, max(issued_at) AS requested_at
+       FROM channel_seller_market_evidence_requests, jsonb_each_text(catalog_items) AS asked
+       WHERE connection_id=$1 GROUP BY 1,2
+     ), due AS (
+       SELECT DISTINCT ON (products.product_id) products.catalog_item_id, products.product_id, requested.requested_at
+       FROM products LEFT JOIN requested USING (product_id, catalog_item_id)
+       WHERE products.product_id <= 2147483647
+         AND EXISTS (${dueProductSkus})
+       ORDER BY products.product_id, requested.requested_at NULLS FIRST, products.catalog_item_id
      )
      SELECT products.catalog_item_id, products.product_id::text AS product_id,
        ARRAY(SELECT sku_id::text FROM (${dueProductSkus}) skus ORDER BY skus.sku_id LIMIT $4) AS sku_ids
-     FROM products LEFT JOIN requested USING (product_id)
-     WHERE products.product_id <= 2147483647
-       AND EXISTS (${dueProductSkus})
-     ORDER BY requested.requested_at NULLS FIRST, products.product_id
+     FROM due AS products
+     ORDER BY products.requested_at NULLS FIRST, products.product_id
      LIMIT $3`,
     [scope.connectionId, scope.accountId, limit, sellerMarketEvidenceSkusPerProduct],
   );

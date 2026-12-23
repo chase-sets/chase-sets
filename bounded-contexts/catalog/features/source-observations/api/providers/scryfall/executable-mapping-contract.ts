@@ -12,6 +12,7 @@ import {
   type CatalogProviderMappingValueExpression,
   type CatalogProviderSourceObservationContract,
 } from "../provider-integration-mapping-contract";
+import { magicNonfoilLabel } from "../magic-finishes";
 
 const scryfallSourceContract = {
   owner: "chase-sets/catalog",
@@ -72,8 +73,16 @@ const commonNormalizedFields = {
     "hash-material",
   ]),
   releaseYear: scryfallConstantExpression(null, "catalog-truth", ["normalized-observation"]),
-  cardVariantKey: scryfallConstantExpression("standard", "catalog-truth", ["normalized-observation"]),
-  cardVariantLabel: scryfallConstantExpression("Standard", "catalog-truth", ["normalized-observation"]),
+  cardVariantKey: scryfallCoalesceExpression(
+    [scryfallPathSelector("finish.key", false), { kind: "constant", value: "standard" }],
+    "catalog-truth",
+    ["normalized-observation"],
+  ),
+  cardVariantLabel: scryfallCoalesceExpression(
+    [scryfallPathSelector("finish.label", false), { kind: "constant", value: magicNonfoilLabel }],
+    "catalog-truth",
+    ["normalized-observation"],
+  ),
   imageUrls: scryfallArrayExpression(
     [
       scryfallOptionalPathExpression("card.image_uris.normal", "catalog-truth", [
@@ -103,16 +112,20 @@ const commonNormalizedFields = {
       scryfallObjectExpression(
         {
           providerKey: scryfallConstantExpression("tcgplayer", "external-reference", ["external-reference"]),
-          externalKey: scryfallTemplateExpression(
+          externalKey: scryfallFinishKeyExpression(
             "product:{tcgplayerId}",
+            ":",
             {
-              tcgplayerId: scryfallPathExpression("card.tcgplayer_id", "external-reference", ["external-reference"]),
+              tcgplayerId: scryfallOptionalPathExpression("card.tcgplayer_id", "external-reference", [
+                "external-reference",
+              ]),
             },
-            false,
+            { finishPath: "finish.tcgplayerPrinting", required: false },
           ),
         },
         "external-reference",
         ["external-reference"],
+        ["externalKey"],
       ),
     ],
     "external-reference",
@@ -183,11 +196,11 @@ function scryfallSourceObservationContract(
   externalKeyPrefix: "card" | "image",
 ): CatalogProviderSourceObservationContract {
   return {
-    observationId: scryfallTemplateExpression(observationTemplate, {
+    observationId: scryfallFinishKeyExpression(observationTemplate, "_", {
       languageCode: scryfallPathExpression("card.lang", "catalog-truth", ["normalized-observation", "hash-material"]),
       scryfallId: scryfallPathExpression("card.id", "external-reference", ["external-reference"]),
     }),
-    externalKey: scryfallTemplateExpression(`${externalKeyPrefix}:{scryfallId}`, {
+    externalKey: scryfallFinishKeyExpression(`${externalKeyPrefix}:{scryfallId}`, ":", {
       scryfallId: scryfallPathExpression("card.id", "external-reference", ["external-reference"]),
     }),
     sourceUrl: scryfallPathExpression("card.uri", "operations", ["source-payload"]),
@@ -212,6 +225,7 @@ function scryfallNormalizedObservation(): CatalogProviderExecutableMappingContra
           languageCode: scryfallPathExpression("card.lang", "catalog-truth", ["hash-material"]),
           tcgplayerId: scryfallOptionalPathExpression("card.tcgplayer_id", "external-reference", ["hash-material"]),
           imageNormal: scryfallOptionalPathExpression("card.image_uris.normal", "catalog-truth", ["hash-material"]),
+          finish: scryfallOptionalPathExpression("finish.key", "catalog-truth", ["hash-material"]),
         },
         "catalog-truth",
         ["hash-material"],
@@ -352,16 +366,38 @@ function scryfallPathSelector(path: string, required: boolean): CatalogProviderM
   };
 }
 
+/** The nonfoil's plain key, or that key ended with the finish's own. */
+function scryfallFinishKeyExpression(
+  template: string,
+  separator: ":" | "_",
+  values: Readonly<Record<string, CatalogProviderMappingValueExpression>>,
+  options: Readonly<{ finishPath?: string; required?: boolean }> = {},
+): CatalogProviderMappingValueExpression {
+  const finishKey = scryfallOptionalPathExpression(options.finishPath ?? "finish.key", "external-reference", [
+    "external-reference",
+  ]);
+  return scryfallCoalesceExpression(
+    [
+      scryfallTemplateExpression(`${template}${separator}{finishKey}`, { ...values, finishKey }, false).selector,
+      scryfallTemplateExpression(template, values, false).selector,
+    ],
+    "external-reference",
+    ["external-reference"],
+    options.required ?? true,
+  );
+}
+
 function scryfallCoalesceExpression(
   selectors: readonly CatalogProviderMappingValueExpression["selector"][],
   owner: CatalogProviderMappingEvidenceOwner,
   uses: readonly CatalogProviderMappingEvidenceUse[],
+  required = true,
 ): CatalogProviderMappingValueExpression {
   return {
     selector: {
       kind: "coalesce",
       selectors,
-      required: true,
+      required,
     },
     owner,
     uses,
@@ -391,12 +427,10 @@ function scryfallObjectExpression(
   fields: Readonly<Record<string, CatalogProviderMappingValueExpression>>,
   owner: CatalogProviderMappingEvidenceOwner,
   uses: readonly CatalogProviderMappingEvidenceUse[],
+  omitIfMissing?: readonly string[],
 ): CatalogProviderMappingValueExpression {
   return {
-    selector: {
-      kind: "object",
-      fields,
-    },
+    selector: { kind: "object", fields, ...(omitIfMissing ? { omitIfMissing } : {}) },
     owner,
     uses,
     redaction: "none",
