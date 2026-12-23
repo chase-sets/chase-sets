@@ -44,8 +44,8 @@ describe("channel-subscription-order-fence", () => {
     );
     expect(
       subscriptions.map((entry) => ("eventTypes" in entry && entry.eventTypes ? entry.eventTypes.length : 0)),
-    ).toEqual([10, 6, 9, 17, 0, 2]);
-    expect(reactions.map((entry) => entry.eventTypes.length)).toEqual([9, 6, 9, 14]);
+    ).toEqual([11, 6, 9, 17, 0, 2]);
+    expect(reactions.map((entry) => entry.eventTypes.length)).toEqual([10, 6, 9, 14]);
     expect(subscriptions.map((entry) => entry.subscriptionVersion)).toEqual([
       1,
       1,
@@ -98,7 +98,7 @@ describe("channel-subscription-order-fence", () => {
     expect(
       new Set(subscriptions.flatMap((entry) => ("eventTypes" in entry && entry.eventTypes ? entry.eventTypes : [])))
         .size,
-    ).toBe(44);
+    ).toBe(45);
   });
 });
 
