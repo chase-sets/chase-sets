@@ -777,7 +777,7 @@ describeDb("catalog schema upgrades", () => {
     await pool.query("ALTER TABLE catalog_product_measure_profiles SET UNLOGGED");
     await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [loggedMigrationId]);
     const retainedProfiles = await productMeasures.listProductMeasureProfiles();
-    expect(retainedProfiles).toHaveLength(13);
+    expect(retainedProfiles).toHaveLength(18);
     expect(await persistence("catalog_product_measure_profiles")).toEqual(["u"]);
 
     await bootstrapContextDatabase(catalogModule, pool);
