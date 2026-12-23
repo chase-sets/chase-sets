@@ -7,7 +7,7 @@ import {
   syntheticAccountFor,
 } from "./support/auth";
 import { marketplaceBrowserE2eBuyerCredentials, marketplaceBrowserE2eSeedContract } from "./support/seed-contract";
-import { onCortenMarketplace } from "./support/system";
+import { onCortenMarketplace, onDeployedMarketplace } from "./support/system";
 
 test.describe("marketplace buyer purchase journey", () => {
   test("phone buyer searches, adds a product and reaches payment review @marketplace-checkout @mobile @browser-e2e-seed", async ({
