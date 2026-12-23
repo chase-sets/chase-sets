@@ -1,0 +1,23 @@
+name: Publish Playwright flake report
+description: Upload one job's sanitized per-test retry results for the weekly CI flake digest.
+inputs:
+  lane:
+    description: The job's lane in scripts/lib/playwright-flake-report.mjs.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Prepare Playwright flake report
+      id: report
+      shell: bash
+      env:
+        FLAKE_REPORT_LANE: ${{ inputs.lane }}
+      run: node scripts/prepare-playwright-flake-report.mjs --lane "$FLAKE_REPORT_LANE"
+
+    - name: Upload Playwright flake report
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: ${{ steps.report.outputs.artifact-name }}
+        path: artifacts/playwright-flake/report.json
+        if-no-files-found: error
+        retention-days: 14
