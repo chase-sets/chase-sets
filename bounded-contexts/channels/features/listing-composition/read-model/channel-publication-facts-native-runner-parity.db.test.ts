@@ -754,6 +754,7 @@ it.skipIf(!config)(
             categoryAllowlist: null,
             excludedListingIds: ["lst_1"],
             publishQuantityCap: "3",
+            priceIncreasePercent: 12,
           },
         });
         await configuration("con_1", "shipped-message-replaced", { shippedMessage: { enabled: true, template: "Hi" } });
@@ -873,7 +874,13 @@ it.skipIf(!config)(
           ["con_3", "acc_1", "tcgplayer", "pending-setup"],
         ]);
         expect(settings).toMatchObject([
-          { title_prefix: "5", title_suffix: "true", publish_quantity_cap: 3, low_stock_withhold_units: null },
+          {
+            title_prefix: "5",
+            title_suffix: "true",
+            publish_quantity_cap: 3,
+            low_stock_withhold_units: null,
+            price_increase_percent: 12,
+          },
         ]);
         expect(messages!.map((r) => [r.enabled, r.template])).toEqual([
           [true, "Hi"],

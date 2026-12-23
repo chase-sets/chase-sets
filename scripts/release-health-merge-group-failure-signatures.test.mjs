@@ -11,6 +11,7 @@ import {
   extractFailureSignatures,
   mergeCircuitRecord,
   normalizeFailureFingerprint,
+  repeatedFailureEjectionCandidates,
   parseCircuitMarker,
   parseMergeGroupFailureSignaturesArgs,
   renderCircuitMarker,
@@ -456,6 +457,37 @@ describe("delivery failure fingerprint normalization", () => {
 });
 
 describe("delivery circuit state", () => {
+  it("detects two consecutive identical failures for one attributed PR", () => {
+    const result = repeatedFailureEjectionCandidates([
+      { pullRequestNumbers: [42], signature: "same", runId: 1, observedAt: "2026-07-17T12:00:00Z" },
+      { pullRequestNumbers: [42], signature: "same", runId: 2, observedAt: "2026-07-17T12:01:00Z" },
+    ]);
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({ pullRequestNumber: 42, signature: "same", threshold: 2 });
+    expect(result[0].occurrences.map(({ runId }) => runId)).toEqual([1, 2]);
+  });
+
+  it("does not blame batched, unattributed, or different-signature failures", () => {
+    expect(
+      repeatedFailureEjectionCandidates([
+        { pullRequestNumbers: [42, 43], signature: "same", runId: 1 },
+        { pullRequestNumbers: [42], signature: "different", runId: 2 },
+        { pullRequestNumbers: [], signature: "same", runId: 3 },
+        { pullRequestNumbers: [42], signature: "same", runId: 4 },
+      ]),
+    ).toEqual([]);
+  });
+
+  it("requires distinct runs and normalizes an invalid threshold to two", () => {
+    const observation = { pullRequestNumbers: [42], signature: "same", runId: 1, runAttempt: 2 };
+    expect(repeatedFailureEjectionCandidates([observation, observation], { threshold: 1 })).toEqual([]);
+    expect(
+      repeatedFailureEjectionCandidates([observation, { ...observation, runId: 2, runAttempt: 1 }], {
+        threshold: 1,
+      })[0],
+    ).toMatchObject({ threshold: 2 });
+  });
+
   it("holds after two distinct candidates within 30 minutes", () => {
     const entries = [
       occurrence({ runId: 1, candidateSha: "1".repeat(40), observedAt: "2026-07-17T12:00:00.000Z" }),

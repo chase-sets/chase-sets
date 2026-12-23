@@ -34,10 +34,14 @@ const indexes = [
   `CREATE INDEX IF NOT EXISTS channel_fulfillment_orders_ebay_idx ON channel_fulfillment_orders
     (connection_id) WHERE ${openEbayOrderSql}`,
 ] as const;
+// Every read of one order: its latest accepted address, and what the seller is still asked about it.
+const orderIndex = `channel_fulfillment_observation_order_idx ON channel_fulfillment_observations
+    (connection_id,order_reference,sequence)`;
 const acceptedStatusColumns = [
   `ALTER TABLE channel_fulfillment_orders ADD COLUMN IF NOT EXISTS provider_order_status jsonb`,
 ] as const;
-export const fulfillmentObservationSchemaSql = [...tables, ...acceptedStatusColumns, ...indexes].join(";\n") + ";";
+export const fulfillmentObservationSchemaSql =
+  [...tables, ...acceptedStatusColumns, ...indexes, `CREATE INDEX IF NOT EXISTS ${orderIndex}`].join(";\n") + ";";
 export const fulfillmentObservationSchemaMigrations: readonly BcSchemaMigration[] = [
   {
     migrationId: "20261008_channels_fulfillment_observations",
@@ -65,6 +69,11 @@ export const fulfillmentObservationSchemaMigrations: readonly BcSchemaMigration[
         (connection_id) WHERE ${openEbayOrderSql}`,
     ],
   },
+  {
+    migrationId: "20261227_channels_fulfillment_observation_order",
+    description: "Find every read of one order.",
+    statements: [`CREATE INDEX CONCURRENTLY IF NOT EXISTS ${orderIndex}`],
+  },
 ];
 export const fulfillmentObservationRetentionSweeps: readonly BcRetentionSweep[] = [
   {
@@ -81,6 +90,6 @@ export const fulfillmentObservationRetentionExemptions: readonly BcRetentionExem
     tableName: "channel_fulfillment_orders",
     owner: "channels",
     reason:
-      "Non-PII accepted identity, status and content digest prevent re-publication or ship-to replacement after payload and candidate expiry.",
+      "Non-PII accepted identity, status and content digest prevent re-publication after payload and candidate expiry.",
   },
 ];

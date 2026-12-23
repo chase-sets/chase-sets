@@ -32,6 +32,7 @@ import type {
 import { mapChannelDriftToHealthObservation } from "../domain/health";
 import {
   decodeRetainedDriftGeneration,
+  openListingDifferenceKeeper,
   retainDriftGeneration,
   type DriftGenerationMember,
   type RetainedDriftGeneration,
@@ -46,6 +47,7 @@ import {
 } from "../read-model/queries";
 import {
   listDueReconciliationConnectionIds,
+  readComparedListings,
   readExpectedReconciliationListings,
   readReconciliationConnection,
   extensionChangedSince,
@@ -91,6 +93,10 @@ type MutableCounts = { -readonly [K in keyof ChannelReconciliationCounts]: Chann
 const RECONCILIATION_RUN_LEASE_MS = 1_800_000;
 const RUN_HISTORY_TAIL_LIMIT = 10_000;
 const RUN_SNAPSHOT_SCHEMA_VERSION = 1;
+/** Listings read, compared and written together, so a run's memory and locks do not grow with the seller's stock. */
+const LISTINGS_PER_PAGE = 1_000;
+/** Findings one run keeps beside the sale lines it may read. More than this leaves the run incomplete. */
+const OPEN_FINDINGS_KEPT = 5_000;
 
 export function createChannelReconciliationRuntime(
   dependencies: ChannelReconciliationRuntimeDependencies,
@@ -146,12 +152,22 @@ export function createChannelReconciliationRuntime(
         return finishRun(dependencies, connection, claim, "held", counts, false, policy.cadenceMs, startedAt, context);
       }
 
-      const expected = heldInline
-        ? { items: [], bounded: false }
-        : await readExpectedReconciliationListings(dependencies.db, {
+      const compared = heldInline
+        ? { listings: new Map<string, string | null>(), bounded: false }
+        : await readComparedListings(dependencies.db, {
             connectionId: connection.connectionId,
             limit: policy.maxListingsPerRun,
           });
+      const comparedExternalListingIds = [...compared.listings.values()].flatMap((identity) => identity ?? []);
+      const readPage = (after?: string) =>
+        readExpectedReconciliationListings(dependencies.db, {
+          connectionId: connection.connectionId,
+          limit: LISTINGS_PER_PAGE,
+          ...(after === undefined ? {} : { after }),
+        });
+      const firstPage = heldInline || compared.bounded ? { items: [], bounded: false } : await readPage();
+      let unreadable = firstPage.bounded && firstPage.items.length === 0;
+      const uncompared = compared.bounded || unreadable;
       let snapshots: readonly SnapshotAgeMetadata[] = [];
       let freshness: ClaimedChannelStateRead["freshness"] = "unknown";
       if (snapshotAgeScope) {
@@ -183,8 +199,8 @@ export function createChannelReconciliationRuntime(
         });
       }
       let stateResult: ChannelStateFetchResult = { kind: "bounded-unknown", reason: "source-error" };
-      if (expected.bounded) {
-        if (expected.items.length === 0) counts.sourceUnavailable += 1;
+      if (uncompared) {
+        counts.sourceUnavailable += 1;
         stateResult = { kind: "bounded-unknown", reason: "hard-cap" };
       } else if (publication?.execution === "inline" && !heldInline) {
         try {
@@ -199,12 +215,12 @@ export function createChannelReconciliationRuntime(
           : undefined;
       let claimedMaterial: ReturnType<typeof indexClaimedMaterial> = null;
       let claimedSource: ClaimedChannelStateRead | null = null;
-      if (!expected.bounded && readClaimedState) {
+      if (!uncompared && readClaimedState) {
         try {
           const source = await readClaimedState({
             connectionId: connection.connectionId,
             observedAt: startedAt,
-            externalListingIds: expected.items.flatMap((listing) => listing.externalListingId ?? []),
+            externalListingIds: comparedExternalListingIds,
             snapshots,
             freshness,
           });
@@ -215,7 +231,7 @@ export function createChannelReconciliationRuntime(
         }
       }
       const absentByDesign = publication?.execution !== "inline" && !readClaimedState;
-      const linkedIdentities = new Set<string>(expected.items.flatMap((listing) => listing.externalListingId ?? []));
+      const linkedIdentities = new Set<string>(comparedExternalListingIds);
       const appliedIdentities = new Set<string>(claimedMaterial?.appliedMaterialIdentities?.values() ?? []);
       const managed = (identity: string) => linkedIdentities.has(identity) || appliedIdentities.has(identity);
       let stateComparisonAvailable =
@@ -245,18 +261,12 @@ export function createChannelReconciliationRuntime(
       const observedByIdentity =
         stateResult.kind === "complete" ? indexObservedState(stateResult.items) : new Map<string, ChannelStateLineV1>();
       const claimedIdentityCounts = new Map<string, number>();
-      if (claimedMaterial) {
-        for (const listing of expected.items) {
-          if (listing.externalListingId !== null) {
-            claimedIdentityCounts.set(
-              listing.externalListingId,
-              (claimedIdentityCounts.get(listing.externalListingId) ?? 0) + 1,
-            );
-          }
-        }
-      }
+      if (claimedMaterial)
+        for (const identity of comparedExternalListingIds)
+          claimedIdentityCounts.set(identity, (claimedIdentityCounts.get(identity) ?? 0) + 1);
       const members: DriftGenerationMember[] = [];
       const priorMembers = new Map(claim.driftGeneration?.members.map((member) => [member.identity, member]));
+      const keepOpenDifference = openListingDifferenceKeeper(claim.driftGeneration);
       let pairAccountingAvailable = true;
       const drops = new Map<string, number>();
       const resolvedClaimedIdentities = new Set<string>();
@@ -286,133 +296,119 @@ export function createChannelReconciliationRuntime(
               tcgplayerExternalListingId(row.externalKey, row.conditionText),
             ),
           );
+          const accounted: string[] = [];
           for (const [identity, item] of claimedMaterial.items) {
             if (!item || !previousIdentities.has(identity) || drops.has(identity)) continue;
-            await withRunFence((db) =>
-              closeFinding(db, connection.connectionId, `pair-${digest(identity)}`, startedAt, claim.generation),
-            );
+            accounted.push(`pair-${digest(identity)}`);
           }
+          if (accounted.length > 0)
+            await withRunFence((db) =>
+              closeFindings(db, connection.connectionId, accounted, startedAt, claim.generation),
+            );
         } else counts.sourceUnavailable += 1;
       }
 
-      await closeTransientFindings(
-        dependencies.db,
-        connection.connectionId,
-        claim.generation,
-        stateCensusComplete,
-        false,
-        startedAt,
-      );
-      const priorRepairs = await readPriorRepairStates(
-        dependencies.db,
-        connection.connectionId,
-        expected.items.map((listing) => listing.channelListingId),
-      );
-      const priorRepairOperations = new Map(
-        (
-          await dependencies.outboundSync.readOutboundOperationsByIds({
-            connectionId: connection.connectionId,
-            operationIds: [
-              ...new Set(
-                [...priorRepairs.values()].flatMap((repair) =>
-                  repair.repairOperationId === null ? [] : [repair.repairOperationId],
+      const compareListings = async (listings: readonly ReconciliationExpectedListing[]) => {
+        if (listings.length === 0) return;
+        const listingIds = listings.map((listing) => listing.channelListingId);
+        const priorRepairs = await readPriorRepairStates(dependencies.db, connection.connectionId, listingIds);
+        const priorRepairOperations = new Map(
+          (
+            await dependencies.outboundSync.readOutboundOperationsByIds({
+              connectionId: connection.connectionId,
+              operationIds: [
+                ...new Set(
+                  [...priorRepairs.values()].flatMap((repair) =>
+                    repair.repairOperationId === null ? [] : [repair.repairOperationId],
+                  ),
                 ),
-              ),
-            ],
-          })
-        ).map((operation) => [operation.operationId, operation]),
-      );
-      for (const listing of expected.items) {
-        const decisionHistory = await loadDecisionHistory(dependencies, listing.connectionId, listing.channelListingId);
-        await assertDecisionProjection(
-          dependencies.db,
-          listing.connectionId,
-          listing.channelListingId,
-          decisionHistory,
+              ],
+            })
+          ).map((operation) => [operation.operationId, operation]),
         );
-        const decision = {
-          accepted: decisionHistory.accepted,
-          repushRequested: decisionHistory.repushRequested,
-          operationId: decisionHistory.lastOperationId,
-          connectionId: listing.connectionId,
-          channelListingId: listing.channelListingId,
-          revision: decisionHistory.version,
-        };
-        const resolved = readClaimedState
-          ? resolveClaimedMaterial(
-              listing,
-              (claimedIdentityCounts.get(listing.externalListingId ?? "") ?? 0) > 1 ? null : claimedMaterial,
-            )
-          : { observed: resolveObserved(listing, observedByIdentity), sourceAuthority };
-        const { observed } = resolved;
-        if (observed.present && "materialIdentity" in observed)
-          resolvedClaimedIdentities.add(observed.materialIdentity);
-        if (listing.externalListingId) {
-          observedByIdentity.delete(externalIdentity(listing.externalListingId, listing.externalOfferId));
-        }
-        const observation: ChannelDriftObservation = {
-          connectionId: listing.connectionId,
-          channelListingId: listing.channelListingId,
-          expectedRevision: listing.expectedRevision,
-          expectedPrice: listing.expectedPrice,
-          expectedQuantity: listing.expectedQuantity,
-          expectedMaterialFingerprint: listing.expectedMaterialFingerprint,
-          lastAppliedRevision: listing.lastAppliedRevision,
-          acceptedForeignEdit: decision.accepted,
-          ...resolved,
-        };
-        const classification = classifyChannelDrift(observation);
-        if (
-          resolved.observed.present &&
-          "materialIdentity" in resolved.observed &&
-          claimedSource?.pair &&
-          pairAccountingAvailable
-        ) {
-          const identity = resolved.observed.materialIdentity;
-          const accepted =
-            decision.accepted?.observedFingerprint === resolved.observed.fingerprint &&
-            decision.accepted.expectedMaterialFingerprint === listing.expectedMaterialFingerprint;
-          await withRunFence(async (db) => {
-            await assertDecisionProjection(db, listing.connectionId, listing.channelListingId, decisionHistory);
+        const decisionHistories = await loadDecisionHistories(dependencies, connection.connectionId, listingIds);
+        const items: ReconciliationItem[] = [];
+        const decisionRevisions = new Map<string, number>();
+        const accountedPairs: string[] = [];
+        const saleGaps: Readonly<{ identity: string; channelListingId: string }>[] = [];
+        for (const listing of listings) {
+          const decisionHistory = decisionHistories.get(listing.channelListingId) ?? UNANSWERED;
+          let decisionRevision = decisionHistory.version;
+          const decision = {
+            accepted: decisionHistory.accepted,
+            repushRequested: decisionHistory.repushRequested,
+            operationId: decisionHistory.lastOperationId,
+            connectionId: listing.connectionId,
+            channelListingId: listing.channelListingId,
+            revision: decisionHistory.version,
+          };
+          // A link that appeared or moved after the run began was not part of the channel state it read.
+          const linkMoved = compared.listings.get(listing.channelListingId) !== listing.externalListingId;
+          const resolved = readClaimedState
+            ? resolveClaimedMaterial(
+                listing,
+                linkMoved || (claimedIdentityCounts.get(listing.externalListingId ?? "") ?? 0) > 1
+                  ? null
+                  : claimedMaterial,
+              )
+            : linkMoved
+              ? {
+                  observed: { present: false } as const,
+                  sourceAuthority: { kind: "declared-incomplete", reason: "link-changed-during-run" } as const,
+                }
+              : { observed: resolveObserved(listing, observedByIdentity), sourceAuthority };
+          const { observed } = resolved;
+          if (observed.present && "materialIdentity" in observed)
+            resolvedClaimedIdentities.add(observed.materialIdentity);
+          if (listing.externalListingId) {
+            observedByIdentity.delete(externalIdentity(listing.externalListingId, listing.externalOfferId));
+          }
+          const observation: ChannelDriftObservation = {
+            connectionId: listing.connectionId,
+            channelListingId: listing.channelListingId,
+            expectedRevision: listing.expectedRevision,
+            expectedPrice: listing.expectedPrice,
+            expectedQuantity: listing.expectedQuantity,
+            expectedMaterialFingerprint: listing.expectedMaterialFingerprint,
+            lastAppliedRevision: listing.lastAppliedRevision,
+            acceptedForeignEdit: decision.accepted,
+            ...resolved,
+          };
+          const classification = classifyChannelDrift(observation);
+          if (
+            resolved.observed.present &&
+            "materialIdentity" in resolved.observed &&
+            claimedSource?.pair &&
+            pairAccountingAvailable
+          ) {
+            const identity = resolved.observed.materialIdentity;
+            const accepted =
+              decision.accepted?.observedFingerprint === resolved.observed.fingerprint &&
+              decision.accepted.expectedMaterialFingerprint === listing.expectedMaterialFingerprint;
             if (pairAccountingAvailable && !accepted && drops.has(identity)) {
               counts.missedSaleGaps += 1;
-              await writeFinding(
-                db,
-                connection.connectionId,
-                `pair-${digest(identity)}`,
-                claim.generation,
-                "persistent-sale-gap",
-                listing.channelListingId,
-                digest(
-                  JSON.stringify([
-                    snapshots.map((snapshot) => snapshot.snapshotId),
-                    claimedSource?.pair?.from,
-                    claimedSource?.pair?.to,
-                    identity,
-                    drops.get(identity),
-                  ]),
-                ),
-                "snapshot-quantity-drop-unaccounted",
-                startedAt,
-              );
+              saleGaps.push({ identity, channelListingId: listing.channelListingId });
             } else if (pairAccountingAvailable && claimedSource?.pair) {
-              await closeFinding(db, connection.connectionId, `pair-${digest(identity)}`, startedAt, claim.generation);
+              accountedPairs.push(`pair-${digest(identity)}`);
             }
-          });
-        }
-        if (classification !== "source-unavailable")
-          members.push({
-            identity: `listing:${listing.channelListingId}`,
-            kind: classification === "in-sync" ? "foreign-edit" : classification,
-            expectedFingerprint: listing.expectedMaterialFingerprint,
-            observedFingerprint: observed.present ? observed.fingerprint : null,
-            decisionRevision: decisionHistory.version,
-            recoveryRequested:
-              decisionHistory.repushRequested ||
-              decisionHistory.lastRepushRevision >
-                (priorMembers.get(`listing:${listing.channelListingId}`)?.decisionRevision ?? decisionHistory.version),
-            settlement:
-              classification !== "in-sync"
+          }
+          const memberIdentity = `listing:${listing.channelListingId}`;
+          const waiting = classification !== "in-sync";
+          if (
+            classification !== "source-unavailable" &&
+            (waiting ? keepOpenDifference(memberIdentity) : priorMembers.has(memberIdentity))
+          )
+            members.push({
+              identity: memberIdentity,
+              kind: classification === "in-sync" ? "foreign-edit" : classification,
+              expectedFingerprint: listing.expectedMaterialFingerprint,
+              observedFingerprint: observed.present ? observed.fingerprint : null,
+              decisionRevision: decisionHistory.version,
+              recoveryRequested:
+                decisionHistory.repushRequested ||
+                decisionHistory.lastRepushRevision >
+                  (priorMembers.get(memberIdentity)?.decisionRevision ?? decisionHistory.version),
+              settlement: waiting
                 ? "open"
                 : decision.accepted &&
                     observed.present &&
@@ -420,69 +416,110 @@ export function createChannelReconciliationRuntime(
                     decision.accepted.expectedMaterialFingerprint === listing.expectedMaterialFingerprint
                   ? "accepted"
                   : "recovered",
-          });
-        counts.listingsReconciled += 1;
-        incrementClassification(counts, classification);
-        const priorRepair = priorRepairs.get(listing.channelListingId) ?? null;
-        const priorRepairOperation = priorRepair?.repairOperationId
-          ? (priorRepairOperations.get(priorRepair.repairOperationId) ?? null)
-          : null;
-        let repairOperationId: string | null = null;
-        let repairSucceededGeneration: number | null = null;
+            });
+          counts.listingsReconciled += 1;
+          incrementClassification(counts, classification);
+          const priorRepair = priorRepairs.get(listing.channelListingId) ?? null;
+          const priorRepairOperation = priorRepair?.repairOperationId
+            ? (priorRepairOperations.get(priorRepair.repairOperationId) ?? null)
+            : null;
+          let repairOperationId: string | null = null;
+          let repairSucceededGeneration: number | null = null;
 
-        if (classification === "repairable") {
-          const repairGeneration = sameRepairableBasis(priorRepair, listing)
-            ? priorRepair.runGeneration
-            : claim.generation;
-          const operation = await dependencies.outboundSync.enqueueReconciliationRepair({
-            ...listing.desired,
-            reconciliationRepairId: digest(
-              `${listing.connectionId}\0${listing.channelListingId}\0${repairGeneration}\0${listing.expectedMaterialFingerprint}`,
-            ),
-          });
-          repairOperationId = operation?.operationId ?? null;
-          if (operation && (operation.status === "pending" || operation.status === "in-flight")) {
-            counts.repairsEnqueued += 1;
+          if (classification === "repairable") {
+            const repairGeneration = sameRepairableBasis(priorRepair, listing)
+              ? priorRepair.runGeneration
+              : claim.generation;
+            const operation = await dependencies.outboundSync.enqueueReconciliationRepair({
+              ...listing.desired,
+              reconciliationRepairId: digest(
+                `${listing.connectionId}\0${listing.channelListingId}\0${repairGeneration}\0${listing.expectedMaterialFingerprint}`,
+              ),
+            });
+            repairOperationId = operation?.operationId ?? null;
+            if (operation && (operation.status === "pending" || operation.status === "in-flight")) {
+              counts.repairsEnqueued += 1;
+            }
+          } else if (classification === "foreign-edit" && decision.repushRequested && decision.operationId) {
+            const consumed = await withPgTransaction(dependencies.db, async (db) => {
+              await assertDecisionProjection(db, decision.connectionId, decision.channelListingId, decisionHistory);
+              return enqueueDecisionRepush(dependencies, db, decision, context, startedAt);
+            });
+            if (consumed) {
+              counts.repairsEnqueued += 1;
+              decisionRevision += 1;
+            }
+          } else if (
+            classification === "in-sync" &&
+            sourceAuthority.kind === "complete" &&
+            priorRepair?.classification === "repairable" &&
+            priorRepair.repairOperationId !== null &&
+            priorRepair.repairSucceededGeneration === null &&
+            priorRepairOperation?.status === "succeeded" &&
+            queuedOperationMatchesDesired(priorRepairOperation, listing)
+          ) {
+            repairOperationId = priorRepair.repairOperationId;
+            repairSucceededGeneration = claim.generation;
+            counts.repairsSucceeded += 1;
           }
-        } else if (classification === "foreign-edit" && decision.repushRequested && decision.operationId) {
-          const consumed = await withPgTransaction(dependencies.db, async (db) => {
-            await assertDecisionProjection(db, decision.connectionId, decision.channelListingId, decisionHistory);
-            return enqueueDecisionRepush(dependencies, db, decision, context, startedAt);
-          });
-          if (consumed) {
-            counts.repairsEnqueued += 1;
+
+          if (classification !== "source-unavailable") {
+            items.push({ listing, classification, observed, repairOperationId, repairSucceededGeneration });
+            decisionRevisions.set(listing.channelListingId, decisionRevision);
           }
-        } else if (
-          classification === "in-sync" &&
-          sourceAuthority.kind === "complete" &&
-          priorRepair?.classification === "repairable" &&
-          priorRepair.repairOperationId !== null &&
-          priorRepair.repairSucceededGeneration === null &&
-          priorRepairOperation?.status === "succeeded" &&
-          queuedOperationMatchesDesired(priorRepairOperation, listing)
-        ) {
-          repairOperationId = priorRepair.repairOperationId;
-          repairSucceededGeneration = claim.generation;
-          counts.repairsSucceeded += 1;
         }
-
-        if (classification !== "source-unavailable") {
-          const persistItem = async (db: PgQueryable) => {
-            await writeReconciliationItem(db, listing, claim.generation, classification, observed, startedAt, {
-              repairOperationId,
-              repairSucceededGeneration,
-            });
-          };
-          if (listingOnly)
-            await withRunFence(async (db) => {
-              await assertDecisionProjection(db, listing.connectionId, listing.channelListingId, decisionHistory);
-              await persistItem(db);
-            });
-          else await persistItem(dependencies.db);
+        const writeItems = (db: PgQueryable) =>
+          writeReconciliationItems(db, connection.connectionId, claim.generation, items, startedAt);
+        if (!listingOnly) return writeItems(dependencies.db);
+        await withRunFence(async (db) => {
+          await assertDecisionRevisions(db, connection.connectionId, decisionRevisions);
+          await closeFindings(db, connection.connectionId, accountedPairs, startedAt, claim.generation);
+          for (const { identity, channelListingId } of saleGaps)
+            await writeFinding(
+              db,
+              connection.connectionId,
+              `pair-${digest(identity)}`,
+              claim.generation,
+              "persistent-sale-gap",
+              channelListingId,
+              digest(
+                JSON.stringify([
+                  snapshots.map((snapshot) => snapshot.snapshotId),
+                  claimedSource?.pair?.from,
+                  claimedSource?.pair?.to,
+                  identity,
+                  drops.get(identity),
+                ]),
+              ),
+              "snapshot-quantity-drop-unaccounted",
+              startedAt,
+            );
+          await writeItems(db);
+        });
+      };
+      for (let page = firstPage; ; ) {
+        await compareListings(page.items);
+        const last = page.items.at(-1);
+        if (!page.bounded || !last) break;
+        page = await readPage(last.channelListingId);
+        if (page.bounded && page.items.length === 0) {
+          unreadable = true;
+          counts.sourceUnavailable += 1;
         }
       }
+      if (unreadable) stateComparisonAvailable = false;
 
-      if (stateResult.kind === "complete") {
+      // Only now has the run read every listing, so what it does not find again below is over.
+      await closeTransientFindings(
+        dependencies.db,
+        connection.connectionId,
+        claim.generation,
+        stateCensusComplete && !unreadable,
+        false,
+        startedAt,
+      );
+
+      if (stateResult.kind === "complete" && !unreadable) {
         for (const [identity, item] of observedByIdentity) {
           counts.listingsReconciled += 1;
           counts.structural += 1;
@@ -501,12 +538,10 @@ export function createChannelReconciliationRuntime(
       }
 
       if (claimedMaterial) {
+        const matched: string[] = [];
         for (const [identity, item] of claimedMaterial.items) {
           if (linkedIdentities.has(identity)) {
-            if (resolvedClaimedIdentities.has(identity))
-              await withRunFence((db) =>
-                closeFinding(db, connection.connectionId, `state-${digest(identity)}`, startedAt, claim.generation),
-              );
+            if (resolvedClaimedIdentities.has(identity)) matched.push(`state-${digest(identity)}`);
             continue;
           }
           // A row Chase Sets never applied is the seller's own listing, not drift.
@@ -518,9 +553,7 @@ export function createChannelReconciliationRuntime(
           }
           // Chase Sets withdrew this listing and TCGplayer agrees.
           if (item.quantity === 0) {
-            await withRunFence((db) =>
-              closeFinding(db, connection.connectionId, `state-${digest(identity)}`, startedAt, claim.generation),
-            );
+            matched.push(`state-${digest(identity)}`);
             continue;
           }
           counts.structural += 1;
@@ -538,6 +571,8 @@ export function createChannelReconciliationRuntime(
             ),
           );
         }
+        if (matched.length > 0)
+          await withRunFence((db) => closeFindings(db, connection.connectionId, matched, startedAt, claim.generation));
         if (claimedMaterial.appliedMaterialIdentities)
           await withRunFence((db) =>
             closeUnmanagedStateFindings(
@@ -628,7 +663,7 @@ export function createChannelReconciliationRuntime(
         counts.sourceUnavailable === 0 &&
         openFindingCount === 0;
       let clean = reconciliationIsClean({ listingOnly, listingSettled, salesAuthorityComplete: saleAuthorityComplete });
-      const findingLimit = policy.maxListingsPerRun + policy.maxSaleLinesPerRun + 2;
+      const findingLimit = OPEN_FINDINGS_KEPT + policy.maxSaleLinesPerRun + 2;
       const findings = await dependencies.db.query<{
         finding_id: string;
         fingerprint: string;
@@ -692,10 +727,18 @@ export function createChannelReconciliationRuntime(
           claim.driftGeneration?.members.some((member) => member.identity === SNAPSHOT_AGE_MEMBER_ID) === true);
       if (snapshotAgeScope) {
         const observedIdentities = new Set(members.map((member) => member.identity));
+        const everyListingCompared = !uncompared && !unreadable;
         members.push(
-          ...(claim.driftGeneration?.members ?? []).filter(
-            (member) => member.kind !== "source-unavailable" && !observedIdentities.has(member.identity),
-          ),
+          ...(claim.driftGeneration?.members ?? [])
+            .filter((member) => member.kind !== "source-unavailable" && !observedIdentities.has(member.identity))
+            // A listing Chase Sets no longer manages has nothing left to settle.
+            .map((member) =>
+              everyListingCompared &&
+              member.identity.startsWith("listing:") &&
+              !compared.listings.has(member.identity.slice("listing:".length))
+                ? { ...member, settlement: "recovered" as const }
+                : member,
+            ),
         );
       }
       if (heldInline) {
@@ -714,9 +757,9 @@ export function createChannelReconciliationRuntime(
       // itself; a listing difference does not, so differences stay visible without stopping the seller's channel.
       const liveEvidenceUsable =
         freshness === "current" &&
-        !(expected.bounded && expected.items.length === 0) &&
+        !unreadable &&
         (!readClaimedState ||
-          expected.bounded ||
+          compared.bounded ||
           claimedMaterial !== null ||
           (claimedSource?.sourceAuthority.kind === "declared-incomplete" &&
             claimedSource.sourceAuthority.reason === APPLIED_MEMBERSHIP_UNAVAILABLE));
@@ -1440,23 +1483,36 @@ function externalIdentity(listingId: string, offerId: string | null): string {
   return `${listingId}\0${offerId ?? ""}`;
 }
 
-async function writeReconciliationItem(
+type ReconciliationItem = Readonly<{
+  listing: ReconciliationExpectedListing;
+  classification: ReturnType<typeof classifyChannelDrift>;
+  observed: ChannelDriftObservation["observed"];
+  repairOperationId: string | null;
+  repairSucceededGeneration: number | null;
+}>;
+
+/** Records what a run found. A listing found just as before is left alone, so an unchanged store costs no writes. */
+async function writeReconciliationItems(
   db: PgQueryable,
-  listing: ReconciliationExpectedListing,
+  connectionId: string,
   generation: number,
-  classification: ReturnType<typeof classifyChannelDrift>,
-  observed: ChannelDriftObservation["observed"],
+  items: readonly ReconciliationItem[],
   updatedAt: string,
-  repair: Readonly<{ repairOperationId: string | null; repairSucceededGeneration: number | null }>,
 ): Promise<void> {
+  if (items.length === 0) return;
   await db.query(
     `INSERT INTO channel_reconciliation_items
        (connection_id,channel_listing_id,listing_id,run_generation,classification,observed_fingerprint,
         expected_material_fingerprint,repair_operation_id,repair_succeeded_generation,settled,updated_at,revision,
         compared_values)
-     SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,1,$12::jsonb
+     SELECT $1,found.channel_listing_id,found.listing_id,$2,found.classification,found.observed_fingerprint,
+       found.expected_material_fingerprint,found.repair_operation_id,found.repair_succeeded_generation,found.settled,
+       $3,1,found.compared_values
+     FROM jsonb_to_recordset($4::jsonb) AS found(channel_listing_id text,listing_id text,classification text,
+       observed_fingerprint text,expected_material_fingerprint text,repair_operation_id text,
+       repair_succeeded_generation bigint,settled boolean,compared_values jsonb)
      WHERE EXISTS (SELECT 1 FROM channel_reconciliation_state
-       WHERE connection_id=$1 AND generation=$4 AND state='running')
+       WHERE connection_id=$1 AND generation=$2 AND state='running')
      ON CONFLICT (connection_id,channel_listing_id) DO UPDATE SET listing_id=EXCLUDED.listing_id,
        run_generation=CASE
          WHEN channel_reconciliation_items.classification=EXCLUDED.classification
@@ -1471,25 +1527,37 @@ async function writeReconciliationItem(
        repair_succeeded_generation=EXCLUDED.repair_succeeded_generation,settled=EXCLUDED.settled,
        updated_at=EXCLUDED.updated_at,revision=channel_reconciliation_items.revision+1,
        compared_values=EXCLUDED.compared_values
-     WHERE channel_reconciliation_items.run_generation < EXCLUDED.run_generation`,
+     WHERE channel_reconciliation_items.run_generation < EXCLUDED.run_generation
+       AND (channel_reconciliation_items.listing_id,channel_reconciliation_items.classification,
+         channel_reconciliation_items.observed_fingerprint,channel_reconciliation_items.expected_material_fingerprint,
+         channel_reconciliation_items.repair_operation_id,channel_reconciliation_items.repair_succeeded_generation,
+         channel_reconciliation_items.settled,channel_reconciliation_items.compared_values)
+       IS DISTINCT FROM (EXCLUDED.listing_id,EXCLUDED.classification,EXCLUDED.observed_fingerprint,
+         EXCLUDED.expected_material_fingerprint,EXCLUDED.repair_operation_id,EXCLUDED.repair_succeeded_generation,
+         EXCLUDED.settled,EXCLUDED.compared_values)`,
     [
-      listing.connectionId,
-      listing.channelListingId,
-      listing.listingId,
+      connectionId,
       generation,
-      classification,
-      observed.present ? observed.fingerprint : null,
-      listing.expectedMaterialFingerprint,
-      repair.repairOperationId,
-      repair.repairSucceededGeneration,
-      classification === "in-sync" || classification === "repairable",
       updatedAt,
-      classification === "foreign-edit" && observed.present
-        ? JSON.stringify({
-            observed: { ...observed.price, quantity: observed.quantity },
-            expected: { ...listing.expectedPrice, quantity: listing.expectedQuantity },
-          } satisfies ComparedValues)
-        : null,
+      JSON.stringify(
+        items.map(({ listing, classification, observed, repairOperationId, repairSucceededGeneration }) => ({
+          channel_listing_id: listing.channelListingId,
+          listing_id: listing.listingId,
+          classification,
+          observed_fingerprint: observed.present ? observed.fingerprint : null,
+          expected_material_fingerprint: listing.expectedMaterialFingerprint,
+          repair_operation_id: repairOperationId,
+          repair_succeeded_generation: repairSucceededGeneration,
+          settled: classification === "in-sync" || classification === "repairable",
+          compared_values:
+            classification === "foreign-edit" && observed.present
+              ? ({
+                  observed: { ...observed.price, quantity: observed.quantity },
+                  expected: { ...listing.expectedPrice, quantity: listing.expectedQuantity },
+                } satisfies ComparedValues)
+              : null,
+        })),
+      ),
     ],
   );
 }
@@ -1790,6 +1858,21 @@ async function closeFinding(
     `UPDATE channel_reconciliation_findings SET open=false,updated_at=$3,revision=revision+1
      WHERE connection_id=$1 AND finding_id=$2 AND revision=$4 AND open=true`,
     [connectionId, findingId, now, current.rows[0].revision],
+  );
+}
+
+async function closeFindings(
+  db: PgQueryable,
+  connectionId: string,
+  findingIds: readonly string[],
+  now: string,
+  generation: number,
+) {
+  if (findingIds.length === 0) return;
+  await db.query(
+    `UPDATE channel_reconciliation_findings SET open=false,updated_at=$3,revision=revision+1
+     WHERE connection_id=$1 AND finding_id=ANY($2::text[]) AND open AND run_generation<=$4`,
+    [connectionId, findingIds, now, generation],
   );
 }
 
@@ -2163,6 +2246,55 @@ type DecisionHistory = Readonly<{
   operationFingerprints: ReadonlyMap<string, string>;
   lastRepushRevision: number;
 }>;
+
+/** The history of a listing nobody has answered a difference for. */
+const UNANSWERED: DecisionHistory = {
+  version: 0,
+  accepted: null,
+  repushRequested: false,
+  lastOperationId: null,
+  operationFingerprints: new Map(),
+  lastRepushRevision: 0,
+};
+
+/** Reads and checks the history of every listing here that somebody answered. The others are absent. */
+async function loadDecisionHistories(
+  dependencies: ChannelReconciliationRuntimeDependencies,
+  connectionId: string,
+  channelListingIds: readonly string[],
+): Promise<ReadonlyMap<string, DecisionHistory>> {
+  const answered = await dependencies.db.query<{ channel_listing_id: string }>(
+    `SELECT listing.id AS channel_listing_id FROM unnest($2::text[]) AS listing(id)
+     WHERE EXISTS (SELECT 1 FROM channel_drift_decisions
+         WHERE connection_id=$1 AND channel_listing_id=listing.id)
+       OR EXISTS (SELECT 1 FROM event_store_events WHERE stream_id=$3::text||listing.id)`,
+    [connectionId, channelListingIds, decisionStreamId(connectionId, "")],
+  );
+  const histories = new Map<string, DecisionHistory>();
+  for (const { channel_listing_id: channelListingId } of answered.rows) {
+    const history = await loadDecisionHistory(dependencies, connectionId, channelListingId);
+    await assertDecisionProjection(dependencies.db, connectionId, channelListingId, history);
+    histories.set(channelListingId, history);
+  }
+  return histories;
+}
+
+/** Locks these listings' decisions and refuses when any moved past the revision it was compared with. */
+async function assertDecisionRevisions(
+  db: PgQueryable,
+  connectionId: string,
+  revisions: ReadonlyMap<string, number>,
+): Promise<void> {
+  const result = await db.query<{ channel_listing_id: string; revision: string | number }>(
+    `SELECT channel_listing_id,revision FROM channel_drift_decisions
+     WHERE connection_id=$1 AND channel_listing_id=ANY($2::text[]) ORDER BY channel_listing_id FOR UPDATE`,
+    [connectionId, [...revisions.keys()]],
+  );
+  const current = new Map(result.rows.map((row) => [row.channel_listing_id, Number(row.revision)]));
+  for (const [channelListingId, revision] of revisions)
+    if ((current.get(channelListingId) ?? 0) !== revision)
+      throw new Error("Channel Drift Decision projection does not match its event history.");
+}
 
 async function loadDecisionHistory(
   dependencies: ChannelReconciliationRuntimeDependencies,

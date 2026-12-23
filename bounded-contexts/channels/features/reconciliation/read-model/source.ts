@@ -227,9 +227,33 @@ export async function readReconciliationConnection(
     : null;
 }
 
+/** Links a run compares: Chase Sets wants something for them, and they are not already withdrawn. */
+const comparedLinkSql = `link.last_desired_state_sequence IS NOT NULL
+       AND NOT (link.last_desired_intent='delist' AND link.publish_state='delisted')`;
+
+/**
+ * Every listing a run compares, with the channel's own ID for it when the run began. The run holds itself to this
+ * list while it reads pages. `bounded` means there are more listings than `limit`.
+ */
+export async function readComparedListings(
+  db: PgQueryable,
+  input: Readonly<{ connectionId: string; limit: number }>,
+): Promise<Readonly<{ listings: ReadonlyMap<string, string | null>; bounded: boolean }>> {
+  const result = await db.query<{ channel_listing_id: string; external_listing_id: string | null }>(
+    `SELECT link.channel_listing_id,link.external_listing_id FROM channels_channel_listing_links AS link
+     WHERE link.connection_id=$1 AND ${comparedLinkSql} LIMIT $2`,
+    [input.connectionId, input.limit + 1],
+  );
+  return {
+    listings: new Map(result.rows.map((row) => [row.channel_listing_id, row.external_listing_id])),
+    bounded: result.rows.length > input.limit,
+  };
+}
+
+/** One page of links in ID order, starting after `after`. `bounded` means more follow, or that a row is unusable. */
 export async function readExpectedReconciliationListings(
   db: PgQueryable,
-  input: Readonly<{ connectionId: string; limit: number; channelListingId?: string }>,
+  input: Readonly<{ connectionId: string; limit: number; channelListingId?: string; after?: string }>,
 ): Promise<Readonly<{ items: readonly ReconciliationExpectedListing[]; bounded: boolean }>> {
   const result = await db.query<Record<string, unknown>>(
     `SELECT link.connection_id,listing.account_id,connection.account_id AS connection_account_id,link.channel_listing_id,link.listing_id,
@@ -247,10 +271,10 @@ export async function readExpectedReconciliationListings(
       AND event.event_type='channels.channel-listing.desired-state-changed'
      WHERE link.connection_id=$1
        AND ($3::text IS NULL OR link.channel_listing_id=$3)
-       AND link.last_desired_state_sequence IS NOT NULL
-       AND NOT (link.last_desired_intent='delist' AND link.publish_state='delisted')
+       AND ($4::text IS NULL OR link.channel_listing_id>$4)
+       AND ${comparedLinkSql}
      ORDER BY link.channel_listing_id LIMIT $2`,
-    [input.connectionId, input.limit + 1, input.channelListingId ?? null],
+    [input.connectionId, input.limit + 1, input.channelListingId ?? null, input.after ?? null],
   );
   const bounded = result.rows.length > input.limit;
   try {

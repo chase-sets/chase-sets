@@ -72,7 +72,8 @@ const tables = [
     description_footer text NOT NULL, category_allowlist jsonb NOT NULL, excluded_listing_ids jsonb NOT NULL,
     updated_at timestamptz NOT NULL, last_stream_version bigint NOT NULL,
     publish_quantity_cap integer NULL,
-    low_stock_withhold_units integer NULL
+    low_stock_withhold_units integer NULL,
+    price_increase_percent integer NULL
   )`,
   `CREATE TABLE IF NOT EXISTS channels_channel_mappings (
     connection_id text NOT NULL, dimension text NOT NULL CHECK (dimension IN ('category','condition','attribute')),
@@ -177,6 +178,13 @@ export const channelListingCompositionSchemaMigrations: readonly BcSchemaMigrati
     migrationId: "20261218_channels_shipped_message_settings",
     description: "Retain per-connection TCGplayer shipped-message preferences.",
     statements: [shippedMessageSettingsTable],
+  },
+  {
+    migrationId: "20261222_channels_connection_price_increase",
+    description: "Retain the connection-wide Channel Price Increase.",
+    statements: [
+      "ALTER TABLE channels_connection_publication_settings ADD COLUMN IF NOT EXISTS price_increase_percent integer NULL",
+    ],
   },
 ];
 

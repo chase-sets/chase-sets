@@ -6,6 +6,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { readEnv, readOption } from "./lib/cli-options.mjs";
 import { parseCircuitMarker } from "./release-health-merge-group-failure-signatures.mjs";
+import { unzipJsonEntries } from "./release-health-delivery-health.mjs";
 
 export const RELEASE_HEALTH_FLAKE_DIGEST_VERSION = "release-health-flake-digest/v1";
 export const CI_FLAKE_DIGEST_MARKER_VERSION = "ci-flake-digest-breach/v1";
@@ -71,8 +72,11 @@ export async function collectReleaseHealthFlakeDigest(options) {
     collectSource("actions-current", () => fetchWorkflowRunsForWindow(options, windows.current)),
     collectSource("actions-previous", () => fetchWorkflowRunsForWindow(options, windows.previous)),
     collectSource("delivery-signatures", () => fetchDeliverySignatureFlakes(options, windows.current)),
+    collectSource("playwright-specs-current", () => fetchPlaywrightReportsForWindow(options, windows.current)),
+    collectSource("playwright-specs-previous", () => fetchPlaywrightReportsForWindow(options, windows.previous)),
   ]);
   const [currentSource, previousSource, signatureSource] = sources;
+  const [playwrightCurrent, playwrightPrevious] = sources.slice(3);
   const reasons = sources.flatMap((source) =>
     source.status === "complete" ? [] : source.reasons.map((reason) => `${source.source}:${reason}`),
   );
@@ -84,6 +88,9 @@ export async function collectReleaseHealthFlakeDigest(options) {
     currentRuns: currentSource.values,
     previousRuns: previousSource.values,
     signatureFlakes: signatureSource.values,
+    currentPlaywrightReports: playwrightCurrent.values,
+    previousPlaywrightReports: playwrightPrevious.values,
+    playwrightSpecTelemetry: { current: playwrightCurrent.authority, previous: playwrightPrevious.authority },
     collection: {
       status: reasons.length === 0 ? "complete" : "unknown",
       reasons,
@@ -134,6 +141,8 @@ export function buildFlakeDigest(input) {
     )
     .slice(0, 10);
   const collection = input.collection ?? { status: "complete", reasons: [], sources: {} };
+  const currentPlaywright = summarizePlaywrightReports(input.currentPlaywrightReports);
+  const previousPlaywright = summarizePlaywrightReports(input.previousPlaywrightReports);
   const breaches = jobs.filter((job) => job.breached);
   const classification = collection.status === "complete" ? (breaches.length > 0 ? "breaching" : "clear") : "unknown";
   const digest = {
@@ -152,6 +161,8 @@ export function buildFlakeDigest(input) {
     topFlakyJobs: jobs,
     signatureFlakeCount: (input.signatureFlakes ?? []).length,
     deliverySignatureFlakes: input.signatureFlakes ?? [],
+    topFlakySpecs: mergePlaywrightSpecWindows(currentPlaywright, previousPlaywright),
+    playwrightSpecTelemetry: input.playwrightSpecTelemetry ?? null,
     issueTitle: CANONICAL_ISSUE_TITLE,
   };
   const markdown = renderFlakeDigestMarkdown(digest);
@@ -180,6 +191,60 @@ export function summarizeWorkflowRuns(runs) {
   return { jobs, retryCount, flakyFailureCount };
 }
 
+export function summarizePlaywrightReports(reports) {
+  const specs = new Map();
+  for (const report of reports ?? []) {
+    if (report?.schemaVersion !== "playwright-flake/v1" || !Array.isArray(report.tests)) continue;
+    for (const test of report?.tests ?? []) {
+      if (!test || typeof test.file !== "string" || !Array.isArray(test.titlePath) || !Array.isArray(test.results))
+        continue;
+      const name = [test.file, ...test.titlePath].filter(Boolean).join(" ");
+      const entry = specs.get(name) ?? { name, passedOnRetryCount: 0, failedJobCount: 0 };
+      const passed = test.results.some((result) => result?.status === "passed");
+      if (test.results.some((result) => result?.status === "passed" && Number(result.retry) > 0))
+        entry.passedOnRetryCount += 1;
+      if (!passed && test.results.some((result) => ["failed", "timedOut", "interrupted"].includes(result?.status)))
+        entry.failedJobCount += 1;
+      specs.set(name, entry);
+    }
+  }
+  return [...specs.values()];
+}
+
+function mergePlaywrightSpecWindows(current, previous) {
+  const merged = new Map();
+  for (const [windowName, specs] of [
+    ["current", current],
+    ["previous", previous],
+  ]) {
+    for (const spec of specs) {
+      const entry = merged.get(spec.name) ?? {
+        name: spec.name,
+        passedOnRetryCount: 0,
+        failedJobCount: 0,
+        previousPassedOnRetryCount: 0,
+        previousFailedJobCount: 0,
+      };
+      if (windowName === "current") {
+        entry.passedOnRetryCount += spec.passedOnRetryCount;
+        entry.failedJobCount += spec.failedJobCount;
+      } else {
+        entry.previousPassedOnRetryCount += spec.passedOnRetryCount;
+        entry.previousFailedJobCount += spec.failedJobCount;
+      }
+      merged.set(spec.name, entry);
+    }
+  }
+  return [...merged.values()]
+    .filter((spec) => spec.passedOnRetryCount || spec.failedJobCount || spec.previousPassedOnRetryCount)
+    .sort(
+      (a, b) =>
+        b.passedOnRetryCount + b.failedJobCount - (a.passedOnRetryCount + a.failedJobCount) ||
+        a.name.localeCompare(b.name),
+    )
+    .slice(0, 20);
+}
+
 export function renderFlakeDigestMarkdown(digest) {
   const lines = [
     "## CI flake digest",
@@ -200,6 +265,20 @@ export function renderFlakeDigestMarkdown(digest) {
     `Delivery signature retry-pass evidence: ${digest.signatureFlakeCount ?? 0}.`,
     "",
   );
+  if (digest.topFlakySpecs?.length > 0) {
+    lines.push("### Playwright specs", "", "| Spec | Passed on retry | Failed jobs |", "| --- | ---: | ---: |");
+    for (const spec of digest.topFlakySpecs) {
+      lines.push(`| ${escapeMarkdownCell(spec.name)} | ${spec.passedOnRetryCount} | ${spec.failedJobCount} |`);
+    }
+    lines.push("");
+  }
+  if (digest.playwrightSpecTelemetry) {
+    const telemetry = digest.playwrightSpecTelemetry.current ?? {};
+    lines.push(
+      `Playwright spec telemetry: ${telemetry.reportCount ?? 0} reports, ${telemetry.missingReports ?? 0} missing, ${telemetry.invalidReports ?? 0} invalid.`,
+      "",
+    );
+  }
   if (digest.topFlakyJobs.length === 0) {
     lines.push("Clean: no retried workflow runs in the current or previous window.");
     return lines.join("\n");
@@ -321,6 +400,109 @@ async function fetchWorkflowRunsForWindow(options, window) {
       uniqueCollectedCount: unique.values.length,
       sourceRunIds: unique.values.map((run) => String(run.id)).sort(numericStringCompare),
       status: "complete",
+    },
+  };
+}
+
+async function fetchPlaywrightReportsForWindow(options, window) {
+  const runs = await fetchWorkflowRunsForWindow(options, window);
+  if (runs.status !== "complete")
+    return {
+      status: "complete",
+      reasons: [],
+      values: [],
+      authority: { window, status: "partial", reason: "workflow-runs-incomplete" },
+    };
+  const reports = [];
+  const e2eRuns = runs.values.filter((run) => run?.name === "Platform PR");
+  let missingReports = 0;
+  let invalidReports = 0;
+  for (const run of e2eRuns) {
+    const jobsResult = await fetchJsonResponse(
+      options,
+      new URL(`${API_BASE_URL}/repos/${options.repository}/actions/runs/${run.id}/jobs?per_page=100`),
+      "playwright-jobs",
+    );
+    if (jobsResult.status !== "complete" || !Array.isArray(jobsResult.payload?.jobs)) {
+      invalidReports += 1;
+      continue;
+    }
+    const e2eJobs = jobsResult.payload.jobs.filter(
+      (job) => job?.conclusion !== "skipped" && /^E2E Tests \(.+\)$/u.test(String(job?.name ?? "")),
+    );
+    const listing = await fetchJsonResponse(
+      options,
+      new URL(`${API_BASE_URL}/repos/${options.repository}/actions/runs/${run.id}/artifacts?per_page=100`),
+      "playwright-artifacts",
+    );
+    if (listing.status !== "complete" || !Array.isArray(listing.payload?.artifacts)) {
+      invalidReports += 1;
+      continue;
+    }
+    const expectedPrefix = `playwright-flake-${run.id}-${run.run_attempt}-`;
+    const artifacts = listing.payload.artifacts.filter((artifact) =>
+      String(artifact?.name ?? "").startsWith(expectedPrefix),
+    );
+    if (Number.isInteger(listing.payload.total_count) && listing.payload.total_count > 100) {
+      invalidReports += 1;
+      continue;
+    }
+    if (artifacts.length !== e2eJobs.length) {
+      missingReports += Math.abs(e2eJobs.length - artifacts.length);
+    }
+    const artifactNames = new Set();
+    for (const artifact of artifacts) {
+      const artifactName = String(artifact?.name ?? "");
+      if (artifactNames.has(artifactName)) {
+        invalidReports += 1;
+        continue;
+      }
+      artifactNames.add(artifactName);
+      if (
+        artifact.expired ||
+        !Number.isSafeInteger(artifact.id) ||
+        !Number.isSafeInteger(artifact.size_in_bytes) ||
+        artifact.size_in_bytes < 1 ||
+        artifact.size_in_bytes > 10 * 1024 * 1024
+      ) {
+        invalidReports += 1;
+        continue;
+      }
+      const response = await options.fetchImpl(
+        new URL(`${API_BASE_URL}/repos/${options.repository}/actions/artifacts/${artifact.id}/zip`),
+        { headers: githubHeaders(options.token) },
+      );
+      if (!response?.ok) {
+        invalidReports += 1;
+        continue;
+      }
+      try {
+        const entries = unzipJsonEntries(Buffer.from(await response.arrayBuffer()), {
+          include: (name) => name.toLowerCase().endsWith("report.json"),
+          maxEntryBytes: 8 * 1024 * 1024,
+        });
+        if (entries.size !== 1) {
+          invalidReports += 1;
+          continue;
+        }
+        reports.push({ ...JSON.parse([...entries.values()][0].toString("utf8")), runId: run.id });
+      } catch {
+        // A malformed report is omitted from advisory telemetry; job-level retry data remains authoritative.
+        invalidReports += 1;
+      }
+    }
+  }
+  return {
+    status: "complete",
+    reasons: [],
+    values: reports,
+    authority: {
+      window,
+      status: "partial",
+      e2eRunCount: e2eRuns.length,
+      reportCount: reports.length,
+      missingReports,
+      invalidReports,
     },
   };
 }

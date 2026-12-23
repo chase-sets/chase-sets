@@ -299,10 +299,10 @@ impl Handler<'_> {
         }
         let waking = COMMIT_WAKES
             .get()
-            .is_some_and(|contexts| contexts.iter().any(|c| c == context_name(stream)));
+            .is_some_and(|contexts| contexts.iter().any(|c| c == self.target));
         if waking {
             let correlation = context.trace_id.as_deref().unwrap_or(&ids[0]);
-            if let Some(wake) = wake(stream, correlation, &now, events, &positions) {
+            if let Some(wake) = wake(self.target, stream, correlation, &now, events, &positions) {
                 // Delivered only if this transaction commits.
                 self.rows(NOTIFY, &[&wake]).await?;
             }
@@ -378,7 +378,11 @@ fn id(prefix: &str, ms: i64, uuid: &str) -> Option<String> {
 
 /// The commit notification the relay reads, or None where the incumbent drops
 /// one that is too long. It carries positions and types, never a payload.
+/// `source` is the context that owns the stream. Its name need not start the
+/// stream's: Platform Operations owns the `support.` streams, and its commands
+/// name it to the incumbent's store for the same reason.
 fn wake(
+    source: &str,
     stream: &str,
     correlation: &str,
     now: &str,
@@ -399,7 +403,7 @@ fn wake(
         "emittedAt": now,
         "correlationId": correlation,
         "payload": {
-            "sourceContextName": context_name(stream),
+            "sourceContextName": source,
             "streamCategory": category(stream),
             "firstGlobalPosition": positions.first()?.to_string(),
             "lastGlobalPosition": positions.last()?.to_string(),
@@ -472,6 +476,7 @@ mod tests {
         };
         let events = [event("a.b"), event("a.c"), event("a.b")];
         let text = wake(
+            "owner",
             "a.thing-1",
             "trace",
             "2026-01-01T00:00:00.000Z",
@@ -487,13 +492,16 @@ mod tests {
                 "source": "event-core-postgres", "emittedAt": "2026-01-01T00:00:00.000Z",
                 "correlationId": "trace",
                 "payload": {
-                    "sourceContextName": "a", "streamCategory": "a.thing",
+                    "sourceContextName": "owner", "streamCategory": "a.thing",
                     "firstGlobalPosition": "7", "lastGlobalPosition": "9",
                     "eventCount": 3, "eventTypes": ["a.b", "a.c"],
                 },
             })
         );
         let long = "t".repeat(WAKE_LIMIT);
-        assert_eq!(wake("a.thing-1", &long, "now", &events, &[7, 8, 9]), None);
+        assert_eq!(
+            wake("a", "a.thing-1", &long, "now", &events, &[7, 8, 9]),
+            None
+        );
     }
 }

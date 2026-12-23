@@ -9,7 +9,8 @@ import {
   type HistoryResult,
   type HistoryWork,
 } from "../domain/history";
-import { absorbHistoricalOrder, lockSaleAbsorption } from "./absorption";
+import { absorbHistoricalOrder, lockSaleAbsorption, readSaleAbsorption } from "./absorption";
+import { handOverOrder } from "./handover";
 import { bindTcgplayerSeller, lockTcgplayerSellerAccount, readTcgplayerSellerBinding } from "./seller-binding";
 
 type Scope = { connectionId: string; accountId: string; pairingId: string };
@@ -30,6 +31,7 @@ type Scan = {
   new_orders_due_at: Date | null;
   new_orders_offset: number;
   new_orders_requested: boolean;
+  asks_shipping: boolean;
 };
 const leaseMs = 90_000;
 // Every order is listed again an hour after a pass ends. The few waiting to ship are listed far more
@@ -52,7 +54,7 @@ export async function claimHistory(
   scope: Scope,
   permission: "required" | "granted",
   now: Date,
-  newOrders = false,
+  connector: Readonly<{ newOrders?: boolean; shipping?: boolean }> = {},
 ): Promise<HistoryWork | null> {
   const { connectionId, accountId, pairingId } = scope;
   const [scan] = (
@@ -73,7 +75,7 @@ export async function claimHistory(
   }
   // An hour between passes does not delay new orders; an unanswered read does, until its lease ends.
   const listNewOrders =
-    newOrders &&
+    connector.newOrders === true &&
     scan !== undefined &&
     (scan.new_orders_due_at === null || scan.new_orders_due_at <= now) &&
     (scan.due_at <= now || (scan.lease === null && idle(scan)));
@@ -105,14 +107,17 @@ export async function claimHistory(
     [connectionId, pairingId, lease, new Date(expiresAt + 60_000), now],
   );
   if (!window.rows.length) return null;
+  // How an order ships is asked only while its sale is recorded here, so nothing else sends an address.
+  const asksShipping =
+    connector.shipping === true && ((await readSaleAbsorption(db, connectionId))?.absorbFrom ?? null) !== null;
   const scanId = restart ? randomUUID() : scan!.scan_id;
   const offset = restart ? 0 : scan!.page_offset;
   await db.query(
-    `INSERT INTO channel_order_history_scans(connection_id,account_id,scan_id,lease,pairing_id,status,due_at,last_attempt,requested_order)
-     VALUES($1,$2,$3,$4,$5,'importing',$6,$7,$8)
+    `INSERT INTO channel_order_history_scans(connection_id,account_id,scan_id,lease,pairing_id,status,due_at,last_attempt,requested_order,asks_shipping)
+     VALUES($1,$2,$3,$4,$5,'importing',$6,$7,$8,$15)
      ON CONFLICT(connection_id) DO UPDATE SET lease=$4,pairing_id=$5,due_at=$6,last_attempt=$7,
        status=CASE WHEN $12 THEN channel_order_history_scans.status ELSE 'importing' END,scan_id=$3,
-       requested_order=$8,page_offset=$9,listing=$10,new_orders_requested=$13,
+       requested_order=$8,page_offset=$9,listing=$10,new_orders_requested=$13,asks_shipping=$15,
        new_orders_due_at=CASE WHEN $13 THEN $14 ELSE channel_order_history_scans.new_orders_due_at END,
        total=CASE WHEN $10 THEN NULL ELSE channel_order_history_scans.total END,
        checked=CASE WHEN $10 THEN 0 ELSE channel_order_history_scans.checked END,
@@ -136,6 +141,7 @@ export async function claimHistory(
       listNewOrders,
       // Set before the read, so a lost answer also waits its turn behind the rest of the import.
       new Date(now.getTime() + newOrdersMs),
+      asksShipping,
     ],
   );
   // The extension stops before any order read when another seller is signed in.
@@ -143,7 +149,15 @@ export async function claimHistory(
   const seller = binding?.seller ?? null;
   if (listNewOrders)
     return { lease, expiresAt, scanId, offset: scan!.new_orders_offset, orderNumber: null, seller, newOrders: true };
-  return { lease, expiresAt, scanId, offset, orderNumber, seller };
+  return {
+    lease,
+    expiresAt,
+    scanId,
+    offset,
+    orderNumber,
+    seller,
+    ...(asksShipping && orderNumber !== null ? { shipping: true } : {}),
+  };
 }
 
 // Files fill gaps only. A stale upload cannot overwrite a newer provider
@@ -230,18 +244,18 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
   } else if (scan.new_orders_requested && result.kind === "page") {
     advanced = true;
     const rows = new Map(result.references.map((ref, index) => [ref, result.signatures?.[index] ?? null]));
-    // An order this pass already read stays read until its summary changes or the seller's switch asks
-    // for it again. One still waiting is read before the rest of the roster.
+    // An order this pass already read stays read until its summary changes, the seller's switch asks
+    // for it again or nobody asked yet how it ships. One still waiting is read before the rest.
     await db.query(
       `INSERT INTO channel_order_history_members AS m (connection_id,scan_id,order_number,signature,new_order)
        SELECT $1,$2,r.ref,r.sig,true FROM unnest($3::text[],$4::text[]) AS r(ref,sig)
        ON CONFLICT(connection_id,order_number) DO UPDATE SET
          scan_id=$2,signature=EXCLUDED.signature,new_order=true,missing=false,failures=0,
-         checked=COALESCE(m.recorded_signature=EXCLUDED.signature,false)
-       WHERE m.scan_id<>$2 OR m.signature IS DISTINCT FROM EXCLUDED.signature
+         checked=COALESCE(m.recorded_signature=EXCLUDED.signature,false) AND (m.shipping_read OR NOT $5)
+       WHERE m.scan_id<>$2 OR (m.checked AND $5 AND NOT m.shipping_read) OR m.signature IS DISTINCT FROM EXCLUDED.signature
          OR (NOT m.checked AND NOT m.missing AND NOT m.new_order)
          OR (m.checked AND m.recorded_signature IS NULL AND EXCLUDED.signature IS NOT NULL)`,
-      [...key, [...rows.keys()], [...rows.values()]],
+      [...key, [...rows.keys()], [...rows.values()], scan.asks_shipping],
     );
     const size = result.references.length;
     const more = size > 0 && newOrdersOffset + size < result.total;
@@ -290,12 +304,22 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
       // History is always kept. The connection's cutoff alone decides whether the detail also
       // becomes a sale observation, in this same transaction as its roster mark.
       await absorbHistoricalOrder(db, scope, result.order, now);
+      if (scan.asks_shipping) {
+        const [member] = (
+          await db.query<{ shipping_read: boolean }>(
+            `SELECT shipping_read FROM channel_order_history_members
+             WHERE connection_id=$1 AND scan_id=$2 AND order_number=$3`,
+            [...key, requested],
+          )
+        ).rows;
+        await handOverOrder(db, scope, result, member?.shipping_read === true, now);
+      }
     }
     await db.query(
       `UPDATE channel_order_history_members SET checked=$4,missing=NOT $4,
-        recorded_signature=CASE WHEN $4 THEN signature ELSE NULL END
+        recorded_signature=CASE WHEN $4 THEN signature ELSE NULL END,shipping_read=shipping_read OR $5
        WHERE connection_id=$1 AND scan_id=$2 AND order_number=$3`,
-      [...key, requested, result.kind === "detail"],
+      [...key, requested, result.kind === "detail", result.kind === "detail" && scan.asks_shipping],
     );
   } else if (result.kind === "unavailable" && scan.requested_order) {
     // Keep transient failures due, but let the remaining references go first.

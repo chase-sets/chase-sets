@@ -10,6 +10,7 @@ const settings: ChannelPublicationSettings = {
   excludedListingIds: [],
   publishQuantityCap: null,
   lowStockWithholdUnits: null,
+  priceIncreasePercent: null,
 };
 
 afterEach(() => {

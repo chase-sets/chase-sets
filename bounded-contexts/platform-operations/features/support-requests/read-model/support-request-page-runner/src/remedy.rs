@@ -1,6 +1,7 @@
 //! The remedy a case carries and its approval workflow: the domain functions
 //! the incumbent applies to the page it read (`remedy.ts`,
-//! `remedy-approval.ts`), and `writeRemedyProjection`.
+//! `remedy-approval.ts`), and `writeRemedyProjection`. The domain functions are
+//! public for the runner that appends to a case, which folds it with them.
 use crate::sql::REMEDY_SQL;
 use crate::value::{
     Js, NULL, fields, is, list, locale_compare, member, nullish, object, same, set, spread, text,
@@ -128,7 +129,7 @@ fn latest_refund(effects: &[Value]) -> Result<Value, Stop> {
 }
 
 /// `createRemedyExecution`.
-fn create(authorization: Js<'_>, deferred: &[Js<'_>]) -> Result<Value, Stop> {
+pub fn create(authorization: Js<'_>, deferred: &[Js<'_>]) -> Result<Value, Stop> {
     let mut effects = Vec::new();
     for effect in required_effects(authorization)? {
         let mut facts = Vec::new();
@@ -171,7 +172,7 @@ fn create(authorization: Js<'_>, deferred: &[Js<'_>]) -> Result<Value, Stop> {
 
 /// Whether any of `items` holds `key` under `name`, reading them in order as
 /// `some` does.
-fn holds(items: Js<'_>, name: &str, key: Js<'_>) -> Result<bool, Stop> {
+pub fn holds(items: Js<'_>, name: &str, key: Js<'_>) -> Result<bool, Stop> {
     for item in list(items)? {
         if same(member(Some(item), name)?, key) {
             return Ok(true);
@@ -181,7 +182,7 @@ fn holds(items: Js<'_>, name: &str, key: Js<'_>) -> Result<bool, Stop> {
 }
 
 /// `applyRemedyEffectFact`.
-fn apply_fact(remedy: Js<'_>, fact: Js<'_>) -> Result<Value, Stop> {
+pub fn apply_fact(remedy: Js<'_>, fact: Js<'_>) -> Result<Value, Stop> {
     let mut effects = Vec::new();
     for effect in list(member(remedy, "effects")?)? {
         let of = |key| member(Some(effect), key);
@@ -214,7 +215,7 @@ fn apply_fact(remedy: Js<'_>, fact: Js<'_>) -> Result<Value, Stop> {
 }
 
 /// `applyRemedyEffectWaiver`.
-fn apply_waiver(remedy: Js<'_>, kind: Js<'_>, waiver: Js<'_>) -> Result<Value, Stop> {
+pub fn apply_waiver(remedy: Js<'_>, kind: Js<'_>, waiver: Js<'_>) -> Result<Value, Stop> {
     let mut effects = Vec::new();
     for effect in list(member(remedy, "effects")?)? {
         if !same(member(Some(effect), "effect")?, kind) {
@@ -289,7 +290,7 @@ fn seen(workflow: Js<'_>, correlation: Js<'_>) -> Result<bool, Stop> {
 }
 
 /// `applyRemedyReservationFact`. `None` leaves the workflow as it is.
-fn reserve(workflow: Js<'_>, fact: Js<'_>) -> Result<Option<Value>, Stop> {
+pub fn reserve(workflow: Js<'_>, fact: Js<'_>) -> Result<Option<Value>, Stop> {
     let key = member(fact, "idempotencyKey")?;
     if !is(member(fact, "effect")?, "coverage-reservation") || seen(workflow, key)? {
         return Ok(None);
@@ -331,7 +332,7 @@ fn reserve(workflow: Js<'_>, fact: Js<'_>) -> Result<Option<Value>, Stop> {
 }
 
 /// `applyRemedyApproval`.
-fn approve(workflow: Js<'_>, approval: Js<'_>) -> Result<Option<Value>, Stop> {
+pub fn approve(workflow: Js<'_>, approval: Js<'_>) -> Result<Option<Value>, Stop> {
     let key = member(approval, "idempotencyKey")?;
     let approvals = member(workflow, "approvals")?;
     if holds(approvals, "idempotencyKey", key)? {
@@ -377,7 +378,7 @@ fn approve(workflow: Js<'_>, approval: Js<'_>) -> Result<Option<Value>, Stop> {
 }
 
 /// `markRemedyWorkflowAuthorized`.
-fn authorize(workflow: Js<'_>, at: Js<'_>) -> Result<Option<Value>, Stop> {
+pub fn authorize(workflow: Js<'_>, at: Js<'_>) -> Result<Option<Value>, Stop> {
     if is(member(workflow, "status")?, "authorized") {
         return Ok(None);
     }
@@ -400,7 +401,7 @@ fn authorize(workflow: Js<'_>, at: Js<'_>) -> Result<Option<Value>, Stop> {
 
 /// `applyRemedyRetryRequest` and, with the correction's own members,
 /// `applyRemedyCorrectionRequest`.
-fn request(workflow: Js<'_>, data: Js<'_>, correction: bool) -> Result<Option<Value>, Stop> {
+pub fn request(workflow: Js<'_>, data: Js<'_>, correction: bool) -> Result<Option<Value>, Stop> {
     let of = |name| member(data, name);
     if seen(workflow, of("idempotencyKey")?)? {
         return Ok(None);
@@ -435,7 +436,7 @@ fn request(workflow: Js<'_>, data: Js<'_>, correction: bool) -> Result<Option<Va
 }
 
 /// `applyRemedyWaiverAudit`.
-fn waive(workflow: Js<'_>, waiver: Js<'_>) -> Result<Option<Value>, Stop> {
+pub fn waive(workflow: Js<'_>, waiver: Js<'_>) -> Result<Option<Value>, Stop> {
     let of = |name| member(waiver, name);
     if seen(workflow, of("idempotencyKey")?)? {
         return Ok(None);
@@ -459,7 +460,7 @@ fn waive(workflow: Js<'_>, waiver: Js<'_>) -> Result<Option<Value>, Stop> {
 /// `addAutoCloseWindow`: seven days on, in UTC. The incumbent adds them in its
 /// process's time zone, which the image and chart leave at UTC (see the README).
 /// `new Date(undefined)` renders as a throw and `new Date(null)` is the epoch.
-fn auto_close(completed_at: Js<'_>) -> Result<String, Stop> {
+pub fn auto_close(completed_at: Js<'_>) -> Result<String, Stop> {
     let from = match completed_at {
         None => return Err(Stop::Poison),
         Some(Value::Null) => 0,
@@ -623,7 +624,7 @@ fn write(
 }
 
 /// `value?.terms.remedyId`.
-fn workflow_remedy(approval: Js<'_>) -> Result<Js<'_>, Stop> {
+pub fn workflow_remedy(approval: Js<'_>) -> Result<Js<'_>, Stop> {
     if nullish(approval) {
         return Ok(None);
     }

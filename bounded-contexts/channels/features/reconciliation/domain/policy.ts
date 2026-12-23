@@ -17,7 +17,7 @@ export const CHANNEL_RECONCILIATION_POLICY_FALLBACK: ChannelReconciliationPolicy
   saleLookbackMs: 86_400_000,
   backdatingAttentionAfterMs: 21_600_000,
   gapPersistenceRuns: 3,
-  maxListingsPerRun: 5_000,
+  maxListingsPerRun: 50_000,
   maxSaleLinesPerRun: 5_000,
   attentionListingLimit: 100,
   snapshotMaxAgeMs: 86_400_000,

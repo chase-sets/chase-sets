@@ -65,6 +65,7 @@ describe("Pricing channel connection identity in the platform API", () => {
           environment: identity.environment,
           status: "active",
           created_at: "2026-01-01T00:00:00.000Z",
+          bindings: [{ storageLocationId: "loc_synthetic", revision: 1 }],
         },
       ],
     });

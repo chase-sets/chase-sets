@@ -10,11 +10,10 @@
  * whose runner refreshes a bounded cascade declares that budget in
  * `cascadeBudget`, which its worker subscription's chunk size must equal; a
  * multi-source group declares each cascading member's budget in
- * `memberCascadeBudgets`, by the source that member reads. A single-source group
- * that is a reaction declares `reaction`, and a group of any arity whose
- * handlers also append events to its target declares `signals`; the host of
- * either also takes the worker's decision whether those appends notify the wake
- * relay.
+ * `memberCascadeBudgets`, by the source that member reads. A group of any arity
+ * that is a reaction declares `reaction`, and one whose handlers also append
+ * events to its target declares `signals`; the host of either also takes the
+ * worker's decision whether those appends notify the wake relay.
  */
 export const NATIVE_SHARED_GROUPS = Object.freeze({
   allocation: Object.freeze({
@@ -307,6 +306,12 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "pricing",
     reaction: true,
   }),
+  "collision-case": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "support-inventory-hold-collision",
+    sourceContextName: "inventory",
+    reaction: true,
+  }),
   // Both signal: the end of an Open Order appends its seller's capacity crossing.
   "order-page": Object.freeze({
     targetContextName: "ordering",
@@ -373,6 +378,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
   "recovered-intake": Object.freeze({
     targetContextName: "inventory",
     projectionName: "inventory-fulfillment-recovered-item-workflow",
+    sourceContextName: "fulfillment",
+    signals: true,
+  }),
+  // Signals: a return a carrier or a facility took records it on its support case, which can release the refund.
+  "shipment-source": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "support-shipment-source-projection",
     sourceContextName: "fulfillment",
     signals: true,
   }),
@@ -1062,6 +1074,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
       "platform-operations",
       "pricing",
     ] as const),
+  }),
+  // A reaction: a competing ask or a moved Market Price queues an evaluation of the product's prices.
+  "repricing-signal": Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "pricing-repricing-evaluation-reaction",
+    sourceContextNames: Object.freeze(["marketplace", "pricing"] as const),
+    reaction: true,
   }),
 } as const);
 

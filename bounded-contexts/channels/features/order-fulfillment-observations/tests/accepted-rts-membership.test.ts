@@ -82,9 +82,10 @@ describe("accepted-rts-membership", () => {
     for (const surface of ["list", "detail"] as const)
       expect(translateOrderStatus({ surface, value: "Ready to Ship" })).toBe("active");
     for (const value of ["Shipped - In Transit", "Shipped - Delivered", "Completed - Paid"])
-      expect(translateOrderStatus({ surface: "list", value })).toBe("active");
-    expect(() => translateOrderStatus({ surface: "detail", value: "Shipped - In Transit" })).toThrow(
-      "unsupported-order-status",
-    );
+      for (const surface of ["list", "detail"] as const)
+        expect(translateOrderStatus({ surface, value })).toBe("active");
+    // Only an order's own detail names the statuses an order moves through before it can ship.
+    expect(translateOrderStatus({ surface: "detail", value: "Processing" })).toBe("active");
+    expect(() => translateOrderStatus({ surface: "list", value: "Processing" })).toThrow("unsupported-order-status");
   });
 });
