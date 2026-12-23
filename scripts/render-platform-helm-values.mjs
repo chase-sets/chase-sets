@@ -279,7 +279,8 @@ export const doksProductionWorkerNativeGroupsEnv = [
 //
 // Last come the remaining groups of Discovery, Marketplace, Authenticity, Catalog, Checkout, Collections, Pricing,
 // Identity and Inventory that only keep read models. Their censuses came back clean in staging by 2026-12-23. Some
-// read several contexts: a market trades pass opens the most, one session for each of its six sources.
+// read several contexts: a market trades pass opens the most, one session for each of its six sources. Every worker
+// already binds Settlement for its own startup step.
 export const doksStagingNativeProjectionGroups = [
   ...doksProductionNativeProjectionGroups,
   "auth-user",
@@ -373,7 +374,6 @@ export const doksStagingWorkerNativeGroupsEnv = [
     "BOOTSTRAP_DATABASE_URL_FULFILLMENT",
     "BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS",
     "BOOTSTRAP_DATABASE_URL_AUTHENTICITY",
-    "BOOTSTRAP_DATABASE_URL_SETTLEMENT",
     "BOOTSTRAP_DATABASE_URL_PRICING",
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];

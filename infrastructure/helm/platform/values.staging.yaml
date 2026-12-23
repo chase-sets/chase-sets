@@ -944,9 +944,6 @@ components:
       - name: "BOOTSTRAP_DATABASE_URL_AUTHENTICITY"
         secret: true
         secretKey: "BOOTSTRAP_DATABASE_URL_AUTHENTICITY"
-      - name: "BOOTSTRAP_DATABASE_URL_SETTLEMENT"
-        secret: true
-        secretKey: "BOOTSTRAP_DATABASE_URL_SETTLEMENT"
       - name: "BOOTSTRAP_DATABASE_URL_PRICING"
         secret: true
         secretKey: "BOOTSTRAP_DATABASE_URL_PRICING"
