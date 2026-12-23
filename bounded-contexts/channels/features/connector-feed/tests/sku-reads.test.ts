@@ -179,6 +179,7 @@ function harness(options: HarnessOptions = {}) {
     linked: vi.fn<ChannelSkuReadPort["linked"]>().mockResolvedValue(true),
     claim: vi.fn<ChannelSkuReadPort["claim"]>().mockResolvedValue([]),
     record: vi.fn<ChannelSkuReadPort["record"]>().mockResolvedValue({}),
+    products: vi.fn<ChannelSkuReadPort["products"]>().mockResolvedValue([]),
     stockCount: vi.fn<ChannelSkuReadPort["stockCount"]>().mockResolvedValue(null),
   };
   const services = createConnectorTransport({

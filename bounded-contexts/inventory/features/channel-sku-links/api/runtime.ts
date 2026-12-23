@@ -39,6 +39,7 @@ import {
   recordChannelSkuReviewLookPage,
   seesEveryHeldChannelSku,
   readChannelSkuLink,
+  readDecidedChannelSkuProducts,
   readMatchedChannelSkuLinks,
   readMatchedChannelSkuNames,
   readTcgplayerProductIdsForSkus,
@@ -737,6 +738,10 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       });
       return result;
     },
+
+    /** What each settled SKU is, for managing its listing; one still open is left out. */
+    readDecidedProducts: (input: Readonly<{ accountId: string; skuIds: readonly string[] }>) =>
+      readDecidedChannelSkuProducts(deps.db, input),
 
     /** Managed supply reads only matched, un-ignored links; every other SKU is held out. */
     async readMatchedProducts(input: Readonly<{ accountId: string; skuIds: readonly string[] }>) {

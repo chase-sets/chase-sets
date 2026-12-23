@@ -17,8 +17,6 @@ import { readBoundedHttpObject } from "../providers/bounded-http-object";
 
 const ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable";
 const DISPLAY_NORMALIZATION_VERSION = "trim-alpha-v1";
-const ONE_PIECE_IMAGE_EVIDENCE_STALE_AFTER_DAYS = 365;
-const LORCANA_IMAGE_EVIDENCE_STALE_AFTER_DAYS = 365;
 
 const LORCANA_APPROVED_IMAGE_PROVIDER_PRECEDENCE = ["lorcanajson", "scrydex", "lorcast", "tcgplayer"] as const;
 const PROMOTION_IMAGE_PROVIDERS = {
@@ -54,7 +52,7 @@ export type LorcanaImageEvidenceProviderKey =
   | "comparison-only";
 
 export type OnePieceImageEvidenceResult = Readonly<{
-  status: "current" | "stale" | "missing" | "unapproved";
+  status: "current" | "missing" | "unapproved";
   imageUrls: readonly string[];
   diagnostics: readonly string[];
   retentionPolicy: typeof CATALOG_PRODUCT_IMAGE_RETENTION_POLICY;
@@ -63,12 +61,10 @@ export type OnePieceImageEvidenceResult = Readonly<{
 export type LorcanaImageEvidenceCandidate = Readonly<{
   providerKey: LorcanaImageEvidenceProviderKey | string;
   imageUrls: readonly string[] | null | undefined;
-  observedAt: string;
-  sourceUpdatedAt?: string | null;
 }>;
 
 export type LorcanaImageEvidenceResult = Readonly<{
-  status: "current" | "stale" | "missing" | "unapproved";
+  status: "current" | "missing" | "unapproved";
   providerKey: string;
   imageUrls: readonly string[];
   diagnostics: readonly string[];
@@ -112,7 +108,6 @@ export type PreparedProductAssetSource = Readonly<{
 export type NormalizeLorcanaImageAssetInput = Readonly<{
   providerKey: LorcanaImageEvidenceProviderKey | string;
   imageUrls: readonly string[] | null | undefined;
-  sourceUpdatedAt?: string | null;
   observedAt: string;
   storageBaseKey: string;
   fetcher: typeof globalThis.fetch;
@@ -230,18 +225,6 @@ export function extractApprovedLorcanaImageEvidence(input: LorcanaImageEvidenceC
     };
   }
 
-  if (isStaleImageEvidence(input.sourceUpdatedAt ?? null, input.observedAt, LORCANA_IMAGE_EVIDENCE_STALE_AFTER_DAYS)) {
-    return {
-      status: "stale",
-      providerKey,
-      imageUrls,
-      diagnostics: [
-        `${providerKey} Lorcana image URI evidence is older than ${LORCANA_IMAGE_EVIDENCE_STALE_AFTER_DAYS} days and must be reviewed before rehosting.`,
-      ],
-      retentionPolicy: CATALOG_PRODUCT_IMAGE_RETENTION_POLICY,
-    };
-  }
-
   return {
     status: "current",
     providerKey,
@@ -260,13 +243,6 @@ export function selectApprovedLorcanaImageEvidence(
   ).find((candidate): candidate is LorcanaImageEvidenceResult => Boolean(candidate));
   if (currentByPrecedence) {
     return currentByPrecedence;
-  }
-
-  const staleByPrecedence = LORCANA_APPROVED_IMAGE_PROVIDER_PRECEDENCE.map((providerKey) =>
-    evaluated.find((candidate) => candidate.providerKey === providerKey && candidate.status === "stale"),
-  ).find((candidate): candidate is LorcanaImageEvidenceResult => Boolean(candidate));
-  if (staleByPrecedence) {
-    return staleByPrecedence;
   }
 
   return {
@@ -334,8 +310,6 @@ export async function normalizeLorcanaImageAsset(
 export function extractApprovedOnePieceImageEvidence(input: {
   providerKey: OnePieceImageEvidenceProviderKey | string;
   imageUrls: readonly string[] | null | undefined;
-  observedAt: string;
-  sourceUpdatedAt?: string | null;
 }): OnePieceImageEvidenceResult {
   const providerKey = normalizeProviderKey(input.providerKey);
   // Retaining a source URI does not authorize fetching it during promotion.
@@ -359,19 +333,6 @@ export function extractApprovedOnePieceImageEvidence(input: {
     };
   }
 
-  if (
-    isStaleImageEvidence(input.sourceUpdatedAt ?? null, input.observedAt, ONE_PIECE_IMAGE_EVIDENCE_STALE_AFTER_DAYS)
-  ) {
-    return {
-      status: "stale",
-      imageUrls,
-      diagnostics: [
-        `${providerKey} One Piece image URI evidence is older than ${ONE_PIECE_IMAGE_EVIDENCE_STALE_AFTER_DAYS} days and must be reviewed before rehosting.`,
-      ],
-      retentionPolicy: CATALOG_PRODUCT_IMAGE_RETENTION_POLICY,
-    };
-  }
-
   return {
     status: "current",
     imageUrls,
@@ -383,8 +344,6 @@ export function extractApprovedOnePieceImageEvidence(input: {
 type PromotionImageEvidenceInput = Readonly<{
   normalized: SourceObservationNormalized;
   providerKey: string;
-  observedAt: string;
-  sourceUpdatedAt: string | null;
 }>;
 
 export function canSupplyCatalogOwnedPromotionImage(providerKey: string): boolean {
@@ -413,7 +372,7 @@ export function approvedPromotionImageUrls(input: PromotionImageEvidenceInput): 
     case "one-piece-card-print":
     case "one-piece-sealed-product": {
       if (!PROMOTION_IMAGE_PROVIDERS.onePiece.includes(providerKey)) return [];
-      const evidence = extractApprovedOnePieceImageEvidence({ ...input, imageUrls: normalized.imageUrls });
+      const evidence = extractApprovedOnePieceImageEvidence({ providerKey, imageUrls: normalized.imageUrls });
       return evidence.status === "current" ? safeImageUrls(providerKey, evidence.imageUrls) : [];
     }
     case "yugioh-card-print":
@@ -589,17 +548,4 @@ function isHttpsUrl(value: string): boolean {
   } catch {
     return false;
   }
-}
-
-function isStaleImageEvidence(sourceUpdatedAt: string | null, observedAt: string, staleAfterDays: number): boolean {
-  if (!sourceUpdatedAt) {
-    return false;
-  }
-  const sourceTime = Date.parse(sourceUpdatedAt);
-  const observedTime = Date.parse(observedAt);
-  if (!Number.isFinite(sourceTime) || !Number.isFinite(observedTime)) {
-    return false;
-  }
-  const ageMs = observedTime - sourceTime;
-  return ageMs > staleAfterDays * 24 * 60 * 60 * 1000;
 }

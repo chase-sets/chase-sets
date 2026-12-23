@@ -190,6 +190,52 @@ describe("channel-listing-link-transition-matrix", () => {
     ).toMatchObject({ kind: "append", event: { data: { desiredStateSequence: 3 } } });
   });
 
+  it("ignores results for a listing it has stopped managing, and applies the ones sent since", () => {
+    const row = (state: ChannelListingAggregateState, externalListingId: string) => ({
+      connectionId: state.connectionId,
+      channelListingId: state.channelListingId,
+      listingId: state.listingId,
+      inventoryItemId: "item-synthetic",
+      externalListingId,
+      externalOfferId: null,
+    });
+    const sent = desiredState();
+    const desire = sent.desiredStates[0]!.payload;
+    const managed = evolveChannelListing(sent, {
+      type: "channels.channel-listing.existing-managed",
+      data: row(sent, "old-row"),
+    });
+    const ended = evolveChannelListing(managed, {
+      type: "channels.channel-listing.existing-ended",
+      data: row(sent, "old-row"),
+    });
+    const late = { ...report(sent, { kind: "succeeded", externalListingId: "old-row" }), operationId: "late" };
+    expect(decideChannelListingPublicationOutcome(managed, late)).toMatchObject({ kind: "append" });
+    for (const outcome of [late.outcome, { kind: "outcome-unknown" } as const])
+      expect(decideChannelListingPublicationOutcome(ended, { ...late, outcome })).toEqual({
+        kind: "unchanged",
+        recompose: false,
+      });
+
+    const relinked = evolveChannelListing(
+      evolveChannelListing(ended, {
+        type: "channels.channel-listing.existing-managed",
+        data: row(sent, "new-row"),
+      }),
+      { type: "channels.channel-listing.desired-state-changed", data: { ...desire, desiredStateSequence: 5 } },
+    );
+    expect(decideChannelListingPublicationOutcome(relinked, late)).toEqual({ kind: "unchanged", recompose: false });
+    const current = decideChannelListingPublicationOutcome(
+      relinked,
+      report(relinked, { kind: "succeeded", externalListingId: "new-row" }),
+    );
+    if (current.kind !== "append") throw new Error("Expected the current result.");
+    expect(evolveChannelListing(relinked, current.event)).toMatchObject({
+      publishState: "published",
+      externalListingId: "new-row",
+    });
+  });
+
   it("refuses operation rebound, tuple mismatch and conflicting identity without mutation", () => {
     let state = desiredState();
     const success = decideChannelListingPublicationOutcome(

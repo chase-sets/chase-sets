@@ -1,5 +1,6 @@
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { AppendToStreamInput, EventStoreContext } from "@chase-sets/event-core/storage";
+import type { ReferenceRecordId } from "../../../../ids";
 import type { CatalogRuntimeDeps } from "../../../../support/authoring-support/runtime-support";
 import {
   resolvePromotionReferenceHierarchyReadOnly,
@@ -40,7 +41,19 @@ export async function guardPromotionMaterial(input: {
   profile: CatalogProviderIntegrationProfile;
   mapping: CatalogProviderPromotionResolvedCatalogMapping;
   normalized: ReferenceHierarchySourceObservationNormalized;
+  scopeRecordId?: string;
 }): Promise<void> {
+  const { versions } = await readPromotionMaterial(input);
+  for (const [streamId, version] of versions) input.session.guard(streamId, version);
+}
+
+/** The record promotion would choose now, with every stream version that choice rests on. */
+export async function readPromotionMaterial(input: {
+  deps: CatalogRuntimeDeps;
+  profile: CatalogProviderIntegrationProfile;
+  normalized: ReferenceHierarchySourceObservationNormalized;
+  scopeRecordId?: string;
+}): Promise<Readonly<{ targetReferenceRecordId: ReferenceRecordId; versions: ReadonlyMap<string, number> }>> {
   const versions = new Map<string, number>();
   const deps: CatalogRuntimeDeps = {
     ...input.deps,
@@ -61,6 +74,7 @@ export async function guardPromotionMaterial(input: {
     deps,
     profile: input.profile,
     normalized: input.normalized,
+    scopeRecordId: input.scopeRecordId,
   });
   // The Yu-Gi-Oh! lookup resolves a projected id without folding it; fence that
   // actual selected reference too, without inventing a selection-generation owner.
@@ -68,5 +82,5 @@ export async function guardPromotionMaterial(input: {
     const streamId = `catalog.reference-record-${id}`;
     if (!versions.has(streamId)) await readCompleteStream(deps.eventStore, { streamId });
   }
-  for (const [streamId, version] of versions) input.session.guard(streamId, version);
+  return { targetReferenceRecordId: resolved.targetReferenceRecordId, versions };
 }
