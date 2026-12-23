@@ -1,13 +1,17 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { resolveCiMetadata, resolveReleaseMetadata } from "./release-health-metadata.mjs";
 
 const script = fileURLToPath(new URL("./release-health-metadata.mjs", import.meta.url));
+const bash =
+  process.platform === "win32"
+    ? resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
+    : "bash";
 const queuedAt = "2026-12-01T10:00:00Z";
 const releasedAt = "2026-12-01T10:20:00+00:00";
 const roots = [];
@@ -123,6 +127,14 @@ describe("release metadata", () => {
     });
   });
 
+  it("keeps each value on its own output line", async () => {
+    const { values } = await release(repository(), async () => ({
+      queueFailureReason: "removed\r\nmerge_sha=forged",
+      mergeSha: "b".repeat(40),
+    }));
+    expect(values).toMatchObject({ queue_failure_reason: "removed merge_sha=forged", merge_sha: "b".repeat(40) });
+  });
+
   it.each(["missing", "ahead"])("reports no drift when the production marker is %s", async (marker) => {
     const { values } = await release(repository({ marker }), refused);
     expect(values).toMatchObject({ drift_commits: "0", drift_seconds: "0" });
@@ -203,19 +215,53 @@ describe("release workflow", () => {
     readFileSync(new URL("../.github/workflows/platform-production.yml", import.meta.url), "utf8"),
   );
 
-  it.each(["record-staging-release-health", "deploy-production"])("resolves both sections in %s", (job) => {
-    const command = (section) =>
-      [
-        `node ./scripts/release-health-metadata.mjs ${section} \\`,
-        '  --release-commit "${{ needs.resolve-release.outputs.release_commit }}" >> "$GITHUB_OUTPUT"',
-        "",
-      ].join("\n");
-    const step = (id) => workflow.jobs[job].steps.find((entry) => entry.id === id);
-    expect(step("release_health_metadata").run).toBe(command("release"));
-    expect(step("ci_metadata").run).toBe(command("ci"));
-    expect(step("release_health_metadata").env.SOURCE_WORKFLOW_CREATED_AT).toBe(
+  const jobs = ["record-staging-release-health", "deploy-production"];
+  const step = (job, id) => workflow.jobs[job].steps.find((entry) => entry.id === id);
+  const sections = [
+    ["release", "release_health_metadata"],
+    ["ci", "ci_metadata"],
+  ];
+  const releaseCommit = "a".repeat(40);
+
+  function runStep(job, id, { withScript }) {
+    const cwd = mkdtempSync(join(tmpdir(), "release-metadata-step-"));
+    roots.push(cwd);
+    if (withScript) {
+      mkdirSync(join(cwd, "scripts"));
+      writeFileSync(
+        join(cwd, "scripts/release-health-metadata.mjs"),
+        "process.stdout.write(`arguments=${JSON.stringify(process.argv.slice(2))}\\n`);",
+      );
+    }
+    writeFileSync(join(cwd, "output"), "");
+    const source = step(job, id).run.replaceAll("${{ needs.resolve-release.outputs.release_commit }}", releaseCommit);
+    const result = spawnSync(bash, ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", source], {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, GITHUB_OUTPUT: "output" },
+    });
+    return { ...result, output: readFileSync(join(cwd, "output"), "utf8") };
+  }
+
+  it.each(jobs)("resolves both sections in %s", (job) => {
+    for (const [section, id] of sections) {
+      const result = runStep(job, id, { withScript: true });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.output).toBe(`arguments=${JSON.stringify([section, "--release-commit", releaseCommit])}\n`);
+    }
+    expect(step(job, "release_health_metadata").env.SOURCE_WORKFLOW_CREATED_AT).toBe(
       "${{ needs.resolve-release.outputs.dispatch_created_at }}",
     );
+  });
+
+  // The workflow comes from the dispatched ref, the scripts from the release commit.
+  it.each(jobs)("does not fail %s when it releases a commit older than the script", (job) => {
+    for (const [, id] of sections) {
+      const result = runStep(job, id, { withScript: false });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain("Release commit predates release-health-metadata.mjs");
+      expect(result.output).toBe("");
+    }
   });
 
   it.each([[["release"]], [["other", "--release-commit", "a".repeat(40)]], [["ci", "--release-commit", "main"]]])(

@@ -3483,6 +3483,10 @@ jobs:
           SOURCE_WORKFLOW_CREATED_AT: ${{ needs.resolve-release.outputs.dispatch_created_at }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [ ! -f ./scripts/release-health-metadata.mjs ]; then
+            echo "Release commit predates release-health-metadata.mjs; the release record keeps its defaults."
+            exit 0
+          fi
           node ./scripts/release-health-metadata.mjs release \
             --release-commit "${{ needs.resolve-release.outputs.release_commit }}" >> "$GITHUB_OUTPUT"
 
@@ -3491,6 +3495,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [ ! -f ./scripts/release-health-metadata.mjs ]; then
+            echo "Release commit predates release-health-metadata.mjs; the release record keeps its defaults."
+            exit 0
+          fi
           node ./scripts/release-health-metadata.mjs ci \
             --release-commit "${{ needs.resolve-release.outputs.release_commit }}" >> "$GITHUB_OUTPUT"
 
@@ -5555,6 +5563,10 @@ jobs:
           SOURCE_WORKFLOW_CREATED_AT: ${{ needs.resolve-release.outputs.dispatch_created_at }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [ ! -f ./scripts/release-health-metadata.mjs ]; then
+            echo "Release commit predates release-health-metadata.mjs; the release record keeps its defaults."
+            exit 0
+          fi
           node ./scripts/release-health-metadata.mjs release \
             --release-commit "${{ needs.resolve-release.outputs.release_commit }}" >> "$GITHUB_OUTPUT"
 
@@ -5567,6 +5579,10 @@ jobs:
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [ ! -f ./scripts/release-health-metadata.mjs ]; then
+            echo "Release commit predates release-health-metadata.mjs; the release record keeps its defaults."
+            exit 0
+          fi
           node ./scripts/release-health-metadata.mjs ci \
             --release-commit "${{ needs.resolve-release.outputs.release_commit }}" >> "$GITHUB_OUTPUT"
 

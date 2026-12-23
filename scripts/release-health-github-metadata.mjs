@@ -125,7 +125,7 @@ export function formatGithubOutput(metadata) {
   };
 
   return `${Object.entries(entries)
-    .map(([key, value]) => `${key}=${value ?? ""}`)
+    .map(([key, value]) => `${key}=${String(value ?? "").replaceAll(/[\r\n]+/g, " ")}`)
     .join("\n")}\n`;
 }
 
