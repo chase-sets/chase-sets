@@ -513,6 +513,9 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // the host of a reaction appends to that context by the same rule.
   commitWakes: (sourceContextName) =>
     createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName }).enabled === true,
+  // While this worker refuses the zero-tax quote, so must whoever turns accepted
+  // offers into orders: a group whose runner knows only that quote stays here.
+  zeroTaxOrders: createTaxQuoteHostPort(config).taxQuoteResolver === undefined,
 });
 const discoveryCategoryDispatch = discoveryCategory.state === "native" ? discoveryCategory.dispatch : undefined;
 const discoverySearchDispatch = discoveryCategory.state === "native" ? discoveryCategory.searchDispatch : undefined;

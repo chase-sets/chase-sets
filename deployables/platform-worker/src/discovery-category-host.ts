@@ -17,6 +17,7 @@ import {
   sharedGroupIndexingVariable,
   sharedGroupAppends,
   sharedGroupAppliesInline,
+  sharedGroupCreatesZeroTaxOrders,
   sharedGroupReacts,
   sharedGroupReadsIndexing,
   sharedGroupSocketVariable,
@@ -1677,6 +1678,8 @@ export async function startDiscoveryCategoryNative(
     indexing?: boolean;
     /** Which contexts' appends notify the wake relay, for the host of a group that appends. */
     commitWakes?: CommitWakes;
+    /** Whether this worker's own order commands accept the zero-tax quote, for a group whose runner knows only that one. */
+    zeroTaxOrders?: boolean;
     /** A development stack's own host and CA; absent for every deployed worker. */
     local?: DiscoveryLocalHost;
     /** Test seams only; deployed wiring uses the image paths. */
@@ -1722,6 +1725,16 @@ export async function startDiscoveryCategoryNative(
         stage: "host",
       });
     shared = shared.filter((name) => !sharedGroupAppends(name));
+  }
+  // A group whose runner creates untaxed orders is served only while this
+  // worker's own commands would create them too.
+  if (!input.zeroTaxOrders && shared.some(sharedGroupCreatesZeroTaxOrders)) {
+    for (const name of shared.filter(sharedGroupCreatesZeroTaxOrders))
+      input.logger.error("Native group creates untaxed orders; the TypeScript runner keeps the group.", {
+        type: `discovery-${name}-host.boot_refused`,
+        stage: "host",
+      });
+    shared = shared.filter((name) => !sharedGroupCreatesZeroTaxOrders(name));
   }
   if ((picker || shared.length > 0) && !input.local) {
     const accepted = (withPicker: boolean, groups: readonly NativeSharedGroupName[]) => {
