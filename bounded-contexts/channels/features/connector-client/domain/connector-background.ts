@@ -87,8 +87,8 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
   let revoking = false;
   let rotating: ReturnType<typeof rotate> | undefined;
   let coordinating: Promise<unknown> | undefined;
-  // Set when TCGplayer answered the last run's read, so the platform may have the next one ready.
-  let readAgain = false;
+  // Set when the last run's answer says more work may be ready before the next wake.
+  let nextTurnMs: number | null = null;
   let readingOn = false;
   let rawUpgradeRequired = false;
   // In memory only: a new pairing gets a new number, so the coordinator starts it with nothing seller-local.
@@ -725,16 +725,18 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
    * A first import is thousands of small reads. While they are answered, the next is asked for about
    * a second later instead of at the next wake. Each is a whole run of its own, so a pause, an unpair,
    * a token refresh or new listing work gets its turn in between, and the request budget keeps
-   * TCGplayer's pace. The work alarm starts over after every run and takes up the reads again if this
+   * TCGplayer's pace. A day's order updates go on the same way, each after the pause the platform keeps
+   * between two of them. The work alarm starts over after every run and takes up the work again if this
    * worker ends.
    */
   async function readOn() {
     if (readingOn) return;
     readingOn = true;
     try {
-      while (readAgain) {
-        readAgain = false;
-        await wait(readTurnPauseMs);
+      while (nextTurnMs !== null) {
+        const pause = nextTurnMs;
+        nextTurnMs = null;
+        await wait(pause);
         if ((await serial(read))?.state === "paired-idle") await coordinate("work");
       }
     } catch {
@@ -808,8 +810,9 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
       }
       await display();
     });
-    if (result.readAgain) {
-      readAgain = true;
+    const pause = result.readAgain ? readTurnPauseMs : result.resumeAfterMs;
+    if (pause !== undefined) {
+      nextTurnMs = pause;
       void readOn();
     }
   }

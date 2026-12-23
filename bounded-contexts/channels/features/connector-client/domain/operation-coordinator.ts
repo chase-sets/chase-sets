@@ -99,7 +99,11 @@ export type CoordinatorResult = Readonly<{
   inboundOnly?: true;
   /** TCGplayer answered this run's order or card read and the platform took the answer: more may be due now. */
   readAgain?: true;
+  /** An order update went out and more work waits for the pause the platform keeps after it. Ask again then. */
+  resumeAfterMs?: number;
 }>;
+/** The shortest pause the platform keeps between two provider writes. */
+const writePauseMs = 10_000;
 type Ports = Readonly<{
   historyAccess?(): Promise<"granted" | "required" | undefined>;
   skuAccess?(): Promise<"granted" | "required" | undefined>;
@@ -386,7 +390,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
   async function beginDispatch(input: CoordinatorInput, reservation: OperationReservation, member: OperationAttempt) {
     const nonce = crypto.randomUUID();
     const cooldownMs = Math.max(
-      10_000,
+      writePauseMs,
       reservation.stagedImport?.intervalMs ?? 0,
       executors.get(reservation.executorKey)?.stagedBasis ? 60_000 : 0,
       member.operationKind === "tcgplayer-order-pull" ? member.payload.bounds.providerCadenceMs : 0,
@@ -405,7 +409,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         },
         AbortSignal.timeout(10_000),
       );
-    const response = await control("begin", 10_000);
+    const response = await control("begin", writePauseMs);
     if (response.status === 401) return { outcome: "invalid-credential" } as const;
     if (response.status === 403) return { outcome: "authorization-refused" } as const;
     if (!response.ok) throw new OperationProtocolError("incomplete-authority");
@@ -413,7 +417,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       return { outcome: "ok", waitingForWindow: true } as const;
     // Missing completion deliberately leaves the server's lease-length fence in place.
     return async (uncertain: boolean) => {
-      await control("complete", uncertain ? 60_000 : 10_000).catch(() => false);
+      await control("complete", uncertain ? 60_000 : writePauseMs).catch(() => false);
     };
   }
   function select(claim: ClaimedOperationReservation<ClaimedSubjectOperation>): ConnectorExecutor | undefined {
@@ -1570,13 +1574,32 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         });
       }
       const processed = new Set<string>();
+      // Without this a day's order updates would go out one per wake. An acked update is not processed again,
+      // so each one sent brings at most one early turn, whatever the next work is waiting for.
+      const waiting = async (result: CoordinatorResult): Promise<CoordinatorResult> => {
+        if (!result.waitingForWindow || result.outcome !== "ok") return result;
+        const sent = (await journal.read(input.connectionId)).reservations.some(
+          (row) =>
+            processed.has(row.reservationId) &&
+            row.phase === "acked" &&
+            row.reportEnvelope?.outcomes.some(
+              (item) =>
+                "operationKind" in item &&
+                (item.operationKind === "tcgplayer-tracking-writeback" ||
+                  item.operationKind === "tcgplayer-ship-without-tracking") &&
+                item.outcome.kind === "applied",
+            ),
+        );
+        // A little longer than the pause, so asking again is never a moment too early.
+        return sent ? { ...result, resumeAfterMs: writePauseMs + 500 } : result;
+      };
       for (const pending of state.reservations.filter((row) => row.phase !== "acked")) {
         state = await journal.read(input.connectionId);
         const reservation = state.reservations.find((row) => row.reservationId === pending.reservationId);
         if (!reservation) return { outcome: "unknown" };
         processed.add(reservation.reservationId);
         const result = await process(input, state, reservation);
-        if (result.waitingForWindow || result.stagedHold) return result;
+        if (result.waitingForWindow || result.stagedHold) return waiting(result);
         if (result.outcome !== "ok" && result.outcome !== "unknown") return result;
       }
       let pollWindowSeconds: number | undefined;
@@ -1936,7 +1959,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           state,
           state.reservations.find((row) => row.reservationId === claim.reservationId)!,
         );
-        if (result.outcome !== "ok" || result.waitingForWindow || result.stagedHold) return result;
+        if (result.outcome !== "ok" || result.waitingForWindow || result.stagedHold) return waiting(result);
       }
       const remaining = await journal.read(input.connectionId);
       return {
