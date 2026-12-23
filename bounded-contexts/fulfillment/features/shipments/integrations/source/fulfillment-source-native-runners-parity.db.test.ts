@@ -1116,8 +1116,8 @@ it.skipIf(!config)(
         expect(await became("ord_k1")).toEqual(["created"]);
         console.info("k: appends commit only with their ledger row");
 
-        // A value this port does not evaluate stops the native groups and
-        // quarantines nothing. Once the fact holds one it does, both go on.
+        // A value this port does not evaluate stops the native groups at its fact
+        // and quarantines nothing. Once the fact holds one it does, both go on.
         const correct = (streamId: string, data: Facts, version?: number) =>
           source.query(
             `UPDATE event_store_events SET payload=payload||$2::jsonb WHERE stream_id=$1
@@ -1132,6 +1132,7 @@ it.skipIf(!config)(
         };
         const t1 = await shipped(61);
         await placed("ord_t1");
+        note("t-placed", await pass());
         await append(orderStream("ord_t1"), "ordering.order.pending-payment-recorded", {
           orderId: ["ord_t1"],
           pendingPaymentAt: at(2),
@@ -1371,8 +1372,8 @@ it.skipIf(!config)(
         note("u-later", await drained());
         note("u-later-appended", await appendedSince(from));
 
-        // The same with one member of one fact damaged. What this port stops on
-        // is counted and taken away.
+        // The same with one member of one fact damaged. A fact this port stops at
+        // is counted and taken away, with what follows it on its stream.
         const stopped = { orders: 0, fraud: 0 };
         for (let i = 0; i < 200; i++) {
           const { order, id } = await generated(2000 + i, true);
@@ -1381,8 +1382,9 @@ it.skipIf(!config)(
             if (seen.startsWith("applied")) continue;
             expect(seen).toBe("page refused");
             stopped[group]++;
-            await source.query("DELETE FROM event_store_events WHERE stream_id=$1", [
+            await source.query("DELETE FROM event_store_events WHERE stream_id=$1 AND global_position>$2", [
               group === "orders" ? orderStream(order) : paymentStream(id),
+              (await checkpoint(native, group))?.pos,
             ]);
           }
           await ts();
