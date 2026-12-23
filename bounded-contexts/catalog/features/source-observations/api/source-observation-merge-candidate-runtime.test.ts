@@ -1957,6 +1957,38 @@ describe("sealed products recorded before their name was part of the merge ident
     expect(streamSnapshot(harness)).toEqual(before);
   });
 
+  it("keeps a promoted product's review when an extension repost reads its form and year differently", async () => {
+    const [first, second] = sealed;
+    const harness = createPersistenceHarness([first!]);
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    await recordSourceObservation(harness, first!);
+    const { candidates } = await runtime.persistCatalogMergeCandidatesFromObservations([first!], context);
+    const promotedId = candidates[0]!.candidateId;
+    harness.project();
+    await promote(harness, promotedId);
+    const promotedHistory = [...harness.streams.get(catalogMergeCandidateStreamId(promotedId))!];
+
+    const changed = {
+      ...first!,
+      source_record_hash: "obs_sealed_1-hash-2",
+      normalized: { ...first!.normalized, sealedProductForm: "booster-pack", releaseYear: 2023 },
+    };
+    await recordSourceObservation(harness, changed);
+    harness.rows.splice(0, harness.rows.length, changed, second!);
+    const result = await runtime.persistCatalogMergeCandidatesFromObservations([changed, second!], context, {
+      preserveUnchangedTerminalCandidates: true,
+      preserveTerminalProviderReplays: true,
+    });
+
+    expect(result.reviewedEvidenceChangedCandidateIds).toEqual([promotedId]);
+    expect(harness.streams.get(catalogMergeCandidateStreamId(promotedId))).toEqual(promotedHistory);
+    expect(candidateStreamIds(harness)).toHaveLength(2);
+    expectNoDuplicateMembers(harness);
+  });
+
   const review = { reason: "Reviewed product.", actor: { userId: "usr_reviewer", accountId: "acc_catalog" } };
   const decisions = {
     deferred: () => ({

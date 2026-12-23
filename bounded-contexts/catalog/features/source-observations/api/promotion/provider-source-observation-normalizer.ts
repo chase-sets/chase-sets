@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
+import { magicBasicLandRarity } from "./magic-basic-land-rarity";
 import {
   catalogNaturalKeyNormalizationContract,
   normalizeSourceObservationExternalKey,
@@ -130,6 +131,13 @@ export function normalizeCatalogProviderSourceObservation(input: {
   diagnostics.push(...validationDiagnostics);
   if (validationDiagnostics.length > 0) {
     return { observation: null, diagnostics };
+  }
+
+  const publisherRarity = magicBasicLandRarity(normalized, input.payload);
+  if (publisherRarity) {
+    normalized = { ...normalized, rarity: publisherRarity } as SourceObservationNormalized;
+    // Neither provider hashes rarity, so without this an existing item would never look changed.
+    hashMaterial.push({ rarity: publisherRarity });
   }
 
   return {
