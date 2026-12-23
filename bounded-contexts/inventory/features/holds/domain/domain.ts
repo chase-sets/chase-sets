@@ -184,6 +184,10 @@ export const decideInventoryHold: AggregateDecider<InventoryHoldState, Inventory
       requireCreatedInventoryHold(state);
       assert(state.status === "active", "Only active holds can be released.");
       validateReleaseReason(command.releaseReason);
+      assert(
+        command.releaseReason !== "checkout-cancelled" || state.purpose === "checkout",
+        "Only checkout inventory holds can be released by a cancelled checkout.",
+      );
       return [
         {
           type: "inventory.hold.released",

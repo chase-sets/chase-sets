@@ -82,7 +82,7 @@ export async function startLoopback() {
   };
   const servePortal = async (request: IncomingMessage, reply: ServerResponse) => {
     reply.setHeader("Connection", "close");
-    if (request.method === "GET" && request.headers.host === "127.0.0.1:46175") {
+    if (request.method === "GET" && request.headers.host === "127.0.0.1:26175") {
       if (request.url === exportRoute) {
         provider.exports++;
         await wait("export");
@@ -100,7 +100,7 @@ export async function startLoopback() {
     }
     try {
       if (
-        request.headers.host !== "127.0.0.1:46175" ||
+        request.headers.host !== "127.0.0.1:26175" ||
         request.method !== "POST" ||
         !["/portal/mutate", "/portal/proof"].includes(request.url ?? "")
       )
@@ -128,7 +128,7 @@ export async function startLoopback() {
   });
   await new Promise<void>((resolve, reject) => {
     portal.once("error", reject);
-    portal.listen(46175, "127.0.0.1", () => {
+    portal.listen(26175, "127.0.0.1", () => {
       portal.off("error", reject);
       resolve();
     });
@@ -136,7 +136,7 @@ export async function startLoopback() {
   let platform: Awaited<ReturnType<typeof loopbackPlatform>>;
   try {
     platform = await loopbackPlatform({
-      port: 46174,
+      port: 26174,
       requirePairingCode: true,
       handle: async (request, reply) => {
         const action =
@@ -151,7 +151,7 @@ export async function startLoopback() {
         try {
           if (
             request.method !== "POST" ||
-            request.headers.host !== "127.0.0.1:46174" ||
+            request.headers.host !== "127.0.0.1:26174" ||
             !platform.acceptsAccess(request.headers.authorization)
           )
             throw new Error("synthetic-authority-refused");

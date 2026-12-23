@@ -4,6 +4,7 @@ import { assertConnectorReadbackHeader, assertConnectorReadbackRun, connectorRea
 import { tcgplayerExternalListingId } from "./composition";
 import { ChannelSyncRunError, type ChannelSyncRun, type ChannelSyncRunMember } from "./contracts";
 import { formatTcgplayerMinorUnits } from "./csv";
+import { isStagedLeftover, stagedPendingOf, type StagedLeftover } from "../../connector-feed/domain/staged-live-basis";
 
 /**
  * A connector-composed Staged run as the seller's extension sends it, after its prior Staged read and
@@ -134,6 +135,8 @@ export async function bindConnectorReadbackRun(
     claimant: ClaimedOperationClaimant;
     binding: ConnectorReadbackRunBinding;
     operations: readonly ConnectorReadbackRunOperation[];
+    /** What Chase Sets' own unfinished uploads may have left in Staged, by Channel Listing. */
+    leftovers?: ReadonlyMap<string, readonly StagedLeftover[]>;
     sequence: number;
     boundAt: string;
   }>,
@@ -169,9 +172,6 @@ export async function bindConnectorReadbackRun(
     const conditionText = conditionOf(member.externalListingId, member.externalKey);
     const target = targetOf(operation);
     if (target.quantity !== member.targetQuantity || target.priceAmountMinor !== member.targetPriceAmountMinor) stale();
-    const satisfied =
-      member.basisTotalQuantity === member.targetQuantity &&
-      member.basisPriceAmountMinor === member.targetPriceAmountMinor;
     const common = {
       operationId: operation.operationId,
       attemptId: operation.attemptId,
@@ -195,8 +195,12 @@ export async function bindConnectorReadbackRun(
       mappingDimension: null,
       mappingSourceKey: null,
     } as const;
-    if (satisfied) {
-      if (member.csvRow !== null) invalid();
+    if (member.csvRow === null) {
+      if (
+        member.basisTotalQuantity !== member.targetQuantity ||
+        member.basisPriceAmountMinor !== member.targetPriceAmountMinor
+      )
+        invalid();
       return {
         ...common,
         memberKind: "already-satisfied",
@@ -204,10 +208,17 @@ export async function bindConnectorReadbackRun(
         providerAction: "not-attempted-already-satisfied",
       };
     }
-    // Only the two composed columns are derived; every other cell is the seller's own Staged reference.
+    // Only the two composed columns are derived; every other cell is the seller's own Staged reference. The delta may
+    // fall short of the target only by a pending quantity Chase Sets itself left in Staged. A row equal to its basis
+    // is still composed when Live shows something else, so that it can be moved.
+    const pending = stagedPendingOf(member);
     if (
-      member.csvRow === null ||
-      member.csvRow["Add to Quantity"] !== String(member.targetQuantity - member.basisTotalQuantity) ||
+      pending === null ||
+      (pending !== 0 &&
+        !isStagedLeftover(input.leftovers?.get(operation.channelListingId) ?? [], {
+          addToQuantity: pending,
+          priceAmountMinor: member.basisPriceAmountMinor,
+        })) ||
       member.csvRow["TCG Marketplace Price"] !== formatTcgplayerMinorUnits(member.targetPriceAmountMinor) ||
       (conditionText ?? "") !== (member.csvRow.Condition ?? "")
     )

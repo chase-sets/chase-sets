@@ -304,6 +304,10 @@ impl Outcome<'_> {
         if named().any(|r| is(r, "holdId", hold) && is(r, "status", "released")) {
             return Ok(vec![]);
         }
+        // Nor does one for a hold the order was cancelled without recording.
+        if order.status == Some("cancelled") && named().any(|r| is(r, "status", "pending")) {
+            return Ok(vec![]);
+        }
         if !named().all(|r| is(r, "status", "confirmed") && is(r, "holdId", hold)) {
             return Err(Stop::Poison);
         }

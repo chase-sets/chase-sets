@@ -292,6 +292,23 @@ describeDb("Inventory order reservation on a single-connection pool", () => {
     // Every unit is for sale again.
     await order("ord_second");
     expect(await reservationStatus("ord_second")).toBe("confirmed");
+
+    // Another line's rejection can cancel an order before it records this confirmation.
+    await deliverOrderEvent(
+      services,
+      "ord_second",
+      "ordering.order.cancelled",
+      {
+        orderId: "ord_second",
+        cancelledAt: "2026-12-14T13:05:00.000Z",
+        reason: "inventory-unavailable",
+        reservationRequests: [{ ...request("ord_second"), holdId: null, status: "pending" }],
+      },
+      1,
+    );
+    expect(await reservationStatus("ord_second")).toBe("released");
+    await order("ord_third");
+    expect(await reservationStatus("ord_third")).toBe("confirmed");
   });
 
   it("aborts an open stock predicate decision and confirms the reservation without a second connection", async () => {

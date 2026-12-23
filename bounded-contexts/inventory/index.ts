@@ -14,6 +14,7 @@ import {
   type BcEventSubscriptionHandler,
 } from "@chase-sets/bounded-context-module";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createTransientProjectionError } from "@chase-sets/event-core/projector";
 import type {
   OrderingOrderCancelledPayload,
   OrderingOrderCreatedPayload,
@@ -158,23 +159,21 @@ const baseModule = defineBoundedContextModule<InventoryServices, PgTransactional
             } as const;
 
             for (const request of data.reservationRequests ?? []) {
-              if (request.status !== "confirmed" || !request.holdId) {
+              // Inventory's own reservation decides: the order can be cancelled before it records a confirmation.
+              const reservation = await services.reservations.getReservationState(request.reservationRequestId);
+              const { sellerAccountId, inventoryItemId, holdId } = reservation;
+              if (reservation.status !== "confirmed" || !sellerAccountId || !inventoryItemId || !holdId) {
                 continue;
               }
 
-              const reservationState = await services.reservations.getReservationState(request.reservationRequestId);
-              if (reservationState.status !== "confirmed") {
-                continue;
-              }
-
-              const hold = await services.holds.getHoldState(request.holdId, request.sellerAccountId);
+              const hold = await services.holds.getHoldState(holdId, sellerAccountId);
               if (hold?.status === "consumed") {
                 await services.restockDecisions.markPending(
                   {
-                    accountId: request.sellerAccountId,
+                    accountId: sellerAccountId,
                     orderId: data.orderId,
-                    itemId: request.inventoryItemId,
-                    quantity: request.quantity,
+                    itemId: inventoryItemId,
+                    quantity: reservation.quantity,
                     reservationRequestId: request.reservationRequestId,
                     source: "order-cancelled-after-dispatch",
                     shipmentId: null,
@@ -186,47 +185,53 @@ const baseModule = defineBoundedContextModule<InventoryServices, PgTransactional
                 continue;
               }
               const releaseIntent = {
-                accountId: request.sellerAccountId,
-                holdId: request.holdId,
+                accountId: sellerAccountId,
+                holdId,
                 releaseReason:
                   data.reason === "payment-deadline" ? ("payment-deadline" as const) : ("order-cancelled" as const),
               };
               const attemptedContext = withInventoryMutationAttempt(
-                withInventoryMutationTargetAccount(context, request.sellerAccountId),
+                withInventoryMutationTargetAccount(context, sellerAccountId),
                 inventoryMutationAttemptFromSource(event.id, `release/${request.reservationRequestId}`),
               );
-              await services.mutations.execute(
-                "hold-release",
-                request.holdId,
-                request.sellerAccountId,
-                releaseIntent,
-                attemptedContext,
-                async () => {
-                  // A hold that is already released or expired holds no stock; only its reservation is left.
-                  if (hold?.status === "active") {
-                    await services.holds.releaseHold(
-                      releaseIntent,
-                      withInventorySystemHoldReleaseAuthority(
-                        withInventoryMutationChildAttempt(attemptedContext, "release-hold"),
-                      ),
-                    );
-                  }
-                  const result = await services.reservations.commandHandler({
-                    streamId: `inventory.reservation-${request.reservationRequestId}`,
-                    command: {
-                      type: "ReleaseInventoryReservation",
-                      releasedAt: data.cancelledAt,
-                      releaseReason: data.reason === "payment-deadline" ? "payment-deadline" : "order-cancelled",
-                    },
-                    context: attemptedContext,
-                  });
-                  return {
-                    holdId: request.holdId,
-                    reservationRequestId: request.reservationRequestId,
-                    version: result.version,
-                  };
-                },
-              );
+              try {
+                await services.mutations.execute(
+                  "hold-release",
+                  holdId,
+                  sellerAccountId,
+                  releaseIntent,
+                  attemptedContext,
+                  async () => {
+                    // A hold that is already released or expired holds no stock; only its reservation is left.
+                    if (hold?.status === "active") {
+                      await services.holds.releaseHold(
+                        releaseIntent,
+                        withInventorySystemHoldReleaseAuthority(
+                          withInventoryMutationChildAttempt(attemptedContext, "release-hold"),
+                        ),
+                      );
+                    }
+                    const result = await services.reservations.commandHandler({
+                      streamId: `inventory.reservation-${request.reservationRequestId}`,
+                      command: {
+                        type: "ReleaseInventoryReservation",
+                        releasedAt: data.cancelledAt,
+                        releaseReason: data.reason === "payment-deadline" ? "payment-deadline" : "order-cancelled",
+                      },
+                      context: attemptedContext,
+                    });
+                    return { holdId, reservationRequestId: request.reservationRequestId, version: result.version };
+                  },
+                );
+              } catch (error) {
+                // Another writer can end either one after it was read; the retry decides from their new state.
+                const current = await services.holds.getHoldState(holdId, sellerAccountId);
+                const { status } = await services.reservations.getReservationState(request.reservationRequestId);
+                if (current?.status === hold?.status && status === "confirmed") throw error;
+                throw createTransientProjectionError("The hold ended while its order was being cancelled.", {
+                  cause: error,
+                });
+              }
             }
           },
         }),

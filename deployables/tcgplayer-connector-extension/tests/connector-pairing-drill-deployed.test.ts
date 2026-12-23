@@ -1643,7 +1643,7 @@ describe("connector-pairing-drill-deployed arguments", () => {
       smokeArgs({ "--platform-origin": production }),
     ])
       expect(refusalCode(() => parseStagingDrillArgs(argv))).toBe("connector-drill-production-origin-refused");
-    for (const origin of ["http://127.0.0.1:46174", `${staging}/`, "https://marketplace.chasesets.example"])
+    for (const origin of ["http://127.0.0.1:26174", `${staging}/`, "https://marketplace.chasesets.example"])
       expect(refusalCode(() => parseStagingDrillArgs(smokeArgs({ "--platform-origin": origin })))).toBe(
         "connector-drill-platform-origin-refused",
       );
