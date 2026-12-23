@@ -23,7 +23,10 @@ pub fn RecoveryState<'a, C: Render>(
     html! {
         <div class={RecoveryState} data-state="error">
             if let Some(brand) = brand {
-                <p class={Brand}><BrandMark gradient_id="recovery-brand" />{brand}</p>
+                <p class={Brand}>
+                    <BrandMark gradient_id="recovery-brand" />
+                    {brand}
+                </p>
             }
             <h1>{title}</h1>
             <p class={Text}>{text}</p>
