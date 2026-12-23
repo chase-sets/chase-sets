@@ -6,6 +6,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DiscoveryLocalHost } from "./config";
 import {
+  isNativeJobName,
+  NATIVE_JOBS,
+  nativeJobVariable,
+  validNativeJobInterval,
+  type NativeJobName,
+  type NativeJobSchedule,
+} from "./native-jobs";
+import {
   contextEnvironmentToken,
   hostContexts,
   isMultiSourceGroup,
@@ -30,14 +38,17 @@ import {
   createLeaseHeldByOtherProbe,
   createProjectionLeaseProbe,
   createProjectionReceiptPublisher,
+  createScheduledRunnerDueProbe,
 } from "@chase-sets/platform-runtime/control-plane";
 import {
   createCategoryProjectionSocket,
   createGroupProjectionDispatch,
   createGroupProjectionSocket,
+  createJobSocket,
   createProjectionDispatch,
   createProjectionSocket,
   createProjectionGroupRunnerName,
+  jobHostFingerprint,
   type CategoryHostDatabase,
   type GroupBinding,
   type GroupHostSetting,
@@ -50,6 +61,7 @@ import {
   type ProjectionPort,
   type ProjectionReply,
   type RecoveryRequest,
+  type WorkerRunner,
 } from "@chase-sets/platform-runtime/worker";
 import {
   createPostgresWorkerLeasePort,
@@ -390,7 +402,7 @@ export function categoryHostTarget(url: string | undefined): HostTarget {
 /**
  * Direct URLs by context: Catalog, Discovery and control always; Collections
  * only when the picker projection is selected, and each other context only when
- * a selected shared group reads or writes it.
+ * a selected shared group or scheduled job reads or writes it.
  */
 export type DiscoveryCategoryHostUrls = Readonly<Record<string, string | undefined>>;
 
@@ -403,6 +415,19 @@ function sharedGroups(names: readonly string[] | undefined): readonly NativeShar
   const groups = names ?? [];
   if (!groups.every((name, i) => isNativeSharedGroupName(name) && groups.indexOf(name) === i)) refused();
   return groups as readonly NativeSharedGroupName[];
+}
+
+/** Registered scheduled jobs, each once and at an interval the host accepts; anything else is refused. */
+function scheduledJobs(jobs: readonly NativeJobSchedule[] | undefined): readonly NativeJobSchedule[] {
+  const listed = jobs ?? [];
+  const names = listed.map((job) => job.name);
+  if (
+    !listed.every(
+      (job, i) => isNativeJobName(job.name) && names.indexOf(job.name) === i && validNativeJobInterval(job.intervalMs),
+    )
+  )
+    refused();
+  return listed;
 }
 
 /**
@@ -430,21 +455,25 @@ export function previewHostUrl(url: string | undefined, inherited: Readonly<Reco
 
 /**
  * The host's bindings: Catalog, Discovery and control, Collections only when it
- * also serves the picker projection, and the contexts each selected shared group
- * reads, writes and settles requests on.
+ * also serves the picker projection, the contexts each selected shared group
+ * reads, writes and settles requests on, and the context each selected job works on.
  */
 export function categoryHostTargets(
   urls: DiscoveryCategoryHostUrls,
   picker = false,
   shared: readonly NativeSharedGroupName[] = [],
   inherited: Readonly<Record<string, string | undefined>> = {},
+  jobs: readonly NativeJobSchedule[] = [],
 ): HostTargets {
   const target = (context: string) => categoryHostTarget(previewHostUrl(urls[context], inherited));
+  const jobNames = scheduledJobs(jobs).map((job) => job.name);
   const targets: HostTargets = {
     catalog: target("catalog"),
     discovery: target("discovery"),
     control: target("control"),
-    ...Object.fromEntries(hostContexts(picker, sharedGroups(shared)).map((context) => [context, target(context)])),
+    ...Object.fromEntries(
+      hostContexts(picker, sharedGroups(shared), jobNames).map((context) => [context, target(context)]),
+    ),
   };
   const all = Object.values(targets).map((bound) => bound!.database);
   // The host refuses shared roles or a shared database schema; fail here first.
@@ -458,7 +487,7 @@ export function categoryHostTargets(
 
 /**
  * Whether an append to this context's event store notifies the wake relay, as the
- * worker's own event stores decide it. A reaction's host appends by the same rule.
+ * worker's own event stores decide it. A reaction's or a job's host appends by the same rule.
  */
 export type CommitWakes = (contextName: string) => boolean;
 
@@ -467,7 +496,8 @@ export type CommitWakes = (contextName: string) => boolean;
  * setting, the picker socket with its Collections binding and each selected
  * shared group's socket with the bindings of the contexts it reads and writes,
  * the worker's marketplace indexing decision for a group that reads it, and
- * whether an appending group's appends notify the wake relay), its bindings and the CA selectors, nothing else.
+ * whether an appending group's appends notify the wake relay, and each selected
+ * job's socket with its interval and the same wake decision), its bindings and the CA selectors, nothing else.
  */
 export function categoryHostEnvironment(
   socket: string,
@@ -479,6 +509,7 @@ export function categoryHostEnvironment(
   shared: Readonly<Partial<Record<NativeSharedGroupName, string>>> = {},
   indexing?: boolean,
   commitWakes?: CommitWakes,
+  jobs: readonly (NativeJobSchedule & Readonly<{ socket: string }>)[] = [],
 ) {
   const env: Record<string, string> = { DISCOVERY_CATEGORY_SOCKET: socket };
   if (search) {
@@ -501,9 +532,20 @@ export function categoryHostEnvironment(
       env[sharedGroupWakesVariable(name)] = commitWakes(NATIVE_SHARED_GROUPS[name].targetContextName) ? "on" : "off";
     }
   }
+  scheduledJobs(jobs);
+  for (const { name, intervalMs, socket: path } of jobs) {
+    if (!commitWakes) refused();
+    env[nativeJobVariable(name, "SOCKET")] = path;
+    env[nativeJobVariable(name, "INTERVAL_MS")] = String(intervalMs);
+    env[nativeJobVariable(name, "WAKES")] = commitWakes(NATIVE_JOBS[name].targetContextName) ? "on" : "off";
+  }
   // The host serves each service only with both its socket and its bindings, and
   // refuses a binding no selected service reads or writes.
-  const contexts = hostContexts(picker !== undefined, groups);
+  const contexts = hostContexts(
+    picker !== undefined,
+    groups,
+    jobs.map((job) => job.name),
+  );
   const bound = Object.keys(targets).filter((name) => !["catalog", "discovery", "control"].includes(name));
   if (bound.length !== contexts.length || !contexts.every((context) => targets[context] !== undefined)) refused();
   for (const name of TRUST_ENVIRONMENT) {
@@ -558,12 +600,14 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   picker?: boolean;
   /** Also serve these registered shared groups, each binding the contexts it reads and writes. */
   shared?: readonly NativeSharedGroupName[];
+  /** Also serve these registered scheduled jobs, each binding the context it works on. */
+  jobs?: readonly NativeJobSchedule[];
   /**
    * The worker's marketplace indexing decision (CHASE_SETS_MARKETPLACE_INDEXING),
    * required when a selected group reads it.
    */
   indexing?: boolean;
-  /** Which contexts' appends notify the wake relay; required when a selected group appends. */
+  /** Which contexts' appends notify the wake relay; required when a selected group appends, or for any job. */
   commitWakes?: CommitWakes;
   /** A development stack's own host build and Postgres CA (see loadDiscoveryLocalHost). */
   local?: DiscoveryLocalHost;
@@ -577,16 +621,19 @@ type SocketNames = Readonly<{
   pickerSocket: string;
   /** Each selected shared group's socket, by group. */
   shared: Readonly<Partial<Record<NativeSharedGroupName, string>>>;
+  /** Each selected scheduled job's socket, by job. */
+  jobs: Readonly<Partial<Record<NativeJobName, string>>>;
 }>;
 
 /** Fresh random pipe names: any local user can list pipes, so a name is never reused. */
-function pipeNames(shared: readonly NativeSharedGroupName[]): SocketNames {
+function pipeNames(shared: readonly NativeSharedGroupName[], jobs: readonly NativeJobSchedule[]): SocketNames {
   const suffix = randomBytes(16).toString("hex");
   return {
     socket: `\\\\.\\pipe\\chase-sets-category-${suffix}`,
     searchSocket: `\\\\.\\pipe\\chase-sets-search-${suffix}`,
     pickerSocket: `\\\\.\\pipe\\chase-sets-picker-${suffix}`,
     shared: Object.fromEntries(shared.map((name) => [name, `\\\\.\\pipe\\chase-sets-group-${name}-${suffix}`])),
+    jobs: Object.fromEntries(jobs.map(({ name }, i) => [name, `\\\\.\\pipe\\chase-sets-job-${i}-${suffix}`])),
   };
 }
 
@@ -597,9 +644,13 @@ function pipeNames(shared: readonly NativeSharedGroupName[]): SocketNames {
  * launch so no other user can claim a name while a restarted host is down; it
  * stops when its standard input closes, since Windows has no SIGTERM.
  */
-async function hostEndpoints(options: DiscoveryCategoryHostOptions, shared: readonly NativeSharedGroupName[]) {
+async function hostEndpoints(
+  options: DiscoveryCategoryHostOptions,
+  shared: readonly NativeSharedGroupName[],
+  jobs: readonly NativeJobSchedule[],
+) {
   if (options.local && (options.platform ?? process.platform) === "win32") {
-    return { directory: undefined, names: pipeNames(shared), pipes: true };
+    return { directory: undefined, names: pipeNames(shared, jobs), pipes: true };
   }
   // mkdtemp creates the directory 0700 for this uid, which the host requires.
   const directory = await mkdtemp(join(options.socketRoot ?? tmpdir(), "chase-sets-category-"));
@@ -610,6 +661,7 @@ async function hostEndpoints(options: DiscoveryCategoryHostOptions, shared: read
     // By position, not name: a group name can be 40 characters, and a socket path is
     // limited to about 104 bytes. Prefixed, so none takes a dedicated service's name.
     shared: Object.fromEntries(shared.map((name, i) => [name, join(directory, `group-${i}.sock`)])),
+    jobs: Object.fromEntries(jobs.map(({ name }, i) => [name, join(directory, `job-${i}.sock`)])),
   };
   return { directory, names, pipes: false };
 }
@@ -632,10 +684,11 @@ function pipeAnswers(path: string) {
 export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostOptions) {
   const picking = options.picker === true;
   const shared = sharedGroups(options.shared);
-  const targets = categoryHostTargets(options.urls, picking, shared, options.environment ?? process.env);
+  const jobs = scheduledJobs(options.jobs);
+  const targets = categoryHostTargets(options.urls, picking, shared, options.environment ?? process.env, jobs);
   const indexing = options.indexing;
   if (indexing === undefined && shared.some(sharedGroupReadsIndexing)) refused();
-  if (!options.commitWakes && shared.some(sharedGroupAppends)) refused();
+  if (!options.commitWakes && (jobs.length > 0 || shared.some(sharedGroupAppends))) refused();
   // What each indexing group's host attests, so its dispatcher never trusts a pass
   // computed under another decision.
   const setting = (name: NativeSharedGroupName): GroupHostSetting | undefined =>
@@ -643,7 +696,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   const build = options.local ? LOCAL_HOST_BUILD : await readDeployedCategoryHostBuild(options.buildFile);
   const binary = options.local?.binary ?? options.binary ?? DISCOVERY_CATEGORY_HOST_BINARY;
   const launch = options.spawnProcess ?? spawn;
-  const endpoints = await hostEndpoints(options, shared);
+  const endpoints = await hostEndpoints(options, shared, jobs);
   const { directory, pipes } = endpoints;
   // The endpoints the running host serves. A pipe host's names are retired when it exits.
   let names = endpoints.names;
@@ -661,6 +714,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       names.shared,
       indexing,
       options.commitWakes,
+      jobs.map((job) => ({ ...job, socket: names.jobs[job.name]! })),
     );
   // Every socket this host binds, in its bind order.
   const sockets = () => [
@@ -668,6 +722,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
     ...(searching ? [names.searchSocket] : []),
     ...(picking ? [names.pickerSocket] : []),
     ...shared.map((name) => names.shared[name]!),
+    ...jobs.map(({ name }) => names.jobs[name]!),
   ];
   // The host binds all of its sockets or none, so it is ready only once every one exists.
   const bound = async () => {
@@ -715,7 +770,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       child = undefined;
       // Another local user may have seen the freed names; until the next host binds
       // fresh ones, connections fail rather than reach whoever creates the old ones.
-      if (pipes) names = pipeNames(shared);
+      if (pipes) names = pipeNames(shared, jobs);
       await options.admission?.exited();
       if (Date.now() - startedAt >= HEALTHY_RUN_MS) failures = 0;
       failures += 1;
@@ -830,6 +885,20 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
         }),
       ),
     ) as Readonly<Partial<Record<NativeSharedGroupName, Readonly<{ socket: string; setting?: GroupHostSetting }>>>>,
+    /** Each selected scheduled job's socket and the interval its host attests, by job. */
+    jobs: Object.freeze(
+      Object.fromEntries(
+        jobs.map(({ name, intervalMs }) => [
+          name,
+          {
+            get socket() {
+              return names.jobs[name]!;
+            },
+            intervalMs,
+          },
+        ]),
+      ),
+    ) as Readonly<Partial<Record<NativeJobName, Readonly<{ socket: string; intervalMs: number }>>>>,
     /** Every database the host binds, by context. */
     databases: Object.freeze(
       Object.fromEntries(Object.entries(targets).map(([context, bound]) => [context, bound!.database])),
@@ -870,7 +939,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       }
       child = undefined;
       // No pipe name outlives the host that bound it, even after a requested stop.
-      if (pipes) names = pipeNames(shared);
+      if (pipes) names = pipeNames(shared, jobs);
       // The host has exited, so an unanswered pass no longer holds sessions.
       await options.admission?.exited();
       processEvents.removeListener("exit", onProcessExit);
@@ -1123,6 +1192,72 @@ export function createSharedGroupDispatch(
   });
 }
 
+/** What a hosted job's socket must attest, and the runner that polls it. */
+export type NativeJobDispatch = Readonly<{ name: NativeJobName; fingerprint: string; runner: WorkerRunner }>;
+
+/**
+ * The runner that takes a scheduled job's place in this worker. It asks the
+ * schedule row whether the job is due before it opens anything, then runs it on
+ * the host under the fleet-wide admission. The host takes the job's own lease and
+ * claims its schedule, as the TypeScript runner does, so this runner leases
+ * another name: it only keeps the fleet's workers from asking the host at once.
+ * The admission's turn and the socket each bound their own wait.
+ */
+export function createNativeJobDispatch(
+  name: NativeJobName,
+  input: Readonly<{
+    host: Pick<DiscoveryCategoryHost, "build" | "jobs" | "databases">;
+    control: PgQueryable;
+    admission: Pick<HostAdmission, "pass">;
+    logger: HostLogger;
+  }>,
+): NativeJobDispatch {
+  const served = input.host.jobs[name];
+  if (!served) throw new Error("Native job host not configured.");
+  const fingerprint = jobHostFingerprint({
+    build: input.host.build,
+    job: name,
+    targetContextName: NATIVE_JOBS[name].targetContextName,
+    intervalMs: served.intervalMs,
+    databases: input.host.databases,
+  });
+  const port = createJobSocket(() => served.socket, name);
+  const due = createScheduledRunnerDueProbe(input.control);
+  const result = (processed: number) => ({ processed, lastGlobalPosition: "0" as never });
+  return {
+    name,
+    fingerprint,
+    runner: {
+      name,
+      kind: "job",
+      leaseName: `native-job:${name}`,
+      runOnce: async (context) => {
+        if (!(await due(name))) return result(0);
+        const signal = context?.signal ?? new AbortController().signal;
+        const pass = await input.admission.pass(signal, async () => {
+          const startedAt = performance.now();
+          const reply = await port.run(fingerprint, signal);
+          return { reply, runMs: Math.round(performance.now() - startedAt) };
+        });
+        // Not admitted, already claimed, or leased by another worker: it stays due and is asked again.
+        if (!pass.admitted) return result(0);
+        const { reply, runMs } = pass.value;
+        if (reply.kind === "failed") throw new Error(`Native job failed: ${name}.`);
+        if (reply.kind !== "ran") return result(0);
+        input.logger.info("Native scheduled job completed.", {
+          type: name,
+          runtime: "native",
+          due: reply.due,
+          ran: reply.ran,
+          acted: reply.acted,
+          runMs,
+        });
+        return result(reply.ran);
+      },
+    },
+  };
+}
+
 export type DiscoveryCategoryNative =
   | Readonly<{ state: "off" }>
   | Readonly<{
@@ -1141,6 +1276,11 @@ export type DiscoveryCategoryNative =
        * in which case its TypeScript runner keeps that group.
        */
       sharedDispatches: Readonly<Partial<Record<NativeSharedGroupName, ProjectionDispatch>>>;
+      /**
+       * Each selected scheduled job's runner, by job: absent when it refused at boot, in which
+       * case its TypeScript runner keeps the job.
+       */
+      jobRunners: Readonly<Partial<Record<NativeJobName, WorkerRunner>>>;
     }>;
 
 /**
@@ -1619,7 +1759,7 @@ export async function admitDiscoveryCategoryStartup(
 }
 
 /**
- * The fingerprint a shared group's socket attests, or undefined when it has given
+ * The fingerprint a shared group's or job's socket attests, or undefined when it has given
  * no valid one by `deadline` (on the monotonic clock). Only that is asked for
  * again: whatever the host does attest is its answer.
  */
@@ -1671,11 +1811,16 @@ export async function startDiscoveryCategoryNative(
      */
     shared?: readonly NativeSharedGroupName[];
     /**
+     * Also hand these registered scheduled jobs to the host, each binding the
+     * context it works on. Category must be native for this.
+     */
+    jobs?: readonly NativeJobSchedule[];
+    /**
      * The worker's marketplace indexing decision, attested by the host of a group
      * that reads it (the market group).
      */
     indexing?: boolean;
-    /** Which contexts' appends notify the wake relay, for the host of a group that appends. */
+    /** Which contexts' appends notify the wake relay, for the host of a job or a group that appends. */
     commitWakes?: CommitWakes;
     /** A development stack's own host and CA; absent for every deployed worker. */
     local?: DiscoveryLocalHost;
@@ -1698,8 +1843,10 @@ export async function startDiscoveryCategoryNative(
   // keeps category and search native, without that group; it stays on TypeScript.
   let picker = input.picker === true;
   let shared: readonly NativeSharedGroupName[];
+  let jobs: readonly NativeJobSchedule[];
   try {
     shared = sharedGroups(input.shared);
+    jobs = scheduledJobs(input.jobs);
   } catch (error) {
     await startup.end();
     throw error;
@@ -1723,10 +1870,26 @@ export async function startDiscoveryCategoryNative(
       });
     shared = shared.filter((name) => !sharedGroupAppends(name));
   }
-  if ((picker || shared.length > 0) && !input.local) {
-    const accepted = (withPicker: boolean, groups: readonly NativeSharedGroupName[]) => {
+  const refuseJob = (job: NativeJobName, stage: "host" | "dispatcher", reason: string) =>
+    input.logger.error("Native job refused at boot; the TypeScript runner keeps the job.", {
+      type: "native-job-host.boot_refused",
+      job,
+      stage,
+      reason,
+    });
+  // And every job, which appends too.
+  if (!input.commitWakes) {
+    for (const { name } of jobs) refuseJob(name, "host", "wakes");
+    jobs = [];
+  }
+  if ((picker || shared.length > 0 || jobs.length > 0) && !input.local) {
+    const accepted = (
+      withPicker: boolean,
+      groups: readonly NativeSharedGroupName[],
+      withJobs: readonly NativeJobSchedule[] = [],
+    ) => {
       try {
-        categoryHostTargets(input.urls, withPicker, groups);
+        categoryHostTargets(input.urls, withPicker, groups, {}, withJobs);
         return true;
       } catch {
         return false;
@@ -1752,16 +1915,24 @@ export async function startDiscoveryCategoryNative(
         });
     }
     shared = kept;
+    // Then each job, beside the groups and jobs already kept.
+    const keptJobs: NativeJobSchedule[] = [];
+    for (const job of jobs) {
+      if (accepted(picker, kept, [...keptJobs, job]) || !accepted(picker, kept, keptJobs)) keptJobs.push(job);
+      else refuseJob(job.name, "host", "binding");
+    }
+    jobs = keptJobs;
   }
   let host: DiscoveryCategoryHost | undefined;
   // Log the stage, never an error message: some can echo a configured URL.
-  let stage: "host" | "dispatcher" | "ready" | "search" | "picker" | NativeSharedGroupName = "host";
+  let stage: "host" | "dispatcher" | "ready" | "search" | "picker" | NativeSharedGroupName | NativeJobName = "host";
   try {
     const launch = {
       ...input.launch,
       ...(input.search ? { search: input.search } : {}),
       ...(picker ? { picker: true } : {}),
       ...(shared.length > 0 ? { shared } : {}),
+      ...(jobs.length > 0 ? { jobs } : {}),
       ...(input.indexing === undefined ? {} : { indexing: input.indexing }),
       ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}),
       ...(input.local ? { local: input.local } : {}),
@@ -1855,6 +2026,29 @@ export async function startDiscoveryCategoryNative(
         });
       }
     }
+    // So does each job: its host must attest this worker's build, interval and databases now.
+    const jobRunners: Partial<Record<NativeJobName, WorkerRunner>> = {};
+    for (const { name } of jobs) {
+      stage = name;
+      const served = host.jobs[name]!;
+      const job = createNativeJobDispatch(name, {
+        host,
+        control: input.control,
+        admission,
+        logger: input.logger,
+      });
+      const attested = await attestSharedGroup(
+        createJobSocket(() => served.socket, name),
+        attestDeadline,
+        attestTiming,
+      );
+      if (attested === job.fingerprint) {
+        jobRunners[name] = job.runner;
+        continue;
+      }
+      if (input.local) throw new Error("Native job attestation refused.");
+      refuseJob(name, "dispatcher", attested === undefined ? "unanswered" : "contract");
+    }
     return {
       state: "native",
       host,
@@ -1862,6 +2056,7 @@ export async function startDiscoveryCategoryNative(
       ...(searchDispatch ? { searchDispatch } : {}),
       ...(pickerDispatch ? { pickerDispatch } : {}),
       sharedDispatches: Object.freeze(sharedDispatches),
+      jobRunners: Object.freeze(jobRunners),
     };
   } catch {
     const clean = host ? await host.stop() : true;

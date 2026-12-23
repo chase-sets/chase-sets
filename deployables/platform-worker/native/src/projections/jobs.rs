@@ -1,0 +1,75 @@
+//! The scheduled worker jobs the host can run natively, each on a socket of its
+//! own. A job is off unless the worker configures its socket together with its
+//! interval, whether its appends notify the wake relay, and the binding of the
+//! context it reads and writes.
+use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as seller_availability;
+use chase_sets_projection_runner::postgres::{
+    Endpoint, Error,
+    job::{Job, JobPass, Schedule},
+};
+use std::{future::Future, pin::Pin};
+
+pub type Pass<'a> = Pin<Box<dyn Future<Output = Result<JobPass, Error>> + 'a>>;
+
+/// One registered job: its schedule, whose name is the incumbent runner's, its
+/// run verb, `<name>.run`, and its leased pass at an interval in milliseconds
+/// against its context and the control plane.
+pub struct HostedJob {
+    pub schedule: Schedule,
+    pub verb: &'static str,
+    pub run: for<'a> fn(i32, Endpoint<'a>, Endpoint<'a>, &'a str) -> Pass<'a>,
+}
+
+impl HostedJob {
+    pub fn name(&self) -> &'static str {
+        self.schedule.name
+    }
+}
+
+macro_rules! jobs {
+    ($($name:literal => $runner:ident::$run:ident, $job:ident;)*) => {
+        pub const JOBS: &[HostedJob] = &[$(HostedJob {
+            schedule: <$runner::$job as Job>::SCHEDULE,
+            verb: concat!($name, ".run"),
+            run: |interval, target, control, owner| {
+                Box::pin($runner::$run(interval, target, control, owner))
+            },
+        }),*];
+    };
+}
+
+// The name is the runner's own schedule name, which the registry's test checks.
+jobs! {
+    "marketplace.seller-availability-restore-sweep" => seller_availability::run_restores, Restores;
+    "marketplace.seller-away-window-start-sweep" => seller_availability::run_away_starts, AwayStarts;
+}
+
+/// The environment variable that carries one of a job's settings: its socket
+/// (`SOCKET`), its interval (`INTERVAL_MS`) or whether its appends notify the
+/// wake relay (`WAKES`, `on` or `off`).
+pub fn variable(name: &str, setting: &str) -> String {
+    format!(
+        "NATIVE_JOB_{}_{setting}",
+        name.to_ascii_uppercase().replace(['.', '-'], "_")
+    )
+}
+
+/// An interval as the worker writes it: a positive whole number of milliseconds.
+pub fn interval(text: &str) -> Option<i32> {
+    text.parse()
+        .ok()
+        .filter(|ms: &i32| *ms > 0 && ms.to_string() == text)
+}
+
+/// Each registered job is well formed and named apart from the others, in its
+/// variables too. None works on the control plane.
+pub fn registry_valid() -> bool {
+    JOBS.iter().enumerate().all(|(i, job)| {
+        job.schedule.valid()
+            && job.schedule.target != "control"
+            && job.verb.strip_suffix(".run") == Some(job.name())
+            && JOBS[..i]
+                .iter()
+                .all(|other| variable(other.name(), "SOCKET") != variable(job.name(), "SOCKET"))
+    })
+}

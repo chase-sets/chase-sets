@@ -3972,13 +3972,13 @@ describe("platform-worker category host wiring", () => {
       "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0), observe, ), input.admission, ),",
     );
     expect(host).toContain(
-      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}), ...(input.local ? { local: input.local } : {}), };",
+      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(jobs.length > 0 ? { jobs } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}), ...(input.local ? { local: input.local } : {}), };",
     );
     expect(host).toContain(
       "startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission });",
     );
-    // Every dispatcher takes the startup admission, so category, search, picker and shared group passes share it.
-    expect(host.split("control: input.control, admission, logger: input.logger, }")).toHaveLength(5);
+    // Every dispatcher takes the startup admission, so category, search, picker, shared group and job passes share it.
+    expect(host.split("control: input.control, admission, logger: input.logger, }")).toHaveLength(6);
   });
 
   it("never accepts an unversioned host in deployed wiring", () => {

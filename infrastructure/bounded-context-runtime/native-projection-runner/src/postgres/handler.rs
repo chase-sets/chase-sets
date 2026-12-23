@@ -247,6 +247,29 @@ impl<'a> Handler<'a> {
         }
     }
 
+    /// The scope of one transaction of a job (see `job`), which applies no
+    /// fact: no source session, cascade or cursor. It may append.
+    pub(super) fn for_job(
+        db: &'a Client,
+        active: &'a dyn Fn() -> bool,
+        target: &'static str,
+    ) -> Self {
+        Self {
+            db: Store::Postgres(db),
+            source: None,
+            active,
+            deadline: None,
+            key: "",
+            target,
+            event: "",
+            progress: None,
+            appended: None,
+            signals: true,
+            on_rejection: None,
+            unsettled: Vec::new(),
+        }
+    }
+
     /// Lets this handler append, as a reaction's command does.
     pub(super) fn reacting(mut self, reaction: bool) -> Self {
         self.appended = reaction.then(Vec::new);

@@ -164,6 +164,7 @@ import { workerContextRegistry } from "./context-registry";
 import { createGoogleShoppingMerchantClient } from "@chase-sets/google-merchant";
 import { createPlatformWorkerJobComposition } from "./worker-job-composition";
 import { collectDurableWorkflowStatuses } from "./scheduled-runners";
+import { nativeJobSchedules } from "./native-jobs";
 
 import { runStartupRetry } from "./startup-retry";
 
@@ -172,6 +173,7 @@ const logger = observability.logger;
 const config = loadConfig();
 const workerKind = PLATFORM_WORKER_KIND;
 const platformWorkerGroupsEnabled = config.runtimeProfile !== "landing";
+const NATIVE_JOBS_RUNNER_GROUP = "native-jobs";
 const pools = createPlatformWorkerPools(config);
 // The only direct work-signal connection: the wake push dispatcher's LISTEN.
 const workSignalListenerPool = createWorkSignalListenerPool(config);
@@ -432,6 +434,9 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
     },
   });
 
+// The listed jobs this worker schedules at all, checked before anything waits on the host.
+const nativeJobs = nativeJobSchedules(config.nativeJobs, config);
+
 // This worker's direct startup sessions (its Settlement bootstrap pool, then a
 // native category host's first verification) wait for the fleet-wide host
 // admission, whichever host mode is selected.
@@ -498,12 +503,16 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // binding the contexts it reads and writes. A dispatcher that refuses at boot
   // leaves that group on TypeScript.
   ...(config.nativeProjectionGroups.length > 0 ? { shared: config.nativeProjectionGroups } : {}),
+  // Default none. Each registered scheduled job listed (see native-jobs.ts) is
+  // served by the same host on its own socket, binding the context it works on.
+  // A job that refuses at boot stays on TypeScript.
+  ...(nativeJobs.length > 0 ? { jobs: nativeJobs } : {}),
   // The marketplace indexing decision this worker's TypeScript market and feed
   // row projections would apply; the host of each group that reads it is given
   // it and attests it.
   indexing: isGoogleShoppingMarketplaceIndexingEnabled(),
   // Whether this worker's own event store for a context notifies the wake relay;
-  // the host of a reaction appends to that context by the same rule.
+  // the host of a reaction or a job appends to that context by the same rule.
   commitWakes: (sourceContextName) =>
     createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName }).enabled === true,
 });
@@ -593,7 +602,14 @@ const jobComposition = createPlatformWorkerJobComposition(
 const inventoryImportJobRunners = jobComposition["inventory-jobs"];
 const bulkJobRunners = jobComposition.jobs;
 const dispatchRunners = jobComposition.dispatch;
-const scheduledJobRunners = jobComposition.scheduled;
+// Each job the host took over leaves the scheduled lane. Its runner takes the place
+// of one this worker composed, never adds a job this worker would not run.
+const nativeJobRunners = (
+  discoveryCategory.state === "native" ? Object.values(discoveryCategory.jobRunners) : []
+).filter((runner) => jobComposition.scheduled.some((incumbent) => incumbent.name === runner.name));
+const scheduledJobRunners = jobComposition.scheduled.filter(
+  (runner) => !nativeJobRunners.some((native) => native.name === runner.name),
+);
 // Projection-group-level wake kill switch (WORKER_WAKE_DISABLED_PROJECTIONS):
 // disabled `<target-context>:<projection-name>` keys are removed from the wake
 // scheduler's hosted groups and marked disabled in the relay interest index,
@@ -769,6 +785,10 @@ const runnerGroups = [
   createRunnerGroup("inventory-jobs", inventoryImportJobRunners, config.inventoryImportBatchJobMaxConcurrentRunners),
   createRunnerGroup("dispatch", dispatchRunners, config.dispatchMaxConcurrentRunners),
   createRunnerGroup("scheduled", scheduledJobRunners, config.scheduledMaxConcurrentRunners),
+  // Apart from the scheduled lane: a native job can wait more than a minute for the
+  // host's admission, which must not hold back the TypeScript jobs. The host admits
+  // one pass at a time, so one slot serves them all.
+  createRunnerGroup(NATIVE_JOBS_RUNNER_GROUP, nativeJobRunners, 1),
   createRunnerGroup(
     "wakes",
     projectionWakeRunners,
@@ -968,7 +988,12 @@ void projectionWakeRelaySupervisor?.done.catch((error: unknown) => {
 const runnerCount = runnerGroups.reduce((total, group) => total + group.runners.length, 0);
 // Producers of event types newly added to existing subscriptions admit writes only once every live worker reads them.
 const consumedEventTypes = listConsumedEventTypes(runtime.subscriptionRunners);
-const runnerCapacity = summarizeRunnerCapacity(config.pool.max, runnerGroupCapacityInputs(runnerGroups));
+// A native job runs on the host's own sessions: its slot never holds one of this
+// worker's pooled connections beyond a single control query, so it is not counted.
+const runnerCapacity = summarizeRunnerCapacity(
+  config.pool.max,
+  runnerGroupCapacityInputs(runnerGroups.filter((group) => group.name !== NATIVE_JOBS_RUNNER_GROUP)),
+);
 const getDatabasePoolPressure = () => summarizeDatabasePoolPressure(config.pool.max, pools);
 assertRunnerCapacity(runnerCapacity, {
   workerName: "Platform worker",
@@ -1078,6 +1103,15 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
         sharedGroupDispatches.some((shared) => shared.name === name)
           ? { mode: "native" }
           : { mode: "off", fallback: true },
+      ]),
+    ),
+    // Each configured job: native, on TypeScript as a fallback when it refused, or off when it has no interval.
+    nativeJobs: Object.fromEntries(
+      config.nativeJobs.map((name) => [
+        name,
+        nativeJobRunners.some((runner) => runner.name === name)
+          ? { mode: "native" }
+          : { mode: "off", ...(nativeJobs.some((job) => job.name === name) ? { fallback: true } : {}) },
       ]),
     ),
     nativeProjectionRecovery: nativeRecoveryHealth.snapshot(),

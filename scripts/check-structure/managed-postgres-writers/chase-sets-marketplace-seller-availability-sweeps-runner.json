@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/marketplace/features/listings/api/seller-availability-sweeps-runner",
+  "holds": "Runs Marketplace's seller availability sweeps as leased scheduled jobs, which append the return of listings an away period hid and the start of an away period a seller scheduled.",
+  "manifest": "20d7887d2a037327bb0cb2bcbf5c6816e04ac826930476d156fc3314d0120fca",
+  "consumers": {
+    "examples/marketplace_seller_availability_sweeps_runner_parity.rs": "be08bab62ab64d07e6f5fffbf73a391f629ccdea02c03350d12800b5a0c0bea9",
+    "src/lib.rs": "e8c488987fa50f275c6deff15ee760ffebf53939b671aa4e38dbd35369ccc6a6",
+    "src/postgres.rs": "6bb66b35dad908ab09772a5612c47a1275161f237b7ca373ac033f5e55bb8853",
+    "src/tests.rs": "f25ed8865045c035453fbba642bea4530b9adfa482b585f77d0b78b4f9c0f8f2"
+  }
+}
