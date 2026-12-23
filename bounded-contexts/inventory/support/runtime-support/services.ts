@@ -135,7 +135,8 @@ export function createInventorySavedListImportBatchCreator(
 
 /**
  * The paired connector's SKU reads, bound lazily to the mounted Inventory services: Channels opens
- * links from a listed export, hands due SKUs to the seller's connector and records what it read.
+ * links from a listed export, hands due SKUs to the seller's connector and records what it read. It
+ * also asks when a sold SKU's stock was last counted.
  */
 export function createInventoryChannelSkuReadPort(getInventoryServices: () => unknown) {
   function links(): InventoryChannelSkuLinkServices {
@@ -143,6 +144,12 @@ export function createInventoryChannelSkuReadPort(getInventoryServices: () => un
     if (services && typeof services === "object" && "channelSkuLinks" in services && services.channelSkuLinks)
       return services.channelSkuLinks as InventoryChannelSkuLinkServices;
     throw new Error("Inventory channel SKU links are unavailable.");
+  }
+  function sales(): InventoryExternalChannelSaleServices {
+    const services = getInventoryServices();
+    if (services && typeof services === "object" && "channelSales" in services && services.channelSales)
+      return services.channelSales as InventoryExternalChannelSaleServices;
+    throw new Error("Inventory channel sales are unavailable.");
   }
   return {
     noteListed: (input: Parameters<InventoryChannelSkuLinkServices["noteListedSkus"]>[0]) =>
@@ -153,6 +160,7 @@ export function createInventoryChannelSkuReadPort(getInventoryServices: () => un
       links().claimProductReadWork(input),
     record: (input: Parameters<InventoryChannelSkuLinkServices["recordEnrichment"]>[0]) =>
       links().recordEnrichment(input),
+    stockCount: (input: Parameters<InventoryExternalChannelSaleServices["stockCount"]>[0]) => sales().stockCount(input),
   };
 }
 
