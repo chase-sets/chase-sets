@@ -8,7 +8,7 @@
 //! name on a phone, and the manual sync's facts wrap to as many columns as fit.
 use crate::text::channels_msg::EbayMatchesProgress;
 use corten::{
-    i18n::{DateStyle, TimeStyle, parse_timestamp},
+    i18n::{Currency, DateStyle, Decimal, TimeStyle, parse_timestamp},
     prelude::*,
 };
 
@@ -28,6 +28,7 @@ use crate::{
         EbayForm, EbayOrderForm, EbayPlace, EbaySalesScreen, EbayScreen, EbayState, MAX_PAIRS, POLICY_TYPES, SetupRefusal,
         SetupScreen, SetupState,
     },
+    ebay_new_listings::{NewListings, NewListingsForm, READY, REFUSED, Unsent},
     text::{ChannelsMsg, Pilot, pilot},
 };
 
@@ -1227,6 +1228,7 @@ pub fn EbayPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a EbayScreen, place: &'a
                 <h2 id="ebay-state" class={PartTitle}>{state}</h2>
                 if let Some(id) = live.filter(|_| screen.state == EbayState::Connected && screen.authorization_available) {
                     <EbayCheckPanel t={t} id={id} screen={screen.matches.as_ref()} reason={None} />
+                    <p class={Row}><a class={(Button, Secondary)} href={url::EbayNewListings { id }}>{p.ebay_new_open()}</a></p>
                 }
                 if matches!(screen.state, EbayState::Failed | EbayState::Declined) {
                     <div class={Banner} data-tone="warning" role="alert">
@@ -1307,7 +1309,7 @@ pub fn EbayCheckPanel<'a>(
 
 fn offer_price(t: ChannelsMsg, value: Option<&str>) -> Option<String> {
     let price = platform::money::decimal(value?)?;
-    Some(t.money(price, corten::i18n::Currency::parse("USD")?).to_string())
+    Some(t.money(price, Currency::parse("USD")?).to_string())
 }
 
 #[component(css = ChannelsPage, js = ChannelsPage)]
@@ -1355,6 +1357,7 @@ fn EbayCheck<'a>(t: ChannelsMsg, id: &'a str, check: &'a crate::ebay_matches::Ma
 #[component(css = ChannelsPage)]
 pub fn EbayMatchesPage<'a>(
     t: ChannelsMsg,
+    p: Pilot,
     id: &'a str,
     screen: Option<&'a crate::ebay_matches::Matches>,
     reason: Option<&'static str>,
@@ -1487,6 +1490,9 @@ pub fn EbayMatchesPage<'a>(
                     <EbayLegacyPanel t={t} id={id} screen={screen} legacy={legacy} />
                 }
                 <p class={Muted}>{t.ebay_matches_scope()}</p>
+                if !screen.held && !screen.needs_access {
+                    <p class={Row}><a class={Button} href={url::EbayNewListings { id }}>{p.ebay_new_open()}</a></p>
+                }
             } else {
                 <div class={Banner} role="alert">
                     <p>{reason.unwrap_or(t.ebay_matches_failed())}</p>
@@ -1503,6 +1509,261 @@ pub fn EbayMatchesPage<'a>(
                 <a href={url::EbayConnect { place: EbayPlace::connection(id) }}>{t.ebay_matches_back()}</a>
             </p>
         </section>
+    }
+}
+
+#[derive(Id)]
+pub struct EbayNewListingsId;
+
+/// What eBay does not have yet: what to do first, one button for everything that can be listed, what
+/// is on its way, what eBay refused, and what cannot be listed yet with where to fix it.
+#[component(css = ChannelsPage, js = ChannelsPage)]
+pub fn EbayNewListingsPage<'a>(
+    t: ChannelsMsg,
+    p: Pilot,
+    id: &'a str,
+    listings: Option<&'a NewListings>,
+    unsent: Option<Unsent>,
+) -> impl Patch {
+    let here = url::EbayNewListings { id };
+    let f = NewListingsForm::FIELDS;
+    html! {
+        <section id={EbayNewListingsId} class={Page}>
+            <header class={Header}>
+                <p class={Eyebrow}>{t.ebay_matches_eyebrow()}</p>
+                <h1 class={Title}>{p.ebay_new_title()}</h1>
+                <p class={Muted}>{p.ebay_new_intro()}</p>
+            </header>
+            if let Some(listings) = listings {
+                if let Some(unsent) = unsent {
+                    <p class={Banner} data-tone="warning" role="alert">
+                        {match unsent {
+                            Unsent::Changed => p.ebay_new_unsent(),
+                            Unsent::Unconfirmed => p.ebay_new_unconfirmed(),
+                        }}
+                    </p>
+                }
+                if let Some(needs) = listings.needs.as_deref() {
+                    <EbayNewListingsNeed p={p} id={id} needs={needs} />
+                } else if listings.is_empty() {
+                    <EmptyState title={p.ebay_new_empty()}><p>{p.ebay_new_empty_hint()}</p></EmptyState>
+                }
+                if listings.waiting.count > 0 {
+                    <section class={Card}>
+                        <h2 class={PartTitle} role="status">{p.ebay_new_waiting(listings.waiting.count)}</h2>
+                        <p class={Muted}>{p.ebay_new_waiting_hint()}</p>
+                        <form method="get" action={&here} data-patch on:connect={js::poll(target, signal)}>
+                            <button class={(Button, Secondary)} type="submit">{p.ebay_new_refresh()}</button>
+                        </form>
+                    </section>
+                }
+                if listings.ready.count > 0 {
+                    <form class={Section} method="post" action={&here} data-patch>
+                        <h2 class={PartTitle}>{p.ebay_new_ready(listings.ready.count)}</h2>
+                        <p class={Row}>
+                            <button type="submit" class={Button} name={f.listings} value={READY}>
+                                {p.ebay_new_list_all(listings.ready.count)}
+                            </button>
+                        </p>
+                        <p class={Muted}>{p.ebay_new_fees()}</p>
+                        if listings.ready.count > 1 {
+                            <details class={Fold}>
+                                <summary>{p.ebay_new_one_at_a_time()}</summary>
+                                <div class={FoldBody}>
+                                    <ul class={Cards} role="list">
+                                        for item in &listings.ready.items {
+                                            <li class={(Card, Offer)}>
+                                                <EbayNewListing p={p} item={item} />
+                                                <button
+                                                    type="submit"
+                                                    class={(Button, Secondary)}
+                                                    name={f.listings}
+                                                    value={&item.listing_id}
+                                                    aria-label={p.ebay_new_list_named(&item.title)}
+                                                >
+                                                    {p.ebay_new_list()}
+                                                </button>
+                                            </li>
+                                        }
+                                    </ul>
+                                    <EbayNewListingsFirst p={p} group={&listings.ready} />
+                                </div>
+                            </details>
+                        } else {
+                            for item in &listings.ready.items {
+                                <div class={Card}><EbayNewListing p={p} item={item} /></div>
+                            }
+                        }
+                    </form>
+                }
+                if listings.refused.count > 0 {
+                    <form class={Section} method="post" action={&here} data-patch>
+                        <h2 class={PartTitle}>{p.ebay_new_refused(listings.refused.count)}</h2>
+                        <ul class={Cards} role="list">
+                            for item in &listings.refused.items {
+                                <li class={Card}>
+                                    <EbayNewListing p={p} item={item} />
+                                    match (item.reason.as_deref(), item.message.as_deref()) {
+                                        (Some("already-listed"), _) => { <p>{p.ebay_new_refused_already()}</p> }
+                                        (Some("unanswered"), _) => { <p>{p.ebay_new_refused_unanswered()}</p> }
+                                        (_, Some(message)) => { <p>{p.ebay_new_refused_by_ebay(message)}</p> }
+                                        _ => { <p>{p.ebay_new_refused_unexplained()}</p> }
+                                    }
+                                    <p class={Row}>
+                                        if item.reason.as_deref() == Some("already-listed") {
+                                            <a class={(Button, Secondary)} href={matches_url(id, false)}>
+                                                {p.ebay_new_refused_already_action()}
+                                            </a>
+                                        }
+                                        <button
+                                            type="submit"
+                                            class={(Button, Secondary)}
+                                            name={f.listings}
+                                            value={&item.listing_id}
+                                            aria-label={p.ebay_new_retry_named(&item.title)}
+                                        >
+                                            {p.ebay_new_retry()}
+                                        </button>
+                                    </p>
+                                </li>
+                            }
+                        </ul>
+                        <EbayNewListingsFirst p={p} group={&listings.refused} />
+                        if listings.refused.count > 1 {
+                            <p class={Row}>
+                                <button type="submit" class={Button} name={f.listings} value={REFUSED}>
+                                    {p.ebay_new_refused_all()}
+                                </button>
+                            </p>
+                        }
+                    </form>
+                }
+                if listings.without_photo > 0 {
+                    <div class={Banner}>
+                        <p>{p.ebay_new_photos(listings.without_photo)}</p>
+                        <p><a href={url::SellerListings::default()}>{p.ebay_new_photos_action()}</a></p>
+                    </div>
+                }
+                if listings.blocked() > 0 {
+                    <details class={Fold}>
+                        <summary>{p.ebay_new_problems(listings.blocked())}</summary>
+                        <div class={FoldBody}>
+                            for group in &listings.problems {
+                                <EbayNewListingsProblem p={p} id={id} group={group} />
+                            }
+                        </div>
+                    </details>
+                }
+            } else {
+                <div class={Banner} data-tone="warning" role="alert"><p>{p.ebay_new_failed()}</p></div>
+                <p class={Row}><a class={Button} href={&here}>{p.ebay_new_retry()}</a></p>
+            }
+            <p class={Row}><a href={url::EbayConnect { place: EbayPlace::connection(id) }}>{p.ebay_new_back()}</a></p>
+        </section>
+    }
+}
+
+/// The one thing that comes before listing anything, and where to do it.
+#[component(css = ChannelsPage, js = ChannelsPage)]
+fn EbayNewListingsNeed<'a>(p: Pilot, id: &'a str, needs: &'a str) -> impl Render {
+    html! {
+        <div class={Banner} role="status">
+            match needs {
+                "access" => {
+                    <p>{p.ebay_new_needs_access()}</p>
+                    <p>
+                        <a
+                            class={Button}
+                            href={url::EbayConnect { place: EbayPlace { publication: Some("true".to_owned()), ..EbayPlace::connection(id) } }}
+                        >
+                            {p.ebay_new_needs_access_action()}
+                        </a>
+                    </p>
+                }
+                "checking" => {
+                    <p>{p.ebay_new_needs_checking()}</p>
+                    <form
+                        method="get"
+                        action={url::EbayNewListings { id }}
+                        data-patch
+                        on:connect={js::poll(target, signal)}
+                    >
+                        <button class={(Button, Secondary)} type="submit">{p.ebay_new_refresh()}</button>
+                    </form>
+                }
+                "settings" => {
+                    <p>{p.ebay_new_needs_settings()}</p>
+                    <p><a class={Button} href={publication_href(id)}>{p.ebay_new_needs_settings_action()}</a></p>
+                }
+                _ => {
+                    <p>{p.ebay_new_needs_matches()}</p>
+                    <p><a class={Button} href={matches_url(id, false)}>{p.ebay_new_needs_matches_action()}</a></p>
+                }
+            }
+        </div>
+    }
+}
+
+/// Cards held back for one reason: what to do about it, and which cards they are.
+#[component(css = ChannelsPage)]
+fn EbayNewListingsProblem<'a>(p: Pilot, id: &'a str, group: &'a crate::ebay_new_listings::Problem) -> impl Render {
+    let (title, hint) = match group.problem.as_str() {
+        "matches" => (p.ebay_new_problem_matches(), p.ebay_new_problem_matches_hint()),
+        "location" => (p.ebay_new_problem_location(), p.ebay_new_problem_location_hint()),
+        "price" => (p.ebay_new_problem_price(), p.ebay_new_problem_price_hint()),
+        "condition" => (p.ebay_new_problem_condition(), p.ebay_new_problem_condition_hint()),
+        "settings" => (p.ebay_new_problem_settings(), p.ebay_new_problem_settings_hint()),
+        "sealed" => (p.ebay_new_problem_sealed(), p.ebay_new_problem_sealed_hint()),
+        _ => (p.ebay_new_problem_game(), p.ebay_new_problem_game_hint()),
+    };
+    html! {
+        <section class={Section}>
+            <h2 class={PartTitle}>{title} ": " {group.listings.count}</h2>
+            <p class={Muted}>{hint}</p>
+            match group.problem.as_str() {
+                "matches" => { <p><a href={matches_url(id, false)}>{p.ebay_new_problem_matches_action()}</a></p> }
+                "location" => {
+                    <p>
+                        <a href={url::EbayConnect { place: EbayPlace::connection(id) }}>{p.ebay_new_problem_location_action()}</a>
+                    </p>
+                }
+                "settings" => { <p><a href={publication_href(id)}>{p.ebay_new_needs_settings_action()}</a></p> }
+                _ => {}
+            }
+            <ul class={Cards} role="list">
+                for item in &group.listings.items {
+                    <li class={Card}><EbayNewListing p={p} item={item} /></li>
+                }
+            </ul>
+            <EbayNewListingsFirst p={p} group={&group.listings} />
+        </section>
+    }
+}
+
+#[component(css = ChannelsPage)]
+fn EbayNewListing<'a>(p: Pilot, item: &'a crate::ebay_new_listings::Item) -> impl Render {
+    let price = item.price_minor.zip(Currency::parse("USD"));
+    html! {
+        <div class={OfferWords}>
+            <a class={Strong} href={url::SellerListing { id: &item.listing_id, place: Default::default() }}>{&item.title}</a>
+            if let Some(subtitle) = &item.subtitle { <span class={Muted}>{subtitle}</span> }
+            if let Some((cents, usd)) = price {
+                <span class={Row}>
+                    <strong>{p.money(Decimal::new(i128::from(cents), 2), usd)}</strong>
+                    if let Some(quantity) = item.quantity.filter(|quantity| *quantity > 1) {
+                        <span class={Muted}>{p.ebay_new_quantity(quantity)}</span>
+                    }
+                </span>
+            }
+        </div>
+    }
+}
+
+/// Says so when a group is longer than the page shows.
+#[component(css = ChannelsPage)]
+fn EbayNewListingsFirst<'a>(p: Pilot, group: &'a crate::ebay_new_listings::Group) -> impl Render {
+    html! {
+        if group.count > group.items.len() { <p class={Muted}>{p.ebay_new_first(group.items.len())}</p> }
     }
 }
 
