@@ -1245,6 +1245,32 @@ export async function listChannelSkuLinks(
   return result.rows.map(toRow);
 }
 
+/**
+ * The product each settled SKU is matched to, or null for one the seller ignored. A SKU that is open
+ * or that Catalog cannot place yet is left out, because either may still settle.
+ */
+export async function readDecidedChannelSkuProducts(
+  db: PgQueryable,
+  input: Readonly<{ accountId: string; skuIds: readonly string[] }>,
+) {
+  if (input.skuIds.length === 0) return [];
+  const result = await db.query<{
+    sku_id: string;
+    ignored: boolean;
+    catalog_item_id: string;
+    selected_options: InventorySelectedOptionEntry[];
+  }>(
+    `SELECT sku_id, ignored, catalog_item_id, selected_options FROM inventory_channel_sku_links
+     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
+       AND (ignored OR state = 'matched')`,
+    [input.accountId, [...input.skuIds]],
+  );
+  return result.rows.map((row) => ({
+    skuId: row.sku_id,
+    product: row.ignored ? null : { catalogItemId: row.catalog_item_id, selectedOptions: row.selected_options },
+  }));
+}
+
 /** Only matched, un-ignored links count as managed supply; every other state is held out. */
 export async function readMatchedChannelSkuLinks(
   db: PgQueryable,

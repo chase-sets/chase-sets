@@ -2,21 +2,7 @@ import type { ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { returnLabelRemedyIdForSupportRequest } from "../../domain/support-return-label-policy";
-
-type SupportReturnReaction = Readonly<{
-  onResolved?: (
-    input: Readonly<{
-      supportRequestId: string;
-      flowType: string;
-      resolution: Readonly<{ resolutionType: string; resolvedAt: string }>;
-    }>,
-    context: EventStoreContext,
-  ) => Promise<unknown>;
-  onCancelled?: (
-    input: Readonly<{ supportRequestId: string; reason: string }>,
-    context: EventStoreContext,
-  ) => Promise<unknown>;
-}>;
+import { queueSupportReturnLabelWork } from "../../read-model/support-return-label-work";
 
 function eventContext(event: {
   tenantId: EventStoreContext["tenantId"];
@@ -26,10 +12,7 @@ function eventContext(event: {
   return { tenantId: event.tenantId, audit: event.audit, trace: event.trace };
 }
 
-export function buildFulfillmentSupportReturnSourceProjectionHandlers(
-  db: PgQueryable,
-  reaction: SupportReturnReaction = {},
-): ProjectorHandlerMap {
+export function buildFulfillmentSupportReturnSourceProjectionHandlers(db: PgQueryable): ProjectorHandlerMap {
   return {
     "support.support-request.opened": async (event) => {
       const data = event.data as { supportRequestId: string; orderId: string; openedAt: string };
@@ -96,14 +79,23 @@ export function buildFulfillmentSupportReturnSourceProjectionHandlers(
           data.resolution.resolvedAt,
         ],
       );
-      await reaction.onResolved?.(data, eventContext(event));
+      await queueSupportReturnLabelWork(db, {
+        supportRequestId: data.supportRequestId,
+        operation: "issue",
+        flowType: data.flowType,
+        resolvedAt: data.resolution.resolvedAt,
+        context: eventContext(event),
+      });
     },
     "support.support-request.cancelled": async (event) => {
-      const data = event.data as { supportRequestId: string; cancellationReason?: string };
-      await reaction.onCancelled?.(
-        { supportRequestId: data.supportRequestId, reason: data.cancellationReason ?? "support-request-cancelled" },
-        eventContext(event),
-      );
+      const data = event.data as { supportRequestId: string };
+      await queueSupportReturnLabelWork(db, {
+        supportRequestId: data.supportRequestId,
+        operation: "void",
+        flowType: null,
+        resolvedAt: null,
+        context: eventContext(event),
+      });
     },
   };
 }

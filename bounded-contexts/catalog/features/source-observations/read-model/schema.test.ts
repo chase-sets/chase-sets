@@ -138,7 +138,8 @@ describe("catalogSourceObservationSchemaSql", () => {
   it("persists Catalog Merge Candidates with review, provenance, and promotion-planning shape", () => {
     expect(catalogSourceObservationSchemaSql).toContain("CREATE TABLE IF NOT EXISTS catalog_merge_candidates");
     expect(catalogSourceObservationSchemaSql).toContain("scope_record_id text NOT NULL");
-    expect(catalogSourceObservationSchemaSql).toContain("REFERENCES catalog_scope_records (scope_record_id)");
+    // Another projection group writes the Scope Records, so no key ties the two groups' rebuilds together.
+    expect(catalogSourceObservationSchemaSql).not.toContain("REFERENCES catalog_scope_records");
     expect(catalogSourceObservationSchemaSql).toContain("identity_fingerprint text NOT NULL");
     expect(catalogSourceObservationSchemaSql).toContain("sync_run_ids_json jsonb NOT NULL DEFAULT '[]'::jsonb");
     expect(catalogSourceObservationSchemaSql).toContain("matched_catalog_item_id text NULL");

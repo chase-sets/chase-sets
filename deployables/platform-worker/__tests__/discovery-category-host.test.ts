@@ -1243,6 +1243,7 @@ describe("Discovery category host configuration", () => {
       "listing-supply",
       "repricing-signal",
       "observe-retry",
+      "desired-state",
     ]);
     const identifier = (name: string) => name.replaceAll("-", "_");
     const named = (name: string) => ({

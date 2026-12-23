@@ -205,7 +205,6 @@ jobs:
           for (const row of record.blocked) console.log(`- Blocked ${row.key} ${row.state}: ${row.streams} streams, ${row.deferred} deferred`);
           for (const row of record.poison) console.log(`- Poison ${row.key} ${row.failure_kind} ${row.event_type}: ${row.events}`);
           for (const row of record.ledger.filter((r) => r.status !== "applied")) console.log(`- Ledger ${row.key} ${row.status}: ${row.events}`);
-          for (const key of record.foreignKeys.filter((k) => !k.holds)) console.log(`- Foreign key ${key.constraint} on ${key.table} does not hold over the rebuilt rows`);
           NODE
 
       - name: Upload the census
