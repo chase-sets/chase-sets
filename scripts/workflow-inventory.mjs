@@ -4,7 +4,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 
-const inventoryVersion = 1;
+const inventoryVersion = 2;
 const defaultOutput = "scripts/workflow-inventory.json";
 const workflowPattern = /\.ya?ml$/i;
 const secretReferencePattern = /\bsecrets\.([A-Za-z_][A-Za-z0-9_]*)\b/g;
@@ -42,6 +42,25 @@ function stringList(value) {
 function objectKeys(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value).sort() : [];
 }
+function normalizedObject(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return scalar(value);
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, normalizedObject(value[key])]),
+  );
+}
+function outputReferences(value, output = new Set()) {
+  if (typeof value === "string") {
+    for (const match of value.matchAll(/\b(needs|steps)\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)/g))
+      output.add(`${match[1]}.${match[2]}.outputs.${match[3]}`);
+  } else if (Array.isArray(value)) {
+    for (const item of value) outputReferences(item, output);
+  } else if (value && typeof value === "object") {
+    for (const item of Object.values(value)) outputReferences(item, output);
+  }
+  return output;
+}
 function collectSecretReferences(value, output = new Set()) {
   if (typeof value === "string") for (const match of value.matchAll(secretReferencePattern)) output.add(match[1]);
   else if (Array.isArray(value)) for (const item of value) collectSecretReferences(item, output);
@@ -70,6 +89,7 @@ function normalizeStep(step) {
     uses: scalar(step.uses),
     run: typeof step.run === "string",
     if: scalar(step.if),
+    outputReferences: [...outputReferences(step)].sort(),
     artifact: normalizeArtifactStep(step),
   };
 }
@@ -84,9 +104,9 @@ function normalizeJob(id, job) {
     runsOn: scalar(job?.["runs-on"]),
     timeoutMinutes: scalar(job?.["timeout-minutes"]),
     environment: typeof environment === "string" ? environment : scalar(environment?.name),
-    permissions: objectKeys(job?.permissions),
+    permissions: normalizedObject(job?.permissions),
     strategyKeys: objectKeys(job?.strategy),
-    outputs: objectKeys(job?.outputs),
+    outputs: normalizedObject(job?.outputs),
     steps: Array.isArray(job?.steps) ? job.steps.map(normalizeStep).filter(Boolean) : [],
     secretReferences: [...collectSecretReferences(job)].sort(),
   };
@@ -99,8 +119,8 @@ function normalizeWorkflow(root, path) {
     file,
     name: scalar(document.name),
     triggers: objectKeys(document.on),
-    permissions: objectKeys(document.permissions),
-    concurrency: typeof document.concurrency === "string" ? document.concurrency : objectKeys(document.concurrency),
+    permissions: normalizedObject(document.permissions),
+    concurrency: normalizedObject(document.concurrency),
     jobs: Object.keys(jobs)
       .sort()
       .map((id) => normalizeJob(id, jobs[id])),

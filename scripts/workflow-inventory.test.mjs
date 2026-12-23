@@ -57,15 +57,18 @@ describe("workflow inventory", () => {
         file: ".github/workflows/sample.yml",
         name: "Sample",
         triggers: ["pull_request", "workflow_dispatch"],
-        permissions: ["contents"],
+        permissions: { contents: "read" },
+        concurrency: { "cancel-in-progress": false, group: "sample" },
       });
       expect(workflow.secretReferences).toEqual(["DEPLOY_TOKEN"]);
       expect(workflow.jobs[0]).toMatchObject({
         id: "build",
-        outputs: ["digest"],
-        permissions: ["contents"],
+        outputs: { digest: "${{ steps.image.outputs.digest }}" },
+        permissions: { contents: "read" },
         secretReferences: ["DEPLOY_TOKEN"],
       });
+      expect(workflow.jobs[0].steps[1].outputReferences).toEqual([]);
+      expect(workflow.jobs[0].outputs.digest).toContain("steps.image.outputs.digest");
       expect(workflow.jobs[0].steps.at(-1).artifact).toMatchObject({
         direction: "upload",
         name: "evidence",
