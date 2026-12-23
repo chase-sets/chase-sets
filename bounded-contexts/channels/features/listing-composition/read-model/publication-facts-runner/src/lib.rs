@@ -41,7 +41,7 @@ pub const INVENTORY_EVENT_TYPES: [&str; 9] = [
     "inventory.hold.consumed",
     "inventory.channel-stock-allocation.set",
 ];
-pub const MARKETPLACE_EVENT_TYPES: [&str; 10] = [
+pub const MARKETPLACE_EVENT_TYPES: [&str; 11] = [
     "marketplace.listing.created",
     "marketplace.listing.price-updated",
     "marketplace.listing.quantity-cap-updated",
@@ -49,6 +49,7 @@ pub const MARKETPLACE_EVENT_TYPES: [&str; 10] = [
     "marketplace.listing.published",
     "marketplace.listing.paused",
     "marketplace.listing.auto-unlisted",
+    "marketplace.listing.operator-unlisted",
     "marketplace.listing.withdrawn",
     "marketplace.seller-listing-availability.enabled",
     "marketplace.seller-listing-availability.disabled",
@@ -560,7 +561,9 @@ fn marketplace(row: &Fact, kind: &str, data: &Map<String, Value>) -> Result<Writ
         }
         "marketplace.listing.published" => status("active", None),
         "marketplace.listing.paused" => status("paused", text(data, "reason")),
-        "marketplace.listing.auto-unlisted" => status("auto-unlisted", None),
+        "marketplace.listing.auto-unlisted" | "marketplace.listing.operator-unlisted" => {
+            status("auto-unlisted", None)
+        }
         "marketplace.listing.withdrawn" => status("withdrawn", None),
         "marketplace.seller-listing-availability.disabled" => availability(false)?,
         _ => availability(true)?,
