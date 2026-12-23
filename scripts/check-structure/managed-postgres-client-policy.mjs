@@ -319,11 +319,11 @@ const categoryHost = {
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "ef4e8ff9f5e96217a61051ef8f09bc10504a1f355612648671076e806f098c81",
-    "src/bin/discovery-projections.rs": "a8fa295a8762850b7c7e56ab421c1926650a12644373c1a88805544022d7f146",
+    "src/bin/discovery-projections.rs": "cb823327a24597292e0e9393ed77eb07246f09feb6c281702b9ede30c6971978",
     "src/projections/config.rs": "f78aad430eee99a45ac2eb5b77264dc3f96a231fc57a1ec38bdbdda3120d2b98",
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "6a001515605ebe648189ac11ef387d5179933d6d27722c580908ddf946db2e90",
-    "src/projections/tests.rs": "c4b508adb812293f48fc6ab967104b36bd0e6de20ac0f11d9c7b682c6838d346",
+    "src/projections/tests.rs": "2701eb162e835671347ebedd7eac8be188a497b8e3a881b2092f8b8f53fcc46b",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "c4a0ca63b2ed4a9e4b12fd5ed12ea2070885f240b6a5dd4aa64903db4e5b663f",
   },
