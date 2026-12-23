@@ -59,8 +59,8 @@ export const tcgplayerAnyPrintingSynonyms: readonly TcgplayerOptionSynonym[] = O
 
 /**
  * The TCGplayer printing keys a Catalog Item's card variant proves, by the variant label Catalog
- * writes to the item's Card Variant field. Catalog's TCGdex profile and Magic finishes name these
- * labels; a Catalog test keeps this list in step with them. An empty list is a known variant that
+ * writes to the item's Card Variant field. Catalog's TCGdex profile and its Magic and Lorcana
+ * finishes name these labels; a Catalog test keeps this list in step with them. An empty list is a known variant that
  * proves no TCGplayer printing (a 1st Edition or Poke Ball card is not a plain Normal or Holofoil
  * SKU). A label not listed here, including another provider's and one Catalog could not classify,
  * is not printing evidence either way.
