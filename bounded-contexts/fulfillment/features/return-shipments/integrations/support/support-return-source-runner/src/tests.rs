@@ -103,31 +103,21 @@ fn the_rules_are_the_incumbent_text() {
             INDEX,
             "        \"platform-operations.fulfillment-support-return-source-projection\": () =>",
             "      },\n",
-            0,
+            0xd53a_0346_e664_96b1,
         ),
-        (
-            PROJECTION_TS,
-            "function eventContext(",
-            "\n  };\n}\n",
-            0,
-        ),
-        (
-            POLICY_TS,
-            "function typedSuffix(",
-            "\n}\n",
-            0,
-        ),
+        (PROJECTION_TS, "function eventContext(", "\n  };\n}\n", 0x20f1_16ee_7db4_39d3),
+        (POLICY_TS, "function typedSuffix(", "\n}\n", 0x6774_9e2b_111c_2a9a),
         (
             POLICY_TS,
             "export function returnLabelRemedyIdForSupportRequest(",
             "\n}\n",
-            0,
+            0x3c6f_99cd_3208_56d4,
         ),
         (
             WORK_TS,
             "export async function queueSupportReturnLabelWork(",
             "\n}\n",
-            0,
+            0xffe9_7d42_f633_af6e,
         ),
     ];
     let changed: Vec<_> = pins
@@ -200,7 +190,9 @@ fn affected_lines_are_trimmed_and_stamped_with_the_record_time() {
     let bound = |lines: &str| Ok((LINES_SQL, vec![s("sup_1"), s(lines), s(RECORDED)]));
     assert_eq!(of(json!([])), bound("[]"));
     assert_eq!(
-        of(json!([{ "lineId": " a\u{feff}" }, { "lineId": "\"b\"", "quantity": 2 }, { "lineId": "" }])),
+        of(
+            json!([{ "lineId": " a\u{feff}" }, { "lineId": "\"b\"", "quantity": 2 }, { "lineId": "" }])
+        ),
         bound("[\"a\",\"\\\"b\\\"\",\"\"]")
     );
     for refused in [
@@ -290,7 +282,10 @@ fn a_cancelled_case_queues_a_void() {
 
 #[test]
 fn another_type_passes_by_and_a_payload_that_is_no_object_stalls() {
-    for kind in ["support.support-request.closed", "support.support-request.resolved.v2"] {
+    for kind in [
+        "support.support-request.closed",
+        "support.support-request.resolved.v2",
+    ] {
         assert_eq!(plan(&fact(kind, json!(1))), Ok(None));
     }
     for kind in EVENT_TYPES {

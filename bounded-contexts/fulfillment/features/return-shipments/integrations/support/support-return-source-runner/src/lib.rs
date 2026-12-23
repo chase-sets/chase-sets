@@ -5,8 +5,8 @@
 //! the return sources. A return agreed on, or a cancelled case, also queues the
 //! label work that the worker's job asks the carrier for. This runner asks no
 //! carrier. See the README for what it does not cover.
-pub use chase_sets_fulfillment_order_source_runner::{Statement, Stop};
 use chase_sets_fulfillment_order_source_runner::bind;
+pub use chase_sets_fulfillment_order_source_runner::{Statement, Stop};
 use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
 use serde_json::{Map, Value};
 use std::num::{NonZeroU32, NonZeroUsize};
@@ -131,7 +131,10 @@ pub fn plan(row: &Fact) -> Result<Option<Planned>, Stop> {
         }))
     };
     match kind {
-        OPENED => write(OPENED_SQL, vec![request()?, of("orderId")?, of("openedAt")?]),
+        OPENED => write(
+            OPENED_SQL,
+            vec![request()?, of("orderId")?, of("openedAt")?],
+        ),
         LINES => {
             let lines = Some(js::stringify(&lines(data)?));
             let at = Some(row.recorded_at.clone());
