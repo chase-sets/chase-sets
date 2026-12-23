@@ -651,7 +651,9 @@ it.skipIf(!config)(
       await withProbe(config, passwords, async (probe) => {
         // What a pass applied and left blocked of Marketplace, Catalog, Inventory and Channels.
         const tally = (receipt: string) => {
-          const members = [...receipt.matchAll(/:(\d+):(\d+)(?= |$)/gu)].map((m) => [Number(m[1]), Number(m[2])] as const);
+          const members = [...receipt.matchAll(/:(\d+):(\d+)(?= |$)/gu)].map(
+            (m) => [Number(m[1]), Number(m[2])] as const,
+          );
           return members.length > 0 && receipt.startsWith("applied") ? members : undefined;
         };
         // Native passes until nothing is left: a pass appends facts the next one reads.
@@ -1015,7 +1017,9 @@ it.skipIf(!config)(
         const lanesNow = async () =>
           (await lanes(native)).operations
             .filter((o) => o.channel_listing_id === lane)
-            .map((o) => [o.operation, o.source_desired_state_sequence, o.status, o.revision, o.terminal_reason].join(":"))
+            .map((o) =>
+              [o.operation, o.source_desired_state_sequence, o.status, o.revision, o.terminal_reason].join(":"),
+            )
             .join(" ");
         await stocked("item-l-lane", 2);
         await changed("f-first", "1");
@@ -1099,6 +1103,8 @@ it.skipIf(!config)(
         // Hand the group's leased checkpoints to the incumbent on the native target and back.
         await listed("l-a", { price_amount: "30" });
         await marketplace("l-a", "price-updated");
+        await catalog("catalog-1", "category-assigned");
+        await inventory("item.adjusted", { itemId: "item-l-a" });
         await configured("a2");
         await incumbentDrained(native, control);
         await incumbentDrained();
@@ -1118,9 +1124,10 @@ it.skipIf(!config)(
         // A fact whose payload is no object stalls both.
         await marketplace("array", "published");
         const payload = (value: string) =>
-          sources.marketplace.query("UPDATE event_store_events SET payload=$1 WHERE stream_id='marketplace.listing-array'", [
-            value,
-          ]);
+          sources.marketplace.query(
+            "UPDATE event_store_events SET payload=$1 WHERE stream_id='marketplace.listing-array'",
+            [value],
+          );
         await payload("[]");
         note("j-stall", await probe());
         await expect(ts()).rejects.toThrow();
