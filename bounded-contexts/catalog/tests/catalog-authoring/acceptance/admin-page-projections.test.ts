@@ -18,6 +18,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { toTransportEvent } from "@chase-sets/event-core";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
+import type { ProductAssetSet } from "../../../support/runtime-support/product-assets";
 import { buildCatalogAdminCatalogItemProjectionHandlers } from "../../../features/catalog-items/read-model/admin-projection";
 import { buildDimensionProjectionHandlers } from "../../../features/dimensions/read-model/projection";
 
@@ -729,6 +730,40 @@ describe("Admin page projections", () => {
     const itemDetail = await getJson(`/api/catalog/items/${itemId}`);
     expect(itemDetail.response.status).toBe(200);
     expect(itemDetail.json.blueprint.name).toBe("New Blueprint");
+  });
+
+  it("counts a picture held only in an asset set when filtering items by picture", async () => {
+    const pictured = "cat_picture_in_asset_set";
+    const addressed = "cat_picture_address";
+    const bare = "cat_without_picture";
+    for (const itemId of [pictured, addressed, bare] as const) {
+      await sendCommand(services.items.commandHandler, `catalog.item-${itemId}`, {
+        type: "CreateCatalogItem",
+        itemId,
+        title: l10n(`Picture Filter ${itemId}`),
+        subtitle: null,
+        description: l10n("Picture filter proof"),
+      });
+    }
+    await sendCommand(services.items.commandHandler, `catalog.item-${pictured}`, {
+      type: "SetCatalogItemProductAssetSets",
+      productAssetSets: [
+        { kind: "product-image", sourceHash: "synthetic", variants: [] } as unknown as ProductAssetSet,
+      ],
+    });
+    await sendCommand(services.items.commandHandler, `catalog.item-${addressed}`, {
+      type: "SetCatalogItemImageUrls",
+      imageUrls: ["https://assets.example/detail.webp"],
+    });
+    await drainCatalogProjectionSubscriptions();
+
+    const listed = async (hasImages: string) => {
+      const { response, json } = await getJson(`/api/catalog/items?limit=10&offset=0&hasImages=${hasImages}`);
+      expect(response.status).toBe(200);
+      return json.items.map((item: { catalog_item_id: string }) => item.catalog_item_id).sort();
+    };
+    expect(await listed("true")).toEqual([addressed, pictured].sort());
+    expect(await listed("false")).toEqual([bare]);
   });
 
   it("rejects a stale source-history page rebuild and preserves the newer list and detail revision", async () => {

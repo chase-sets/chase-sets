@@ -56,6 +56,7 @@ import {
   type SyntheticDisplayIdentityFixture,
 } from "../seeding/synthetic-display-identity-queryable";
 import type { CatalogAssetStorage } from "../seeding/asset-storage";
+import * as promotionImageFallback from "./promotion-image-fallback";
 import { createPostgresPromotionTargetExclusion } from "./promotion-target-exclusion";
 import type { PromotionTargetExclusion } from "./promotion-target-exclusion";
 import type { PromotionTargetDiscovery } from "./promotion-target-discovery";
@@ -1206,6 +1207,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       plan: () => candidateState.promotionPlan!,
       item: () => item,
       itemEvents: () => itemEvents,
+      recordItem,
     };
   }
 
@@ -1595,6 +1597,84 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     expect(fixture.fetcher).toHaveBeenCalledTimes(2);
     expect(fixture.putObject).toHaveBeenCalledTimes(writes);
     await expect(fixture.apply()).resolves.toEqual(first);
+  });
+
+  // Items promoted before card backs were part of promotion hold a complete plan without one.
+  async function arrangeAppliedWithoutCardBack(...members: ReturnType<typeof member>[]) {
+    const fallback = vi.spyOn(promotionImageFallback, "promotionImageFallbackCommand").mockReturnValue(null);
+    const fixture = await arrange(members);
+    fixture.fetcher.mockRejectedValueOnce(new Error("synthetic transport failure"));
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+    fallback.mockRestore();
+    expect(fixture.item()).toMatchObject({ imageFallback: null, productAssetSets: [] });
+    return fixture;
+  }
+
+  it("sets an already-applied candidate's missing card back when its source has no picture", async () => {
+    const fixture = await arrangeAppliedWithoutCardBack(member("scryfall", "magic-card-print", ""));
+    const plan = fixture.plan();
+    const before = fixture.itemEvents().length;
+
+    const outcome = await fixture.apply("job_synthetic_card_back");
+    expect(outcome).toMatchObject({ status: "promoted" });
+    expect(outcome).not.toHaveProperty("diagnosticCode");
+    expect(
+      fixture
+        .itemEvents()
+        .slice(before)
+        .map(({ type }) => type),
+    ).toEqual(["catalog.catalog-item.image-fallback-set"]);
+    expect(fixture.item().imageFallback).toMatchObject({ alt: "Magic: The Gathering card back", usage: "permanent" });
+    expect(fixture.plan()).toEqual(plan);
+    expect(fixture.putObject).not.toHaveBeenCalled();
+
+    await expect(fixture.apply("job_synthetic_card_back_later")).resolves.toMatchObject({
+      status: "skipped-not-eligible",
+    });
+    expect(fixture.itemEvents()).toHaveLength(before + 1);
+  });
+
+  it("sets a missing card back for a game whose pictures promotion does not backfill", async () => {
+    const fixture = await arrangeAppliedWithoutCardBack(member("scrydex", "lorcana-card-print", ""));
+    await expect(fixture.apply("job_synthetic_card_back")).resolves.toMatchObject({ status: "promoted" });
+    expect(fixture.item().imageFallback).not.toBeNull();
+  });
+
+  it("fills a missing picture and card back together", async () => {
+    const fixture = await arrangeAppliedWithoutCardBack(member("scryfall", "magic-card-print"));
+    const before = fixture.itemEvents().length;
+    await expect(fixture.apply("job_synthetic_both")).resolves.toMatchObject({ status: "promoted" });
+    expect(
+      fixture
+        .itemEvents()
+        .slice(before)
+        .map(({ type }) => type),
+    ).toEqual([
+      "catalog.catalog-item.image-urls-set",
+      "catalog.catalog-item.product-asset-sets-set",
+      "catalog.catalog-item.image-fallback-set",
+    ]);
+  });
+
+  it("sets the card back and reports the picture that still could not be downloaded", async () => {
+    const fixture = await arrangeAppliedWithoutCardBack(member("scryfall", "magic-card-print"));
+    fixture.fetcher.mockRejectedValueOnce(new Error("synthetic transport failure"));
+    await expect(fixture.apply("job_synthetic_card_back")).resolves.toMatchObject({
+      status: "promoted",
+      diagnosticCode: "asset-processing-failed",
+    });
+    expect(fixture.item()).toMatchObject({ productAssetSets: [], imageFallback: { usage: "permanent" } });
+  });
+
+  it("does not restore a card back an operator cleared", async () => {
+    const fixture = await arrange([member("scryfall", "magic-card-print", "")]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+    fixture.recordItem(decideCatalogItem(fixture.item(), { type: "ClearCatalogItemImageFallback" }));
+    const before = fixture.itemEvents().length;
+
+    await expect(fixture.apply("job_synthetic_card_back")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+    expect(fixture.item().imageFallback).toBeNull();
+    expect(fixture.itemEvents()).toHaveLength(before);
   });
 
   it("skips an applied Lorcana candidate with no Item picture without reading its member", async () => {
