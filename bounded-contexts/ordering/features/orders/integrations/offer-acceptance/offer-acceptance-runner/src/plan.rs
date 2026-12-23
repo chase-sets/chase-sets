@@ -69,7 +69,9 @@ impl Offer {
             schedule: untrimmed(member("termsScheduleId"))?,
             agreement: untrimmed(member("termsAgreementId"))?,
             resolved_at: untrimmed(member("termsResolvedAt"))?,
-            destination: address::normalize(member("shippingDestinationSnapshot").unwrap_or(&Value::Null))?,
+            destination: address::normalize(
+                member("shippingDestinationSnapshot").unwrap_or(&Value::Null),
+            )?,
             evidence: member("listingEvidenceSnapshot").cloned().into(),
         })
     }
@@ -140,7 +142,11 @@ impl Listing {
         };
         let optional = |name: &str| match present(row.get(name)) {
             None => Ok(None),
-            Some(value) => value.as_str().map(str::to_owned).map(Some).ok_or(Stop::Shape),
+            Some(value) => value
+                .as_str()
+                .map(str::to_owned)
+                .map(Some)
+                .ok_or(Stop::Shape),
         };
         Ok(Self {
             seller: text(row, "sellerAccountId")?,
@@ -154,7 +160,9 @@ impl Listing {
             measure: row.get("productMeasureSnapshot").cloned().into(),
             graded: row.get("gradedCard").cloned().into(),
             origin: row.get("shipFromAddress").cloned().into(),
-            allowance_bps: bps(row.get("shippingAllowancePercentageBps").ok_or(Stop::Shape)?)?,
+            allowance_bps: bps(row
+                .get("shippingAllowancePercentageBps")
+                .ok_or(Stop::Shape)?)?,
             available: count("availableQuantity")?
                 .filter(|available| *available > 0)
                 .ok_or(Stop::Poison)?,

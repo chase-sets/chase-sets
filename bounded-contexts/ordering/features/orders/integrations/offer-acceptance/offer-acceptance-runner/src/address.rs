@@ -120,8 +120,10 @@ mod tests {
             assert_eq!(verified(unknown), Ok(Value::Null));
         }
         assert_eq!(
-            verified(json!({"status": "verified", "source": " ", "buyerDecision": "other",
-                "suggestedAddress": null, "messages": [" ", 4]})),
+            verified(
+                json!({"status": "verified", "source": " ", "buyerDecision": "other",
+                "suggestedAddress": null, "messages": [" ", 4]})
+            ),
             Ok(json!({"status": "verified", "source": "unknown",
                 "checkedAt": "1970-01-01T00:00:00.000Z"}))
         );

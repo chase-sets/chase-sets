@@ -64,7 +64,8 @@ const BATCH_SQL: &str = "SELECT jsonb_build_object(
 
 /// `hasAcceptedOfferSupplyInputs`. A later item event can advance its version
 /// while the hold stream is blocked.
-const SUPPLY_SQL: &str = "SELECT EXISTS (SELECT 1 FROM ordering_market_listing_inputs WHERE listing_id = $1)
+const SUPPLY_SQL: &str =
+    "SELECT EXISTS (SELECT 1 FROM ordering_market_listing_inputs WHERE listing_id = $1)
         AND EXISTS (
           SELECT 1 FROM ordering_inventory_item_inputs
           WHERE item_id = $2 AND ($3::bigint IS NULL OR last_stream_version >= $3::bigint)
@@ -406,7 +407,10 @@ async fn usage(handler: &mut Handler<'_>, offer: &Offer, terms: &Terms) -> Resul
 async fn claim(handler: &mut Handler<'_>, group: &Group, minted: &[Ids]) -> Result<(), Error> {
     let mut sellers: Vec<(&str, Vec<&str>)> = Vec::new();
     for (draft, ids) in group.drafts.iter().zip(minted) {
-        match sellers.iter_mut().find(|(seller, _)| *seller == draft.seller) {
+        match sellers
+            .iter_mut()
+            .find(|(seller, _)| *seller == draft.seller)
+        {
             Some((_, orders)) => orders.push(&ids.order),
             None => sellers.push((&draft.seller, vec![&ids.order])),
         }

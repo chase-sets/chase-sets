@@ -187,31 +187,151 @@ fn the_rules_are_the_incumbent_text() {
     let policies = include_str!("../../../../domain/policies.ts");
     let capacity = include_str!("../../../../api/order-capacity.ts");
     let pins = [
-        (index, "const acceptedOfferInputWaitMs", "\nfunction createPaymentCaptureDispatchError", 0xe9c8_88c9_e40b_f19b),
-        (index, "\"marketplace.ordering-marketplace-offer-acceptance\": () =>", "params.context,\n                );\n", 0x8267_a097_4616_7c89),
-        (include_str!("../../../supply/supply-projection.ts"), "    \"marketplace.offer.accepted\": async (", "    \"marketplace.seller-order-capacity.set\": async (", 0x49ba_930b_40fc_b09f),
-        (supply, "function normalizeVersionSelection", "\n}\n", 0xf6b1_11e9_f374_6a5f),
-        (supply, "export async function getOrderingSupplyCandidateByListingId", "\nfunction availableFeeLocks", 0x5b1b_771d_43dc_9add),
-        (supply, "function productMeasureFromUnknown", "\nexport ", 0xead2_30c7_19d9_d752),
-        (supply, "export async function listAcceptedOfferBatchInputs", "\n}\n", 0xa2e4_04cb_d6d5_aeb4),
-        (include_str!("../../../../read-model/queries.ts"), "export async function hasOrderForSource", "\n}\n", 0x3d21_d61b_d88c_2669),
-        (include_str!("../../../../api/purchase-limits.ts"), "", "\nexport async function assertPlanPurchaseLimits", 0x917a_fd27_c67b_afd3),
-        (capacity, "export async function loadSellerOrderCapacityCap", "\n}\n", 0xea87_71b7_ffd1_4346),
-        (capacity, "export async function claimSellerOrderCapacity", "\n}\n", 0xd1b7_c9a3_aa56_16d3),
-        (runtime, "const zeroTaxQuoteResolver", "\n};\n", 0xca19_ac4d_869c_08d5),
-        (runtime, "function planShippingAllowanceBps", "\n}\n", 0x70ee_a93c_6cbe_d4ba),
-        (runtime, "function quotePlan", "\nasync function buildDemandOptions", 0x6939_b576_79a2_1b41),
-        (runtime, "  const createOrdersFromPlan = async (", "  return {\n    evidenceWindowSources", 0x1c90_3d37_fe6d_4912),
-        (policies, "", "const orderPaymentDeadlines", 0x7c13_cc6c_c193_e5ee),
-        (policies, "export const defaultShippingQuotePolicy", "", 0xcf4b_4f02_fe70_93b1),
+        (
+            index,
+            "const acceptedOfferInputWaitMs",
+            "\nfunction createPaymentCaptureDispatchError",
+            0xe9c8_88c9_e40b_f19b,
+        ),
+        (
+            index,
+            "\"marketplace.ordering-marketplace-offer-acceptance\": () =>",
+            "params.context,\n                );\n",
+            0x8267_a097_4616_7c89,
+        ),
+        (
+            include_str!("../../../supply/supply-projection.ts"),
+            "    \"marketplace.offer.accepted\": async (",
+            "    \"marketplace.seller-order-capacity.set\": async (",
+            0x49ba_930b_40fc_b09f,
+        ),
+        (
+            supply,
+            "function normalizeVersionSelection",
+            "\n}\n",
+            0xf6b1_11e9_f374_6a5f,
+        ),
+        (
+            supply,
+            "export async function getOrderingSupplyCandidateByListingId",
+            "\nfunction availableFeeLocks",
+            0x5b1b_771d_43dc_9add,
+        ),
+        (
+            supply,
+            "function productMeasureFromUnknown",
+            "\nexport ",
+            0xead2_30c7_19d9_d752,
+        ),
+        (
+            supply,
+            "export async function listAcceptedOfferBatchInputs",
+            "\n}\n",
+            0xa2e4_04cb_d6d5_aeb4,
+        ),
+        (
+            include_str!("../../../../read-model/queries.ts"),
+            "export async function hasOrderForSource",
+            "\n}\n",
+            0x3d21_d61b_d88c_2669,
+        ),
+        (
+            include_str!("../../../../api/purchase-limits.ts"),
+            "",
+            "\nexport async function assertPlanPurchaseLimits",
+            0x917a_fd27_c67b_afd3,
+        ),
+        (
+            capacity,
+            "export async function loadSellerOrderCapacityCap",
+            "\n}\n",
+            0xea87_71b7_ffd1_4346,
+        ),
+        (
+            capacity,
+            "export async function claimSellerOrderCapacity",
+            "\n}\n",
+            0xd1b7_c9a3_aa56_16d3,
+        ),
+        (
+            runtime,
+            "const zeroTaxQuoteResolver",
+            "\n};\n",
+            0xca19_ac4d_869c_08d5,
+        ),
+        (
+            runtime,
+            "function planShippingAllowanceBps",
+            "\n}\n",
+            0x70ee_a93c_6cbe_d4ba,
+        ),
+        (
+            runtime,
+            "function quotePlan",
+            "\nasync function buildDemandOptions",
+            0x6939_b576_79a2_1b41,
+        ),
+        (
+            runtime,
+            "  const createOrdersFromPlan = async (",
+            "  return {\n    evidenceWindowSources",
+            0x1c90_3d37_fe6d_4912,
+        ),
+        (
+            policies,
+            "",
+            "const orderPaymentDeadlines",
+            0x7c13_cc6c_c193_e5ee,
+        ),
+        (
+            policies,
+            "export const defaultShippingQuotePolicy",
+            "",
+            0xcf4b_4f02_fe70_93b1,
+        ),
         (common, "", "", 0x75fd_8fd1_6c9d_d4ac),
-        (domain, "function normalizeOrderLines", "\nfunction updateReservationRequest", 0xfa2d_2590_d119_9bc6),
-        (domain, "    case \"CreateOrder\": {", "    case \"RecordReservationConfirmed\": {", 0x74d4_5c25_541c_e5b1),
-        (include_str!("../../../../domain/shipping-rates.ts"), "", "", 0xf03d_d7f0_d0ec_6cb1),
-        (include_str!("../../../../../postage-policies/read-model/queries.ts"), "export async function getActivePostagePolicy", "\n}\n", 0x7119_58fa_dc41_423d),
-        (include_str!("../../../../../postage-policies/api/runtime.ts"), "export async function getActivePolicy", "\n}\n", 0xaa9d_6afb_7194_a4b9),
-        (include_str!("../../../../../../../../contracts/primitives/money.ts"), "", "", 0xb2c7_50b5_4777_6ecb),
-        (include_str!("../../../../../../../../contracts/primitives/address-snapshot.ts"), "", "", 0xac8a_4792_f8c6_b977),
+        (
+            domain,
+            "function normalizeOrderLines",
+            "\nfunction updateReservationRequest",
+            0xfa2d_2590_d119_9bc6,
+        ),
+        (
+            domain,
+            "    case \"CreateOrder\": {",
+            "    case \"RecordReservationConfirmed\": {",
+            0x74d4_5c25_541c_e5b1,
+        ),
+        (
+            include_str!("../../../../domain/shipping-rates.ts"),
+            "",
+            "",
+            0xf03d_d7f0_d0ec_6cb1,
+        ),
+        (
+            include_str!("../../../../../postage-policies/read-model/queries.ts"),
+            "export async function getActivePostagePolicy",
+            "\n}\n",
+            0x7119_58fa_dc41_423d,
+        ),
+        (
+            include_str!("../../../../../postage-policies/api/runtime.ts"),
+            "export async function getActivePolicy",
+            "\n}\n",
+            0xaa9d_6afb_7194_a4b9,
+        ),
+        (
+            include_str!("../../../../../../../../contracts/primitives/money.ts"),
+            "",
+            "",
+            0xb2c7_50b5_4777_6ecb,
+        ),
+        (
+            include_str!("../../../../../../../../contracts/primitives/address-snapshot.ts"),
+            "",
+            "",
+            0xac8a_4792_f8c6_b977,
+        ),
     ];
     let changed: Vec<_> = pins
         .iter()
@@ -338,7 +458,11 @@ fn the_offer_is_priced_as_it_was_accepted() {
             .as_object()
             .unwrap(),
     );
-    let share = price(&share.unwrap(), &listing(json!({})).unwrap(), Usage::default());
+    let share = price(
+        &share.unwrap(),
+        &listing(json!({})).unwrap(),
+        Usage::default(),
+    );
     assert_eq!(share.unwrap().allowance_bps, 500);
     // The cap decides the fee once the share passes it.
     let capped = json!({"marketplaceSalesFeeCapAmount": "0.20",
@@ -442,7 +566,8 @@ fn options_are_sorted_as_the_incumbent_sorts_them() {
 #[test]
 fn a_graded_card_needs_its_company_and_grade() {
     let graded = |card: Value| {
-        priced(json!({}), json!({"gradedCard": card})).map(|line| line.described["gradedCard"].clone())
+        priced(json!({}), json!({"gradedCard": card}))
+            .map(|line| line.described["gradedCard"].clone())
     };
     assert_eq!(
         graded(json!({"gradingCompany": " PSA ", "grade": 10, "certificationNumber": " 1 "})),

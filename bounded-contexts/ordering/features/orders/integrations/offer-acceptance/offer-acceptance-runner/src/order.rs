@@ -119,12 +119,7 @@ fn shared(lines: &[Priced], of: fn(&Priced) -> Option<&str>) -> Option<&str> {
 
 /// The payloads of `ordering.order.created` and
 /// `ordering.order.line-item-amounts-published`.
-pub fn events(
-    group: &Group,
-    draft: &Draft,
-    ids: &Ids,
-    terms: &Terms,
-) -> Result<[Value; 2], Stop> {
+pub fn events(group: &Group, draft: &Draft, ids: &Ids, terms: &Terms) -> Result<[Value; 2], Stop> {
     let lines = &draft.lines;
     if ids.parts.len() != lines.len() {
         return Err(Stop::Shape);
