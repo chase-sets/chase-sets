@@ -164,16 +164,18 @@ fn ids(accounts: &[&str]) -> Vec<String> {
 
 #[test]
 fn a_cluster_is_flagged_for_each_new_set_of_accounts_and_cleared_once() {
-    let flag = |state: &Linkage, accounts: &[&str]| {
-        state.flag("h", "shared-address", &ids(accounts))
-    };
+    let flag =
+        |state: &Linkage, accounts: &[&str]| state.flag("h", "shared-address", &ids(accounts));
     let kind = |name: &str| format!("settlement.account-linkage.{name}");
     let new = linkage(&[]).unwrap();
     // Trimmed, each once, in the order of their UTF-16 code units.
     let events = flag(&new, &["\u{ff61}", " acc_2", "\u{1f600}", "acc_2", "acc_1"]).unwrap();
     let sorted = flagged(json!(["acc_1", "acc_2", "\u{1f600}", "\u{ff61}"]));
     assert_eq!(events.len(), 1);
-    assert_eq!((events[0].0.to_owned(), &events[0].1), (kind("flagged"), &sorted));
+    assert_eq!(
+        (events[0].0.to_owned(), &events[0].1),
+        (kind("flagged"), &sorted)
+    );
     assert_eq!(new.clear("h"), Ok(vec![]));
 
     let pair = flagged(json!(["acc_1", "acc_2"]));
@@ -182,7 +184,10 @@ fn a_cluster_is_flagged_for_each_new_set_of_accounts_and_cleared_once() {
     assert_eq!(flag(&up, &["acc_1", "acc_3"]).unwrap().len(), 1);
     let events = up.clear("h").unwrap();
     assert_eq!(events.len(), 1);
-    assert_eq!((events[0].0.to_owned(), &events[0].1), (kind("cleared"), &pair));
+    assert_eq!(
+        (events[0].0.to_owned(), &events[0].1),
+        (kind("cleared"), &pair)
+    );
 
     let down = linkage(&[("flagged", pair.clone()), ("cleared", pair)]).unwrap();
     assert_eq!(down.clear("h"), Ok(vec![]));
@@ -193,8 +198,15 @@ fn a_cluster_is_flagged_for_each_new_set_of_accounts_and_cleared_once() {
 fn a_linkage_the_incumbent_refuses_is_refused() {
     let pair = ids(&["acc_1", "acc_2"]);
     let new = linkage(&[]).unwrap();
-    for accounts in [&["acc_1"][..], &["acc_1", " acc_1"], &["acc_1", "acc_2", " "]] {
-        assert_eq!(new.flag("h", "shared-address", &ids(accounts)), Err(Stop::Poison));
+    for accounts in [
+        &["acc_1"][..],
+        &["acc_1", " acc_1"],
+        &["acc_1", "acc_2", " "],
+    ] {
+        assert_eq!(
+            new.flag("h", "shared-address", &ids(accounts)),
+            Err(Stop::Poison)
+        );
     }
     let up = linkage(&[("flagged", flagged(json!(["acc_1", "acc_2"])))]).unwrap();
     assert_eq!(up.flag("h", "shared-instrument", &pair), Err(Stop::Poison));
@@ -203,7 +215,10 @@ fn a_linkage_the_incumbent_refuses_is_refused() {
     for (kind, payload) in [
         ("flagged", flagged(json!("acc_1"))),
         ("flagged", flagged(json!(["acc_1", 2]))),
-        ("flagged", json!({ "clusterHash": "h", "signalKind": "other", "accountIds": [] })),
+        (
+            "flagged",
+            json!({ "clusterHash": "h", "signalKind": "other", "accountIds": [] }),
+        ),
         ("cleared", json!({})),
         ("renamed", flagged(json!(["acc_1", "acc_2"]))),
     ] {
@@ -278,9 +293,28 @@ fn the_linkage_statements_are_the_incumbent_text() {
     let [instrument, address, neither] = BRANCHES;
     for (rules, eligible) in [
         (LAUNCH, format!("{instrument}\nUNION ALL\n{address}")),
-        (Rules { address: false, ..LAUNCH }, instrument.into()),
-        (Rules { instrument: false, ..LAUNCH }, address.into()),
-        (Rules { instrument: false, address: false, ..LAUNCH }, neither.into()),
+        (
+            Rules {
+                address: false,
+                ..LAUNCH
+            },
+            instrument.into(),
+        ),
+        (
+            Rules {
+                instrument: false,
+                ..LAUNCH
+            },
+            address.into(),
+        ),
+        (
+            Rules {
+                instrument: false,
+                address: false,
+                ..LAUNCH
+            },
+            neither.into(),
+        ),
     ] {
         has(&listing(rules).replace(&eligible, "${eligibleSql}"));
     }
@@ -344,75 +378,60 @@ fn the_rules_are_the_incumbent_text() {
             LINKAGE_TS,
             "export const initialAccountLinkageState",
             "\n};\n",
-            0,
+            0x00ac_7f7b_79ab_6244,
         ),
-        (
-            LINKAGE_TS,
-            "export const decideAccountLinkage",
-            "\n};\n",
-            0,
-        ),
-        (
-            LINKAGE_TS,
-            "export const evolveAccountLinkage",
-            "\n};\n",
-            0,
-        ),
-        (LINKAGE_TS, "function assertSameCluster(", "\n}\n", 0),
-        (LINKAGE_TS, "function sameAccountSet(", "\n}\n", 0),
+        (LINKAGE_TS, "export const decideAccountLinkage", "\n};\n", 0xbe0d_9a7b_e9b4_0b57),
+        (LINKAGE_TS, "export const evolveAccountLinkage", "\n};\n", 0x844d_4866_0097_bb3e),
+        (LINKAGE_TS, "function assertSameCluster(", "\n}\n", 0x138a_83f4_9917_786e),
+        (LINKAGE_TS, "function sameAccountSet(", "\n}\n", 0x069d_47a1_c5c4_fd94),
         (
             LINKAGE_TS,
             "export function accountLinkageStreamId(",
             "\n}\n",
-            0,
+            0x6f6b_8030_7b42_b130,
         ),
         (
             LINKAGE_POLICY_TS,
             "export const ACCOUNT_LINKAGE_FLAG_LAUNCH_POLICY_VALUE",
             "\n};\n",
-            0,
+            0xa2e2_a8b0_8ccf_d4a4,
         ),
-        (
-            LINKAGE_POLICY_TS,
-            "const MIN_CLUSTER_SIZE",
-            "\n});\n",
-            0,
-        ),
+        (LINKAGE_POLICY_TS, "const MIN_CLUSTER_SIZE", "\n});\n", 0xf495_359a_9717_837e),
         (
             LINKAGE_FACTS_TS,
             "export const accountLinkageFactTypes",
             "\n} as const;\n",
-            0,
+            0xc1ea_0e6f_cea8_66ef,
         ),
         (
             LINKAGE_FACTS_TS,
             "export function normalizeAccountLinkageClusterHash(",
             "\nexport function normalizeAccountLinkageClearedPayload(",
-            0,
+            0x9cbc_35af_b21d_ef78,
         ),
         (
             LINKAGE_RUNTIME_TS,
             "const ACCOUNT_LINKAGE_SYSTEM_CONTEXT",
             "\nconst MAX_CONCURRENCY_RETRIES",
-            0,
+            0x1c86_a197_631a_998d,
         ),
         (
             LINKAGE_RUNTIME_TS,
             "  async function resolvePolicy(",
             "\n  }\n",
-            0,
+            0x7c64_e196_6db0_1411,
         ),
         (
             LINKAGE_RUNTIME_TS,
             "    runAccountLinkageCloser: async",
             "\n    },\n",
-            0,
+            0xf5d7_7268_ebdf_d67e,
         ),
         (
             JOBS_TS,
             "        \"settlement.account-linkage-closer\",",
             "\n      ),\n",
-            0,
+            0x33e5_8751_dc22_400d,
         ),
         (
             JOBS_TS,

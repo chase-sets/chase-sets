@@ -191,7 +191,7 @@ const events = (db: PgQueryable) =>
     db,
     `SELECT stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,
         (CASE WHEN performed_by_user_id<>'usr_identity_system' THEN payload
-          ELSE payload-'releasedAt'-'availableAt'-'enteredAt'-'recoveredAt' END)::text AS payload,metadata::text AS metadata,
+          ELSE payload-'releasedAt'-'availableAt'-'recoveredAt' END)::text AS payload,metadata::text AS metadata,
         performed_by_user_id,for_account_id,trace_id,span_id,parent_span_id,trace_state,
         event_id ~ '^evt_(seed_\\d+|moved_\\d+|[0-9A-HJKMNP-TV-Z]{26})$' AS minted,occurred_at=recorded_at AS one_time,
         performed_by_user_id<>'usr_identity_system' OR (stamp ~ '^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$'
@@ -602,7 +602,16 @@ it.skipIf(!config)(
       await withProbe(config, passwords, async (probe) => {
         // The native sweep and the incumbent's over the same facts.
         const both = async (tag: string, job: Job) => {
+          const [before] = await all(native, "SELECT COALESCE(max(global_position),0)::text AS at FROM event_store_events");
           const receipt = await probe(job);
+          // One pass gives everything it appends the same time.
+          const stamps = await all(
+            native,
+            `SELECT DISTINCT COALESCE(payload->>'releasedAt',payload->>'availableAt',payload->>'recoveredAt') AS stamp
+              FROM event_store_events WHERE global_position>$1::text::bigint`,
+            [before?.at],
+          );
+          expect(stamps.length).toBeLessThanOrEqual(1);
           note(tag, [receipt, await ts(job), await news()].join(" | "));
           await parity();
         };
@@ -1035,12 +1044,15 @@ it.skipIf(!config)(
         await close("o-flagged");
         const hashOf = async (db: PgQueryable, key: string) =>
           String(
-            (await all(db, "SELECT cluster_hash FROM settlement_account_linkage_clusters WHERE cluster_key=$1", [key]))[0]
-              ?.cluster_hash,
+            (
+              await all(db, "SELECT cluster_hash FROM settlement_account_linkage_clusters WHERE cluster_key=$1", [key])
+            )[0]?.cluster_hash,
           );
         for (const db of [native, inc]) {
           const services = settlementModule.createServices(createProjectionAwarePool(db), {});
-          expect(await services.accountLinkage.clearAccountLinkage(await hashOf(db, "k_operator"), context)).toBe("cleared");
+          expect(await services.accountLinkage.clearAccountLinkage(await hashOf(db, "k_operator"), context)).toBe(
+            "cleared",
+          );
         }
         await close("o-operator-cleared");
         // The stream moves between the closer's read and its append. The native
@@ -1075,7 +1087,9 @@ it.skipIf(!config)(
         const marked = await clusters(inc);
         expect(marked.filter((cluster) => cluster.cluster_key === "p_padded")).toMatchObject([{ flagged: true }]);
         expect(await clusters(native)).toEqual(marked.filter((cluster) => cluster.cluster_key !== "p_padded"));
-        await onBoth("UPDATE settlement_account_instrument_risk_sources SET account_id='acc_3' WHERE account_id=' acc_1'");
+        await onBoth(
+          "UPDATE settlement_account_instrument_risk_sources SET account_id='acc_3' WHERE account_id=' acc_1'",
+        );
         await close("p-mended");
         await unshared();
         await close("p-unshared");
