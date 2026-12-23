@@ -2509,9 +2509,7 @@ fn StagedStatus<'a>(t: ChannelsMsg, id: &'a str, status: &'a crate::api::SellerS
             .href()
                 + "#channel-connection",
         ),
-        "sign-in" | "review-staged" => {
-            (t.manual_sync_held_signed_out_action(), status.recovery_url.clone().unwrap_or_default())
-        }
+        "sign-in" | "review-staged" => (t.manual_sync_held_signed_out_action(), status.recovery_url.clone().unwrap_or_default()),
         "review-listings" => (t.manual_sync_held_too_many_listings_action(), url::SellerListings::default().href()),
         _ => ("", String::new()),
     };
