@@ -1208,6 +1208,18 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       item: () => item,
       itemEvents: () => itemEvents,
       recordItem,
+      forgetPlannedBlueprintKey() {
+        const recorded = streams.get(candidateStream)!.map((event) => {
+          const data = structuredClone(event.data) as { plan?: { catalogMapping: Record<string, unknown> } };
+          if (data.plan) delete data.plan.catalogMapping.blueprintKey;
+          return { ...event, data };
+        });
+        streams.set(candidateStream, recorded);
+        candidateState = (recorded as unknown as readonly CatalogMergeCandidateEvent[]).reduce(
+          evolveCatalogMergeCandidate,
+          initialCatalogMergeCandidateState,
+        );
+      },
     };
   }
 
@@ -1600,12 +1612,14 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
   });
 
   // Items promoted before card backs were part of promotion hold a complete plan without one.
+  // Such a plan does not record its Blueprint key either.
   async function arrangeAppliedWithoutCardBack(...members: ReturnType<typeof member>[]) {
     const fallback = vi.spyOn(promotionImageFallback, "promotionImageFallbackCommand").mockReturnValue(null);
     const fixture = await arrange(members);
     fixture.fetcher.mockRejectedValueOnce(new Error("synthetic transport failure"));
     await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
     fallback.mockRestore();
+    fixture.forgetPlannedBlueprintKey();
     expect(fixture.item()).toMatchObject({ imageFallback: null, productAssetSets: [] });
     return fixture;
   }
@@ -1637,7 +1651,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
   it("sets a missing card back for a game whose pictures promotion does not backfill", async () => {
     const fixture = await arrangeAppliedWithoutCardBack(member("scrydex", "lorcana-card-print", ""));
     await expect(fixture.apply("job_synthetic_card_back")).resolves.toMatchObject({ status: "promoted" });
-    expect(fixture.item().imageFallback).not.toBeNull();
+    expect(fixture.item().imageFallback).toMatchObject({ alt: "Disney Lorcana card back" });
   });
 
   it("fills a missing picture and card back together", async () => {

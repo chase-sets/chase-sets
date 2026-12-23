@@ -890,11 +890,19 @@ async function backfillAppliedCandidatePictures(
     !plan.assetPlan?.productAssetSets &&
     snapshot.membership.some(({ providerKey }) => canSupplyCatalogOwnedPromotionImage(providerKey)) &&
     profiles.some((profile) => isCatalogOwnedPromotionImageKind(profile.normalizedObservationMapping.kind));
+  // Plans made before card backs existed did not record the Blueprint key; their profiles had to agree on it.
+  const { blueprintKey } = plan.catalogMapping;
+  const blueprintKeys = new Set(
+    typeof blueprintKey === "string"
+      ? [blueprintKey]
+      : profiles.map((profile) => profile.catalogFieldMapping.blueprintKey),
+  );
+  const [cardBackBlueprint] = blueprintKeys;
   // Promotion leaves a linked Item's own presentation alone, so this does too.
   const fallback =
-    plan.mode === "link-existing" || !profiles[0]
+    plan.mode === "link-existing" || !cardBackBlueprint || blueprintKeys.size !== 1
       ? null
-      : promotionImageFallbackCommand(profiles[0].catalogFieldMapping.blueprintKey, snapshot.identity.languageCode);
+      : promotionImageFallbackCommand(cardBackBlueprint, snapshot.identity.languageCode);
   if (!canSupplyPicture && !fallback) return null;
 
   const streamId = `catalog.item-${plan.catalogItemId}`;
