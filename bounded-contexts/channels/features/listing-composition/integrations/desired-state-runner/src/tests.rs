@@ -138,7 +138,7 @@ fn a_fact_asks_for_what_its_handler_does() {
         "itemId": "itm_2", "holdId": "hld_1", "connectionId": "con_1", "runId": "clr_1",
     });
     let seen = |kind: &str| work(&fact(kind, ids.clone()));
-    for kind in &MARKETPLACE_EVENT_TYPES[..7] {
+    for kind in &MARKETPLACE_EVENT_TYPES[..8] {
         let named = if *kind == "marketplace.listing.created" {
             "lst_named"
         } else {
@@ -146,7 +146,7 @@ fn a_fact_asks_for_what_its_handler_does() {
         };
         assert_eq!(seen(kind), Ok(Work::Listing(named.into())), "{kind}");
     }
-    for kind in &MARKETPLACE_EVENT_TYPES[7..] {
+    for kind in &MARKETPLACE_EVENT_TYPES[8..] {
         assert_eq!(seen(kind), Ok(Work::Account("acc_1".into())), "{kind}");
     }
     for kind in CATALOG_EVENT_TYPES {
@@ -1181,7 +1181,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "reactions.ts",
             REACTIONS,
-            "2282058aecfd0cea3fc3cc04558df00938c8c66ad91a4af2781ef67cc2ac3fd5",
+            "047c3c7f6e97af7dc8b1bfcabcc470ec170143f6cff5c6174a9484ddd80c1660",
         ),
         (
             "listing-publication-application.ts",

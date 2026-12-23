@@ -29,13 +29,14 @@ pub const CATALOG_KEY: &str = "channel-listing-desired-state-reaction:catalog:v1
 pub const INVENTORY_KEY: &str = "channel-listing-desired-state-reaction:inventory:v2";
 pub const CHANNELS_KEY: &str = "channel-listing-desired-state-reaction:channels:v1";
 
-pub const MARKETPLACE_EVENT_TYPES: [&str; 9] = [
+pub const MARKETPLACE_EVENT_TYPES: [&str; 10] = [
     "marketplace.listing.created",
     "marketplace.listing.price-updated",
     "marketplace.listing.quantity-cap-updated",
     "marketplace.listing.published",
     "marketplace.listing.paused",
     "marketplace.listing.auto-unlisted",
+    "marketplace.listing.operator-unlisted",
     "marketplace.listing.withdrawn",
     "marketplace.seller-listing-availability.enabled",
     "marketplace.seller-listing-availability.disabled",

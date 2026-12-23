@@ -1089,6 +1089,7 @@ it.skipIf(!config)(
         await marketplace("l-a", "withdrawn");
         await marketplace("ignored", "created", { listingId: "l-a" });
         await marketplace("unknown", "auto-unlisted");
+        await marketplace("l-a", "operator-unlisted");
         await availability("enabled");
         await availability("enabled", 7);
         await catalog("catalog-unknown", "external-product-reference-linked");

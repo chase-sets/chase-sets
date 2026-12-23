@@ -8,8 +8,10 @@ Inventory (62, version 2) and Channels (63), all under the group lease
 `projection-group:channels.channel-listing-desired-state-reaction` on the shared
 runner's `run_group_fenced`, `recover_group_fenced` and `retry_group_fenced`. Its
 settings are checked against the worker graph and `context.json`, and the
-incumbent's statements and decisions are pinned. This crate has no grant,
-readiness, session or serving change.
+incumbent's statements and decisions are pinned. The native host registers the
+group as `desired-state`, off unless a worker selects it, and serves it only with
+the commit wake decision for Channels. This crate has no grant, readiness,
+session or serving change.
 
 A fact that can change what a seller's channel should show either composes the
 listing on each of the seller's connections, or enqueues a reconciliation run of

@@ -1,0 +1,17 @@
+{
+  "dir": "bounded-contexts/channels/features/listing-composition/integrations/desired-state-runner",
+  "holds": "Binds Channels' listing desired-state reaction to the shared runner, which composes listings, appends their links' and reconciliation runs' events and queues outbound operations, and reads the shared Fact.",
+  "manifest": "728b4c41d87388ba1136d7068070278bd2b627d673fc1a9cb6c3709a96afdd95",
+  "consumers": {
+    "examples/channel_desired_state_runner_parity.rs": "9af18678b1c5c574d450e27e4da6b0e8720502e8a8e642951095c122b7282a65",
+    "src/compose.rs": "8afbfac4b7201c37e6125d67f8c3a28ead9de3e86c5fbdd769300c7b29faa713",
+    "src/lib.rs": "8c57d3f3765c69ebd2fe4fbd143d031070428db0675f49a24dd0b7fab30c7a5c",
+    "src/link.rs": "99af889404c0464c3b3976b3afa849ae9f8d16606dea329260b95be877f91061",
+    "src/outbound.rs": "87c18dfbce6b178178c265f5f6921c36658c9a9d96e3595e6e44ea122d675eeb",
+    "src/policy.rs": "021e5ec69cc6885972e2c325f7991f693a0d22f4b5a9a91e90430e4a2942f47d",
+    "src/postgres.rs": "953a28ba860bcc835582216da60df4445304fbbd93d0aed6b7c6eed6bfb1d290",
+    "src/run.rs": "0b4725b01b6687b650e95d5c915165527f79980fce32e93f6e9d5960b5c8dd60",
+    "src/shape.rs": "8ad2c6b7af644ca7ab252d3f55087e202c8558cde36c105db635b09102560c88",
+    "src/tests.rs": "9183bb31f641f584974b82c61038ffe93267a8c518d8079e18c84a0c22269b62"
+  }
+}
