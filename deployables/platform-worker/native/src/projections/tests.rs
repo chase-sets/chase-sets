@@ -2799,7 +2799,7 @@ fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
         }
         let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
         let (group, key) = rest.rsplit_once('_')?;
-        if !["CATALOG", "DISCOVERY", "CONTROL", "MARKETPLACE"].contains(&group) {
+        if !["CATALOG", "DISCOVERY", "CONTROL", "MARKETPLACE", "SETTLEMENT"].contains(&group) {
             return None;
         }
         let name = group.to_ascii_lowercase();
@@ -2824,6 +2824,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
     use chase_sets_projection_runner::postgres::job::Job;
+    use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
     assert!(jobs::registry_valid());
     assert_eq!(
         jobs::JOBS
@@ -2854,6 +2855,14 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <opportunities::Backfill as Job>::SCHEDULE.name,
                 "marketplace.review-opportunity-backfill.run"
+            ),
+            (
+                <wallets::SpendHolds as Job>::SCHEDULE.name,
+                "settlement.spend-hold-sweep.run"
+            ),
+            (
+                <wallets::SellerFunds as Job>::SCHEDULE.name,
+                "settlement.seller-funds-release.run"
             ),
         ]
     );

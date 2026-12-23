@@ -44,6 +44,16 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "marketplace",
     intervalMs: 60_000,
   }),
+  // Settlement: returns the credit an expired spend hold reserved.
+  "settlement.spend-hold-sweep": Object.freeze({
+    targetContextName: "settlement",
+    intervalKey: "spendHoldSweepIntervalMs",
+  }),
+  // Settlement: makes a seller's pending proceeds available once their clearance window has passed.
+  "settlement.seller-funds-release": Object.freeze({
+    targetContextName: "settlement",
+    intervalKey: "sellerFundsReleaseIntervalMs",
+  }),
 } as const);
 
 export type NativeJobName = keyof typeof NATIVE_JOBS;

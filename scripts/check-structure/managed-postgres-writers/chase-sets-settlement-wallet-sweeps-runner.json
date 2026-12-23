@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/settlement/features/wallets/api/wallet-sweeps-runner",
+  "holds": "Runs Settlement's two wallet sweeps as leased scheduled jobs, which append the release of an expired spend hold and the availability of a seller's credit whose clearance window has passed.",
+  "manifest": "0000000000000000000000000000000000000000000000000000000000000000",
+  "consumers": {
+    "examples/settlement_wallet_sweeps_runner_parity.rs": "",
+    "src/lib.rs": "",
+    "src/postgres.rs": "",
+    "src/tests.rs": ""
+  }
+}

@@ -1119,7 +1119,12 @@ fn a_pending_credit_is_made_available_once() {
     assert_eq!(clear(&unmarked), Ok(expected));
 
     // One nobody posted, a pending debit, and a wallet nobody opened.
-    let debit = entry("led_1", "debit", "5.12", json!({ "fundsStatus": "pending" }));
+    let debit = entry(
+        "led_1",
+        "debit",
+        "5.12",
+        json!({ "fundsStatus": "pending" }),
+    );
     for history in [vec![], vec![opened("usd")], vec![opened("usd"), debit]] {
         assert_eq!(clear(&history), Err(Stop::Poison), "{history:?}");
     }
