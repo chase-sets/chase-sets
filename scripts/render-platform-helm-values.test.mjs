@@ -665,7 +665,7 @@ describe("render platform Helm values", () => {
     expect(stagingAutoscaling.maxReplicaCount).toBe(2);
     expect(stagingValues.components["platform-worker"].resources).toEqual({
       requests: { cpu: "200m", memory: "768Mi" },
-      limits: { cpu: "1", memory: "1Gi" },
+      limits: { cpu: "1", memory: "2Gi" },
     });
     expect(stagingValues.components["platform-worker"].nodeSelector).toEqual({ "chase-sets.com/pool": "runtime-xl" });
     expect(baselineValues.components["platform-worker"]).not.toHaveProperty("nodeSelector");

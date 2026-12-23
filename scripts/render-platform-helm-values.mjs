@@ -405,8 +405,13 @@ export const doksStagingApiOverrides = {
 };
 
 // Staging workers had no request, so KEDA's extra pods landed on the small node
-// and were evicted there mid-run, one of them while using 558Mi. The request is
-// near the 801Mi peak measured in previews; the limit is production's.
+// and were evicted there mid-run, one of them while using 558Mi. A worker with
+// no limit was measured at 1168Mi, so the limit is 2Gi rather than production's
+// 1Gi.
+//
+// The request stays under that peak on purpose: the API pods request 1536Mi each
+// and use about 500Mi, so the node has the memory, but a larger worker request
+// would leave a rollout's third API pod with nowhere to schedule.
 //
 // Both workers belong on the larger node (6414Mi allocatable, about 1714Mi
 // requested by the rest of the estate). Two of them (1536Mi) and both API pods
@@ -414,7 +419,7 @@ export const doksStagingApiOverrides = {
 // on one node or the other. A third worker would leave a release waiting on it.
 const doksStagingWorkerResources = {
   requests: { cpu: "200m", memory: "768Mi" },
-  limits: { cpu: "1", memory: "1Gi" },
+  limits: { cpu: "1", memory: "2Gi" },
 };
 const doksStagingWorkerNodeSelector = { "chase-sets.com/pool": "runtime-xl" };
 
