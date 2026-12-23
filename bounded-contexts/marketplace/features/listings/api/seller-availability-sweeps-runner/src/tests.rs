@@ -249,17 +249,42 @@ fn the_rules_are_the_incumbent_text() {
     let disable = "    case \"DisableSellerListingAvailability\": {";
     let enable = "    case \"EnableSellerListingAvailability\": {";
     let pins = [
-        (QUERIES_TS, "export async function listDueSellerAvailabilityRestores(", "\n}\n", 0),
-        (QUERIES_TS, "export async function listDueSellerAwayWindowStarts(", "\n}\n", 0),
-        (DOMAIN_TS, "function assert(", "\nexport const decide", 0),
-        (DOMAIN_TS, disable, "\n    case ", 0),
-        (DOMAIN_TS, enable, "\n    case ", 0),
-        (DOMAIN_TS, "export const evolveSellerListingAvailability", "\n};\n", 0),
-        (RUNTIME_TS, "    sweepDueSellerAvailabilityRestores: async", "\n    },\n", 0),
-        (RUNTIME_TS, "    sweepDueSellerAwayWindowStarts: async", "\n    },\n", 0),
-        (JOBS_TS, "const SYSTEM_CONTEXT", "\n};\n", 0),
-        (JOBS_TS, restores, "\n      ),\n", 0),
-        (JOBS_TS, starts, "\n      ),\n", 0),
+        (
+            QUERIES_TS,
+            "export async function listDueSellerAvailabilityRestores(",
+            "\n}\n",
+            0xd63e_a439_0fc2_eee9,
+        ),
+        (
+            QUERIES_TS,
+            "export async function listDueSellerAwayWindowStarts(",
+            "\n}\n",
+            0x41fb_a85a_71ce_125e,
+        ),
+        (DOMAIN_TS, "function assert(", "\nexport const decide", 0xd16a_9181_66ea_7546),
+        (DOMAIN_TS, disable, "\n    case ", 0x615b_142e_3540_e78d),
+        (DOMAIN_TS, enable, "\n    case ", 0x7995_19e0_6a45_73b3),
+        (
+            DOMAIN_TS,
+            "export const evolveSellerListingAvailability",
+            "\n};\n",
+            0xd0fc_385f_b2bd_685b,
+        ),
+        (
+            RUNTIME_TS,
+            "    sweepDueSellerAvailabilityRestores: async",
+            "\n    },\n",
+            0x28f0_1e42_df31_5c85,
+        ),
+        (
+            RUNTIME_TS,
+            "    sweepDueSellerAwayWindowStarts: async",
+            "\n    },\n",
+            0x8ae6_b95d_ba7f_0003,
+        ),
+        (JOBS_TS, "const SYSTEM_CONTEXT", "\n};\n", 0xa2a2_28da_8eb2_225b),
+        (JOBS_TS, restores, "\n      ),\n", 0xc680_fb50_d441_9ddd),
+        (JOBS_TS, starts, "\n      ),\n", 0x4985_a18d_aacc_4168),
     ];
     let changed: Vec<_> = pins
         .iter()

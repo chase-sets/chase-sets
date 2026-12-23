@@ -220,12 +220,7 @@ pub(super) async fn held<T>(
     pass_timeout: Duration,
     control: Session,
     owner: &str,
-    work: impl AsyncFnOnce(
-        &Session,
-        &dyn Fn() -> bool,
-        &str,
-        i64,
-    ) -> WorkerLeaseWork<Result<T, Error>>,
+    work: impl AsyncFnOnce(&Session, &dyn Fn() -> bool, &str, i64) -> WorkerLeaseWork<Result<T, Error>>,
 ) -> Result<Option<T>, Error> {
     let ctrl = Control(control);
     let start = Instant::now();
