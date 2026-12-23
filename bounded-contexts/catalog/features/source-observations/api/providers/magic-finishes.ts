@@ -3,14 +3,14 @@
  * several becomes one observation per finish. `key` ends the finish's source keys and is its card
  * variant key.
  */
-export type MagicCardFinish = Readonly<{ key: "foil" | "etched"; label: string }>;
+export type MagicCardFinish = Readonly<{ key: "foil" | "etched"; variant: string }>;
 
 /** The card variant label of a nonfoil. Its variant key is `standard`, and it keeps the card's plain source keys. */
 export const magicNonfoilLabel = "Nonfoil";
 
 const foilFinishes: readonly MagicCardFinish[] = [
-  { key: "foil", label: "Foil" },
-  { key: "etched", label: "Etched Foil" },
+  { key: "foil", variant: "Foil" },
+  { key: "etched", variant: "Etched Foil" },
 ];
 
 /**

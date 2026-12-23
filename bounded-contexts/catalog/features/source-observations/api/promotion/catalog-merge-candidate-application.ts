@@ -607,7 +607,7 @@ function cardVariantLabel({ normalized, revision }: ItemAuthor): string | undefi
     finish?: MagicCardFinish;
     card?: { finishes?: readonly string[] };
   } | null;
-  return (payload?.finish ?? magicCardFinishes(payload?.card?.finishes)[0])?.label ?? magicNonfoilLabel;
+  return (payload?.finish ?? magicCardFinishes(payload?.card?.finishes)[0])?.variant ?? magicNonfoilLabel;
 }
 
 type AuthoredFact = Readonly<{ value: string; provenance: readonly CatalogMergeCandidateFieldProvenance[] }>;

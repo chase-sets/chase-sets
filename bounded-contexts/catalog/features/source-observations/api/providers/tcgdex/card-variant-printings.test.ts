@@ -12,7 +12,7 @@ describe("Catalog card variant labels", () => {
   it("are each listed in the shared TCGplayer printing vocabulary", () => {
     const mapping = tcgdexPokemonTcgProviderProfile.normalizedObservationMapping;
     const magicLabels = magicCardFinishes(["nonfoil", "foil", "etched"]).map(
-      (finish) => finish?.label ?? magicNonfoilLabel,
+      (finish) => finish?.variant ?? magicNonfoilLabel,
     );
     expect([...mapping.variantRules.map((rule) => rule.displayName), ...magicLabels].sort()).toEqual(
       catalogCardVariantPrintings.map((entry) => entry.label).sort(),
