@@ -500,6 +500,7 @@ describe("managed Postgres Rust client recognition", () => {
     "src/postgres/lease.rs",
     "src/postgres/handler.rs",
     "src/postgres/append.rs",
+    "src/postgres/contexts.rs",
     "src/postgres/predicate.rs",
     "src/postgres/recovery.rs",
     "src/postgres/retry.rs",

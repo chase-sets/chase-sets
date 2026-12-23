@@ -19,7 +19,7 @@ pub enum Terminals {
     Target,
     /// The source's, as for Pricing, whose terminals are Marketplace's.
     Source,
-    /// Another context's, which the host names once (`predicate::terminals`),
+    /// Another context's, which the host names once (`contexts::keep`),
     /// as for Inventory, whose terminals are Marketplace's too.
     Context(&'static str),
 }
@@ -52,6 +52,10 @@ pub trait Projection {
     const SIGNALS: bool = false;
     /// Where the request terminals of the owner keys its writes close are.
     const TERMINALS: Terminals = Terminals::Target;
+    /// The further contexts its handler reads (`Handler::read_context`), which
+    /// the host binds, names once (`contexts::keep`) and attests. None of them
+    /// is the source, the target or the control plane.
+    const READS: &'static [&'static str] = &[];
     fn apply(
         &self,
         handler: &mut Handler<'_>,
@@ -102,6 +106,7 @@ pub async fn truncate_owned_tables(
     Ok(())
 }
 
+pub mod contexts;
 mod group;
 mod group_recovery;
 mod lease;
