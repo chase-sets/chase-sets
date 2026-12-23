@@ -2098,7 +2098,10 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
         .filter(|g| g.reaction)
         .map(|g| g.name)
         .collect();
-    assert_eq!(reactions, ["repricing-signal", "observe-retry"]);
+    assert_eq!(
+        reactions,
+        ["repricing-signal", "observe-retry", "desired-state"]
+    );
     let group = shared::MULTI_GROUPS.iter().find(|g| g.reaction).unwrap();
     assert!(<runner::postgres::CompetingAsks as Projection>::REACTION);
     assert!(<runner::postgres::MarketPrices as Projection>::REACTION);
@@ -2182,6 +2185,54 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
             .unwrap()
             .contains(
                 " handler=reaction inventory=inventory_db.inventory.inventory_role@localhost:5433 \
+                 channels=channels_db.channels.channels_role@localhost:5433 "
+            )
+    );
+
+    // The third reads three contexts beside its own.
+    use chase_sets_channels_desired_state_runner as desired;
+    let group = shared::MULTI_GROUPS
+        .iter()
+        .find(|g| g.name == "desired-state")
+        .unwrap();
+    assert!(<desired::postgres::Marketplace as Projection>::REACTION);
+    assert!(<desired::postgres::Catalog as Projection>::REACTION);
+    assert!(<desired::postgres::Inventory as Projection>::REACTION);
+    assert!(<desired::postgres::Channels as Projection>::REACTION);
+    assert!(group.appends() && !group.signals && !group.indexing);
+    assert_eq!(
+        group
+            .members
+            .iter()
+            .map(|m| (m.replay.source, m.replay.checkpoint, m.order))
+            .collect::<Vec<_>>(),
+        [
+            (
+                "marketplace",
+                desired::MARKETPLACE_KEY,
+                desired::MARKETPLACE_ORDER
+            ),
+            ("catalog", desired::CATALOG_KEY, desired::CATALOG_ORDER),
+            (
+                "inventory",
+                desired::INVENTORY_KEY,
+                desired::INVENTORY_ORDER
+            ),
+            ("channels", desired::CHANNELS_KEY, desired::CHANNELS_ORDER)
+        ]
+    );
+    let contexts = &["MARKETPLACE", "CATALOG", "INVENTORY", "CHANNELS"][..];
+    let on = signalling_config(group.name, contexts, Some("on")).unwrap();
+    assert_eq!(on.commit_wakes(), ["channels"]);
+    assert!(signalling_config(group.name, contexts, None).is_none());
+    let binding = on.multi_binding(group).unwrap();
+    assert!(
+        group_fingerprint("build-1", group.members, group.reaction, None, &binding)
+            .unwrap()
+            .contains(
+                " handler=reaction marketplace=marketplace_db.marketplace.marketplace_role@localhost:5433 \
+                 catalog=catalog_db.catalog.catalog_role@localhost:5433 \
+                 inventory=inventory_db.inventory.inventory_role@localhost:5433 \
                  channels=channels_db.channels.channels_role@localhost:5433 "
             )
     );
