@@ -92,7 +92,7 @@ none fails the census. Before cutover, confirm the group has no blocked stream.
 
 The target role needs SELECT and INSERT on `event_store_events`, SELECT, INSERT
 and UPDATE on `event_store_streams`, USAGE on the events' position sequence, and
-SELECT, INSERT and UPDATE on `fulfillment_channel_fulfillment_records` and
+SELECT, INSERT and UPDATE on `fulfillment_channel_package_pages` and
 `fulfillment_channel_fulfillment_record_tenant_resolutions`, beside the grants
 every group needs. The further roles need SELECT on
 `ordering_postage_policy_pages`, `catalog_resolved_product_measures` and
