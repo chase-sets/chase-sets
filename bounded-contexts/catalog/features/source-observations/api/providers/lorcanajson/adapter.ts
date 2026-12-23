@@ -1,5 +1,6 @@
 import { catalogFixtureTransports, catalogProductionTransport } from "../catalog-fixture-transports";
 import { sendCatalogProviderRequest } from "../provider-send-admission";
+import { tcgplayerSharedFoilProductKey } from "@chase-sets/tcgplayer-market-observations/option-vocabulary";
 import { createHash } from "node:crypto";
 
 import { t } from "../../../ui/localization/translator";
@@ -50,6 +51,8 @@ export type LorcanajsonProviderPayload =
       cardId: string;
       name: string;
       cardNumber: string;
+      cardVariantKey: string | null;
+      cardVariantLabel: string | null;
       setId: string;
       setCode: string;
       setName: string;
@@ -132,9 +135,13 @@ type LorcanajsonCardData = Readonly<{
   type?: string;
   typeText?: string;
   color?: string;
+  /** Every foil a card is printed in, "None" meaning the nonfoil; absent when LorcanaJSON does not know. */
+  foilTypes?: readonly string[];
   images?: Readonly<{
     full?: string;
     thumbnail?: string;
+    /** The foil's own picture, when it differs from the nonfoil's. */
+    fullFoil?: string;
   }>;
   externalLinks?: Readonly<{
     tcgPlayerId?: string | number;
@@ -154,6 +161,7 @@ type LorcanajsonCompactCardSourcePayload = Readonly<{
     rarity: string | null;
     cardType: string | null;
     inkColor: string | null;
+    foilTypes: readonly string[] | null;
     tcgplayerProductId: string | null;
     imageUrls: readonly string[];
   }>;
@@ -181,6 +189,7 @@ type LorcanajsonCatalogHashMaterial = Readonly<{
   cardNumber?: string;
   name?: string;
   rarity?: string | null;
+  finish?: string | null;
   tcgplayerProductId?: string | null;
   releaseDate?: string | null;
   cardCount?: number | null;
@@ -384,10 +393,14 @@ function createLorcanajsonAdapter(
         return;
       }
 
-      if (plan.scope.scopeKey === "set") {
-        for (let index = 0; index < cards.length; index += 1) {
-          const card = cards[index] ?? {};
-          const payload = createLorcanajsonCardPayload({ metadata, set, card, sourceUrl });
+      const selectedCard = plan.scope.scopeKey === "set" ? null : findLorcanajsonCard(cards, plan.scope.values);
+      if (plan.scope.scopeKey !== "set" && !selectedCard) {
+        throw new Error(`LorcanaJSON set '${setCode}' did not include the requested card payload.`);
+      }
+      const importedCards = selectedCard ? [selectedCard] : cards;
+      for (const [index, card] of importedCards.entries()) {
+        for (const finish of lorcanajsonCardFinishes(card.foilTypes)) {
+          const payload = createLorcanajsonCardPayload({ metadata, set, card, finish, sourceUrl });
           yield lorcanajsonEnvelope({
             unitKey: plan.unitKey,
             externalKey: payload.externalKey,
@@ -396,36 +409,14 @@ function createLorcanajsonAdapter(
             sourceUpdatedAt: sourceUpdatedAt(metadata, set.releaseDate),
             fetchedAt,
           });
-          await fetchOptions?.onProgress?.({
-            phase: "fetching",
-            completed: index + 1,
-            total: cards.length,
-            currentLabel: payload.name,
-          });
         }
-        return;
+        await fetchOptions?.onProgress?.({
+          phase: "fetching",
+          completed: index + 1,
+          total: importedCards.length,
+          currentLabel: card.fullName ?? card.simpleName ?? card.name ?? null,
+        });
       }
-
-      const card = findLorcanajsonCard(cards, plan.scope.values);
-      if (!card) {
-        throw new Error(`LorcanaJSON set '${setCode}' did not include the requested card payload.`);
-      }
-
-      const payload = createLorcanajsonCardPayload({ metadata, set, card, sourceUrl });
-      yield lorcanajsonEnvelope({
-        unitKey: plan.unitKey,
-        externalKey: payload.externalKey,
-        payload,
-        sourceUrl,
-        sourceUpdatedAt: sourceUpdatedAt(metadata, set.releaseDate),
-        fetchedAt,
-      });
-      await fetchOptions?.onProgress?.({
-        phase: "fetching",
-        completed: 1,
-        total: 1,
-        currentLabel: payload.name,
-      });
     },
     async getCredentialReadiness() {
       return lorcanajsonUnitKeys().map((unitKey) =>
@@ -583,6 +574,7 @@ async function listLorcanajsonOptions(
           metadata: response.metadata,
           set,
           card,
+          finish: lorcanajsonCardFinishes(card.foilTypes)[0]!,
           sourceUrl: lorcanajsonSetUrl(setCode, options),
         });
         return {
@@ -701,10 +693,30 @@ async function fetchJson<T>(url: string, options: LorcanajsonProviderAdapterOpti
   }
 }
 
+type LorcanajsonCardFinish = Readonly<{ key: "foil" | null; variant: "Nonfoil" | "Foil" | null }>;
+
+/**
+ * The finishes a card is recorded in, each its own Catalog Item. Only the foil of a card also printed
+ * nonfoil gets a key: every other card keeps the record it had before finishes were told apart, and
+ * is only named for its finish. Several foil types on one card count as one foil.
+ */
+function lorcanajsonCardFinishes(foilTypes: readonly string[] | undefined): readonly LorcanajsonCardFinish[] {
+  const nonfoil = foilTypes?.includes("None");
+  const foil = foilTypes?.some((type) => type !== "None");
+  if (nonfoil && foil) {
+    return [
+      { key: null, variant: "Nonfoil" },
+      { key: "foil", variant: "Foil" },
+    ];
+  }
+  return [{ key: null, variant: nonfoil ? "Nonfoil" : foil ? "Foil" : null }];
+}
+
 function createLorcanajsonCardPayload(input: {
   metadata: LorcanajsonMetadata | undefined;
   set: NormalizedLorcanajsonSet;
   card: LorcanajsonCardData;
+  finish: LorcanajsonCardFinish;
   sourceUrl: string;
 }): Extract<LorcanajsonProviderPayload, { kind: "lorcana-card-reference" }> {
   const cardId = requireString(input.card.id, "LorcanaJSON card payload did not include id.");
@@ -713,11 +725,19 @@ function createLorcanajsonCardPayload(input: {
     "LorcanaJSON card payload did not include a name.",
   );
   const cardNumber = requireString(input.card.number, "LorcanaJSON card payload did not include a number.");
-  const imageUrls = imageUrlsFromCard(input.card);
+  const imageUrls = imageUrlsFromCard(input.card, input.finish);
   const tcgplayerProductId = stringValue(input.card.externalLinks?.tcgPlayerId);
   const releaseYear = yearFromDate(input.set.releaseDate);
   const externalCatalogItemReferences = tcgplayerProductId
-    ? [{ providerKey: "tcgplayer" as const, externalKey: `product:${tcgplayerProductId}` }]
+    ? [
+        {
+          providerKey: "tcgplayer" as const,
+          // TCGplayer lists a card's nonfoil and foil under one product.
+          externalKey: input.finish.key
+            ? tcgplayerSharedFoilProductKey(tcgplayerProductId)
+            : `product:${tcgplayerProductId}`,
+        },
+      ]
     : [];
   const sourcePayload: LorcanajsonCompactCardSourcePayload = {
     provider: "lorcanajson",
@@ -731,6 +751,7 @@ function createLorcanajsonCardPayload(input: {
       rarity: stringValue(input.card.rarity),
       cardType: stringValue(input.card.typeText ?? input.card.type),
       inkColor: stringValue(input.card.color),
+      foilTypes: input.card.foilTypes ?? null,
       tcgplayerProductId,
       imageUrls,
     },
@@ -746,14 +767,16 @@ function createLorcanajsonCardPayload(input: {
     cardNumber,
     name,
     rarity: stringValue(input.card.rarity),
+    // Also the nonfoil's, so importing a card again records the finish an earlier import did not.
+    finish: input.finish.variant,
     tcgplayerProductId,
   };
 
   return {
     kind: "lorcana-card-reference",
     languageCode: "en",
-    observationId: `lorcanajson_card_en_${cardId}`,
-    externalKey: `card:${cardId}`,
+    observationId: `lorcanajson_card_en_${cardId}${input.finish.key ? `_${input.finish.key}` : ""}`,
+    externalKey: `card:${cardId}${input.finish.key ? `:${input.finish.key}` : ""}`,
     sourceUrl: input.sourceUrl,
     sourceUpdatedAt: sourceUpdatedAt(input.metadata, input.set.releaseDate),
     sourcePayload,
@@ -773,6 +796,8 @@ function createLorcanajsonCardPayload(input: {
     cardId,
     name,
     cardNumber,
+    cardVariantKey: input.finish.key,
+    cardVariantLabel: input.finish.variant,
     setId: input.set.setId,
     setCode: input.set.setCode,
     setName: input.set.setName,
@@ -952,7 +977,7 @@ function findLorcanajsonCard(
   const cardNumber = stringValue(values.cardNumber ?? values.collectorNumber ?? values.number);
 
   return (
-    cards.find((card) => cardId && card.id === cardId) ??
+    cards.find((card) => cardId && stringValue(card.id) === cardId) ??
     cards.find(
       (card) =>
         cardName &&
@@ -1010,7 +1035,11 @@ function sourceUpdatedAt(metadata: LorcanajsonMetadata | undefined, releaseDate:
   return metadata?.generatedOn ?? releaseDate;
 }
 
-function imageUrlsFromCard(card: LorcanajsonCardData): readonly string[] {
+function imageUrlsFromCard(card: LorcanajsonCardData, finish: LorcanajsonCardFinish): readonly string[] {
+  const foilPicture = finish.variant === "Foil" ? stringValue(card.images?.fullFoil) : null;
+  if (foilPicture) {
+    return [foilPicture];
+  }
   return [card.images?.full, card.images?.thumbnail].flatMap((value) => {
     const normalized = stringValue(value);
     return normalized ? [normalized] : [];

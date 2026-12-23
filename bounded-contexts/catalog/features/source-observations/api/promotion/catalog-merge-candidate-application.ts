@@ -579,12 +579,12 @@ const authoredInkColor: AuthoredFactReader = (snapshot, authors, facts, fieldPro
 };
 
 /** The kinds whose printings or finishes are each their own Catalog Item. */
-const cardVariantKinds: ReadonlySet<string> = new Set(["pokemon-card", "magic-card-print"]);
+const cardVariantKinds: ReadonlySet<string> = new Set(["pokemon-card", "magic-card-print", "lorcana-card-print"]);
 
 /**
- * Each Pokemon printing (normal, holofoil, reverse foil) and Magic finish is
- * its own candidate and Catalog Item, but the matcher projects only the
- * variant's key into the identity. Without its label the Items of one card look
+ * Each Pokemon printing (normal, holofoil, reverse foil) and each Magic or
+ * Lorcana finish is its own candidate and Catalog Item, but the matcher projects
+ * only the variant's key into the identity. Without its label the Items of one card look
  * the same to buyers, and a seller's SKU cannot be matched to one of them.
  */
 const authoredCardVariant: AuthoredFactReader = (snapshot, authors, facts, fieldProvenance) =>
@@ -601,6 +601,7 @@ const authoredCardVariant: AuthoredFactReader = (snapshot, authors, facts, field
 
 function cardVariantLabel({ normalized, revision }: ItemAuthor): string | undefined {
   if (normalized.kind === "pokemon-card") return normalized.cardVariantLabel.trim();
+  if (normalized.kind === "lorcana-card-print") return normalized.cardVariantLabel?.trim();
   if (normalized.kind !== "magic-card-print") return undefined;
   // Revisions recorded before each finish had its own observation call every card "Standard", also a
   // foil-only one, so the finish is read from the card itself.
@@ -609,6 +610,11 @@ function cardVariantLabel({ normalized, revision }: ItemAuthor): string | undefi
     card?: { finishes?: readonly string[] };
   } | null;
   return (payload?.finish ?? magicCardFinishes(payload?.card?.finishes)[0])?.variant ?? magicNonfoilLabel;
+}
+
+/** A Lorcana profile's own `cardVariant` field is the card type. */
+function cardVariantField(fieldIds: CatalogProviderPromotionResolvedCatalogMapping["fieldIds"]): FieldId {
+  return fieldIds.finish ?? fieldIds.cardVariant;
 }
 
 type AuthoredFact = Readonly<{ value: string; provenance: readonly CatalogMergeCandidateFieldProvenance[] }>;
@@ -993,7 +999,7 @@ async function backfillAppliedCandidateItem(
   const needsPicture = canSupplyPicture && needsCandidatePicture(item, history);
   const needsCardBack = fallback !== null && needsImageFallback(item, history);
   const cardVariantFieldId = cardVariantProfile
-    ? (await loadCatalogItemPromotionProfile(ports.deps, cardVariantProfile)).fieldIds.cardVariant
+    ? cardVariantField((await loadCatalogItemPromotionProfile(ports.deps, cardVariantProfile)).fieldIds)
     : null;
   const needsCardVariant = cardVariantFieldId !== null && needsFieldValue(item, history, cardVariantFieldId);
   const needsScopeReference =
@@ -1012,9 +1018,10 @@ async function backfillAppliedCandidateItem(
   const describing = members.filter(({ approved, current }) =>
     identifiesSameProduct(approved.normalized, current.normalized),
   );
-  const currentAuthors = describing.some(({ current }) => differsFromItem(current, correctable, snapshot, item))
-    ? await resolveCurrentAuthors(ports, describing)
-    : [];
+  const currentAuthors =
+    needsCardVariant || describing.some(({ current }) => differsFromItem(current, correctable, snapshot, item))
+      ? await resolveCurrentAuthors(ports, describing)
+      : [];
   const factCorrections = correctedFields(correctable, snapshot, currentAuthors).filter((correction) =>
     acceptsCorrection(item, history, plan, unit.candidateId, correction),
   );
@@ -1031,9 +1038,13 @@ async function backfillAppliedCandidateItem(
   const pictureAuthors = needsPicture
     ? authors.filter(({ normalized }) => isCatalogOwnedPromotionImageKind(normalized.kind))
     : [];
-  const cardVariant = needsCardVariant
-    ? authoredCardVariant(snapshot, authors, snapshot.proposedCatalogItemFacts, snapshot.fieldProvenance)
-    : null;
+  const cardVariantFrom = (describers: readonly ItemAuthor[]) =>
+    needsCardVariant
+      ? authoredCardVariant(snapshot, describers, snapshot.proposedCatalogItemFacts, snapshot.fieldProvenance)
+      : null;
+  const approvedCardVariant = cardVariantFrom(authors);
+  // Evidence approved before a provider's finishes were recorded names none; its latest record may.
+  const cardVariant = approvedCardVariant ?? cardVariantFrom(currentAuthors);
   if (
     authors.length === 0 ||
     (!needsCardBack && !cardVariant && corrections.length === 0 && !pictureAuthors.some(imageEvidence))
@@ -1046,7 +1057,11 @@ async function backfillAppliedCandidateItem(
     reuseCandidates: [],
     blueprintId: String(plan.catalogMapping.blueprintId),
     validateAuthority: pinnedProfileAuthority(
-      uniqueProfiles([...authors, ...(corrections.length > 0 ? currentAuthors : [])].map(({ version }) => version)),
+      uniqueProfiles(
+        [...authors, ...(corrections.length > 0 || (cardVariant && !approvedCardVariant) ? currentAuthors : [])].map(
+          ({ version }) => version,
+        ),
+      ),
     ),
     context: unit.context,
   });
@@ -1615,11 +1630,12 @@ function candidateCatalogMapping(
     .filter(
       ({ factKey }) =>
         (factKey !== "productForm" || "sealedProductForm" in primary.normalized) &&
-        (factKey !== "cardVariant" || cardVariantKinds.has(primary.normalized.kind)),
+        // A plan that lists the variant is never backfilled, so one that cannot name it does not list it.
+        (factKey !== "cardVariant" || cardVariantLabel(primary)),
     )
     .flatMap(({ fieldPath, fieldIdKey, valueKind, factKey, required }) => {
       // Optional fields such as ink color exist only on the profiles that declare them.
-      const fieldId = fieldIds[fieldIdKey];
+      const fieldId = factKey === "cardVariant" ? cardVariantField(fieldIds) : fieldIds[fieldIdKey];
       return fieldId ? [{ fieldPath, fieldId, valueKind, factKey, ...(required ? { required } : {}) }] : [];
     });
   if (referenceFieldId) {
