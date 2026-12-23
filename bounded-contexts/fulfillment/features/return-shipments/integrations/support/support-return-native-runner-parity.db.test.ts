@@ -496,7 +496,8 @@ it.skipIf(!config)(
         // A lost recovery marker makes the native step replay over the kept
         // rows (replay-only clears no table) and settle revision 1, as the
         // incumbent's own sync does on its target. Work the job has settled since
-        // stays settled.
+        // stays settled. sup_d's lines arrived before the case did, so only the
+        // replay finds the row they belong to.
         for (const db of [native, inc])
           await db.query(
             "UPDATE fulfillment_support_return_label_work SET attempts=1, due_at=NULL WHERE support_request_id<>'sup_c'",
@@ -513,7 +514,13 @@ it.skipIf(!config)(
         });
         note("f-incumbent", settled);
         await parity();
-        expect(await rows(native)).toEqual(kept);
+        const replayed = await rows(native);
+        expect({ ...replayed, cases: [] }).toEqual({ ...kept, cases: [] });
+        expect(kept.cases[2]).toEqual({ row: '(sup_d,ord_sup_d,[],"2026-07-14 09:30:00.123+00")' });
+        expect(replayed.cases).toEqual([
+          ...kept.cases.slice(0, 2),
+          { row: '(sup_d,ord_sup_d,"[""oli_9""]","2026-07-14 09:30:00.123+00")' },
+        ]);
         note("f-generation", JSON.stringify(await generation(native)));
         expect(await generation(native)).toEqual(await generation(inc));
         note("f-current", await probe({ step: "recover" }));
@@ -522,7 +529,7 @@ it.skipIf(!config)(
 
         // An operator's rebuild replays even a current group over its rows.
         note("g-steps", await recoverUntilSettled(probe, await probe({ step: "rebuild" })));
-        expect(await rows(native)).toEqual(kept);
+        expect(await rows(native)).toEqual(replayed);
         note("g-after", await probe());
         console.info("g: operator rebuild");
 
