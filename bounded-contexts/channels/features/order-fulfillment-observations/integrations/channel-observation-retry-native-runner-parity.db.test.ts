@@ -42,12 +42,7 @@ const name = "channel_observation_retry_runner_parity";
 const projection = "channel-fulfillment-observation-retry";
 const keys = [projection + ":inventory:v1", projection + ":channels:v1"] as const;
 const leaseName = "projection-group:channels." + projection;
-const roles = [
-  "retry_inventory_reader",
-  "retry_channels_reader",
-  "retry_target_writer",
-  "retry_lease_writer",
-] as const;
+const roles = ["retry_inventory_reader", "retry_channels_reader", "retry_target_writer", "retry_lease_writer"] as const;
 const schemas = [
   "retry_inventory_events",
   "retry_channels_events",
@@ -764,7 +759,7 @@ it.skipIf(!config)(
         const odd = await admit("f", full("f", "f3"));
         const old = await admit("f", full("f", "f4"), ago(24 * 89));
         await onBoth(
-          "UPDATE channel_connector_inbound_payloads SET payload='{\"records\":[{\"version\":2}]}' WHERE provider_event_id=$1",
+          'UPDATE channel_connector_inbound_payloads SET payload=\'{"records":[{"version":2}]}\' WHERE provider_event_id=$1',
           [odd],
         );
         await listed("f");
@@ -895,7 +890,10 @@ it.skipIf(!config)(
 
         // Two lines without an identity cannot be ordered. The incumbent's
         // comparison throws; the native group stops there and quarantines nothing.
-        await outcome("g2", [{ reason, detail: "a" }, { reason, detail: "b" }]);
+        await outcome("g2", [
+          { reason, detail: "a" },
+          { reason, detail: "b" },
+        ]);
         await admit("g", full("g", "g2"));
         await listed("g");
         note("k-stall", await probe());
