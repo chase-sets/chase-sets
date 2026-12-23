@@ -6283,6 +6283,21 @@ cat "$GITHUB_OUTPUT"`,
     );
   });
 
+  it("fails closed when the DigitalOcean drift digest receipt is missing or malformed", () => {
+    const validation = workflowStep(
+      platformDigitalOceanDriftDigestWorkflow,
+      "Validate canonical drift digest artifact",
+    );
+    const upload = workflowStep(platformDigitalOceanDriftDigestWorkflow, "Upload drift digest artifact");
+
+    expect(validation).toContain("if: ${{ always() }}");
+    expect(validation).toContain('test -s "$record"');
+    expect(validation).toContain('typeof record.result !== "string"');
+    expect(upload).toContain("path: artifacts/release-health/digitalocean-drift-digest.json");
+    expect(upload).toContain("if-no-files-found: error");
+    expect(upload).not.toContain("if-no-files-found: ignore");
+  });
+
   it("renders total restore-point hold authority fields without exposing tokens or breaking older records", () => {
     const summaryStep = workflowStep(platformDigitalOceanDriftDigestWorkflow, "Summarize drift digest");
     const retainedSummaryLines = [

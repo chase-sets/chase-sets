@@ -110,9 +110,13 @@ jobs:
 
       - name: Upload sanitized trace artifact
         if: always()
+        run: test -s "artifacts/checkout-order-readiness-trace/staging-checkout-order-readiness-trace.json"
+
+      - name: Upload sanitized trace artifact
+        if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: checkout-order-readiness-trace-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/checkout-order-readiness-trace
+          path: artifacts/checkout-order-readiness-trace/staging-checkout-order-readiness-trace.json
           if-no-files-found: error
           retention-days: 14

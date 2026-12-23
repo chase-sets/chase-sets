@@ -4,7 +4,7 @@ import type { ChannelsApiEnv } from "../../../api";
 import { historyRoutes } from "../api/history-route";
 import { coordinatorFixture } from "../../connector-client/tests/coordinator-test-support";
 import { createConnectorOperationCoordinator } from "../../connector-client/domain/operation-coordinator";
-import { assertHistoryResult, historicalDetail, type HistoryWork } from "../domain/history";
+import { assertHistoryResult, historicalDetail, orderShipping, type HistoryWork } from "../domain/history";
 import { historyHeader, parseHistoryFile } from "../domain/history-file";
 import { historicalRow, historyProgress } from "../read-model/history-summary";
 import { readHistory, parseHistoryWork } from "../../connector-client/domain/history-read";
@@ -30,6 +30,28 @@ const detail = {
   transaction: { grossAmount: 15, feeAmount: 2, shippingAmount: 1.5 },
 };
 const order = historicalDetail(detail);
+const waiting = {
+  ...detail,
+  status: "Ready to Ship",
+  shippingType: "Standard (7-10 days)",
+  shippingAddress: {
+    recipientName: "Synthetic Recipient",
+    addressOne: "123  Example St",
+    addressTwo: "",
+    city: "Austin",
+    territory: "TX",
+    postalCode: "78701",
+    country: "US",
+  },
+};
+const shipTo = {
+  name: "Synthetic Recipient",
+  line1: "123 Example St",
+  city: "Austin",
+  state: "TX",
+  postalCode: "78701",
+  country: "US",
+};
 const seller = "a".repeat(64);
 async function sellerDigest(connectionId: string, sellerKey: string) {
   const hash = await crypto.subtle.digest(
@@ -103,8 +125,11 @@ describe("address-free history", () => {
       expect(() => assertHistoryResult(result)).toThrow();
     expect(() => parseHistoryWork({ ...work, orderNumber: "a/b" })).toThrow();
     expect(() => assertConnectorClaim({ history: true })).toThrow();
-    assertConnectorClaim({ history: "granted", newOrders: true });
+    assertConnectorClaim({ history: "granted", newOrders: true, shipping: true });
     for (const claim of [
+      { shipping: true },
+      { history: "required", shipping: true },
+      { history: "granted", shipping: false },
       { newOrders: true },
       { history: "required", newOrders: true },
       { history: "granted", newOrders: false },
@@ -114,6 +139,44 @@ describe("address-free history", () => {
     expect(parseHistoryWork(work)).not.toHaveProperty("newOrders");
     for (const newOrders of [false, null, "yes"]) expect(() => parseHistoryWork({ ...work, newOrders })).toThrow();
     expect(() => parseHistoryWork({ ...work, newOrders: true, orderNumber: "ORDER" })).toThrow();
+    const one = { ...work, orderNumber: "ORDER", shipping: true };
+    expect(parseHistoryWork(one)).toEqual(one);
+    // Only one order's own read can carry an address, never a list.
+    expect(() => parseHistoryWork({ ...work, shipping: true })).toThrow();
+    for (const shipping of [false, null, "yes"]) expect(() => parseHistoryWork({ ...one, shipping })).toThrow();
+  });
+  it("accepts how an order ships only while it waits to ship, and nothing else about its buyer", () => {
+    const ready = historicalDetail(waiting);
+    const shipping = { type: "Standard (7-10 days)", shipTo };
+    const result = { kind: "detail", seller, order: ready, shipping };
+    for (const accepted of [
+      result,
+      { ...result, shipping: null },
+      { ...result, shipping: { ...shipping, shipTo: null } },
+    ])
+      assertHistoryResult(accepted);
+    for (const refused of [
+      { ...result, order },
+      { ...result, shipping: { ...shipping, email: "private marker" } },
+      { ...result, shipping: { ...shipping, shipTo: { ...shipTo, email: "private marker" } } },
+      { ...result, shipping: { ...shipping, shipTo: { ...shipTo, city: "" } } },
+      { ...result, shipping: { ...shipping, type: "" } },
+      { kind: "page", seller, total: 1, references: ["ORDER"], shipping },
+      { kind: "missing", shipping },
+    ])
+      expect(() => assertHistoryResult(refused)).toThrow();
+  });
+  it("reads an address as it is written, and says so when no label can be made from it", () => {
+    expect(orderShipping(waiting)).toEqual({ type: "Standard (7-10 days)", shipTo });
+    const at = (address: Record<string, unknown>, type: unknown = waiting.shippingType) =>
+      orderShipping({ ...waiting, shippingType: type, shippingAddress: { ...waiting.shippingAddress, ...address } });
+    expect(at({ addressTwo: "Unit 4", country: undefined })?.shipTo).toEqual({ ...shipTo, line2: "Unit 4" });
+    expect(at({ territory: "ON", postalCode: "M5V 2T6", country: "ca" })?.shipTo).toMatchObject({ country: "CA" });
+    for (const address of [{ recipientName: " " }, { addressOne: null }, { country: "Canada" }])
+      expect(at(address)).toEqual({ type: "Standard (7-10 days)", shipTo: null });
+    expect(at({}, null)?.type).toBe("Unrecognized");
+    expect(orderShipping({ ...waiting, shippingAddress: undefined })?.shipTo).toBeNull();
+    expect(orderShipping({ ...waiting, status: "Processing" })).toBeNull();
   });
   it("takes files as whole orders and refuses mixed status, unknown columns, unzoned dates and fractional cents", () => {
     const proceeds = parseHistoryFile(
@@ -297,9 +360,14 @@ describe("paired history reads", () => {
     const asked = await requests[0]!.json();
     expect(asked).toMatchObject({ history: "required" });
     expect(asked).not.toHaveProperty("newOrders");
+    expect(asked).not.toHaveProperty("shipping");
     access = "granted";
     expect(await coordinator.coordinate({ ...f.input, reason: "work" })).toMatchObject({ outcome: "ok" });
-    expect(await requests[1]!.json()).toMatchObject({ history: "granted", newOrders: true });
+    expect(await requests[1]!.json()).toMatchObject({
+      history: "granted",
+      newOrders: true,
+      shipping: true,
+    });
     expect(requests).toHaveLength(5);
     const last = requests[4]!;
     expect(last.url).toMatch(/\/ingest$/);
@@ -528,6 +596,19 @@ describe("paired history reads", () => {
     );
     expect(result).toEqual({ kind: "detail", seller: page.seller, order });
     expect(JSON.stringify(result)).not.toContain("private marker");
+  });
+  it("sends an address only for the order the server asks how to ship, while it waits to ship", async () => {
+    const read = (body: unknown, shipping?: true) =>
+      readHistory(
+        { ...work, orderNumber: detail.orderNumber, ...(shipping ? { shipping } : {}) },
+        "connection",
+        fixture(body),
+      );
+    expect(JSON.stringify(await read(waiting))).not.toContain("Example St");
+    const answered = await read(waiting, true);
+    expect(answered).toMatchObject({ kind: "detail", shipping: { type: "Standard (7-10 days)", shipTo } });
+    expect(JSON.stringify(answered)).not.toContain("private marker");
+    expect(await read(detail, true)).toMatchObject({ kind: "detail", shipping: null });
   });
   it("lists only the orders waiting to ship when the server asks for new orders", async () => {
     const filters = async (item: HistoryWork) => {

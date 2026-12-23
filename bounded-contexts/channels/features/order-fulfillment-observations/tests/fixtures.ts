@@ -1,10 +1,10 @@
 import { tcgplayerSaleKey } from "../../tcgplayer-orders/domain/contracts";
-import type { ChannelOrderFulfillmentObservation } from "../domain/contracts";
+import type { ChannelOrderFulfillmentObservation, ChannelOrderShipTo } from "../domain/contracts";
 
 // Synthetic values using only vocabulary captured in #7793 comment 5647341461.
 export function fulfillmentFixture(
   orderReference = "synthetic-order",
-): Extract<ChannelOrderFulfillmentObservation, { variant: "full" }> {
+): Extract<ChannelOrderFulfillmentObservation, { variant: "full" }> & Readonly<{ shipTo: ChannelOrderShipTo }> {
   const line = { productId: "202", skuId: "101", quantity: 2, unitPriceAmount: "10.00" };
   return {
     version: 1,

@@ -6,5 +6,6 @@ export default defineConfig({
   testDir: "./tests",
   testMatch: "**/*.chromium.spec.ts",
   workers: 1,
+  reporter: [["list"], ["../../scripts/lib/playwright-retry-telemetry-reporter.ts"]],
   use: { browserName: "chromium" },
 });

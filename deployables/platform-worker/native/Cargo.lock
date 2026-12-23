@@ -263,6 +263,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-catalog-admin-item-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-catalog-admin-blueprint-runner",
+ "chase-sets-catalog-admin-component-runner",
+ "chase-sets-catalog-item-runner",
+ "chase-sets-catalog-reference-data-runner",
+ "chase-sets-projection-runner",
+ "icu_collator",
+ "icu_locale_core",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-catalog-alias-runner"
 version = "0.1.0"
 dependencies = [
@@ -363,6 +382,17 @@ name = "chase-sets-catalog-item-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-catalog-measure-resolution-runner"
+version = "0.1.0"
+dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
  "tokio",
@@ -1945,6 +1975,7 @@ dependencies = [
  "chase-sets-catalog-admin-blueprint-runner",
  "chase-sets-catalog-admin-category-runner",
  "chase-sets-catalog-admin-component-runner",
+ "chase-sets-catalog-admin-item-runner",
  "chase-sets-catalog-alias-runner",
  "chase-sets-catalog-attention-dismissal-runner",
  "chase-sets-catalog-blueprint-runner",
@@ -1954,6 +1985,7 @@ dependencies = [
  "chase-sets-catalog-display-template-runner",
  "chase-sets-catalog-field-runner",
  "chase-sets-catalog-item-runner",
+ "chase-sets-catalog-measure-resolution-runner",
  "chase-sets-catalog-measures-runner",
  "chase-sets-catalog-product-contents-runner",
  "chase-sets-catalog-provider-scope-mapping-runner",
