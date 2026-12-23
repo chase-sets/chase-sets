@@ -211,7 +211,12 @@ fn the_rules_are_the_incumbent_text() {
             "        \"inventory.settlement-inventory-recovery-workflow\"",
             0x2b05_4d8a_348a_8070,
         ),
-        (PROJECTION_TS, "function stableLedgerEntryId(", "", 0xf4b4_e976_ec2a_d379),
+        (
+            PROJECTION_TS,
+            "function stableLedgerEntryId(",
+            "",
+            0xf4b4_e976_ec2a_d379,
+        ),
         (
             POLICY_TS,
             "export const MARKETPLACE_LABEL_POSTAGE_POLICY_VERSION",
@@ -260,7 +265,12 @@ fn the_rules_are_the_incumbent_text() {
             "    case \"MarkLedgerEntryAvailable\": {",
             0x74e7_1790_feee_0ae2,
         ),
-        (DOMAIN, "export const evolveWallet", "", 0xe13e_396c_44f7_1488),
+        (
+            DOMAIN,
+            "export const evolveWallet",
+            "",
+            0xe13e_396c_44f7_1488,
+        ),
         (
             COMMON,
             "export function normalizeOptionalText(",
