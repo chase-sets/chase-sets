@@ -77,6 +77,23 @@ describe("TCGplayer Lorcana sealed mapping", () => {
     expect(observation.normalized.sealedProductForm).toBe(sealedProductForm);
   });
 
+  it.each([
+    ["Time Spiral - Booster Box", "booster-box"],
+    ["Time Spiral - Booster Pack", "booster-pack"],
+    ["Time Spiral - Fat Pack", "bundle"],
+    ["Time Spiral Theme Deck - Fun With Fungus", "deck"],
+    ["Time Spiral Tournament Pack", "sealed-product"],
+    ["Time Spiral Tournament Pack Display", "sealed-product"],
+    ["Time Spiral - Booster Box Case", "sealed-product"],
+  ])("names the form of %s from its printed name, not its product type", async (productName, sealedProductForm) => {
+    const detail = (await fixture("normal")).sourcePayload as TcgplayerSealedProductDetail;
+    for (const productTypeName of ["Sealed Products", "Magic Booster Pack", "Magic Deck Pack"]) {
+      expect(
+        build({ ...detail, productName, productTypeName, productLineName: "Magic: The Gathering" }).sealedProductForm,
+      ).toBe(sealedProductForm);
+    }
+  });
+
   it("retains a genuinely stale source timestamp and a partial payload without a release date", async () => {
     const normal = await fixture("normal");
     const stale = await fixture("stale");
