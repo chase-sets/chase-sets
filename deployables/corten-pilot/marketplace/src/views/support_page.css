@@ -37,6 +37,12 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
+/* A fact's link: a control's height, so a thumb can take it. */
+.link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height);
+}
 .section {
   display: grid;
   gap: var(--space-3);

@@ -3549,6 +3549,24 @@ async fn seller_workbench() {
     assert!(status.success(), "seller workbench: {status}");
 }
 
+/// Support as a buyer, a seller and an account without cases see it, against the loopback cases.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for Support changes"]
+async fn support_cases() {
+    let (_stand, config) = Pilot::fixture(Stand::default()).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(corten::serve_on(vec![listener], app(config)));
+    let status = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("node").args(["../scripts/smoke-support-cases.mjs", &origin]).status()
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    server.abort();
+    assert!(status.success(), "support cases: {status}");
+}
+
 /// Exercise the real shell, handlers and styles against the same loopback API as the router tests.
 #[tokio::test]
 #[ignore = "requires Playwright Chromium; run explicitly for mobile interaction changes"]
@@ -22818,8 +22836,12 @@ async fn the_support_page_lists_each_sides_cases_with_their_remedy_and_the_flows
     for text in [
         r#"href="/account/support/sup_2""#,
         "SUP-2001",
-        "urgent",
-        "1/1 required",
+        "Cases on your purchases",
+        "Order ord_case",
+        "Waiting on seller",
+        "Urgent",
+        "1 of 1 required items done",
+        "Jan 1, 2099",
         "Return label ready",
         "Full refund of $25.00 approved.",
         "Chase Sets is covering this resolution.",
@@ -22828,25 +22850,29 @@ async fn the_support_page_lists_each_sides_cases_with_their_remedy_and_the_flows
         "Open return label",
         "Tracking: 9400TEST",
         "Return postage will be deducted from the seller balance.",
-        "No support requests",
         "Product arrived damaged",
         "48 hours",
-        "Support owned",
+        "Handled by support",
         "Cancel order",
         r#"href="/account/purchases""#,
     ] {
         assert!(html.contains(text), "{text}: {html}");
     }
+    for code in ["product-damaged<", "waiting-on-seller<", ">urgent<", "Cases on your sales", "No support cases"] {
+        assert!(!html.contains(code), "a code, or a side without cases: {code}: {html}");
+    }
     let (status, _, html) = pilot.send(get(SUPPORT_LIST, Some("case_seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Waiting on you") && !html.contains("Waiting on seller"), "the seller has to act: {html}");
     assert!(html.contains("Seller allocation: $0.00. Chase Sets is covering $25.00."), "{html}");
     assert!(html.contains("Platform coverage does not by itself establish seller fault."), "{html}");
     assert!(
         html.contains("No action is needed right now.") && !html.contains("Open return label"),
         "the label is the buyer's: {html}"
     );
-    let (status, _, _) = pilot.send(get(SUPPORT_LIST, Some("case_stranger"))).await;
+    let (status, _, html) = pilot.send(get(SUPPORT_LIST, Some("case_stranger"))).await;
     assert_eq!(status, StatusCode::OK, "anyone with support.view has a page, if no cases");
+    assert_eq!(html.matches("No support cases").count(), 1, "said once, not for each side: {html}");
 }
 
 #[tokio::test]

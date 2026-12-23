@@ -15,6 +15,7 @@ use corten::{
 };
 use corten_ui::RequiredWhen;
 
+use super::{order_page::display_reference, support_list_page::resolution as outcome};
 use crate::{
     api::{SupportChecklistItem, SupportOffer, SupportRequest},
     app::url,
@@ -48,7 +49,7 @@ fn coded(t: SupportMsg, group: &str, code: &str) -> String {
 }
 
 /// The case's status (`statusLabel`): anything unknown is Open.
-fn status(t: SupportMsg, status: &str) -> &'static str {
+pub(super) fn status(t: SupportMsg, status: &str) -> &'static str {
     match status {
         "waiting-on-buyer" => t.page_status_waiting_on_buyer(),
         "waiting-on-seller" => t.page_status_waiting_on_seller(),
@@ -182,7 +183,21 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
             <dl class={Facts}>
                 <div>
                     <dt>{t.page_overview_order()}</dt>
-                    <dd>{&request.order_id}</dd>
+                    <dd>
+                        match screen.viewer_role {
+                            Role::Buyer => {
+                                <a class={Link} href={url::Purchase { id: &request.order_id, after: Default::default() }}>
+                                    {display_reference(&request.order_id)}
+                                </a>
+                            }
+                            Role::Seller => {
+                                <a class={Link} href={url::Sale { id: &request.order_id, after: Default::default() }}>
+                                    {display_reference(&request.order_id)}
+                                </a>
+                            }
+                            Role::Support => { {display_reference(&request.order_id)} }
+                        }
+                    </dd>
                 </div>
                 <div>
                     <dt>{t.page_overview_status()}</dt>
@@ -240,7 +255,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
                 <dl class={(Facts, Card)}>
                     <div>
                         <dt>{t.page_resolution_outcome()}</dt>
-                        <dd>{&resolution.resolution_type}</dd>
+                        <dd>{outcome(t, &resolution.resolution_type)}</dd>
                     </div>
                     <div>
                         <dt>{t.page_resolution_summary()}</dt>
@@ -397,7 +412,7 @@ fn OfferDecision<'a>(t: SupportMsg, screen: &'a SupportScreen, offer: &'a Suppor
             <dl class={Facts}>
                 <div>
                     <dt>{t.page_offer_outcome()}</dt>
-                    <dd>{&offer.resolution_type}</dd>
+                    <dd>{outcome(t, &offer.resolution_type)}</dd>
                 </div>
                 <div>
                     <dt>{t.page_offer_amount()}</dt>

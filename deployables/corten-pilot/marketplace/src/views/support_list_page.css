@@ -36,8 +36,14 @@
 /* A link in a cell or a note: a control's height, so a thumb can take it. */
 .link {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
+  column-gap: var(--space-2);
   min-height: var(--control-height);
+}
+.reference {
+  font-size: 0.875rem;
+  font-weight: 400;
 }
 .section {
   display: grid;
@@ -123,7 +129,9 @@
   border-color: var(--color-success);
   background: var(--color-success-soft);
 }
+/* As wide as its words, in a column too. */
 .badge {
+  align-self: start;
   justify-self: start;
   display: inline-block;
   padding: 0.125rem 0.5rem;
@@ -273,6 +281,16 @@
   background: var(--color-surface);
   color: var(--color-text);
 }
+/* The kit's disclosure, a control's height and without its rule: what it folds is one more part. */
+.fold {
+  min-width: 0;
+  border-block-end: 0;
+}
+.fold > summary {
+  justify-content: start;
+  min-height: var(--control-height);
+  padding-block: 0;
+}
 .table {
   width: 100%;
   border-collapse: collapse;
@@ -305,7 +323,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.table td::before {
+.table td[data-label]::before {
   content: attr(data-label);
   color: var(--color-text-secondary);
   font-size: 0.75rem;
@@ -350,12 +368,23 @@
     text-align: start;
     vertical-align: top;
   }
+  /* A column is as wide as its longest word, so no word breaks in the middle. */
+  .table td,
+  .table td * {
+    overflow-wrap: break-word;
+  }
+  .cases th:first-child {
+    width: 32%;
+  }
+  .cases th:last-child {
+    width: 34%;
+  }
   .table th {
     color: var(--color-text-secondary);
     font-size: 0.875rem;
     font-weight: 600;
   }
-  .table td::before {
+  .table td[data-label]::before {
     content: none;
   }
 }
