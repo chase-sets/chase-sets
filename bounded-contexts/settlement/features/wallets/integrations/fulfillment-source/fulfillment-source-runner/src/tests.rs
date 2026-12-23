@@ -1090,7 +1090,10 @@ fn a_hold_is_released_once() {
     let placed_by = |payment: Value| (wallet::HOLD_PLACED, paid_by(payment));
     let nameless = release(&[opened("usd"), placed_by(Value::Null)]).unwrap();
     assert_eq!(nameless.unwrap().1["paymentId"], Value::Null);
-    assert_eq!(release(&[opened("usd"), placed_by(json!(7))]), Err(Stop::Data));
+    assert_eq!(
+        release(&[opened("usd"), placed_by(json!(7))]),
+        Err(Stop::Data)
+    );
     let held = fold(&[opened("usd"), placed("hold_1")]).unwrap();
     let never = held.release("hold_1", "payment-failed", None);
     assert_eq!(never, Err(Stop::Poison));
