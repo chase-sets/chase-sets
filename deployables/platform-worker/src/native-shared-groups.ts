@@ -1165,6 +1165,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextNames: Object.freeze(["inventory", "channels"] as const),
     reaction: true,
   }),
+  // A reaction: a changed fact composes a listing for its channels again, and queues what they should show.
+  "desired-state": Object.freeze({
+    targetContextName: "channels",
+    projectionName: "channel-listing-desired-state-reaction",
+    sourceContextNames: Object.freeze(["marketplace", "catalog", "inventory", "channels"] as const),
+    reaction: true,
+  }),
 } as const);
 
 export type NativeSharedGroupName = keyof typeof NATIVE_SHARED_GROUPS;

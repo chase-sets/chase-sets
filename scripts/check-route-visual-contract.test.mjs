@@ -75,6 +75,24 @@ describe("route visual contract", () => {
     }
   });
 
+  it("requires every capture script to name the full executable matrix", () => {
+    const contract = JSON.parse(
+      readFileSync(path.resolve("packages/design-system/ROUTE_VISUAL_CONTRACT.json"), "utf8"),
+    );
+    expect(contract.evidence.captureMatrix).toEqual({
+      viewports: ["320", "390", "768", "1280"],
+      themes: ["light", "dark"],
+      motion: ["reduce", "no-preference"],
+      forcedColors: ["none", "active"],
+    });
+    for (const script of contract.evidence.captureScripts) {
+      const source = readFileSync(path.resolve(script), "utf8");
+      for (const value of ["320", "390", "768", "1280", "light", "dark", "reduce", "no-preference", "none", "active"]) {
+        expect(source).toContain(value);
+      }
+    }
+  });
+
   it("requires every route to declare its rendered interaction assertions", () => {
     const contract = JSON.parse(
       readFileSync(path.resolve("packages/design-system/ROUTE_VISUAL_CONTRACT.json"), "utf8"),

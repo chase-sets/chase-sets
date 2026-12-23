@@ -101,7 +101,11 @@ pub(crate) const LINKS: &str = "SELECT channel_listing_id,external_listing_id,ex
      WHERE connection_id=$1 AND channel_tcgplayer_listing_sku(external_listing_id)=$2
        AND NOT (last_desired_intent='delist' AND publish_state='delisted')
      ORDER BY channel_listing_id LIMIT 2";
-pub(crate) const TARGET: &str = "SELECT connection.account_id AS connection_account_id,connection_fact.account_id AS link_account_id,
+/// `selectTarget`, and which link it reads.
+macro_rules! target {
+    ($which:literal) => {
+        concat!(
+            "SELECT connection.account_id AS connection_account_id,connection_fact.account_id AS link_account_id,
             listing.account_id AS listing_account_id,item.account_id AS item_account_id,
             link.channel_listing_id,link.listing_id,listing.inventory_item_id,item.storage_location_id,
             connection.bindings
@@ -110,10 +114,26 @@ pub(crate) const TARGET: &str = "SELECT connection.account_id AS connection_acco
      JOIN channels_connection_facts AS connection_fact ON connection_fact.connection_id=link.connection_id
      JOIN channels_listing_publication_facts AS listing ON listing.listing_id=link.listing_id
      LEFT JOIN channels_inventory_item_facts AS item ON item.item_id=listing.inventory_item_id
-     WHERE link.connection_id=$1 AND link.external_listing_id=$2
+     ",
+            $which
+        )
+    };
+}
+pub(crate) const TARGET: &str = target!(
+    "WHERE link.connection_id=$1 AND link.external_listing_id=$2
        AND (($3::text IS NULL AND link.external_offer_id IS NULL) OR link.external_offer_id=$3)
        AND ($4::text IS NULL OR link.channel_listing_id=$4)
-     ORDER BY link.channel_listing_id LIMIT 2";
+     ORDER BY link.channel_listing_id LIMIT 2"
+);
+/// Who gave the SKU's row up first after the sale. The sale's time is text
+/// here, as the incumbent's driver sends it.
+pub(crate) const EARLIER: &str =
+    "SELECT listing_id FROM channel_tcgplayer_row_handovers WHERE connection_id=$1 AND sku_id=$2
+       AND handed_over_at=(SELECT min(handed_over_at) FROM channel_tcgplayer_row_handovers
+         WHERE connection_id=$1 AND sku_id=$2 AND handed_over_at>$3::text::timestamptz)
+     ORDER BY listing_id LIMIT 2";
+pub(crate) const EARLIER_TARGET: &str =
+    target!("WHERE link.connection_id=$1 AND link.listing_id=$2");
 pub(crate) const SALE: &str = "SELECT committed_sale,facts_fingerprint FROM channel_order_lines WHERE connection_id=$1
         AND committed_sale->'saleKey'->>'providerKey'=$2 AND committed_sale->'saleKey'->>'orderLineIdentity'=$3 LIMIT 2";
 pub(crate) const LISTING: &str = "SELECT listing.catalog_item_id,item.product_id,listing.item_title FROM channels_listing_publication_facts listing
@@ -751,7 +771,8 @@ async fn resolve_lines(
         if line_identity(observation.reference, line) != line.identity {
             return Ok(Lines::Waiting("sale-not-found"));
         }
-        let Some((listing, item)) = sale_target(handler, scope, line).await? else {
+        let Some((listing, item)) = sale_target(handler, scope, line, full.ordered_at).await?
+        else {
             return Ok(Lines::Waiting("unmapped"));
         };
         let found = rows(
@@ -804,21 +825,35 @@ async fn resolve_lines(
 }
 
 /// `resolveTcgplayerOrderSaleTarget`: the listing and the item a sale of the
-/// line's SKU comes from, none when Chase Sets cannot say.
+/// line's SKU at `sold` comes from, none when Chase Sets cannot say. A listing
+/// that has given the SKU's row up since the sale comes before the one that
+/// holds it now.
 async fn sale_target(
     handler: &Handler<'_>,
     scope: &Scope<'_>,
     line: &Line<'_>,
+    sold: &str,
 ) -> Result<Option<(String, String)>, Error> {
-    let links = rows(handler, LINKS, &[&scope.connection, &line.sku]).await?;
-    let [link] = links.as_slice() else {
-        return Ok(None);
+    let earlier = rows(handler, EARLIER, &[&scope.connection, &line.sku, &sold]).await?;
+    let found = match earlier.as_slice() {
+        [] => {
+            let links = rows(handler, LINKS, &[&scope.connection, &line.sku]).await?;
+            let [link] = links.as_slice() else {
+                return Ok(None);
+            };
+            let channel_listing: &str = get(link, 0)?;
+            let external: &str = get(link, 1)?;
+            let offer: Option<&str> = get(link, 2)?;
+            let values: [&(dyn ToSql + Sync); 4] =
+                [&scope.connection, &external, &offer, &channel_listing];
+            rows(handler, TARGET, &values).await?
+        }
+        [holder] => {
+            let listing: &str = get(holder, 0)?;
+            rows(handler, EARLIER_TARGET, &[&scope.connection, &listing]).await?
+        }
+        _ => return Ok(None),
     };
-    let channel_listing: &str = get(link, 0)?;
-    let external: &str = get(link, 1)?;
-    let offer: Option<&str> = get(link, 2)?;
-    let values: [&(dyn ToSql + Sync); 4] = [&scope.connection, &external, &offer, &channel_listing];
-    let found = rows(handler, TARGET, &values).await?;
     let [row] = found.as_slice() else {
         return Ok(None);
     };

@@ -1336,6 +1336,30 @@ describeDb("TCGplayer connector sale interpretation", () => {
       }
     },
   );
+  it("a sale read after its listing gave the row to a newer one comes out of the item it was sold from", async () => {
+    await seedItem("item-2");
+    await pools.channels.query(
+      "UPDATE channels_channel_listing_links SET external_listing_id=NULL WHERE listing_id='listing-101'",
+    );
+    await link("101", "Near Mint", "newer");
+    await pools.channels.query(
+      "UPDATE channels_listing_publication_facts SET inventory_item_id='item-2' WHERE listing_id='listing-newer'",
+    );
+    await pools.channels.query(
+      `INSERT INTO channel_tcgplayer_row_handovers (connection_id,sku_id,handed_over_at,listing_id)
+       VALUES ('connection-1','101','2026-09-13T00:00:00Z','listing-101')`,
+    );
+    const later = "2026-09-13T00:00:01.000Z";
+    await admit(order);
+    await admit({ ...order, orderNumber: "later-order", soldAt: later });
+    await runtime().interpretConnection("connection-1");
+    expect((await sales()).map(({ payload }) => payload)).toMatchObject([
+      { soldAt: order.soldAt, inventoryItemId: "item-1" },
+      { soldAt: later, inventoryItemId: "item-2" },
+    ]);
+    // Packing checks the order against the same item.
+    expect(await resolve()).toMatchObject({ kind: "mapped", inventoryItemId: "item-1" });
+  });
   it("orders to check: an order whose sale is being recorded takes no answer until that finishes", async () => {
     const at = historyClock(2 * 3_600_000);
     await enableAutomaticSales(at(0));
@@ -1719,6 +1743,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
           accountId: "account-1",
           connectionId: "connection-1",
           skuId: "101",
+          soldAt: order.soldAt,
         }),
       ).toMatchObject({ kind: "mapped" });
     });
@@ -1748,6 +1773,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
           accountId: "account-1",
           connectionId: "connection-1",
           skuId: "101",
+          soldAt: order.soldAt,
         }),
       ).toMatchObject({ kind: "mapped", inventoryItemId: "item-1" });
     });
@@ -1763,6 +1789,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
           accountId: "account-1",
           connectionId: "connection-1",
           skuId: "101",
+          soldAt: order.soldAt,
         }),
       ).toMatchObject(expected);
     await assertion(pools.channels, { kind: "mapped" });
@@ -1801,6 +1828,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
           accountId: "account-1",
           connectionId: "connection-1",
           skuId: "101",
+          soldAt: order.soldAt,
         }),
       ).toEqual({ kind: "unmappable", reason: "link-not-found" });
     await assertion(pools.channels);
@@ -2803,6 +2831,7 @@ function resolve() {
     accountId: "account-1",
     connectionId: "connection-1",
     skuId: "101",
+    soldAt: order.soldAt,
   });
 }
 async function sales() {

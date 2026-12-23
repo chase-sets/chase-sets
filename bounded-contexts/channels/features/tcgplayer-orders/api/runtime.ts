@@ -418,7 +418,7 @@ async function interpretOrder(
     const sentTo = observation.sale_targets.find((sent) => sent.identity === identity);
     const target = sentTo
       ? { kind: "mapped" as const, ...sentTo }
-      : await resolveTcgplayerOrderSaleTarget(deps.db, { accountId, connectionId, skuId: line.skuId! });
+      : await resolveTcgplayerOrderSaleTarget(deps.db, { accountId, connectionId, skuId: line.skuId!, soldAt });
     if (target.kind === "unmappable") {
       outcomes.push({ identity, state: "gap", reason: "tcgplayer-order-unmapped", detail: target.reason });
       continue;

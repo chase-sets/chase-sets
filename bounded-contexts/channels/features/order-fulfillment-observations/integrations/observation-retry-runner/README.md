@@ -37,6 +37,7 @@ connection can use the same decisions.
   `channel_connector_inbound_payloads`, `channel_connections`,
   `channels_connection_facts`, `channels_listing_publication_facts`,
   `channels_inventory_item_facts`, `channels_channel_listing_links`,
+  `channel_tcgplayer_row_handovers`,
   `channel_order_lines`, `channel_order_observations`,
   `channel_fulfillment_item_facts` and `channels_ebay_order_lines`; EXECUTE on
   `channel_tcgplayer_listing_sku`; SELECT, INSERT and UPDATE on
@@ -86,6 +87,8 @@ every other table through:
 
 - reads accepted, followed, cancelled, shipped early, waiting, asked about after a
   day, unmapped, refused for each reason, superseded and expired
+- a sale whose listing has given its row up since, first, at the same moment as
+  another, or exactly when the order was placed
 - the order of a question's lines, and a sweep of more than two pages with reads
   admitted meanwhile
 - handback in both directions, and facts that concern no TCGplayer connection

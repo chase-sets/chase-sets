@@ -1243,6 +1243,7 @@ describe("Discovery category host configuration", () => {
       "listing-supply",
       "repricing-signal",
       "observe-retry",
+      "desired-state",
     ]);
     const identifier = (name: string) => name.replaceAll("-", "_");
     const named = (name: string) => ({
@@ -3615,9 +3616,12 @@ describe("Discovery category host supervisor", () => {
       },
     });
 
-  for (const [attests, native] of [
-    ["the same replay contract", true],
-    ["another contract", false],
+  for (const [attests, native, silent, reason] of [
+    ["the same replay contract", true, 0, undefined],
+    // A worker that missed the first answer asks again.
+    ["the same replay contract when asked again", true, 1, undefined],
+    ["another contract", false, 0, "contract"],
+    ["nothing before its deadline", false, Infinity, "unanswered"],
   ] as const)
     it(`dispatches the allocation group natively beside category only when its socket attests ${attests}`, async () => {
       if (process.platform === "win32") return;
@@ -3635,10 +3639,22 @@ describe("Discovery category host supervisor", () => {
         control: { query: async () => ({ rows: [] }) } as never,
         logger: recording,
         shared: ["allocation"],
-        launch: { spawnProcess, socketRoot: root, buildFile: await buildFile(root), readyTimeoutMs: 5_000 },
+        launch: {
+          spawnProcess,
+          socketRoot: root,
+          buildFile: await buildFile(root),
+          readyTimeoutMs: 5_000,
+          // Long enough that a slow runner's answer is never asked for twice.
+          sharedAttest:
+            silent === Infinity
+              ? { attemptMs: 250, budgetMs: 1_000, leastMs: 50, retryMs: 10 }
+              : { attemptMs: 1_500, budgetMs: 30_000, leastMs: 50, retryMs: 10 },
+        },
       });
       await waitFor(() => children.length === 1, 5_000);
-      const line = native ? allocationLine() : allocationLine("src-" + "b".repeat(40));
+      const line = reason === "contract" ? allocationLine("src-" + "b".repeat(40)) : allocationLine();
+      let asked = 0;
+      const held: import("node:net").Socket[] = [];
       for (const [name, reply] of [
         ["DISCOVERY_CATEGORY_SOCKET", undefined],
         ["NATIVE_HOST_ALLOCATION_SOCKET", line],
@@ -3646,6 +3662,9 @@ describe("Discovery category host supervisor", () => {
         // The allocation socket answers its fingerprint request; the category socket is only listened on.
         const server = createServer({ allowHalfOpen: true }, (socket) => {
           socket.on("data", () => {});
+          socket.on("error", () => {});
+          // An unanswered request stays open until the worker's own attempt ends.
+          if (reply !== undefined && ++asked <= silent) return void held.push(socket);
           socket.once("end", () => socket.end(reply ?? ""));
         });
         await new Promise<void>((resolve) => server.listen(children[0]!.env[name], resolve));
@@ -3653,6 +3672,8 @@ describe("Discovery category host supervisor", () => {
       }
       const started = await starting;
       if (started.state !== "native") throw new Error("expected native");
+      if (silent === Infinity) expect(asked).toBeGreaterThan(1);
+      else expect(asked).toBe(silent + 1);
       expect(started).not.toHaveProperty("pickerDispatch");
       if (native) {
         expect(started.sharedDispatches.allocation?.group.projectionName).toBe(ALLOCATION_BINDING.projectionName);
@@ -3663,10 +3684,11 @@ describe("Discovery category host supervisor", () => {
         expect(errors).toEqual([
           [
             expect.stringContaining("TypeScript runner keeps the group"),
-            expect.objectContaining({ type: "discovery-allocation-host.boot_refused", stage: "dispatcher" }),
+            expect.objectContaining({ type: "discovery-allocation-host.boot_refused", stage: "dispatcher", reason }),
           ],
         ]);
       }
+      for (const socket of held) socket.destroy();
       for (const server of servers) await new Promise((resolve) => server.close(resolve));
       const stopping = started.host.stop();
       children[0]!.exit(0);

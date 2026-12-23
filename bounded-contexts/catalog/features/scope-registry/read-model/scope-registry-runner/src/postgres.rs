@@ -28,9 +28,7 @@ pub async fn run_fenced(endpoints: Endpoints<'_>, owner: &str) -> Result<Option<
 }
 
 /// One leased step of the group's truncating reset and replay (see the
-/// shared runner's `recover_fenced`). Catalog's merge candidates hold a
-/// foreign key to the scope records, so the reset refuses and the group
-/// stalls until a handback (see the README).
+/// shared runner's `recover_fenced`).
 pub async fn recover_fenced(
     endpoints: Endpoints<'_>,
     owner: &str,

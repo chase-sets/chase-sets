@@ -251,6 +251,47 @@ describe("deployment root-cause taxonomy", () => {
     expect(result.providerReason).toContain("does not match captured rollback identity");
   });
 
+  it("classifies explicit staging worker eviction evidence", () => {
+    const result = classifyDeploymentRootCause({
+      phase: "staging-deploy",
+      diagnostics: [
+        {
+          command: "kubectl get pods",
+          stdout: "platform-worker-abc 0/1 Evicted runtime-3wv4mi",
+        },
+        {
+          command: "kubectl get pods",
+          stdout: "platform-worker-def 0/1 ContainerStatusUnknown runtime-3wv4mi",
+        },
+      ],
+    });
+
+    expect(result).toMatchObject({
+      rootCauseCode: "staging-worker-capacity-or-eviction",
+      affectedComponent: "staging-platform-worker",
+      phase: "staging-worker-capacity",
+      blocking: true,
+    });
+  });
+
+  it("does not infer worker capacity from unrelated scheduling text", () => {
+    expect(
+      classifyDeploymentRootCause({
+        phase: "staging-deploy",
+        diagnostics: ["platform-worker scheduled successfully on runtime-xl"],
+      }),
+    ).toMatchObject({ rootCauseCode: "unknown" });
+  });
+
+  it("does not classify production worker eviction as staging capacity", () => {
+    expect(
+      classifyDeploymentRootCause({
+        phase: "production-verification",
+        diagnostics: ["platform-worker-abc 0/1 OOMKilled on runtime-3wv4mi"],
+      }),
+    ).toMatchObject({ rootCauseCode: "production-verification" });
+  });
+
   it("classifies the bounded rollback-target failure receipt without needing raw logs", () => {
     const result = classifyDeploymentRootCause({
       phase: "production-deploy",

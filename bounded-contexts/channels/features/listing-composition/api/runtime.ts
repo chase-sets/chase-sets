@@ -5,7 +5,7 @@ import type { EventStore, EventStoreError } from "@chase-sets/event-core/event-s
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable, PostgresEventStore } from "@chase-sets/event-core-postgres";
-import type { ChannelListingIdDigest } from "../domain/canonical";
+import { deriveChannelListingId, type ChannelListingIdDigest } from "../domain/canonical";
 import {
   assertChannelMappingCandidatesPayload,
   assertChannelMappingDecisionCommandPayload,
@@ -31,6 +31,7 @@ import {
 import type {
   ChannelCommandResult,
   ChannelCompositionProfileRegistry,
+  ChannelListingEvent,
   ChannelMappingDimension,
   ChannelMappingReviewPage,
   ChannelPublicationConnectionDetail,
@@ -126,6 +127,19 @@ export interface ChannelListingCompositionServices {
   ): Promise<ChannelCommandResult>;
   recordChannelListingDesiredState(
     input: Readonly<{ connectionId: string; listingId: string }>,
+    context: EventStoreContext,
+  ): Promise<ChannelCommandResult<Readonly<{ channelListingId: string }>>>;
+  /**
+   * Manages a listing the seller already had on a channel without separate offers, or stops managing
+   * it when `externalListingId` is null. What the listing should now show is decided with it.
+   */
+  linkExistingChannelListing(
+    input: Readonly<{
+      connectionId: string;
+      listingId: string;
+      inventoryItemId: string;
+      externalListingId: string | null;
+    }>,
     context: EventStoreContext,
   ): Promise<ChannelCommandResult<Readonly<{ channelListingId: string }>>>;
   recordChannelListingPublicationOutcome(
@@ -384,6 +398,52 @@ export function createChannelListingCompositionRuntime(
       assertText(input.connectionId, 128);
       assertText(input.listingId, 128);
       return listingPublication.recordDesiredState(input, context);
+    },
+    linkExistingChannelListing: async (input, context) => {
+      assertClosed(input, ["connectionId", "listingId", "inventoryItemId", "externalListingId"]);
+      assertText(input.connectionId, 128);
+      assertText(input.listingId, 128);
+      assertText(input.inventoryItemId, 128);
+      if (input.externalListingId !== null) assertText(input.externalListingId, 512);
+      const channelListingId = deriveChannelListingId(input.connectionId, input.listingId, deps.listingIdDigest);
+      const streamId = linkStreamId(channelListingId);
+      const loaded = await linkRepository.load(streamId);
+      const current = loaded.state.externalListingId;
+      if (current === input.externalListingId)
+        return { kind: "unchanged", value: { channelListingId }, streamVersion: loaded.version };
+      const row = (externalListingId: string) => ({
+        connectionId: input.connectionId,
+        channelListingId,
+        listingId: input.listingId,
+        inventoryItemId: input.inventoryItemId,
+        externalListingId,
+        externalOfferId: null,
+      });
+      const events: ChannelListingEvent[] = [];
+      if (current !== null) events.push({ type: "channels.channel-listing.existing-ended", data: row(current) });
+      if (input.externalListingId !== null)
+        events.push({ type: "channels.channel-listing.existing-managed", data: row(input.externalListingId) });
+      const state = events.reduce(evolveChannelListing, loaded.state);
+      const desired = await listingPublication.decideDesiredState(
+        { connectionId: input.connectionId, listingId: input.listingId },
+        state,
+        loaded.version + events.length + 1,
+        deps.db,
+      );
+      if (desired.kind === "append") events.push(desired.event);
+      try {
+        const stored = await linkRepository.append({
+          streamId,
+          expectedVersion: loaded.version === 0 ? "no_stream" : loaded.version,
+          context,
+          wakeSourceContextName: "channels",
+          events,
+        });
+        return { kind: "applied", value: { channelListingId }, streamVersion: stored.at(-1)!.streamVersion };
+      } catch (error) {
+        if (isConcurrencyConflict(error)) return { kind: "refused", code: "stream-version-conflict" };
+        throw error;
+      }
     },
     recordChannelListingPublicationOutcome: async (input, context) => {
       assertClosed(input, [

@@ -80,12 +80,11 @@ holds, or a release date it cannot read.
   number outside the f64 range stalls the group; the incumbent's
   `JSON.parse` reads it as `Infinity` and writes `null`.
 - The recovery truncates `catalog_scope_records` as the incumbent's default
-  reset does, but Catalog's `catalog_merge_candidates` holds a foreign key to
-  it in every deployed database. The incumbent's reset then truncates the
-  source observation group's tables too and marks that group for its own
-  rebuild; the shared runner refuses a reset with a dependent outside its
-  group, so a native recovery or rebuild of this group stalls until a
-  handback.
+  reset does. No table holds a foreign key to it: migration
+  `20261223_catalog_merge_candidate_scope_record_key` drops the merge
+  candidates' key. A database without that migration still holds the key, and
+  the shared runner refuses a reset with a dependent outside its group, so a
+  native recovery or rebuild stalls there until a handback.
 
 ## Evidence and cutover
 
@@ -99,25 +98,19 @@ scenarios cover lineage from series and product lines, depth-first refreshes
 through a record of no scope kind and a cycle, millisecond and infinite
 times, domains from keys (including U+212A), explicit domains and leaves
 outside their domain, handback in both directions, replay and operator
-rebuild over rows changed out of band (with the merge candidates' foreign key
-dropped on both sides, since the fixture mounts no source observation group),
-the native truncate refusing that key, the throws and PostgreSQL rejections
+rebuild over rows changed out of band, the throws and PostgreSQL rejections
 with retries, and the stalls. It passes on PostgreSQL 18 and 16.
 
 Before wiring, census the stored reference record facts and reference
 records for the stalling shapes above: one such fact stalls the group until
-a handback. Plan this group's recovery as a handback, or wire it together
-with the source observation group. Its dependent refresh reads
+a handback. Its dependent refresh reads
 `catalog_reference_records`, which only the reference data group writes, and
 neither side waits on that group: move `reference-data` to the host no later
 than `scope-registry` (or both together), so a child written by reference
-data is never refreshed before its parent exists here. For the same reasons a
-census cannot rebuild this group alone: its `Request::Rebuild` truncates
-`catalog_scope_records` without CASCADE, which a target migrated with the
-merge candidates' foreign key refuses, and its dependents read an empty
+data is never refreshed before its parent exists here. For the same reason a
+census cannot rebuild this group alone: its dependents read an empty
 `catalog_reference_records` unless `reference-data` is rebuilt earlier in
-the same census. List `reference-data` first and census against a target
-without that key, or census by handback. The shared runner decodes each
+the same census, so list `reference-data` first. The shared runner decodes each
 payload as jsonb into `f64` numbers, so a stored number outside that range
 stalls the group where the incumbent's `JSON.parse` reads `Infinity`;
 include it in the census. Catalog's integration seed drains this
