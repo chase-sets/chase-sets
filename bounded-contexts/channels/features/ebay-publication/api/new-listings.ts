@@ -313,6 +313,8 @@ export function createEbayNewListings(deps: {
       refuseNewListing(deps.db, claim, listingId, { reason, message });
     // eBay may have published the listing without its answer arriving.
     let unknown = row.publishingAt !== null;
+    // Until the last try, such a listing may be up without eBay showing it to us yet.
+    const unsettled = unknown && row.attempts < maximumAttempts;
     try {
       const offers = await readEbaySkuOffers(transport, grant, ebaySku(inventoryItemId));
       const live = offers.filter((offer) => offer.published);
@@ -330,6 +332,9 @@ export function createEbayNewListings(deps: {
         await refuse("already-listed");
         return null;
       }
+      // Forgetting it, or making another offer, could leave a listing nobody keeps up to date.
+      if (unsettled && (judgement.kind !== "ready" || !offers.some((offer) => offer.managedKind)))
+        throw new EbayPublicationRefusal("provider-unavailable");
       unknown = false;
       if (judgement.kind !== "ready") {
         // The seller sees why on the same page, or nothing when it sold meanwhile.
@@ -365,8 +370,7 @@ export function createEbayNewListings(deps: {
     } catch (error) {
       if (!(error instanceof EbayPublicationRefusal)) throw error;
       const refused = error.code !== "provider-unavailable" && error.code !== "rate-limited";
-      // After an unanswered try, eBay may refuse because the listing is up but not shown to us yet.
-      if (refused && !(row.publishingAt && row.attempts < maximumAttempts)) await refuse("refused", error.detail);
+      if (refused && !unsettled) await refuse("refused", error.detail);
       else if (!unknown && row.attempts >= maximumAttempts) await refuse("unanswered");
       else await postponeNewListing(deps.db, claim, listingId, Math.min(30 * 2 ** row.attempts, 1800));
       return null;

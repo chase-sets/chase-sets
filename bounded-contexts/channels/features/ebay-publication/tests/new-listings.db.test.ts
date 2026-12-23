@@ -27,8 +27,11 @@ function fakeEbay() {
   const offers: Offer[] = [];
   const failures = new Map<Step, "unreachable" | "lost-answer" | string>();
   const published: string[] = [];
-  /** What happens here while eBay stores a draft, and whether eBay still hides what it published. */
-  const meanwhile: { drafting: (() => Promise<unknown>) | null; hidden: boolean } = { drafting: null, hidden: false };
+  /** What happens here while eBay stores a draft, and how eBay still shows an offer it already published. */
+  const meanwhile: { drafting: (() => Promise<unknown>) | null; shows: "listing" | "draft" | "nothing" } = {
+    drafting: null,
+    shows: "listing",
+  };
   const answer = (step: Step, success: () => Response) => {
     const failure = failures.get(step);
     if (failure === "unreachable") throw new TypeError("synthetic network failure");
@@ -53,7 +56,7 @@ function fakeEbay() {
     if (path === "offer" && init?.method === "GET")
       return answer("offers", () => {
         const sku = url.searchParams.get("sku");
-        const found = offers.filter((offer) => offer.sku === sku);
+        const found = meanwhile.shows === "nothing" ? [] : offers.filter((offer) => offer.sku === sku);
         return found.length
           ? Response.json({
               total: found.length,
@@ -61,7 +64,7 @@ function fakeEbay() {
                 ...offer,
                 marketplaceId: "EBAY_US",
                 format: "FIXED_PRICE",
-                ...(listingId && !meanwhile.hidden
+                ...(listingId && meanwhile.shows === "listing"
                   ? { status: "PUBLISHED", listing: { listingId } }
                   : { status: "UNPUBLISHED" }),
               })),
@@ -307,17 +310,25 @@ describe("listing on eBay what it does not have yet", () => {
     expect(await s.rows()).toEqual([]);
   });
 
-  it("keeps looking for a listing whose answer was lost when eBay refuses to publish it again", async () => {
+  it("keeps looking for a listing whose answer was lost while eBay does not show it yet", async () => {
     const s = await readyShop(["alpha"]);
     await s.list("ready");
     s.ebay.failures.set("publish", "lost-answer");
     await s.process();
-    s.ebay.meanwhile.hidden = true;
     s.ebay.failures.set("publish", "This offer is already published.");
-    await s.due();
-    await s.process();
-    expect(await s.view()).toMatchObject({ waiting: { count: 1 }, refused: { count: 0 } });
-    s.ebay.meanwhile.hidden = false;
+    const lookAgain = async (shows: typeof s.ebay.meanwhile.shows) => {
+      s.ebay.meanwhile.shows = shows;
+      await s.due();
+      await s.process();
+      expect((await s.rows())[0]).toMatchObject({ waits: expect.any(Number), publishing_at: expect.any(Date) });
+      expect(s.ebay.offers).toHaveLength(1);
+    };
+    await lookAgain("nothing");
+    await lookAgain("draft");
+    // The card selling here does not end what may be up on eBay.
+    await s.db.query("UPDATE channels_inventory_item_facts SET total_quantity=0");
+    await lookAgain("draft");
+    s.ebay.meanwhile.shows = "listing";
     await s.due();
     await s.process();
     expect(s.ebay.published).toEqual(["itmalpha"]);
