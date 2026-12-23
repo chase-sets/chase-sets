@@ -497,21 +497,29 @@ export type ApiHostSeedOptions = BcSeedOptions &
   }>;
 
 const SEED_PROJECTION_WAIT_MS = 60_000;
+const SEED_PROJECTION_TOTAL_WAIT_MS = 300_000;
 const SEED_PROJECTION_RETRY_MS = 1_000;
 
 // Groups run one after another against a live store. A fact appended after an
 // earlier group finished (an import settling during a release, for example) can
-// leave a later group waiting for it. Another pass applies it, so that wait is
-// not a failed seed until it has lasted a while.
+// leave a later group waiting for it. Another pass applies it, so the seed only
+// fails once one wait has lasted a minute, or five minutes of new ones.
 async function applySeedProjections(signal: AbortSignal, apply: () => Promise<unknown>): Promise<void> {
-  const deadline = Date.now() + SEED_PROJECTION_WAIT_MS;
+  let firstWaitAt: number | undefined;
+  let wait: { reason: string; since: number } | undefined;
   for (;;) {
     try {
       await apply();
       return;
     } catch (error) {
-      if (!isTransientProjectionError(error) || signal.aborted || Date.now() >= deadline) throw error;
-      console.warn(`[seed-api-host] projections are waiting; trying again. ${(error as Error).message}`);
+      if (!isTransientProjectionError(error) || signal.aborted) throw error;
+      const now = Date.now();
+      const reason = (error as Error).message;
+      firstWaitAt ??= now;
+      if (wait?.reason !== reason) wait = { reason, since: now };
+      if (now - wait.since >= SEED_PROJECTION_WAIT_MS || now - firstWaitAt >= SEED_PROJECTION_TOTAL_WAIT_MS)
+        throw error;
+      console.warn(`[seed-api-host] projections are waiting; trying again. ${reason}`);
       await delay(SEED_PROJECTION_RETRY_MS, undefined, { signal });
     }
   }

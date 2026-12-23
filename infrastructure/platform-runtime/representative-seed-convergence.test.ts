@@ -12,6 +12,10 @@ import {
   type ApiHostRuntime,
 } from "./api";
 
+// Each pause between two passes moves the test clock instead of waiting.
+vi.mock("node:timers/promises", () => ({
+  setTimeout: async (ms: number) => void vi.setSystemTime(Date.now() + ms),
+}));
 vi.mock("../bounded-context-runtime/index", async (original) => ({
   ...(await original<object>()),
   bootstrapContextDatabase: vi.fn(),
@@ -156,7 +160,6 @@ describe("representative seed-owner convergence", () => {
   );
 
   it("takes another pass when a fact lands between two groups, and only for that", async () => {
-    vi.useRealTimers();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const options = {
       enabledDataProfiles: representativeCommerceStateDataProfiles,
@@ -181,14 +184,18 @@ describe("representative seed-owner convergence", () => {
     expect(syncContextProjectionGroups).toHaveBeenCalledTimes(1);
   });
 
-  it("stops waiting for a fact nothing applies", async () => {
-    vi.useRealTimers();
+  it.each([
+    { name: "one fact nothing applies", reason: () => "nothing applies this fact", passes: 61 },
+    { name: "facts that never stop landing", reason: (pass: number) => `fact ${pass}`, passes: 301 },
+  ])("gives up on $name, counting from the first wait", async ({ reason, passes }) => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const state = fixture();
-    const start = Date.now();
+    let pass = 0;
     vi.mocked(syncContextProjectionGroups).mockImplementation(async () => {
-      vi.spyOn(Date, "now").mockReturnValue(start + 120_000);
-      throw createTransientProjectionError("nothing applies this fact");
+      pass += 1;
+      // A long backlog before the first wait takes nothing from the time to retry.
+      if (pass === 1) vi.setSystemTime(Date.now() + 120_000);
+      throw createTransientProjectionError(reason(pass));
     });
     await expect(
       seedApiHostIfEmpty(state.registry, "platform-api", state.runtime, {
@@ -196,8 +203,8 @@ describe("representative seed-owner convergence", () => {
         seedContextDrain: true,
         projectionGroupLeasePort: testProjectionGroupLeasePort,
       }),
-    ).rejects.toThrow("nothing applies this fact");
-    expect(syncContextProjectionGroups).toHaveBeenCalledTimes(1);
+    ).rejects.toThrow(reason(passes));
+    expect(syncContextProjectionGroups).toHaveBeenCalledTimes(passes);
   });
 
   it("resumes a prerequisite committed before an interrupted seed's projection", async () => {
