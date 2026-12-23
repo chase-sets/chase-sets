@@ -1411,8 +1411,10 @@ function scanDowngrades(text, facts, origin) {
 // ---------------------------------------------------------------------------
 // Shell text: CLI invocations, package scripts and file references.
 
-// A container command that enters one directory and replaces its shell with one node program there.
-const PACKAGE_NODE_LAUNCH = /^(?:sh -lc )?cd ([\w./-]+) && exec node [\w./= -]+$/u;
+// A container command that enters one directory and replaces its shell with that directory's built program.
+// No other node flag is accepted: --require or --import could load a client from outside the package.
+const PACKAGE_NODE_LAUNCH =
+  /^(?:sh -lc )?cd ([\w-]+(?:\/[\w-]+)*) && exec node (?:--enable-source-maps )?dist\/[\w-]+(?:\/[\w-]+)*\.js$/u;
 
 // Only a tracked package's own directory is entered; any other command is read from the caller's directory.
 function launchDirectory(text, context, cwd) {

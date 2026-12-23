@@ -2862,8 +2862,17 @@ describe("managed Postgres client policy inventory (#7313)", () => {
       reasons: ["seam-bypass-driver"],
     });
 
-    // A directory that is no package, or a second command, is not narrowed.
-    for (const command of [launch.replace("worker", "worker/src"), `${launch}; node dist/other.js`]) {
+    // Anything but one built program of a tracked package is still read from the repository root.
+    for (const command of [
+      launch.replace("worker", "worker/src"),
+      launch.replace("services/worker", "services/../services/worker"),
+      launch.replace("--enable-source-maps", "--require ../../tools/local-measure.mjs"),
+      launch.replace("--enable-source-maps", "--import=../../tools/local-measure.mjs"),
+      launch.replace("--enable-source-maps", "--enable-source-maps --import /tmp/client.mjs"),
+      `${launch} ../../tools/local-measure.mjs`,
+      `${launch}; node dist/other.js`,
+      `${launch}\\nnode dist/other.js`,
+    ]) {
       const wide = runGuard(
         fixtureRepo({ ...worker, "deploy/values.yaml": worker["deploy/values.yaml"].replace(launch, command) }),
       );
