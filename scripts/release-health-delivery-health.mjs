@@ -3619,6 +3619,8 @@ function compare(value, operator, target) {
 }
 
 function updateRateLimit(status, headers) {
+  // Search and GraphQL have separate quotas. This status budgets later core requests.
+  if ((headers?.get?.("x-ratelimit-resource") ?? "core") !== "core") return;
   const remaining = readRateLimitNumber(headers, "x-ratelimit-remaining");
   if (remaining !== null) {
     status.rateLimitRemaining =

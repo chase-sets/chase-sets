@@ -2015,6 +2015,11 @@ describe("canonical advisory collection", () => {
             } else response = await fixture.fetchImpl(input, request);
             if (path.endsWith("/workflows/platform-pr.yml/runs") && defect !== "unknown-quota")
               response.headers.set("x-ratelimit-remaining", defect === "no-quota" ? "50" : "1000");
+            // Search has its own, much smaller quota and must not stand in for the core one.
+            if (path === "/search/issues") {
+              response.headers.set("x-ratelimit-remaining", "27");
+              response.headers.set("x-ratelimit-resource", "search");
+            }
             return response;
           },
         },
