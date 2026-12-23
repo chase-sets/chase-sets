@@ -1,6 +1,6 @@
 /* Mobile first: one column, the summary folded above the page and Continue to payment in a bar at
    the bottom with the total; every control at least --control-height tall and nothing wider than
-   the screen. From 48rem the bar goes, the quotes sit three across and a purchase's facts beside
+   the screen. From 48rem the bar goes, the quotes sit two across and a purchase's facts beside
    its link; from 64rem the summary is beside the page. */
 .page {
   display: grid;
@@ -275,6 +275,9 @@
   padding: 0;
   list-style: none;
 }
+.quotes > .card {
+  align-content: start;
+}
 .line > p {
   margin: 0;
 }
@@ -312,7 +315,7 @@
     display: none;
   }
   .quotes {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .line {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;

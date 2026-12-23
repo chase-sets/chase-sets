@@ -534,7 +534,6 @@ pub fn PaymentNotice(t: PaymentMsg, title: &'static str, says: &'static str, gue
                 }
             </header>
             <div class={Banner} data-tone="info" role="status">
-                <p class={Strong}>{title}</p>
                 <p>{says}</p>
             </div>
         </div>
