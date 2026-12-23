@@ -52,8 +52,10 @@ export function selectSettlementBootstrapDatabaseUrl(
   config: PlatformWorkerConfig,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string {
-  const directUrl =
-    env.BOOTSTRAP_DATABASE_URL_SETTLEMENT?.trim() || config.contextDatabaseUrls.settlement || config.sharedDatabaseUrl;
+  // A development stack binds this variable for the native host it built, over the stack's own CA. This client
+  // refuses that CA, and the worker's ordinary URL already reaches the same database directly.
+  const bootstrapUrl = config.discoveryLocalHost ? undefined : env.BOOTSTRAP_DATABASE_URL_SETTLEMENT?.trim();
+  const directUrl = bootstrapUrl || config.contextDatabaseUrls.settlement || config.sharedDatabaseUrl;
   const managedCluster = config.deploymentEnvironment === "staging" || config.deploymentEnvironment === "production";
   // DigitalOcean's managed transaction pools use port 25061; direct cluster URLs use 25060.
   let parsed: URL;

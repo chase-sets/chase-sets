@@ -52,6 +52,8 @@ pub const OWNED_TABLES: &[&str] = &[
 ];
 /// `MARKETPLACE_LABEL_POSTAGE_POLICY_VERSION`.
 pub const POLICY: &str = "marketplace-label-postage-v1";
+/// The kind of entry a label's debit and refund post.
+const PURCHASE: &str = "platform-purchase";
 
 pub const REPLAY: Replay = Replay {
     subscription: SUBSCRIPTION,
@@ -502,10 +504,14 @@ impl<'a> Label<'a> {
         Ok(Posting {
             account: self.seller.clone(),
             entry: self.entry()?,
+            kind: PURCHASE,
             credit: false,
             cents,
-            order: self.order.clone(),
+            pending: false,
+            order: Some(self.order.clone()),
+            payment: None,
             description: format!("Marketplace label postage for shipment {shipment}"),
+            overdraw: true,
             at: self.at,
         })
     }
@@ -589,12 +595,16 @@ impl<'a> Refund<'a> {
         let posting = Posting {
             account: column(row, "seller_account_id")?.into(),
             entry: entry.clone(),
+            kind: PURCHASE,
             credit: true,
             cents,
-            order: column(row, "order_id")?.into(),
+            pending: false,
+            order: Some(column(row, "order_id")?.into()),
+            payment: None,
             description: format!(
                 "Refund of marketplace label postage for shipment {shipment}; reverses {debit}"
             ),
+            overdraw: false,
             at: self.at,
         };
         let mut values = key.to_vec();

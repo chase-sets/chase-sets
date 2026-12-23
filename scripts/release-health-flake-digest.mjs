@@ -5,6 +5,14 @@ import { dirname } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { readEnv, readOption } from "./lib/cli-options.mjs";
+import {
+  classifyPlaywrightFlakeReport,
+  PLAYWRIGHT_FLAKE_LANES,
+  PLAYWRIGHT_FLAKE_OUTCOMES,
+  PLAYWRIGHT_FLAKE_SCHEMA_VERSION,
+  playwrightFlakeArtifactName,
+  playwrightFlakeTestFinding,
+} from "./lib/playwright-flake-report.mjs";
 import { parseCircuitMarker } from "./release-health-merge-group-failure-signatures.mjs";
 import { unzipJsonEntries } from "./release-health-delivery-health.mjs";
 
@@ -23,8 +31,15 @@ const CANONICAL_ISSUE_TITLE = "CI flake digest aggregate signal";
 const LEGACY_CANONICAL_TITLE = "CI flake digest breach: 2026-08-17 to 2026-08-24";
 const LEGACY_CANONICAL_BODY_SHA256 = "e989dc35c239232f5238c93f386ba725932d54d014cea52d9420b04a8b6135ab";
 const ACTIONS_RESULT_CAP = 1_000;
+// GitHub stops counting workflow runs here, so this total is a lower bound rather than an exact count.
+const ACTIONS_COUNT_SATURATION = 2_500;
 const PAGE_SIZE = 100;
 const MAX_SHARD_DEPTH = 32;
+// Spec telemetry is advisory. These bounds keep it inside the digest job's time and API quota.
+const MAX_PLAYWRIGHT_PAGES_PER_LANE = 5;
+const MAX_PLAYWRIGHT_DOWNLOADS_PER_WINDOW = 200;
+const PLAYWRIGHT_REQUEST_CONCURRENCY = 8;
+const PLAYWRIGHT_REQUEST_TIMEOUT_MS = 30_000;
 const LEGACY_ISSUES = Object.freeze([
   { number: 5815, nodeId: "I_kwDORKgVcc8AAAABJeck5g" },
   { number: 6215, nodeId: "I_kwDORKgVcc8AAAABKXIaoA" },
@@ -72,11 +87,10 @@ export async function collectReleaseHealthFlakeDigest(options) {
     collectSource("actions-current", () => fetchWorkflowRunsForWindow(options, windows.current)),
     collectSource("actions-previous", () => fetchWorkflowRunsForWindow(options, windows.previous)),
     collectSource("delivery-signatures", () => fetchDeliverySignatureFlakes(options, windows.current)),
-    collectSource("playwright-specs-current", () => fetchPlaywrightReportsForWindow(options, windows.current)),
-    collectSource("playwright-specs-previous", () => fetchPlaywrightReportsForWindow(options, windows.previous)),
   ]);
   const [currentSource, previousSource, signatureSource] = sources;
-  const [playwrightCurrent, playwrightPrevious] = sources.slice(3);
+  // After the authoritative sources, so advisory telemetry never spends the quota they need.
+  const playwright = await collectPlaywrightSpecTelemetry(options, windows);
   const reasons = sources.flatMap((source) =>
     source.status === "complete" ? [] : source.reasons.map((reason) => `${source.source}:${reason}`),
   );
@@ -88,9 +102,9 @@ export async function collectReleaseHealthFlakeDigest(options) {
     currentRuns: currentSource.values,
     previousRuns: previousSource.values,
     signatureFlakes: signatureSource.values,
-    currentPlaywrightReports: playwrightCurrent.values,
-    previousPlaywrightReports: playwrightPrevious.values,
-    playwrightSpecTelemetry: { current: playwrightCurrent.authority, previous: playwrightPrevious.authority },
+    currentPlaywrightReports: playwright.current,
+    previousPlaywrightReports: playwright.previous,
+    playwrightSpecTelemetry: playwright.telemetry,
     collection: {
       status: reasons.length === 0 ? "complete" : "unknown",
       reasons,
@@ -194,17 +208,15 @@ export function summarizeWorkflowRuns(runs) {
 export function summarizePlaywrightReports(reports) {
   const specs = new Map();
   for (const report of reports ?? []) {
-    if (report?.schemaVersion !== "playwright-flake/v1" || !Array.isArray(report.tests)) continue;
+    if (report?.schemaVersion !== PLAYWRIGHT_FLAKE_SCHEMA_VERSION || !Array.isArray(report.tests)) continue;
     for (const test of report?.tests ?? []) {
       if (!test || typeof test.file !== "string" || !Array.isArray(test.titlePath) || !Array.isArray(test.results))
         continue;
       const name = [test.file, ...test.titlePath].filter(Boolean).join(" ");
       const entry = specs.get(name) ?? { name, passedOnRetryCount: 0, failedJobCount: 0 };
-      const passed = test.results.some((result) => result?.status === "passed");
-      if (test.results.some((result) => result?.status === "passed" && Number(result.retry) > 0))
-        entry.passedOnRetryCount += 1;
-      if (!passed && test.results.some((result) => ["failed", "timedOut", "interrupted"].includes(result?.status)))
-        entry.failedJobCount += 1;
+      const { passedOnRetry, failed } = playwrightFlakeTestFinding(test);
+      if (passedOnRetry) entry.passedOnRetryCount += 1;
+      if (failed) entry.failedJobCount += 1;
       specs.set(name, entry);
     }
   }
@@ -273,11 +285,13 @@ export function renderFlakeDigestMarkdown(digest) {
     lines.push("");
   }
   if (digest.playwrightSpecTelemetry) {
-    const telemetry = digest.playwrightSpecTelemetry.current ?? {};
+    const { status, current, retained, silentLanes, reasons } = digest.playwrightSpecTelemetry;
     lines.push(
-      `Playwright spec telemetry: ${telemetry.reportCount ?? 0} reports, ${telemetry.missingReports ?? 0} missing, ${telemetry.invalidReports ?? 0} invalid.`,
-      "",
+      `Playwright spec telemetry (${status}): ${current.readReports} reports with findings read, ${current.skippedReports} skipped, ${current.invalidReports} invalid. Retained reports: ${retained.findings} with findings, ${retained.clean} clean, ${retained.empty} empty, ${retained.unreadable} unreadable.`,
     );
+    if (silentLanes.length > 0) lines.push(`Lanes with no retained report: ${silentLanes.join(", ")}.`);
+    if (reasons.length > 0) lines.push(`Spec telemetry gaps: ${reasons.join(", ")}.`);
+    lines.push("");
   }
   if (digest.topFlakyJobs.length === 0) {
     lines.push("Clean: no retried workflow runs in the current or previous window.");
@@ -404,107 +418,134 @@ async function fetchWorkflowRunsForWindow(options, window) {
   };
 }
 
-async function fetchPlaywrightReportsForWindow(options, window) {
-  const runs = await fetchWorkflowRunsForWindow(options, window);
-  if (runs.status !== "complete")
-    return {
-      status: "complete",
-      reasons: [],
-      values: [],
-      authority: { window, status: "partial", reason: "workflow-runs-incomplete" },
-    };
-  const reports = [];
-  const e2eRuns = runs.values.filter((run) => run?.name === "Platform PR");
-  let missingReports = 0;
-  let invalidReports = 0;
-  for (const run of e2eRuns) {
-    const jobsResult = await fetchJsonResponse(
-      options,
-      new URL(`${API_BASE_URL}/repos/${options.repository}/actions/runs/${run.id}/jobs?per_page=100`),
-      "playwright-jobs",
-    );
-    if (jobsResult.status !== "complete" || !Array.isArray(jobsResult.payload?.jobs)) {
-      invalidReports += 1;
-      continue;
-    }
-    const e2eJobs = jobsResult.payload.jobs.filter(
-      (job) => job?.conclusion !== "skipped" && /^E2E Tests \(.+\)$/u.test(String(job?.name ?? "")),
-    );
-    const listing = await fetchJsonResponse(
-      options,
-      new URL(`${API_BASE_URL}/repos/${options.repository}/actions/runs/${run.id}/artifacts?per_page=100`),
-      "playwright-artifacts",
-    );
-    if (listing.status !== "complete" || !Array.isArray(listing.payload?.artifacts)) {
-      invalidReports += 1;
-      continue;
-    }
-    const expectedPrefix = `playwright-flake-${run.id}-${run.run_attempt}-`;
-    const artifacts = listing.payload.artifacts.filter((artifact) =>
-      String(artifact?.name ?? "").startsWith(expectedPrefix),
-    );
-    if (Number.isInteger(listing.payload.total_count) && listing.payload.total_count > 100) {
-      invalidReports += 1;
-      continue;
-    }
-    if (artifacts.length !== e2eJobs.length) {
-      missingReports += Math.abs(e2eJobs.length - artifacts.length);
-    }
-    const artifactNames = new Set();
-    for (const artifact of artifacts) {
-      const artifactName = String(artifact?.name ?? "");
-      if (artifactNames.has(artifactName)) {
-        invalidReports += 1;
-        continue;
+// Reads the reports each browser job publishes, by exact artifact name. Clean and empty reports are only
+// counted, from one request each. Nothing here can change the digest's completeness or classification.
+async function collectPlaywrightSpecTelemetry(options, windows) {
+  const reasons = [];
+  const retained = Object.fromEntries(PLAYWRIGHT_FLAKE_OUTCOMES.map((outcome) => [outcome, 0]));
+  const silentLanes = [];
+  const found = { current: [], previous: [] };
+  const counts = {
+    current: { readReports: 0, skippedReports: 0, invalidReports: 0 },
+    previous: { readReports: 0, skippedReports: 0, invalidReports: 0 },
+  };
+  const reports = { current: [], previous: [] };
+
+  await forEachConcurrently(PLAYWRIGHT_FLAKE_LANES, PLAYWRIGHT_REQUEST_CONCURRENCY, async (lane) => {
+    let laneReports = 0;
+    let complete = true;
+    for (const outcome of PLAYWRIGHT_FLAKE_OUTCOMES) {
+      const listing = await listPlaywrightArtifacts(options, lane, outcome, windows.previous.start);
+      retained[outcome] += listing.totalCount;
+      laneReports += listing.totalCount;
+      if (listing.reason) {
+        complete = false;
+        reasons.push(`${lane}-${outcome}:${listing.reason}`);
       }
-      artifactNames.add(artifactName);
-      if (
-        artifact.expired ||
-        !Number.isSafeInteger(artifact.id) ||
-        !Number.isSafeInteger(artifact.size_in_bytes) ||
-        artifact.size_in_bytes < 1 ||
-        artifact.size_in_bytes > 10 * 1024 * 1024
-      ) {
-        invalidReports += 1;
-        continue;
-      }
-      const response = await options.fetchImpl(
-        new URL(`${API_BASE_URL}/repos/${options.repository}/actions/artifacts/${artifact.id}/zip`),
-        { headers: githubHeaders(options.token) },
-      );
-      if (!response?.ok) {
-        invalidReports += 1;
-        continue;
-      }
-      try {
-        const entries = unzipJsonEntries(Buffer.from(await response.arrayBuffer()), {
-          include: (name) => name.toLowerCase().endsWith("report.json"),
-          maxEntryBytes: 8 * 1024 * 1024,
-        });
-        if (entries.size !== 1) {
-          invalidReports += 1;
-          continue;
-        }
-        reports.push({ ...JSON.parse([...entries.values()][0].toString("utf8")), runId: run.id });
-      } catch {
-        // A malformed report is omitted from advisory telemetry; job-level retry data remains authoritative.
-        invalidReports += 1;
+      if (outcome === "unreadable" && listing.totalCount > 0) reasons.push(`${lane}-unreadable-reports`);
+      if (outcome !== "findings") continue;
+      for (const artifact of listing.artifacts) {
+        const createdAt = Date.parse(artifact.created_at);
+        if (createdAt > Date.parse(windows.current.end)) continue;
+        found[createdAt >= Date.parse(windows.current.start) ? "current" : "previous"].push(artifact);
       }
     }
+    if (complete && laneReports === 0) silentLanes.push(lane);
+  });
+
+  for (const name of ["current", "previous"]) {
+    const newestFirst = found[name].sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at));
+    const selected = newestFirst.slice(0, MAX_PLAYWRIGHT_DOWNLOADS_PER_WINDOW);
+    counts[name].skippedReports = newestFirst.length - selected.length;
+    if (counts[name].skippedReports > 0) reasons.push(`${name}-download-cap`);
+    await forEachConcurrently(selected, PLAYWRIGHT_REQUEST_CONCURRENCY, async (artifact) => {
+      const report = await downloadPlaywrightReport(options, artifact);
+      if (!report) {
+        counts[name].invalidReports += 1;
+        return;
+      }
+      counts[name].readReports += 1;
+      reports[name].push(report);
+    });
+    if (counts[name].invalidReports > 0) reasons.push(`${name}-reports-unreadable`);
   }
+
   return {
-    status: "complete",
-    reasons: [],
-    values: reports,
-    authority: {
-      window,
-      status: "partial",
-      e2eRunCount: e2eRuns.length,
-      reportCount: reports.length,
-      missingReports,
-      invalidReports,
+    ...reports,
+    telemetry: {
+      status: reasons.length === 0 ? "complete" : "partial",
+      reasons: reasons.sort(),
+      ...counts,
+      retained,
+      silentLanes: silentLanes.sort(),
     },
   };
+}
+
+async function listPlaywrightArtifacts(options, lane, outcome, oldest) {
+  const name = playwrightFlakeArtifactName(lane, outcome);
+  const artifacts = [];
+  let totalCount = 0;
+  for (let page = 1; page <= MAX_PLAYWRIGHT_PAGES_PER_LANE; page += 1) {
+    const url = new URL(`${API_BASE_URL}/repos/${options.repository}/actions/artifacts`);
+    url.searchParams.set("name", name);
+    url.searchParams.set("per_page", outcome === "findings" ? String(PAGE_SIZE) : "1");
+    url.searchParams.set("page", String(page));
+    const result = await fetchJsonResponse(options, url, "playwright-artifacts", {
+      signal: AbortSignal.timeout(PLAYWRIGHT_REQUEST_TIMEOUT_MS),
+    });
+    if (result.status !== "complete") return { artifacts, totalCount, reason: result.reasons[0] };
+    const { total_count: total, artifacts: values } = result.payload ?? {};
+    if (!nonNegativeInteger(total) || !Array.isArray(values)) {
+      return { artifacts, totalCount, reason: "payload-malformed" };
+    }
+    totalCount = total;
+    if (outcome !== "findings") return { artifacts, totalCount, reason: null };
+    if (values.some((artifact) => artifact?.name !== name || !validIso(artifact.created_at))) {
+      return { artifacts, totalCount, reason: "payload-malformed" };
+    }
+    // GitHub lists newest first, so the first artifact older than both windows ends the search.
+    const inWindow = values.filter((artifact) => Date.parse(artifact.created_at) >= Date.parse(oldest));
+    artifacts.push(...inWindow);
+    if (inWindow.length < values.length || values.length < PAGE_SIZE) return { artifacts, totalCount, reason: null };
+  }
+  return { artifacts, totalCount, reason: "page-cap" };
+}
+
+async function downloadPlaywrightReport(options, artifact) {
+  if (
+    artifact.expired ||
+    !Number.isSafeInteger(artifact.id) ||
+    !positiveIntegerValue(artifact.size_in_bytes) ||
+    artifact.size_in_bytes > 10 * 1024 * 1024
+  ) {
+    return null;
+  }
+  try {
+    const response = await options.fetchImpl(
+      new URL(`${API_BASE_URL}/repos/${options.repository}/actions/artifacts/${artifact.id}/zip`),
+      { headers: githubHeaders(options.token), signal: AbortSignal.timeout(PLAYWRIGHT_REQUEST_TIMEOUT_MS) },
+    );
+    if (!response?.ok) return null;
+    const entries = unzipJsonEntries(Buffer.from(await response.arrayBuffer()), {
+      include: (name) => name === "report.json",
+      maxEntryBytes: 8 * 1024 * 1024,
+    });
+    if (entries.size !== 1) return null;
+    const report = JSON.parse([...entries.values()][0].toString("utf8"));
+    return classifyPlaywrightFlakeReport(report) === "findings" ? report : null;
+  } catch {
+    return null;
+  }
+}
+
+async function forEachConcurrently(values, concurrency, visit) {
+  const queue = [...values];
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
+      while (queue.length > 0) await visit(queue.shift());
+    }),
+  );
 }
 
 async function collectActionsShard(options, window, depth) {
@@ -548,10 +589,17 @@ async function collectActionsShard(options, window, depth) {
     if (movedSample) {
       return unknownSource(`moving-snapshot-sample:${movedSample.id}`, authority, merged.values);
     }
-    if (merged.values.length !== reportedTotal) {
+    const saturated = reportedTotal === ACTIONS_COUNT_SATURATION;
+    if (saturated ? merged.values.length < reportedTotal : merged.values.length !== reportedTotal) {
       return unknownSource(`moving-snapshot:${merged.values.length}/${reportedTotal}`, authority, merged.values);
     }
-    return { status: "complete", reasons: [], values: merged.values, authority };
+    // Every leaf shard reconciled with its own exact total, so their union is the exact total here.
+    return {
+      status: "complete",
+      reasons: [],
+      values: merged.values,
+      authority: saturated ? { ...authority, reportedTotal: merged.values.length, countSaturated: true } : authority,
+    };
   }
   return collectActionsLeaf(options, window, first, reportedTotal);
 }
@@ -711,9 +759,9 @@ function searchIssuesUrl(query, page) {
   return url;
 }
 
-async function fetchJsonResponse(options, url, source) {
+async function fetchJsonResponse(options, url, source, init = {}) {
   try {
-    const response = await options.fetchImpl(url, { headers: githubHeaders(options.token) });
+    const response = await options.fetchImpl(url, { ...init, headers: githubHeaders(options.token) });
     if (!response?.ok) {
       const rateLimited =
         response?.status === 429 ||

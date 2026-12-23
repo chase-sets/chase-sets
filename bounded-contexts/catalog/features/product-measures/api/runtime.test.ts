@@ -17,7 +17,10 @@ import {
   productMeasurePublicationPartRecorded,
   type ProductMeasureSnapshot,
 } from "@chase-sets/product-measures";
+import { catalogSeedIds } from "@chase-sets/catalog-seed";
+import type { CatalogServices } from "../../../support/authoring-support/services";
 import { createProductMeasureRuntime } from "./runtime";
+import { seedProductMeasureProfiles } from "./seed";
 
 type ProfileRow = Readonly<{
   profile_id: string;
@@ -27,6 +30,7 @@ type ProfileRow = Readonly<{
   match_blueprint_id: string | null;
   match_category_ids: unknown;
   match_selected_options: unknown;
+  match_field_values: unknown;
   measure_snapshot: unknown;
   precedence: number;
   updated_at: string;
@@ -36,6 +40,7 @@ type CatalogItemRow = Readonly<{
   catalog_item_id: string;
   blueprint_id: string | null;
   category_ids: unknown;
+  field_values?: unknown;
   dimension_rules: unknown;
   canonical_dimension_order: unknown;
 }>;
@@ -64,12 +69,13 @@ function createMeasureDb(item: CatalogItemRow) {
           profile_id: String(params?.[0] ?? ""),
           key: String(params?.[1] ?? ""),
           name: String(params?.[2] ?? ""),
-          status: "active",
+          status: String(params?.[9] ?? ""),
           match_blueprint_id: typeof params?.[3] === "string" ? String(params[3]) : null,
           match_category_ids: parseJson(params?.[4]),
           match_selected_options: parseJson(params?.[5]),
           measure_snapshot: parseJson(params?.[6]),
           precedence: Number(params?.[7] ?? 100),
+          match_field_values: parseJson(params?.[8]),
           updated_at: "2026-05-21T00:00:00.000Z",
         });
         return { rows: [] as T[] };
@@ -637,6 +643,76 @@ describe("product measure runtime", () => {
     expect(resolved.get("cat_1::form:raw")).toBeDefined();
   });
 
+  it("measures an imported sealed product by the form it records, and one of unknown size not at all", async () => {
+    const { blueprints, categories, fields } = catalogSeedIds;
+    const measured = async (
+      blueprintId: string,
+      categoryId: string,
+      fieldValues: readonly Readonly<{ fieldId: string; value: unknown }>[],
+    ) => {
+      const { db, resolved } = createMeasureDb({
+        catalog_item_id: "cat_1",
+        blueprint_id: blueprintId,
+        // An import assigns one Category whatever the product is.
+        category_ids: [categoryId],
+        field_values: fieldValues,
+        canonical_dimension_order: [],
+        dimension_rules: [],
+      });
+      const services = createProductMeasureRuntime({
+        db,
+        eventStore: createEventStore().eventStore,
+        checkpointStore: createCheckpointStore(),
+      });
+      await seedProductMeasureProfiles({ productMeasures: services } as unknown as CatalogServices);
+      await services.resolveCatalogItemMeasures("cat_1");
+      return [...resolved.values()].map((row) => (row.measure_snapshot as ProductMeasureSnapshot).measureVersion);
+    };
+
+    for (const [game, blueprintId, categoryId, fieldId] of [
+      ["pokemon", blueprints.pokemonSealedProduct, categories.sealedProducts, fields.cardVariant],
+      ["magic", blueprints.magicSealedProduct, categories.magicBoosterPacks, fields.cardVariant],
+      ["one-piece", blueprints.onePieceSealedProduct, categories.onePieceSealedProducts, fields.sealedProductForm],
+      ["lorcana", blueprints.lorcanaSealedProduct, categories.lorcanaSealedProducts, fields.sealedProductForm],
+      ["yugioh", blueprints.yugiohSealedProduct, categories.yugiohSealedProducts, fields.sealedProductForm],
+    ] as const) {
+      const other = { fieldId: fields.releaseYear, value: 2024 };
+      for (const form of ["booster-pack", "booster-box"])
+        expect(await measured(blueprintId, categoryId, [other, { fieldId, value: form }]), `${game} ${form}`).toEqual([
+          `${game}-${form}:v1`,
+        ]);
+      for (const form of ["bundle", "deck", "sealed-product", null])
+        expect(await measured(blueprintId, categoryId, [{ fieldId, value: form }]), `${game} ${form}`).toEqual([]);
+      expect(await measured(blueprintId, categoryId, [other]), game).toEqual([]);
+    }
+  });
+
+  it("keeps profiles that match a form from a release that cannot read the form", async () => {
+    const { db } = createMeasureDb({
+      catalog_item_id: "cat_1",
+      blueprint_id: null,
+      category_ids: [],
+      canonical_dimension_order: [],
+      dimension_rules: [],
+    });
+    const services = createProductMeasureRuntime({
+      db,
+      eventStore: createEventStore().eventStore,
+      checkpointStore: createCheckpointStore(),
+    });
+    await seedProductMeasureProfiles({ productMeasures: services } as unknown as CatalogServices);
+    const { rows } = await db.query<ProfileRow>("SELECT * FROM catalog_product_measure_profiles");
+    // Earlier releases take every active profile by its Blueprint, Categories and Options alone.
+    const taken = rows.filter(({ status }) => status === "active");
+    expect(taken.filter(({ match_field_values: values }) => (values as unknown[]).length)).toEqual([]);
+    for (const [blueprint, keys] of [
+      [catalogSeedIds.blueprints.lorcanaSealedProduct, ["lorcana-booster-box-category"]],
+      [catalogSeedIds.blueprints.yugiohSealedProduct, []],
+    ] as const)
+      expect(taken.filter((row) => row.match_blueprint_id === blueprint).map(({ key }) => key)).toEqual(keys);
+    expect(rows.filter(({ status }) => status === "active-by-field")).toHaveLength(10);
+  });
+
   it("issue-6299-acceptance-control appends after a complete 501-event history at the final stream version", async () => {
     const { db } = createMeasureDb({
       catalog_item_id: "cat_1",
@@ -882,8 +958,8 @@ async function drainOutcome(handle: () => Promise<void>) {
     projectionName: "catalog-product-measure-resolution",
     sourceContextName: "catalog",
     targetContextName: "catalog",
-    subscriptionVersion: 1,
-    checkpointKey: "catalog-product-measure-resolution:catalog:v1",
+    subscriptionVersion: 2,
+    checkpointKey: "catalog-product-measure-resolution:catalog:v2",
     order: 100,
     runOnce: async () => {
       passes += 1;

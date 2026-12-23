@@ -87,17 +87,24 @@ pub fn decode(raw: Value) -> Result<ClearancePolicy, DecodeError> {
 }
 
 // The incumbent decodes days with Number() and amounts with String(value ?? "").
-// Booleans and null are numeric only at the top level of Number(); an array first
-// stringifies. Empty and singleton arrays may make numbers, but commas never do.
 fn days(value: Option<&Value>) -> Option<u8> {
-    let number = match value? {
-        Value::Null => 0.0,
-        Value::Bool(value) => f64::from(u8::from(*value)),
-        Value::Number(value) => value.as_f64()?,
-        other => parse_number_text(&primitive_text(other)?)?,
-    };
+    let number = number(value?)?;
     ((0.0..=f64::from(MAX_CLEARANCE_DAYS)).contains(&number) && number.fract() == 0.0)
         .then_some(number as u8)
+}
+
+/// `Number(value)` of a parsed value, for a policy that then bounds it: None, or
+/// a number that is not finite, stands for `NaN` and for a radix literal past 32
+/// bits. An object is always None, even one whose coercion throws.
+// Booleans and null are numeric only at the top level of Number(); an array first
+// stringifies. Empty and singleton arrays may make numbers, but commas never do.
+pub fn number(value: &Value) -> Option<f64> {
+    match value {
+        Value::Null => Some(0.0),
+        Value::Bool(value) => Some(f64::from(u8::from(*value))),
+        Value::Number(value) => value.as_f64(),
+        other => parse_number_text(&primitive_text(other)?),
+    }
 }
 
 fn primitive_text(mut value: &Value) -> Option<Cow<'_, str>> {
@@ -154,7 +161,9 @@ fn parse_number_text(text: &str) -> Option<f64> {
             return if significant.is_empty() {
                 Some(0.0)
             } else {
-                u8::from_str_radix(significant, radix).ok().map(f64::from)
+                u32::from_str_radix(significant, radix)
+                    .ok()
+                    .map(f64::from)
             };
         }
     }

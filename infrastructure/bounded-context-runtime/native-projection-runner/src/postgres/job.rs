@@ -78,6 +78,16 @@ pub trait Job {
         handler: &mut Handler<'_>,
         item: &Self::Item,
     ) -> impl Future<Output = Result<bool, Error>>;
+    /// Runs in a transaction of its own when the pass's time ends it with items
+    /// left, after `last`. A job that keeps its place in a list saves it here,
+    /// or a list too long for one pass would never be served past the same item.
+    fn cut_short(
+        &self,
+        _handler: &mut Handler<'_>,
+        _last: &Self::Item,
+    ) -> impl Future<Output = Result<(), Error>> {
+        async { Ok(()) }
+    }
 }
 
 /// What a job's command decided from one stream of `length` events, which
@@ -92,6 +102,18 @@ impl Handler<'_> {
     /// Appends what a job decided, together, as the worker's `SYSTEM_CONTEXT`.
     /// A stream it decided nothing for is not written. Whether any was.
     pub async fn append_as_system(&mut self, writes: Vec<Write>) -> Result<bool, Error> {
+        self.append_as("usr_identity_system", "acc_identity_system", writes)
+            .await
+    }
+
+    /// `append_as_system` for a job whose incumbent names a system user and
+    /// account of its own, in the same tenant.
+    pub async fn append_as(
+        &mut self,
+        user: &str,
+        account: &str,
+        writes: Vec<Write>,
+    ) -> Result<bool, Error> {
         let mut decided = Vec::new();
         for write in writes {
             let loaded = i64::try_from(write.length).map_err(|_| Error::State)?;
@@ -109,8 +131,8 @@ impl Handler<'_> {
         }
         let context = Context {
             audit: Audit {
-                performed_by_user_id: "usr_identity_system".into(),
-                for_account_id: "acc_identity_system".into(),
+                performed_by_user_id: user.into(),
+                for_account_id: account.into(),
                 tenant_id: "tnt_identity".into(),
             },
             trace_id: None,
@@ -217,13 +239,20 @@ async fn claimed<J: Job>(
         .run(async |handler: &mut Handler<'_>| job.due(handler).await)
         .await?;
     let (mut ran, mut acted) = (0, 0);
+    let mut last = None;
     for item in &items {
         if started.elapsed() >= schedule.pass_timeout / 2 {
+            if let Some(last) = last {
+                target
+                    .run(async |handler: &mut Handler<'_>| job.cut_short(handler, last).await)
+                    .await?;
+            }
             break;
         }
         let changed = target
             .run(async |handler: &mut Handler<'_>| job.run(handler, item).await)
             .await?;
+        last = Some(item);
         ran += 1;
         acted += u64::from(changed);
     }
