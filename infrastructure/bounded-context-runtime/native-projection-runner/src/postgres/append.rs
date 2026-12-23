@@ -83,6 +83,8 @@ pub struct Append<'a> {
 struct Stamp<'a> {
     occurred: Option<&'a str>,
     attempt: Option<&'a Attempt>,
+    /// The metadata of events that carry no attempt's ids.
+    metadata: Option<&'a Value>,
 }
 
 /// The `EventStoreContext` a handler gives its command: the applied fact's
@@ -214,7 +216,28 @@ impl Handler<'_> {
     ) -> Result<(), Error> {
         let stamp = Stamp {
             occurred,
-            attempt: None,
+            ..Stamp::default()
+        };
+        let write = Append {
+            stream,
+            loaded,
+            events,
+        };
+        self.store(context, stamp, &[write]).await
+    }
+
+    /// `append` for events that keep the metadata their command gives them.
+    pub async fn append_with(
+        &mut self,
+        context: &Context,
+        stream: &str,
+        loaded: i64,
+        metadata: &Value,
+        events: &[Decided],
+    ) -> Result<(), Error> {
+        let stamp = Stamp {
+            metadata: Some(metadata),
+            ..Stamp::default()
         };
         let write = Append {
             stream,
@@ -235,8 +258,8 @@ impl Handler<'_> {
         events: &[Decided],
     ) -> Result<(), Error> {
         let stamp = Stamp {
-            occurred: None,
             attempt: Some(attempt),
+            ..Stamp::default()
         };
         let write = Append {
             stream,
@@ -279,7 +302,11 @@ impl Handler<'_> {
     async fn write_stream(
         &mut self,
         context: &Context,
-        Stamp { occurred, attempt }: Stamp<'_>,
+        Stamp {
+            occurred,
+            attempt,
+            metadata,
+        }: Stamp<'_>,
         &Append {
             stream,
             loaded,
@@ -311,7 +338,8 @@ impl Handler<'_> {
             })
             .collect::<Option<Vec<_>>>()
             .ok_or(Error::State)?;
-        let metadata = attempt.map_or_else(|| "{}".into(), |a| js::stringify(&a.metadata));
+        let metadata = attempt.map(|a| &a.metadata).or(metadata);
+        let metadata = metadata.map_or_else(|| "{}".into(), js::stringify);
 
         self.rows(SHARE_APPEND, &[&APPEND_LOCK]).await?;
         let insert = self.prepare(INSERT).await?;

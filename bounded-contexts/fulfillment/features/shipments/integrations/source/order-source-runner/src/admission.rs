@@ -13,7 +13,48 @@ pub const RELEASED: &str = "fulfillment.shipment-group.admission-released";
 #[derive(Clone, Debug, PartialEq)]
 pub struct Identity {
     generation: f64,
+    /// The other members, in `IDENTITY`'s order.
     texts: Vec<String>,
+}
+
+impl Identity {
+    /// `admissionIdentityFromFact` of a payload that passed a schema with every
+    /// `IDENTITY` member.
+    pub fn of(data: &Map<String, Value>) -> Self {
+        let texts = IDENTITY.iter().filter_map(|(name, _)| data.get(*name));
+        Self {
+            generation: data
+                .get(GENERATION)
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0),
+            texts: texts.filter_map(Value::as_str).map(str::to_owned).collect(),
+        }
+    }
+
+    pub fn generation(&self) -> f64 {
+        self.generation
+    }
+
+    /// A member beside the generation.
+    pub fn text(&self, name: &str) -> &str {
+        let named = IDENTITY.iter().filter(|(member, _)| *member != GENERATION);
+        let mut texts = named.zip(&self.texts);
+        texts
+            .find(|((member, _), _)| *member == name)
+            .map_or("", |(_, text)| text)
+    }
+
+    /// The members a receipt of this request starts with.
+    pub fn base(&self) -> Map<String, Value> {
+        let named = IDENTITY.iter().filter(|(member, _)| *member != GENERATION);
+        let texts = named.zip(&self.texts);
+        let mut base: Map<_, _> = texts
+            .map(|((name, _), text)| ((*name).to_owned(), text.as_str().into()))
+            .collect();
+        base.insert("contractVersion".into(), CONTRACT_VERSION.into());
+        base.insert(GENERATION.into(), self.generation.into());
+        base
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,37 +64,59 @@ pub enum Phase {
     Released,
 }
 
+/// One admission event of a shipment.
+#[derive(Clone, Debug)]
+pub struct Receipt {
+    pub kind: &'static str,
+    pub identity: Identity,
+    /// `reason` of a rejection or a release
+    pub reason: Option<String>,
+    /// `anchorOrderVersion` of a commit
+    pub order_version: Option<f64>,
+}
+
 /// The admission a shipment last entered, and every one it was asked for.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Admissions {
-    active: Option<(Phase, Identity)>,
-    history: Vec<Identity>,
+    active: Option<(Phase, usize)>,
+    history: Vec<Receipt>,
 }
 
 impl Admissions {
     pub fn phase(&self) -> Option<Phase> {
-        self.active.as_ref().map(|(phase, _)| *phase)
+        self.active.map(|(phase, _)| phase)
+    }
+
+    /// `state.admission`
+    pub fn active(&self) -> Option<(Phase, &Receipt)> {
+        self.active
+            .map(|(phase, index)| (phase, &self.history[index]))
+    }
+
+    /// `state.admissionHistory`
+    pub fn history(&self) -> &[Receipt] {
+        &self.history
     }
 
     /// Takes the next receipt, whose shipment and order the caller has
     /// compared. `open` is whether the shipment could be reserved. `None` is a
     /// throw.
     pub fn take(&mut self, kind: &str, data: &Map<String, Value>, open: bool) -> Option<()> {
-        let identity = identity(kind, data)?;
-        let repeated = self.history.contains(&identity);
-        let next = match (kind, self.phase()) {
+        let receipt = receipt(kind, data)?;
+        let identity = &receipt.identity;
+        let repeated = self.history.iter().any(|prior| prior.identity == *identity);
+        let next = match (receipt.kind, self.phase()) {
             (RESERVED, None | Some(Phase::Released)) if !repeated && open => Some(Phase::Reserved),
             (REJECTED, _) if !repeated => None,
             (COMMITTED | RELEASED, Some(phase)) => {
                 if self
-                    .active
-                    .as_ref()
-                    .is_none_or(|(_, active)| *active != identity)
+                    .active()
+                    .is_none_or(|(_, active)| active.identity != *identity)
                 {
                     return None;
                 }
-                let aborted = data.get("reason").and_then(Value::as_str) == Some("aborted");
-                match (kind, phase) {
+                let aborted = receipt.reason.as_deref() == Some("aborted");
+                match (receipt.kind, phase) {
                     (COMMITTED, Phase::Reserved) => Some(Phase::Committed),
                     (RELEASED, Phase::Reserved) if aborted => Some(Phase::Released),
                     (RELEASED, Phase::Committed) if !aborted => Some(Phase::Released),
@@ -63,21 +126,23 @@ impl Admissions {
             _ => return None,
         };
         if let Some(phase) = next {
-            self.active = Some((phase, identity.clone()));
+            self.active = Some((phase, self.history.len()));
         }
-        self.history.push(identity);
+        self.history.push(receipt);
         Some(())
     }
 }
 
-type Check = fn(&Value) -> bool;
+/// Whether a member of a closed payload is what its schema asks.
+pub type Check = fn(&Value) -> bool;
+pub type Members = &'static [(&'static str, Check)];
 
-const COMMON: [(&str, Check); 9] = [
-    ("contractVersion", |v| {
-        v.as_str() == Some("order-group-admission/v1")
-    }),
-    ("sourceGeneration", |v| integer(v, 0.0)),
+const CONTRACT_VERSION: &str = "order-group-admission/v1";
+const GENERATION: &str = "sourceGeneration";
+pub const CONTRACT: (&str, Check) = ("contractVersion", |v| v.as_str() == Some(CONTRACT_VERSION));
+pub const IDENTITY: [(&str, Check); 8] = [
     ("requestId", plain),
+    (GENERATION, |v| integer(v, 0.0)),
     ("draftKey", plain),
     ("anchorShipmentId", |v| ulid(v, "shp_")),
     ("anchorOrderId", |v| ulid(v, "ord_")),
@@ -86,70 +151,88 @@ const COMMON: [(&str, Check); 9] = [
     ("quoteFingerprint", plain),
 ];
 
-/// The members of each receipt beside the common ones.
-fn own(kind: &str) -> &'static [(&'static str, Check)] {
-    const VERSION: (&str, Check) = ("shipmentVersion", |v| integer(v, 1.0));
-    match kind {
-        RESERVED => &[("reservedAt", instant), VERSION],
-        REJECTED => &[
-            ("reason", |v| {
-                one_of(
-                    v,
-                    &[
-                        "packing-started",
-                        "cancelled",
-                        "already-grouped",
-                        "identity-conflict",
-                    ],
-                )
-            }),
-            ("rejectedAt", instant),
-            VERSION,
-        ],
-        COMMITTED => &[
-            ("anchorOrderVersion", |v| integer(v, 1.0)),
-            ("committedAt", instant),
-            VERSION,
-        ],
-        _ => &[
-            ("reason", |v| one_of(v, &["aborted", "group-dissolved"])),
-            ("releasedAt", instant),
-            VERSION,
-        ],
-    }
+/// `closedObject` of an admission payload: the contract, the identity and its
+/// own members, no others, and two distinct orders.
+pub fn admission(data: &Map<String, Value>, own: Members) -> bool {
+    data.len() == 1 + IDENTITY.len() + own.len()
+        && passes(data, &[CONTRACT])
+        && passes(data, &IDENTITY)
+        && passes(data, own)
+        && data.get("anchorOrderId") != data.get("proposedMemberOrderId")
 }
 
-/// The receipt's identity once its payload passes its closed schema.
-fn identity(kind: &str, data: &Map<String, Value>) -> Option<Identity> {
-    let own = own(kind);
-    let valid = data.len() == COMMON.len() + own.len()
-        && COMMON
-            .iter()
-            .chain(own)
-            .all(|(name, check)| data.get(*name).is_some_and(check))
-        && data.get("anchorOrderId") != data.get("proposedMemberOrderId");
-    valid.then(|| Identity {
-        generation: data["sourceGeneration"].as_f64().unwrap_or(0.0),
-        texts: COMMON[2..]
-            .iter()
-            .filter_map(|(name, _)| data[*name].as_str().map(str::to_owned))
-            .collect(),
+pub fn passes(data: &Map<String, Value>, members: &[(&str, Check)]) -> bool {
+    members
+        .iter()
+        .all(|(name, check)| data.get(*name).is_some_and(check))
+}
+
+/// The type of each receipt and the members it has beside the common ones.
+const RECEIPTS: [(&str, Members); 4] = {
+    const VERSION: (&str, Check) = ("shipmentVersion", |v| integer(v, 1.0));
+    [
+        (RESERVED, &[("reservedAt", instant), VERSION]),
+        (
+            REJECTED,
+            &[
+                ("reason", |v| {
+                    one_of(
+                        v,
+                        &[
+                            "packing-started",
+                            "cancelled",
+                            "already-grouped",
+                            "identity-conflict",
+                        ],
+                    )
+                }),
+                ("rejectedAt", instant),
+                VERSION,
+            ],
+        ),
+        (
+            COMMITTED,
+            &[
+                ("anchorOrderVersion", |v| integer(v, 1.0)),
+                ("committedAt", instant),
+                VERSION,
+            ],
+        ),
+        (
+            RELEASED,
+            &[
+                ("reason", |v| one_of(v, &["aborted", "group-dissolved"])),
+                ("releasedAt", instant),
+                VERSION,
+            ],
+        ),
+    ]
+};
+
+/// The receipt once its payload passes its closed schema.
+fn receipt(kind: &str, data: &Map<String, Value>) -> Option<Receipt> {
+    let (kind, own) = RECEIPTS.iter().find(|(name, _)| *name == kind)?;
+    admission(data, own).then(|| Receipt {
+        kind,
+        identity: Identity::of(data),
+        reason: data.get("reason").and_then(Value::as_str).map(str::to_owned),
+        order_version: data.get("anchorOrderVersion").and_then(Value::as_f64),
     })
 }
 
-fn one_of(value: &Value, allowed: &[&str]) -> bool {
+pub fn one_of(value: &Value, allowed: &[&str]) -> bool {
     value.as_str().is_some_and(|text| allowed.contains(&text))
 }
 
 /// A nonempty text without surrounding whitespace.
-fn plain(value: &Value) -> bool {
+pub fn plain(value: &Value) -> bool {
     value
         .as_str()
         .is_some_and(|text| !text.is_empty() && js::trim(text) == text)
 }
 
 /// `Number.isSafeInteger` from a minimum.
-fn integer(value: &Value, minimum: f64) -> bool {
+pub fn integer(value: &Value, minimum: f64) -> bool {
     const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
     value
         .as_f64()
@@ -157,7 +240,7 @@ fn integer(value: &Value, minimum: f64) -> bool {
 }
 
 /// `parseStrictTypedUlid`: 26 upper-case Crockford digits whose time fits.
-fn ulid(value: &Value, prefix: &str) -> bool {
+pub fn ulid(value: &Value, prefix: &str) -> bool {
     value
         .as_str()
         .and_then(|text| text.strip_prefix(prefix))
@@ -172,7 +255,7 @@ fn ulid(value: &Value, prefix: &str) -> bool {
 
 /// `YYYY-MM-DDTHH:MM:SS` with up to three digits of a second and a zone, on a
 /// real calendar day.
-fn instant(value: &Value) -> bool {
+pub fn instant(value: &Value) -> bool {
     value
         .as_str()
         .is_some_and(|text| instant_parts(text.as_bytes()).is_some())
