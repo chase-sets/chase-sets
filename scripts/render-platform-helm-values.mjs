@@ -414,6 +414,21 @@ export const doksStagingNativeProjectionGroups = [
   "appeal-interest",
   "compliance-sales",
 ];
+// Staging also hands the host the scheduled jobs of Marketplace, Settlement and Pricing it can run. On 2026-12-23
+// staging's host bindings had the worker's session settings, and each job's listing took under 50 ms. They run in the
+// databases the groups above already bind, and in Settlement, which every worker binds.
+export const doksStagingNativeJobs = [
+  "marketplace.seller-availability-restore-sweep",
+  "marketplace.seller-away-window-start-sweep",
+  "marketplace.review-window-sweep",
+  "marketplace.review-opportunity-reminder-sweep",
+  "marketplace.review-opportunity-publication",
+  "marketplace.review-opportunity-backfill",
+  "settlement.spend-hold-sweep",
+  "settlement.seller-funds-release",
+  "settlement.account-linkage-closer",
+  "pricing.market-rollups-closer",
+];
 export const doksStagingWorkerNativeGroupsEnv = [
   ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
     entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
@@ -425,6 +440,7 @@ export const doksStagingWorkerNativeGroupsEnv = [
     secret: true,
     secretKey: name,
   })),
+  { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
 ];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump

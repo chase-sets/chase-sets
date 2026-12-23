@@ -22,6 +22,7 @@ import {
   doksWorkerPickerHostEnv,
   doksProductionNativeProjectionGroups,
   doksProductionWorkerNativeGroupsEnv,
+  doksStagingNativeJobs,
   doksStagingNativeProjectionGroups,
   doksStagingWorkerNativeGroupsEnv,
   doksWorkerCategoryHostEnv,
@@ -34,6 +35,7 @@ import {
   syncPlatformHelmValues,
 } from "./render-platform-helm-values.mjs";
 import { PROVIDER_WEBHOOK_PATHS } from "./provider-webhook-paths.mjs";
+import { loadNativeJobs } from "../deployables/platform-worker/src/native-jobs.ts";
 import {
   contextEnvironmentToken,
   hostContexts,
@@ -809,6 +811,12 @@ describe("render platform Helm values", () => {
         "BOOTSTRAP_DATABASE_URL_CHANNELS",
         "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE",
       ].map((name) => ({ name, secret: true, secretKey: name })),
+      // Then the scheduled jobs of Marketplace, Settlement and Pricing that the host can run.
+      {
+        name: "WORKER_NATIVE_JOBS",
+        value:
+          "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer",
+      },
     ]);
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
     // Staging hands the host every group production does, in the same order, before any of its own.
@@ -877,6 +885,11 @@ describe("render platform Helm values", () => {
     const previewWorkerEnv = buildPlatformHelmPreviewValues().components["platform-worker"].env;
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_DISCOVERY_PICKER_HOST")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
+    // Only staging hands the host scheduled jobs.
+    expect(new Set(doksStagingNativeJobs).size).toBe(doksStagingNativeJobs.length);
+    expect([...previewWorkerEnv, ...productionWorker.env].some((entry) => entry.name === "WORKER_NATIVE_JOBS")).toBe(
+      false,
+    );
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
@@ -887,14 +900,15 @@ describe("render platform Helm values", () => {
   it.each([
     ["staging", buildPlatformHelmStagingValues],
     ["production", buildPlatformHelmProductionValues],
-  ])("binds every context the %s worker's listed native groups read or write", (_environment, build) => {
+  ])("binds every context the %s worker's listed native groups and jobs read or write", (_environment, build) => {
     const { env } = build().components["platform-worker"];
     const value = (name) => env.find((entry) => entry.name === name)?.value;
     const groups = value("WORKER_NATIVE_PROJECTION_GROUPS").split(",");
     expect(groups.filter((name) => !isNativeSharedGroupName(name))).toEqual([]);
     // A listed group whose binding is missing would stay on TypeScript, which looks healthy from a release.
     const picker = value("WORKER_DISCOVERY_PICKER_HOST") === "native";
-    const required = ["catalog", "discovery", ...hostContexts(picker, groups)].map(
+    const jobs = loadNativeJobs(value("WORKER_NATIVE_JOBS"), value("WORKER_DISCOVERY_CATEGORY_HOST"));
+    const required = ["catalog", "discovery", ...hostContexts(picker, groups, jobs)].map(
       (context) => `BOOTSTRAP_DATABASE_URL_${contextEnvironmentToken(context)}`,
     );
     const isBinding = ({ name }) => name.startsWith("BOOTSTRAP_DATABASE_URL_");
