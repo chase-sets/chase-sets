@@ -9,7 +9,7 @@ native-postgres = ["chase-sets-projection-runner/native-postgres", "dep:bytes", 
 
 [dependencies]
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
-base64 = "0.22"
+base64 = "0.23"
 # The order the incumbent's localeCompare gives an issue's lines.
 icu_collator = "=2.4.0"
 icu_locale_core = "2.4"
