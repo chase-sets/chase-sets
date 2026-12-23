@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/settlement/features/wallets/integrations/fulfillment-source/fulfillment-source-runner",
+  "holds": "Binds Settlement's fulfillment source projection to the shared runner's handler, which writes the orders' shipments and their marketplace labels' postage, reads the postage activation and the seller's wallet stream, and appends the wallet entries a label debits and a refund credits.",
+  "manifest": "abda9c7b56f18d2d48fbea6c7dc8eb646787de20fa4aed87eb1905364a31e170",
+  "consumers": {
+    "examples/settlement_fulfillment_source_runner_parity.rs": "2c999e2c2305b65bdaeb7932961da8b3a52b439c5c6523e3dc73328df462a832",
+    "src/lib.rs": "92d4db1e728b26cf52368a0e03ef392ac6eb572392a29346311694888ce64031",
+    "src/postgres.rs": "d18562da136d94726955c34bc2a0fa89899a23a7b49a0e277a1385a3c61da165",
+    "src/tests.rs": "f25bc16f49ae7f4991051a3808cdda359c8d93d070ef819dd00acc8a919c7136",
+    "src/wallet.rs": "8c0499666aee8576274e611c6a2fb251ba904afe790dc1994fddbcdeb12baed7"
+  }
+}

@@ -1821,6 +1821,7 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
     use chase_sets_marketplace_collections_pause_runner as pauses;
     use chase_sets_ordering_order_page_runner as runner;
     use chase_sets_settlement_coverage_command_runner as coverage;
+    use chase_sets_settlement_fulfillment_source_runner as postage;
     use chase_sets_settlement_payout_hold_migration_runner as reviews;
     use chase_sets_settlement_support_hold_facts_runner as holds;
     use chase_sets_support_shipment_source_runner as shipments;
@@ -1915,6 +1916,13 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             &fraud::REPLAY,
             &[][..],
             &["FULFILLMENT", "PAYMENTS"][..],
+            "",
+        ),
+        (
+            "label-postage",
+            &postage::REPLAY,
+            &[][..],
+            &["FULFILLMENT", "SETTLEMENT"][..],
             "",
         ),
     ];

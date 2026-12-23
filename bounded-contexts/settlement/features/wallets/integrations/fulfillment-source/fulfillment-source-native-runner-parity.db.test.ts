@@ -911,7 +911,12 @@ it.skipIf(!config)(
         await stored(
           "taken",
           "ledger-entry-posted",
-          entry({ ledgerEntryId: entryId("debit", "q10"), kind: "platform-purchase", direction: "debit", orderId: "ord_q10" }),
+          entry({
+            ledgerEntryId: entryId("debit", "q10"),
+            kind: "platform-purchase",
+            direction: "debit",
+            orderId: "ord_q10",
+          }),
         );
         await attached("q1");
         await created("q1");
@@ -976,10 +981,7 @@ it.skipIf(!config)(
         note("d-late", await probe({ retry: shipment("q2") }));
         note("d-late-incumbent", await retryIncumbent("q2"));
         await parity();
-        expect(await facts(late)).toEqual([
-          "q ledger-entry-posted debit 7.25",
-          "q ledger-entry-posted credit 7.25",
-        ]);
+        expect(await facts(late)).toEqual(["q ledger-entry-posted debit 7.25", "q ledger-entry-posted credit 7.25"]);
         console.info("d: the throws quarantine the same shipments; a retry debits and credits");
 
         // A lost recovery marker with blocked streams: both replay and

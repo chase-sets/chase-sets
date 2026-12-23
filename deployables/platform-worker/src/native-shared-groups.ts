@@ -418,6 +418,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "payments",
     signals: true,
   }),
+  // Signals: a marketplace label's postage is debited from its seller's wallet and credited back.
+  "label-postage": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-fulfillment-source-projection",
+    sourceContextName: "fulfillment",
+    signals: true,
+  }),
   economics: Object.freeze({
     targetContextName: "pricing",
     projectionName: "pricing-economics-overrides-projection",
