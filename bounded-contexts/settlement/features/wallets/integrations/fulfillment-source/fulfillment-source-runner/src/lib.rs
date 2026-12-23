@@ -344,7 +344,6 @@ impl Outcome {
 
 /// An attached label as `recordLabelAttached` reads it, with its shipment's
 /// order and seller.
-#[derive(Debug, PartialEq)]
 pub struct Label<'a> {
     event: &'a Fact,
     shipment: Option<&'a Value>,

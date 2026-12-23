@@ -198,6 +198,7 @@ fn the_replay_matches_the_worker_graph_contract_and_the_context() {
     assert_eq!(REPLAY.revision, 1);
     let subscription = named(&context, "eventSubscriptions");
     assert_eq!(subscription["sourceContextName"], json!(REPLAY.source));
+}
 
 /// The incumbent rules this port follows, by the FNV-1a hash of each one's
 /// text. A change to a rule fails here: port it, then pin its new hash.

@@ -176,8 +176,7 @@ impl Wallet {
             self.holds(posting)?;
             return Ok(Vec::new());
         }
-        // 
-ormalizeMoneyAmount refuses zero.
+        // `normalizeMoneyAmount` refuses zero.
         if self.currency.as_deref() != Some(USD) || posting.cents <= 0 {
             return Err(Stop::Poison);
         }
