@@ -29,7 +29,7 @@ import type { JsonObject } from "@chase-sets/primitives/json";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { module as settlementModule } from "../../../../index";
-import { MARKETPLACE_LABEL_POSTAGE_POLICY_VERSION } from "./label-postage-policy";
+import { MARKETPLACE_LABEL_POSTAGE_POLICY_VERSION, type MarketplaceLabelPostageActivation } from "./label-postage-policy";
 
 const name = "settlement_fulfillment_source_runner_parity";
 const projectionName = "settlement-fulfillment-source-projection";
@@ -46,7 +46,7 @@ const eventTypes = [
   "exception-raised",
 ].map((type) => "fulfillment.shipment." + type);
 // When label postage started: the row the worker reads at its start.
-const activation = {
+const activation: MarketplaceLabelPostageActivation = {
   policyVersion: MARKETPLACE_LABEL_POSTAGE_POLICY_VERSION,
   activatedAt: "2020-01-01T00:00:00.000Z",
 };
