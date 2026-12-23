@@ -26,6 +26,10 @@ and up to 500 products, and then does each thing in a transaction of its own:
 4. The products not served yet, starting with those that have no market state
    today and then those served longest ago.
 
+The window's limit of 500 leaves nothing behind for good: every change to the tape
+that can move a sold line's rollup also queues that line's day, and the queue is
+served first.
+
 A day keeps the policy revision its first rollup was bound to. A day without one
 takes the revision that covered its close and was recorded before it, or the
 compiled launch values.
