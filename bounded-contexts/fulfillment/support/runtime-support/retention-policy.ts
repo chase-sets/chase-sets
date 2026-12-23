@@ -42,4 +42,10 @@ export const fulfillmentRetentionExemptions: readonly BcRetentionExemption[] = [
     reason:
       "Return-label purchase/void operation history is reconciliation evidence for Settlement and requires an archive decision.",
   },
+  {
+    tableName: "fulfillment_support_return_label_work",
+    owner: "fulfillment",
+    reason:
+      "At most two small rows per support case, without names or addresses. A rebuild must find them so that the carrier is asked nothing again.",
+  },
 ];
