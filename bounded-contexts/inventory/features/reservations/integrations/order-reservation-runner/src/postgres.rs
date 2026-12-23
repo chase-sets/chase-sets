@@ -1,5 +1,5 @@
 use crate::{
-    Cancelled, Decision, Fact, Place, REPLAY, Replay, Request as Asked, Stop, cancelled, created,
+    Cancelled, Decision, Fact, Kept, Place, REPLAY, Replay, Request as Asked, Stop, cancelled, created,
     receipt::{Attempt, fingerprint},
     reservation,
     stock::{self, Stored},
@@ -52,9 +52,6 @@ const HISTORIES: &str = "SELECT event.stream_id, event.stream_version, stream.cu
 /// How many streams one read of `HISTORIES` takes, as many as the incumbent
 /// lists at a time.
 const STREAMS: usize = 250;
-/// What the cancellation reads of `getInventoryHold`.
-const HOLD: &str =
-    "SELECT item_id, status FROM inventory_holds WHERE hold_id = $1 AND account_id = $2";
 
 pub async fn run_once(endpoints: Endpoints<'_>, owner: &str) -> Result<Receipt, Error> {
     postgres::run_once(OrderReservations, endpoints, owner).await
@@ -410,18 +407,12 @@ async fn release(
     if reservation.status != "confirmed" {
         return Ok(());
     }
-    // The incumbent reads the hold's projection, which may not have caught up
-    // with an order cancelled as soon as it was created. The hold then looks
-    // absent and stays active, as it does there.
-    let found = rows(handler, HOLD, &[&request.hold, &request.seller]).await?;
-    let hold: Option<(String, String)> = match found.first() {
-        None => None,
-        Some(row) => Some((column(row, 0)?, column(row, 1)?)),
-    };
-    if hold
-        .as_ref()
-        .is_some_and(|(_, status)| status == "consumed")
-    {
+    // The hold's own stream, not `inventory_holds`: the read model has no row
+    // while it rebuilds or is behind.
+    let hold = format!("inventory.hold-{}", request.hold);
+    let holding = handler.target_stream(&hold).await?;
+    let kept = request.kept(&holding).map_err(stopped)?;
+    if kept == Kept::Consumed {
         return mark(handler, source, request).await;
     }
     let intent = request.intent().map_err(stopped)?;
@@ -431,10 +422,10 @@ async fn release(
     if scope.begin(handler, &attempt).await?.is_some() {
         return Ok(());
     }
-    if let Some((item, _)) = &hold {
+    if let Kept::Active(item) = kept {
         let step = attempt.child("release-hold");
         if scope.begin(handler, &step).await?.is_none() {
-            let version = release_hold(handler, &scope.context, request, item).await?;
+            let version = release_hold(handler, &scope.context, request, &hold, item).await?;
             let result = json!({ "holdId": request.hold, "version": version });
             scope.complete(handler, &step, &result).await?;
         }
@@ -457,15 +448,15 @@ async fn release_hold(
     handler: &mut Handler<'_>,
     context: &Context,
     request: &Cancelled<'_>,
-    item: &str,
+    stream: &String,
+    item: &Value,
 ) -> Result<i64, Error> {
-    let stream = format!("inventory.hold-{}", request.hold);
-    let events = histories(
-        handler,
-        &context.audit.tenant_id,
-        std::slice::from_ref(&stream),
-    )
-    .await?;
+    let item = item
+        .as_str()
+        .filter(|item| !item.is_empty())
+        .ok_or(Error::Handler)?;
+    let tenant = &context.audit.tenant_id;
+    let events = histories(handler, tenant, std::slice::from_ref(stream)).await?;
     let hold = stock::hold(&events, item, request.seller).map_err(stopped)?;
     if !hold.active {
         return Err(Error::Handler);
@@ -473,7 +464,7 @@ async fn release_hold(
     let loaded = events.last().map_or(0, |event| event.version);
     let released = decided(request.release_hold(&now()?));
     handler
-        .append(context, &stream, loaded, &[released])
+        .append(context, stream, loaded, &[released])
         .await?;
     Ok(loaded + 1)
 }

@@ -15,14 +15,16 @@ registers the group as `order-reserve`, off unless a worker selects it.
   `hld_order_reservation_<request>`. Either confirms the reservation. Too little
   stock, or an item the seller does not have, rejects it.
 - A cancelled order (`ordering.order.cancelled`) releases the hold and the
-  reservation of each request that was confirmed. Stock whose hold was consumed
+  reservation of each request that was confirmed. A hold that was already
+  released, has expired or was never placed keeps no stock, so only its
+  reservation is released. Stock whose hold was consumed
   has left, so the cancellation opens a restock decision
   (`inventory.restock-decision.pending`) for the seller instead.
 - Each request writes the two receipts of the incumbent's mutation runtime to
   `inventory_mutation_attempts`: one for the request and one for its reservation
   or its hold. A repeated fact finds them and changes nothing.
-- What is available is counted from the item's and its holds' own streams, not
-  from a read model.
+- What is available, and whether a cancelled order's hold is still active, is
+  read from the item's and the holds' own streams, not from a read model.
 
 Everything one fact writes commits with its ledger row and checkpoint, or not at
 all. The incumbent registers this as a projection whose handler appends, not as a
@@ -46,8 +48,8 @@ fact. `src/tests.rs` pins the incumbent rules by the hash of their text.
 - Ordering source: SELECT on the event store and its position sequence.
 - Inventory target: SELECT and INSERT on `event_store_events`; SELECT, INSERT and
   UPDATE on `event_store_streams`; USAGE on the events' position sequence;
-  SELECT, INSERT and UPDATE on `inventory_mutation_attempts`; SELECT on
-  `inventory_holds`; SELECT and UPDATE on `event_owner_stream_reservations`;
+  SELECT, INSERT and UPDATE on `inventory_mutation_attempts`; SELECT and UPDATE
+  on `event_owner_stream_reservations`;
   SELECT, INSERT and UPDATE on `event_owner_stream_invalidations`; and the
   group's checkpoint, ledger, cascade progress, quarantine, generation and marker
   tables.
@@ -78,11 +80,6 @@ fact. `src/tests.rs` pins the incumbent rules by the hash of their text.
   beside the group's socket as `NATIVE_HOST_ORDER_RESERVE_WAKES`. It is not
   attested: it changes when a consumer hears of an event, never what is stored.
 
-One thing is the same and wrong on both sides. A cancellation looks its hold up
-in `inventory_holds`. While that projection rebuilds or is behind, the hold looks
-absent: the reservation is released and the hold keeps its stock. Change both
-sides together ([#13398 Release a cancelled order's hold even when the hold read model does not have it yet](https://github.com/chase-sets/chase-sets/issues/13398)).
-
 ## Evidence and cutover
 
 `order-reservation-native-runner-parity.db.test.ts` runs the example binary
@@ -99,7 +96,8 @@ through:
 - the same requests asked twice, and an order that asks for nothing
 - handback in both directions, and the commit notifications each side sends
 - cancellations of held, consumed, rejected and unknown reservations, one for a
-  missed payment, one told twice, and one before the hold's projection has it
+  missed payment, one told twice, and ones whose hold had already been released
+  or belongs to another seller, all with no row in `inventory_holds`
 - a lost recovery marker, with and without the stored receipts, and an operator's
   rebuild
 - repricing requests that are open, committed or without an outcome, on each kind

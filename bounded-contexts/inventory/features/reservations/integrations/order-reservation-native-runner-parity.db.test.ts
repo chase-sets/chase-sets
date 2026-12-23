@@ -160,7 +160,6 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
         GRANT SELECT,INSERT,UPDATE ON event_store_streams TO inventory_order_reservation_target_writer;
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO inventory_order_reservation_target_writer;
         GRANT SELECT,INSERT,UPDATE ON inventory_mutation_attempts TO inventory_order_reservation_target_writer;
-        GRANT SELECT ON inventory_holds TO inventory_order_reservation_target_writer;
         GRANT SELECT,UPDATE ON event_owner_stream_reservations TO inventory_order_reservation_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_owner_stream_invalidations TO inventory_order_reservation_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_cascade_progress TO inventory_order_reservation_target_writer;
@@ -546,7 +545,8 @@ it.skipIf(!config)(
           expiresAt: day(28),
           ...data,
         });
-      // What Inventory's own projections keep of the holds each target stores.
+      // What Inventory's own projections keep of the items each target stores.
+      // Neither side reads the holds' read model, so it stays empty.
       const caughtUp = async () => {
         for (const db of [native, inc]) {
           await db.query(
@@ -555,12 +555,6 @@ it.skipIf(!config)(
           await db.query(`INSERT INTO inventory_items (item_id,account_id,catalog_catalog_item_id,product_id,storage_location_id,total_quantity)
             SELECT payload->>'itemId',payload->>'accountId','cat_1','prod_1','loc_1',(payload->>'totalQuantity')::int
             FROM event_store_events WHERE event_type='inventory.item.created' ON CONFLICT DO NOTHING`);
-          await db.query(`INSERT INTO inventory_holds (hold_id,account_id,item_id,quantity,reason,status)
-            SELECT payload->>'holdId',payload->>'accountId',payload->>'itemId',(payload->>'quantity')::int,payload->>'reason',
-              COALESCE((SELECT substring(e.event_type FROM 16) FROM event_store_events e WHERE e.stream_id=placed.stream_id
-                AND e.event_type IN ('inventory.hold.released','inventory.hold.consumed','inventory.hold.expired')),'active')
-            FROM event_store_events placed WHERE event_type='inventory.hold.placed'
-            ON CONFLICT (hold_id) DO UPDATE SET status=EXCLUDED.status`);
         }
       };
       const consumed = (id: string, orderId: string) =>
@@ -878,23 +872,40 @@ it.skipIf(!config)(
         expect(await size()).toBe(open + 7);
         console.info("c: a cancellation releases, or asks about stock that has left");
 
-        // An order cancelled before Inventory's hold projection has its hold:
-        // both sides release the reservation and leave the hold active, and the
-        // stock it keeps is refused to the next order.
+        // An order cancelled as soon as it was created gives its stock back to
+        // the next one, though no read model has its hold.
         await stocked("l", 1);
         await created("l1", [asked("l1", "l")]);
         await cancelled("l1", [asked("l1", "l")]);
         await created("l2", [asked("l2", "l")]);
-        const leaking = await size();
+        const returned = await size();
         await both("l");
-        expect(await told(leaking)).toEqual([
+        expect(await told(returned)).toEqual([
           "item.stock-authority-claimed itm_l",
           "hold.placed " + derived("l1"),
           "reservation.confirmed rsv_l1",
+          "hold.released " + derived("l1"),
           "reservation.released rsv_l1",
-          "reservation.rejected rsv_l2",
+          "item.stock-authority-claimed itm_l",
+          "hold.placed " + derived("l2"),
+          "reservation.confirmed rsv_l2",
         ]);
-        console.info("l: a hold its projection does not have yet stays active");
+        // A hold that already ended, or that another seller placed, keeps none
+        // of this order's stock: only the reservation is released.
+        await stored("inventory.hold-" + derived("l2"), "inventory.hold.released", {
+          holdId: derived("l2"),
+          releasedAt: day(4),
+          releaseReason: "order-cancelled",
+        });
+        await stocked("y", 1);
+        await created("y1", [asked("y1", "y")]);
+        await both("l-order");
+        const ended = await size();
+        await cancelled("l2", [asked("l2", "l")]);
+        await cancelled("y1", [asked("y1", "y", 1, { holdId: derived("y1"), sellerAccountId: "acc_other" })]);
+        await both("l-ended");
+        expect(await told(ended)).toEqual(["reservation.released rsv_l2", "reservation.released rsv_y1"]);
+        console.info("l: a cancellation decides from the hold's own stream");
 
         // Lost recovery markers replay every fact. Each request finds its
         // receipt, or without one the reservation its stream already resolved.
@@ -1194,37 +1205,41 @@ it.skipIf(!config)(
         "c-again-incumbent=1",
         "l=applied 18 3",
         "l-incumbent=3",
+        "l-order=applied 19 1",
+        "l-order-incumbent=1",
+        "l-ended=applied 21 2",
+        "l-ended-incumbent=2",
         "f-steps=reset,completed",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
-        "f-after=applied 19 1",
+        "f-after=applied 22 1",
         "f-after-incumbent=1",
         "g-steps=reset,completed",
-        "g-after=applied 19 0",
+        "g-after=applied 22 0",
         "g-after-incumbent=0",
         "t-unbound=page refused",
-        "t=applied 22 3",
+        "t=applied 25 3",
         "t-incumbent=3",
         "t-pending=page refused",
-        "t-settled=applied 23 1",
+        "t-settled=applied 26 1",
         "t-settled-incumbent=1",
-        "m-raced=applied 25 2",
-        "m-again=applied 25 0",
+        "m-raced=applied 28 2",
+        "m-again=applied 28 0",
         "j-refused=page refused",
-        "j=applied 26 1",
+        "j=applied 29 1",
         "j-incumbent=1",
         "s=source refused",
         "s-incumbent=stalled",
-        "s-mended=applied 27 1",
+        "s-mended=applied 30 1",
         "s-mended-incumbent=1",
         "s-unread=page refused",
         "s-taken=1",
-        "s-after=applied 28 0",
+        "s-after=applied 31 0",
         "s-after-incumbent=0",
-        "d-orders=applied 30 2",
+        "d-orders=applied 33 2",
         "d-orders-incumbent=2",
-        "d=applied 41 11",
+        "d=applied 44 11",
         "d-incumbent=11",
         'd-blocked=[["d1",1],["d2",0],["d3",0],["d4",0],["d5",0],["d6",0],["d7",0],["d8",0],["d9",0]]',
         "d-retry=still blocked",

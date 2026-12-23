@@ -173,7 +173,7 @@ fn the_rules_are_the_incumbent_text() {
             index,
             "\"ordering.inventory-order-reservation-workflow\"",
             "\"fulfillment.inventory-fulfillment-restock-workflow\"",
-            0x6301_888e_104e_5862,
+            0x58bf_d11f_d67a_ee07,
         ),
         (workflow, "", "", 0x6a53_24c4_9aab_c0ad),
         (
@@ -192,7 +192,13 @@ fn the_rules_are_the_incumbent_text() {
             holding,
             "    releaseHold: async",
             "    expireDueCheckoutHolds: async",
-            0x65da_ca0b_dd61_9685,
+            0xbe59_9f85_a9b0_8d7c,
+        ),
+        (
+            holding,
+            "  const getHoldState:",
+            "  return {\n    commandHandler",
+            0x627e_b3bd_9dec_1b98,
         ),
         (
             holds,
@@ -564,6 +570,30 @@ fn a_cancellation_reads_only_the_requests_that_had_a_hold() {
     with_cancelled(json!({ "sellerAccountId": " acc_1" }), |request| {
         assert_eq!(request.intent(), Err(Stop::Poison));
     });
+}
+
+#[test]
+fn a_cancellation_releases_only_an_active_hold_of_its_seller() {
+    let kept = |history: &[Fact], wanted: Result<Kept<'_>, Stop>| {
+        with_cancelled(json!({}), |request| {
+            assert_eq!(request.kept(history), wanted);
+        });
+    };
+    let hold = || fact(PLACED, for_order(json!({})));
+    let ended = |kind: &str| [hold(), fact(kind, json!({}))];
+    let item = json!("itm_1");
+    kept(&[hold()], Ok(Kept::Active(&item)));
+    kept(&[fact(PLACED, placed(json!({})))], Ok(Kept::Active(&item)));
+    kept(&ended(HOLD_CONSUMED), Ok(Kept::Consumed));
+    kept(&ended(HOLD_RELEASED), Ok(Kept::Nothing));
+    kept(&ended("inventory.hold.expired"), Ok(Kept::Nothing));
+    kept(&[], Ok(Kept::Nothing));
+    kept(&[fact(HOLD_CONSUMED, json!({}))], Ok(Kept::Nothing));
+    for other in [json!({ "accountId": "acc_2" }), json!({ "holdId": null })] {
+        kept(&[fact(PLACED, for_order(other))], Ok(Kept::Nothing));
+    }
+    let unknown = [hold(), fact("inventory.hold.moved", json!({}))];
+    kept(&unknown, Err(Stop::Poison));
 }
 
 #[test]

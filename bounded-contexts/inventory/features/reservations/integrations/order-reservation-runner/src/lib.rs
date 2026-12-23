@@ -25,6 +25,7 @@ const CLAIMED: &str = "inventory.item.stock-authority-claimed";
 const PLACED: &str = "inventory.hold.placed";
 const CONVERTED: &str = "inventory.hold.converted";
 const HOLD_RELEASED: &str = "inventory.hold.released";
+const HOLD_CONSUMED: &str = "inventory.hold.consumed";
 const CONFIRMED: &str = "inventory.reservation.confirmed";
 const REJECTED: &str = "inventory.reservation.rejected";
 const RELEASED: &str = "inventory.reservation.released";
@@ -239,7 +240,7 @@ impl Request<'_> {
     }
 
     fn same_stock(&self, hold: &Hold<'_>) -> bool {
-        hold.active
+        hold.ended.is_none()
             && *hold.account == self.seller
             && *hold.item == self.item
             && stock::whole(hold.quantity) == Some(self.quantity)
@@ -357,7 +358,8 @@ struct Hold<'a> {
     source: &'a Value,
     /// None: the payload has no such member, which is not null.
     expires: Option<&'a Value>,
-    active: bool,
+    /// The type of the event that last ended it.
+    ended: Option<&'a str>,
 }
 
 fn hold(history: &[Fact]) -> Result<Option<Hold<'_>>, Stop> {
@@ -375,7 +377,7 @@ fn hold(history: &[Fact]) -> Result<Option<Hold<'_>>, Stop> {
                     purpose: &data["purpose"],
                     source: &data["sourceRef"],
                     expires: data.get("expiresAt"),
-                    active: true,
+                    ended: None,
                 });
             }
             CONVERTED => {
@@ -390,9 +392,9 @@ fn hold(history: &[Fact]) -> Result<Option<Hold<'_>>, Stop> {
                     hold.expires = data.get("expiresAt");
                 }
             }
-            HOLD_RELEASED | "inventory.hold.consumed" | "inventory.hold.expired" => {
+            HOLD_RELEASED | HOLD_CONSUMED | "inventory.hold.expired" => {
                 if let Some(hold) = hold {
-                    hold.active = false;
+                    hold.ended = Some(&event.kind);
                 }
             }
             _ => return Err(Stop::Poison),
@@ -446,6 +448,17 @@ impl Reservation<'_> {
     }
 }
 
+/// What a cancelled request's hold does with its stock.
+#[derive(Debug, PartialEq)]
+pub enum Kept<'a> {
+    /// It still holds the item it names.
+    Active(&'a Value),
+    /// The stock has left.
+    Consumed,
+    /// It ended, or this seller never placed it. Only the reservation is left.
+    Nothing,
+}
+
 /// A cancelled order's request that had a hold.
 #[derive(Debug, PartialEq)]
 pub struct Cancelled<'a> {
@@ -472,6 +485,16 @@ impl Cancelled<'_> {
             return Err(Stop::Poison);
         }
         Ok(receipt::releasing(self.seller, self.hold, self.reason()))
+    }
+
+    /// `getHoldState` over the hold's own stream, as the cancellation reads it.
+    pub fn kept<'h>(&self, history: &'h [Fact]) -> Result<Kept<'h>, Stop> {
+        let hold = hold(history)?.filter(|hold| *hold.account == self.seller);
+        Ok(match hold {
+            Some(hold) if hold.ended.is_none() => Kept::Active(hold.item),
+            Some(hold) if hold.ended == Some(HOLD_CONSUMED) => Kept::Consumed,
+            _ => Kept::Nothing,
+        })
     }
 
     /// `ReleaseInventoryHold` of an active hold, whose history has been checked.
