@@ -45,6 +45,11 @@ function expectedCensus(profile: "landing" | "proof" | "public", enabled = true)
       intervalMs: null,
     });
   if (profile !== "landing") {
+    expected["inventory-jobs"].push({
+      name: "job:inventory.channel-sku-rematch.lane-1",
+      lease: "job:job:inventory.channel-sku-rematch.lane-1",
+      intervalMs: null,
+    });
     expected.jobs.push({
       name: "job:channels.ebay-listing-checks.lane-1",
       lease: "job:job:channels.ebay-listing-checks.lane-1",

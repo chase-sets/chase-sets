@@ -1,4 +1,5 @@
 import {
+  createInventoryChannelSkuRematchRunners,
   createInventoryImportProductResolutionMaintenanceEnqueueRunners,
   createInventoryJobRunners,
 } from "./support/runtime-support/worker-jobs";
@@ -329,5 +330,9 @@ const contextModule = { ...baseModule, buildProjectionGroups: buildInventoryProj
 
 export const module = {
   ...contextModule,
-  workerJobFactories: { createInventoryImportProductResolutionMaintenanceEnqueueRunners, createInventoryJobRunners },
+  workerJobFactories: {
+    createInventoryChannelSkuRematchRunners,
+    createInventoryImportProductResolutionMaintenanceEnqueueRunners,
+    createInventoryJobRunners,
+  },
 };
