@@ -192,8 +192,17 @@ const pilotMarketplace = "deployables/corten-pilot/marketplace/src";
 // family derives it; its reads are evidenced here the same way.
 const ebayConnection = "bounded-contexts/channels/features/ebay-connection";
 const ebayOrders = "bounded-contexts/channels/features/ebay-orders";
+const tcgplayerOrders = "bounded-contexts/channels/features/tcgplayer-orders";
+const fulfillmentObservations = "bounded-contexts/channels/features/order-fulfillment-observations";
+const connectorFeed = "bounded-contexts/channels/features/connector-feed";
 const channelFulfillment = "bounded-contexts/fulfillment/features/channel-fulfillment";
 const pilotAdmin = "deployables/corten-pilot/admin/src";
+const channelAddressUse: PrivacyPilotEvidence = {
+  ref: `${channelFulfillment}/api/postage.ts#address-use`,
+  token: "async function addressed(",
+  before: 6,
+  after: 23,
+};
 // The TypeScript inventory still derives Identity's writer. The Rust writers for
 // the same subject supplement those mandatory refs; they do not replace them.
 export const colorModeWriters: readonly PrivacyPilotEvidence[] = [
@@ -508,18 +517,62 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
         after: 21,
       },
       { ref: `${ebayOrders}/api/runtime.ts#address-read`, token: "async shippingAddresses(", before: 4, after: 27 },
-      {
-        ref: `${channelFulfillment}/api/postage.ts#address-use`,
-        token: "async function addressed(",
-        before: 5,
-        after: 21,
-      },
+      channelAddressUse,
       {
         ref: `${channelFulfillment}/domain/postage.ts#shipment-hash`,
         token: "export function shipmentInputs(request: QuoteUspsLabelRequest) {",
         before: 5,
         after: 14,
       },
+    ],
+  },
+  {
+    factId: "tcgplayer-order-shipping",
+    reason:
+      "The seller's browser extension reads TCGplayer orders without buyer details, and adds the name and delivery address of an order ready to ship only while its sale is recorded here. Channels keeps them with that read for 90 days, puts them in no event, and gives Fulfillment the latest one while the order waits to ship.",
+    evidence: [
+      {
+        ref: `${tcgplayerOrders}/domain/history.ts#order-facts`,
+        token: "export type HistoricalOrder = Readonly<{",
+        after: 9,
+      },
+      {
+        ref: `${tcgplayerOrders}/domain/history.ts#delivery-address`,
+        token: "export function orderShipping(detail: unknown)",
+        before: 1,
+        after: 25,
+      },
+      {
+        ref: "bounded-contexts/channels/features/connector-client/domain/history-read.ts#address-sent",
+        token: "The address leaves the browser only for an order the server hands to packing.",
+        after: 1,
+      },
+      {
+        ref: `${tcgplayerOrders}/read-model/history.ts#address-asked`,
+        token: "const asksShipping =",
+        before: 1,
+        after: 1,
+      },
+      {
+        ref: `${fulfillmentObservations}/api/runtime.ts#no-address`,
+        token: "an event would keep it for good.",
+        after: 1,
+      },
+      {
+        ref: `${connectorFeed}/domain/retention.ts#address-retention`,
+        token: '"order-observation": 90 * DAY_SECONDS,',
+      },
+      {
+        ref: `${connectorFeed}/domain/retention.ts#address-retention-kind`,
+        token: '"channel-order-fulfillment-observation/v1", retentionClass: "order-observation"',
+      },
+      {
+        ref: `${fulfillmentObservations}/read-model/ship-to.ts#address-read`,
+        token: "export async function readKeptShipTo(",
+        before: 5,
+        after: 30,
+      },
+      channelAddressUse,
     ],
   },
   {
@@ -861,6 +914,20 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
       "An eBay order that is ready to ship is recorded in Fulfillment with its order ID, items, amounts and shipping choice, and no address. When the seller reviews or buys its label or prints its slip, Channels reads the buyer's name and delivery address from eBay's Fulfillment API and Fulfillment passes them to the postage provider and the slip. Neither stores them; the confirmed batch keeps a SHA-256 hash of the reviewed shipment, which covers both addresses and the parcel. Phone number and email are not taken from eBay's answer.",
     disclosures: [
       { sectionId: sourcesSection, requiredTokens: ["ebay", "buyer", "name", "address", "label", "slip", "hash"] },
+    ],
+  },
+  {
+    factId: "tcgplayer-order-shipping",
+    classification: { noticeBoundary: "consumer-notice", factFamily: "connected-seller-account" },
+    inventorySubject: "tcgplayer-order-shipping",
+    evidenceRefs: pilotEvidenceRefs("tcgplayer-order-shipping"),
+    factualSummary:
+      "When a seller connects a TCGplayer account and allows the Chase Sets browser extension to read orders, the extension reads them in the seller's own signed-in browser and sends each order's number, sale time, status, items, amounts, fees and refunds, and nothing about the buyer. While automatic sales are on, it also sends the shipping choice and the buyer's name and delivery address of an order that is ready to ship. Channels keeps them with that read, which is deleted 90 days after it arrived, and records them in no event. When the seller reviews or buys the order's label or prints its slip, Fulfillment takes the latest address from Channels, passes it to the postage provider and the slip, and keeps a SHA-256 hash of the reviewed shipment.",
+    disclosures: [
+      {
+        sectionId: sourcesSection,
+        requiredTokens: ["tcgplayer", "browser", "buyer", "name", "address", "label", "slip", "90"],
+      },
     ],
   },
   {

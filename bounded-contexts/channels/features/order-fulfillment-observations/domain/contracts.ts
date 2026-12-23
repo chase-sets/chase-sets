@@ -60,7 +60,8 @@ export type ChannelOrderFulfillmentObservation = Identity &
         variant: "full";
         orderedAt: string;
         providerShippingType: CapturedOrderValue;
-        shipTo: ChannelOrderShipTo;
+        /** Null when TCGplayer gives no address a label can be made for. */
+        shipTo: ChannelOrderShipTo | null;
         lines: readonly ChannelOrderFulfillmentLine[];
         productAmount: string;
         shippingAmount: string;
@@ -74,20 +75,36 @@ export class FulfillmentObservationRefusal extends Error {
   }
 }
 
+/** Stands for a status or shipping type of an order's detail that Chase Sets does not know. */
+export const unrecognizedOrderValue = "Unrecognized";
+
 export function translateOrderShippingType(input: CapturedOrderValue): ShippingOption {
   if (input.surface === "list" && input.value === "Standard") return "standard";
   if (input.surface === "list" && input.value === "Expedited") return "expedited";
-  if (input.surface === "detail" && input.value === "Standard (7-10 days)") return "standard";
+  // A detail names the days too, such as "Standard (7-10 days)".
+  if (input.surface === "detail") return input.value.startsWith("Expedited") ? "expedited" : "standard";
   throw new FulfillmentObservationRefusal("unsupported-shipping-type");
 }
+/**
+ * Whether an order gets its label on TCGplayer: it ships abroad, has no usable address or uses a
+ * service not known here. It is picked and packed here all the same.
+ */
+export function needsChannelLabel(
+  order: Pick<Extract<ChannelOrderFulfillmentObservation, { variant: "full" }>, "providerShippingType" | "shipTo">,
+): boolean {
+  const { surface, value } = order.providerShippingType;
+  return order.shipTo?.country !== "US" || (surface === "detail" && !/^(?:Standard|Expedited)\b/.test(value));
+}
+const shippedStatuses = ["Shipped - In Transit", "Shipped - Delivered", "Completed - Paid"];
 export function translateOrderStatus(input: CapturedOrderValue): ChannelOrderFulfillmentStatus {
-  if (input.surface === "detail" && input.value === "Ready to Ship") return "active";
-  if (input.surface === "list") {
-    if (input.value === "Canceled") return "cancelled";
-    if (["Completed - Paid", "Ready to Ship", "Shipped - In Transit", "Shipped - Delivered"].includes(input.value))
-      return "active";
-  }
+  if (input.value === "Canceled") return "cancelled";
+  if (input.value === "Ready to Ship" || shippedStatuses.includes(input.value)) return "active";
+  if (input.surface === "detail" && ["Processing", unrecognizedOrderValue].includes(input.value)) return "active";
   throw new FulfillmentObservationRefusal("unsupported-order-status");
+}
+/** Nothing is left to pack for this order. */
+export function orderFinished({ value }: CapturedOrderValue): boolean {
+  return value === "Canceled" || shippedStatuses.includes(value);
 }
 
 export function assertFulfillmentObservation(value: unknown): asserts value is ChannelOrderFulfillmentObservation {
@@ -147,14 +164,7 @@ export function assertFulfillmentObservation(value: unknown): asserts value is C
     if (value.currency.code !== "USD" || value.currency.provenance !== "tcgplayer-constant") invalid();
     amount(value.productAmount);
     amount(value.shippingAmount);
-    assertClosedRecord(
-      value.shipTo,
-      ["name", "line1", "line2", "city", "state", "postalCode", "country", "phone"],
-      "ship-to",
-    );
-    for (const key of ["name", "line1", "city", "state", "postalCode", "country"]) text(value.shipTo[key], 256);
-    for (const key of ["line2", "phone"]) if (Object.hasOwn(value.shipTo, key)) text(value.shipTo[key], 256);
-    if (!/^[A-Z]{2}$/.test(String(value.shipTo.country))) invalid();
+    if (value.shipTo !== null) assertShipTo(value.shipTo);
     if (!Array.isArray(value.lines) || value.lines.length < 1 || value.lines.length > 500) invalid();
     const identities = new Set<string>();
     for (const line of value.lines) {
@@ -177,6 +187,12 @@ export function assertFulfillmentObservation(value: unknown): asserts value is C
     if (error instanceof FulfillmentObservationRefusal) throw error;
     invalid();
   }
+}
+export function assertShipTo(value: unknown): asserts value is ChannelOrderShipTo {
+  assertClosedRecord(value, ["name", "line1", "line2", "city", "state", "postalCode", "country", "phone"], "ship-to");
+  for (const key of ["name", "line1", "city", "state", "postalCode", "country"]) text(value[key], 256);
+  for (const key of ["line2", "phone"]) if (Object.hasOwn(value, key)) text(value[key], 256);
+  if (!/^[A-Z]{2}$/.test(String(value.country))) invalid();
 }
 export async function fulfillmentObservationDigest(observation: ChannelOrderFulfillmentObservation) {
   const bytes = new TextEncoder().encode(canonicalJson(observation));

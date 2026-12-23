@@ -183,7 +183,7 @@ describe("Privacy Policy candidate", () => {
     );
   });
 
-  it("lists exactly the facts the Corten marketplace and admin and the eBay connection now evidence", () => {
+  it("lists exactly the facts the Corten marketplace and admin and the eBay and TCGplayer connections now evidence", () => {
     expect(privacyPilotEvidencedFacts.map((fact) => fact.factId).sort()).toEqual([
       "cache-storage-admin-pwa",
       "cache-storage-marketplace-pwa",
@@ -199,6 +199,7 @@ describe("Privacy Policy candidate", () => {
       "provider-loader-stripe-js-confirmation-card",
       "provider-loader-stripe-js-deferred-payment",
       "provider-loader-stripe-js-setup-card",
+      "tcgplayer-order-shipping",
       "web-storage-corten-notice",
       "web-storage-recent-searches",
       "web-storage-registration-method",
@@ -209,7 +210,9 @@ describe("Privacy Policy candidate", () => {
         expect(ref, fact.factId).toMatch(
           fact.factId.startsWith("ebay-")
             ? /^bounded-contexts\/(?:channels\/features\/ebay-(?:connection|orders)|fulfillment\/features\/channel-fulfillment)\//
-            : /^deployables\/corten-pilot\//,
+            : fact.factId.startsWith("tcgplayer-")
+              ? /^bounded-contexts\/(?:channels\/features\/(?:tcgplayer-orders|order-fulfillment-observations|connector-(?:client|feed))|fulfillment\/features\/channel-fulfillment)\//
+              : /^deployables\/corten-pilot\//,
         );
         const slice = readCitedSourceSlice(repoRoot, ref);
         expect(slice.error, `${fact.factId} -> ${ref}`).toBeUndefined();

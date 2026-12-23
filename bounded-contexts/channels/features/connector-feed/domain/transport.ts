@@ -34,6 +34,8 @@ export type ConnectorClaim = Readonly<{
   history?: "required" | "granted";
   /** The connector can list only the orders waiting to ship. Older connectors list every order. */
   newOrders?: true;
+  /** The connector can say how an order waiting to ship is sent. */
+  shipping?: true;
   /** Whether the connector may read TCGplayer product detail for SKU reads. */
   skuReads?: "required" | "granted";
   /** Whether the connector may read TCGplayer market prices for seller market evidence. */
@@ -125,6 +127,7 @@ export function assertConnectorClaim(value: unknown): asserts value is Connector
       "maxOperations",
       "history",
       "newOrders",
+      "shipping",
       "skuReads",
       "marketEvidence",
       "buyerMessages",
@@ -132,7 +135,8 @@ export function assertConnectorClaim(value: unknown): asserts value is Connector
     "connector claim",
   );
   if (Object.hasOwn(value, "history") && value.history !== "required" && value.history !== "granted") invalid();
-  if (Object.hasOwn(value, "newOrders") && (value.newOrders !== true || value.history !== "granted")) invalid();
+  for (const ability of ["newOrders", "shipping"])
+    if (Object.hasOwn(value, ability) && (value[ability] !== true || value.history !== "granted")) invalid();
   if (Object.hasOwn(value, "skuReads") && value.skuReads !== "required" && value.skuReads !== "granted") invalid();
   if (
     Object.hasOwn(value, "marketEvidence") &&

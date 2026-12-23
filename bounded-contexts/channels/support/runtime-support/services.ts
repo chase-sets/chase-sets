@@ -203,6 +203,7 @@ export function isChannelsServices(value: unknown): value is ChannelsServices {
     typeof Reflect.get(liveExportSnapshots, "consumeConnection") === "function" &&
     typeof Reflect.get(liveExportSnapshots, "consumeDueConnections") === "function" &&
     isObject(Reflect.get(value, "fulfillmentObservations")) &&
+    typeof Reflect.get(Reflect.get(value, "fulfillmentObservations"), "shippingAddresses") === "function" &&
     isObject(manualSync) &&
     isObject(connectorFeed) &&
     typeof Reflect.get(connectorFeed, "readConnectorLivenessAuthority") === "function" &&
