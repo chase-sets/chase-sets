@@ -1967,7 +1967,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
 
   it("leaves the card variant of other games alone", async () => {
     const fixture = await arrange([
-      member("scrydex", "lorcana-card-print", "", { cardVariantKey: "foil", cardVariantLabel: "Foil" }),
+      member("scrydex", "one-piece-card-print", "", { cardVariantKey: "foil", cardVariantLabel: "Foil" }),
     ]);
     await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
     expect(variantValues(fixture.item())).toEqual([]);
@@ -2021,6 +2021,58 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     expect(fixture.itemEvents()).toHaveLength(before + 1);
   });
 
+  const lorcanaPrint = (cardVariantLabel?: string) =>
+    member("lorcanajson", "lorcana-card-print", "", {
+      cardType: "Hero",
+      cardVariantKey: null,
+      cardVariantLabel: cardVariantLabel ?? null,
+    });
+
+  it("records which finish a promoted Lorcana card is beside its card type", async () => {
+    const fixture = await arrange([lorcanaPrint("Foil")]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+    expect(variantValues(fixture.item())).toEqual(["Foil"]);
+    expect(fixture.item().fieldValues.filter(({ value }) => value === "Foil")).toHaveLength(1);
+  });
+
+  it("names a Lorcana card's finish once a later import states it", async () => {
+    const unnamed = lorcanaPrint();
+    const fixture = await arrange([unnamed]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+    expect(variantValues(fixture.item())).toEqual([]);
+    const plan = fixture.plan();
+    await expect(fixture.apply("job_synthetic_lorcana_unnamed")).resolves.toMatchObject({
+      status: "skipped-not-eligible",
+    });
+
+    fixture.recordObservation({
+      ...lorcanaPrint("Nonfoil").observation,
+      sourceRecordHash: `${unnamed.observation.sourceRecordHash}-2`,
+    });
+    const before = fixture.itemEvents().length;
+    await expect(fixture.apply("job_synthetic_lorcana_finish")).resolves.toMatchObject({ status: "promoted" });
+    expect(fixture.itemEvents().slice(before)).toEqual([
+      expect.objectContaining({ data: { fieldId: "card-variant", value: "Nonfoil" } }),
+    ]);
+    expect(fixture.plan()).toEqual(plan);
+  });
+
+  it("does not name a Lorcana card after a record that is now another finish", async () => {
+    const unnamed = lorcanaPrint();
+    const fixture = await arrange([unnamed]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+    const { observation } = lorcanaPrint("Foil");
+    fixture.recordObservation({
+      ...observation,
+      sourceRecordHash: `${unnamed.observation.sourceRecordHash}-2`,
+      normalized: { ...observation.normalized, cardVariantKey: "foil" },
+    } as CatalogProviderSourceObservationInput);
+    await expect(fixture.apply("job_synthetic_lorcana_other")).resolves.toMatchObject({
+      status: "skipped-not-eligible",
+    });
+    expect(variantValues(fixture.item())).toEqual([]);
+  });
+
   it("does not restore a card variant an operator cleared", async () => {
     const fixture = await arrange([holofoil()]);
     await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
@@ -2042,7 +2094,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
   });
 
   it("skips an applied Lorcana candidate with no Item picture without reading its member", async () => {
-    const lorcana = member("scrydex", "lorcana-card-print", "");
+    const lorcana = lorcanaPrint("Nonfoil");
     const fixture = await arrange([lorcana]);
     vi.mocked(referenceHierarchy.resolvePromotionReferenceHierarchy).mockResolvedValue(scopeSet);
     vi.mocked(referenceHierarchy.resolvePromotionReferenceHierarchyReadOnly).mockResolvedValue(scopeSet);
