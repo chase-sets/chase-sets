@@ -280,6 +280,7 @@ function checkoutServices(hold: InventoryHoldRow = checkoutHold) {
     extendCheckoutHold,
     releaseHold,
     getHold: vi.fn(async () => hold),
+    getHoldState: unexpected,
     getCheckoutHold,
     projectors: [],
   };

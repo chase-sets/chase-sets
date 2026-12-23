@@ -2490,12 +2490,12 @@ fn StagedStatus<'a>(t: ChannelsMsg, id: &'a str, status: &'a crate::api::SellerS
     let title = match status.kind.as_str() {
         "staged-applied" => t.manual_sync_staged_title(),
         "moving-live" => t.manual_sync_moving_live_title(),
-        "needs-review" => t.manual_sync_needs_review_title(),
         _ => match status.holds.first().map(|hold| hold.reason.as_str()) {
             Some("signIn") => t.manual_sync_held_signed_out_title(),
             Some("session") => t.manual_sync_held_session_title(),
             Some("overflow") => t.manual_sync_held_too_many_listings_title(),
             Some("changed") => t.manual_sync_held_basis_changed_title(),
+            Some("checking" | "unconfirmed") => t.manual_sync_held_unconfirmed_title(),
             _ => t.manual_sync_held_title(),
         },
     };
@@ -2509,9 +2509,8 @@ fn StagedStatus<'a>(t: ChannelsMsg, id: &'a str, status: &'a crate::api::SellerS
             .href()
                 + "#channel-connection",
         ),
-        "sign-in" => (t.manual_sync_held_signed_out_action(), status.recovery_url.clone().unwrap_or_default()),
+        "sign-in" | "review-staged" => (t.manual_sync_held_signed_out_action(), status.recovery_url.clone().unwrap_or_default()),
         "review-listings" => (t.manual_sync_held_too_many_listings_action(), url::SellerListings::default().href()),
-        "review-staged" => (t.manual_sync_needs_review_action(), status.recovery_url.clone().unwrap_or_default()),
         _ => ("", String::new()),
     };
     html! {
@@ -2523,9 +2522,7 @@ fn StagedStatus<'a>(t: ChannelsMsg, id: &'a str, status: &'a crate::api::SellerS
                 data-tone={if status.kind == "staged-applied" { "info" } else { "warning" }}
                 role="status"
             >
-                if status.kind == "needs-review" {
-                    <p>{t.manual_sync_needs_review_description()}</p>
-                } else if let Some(hold) = status.holds.first() {
+                if let Some(hold) = status.holds.first() {
                     <p>{hold.summary}</p>
                     <p class={Muted}>{hold.next_action}</p>
                 } else if status.kind == "staged-applied" {

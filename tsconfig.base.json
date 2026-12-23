@@ -825,6 +825,9 @@
       "@chase-sets/platform-runtime/native-host-projections": [
         "./infrastructure/platform-runtime/native-host-projections.ts"
       ],
+      "@chase-sets/platform-runtime/native-recovery-health": [
+        "./infrastructure/platform-runtime/native-recovery-health.ts"
+      ],
       "@chase-sets/platform-runtime/portable-client": [
         "./infrastructure/platform-runtime/portable-client.ts"
       ],

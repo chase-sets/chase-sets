@@ -141,6 +141,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "catalog-admin-catalog-item-projection",
     sourceContextName: "catalog",
   }),
+  "source-observe": Object.freeze({
+    targetContextName: "catalog",
+    projectionName: "catalog-source-observation-projection",
+    sourceContextName: "catalog",
+  }),
   alias: Object.freeze({
     targetContextName: "catalog",
     projectionName: "catalog-alias-projection",
@@ -397,6 +402,20 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "support-shipment-source-projection",
     sourceContextName: "fulfillment",
+    signals: true,
+  }),
+  // Signals: an order that is ready creates its shipment, and a cancelled one cancels it.
+  "order-source": Object.freeze({
+    targetContextName: "fulfillment",
+    projectionName: "fulfillment-order-source-projection",
+    sourceContextName: "ordering",
+    signals: true,
+  }),
+  // Signals: an early fraud warning cancels the shipments of the orders it names.
+  "fraud-hold": Object.freeze({
+    targetContextName: "fulfillment",
+    projectionName: "fulfillment-payment-fraud-source-projection",
+    sourceContextName: "payments",
     signals: true,
   }),
   economics: Object.freeze({

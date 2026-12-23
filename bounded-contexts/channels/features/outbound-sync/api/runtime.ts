@@ -7,8 +7,8 @@ import type {
   ChannelPublicationResult,
 } from "../../publication-port/domain/contracts";
 import { assertAdditionalOutboundHold, resolveConnectionExecutionAdmission } from "../domain/admission";
-import { mapStagedHold } from "../domain/staged-hold";
-import { readStagedHolds, sessionRecoveredDuring } from "./staged-holds";
+import { readSellerHolds, sessionRecoveredDuring } from "./staged-holds";
+import { resumeUnconfirmedListings } from "./resume-listings";
 import {
   OUTBOUND_OPERATION_BUDGET_POLICY_FALLBACK,
   resolveOutboundOperationBudget,
@@ -67,14 +67,13 @@ import {
   settleOrderPullMember,
 } from "./order-pull";
 import {
+  clearOutboundLane,
   createOutboundOperationStore,
-  mapOutboundLaneRow,
   mapOutboundOperationRow,
   outboundOperationSqlColumns,
 } from "./store";
 
 type OperationRow = Parameters<typeof mapOutboundOperationRow>[0];
-type LaneRow = Parameters<typeof mapOutboundLaneRow>[0];
 
 type ProviderRateRow = Readonly<{
   provider_key: string;
@@ -103,9 +102,6 @@ type SummaryRow = Readonly<{
   claimed_p99: number | string | null;
 }>;
 
-const laneColumns = `connection_id, channel_listing_id, generation, blocked_operation_id,
-  blocked_reason, blocked_at, cleared_at, revision`;
-
 export function createOutboundSyncRuntime(
   dependencies: OutboundSyncRuntimeDependencies,
   options: Readonly<{ assertDelistDirective: (value: unknown) => void }>,
@@ -123,6 +119,8 @@ export function createOutboundSyncRuntime(
 
     scheduleDueOrderPulls: (input: Readonly<{ registry: ChannelProviderRegistry }>) =>
       scheduleDueOrderPulls(dependencies, input, now, orderPullScan),
+
+    resumeUnconfirmedListings: () => resumeUnconfirmedListings(dependencies, store.enqueueReconciliationRepair, now),
 
     readOrderPullOperations: (input: Readonly<{ connectionId: string }>) =>
       readOrderPullOperations(dependencies.db, input),
@@ -504,21 +502,12 @@ export function createOutboundSyncRuntime(
       ) {
         throw new OutboundSyncError("invalid-input");
       }
-      const result = await dependencies.db.query<LaneRow>(
-        `UPDATE channel_outbound_lanes
-         SET generation = generation + 1, blocked_operation_id = NULL, blocked_reason = NULL,
-             blocked_at = NULL, cleared_at = $4, revision = revision + 1
-         WHERE connection_id = $1 AND channel_listing_id = $2 AND revision = $3
-         RETURNING ${laneColumns}`,
-        [input.connectionId, input.channelListingId, input.expectedRevision, now()],
-      );
-      if (!result.rows[0]) throw new OutboundSyncError("stale-fence");
-      return mapOutboundLaneRow(result.rows[0]);
+      return clearOutboundLane(dependencies.db, { ...input, at: now() });
     },
 
     readInventorySyncHolds: async (accountId: string) => {
-      const holds = await readStagedHolds(dependencies.db, { accountId });
-      return holds.map(mapStagedHold);
+      const holds = await readSellerHolds(dependencies.db, { accountId });
+      return holds.map(({ reason: _reason, ...hold }) => hold);
     },
 
     readOutboundOperationLog: async (input: {

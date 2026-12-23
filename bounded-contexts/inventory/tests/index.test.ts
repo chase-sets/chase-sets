@@ -26,7 +26,7 @@ function inventoryDouble(holds: readonly HoldDouble[], onHand: Readonly<Record<s
   const services = {
     mutations: { execute: vi.fn(execute) },
     holds: {
-      getHold: vi.fn(async (holdId: string) => byId.get(holdId) ?? null),
+      getHoldState: vi.fn(async (holdId: string) => byId.get(holdId) ?? null),
       releaseHold: vi.fn(async ({ holdId }: { holdId: string }) => {
         const hold = byId.get(holdId)!;
         hold.status = "released";

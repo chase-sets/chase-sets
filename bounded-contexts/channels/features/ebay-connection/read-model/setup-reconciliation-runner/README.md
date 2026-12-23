@@ -83,9 +83,10 @@ The target role needs SELECT on `event_store_events`, SELECT and UPDATE on
 `event_store_streams` for the row lock, and SELECT, INSERT and UPDATE on both
 tables, beside the grants every group needs. It appends no event.
 
-A census reads the connection's history from its target, so one that rebuilds
-into an empty target finds no connection and writes nothing. It still decodes
-every selection, activation and disconnection.
+The handler reads the connection's history from its target, so the census copies
+every connection stream into its disposable target before it rebuilds this
+group. The copy is complete before the first fact is applied, so an ended
+connection retires its cycles from its first fact on, as in any replay.
 
 The group is `requiredDuringBootstrap` in `context.json`, so the TypeScript
 deploy bootstrap still drains it under the same lease after a cutover.

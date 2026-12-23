@@ -325,6 +325,7 @@ function validChannelsCandidate(
       processNextInlineOperation: async () => 0,
       scheduleDueOrderPulls: async () => 0,
       scheduleDueLiveExports: async () => 0,
+      resumeUnconfirmedListings: async () => 0,
       ...outboundSync,
     },
     reconciliation: {

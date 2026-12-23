@@ -1,0 +1,14 @@
+{
+  "dir": "bounded-contexts/catalog/features/source-observations/read-model/source-observation-runner",
+  "holds": "The Catalog source observation runner writes the source observation, scope summary, merge candidate and chunk assembly tables through the shared runner's handler on the target, and reads the shared Fact.",
+  "manifest": "d8188851b47d436614b7a5731499083e9be049ecd8a2f1225ed03eccb6ff12ed",
+  "consumers": {
+    "examples/catalog_source_observation_runner_parity.rs": "86e2ef2ffc5131655435a6491384f0861b6a26d413583a3e0554da443e3c0ab4",
+    "src/candidates.rs": "1d79f17909172f1324c2a30363bdebe4907ee8d719f582b6a3619a069dfd46fb",
+    "src/lib.rs": "ca6ecb22de7283ca11b46dbf9b9f26f4fa10d8fc413a3d0adf5f0a75aeb42b92",
+    "src/observations.rs": "2da3821f7d10618e3c61c885d00c6e574aa965b1e743cda633f9d1e597b19de9",
+    "src/postgres.rs": "2405967f62a986dd232802061f1ab40faaeb36d9a39fc0f3f19167ef152f3536",
+    "src/sql.rs": "a4c894c6b04e618dc839c114407beca6a4e0e39f5baf7a8e0ef5df326ab706fc",
+    "src/tests.rs": "e69300c9e44683574d83670ff4820e89d1e1e95607135392b072e5c674f04ee8"
+  }
+}

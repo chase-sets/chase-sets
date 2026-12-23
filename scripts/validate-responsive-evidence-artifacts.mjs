@@ -272,6 +272,8 @@ export async function prepareHostedResponsiveEvidenceArtifact({
   selectedGreps,
   producer,
   producerLogPath,
+  producerReportPath,
+  producerReportPaths,
   gitIdentity,
   artifactRoot = defaultArtifactRoot,
   outputRoot = defaultHostedArtifactRoot,
@@ -304,15 +306,27 @@ export async function prepareHostedResponsiveEvidenceArtifact({
   }
 
   const source = JSON.parse(await readFile(path.join(repoRoot, sourceManifestPath), "utf8"));
-  const producerLog = stripAnsi(await readFile(producerLogPath, "utf8"));
+  const reportPaths = producerReportPaths ?? (producerReportPath ? [producerReportPath] : []);
+  const producerArtifactPaths = producerLogPath ? [producerLogPath] : reportPaths;
+  if (producerArtifactPaths.length === 0) {
+    violations.push("responsive evidence producer log or report path is required.");
+    await rm(destination, { recursive: true, force: true });
+    return { publish: false, violations, expectedClaimIds: validation.expectedClaimIds, files: [] };
+  }
+  const producerLog = producerLogPath ? stripAnsi(await readFile(producerLogPath, "utf8")) : "";
+  const producerReports = producerLogPath
+    ? []
+    : await Promise.all(reportPaths.map(async (file) => JSON.parse(await readFile(file, "utf8"))));
   const manifestEntries = [];
   for (const runtimeRelativePath of validation.manifests) {
     const runtimeSource = path.join(repoRoot, runtimeRelativePath);
     const runtime = JSON.parse(await readFile(runtimeSource, "utf8"));
     const claim = source.claims.find((candidate) => candidate.id === runtime.claimId);
-    const successLines = producerLog
-      .split(/\r?\n/)
-      .filter((line) => (line.includes("✓") || line.includes("±")) && line.includes(claim.testTitle));
+    const successLines = producerLogPath
+      ? producerLog
+          .split(/\r?\n/)
+          .filter((line) => (line.includes("✓") || line.includes("±")) && line.includes(claim.testTitle))
+      : successfulReportLines(producerReports, claim);
     if (successLines.length !== 1) {
       violations.push(
         `${runtimeRelativePath}: expected exactly one successful producer line for '${claim.testTitle}', found ${successLines.length}.`,
@@ -354,7 +368,9 @@ export async function prepareHostedResponsiveEvidenceArtifact({
         path: "playwright.config.ts",
         sha256: await fileSha256(path.join(repoRoot, "playwright.config.ts")),
       },
-      producerLogSha256: await fileSha256(producerLogPath),
+      producerLogSha256: producerLogPath
+        ? await fileSha256(producerLogPath)
+        : sha256(JSON.stringify(await Promise.all(producerArtifactPaths.map((file) => fileSha256(file))))),
     },
     claims: manifestEntries.sort((left, right) => left.claimId.localeCompare(right.claimId, "en")),
     styleEvidence: await fileRecord(destination, styleEvidencePath),
@@ -380,8 +396,8 @@ function validateProducerIdentity(producer, gitIdentity) {
   for (const field of ["repository", "workflow", "workflowRef", "eventName", "job", "suiteBatch"]) {
     if (!text(producer?.[field])) violations.push(`responsive evidence producer.${field} is required.`);
   }
-  if (!new Set(["pull_request", "merge_group"]).has(producer?.eventName)) {
-    violations.push("responsive evidence producer.eventName must be pull_request or merge_group.");
+  if (!new Set(["pull_request", "merge_group", "workflow_dispatch"]).has(producer?.eventName)) {
+    violations.push("responsive evidence producer.eventName must be pull_request, merge_group or workflow_dispatch.");
   }
   for (const field of ["runId", "runAttempt"]) {
     if (!Number.isSafeInteger(producer?.[field]) || producer[field] < 1) {
@@ -447,7 +463,18 @@ function validateProducerIdentity(producer, gitIdentity) {
   if (producer?.sourceHeadTreeSha !== gitIdentity?.sourceHeadTree) {
     violations.push("responsive evidence producer source head tree does not match the observed source tree.");
   }
-  if (producer?.eventName === "pull_request") {
+  if (producer?.eventName === "workflow_dispatch") {
+    const parents = Array.isArray(gitIdentity?.checkoutParents) ? gitIdentity.checkoutParents : [];
+    if (parents.length < 1 || parents[0] !== producer.executedBaseSha) {
+      violations.push("workflow-dispatch evidence must expose the checked-out release parent.");
+    }
+    if (producer.checkoutSha !== producer.sourceHeadSha || producer.checkoutTreeSha !== producer.sourceHeadTreeSha) {
+      violations.push("workflow-dispatch evidence source must be the exact checked-out release and tree.");
+    }
+    if (producer.eventBaseSha !== producer.executedBaseSha) {
+      violations.push("workflow-dispatch evidence event base does not match the checked-out release parent.");
+    }
+  } else if (producer?.eventName === "pull_request") {
     const parents = Array.isArray(gitIdentity?.checkoutParents) ? gitIdentity.checkoutParents : [];
     if (parents.length !== 2) {
       violations.push("pull-request evidence checkout must expose exactly two ordered parents.");
@@ -474,6 +501,31 @@ function validateProducerIdentity(producer, gitIdentity) {
     }
   }
   return violations;
+}
+
+function successfulReportLines(report, claim) {
+  const matches = [];
+  const walk = (suite, titles = []) => {
+    for (const spec of suite?.specs ?? []) {
+      for (const test of spec.tests ?? []) {
+        const titlePath = Array.isArray(test.titlePath)
+          ? test.titlePath
+          : [...titles, spec.title, test.title].filter((value) => typeof value === "string");
+        const title = titlePath.join(" > ");
+        const results = Array.isArray(test.results) ? test.results : [];
+        const final = results.at(-1);
+        if (title.includes(claim.testTitle) && test.status === "expected" && final?.status === "passed") {
+          matches.push(`${claim.testTitle} (reported successful)`);
+        }
+      }
+    }
+    const childTitles = suite?.title ? [...titles, suite.title] : titles;
+    for (const child of suite?.suites ?? []) walk(child, childTitles);
+  };
+  for (const entry of Array.isArray(report) ? report : [report]) {
+    for (const suite of entry?.suites ?? []) walk(suite);
+  }
+  return matches;
 }
 
 function extractBoundedStyleEvidence(log) {
@@ -670,7 +722,17 @@ async function main() {
       ?.slice("--artifact-root=".length) ?? defaultArtifactRoot;
   if (prepareHostedArtifact) {
     if (!suiteBatch) throw new Error("--suite-batch is required when preparing a hosted artifact.");
-    const suiteGreps = responsiveEvidenceGrepsForSuiteBatch(suiteBatch);
+    const suiteGreps =
+      suiteBatch === "staging-advisory"
+        ? [
+            "@marketplace-browse",
+            "@marketplace-checkout",
+            "@marketplace-account",
+            "@catalog-admin-integrations",
+            "@admin-platform",
+            "@admin-support",
+          ]
+        : responsiveEvidenceGrepsForSuiteBatch(suiteBatch);
     const sourceHeadSha = process.env.RESPONSIVE_EVIDENCE_SOURCE_HEAD_SHA ?? "";
     const producer = {
       outcome: process.env.RESPONSIVE_EVIDENCE_PRODUCER_OUTCOME ?? "",
@@ -678,7 +740,7 @@ async function main() {
       workflow: process.env.GITHUB_WORKFLOW ?? "",
       workflowRef: process.env.GITHUB_WORKFLOW_REF ?? "",
       workflowSha: process.env.GITHUB_WORKFLOW_SHA ?? "",
-      eventName: process.env.GITHUB_EVENT_NAME ?? "",
+      eventName: process.env.GITHUB_EVENT_NAME ?? "workflow_dispatch",
       runId: Number(process.env.GITHUB_RUN_ID),
       runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT),
       job: process.env.GITHUB_JOB ?? "",
@@ -698,6 +760,11 @@ async function main() {
       selectedGreps: suiteGreps,
       producer,
       producerLogPath: process.env.RESPONSIVE_EVIDENCE_PRODUCER_LOG ?? "",
+      producerReportPath: process.env.RESPONSIVE_EVIDENCE_PRODUCER_REPORT ?? "",
+      producerReportPaths: (process.env.RESPONSIVE_EVIDENCE_PRODUCER_REPORTS ?? "")
+        .split(path.delimiter)
+        .map((file) => file.trim())
+        .filter(Boolean),
       gitIdentity: observeGitIdentity(repoRoot, sourceHeadSha),
       artifactRoot,
     });

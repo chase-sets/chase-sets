@@ -1104,7 +1104,8 @@ describe("canonical advisory collection", () => {
       'schemaVersion:"staging-advisory-evidence/v2",checkedAt:$checkedAt,releaseCommit:$releaseCommit,platformImage:$platformImage,platformImageDigest:$platformImageDigest',
     );
     expect(producer).toContain("name: staging-advisory-evidence-${{ github.run_id }}-${{ github.run_attempt }}");
-    expect(producer).toContain("path: artifacts/staging-advisory-evidence/summary.json");
+    expect(producer).toContain("artifacts/staging-advisory-evidence/summary.json");
+    expect(producer).toContain("artifacts/hosted-responsive-evidence");
     expect(real.deployJob.steps.find((step) => step.name === "Deploy staging Kubernetes release")).toMatchObject({
       status: "completed",
       conclusion: "success",

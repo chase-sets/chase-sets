@@ -1,5 +1,7 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { stagedHoldReasons, type StagedHoldReason } from "../domain/contracts";
+import { stagedHoldReasons } from "../domain/contracts";
+import { mapStagedHold, needsSeller, unconfirmedHold, type StagedHold } from "../domain/staged-hold";
+import { readUnconfirmedHolds } from "../read-model/unconfirmed-listings";
 
 // Recovery never bypasses a dispatch window or resets an unrelated inventory hold.
 export async function retryAfterConnectorRecovery(
@@ -69,15 +71,27 @@ export async function readStagedHolds(db: PgQueryable, scope: { accountId: strin
      GROUP BY o.last_rejection_code, reconnect_id ORDER BY reconnect_id`,
     [scope.accountId, scope.connectionId ?? null, stagedHoldReasons.map((reason) => `staged-${reason}`)],
   );
-  const actionable: readonly StagedHoldReason[] = ["signIn", "session", "pending", "invalid", "absent", "duplicate"];
   return stagedHoldReasons
     .flatMap((reason) => {
       return result.rows
         .filter((row) => row.reason === `staged-${reason}`)
         .map((row) => ({ reason, listings: row.listings, reconnectId: row.reconnect_id }));
     })
-    .sort(
-      (a, b) =>
-        Number(actionable.includes(b.reason)) - Number(actionable.includes(a.reason)) || b.listings - a.listings,
-    );
+    .sort((a, b) => sellerFirst(a.reason, b.reason) || b.listings - a.listings);
+}
+
+/** Everything keeping a seller's TCGplayer listings from changing, with what only they can clear first. */
+export async function readSellerHolds(
+  db: PgQueryable,
+  scope: { accountId: string; connectionId?: string },
+): Promise<readonly (StagedHold & Readonly<{ reason: string }>)[]> {
+  const [staged, unconfirmed] = await Promise.all([readStagedHolds(db, scope), readUnconfirmedHolds(db, scope)]);
+  return [
+    ...staged.map((hold) => ({ reason: hold.reason, ...mapStagedHold(hold) })),
+    ...unconfirmed.map((hold) => ({ reason: hold.reason, ...unconfirmedHold(hold) })),
+  ].sort((a, b) => sellerFirst(a.reason, b.reason) || b.heldListings - a.heldListings);
+}
+
+function sellerFirst(a: string, b: string): number {
+  return Number(needsSeller(b)) - Number(needsSeller(a));
 }

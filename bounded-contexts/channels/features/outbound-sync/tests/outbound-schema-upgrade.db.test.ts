@@ -66,7 +66,8 @@ describeDb("outbound-sync schema upgrades", () => {
     );
     const upgradedShape = await outboundShape();
     const upgradedIndexes = await outboundIndexes();
-    expect(upgradedIndexes).toHaveLength(9);
+    expect(upgradedIndexes).toHaveLength(10);
+    expect(upgradedIndexes.map((row) => row.name)).toContain("channel_outbound_operations_unconfirmed_idx");
     expect(upgradedIndexes.every((row) => row.indisvalid && row.indisready)).toBe(true);
     await assertOutboundGuards();
     const guardedRows = await outboundRows();

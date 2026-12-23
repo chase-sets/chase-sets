@@ -470,6 +470,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-catalog-source-observation-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-catalog-reference-data-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-channel-fulfillment-item-facts-runner"
 version = "0.1.0"
 dependencies = [
@@ -1077,6 +1090,28 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "url",
+]
+
+[[package]]
+name = "chase-sets-fulfillment-fraud-source-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-fulfillment-order-source-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-fulfillment-order-source-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio-postgres",
 ]
 
 [[package]]
@@ -1991,6 +2026,7 @@ dependencies = [
  "chase-sets-catalog-provider-scope-mapping-runner",
  "chase-sets-catalog-reference-data-runner",
  "chase-sets-catalog-scope-registry-runner",
+ "chase-sets-catalog-source-observation-runner",
  "chase-sets-channel-fulfillment-item-facts-runner",
  "chase-sets-channel-market-evidence-erasure-runner",
  "chase-sets-channel-publication-facts-runner",
@@ -2035,6 +2071,8 @@ dependencies = [
  "chase-sets-event-core-postgres-read-model",
  "chase-sets-fulfillment-account-runner",
  "chase-sets-fulfillment-channel-record-runner",
+ "chase-sets-fulfillment-fraud-source-runner",
+ "chase-sets-fulfillment-order-source-runner",
  "chase-sets-fulfillment-return-shipment-runner",
  "chase-sets-fulfillment-shipment-email-runner",
  "chase-sets-fulfillment-shipment-page-runner",

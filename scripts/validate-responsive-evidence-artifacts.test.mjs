@@ -214,6 +214,53 @@ describe("responsive evidence artifact validation", () => {
     expect(fence.findings).toEqual([]);
   });
 
+  it("accepts sanitized Playwright JSON reports when the staging boundary has no producer log", async () => {
+    const root = await fixture();
+    const reportPath = path.join(root, "marketplace.json");
+    await writeFile(
+      reportPath,
+      JSON.stringify({
+        suites: [
+          {
+            specs: [
+              {
+                title: "claim @admin-platform",
+                tests: [{ titlePath: ["claim @admin-platform"], status: "expected", results: [{ status: "passed" }] }],
+              },
+            ],
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const dispatchProducer = {
+      ...successfulProducer(),
+      eventName: "workflow_dispatch",
+      checkoutSha: successfulProducer().sourceHeadSha,
+      checkoutTreeSha: successfulProducer().sourceHeadTreeSha,
+      checkoutParentShas: [successfulProducer().executedBaseSha],
+      sourceHeadSha: successfulProducer().sourceHeadSha,
+      sourceHeadTreeSha: successfulProducer().sourceHeadTreeSha,
+      eventBaseSha: successfulProducer().executedBaseSha,
+    };
+    const dispatchIdentity = {
+      ...syntheticGitIdentity(),
+      checkoutCommit: dispatchProducer.checkoutSha,
+      checkoutTree: dispatchProducer.checkoutTreeSha,
+      checkoutParents: [dispatchProducer.executedBaseSha],
+      sourceHead: dispatchProducer.sourceHeadSha,
+      sourceHeadTree: dispatchProducer.sourceHeadTreeSha,
+    };
+    const result = await prepareHostedResponsiveEvidenceArtifact({
+      repoRoot: root,
+      selectedGreps: ["@admin-platform"],
+      producer: dispatchProducer,
+      producerReportPaths: [reportPath],
+      gitIdentity: dispatchIdentity,
+    });
+    expect(result).toMatchObject({ publish: true, violations: [], expectedClaimIds: ["claim"] });
+  });
+
   it("rejects canonical-artifact-directory-masks-missing-payload despite a successful producer", async () => {
     const root = await fixture();
     await write(root, "artifacts/hosted-responsive-evidence/captures/claim/claim.png", "decoy canonical payload");

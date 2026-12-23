@@ -196,6 +196,8 @@ groups! {
         streams: chase_sets_catalog_admin_component_runner::STREAM_PREFIXES;
     "admin-item" => chase_sets_catalog_admin_item_runner,
         streams: chase_sets_catalog_admin_item_runner::STREAM_PREFIXES;
+    "source-observe" => chase_sets_catalog_source_observation_runner,
+        streams: chase_sets_catalog_source_observation_runner::STREAM_PREFIXES;
     "alias" => chase_sets_catalog_alias_runner,
         streams: chase_sets_catalog_alias_runner::STREAM_PREFIXES;
     "measures" => chase_sets_catalog_measures_runner,
@@ -320,6 +322,12 @@ groups! {
         streams: &[];
     "shipment-source" => chase_sets_support_shipment_source_runner,
         signals: ShipmentSources,
+        streams: &[];
+    "order-source" => chase_sets_fulfillment_order_source_runner,
+        signals: OrderSources,
+        streams: &[];
+    "fraud-hold" => chase_sets_fulfillment_fraud_source_runner,
+        signals: FraudSources,
         streams: &[];
     "economics" => chase_sets_pricing_economics_override_runner,
         streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;
