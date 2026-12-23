@@ -44,7 +44,7 @@ describeDb("Source Observation integration scope summaries", () => {
 
   afterAll(async () => closeMultiContextTestPools({ catalog: pool }));
 
-  it("keys a YGOJSON set summary by normalized setId so importScope en:<uuid> resolves expected observations", async () => {
+  async function recordBeginnersEdition() {
     const handlers = buildSourceObservationProjectionHandlers(pool);
     const handler = handlers["catalog.source-observation.recorded"];
     await handler({
@@ -77,6 +77,10 @@ describeDb("Source Observation integration scope summaries", () => {
       },
       timing: { recordedAt: "2026-10-25T00:00:01.000Z" },
     } as never);
+  }
+
+  it("keys a YGOJSON set summary by normalized setId so importScope en:<uuid> resolves expected observations", async () => {
+    await recordBeginnersEdition();
 
     const rows = await listSourceObservationIntegrationScopes(pool, {
       provider: "ygojson",
@@ -154,7 +158,15 @@ describeDb("Source Observation integration scope summaries", () => {
       (await pool.query<{ indisvalid: boolean }>("SELECT indisvalid FROM pg_index WHERE indexrelid = $1::regclass", [index]))
         .rows;
     expect(await valid()).toEqual([{ indisvalid: true }]);
-    await pool.query("UPDATE pg_index SET indisvalid = false WHERE indexrelid = $1::regclass", [index]);
+    await recordBeginnersEdition();
+    await pool.query(`DROP INDEX ${index}`);
+    // A concurrent build that fails on a row leaves its index behind, marked invalid.
+    await expect(
+      pool.query(
+        `CREATE INDEX CONCURRENTLY ${index} ON catalog_source_observations ((1 / (length(provider_key) * 0)))`,
+      ),
+    ).rejects.toThrow("division by zero");
+    expect(await valid()).toEqual([{ indisvalid: false }]);
     await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [
       "20261223_catalog_source_observation_integration_scope_index",
     ]);
