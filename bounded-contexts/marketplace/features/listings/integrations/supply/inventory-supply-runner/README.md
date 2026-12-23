@@ -94,10 +94,10 @@ payload. The incumbent runs the same search. Before cutover, count the
 `marketplace.listing.created` events and time that search against the group's
 5 second statement limit.
 
-A census needs Marketplace's own listing, capacity and seller availability
-streams, its policy documents, its Catalog Items and its account pages in the
-target. Before cutover, confirm that the incumbent's group has no blocked
-stream.
+A census copies Marketplace's own listing, capacity and seller availability
+streams into its target. Name `policy-market`, `listing-catalog` and
+`account-page` before this group, since a recovery reads what they write.
+Before cutover, confirm that the incumbent's group has no blocked stream.
 
 The target role needs SELECT, INSERT and UPDATE on the three supply tables;
 SELECT on `platform_policy_documents`, `platform_policy_document_history`,
