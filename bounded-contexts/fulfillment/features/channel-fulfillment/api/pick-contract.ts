@@ -30,7 +30,10 @@ export type ChannelPickPorts = Readonly<{
     sellerAccountId: string,
     lines: readonly SaleLine[],
   ) => Promise<readonly ({ sku: string; refusedQuantity: number } | null)[]>;
-  channelPickProductResolver: (products: readonly PickProduct[]) => Promise<readonly PickVariant[]>;
+  channelPickProductResolver: (
+    sellerAccountId: string,
+    products: readonly PickProduct[],
+  ) => Promise<readonly PickVariant[]>;
   /** Orders that cannot be prepared here until the seller does something about them. */
   channelPickHeldResolver?: (
     sellerAccountId: string,

@@ -148,7 +148,7 @@ function setup(unrepairable?: string) {
       refusedQuantity: line.externalOrderReference === "short" ? 1 : 0,
     })),
   );
-  const products = vi.fn<ChannelPickPorts["channelPickProductResolver"]>(async (inputs) =>
+  const products = vi.fn<ChannelPickPorts["channelPickProductResolver"]>(async (_, inputs) =>
     inputs.map((product) => ({
       ...product,
       condition: "Near Mint",
@@ -240,7 +240,7 @@ describe("seller channel picks", () => {
     const { accept, app, products } = setup();
     await accept();
     const variant = (printing: string | null, language: string | null) =>
-      products.mockImplementation(async (inputs) =>
+      products.mockImplementation(async (_, inputs) =>
         inputs.map((product) => ({ ...product, condition: "", printing, language })),
       );
     variant("", "");
@@ -277,7 +277,7 @@ describe("seller channel picks", () => {
     });
     expect(list.rows.find((entry) => !entry.unlinked)).toMatchObject({ productId: "prod_1", printing: "Normal" });
     // Only the seller's own Products are looked up.
-    expect(products.mock.calls.flatMap(([asked]) => asked.map(({ productId }) => productId))).toEqual([
+    expect(products.mock.calls.flatMap(([, asked]) => asked.map(({ productId }) => productId))).toEqual([
       "prod_1",
       "prod_1",
     ]);
@@ -505,7 +505,7 @@ describe("seller channel picks", () => {
     expect((await app(restricted).request(base + "/ready")).status).toBe(200);
     expect(await (await app(restricted).request(base + "/ready")).json()).toMatchObject({ resume: [] });
     expect(await (await session({ recordIds: [recordIds[0]] })).json()).toMatchObject({ pickedQuantity: 0 });
-    products.mockImplementation(async (inputs) =>
+    products.mockImplementation(async (_, inputs) =>
       inputs.map((p) => ({ ...p, printing: "Normal", condition: "Near Mint", language: "English" })),
     );
     expect(await (await session({ recordIds })).json()).toMatchObject({ pickedQuantity: 0, readyToPack: false });
@@ -584,7 +584,8 @@ describe("seller channel picks", () => {
         { recordId: recordIds[1], externalOrderReference: "short", quantity: 2, refusedQuantity: 1 },
       ],
     });
-    expect(products.mock.calls[0]![0]).toHaveLength(2);
+    expect(products.mock.calls[0]![0]).toBe(actor.accountId);
+    expect(products.mock.calls[0]![1]).toHaveLength(2);
     expect(JSON.stringify(result)).not.toMatch(/Recipient|shipTo|shipFrom|Address|postalCode|250.00|saleKey/);
     expect(
       (await preview({ recordIds, counts: [{ rowId: result.rows[0]!.rowId, pickedQuantity: 4, shortageQuantity: 0 }] }))
@@ -710,7 +711,7 @@ describe("seller channel picks", () => {
 
   it("keeps an exact SKU and condition visible without accepting an unverified printing for packing", async () => {
     const { accept, preview, products } = setup();
-    products.mockImplementation(async (inputs) =>
+    products.mockImplementation(async (_, inputs) =>
       inputs.map((product) => ({ ...product, condition: "Near Mint", printing: null, language: "English" })),
     );
     const recordIds = [await accept()];
@@ -730,7 +731,7 @@ describe("seller channel picks", () => {
     const { accept, products, preview } = setup();
     const recordIds = [await accept()];
     const read = async (printing: string | null, evidenceVersion: string, old?: string) => {
-      products.mockImplementationOnce(async (inputs) =>
+      products.mockImplementationOnce(async (_, inputs) =>
         inputs.map((product) => ({
           ...product,
           condition: "Near Mint",
@@ -859,7 +860,7 @@ describe("seller channel picks", () => {
         externalOrderReference: "zone-" + i,
         lines: [{ ...accepted.lines[0]!, storageLocationId: i < 10 ? "loc_2" : "loc_1" }],
       });
-    products.mockImplementation(async (inputs) =>
+    products.mockImplementation(async (_, inputs) =>
       inputs.map((product) => ({ ...product, condition: "Near Mint", printing: null, language: null })),
     );
     const replay = vi.spyOn(store, "readStream");

@@ -150,6 +150,71 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
     expect(await readChannelPickProducts(pool, [listed])).toMatchObject([{ condition: "Excellent", printing: "" }]);
   });
 
+  it("labels a TCGplayer SKU from the seller's own link when Catalog has no reference to it", async () => {
+    await seedCatalogDatabase(pool, undefined, { enabledDataProfiles: ["scenario-seed"] });
+    const { form, condition, gradingCompany, grade } = catalogSeedIds.dimensions;
+    const productOf = async (
+      catalogItemId: string,
+      options: readonly Readonly<{ dimensionId: string; optionId: string }>[],
+    ) => {
+      await servicesForProjection().productMeasures.resolveCatalogItemMeasures(catalogItemId);
+      const found = await pool.query<{ product_id: string }>(
+        `SELECT product_id FROM catalog_resolved_product_measures
+         WHERE catalog_item_id=$1 AND selected_options @> $2::jsonb AND $2::jsonb @> selected_options`,
+        [catalogItemId, JSON.stringify(options)],
+      );
+      expect(found.rows).toHaveLength(1);
+      return { providerKey: "tcgplayer", catalogItemId, productId: found.rows[0]!.product_id };
+    };
+    const luffy = catalogSeedIds.items.onePieceLuffyRomanceDawn;
+    const raw = {
+      ...(await productOf(luffy, [
+        { dimensionId: form.dimensionId, optionId: form.optionIds.raw },
+        { dimensionId: condition.dimensionId, optionId: condition.optionIds.excellent },
+      ])),
+      sku: "910001",
+    };
+    const slab = {
+      ...(await productOf(luffy, [
+        { dimensionId: form.dimensionId, optionId: form.optionIds.graded },
+        { dimensionId: gradingCompany.dimensionId, optionId: gradingCompany.optionIds.psa },
+        { dimensionId: grade.dimensionId, optionId: grade.optionIds.gemMint10 },
+      ])),
+      sku: "910002",
+    };
+    const box = { ...(await productOf(catalogSeedIds.items.onePieceRomanceDawnBoosterBox, [])), sku: "910003" };
+    const link = ({ sku, productId }: typeof raw, printing: string, language = "English") => ({
+      sku,
+      productId,
+      printing,
+      language,
+    });
+    expect(await readChannelPickProducts(pool, [raw, slab, box])).toEqual([]);
+    const labeled = await readChannelPickProducts(
+      pool,
+      [raw, slab, box],
+      [link(raw, "Foil", "Japanese"), link(slab, "Normal"), link(box, "Normal")],
+    );
+    expect(new Map(labeled.map((row) => [row.sku, row]))).toEqual(
+      new Map([
+        ["910001", expect.objectContaining({ ...raw, condition: "Excellent", printing: "Foil", language: "Japanese" })],
+        [
+          "910002",
+          expect.objectContaining({ ...slab, condition: "PSA Gem Mint 10", printing: "Normal", language: "English" }),
+        ],
+        ["910003", expect.objectContaining({ ...box, condition: "", printing: "", language: "English" })],
+      ]),
+    );
+    // A SKU linked to another Product since the sale says nothing about the one that sold.
+    expect(await readChannelPickProducts(pool, [raw], [{ ...link(raw, "Foil"), productId: slab.productId }])).toEqual(
+      [],
+    );
+    // Another channel's own listing is never read as a TCGplayer SKU.
+    expect(await readChannelPickProducts(pool, [{ ...raw, providerKey: "ebay" }], [link(raw, "Foil")])).toMatchObject([
+      { printing: "Standard Art" },
+    ]);
+  });
+
   async function historicalMigrationFixture() {
     await seedCatalogDatabase(pool, undefined, { enabledDataProfiles: ["catalog-integration-bootstrap"] });
     const services = servicesForProjection();
