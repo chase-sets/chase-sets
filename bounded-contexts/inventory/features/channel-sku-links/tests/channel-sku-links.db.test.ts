@@ -2217,6 +2217,100 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     ]);
   });
 
+  it("gives a foil SKU its card's own foil Item, once Catalog has an active one", async () => {
+    const conditionOnly = {
+      canonicalDimensionOrder: [schema.canonicalDimensionOrder[0]!],
+      dimensions: [schema.dimensions[0]!],
+    };
+    const card = (itemId: string, cardVariant: string, status: string, externalKey: string) =>
+      withPgTransaction(pools.inventory, async (db) => {
+        await db.query(
+          `INSERT INTO inventory_catalog_items (catalog_item_id, language_code, title, status, product_schema, card_variant)
+           VALUES ($1, 'en', 'Fury Sliver', $2, $3::jsonb, $4)`,
+          [itemId, status, JSON.stringify(conditionOnly), cardVariant],
+        );
+        await db.query(
+          `INSERT INTO inventory_catalog_external_catalog_item_references (provider_key, external_key, catalog_item_id)
+           VALUES ('tcgplayer', $1, $2)`,
+          [externalKey, itemId],
+        );
+      });
+    // TCGplayer sells the nonfoil and the foil under one product.
+    await card("cat_sliver", "Nonfoil", "active", "product:14240");
+    const service = links();
+    const list = (skuIds: readonly string[]) =>
+      service.noteListedSkus({
+        accountId: "acc_seller",
+        connectionId: "conn_1",
+        listings: skuIds.map((skuId) => ({ skuId, listing: listing("Fury Sliver") })),
+      });
+    const enrich = async (printings: Readonly<Record<string, string>>) =>
+      service.recordEnrichment({
+        accountId: "acc_seller",
+        results: (await claimAll()).map((work) => ({
+          skuId: work.skuId,
+          evidenceDigest: work.evidenceDigest,
+          claim: work.claim,
+          outcome: {
+            kind: "observed",
+            facts: facts(work.skuId, { productId: "14240", printing: printings[work.skuId]! }),
+          },
+        })),
+      });
+    const state = async () =>
+      (
+        await pools.inventory.query<{ sku_id: string; state: string; reason: string | null; item: string | null }>(
+          `SELECT sku_id, state, reason, catalog_item_id AS item FROM inventory_channel_sku_links ORDER BY sku_id`,
+        )
+      ).rows.map((row) => [row.sku_id, row.state, row.reason, row.item]);
+    const revisions = async () =>
+      (
+        await pools.inventory.query<{ revision: string }>(
+          `SELECT revision FROM inventory_channel_sku_links ORDER BY sku_id`,
+        )
+      ).rows.map((row) => row.revision);
+
+    await list(["7004001", "7004002"]);
+    await enrich({ "7004001": "Normal", "7004002": "Foil" });
+    const heldOut = [
+      ["7004001", "matched", null, "cat_sliver"],
+      ["7004002", "excluded", "printing-not-in-catalog", "cat_sliver"],
+    ];
+    expect(await state()).toEqual(heldOut);
+
+    // Without a foil Item, or while Catalog has not published it, another export changes nothing.
+    const settled = await revisions();
+    await list(["7004001", "7004002"]);
+    await card("cat_sliver_foil", "Foil", "draft", "product:14240:foil");
+    await list(["7004001", "7004002"]);
+    expect(await state()).toEqual(heldOut);
+    expect(await revisions()).toEqual(settled);
+
+    // The next export after it is published matches the foil SKU again, and only that one.
+    await pools.inventory.query(
+      "UPDATE inventory_catalog_items SET status = 'active' WHERE catalog_item_id = 'cat_sliver_foil'",
+    );
+    await list(["7004001", "7004002"]);
+    expect(await state()).toEqual([heldOut[0], ["7004002", "matching", null, null]]);
+    await enrich({ "7004002": "Foil" });
+    const matched = [heldOut[0], ["7004002", "matched", null, "cat_sliver_foil"]];
+    expect(await state()).toEqual(matched);
+
+    // A foil SKU held out against the foil Item itself is not reopened by every export.
+    await pools.inventory.query(
+      `UPDATE inventory_channel_sku_links SET state = 'excluded', reason = 'printing-not-in-catalog'
+       WHERE sku_id = '7004002'`,
+    );
+    const again = await revisions();
+    await list(["7004001", "7004002"]);
+    expect(await revisions()).toEqual(again);
+
+    // A foil listed for the first time goes straight to the foil Item.
+    await list(["7004003"]);
+    await enrich({ "7004003": "Foil" });
+    expect((await state())[2]).toEqual(["7004003", "matched", null, "cat_sliver_foil"]);
+  });
+
   it("holds out a listing whose card number is not the Catalog card's", async () => {
     await pools.inventory.query(
       `UPDATE inventory_catalog_items SET card_number = '168/131' WHERE catalog_item_id = 'cat_eevee'`,

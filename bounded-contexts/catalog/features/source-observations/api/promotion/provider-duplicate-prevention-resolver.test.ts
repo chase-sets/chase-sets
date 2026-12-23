@@ -548,6 +548,7 @@ describe("resolveCatalogProviderDuplicatePrevention", () => {
     expect(fieldContainmentOperands(db, "item.status NOT IN")).toEqual([
       [{ fieldId: "field_card_number", value: "157" }],
       [{ fieldId: "field_card_name", value: { defaultLocale: "en", values: { en: "Fury Sliver" } } }],
+      [{ fieldId: "field_card_variant", value: "Nonfoil" }],
       [{ fieldId: "field_set", value: { referenceId: "ref_expansion_swsh1" } }],
     ]);
   });
@@ -826,7 +827,7 @@ function magicCardPrintObservation(
     releaseDate: "2006-10-06",
     releaseYear: 2006,
     cardVariantKey: "standard",
-    cardVariantLabel: "Standard",
+    cardVariantLabel: "Nonfoil",
     imageUrls: [],
     mergeIdentity: {
       tcg: "magic",

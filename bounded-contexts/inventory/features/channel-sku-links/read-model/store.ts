@@ -1,4 +1,8 @@
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  isTcgplayerFoilPrinting,
+  tcgplayerSharedFoilProductKey,
+} from "@chase-sets/tcgplayer-market-observations/option-vocabulary";
 import type { TcgplayerSkuFacts } from "@chase-sets/tcgplayer-market-observations/sku-facts";
 import type { InventorySelectedOptionEntry } from "../../inventory-items/integrations/catalog/versioning";
 import type { ChannelSkuFormAssertion, ChannelSkuFormEvidence, ChannelSkuRawCandidate } from "../domain/resolution";
@@ -979,6 +983,55 @@ export async function reopenChannelSkuLinksForCatalogItem(
     [input.catalogItemId, input.now],
   );
   return result.rowCount ?? 0;
+}
+
+/**
+ * Reopens the account's foil SKUs that were held out against a card's nonfoil Item once Catalog has
+ * an active foil Item for the same TCGplayer product. Their known facts then match without another
+ * TCGplayer read. A SKU held out against the foil Item itself stays as it is.
+ */
+export async function reopenFoilChannelSkuLinks(
+  pool: PgTransactionalPool,
+  input: Readonly<{ accountId: string; now: string }>,
+): Promise<number> {
+  const held = await pool.query<{ sku_id: string; facts: TcgplayerSkuFacts; catalog_item_id: string }>(
+    `SELECT sku_id, facts, catalog_item_id FROM inventory_channel_sku_links
+     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND state = 'excluded'
+       AND reason = 'printing-not-in-catalog' AND facts IS NOT NULL AND catalog_item_id IS NOT NULL`,
+    [input.accountId],
+  );
+  const foils = held.rows.filter((row) => isTcgplayerFoilPrinting(row.facts.printing));
+  if (foils.length === 0) return 0;
+  const added = await pool.query<{ external_key: string; catalog_item_id: string }>(
+    `SELECT reference.external_key, reference.catalog_item_id
+     FROM inventory_catalog_external_catalog_item_references AS reference
+     JOIN inventory_catalog_items AS card ON card.catalog_item_id = reference.catalog_item_id AND card.status = 'active'
+     WHERE reference.provider_key = 'tcgplayer' AND reference.external_key = ANY($1::text[])`,
+    [[...new Set(foils.map((row) => tcgplayerSharedFoilProductKey(row.facts.productId)))]],
+  );
+  const foilItems = new Map(added.rows.map((row) => [row.external_key, row.catalog_item_id]));
+  const skuIds = sortedSkuIds(
+    foils
+      .filter((row) => {
+        const foilItem = foilItems.get(tcgplayerSharedFoilProductKey(row.facts.productId));
+        return foilItem !== undefined && foilItem !== row.catalog_item_id;
+      })
+      .map((row) => row.sku_id),
+  );
+  if (skuIds.length === 0) return 0;
+  return withPgTransaction(pool, async (db) => {
+    await lockChannelSkuFences(db, input.accountId, skuIds);
+    const result = await db.query(
+      `UPDATE inventory_channel_sku_links SET
+         state = 'matching', reason = NULL, catalog_item_id = NULL, seller_selection = '[]'::jsonb,
+         attempts = 0, claim_generation = claim_generation + 1, next_attempt_at = $3,
+         revision = revision + 1, updated_at = GREATEST(updated_at, $3::timestamptz)
+       WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
+         AND state = 'excluded' AND reason = 'printing-not-in-catalog' AND facts IS NOT NULL`,
+      [input.accountId, skuIds, input.now],
+    );
+    return result.rowCount ?? 0;
+  });
 }
 
 /**

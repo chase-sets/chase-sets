@@ -472,7 +472,7 @@ describeDb("seller market evidence admission", () => {
   });
 
   /** One in-stock (or sold-out) catalog item linked to a TCGplayer product and its SKUs. */
-  async function stock(catalogItemId: string, productId: number, skuIds: readonly number[], quantity = 1) {
+  async function stock(catalogItemId: string, productId: number | string, skuIds: readonly number[], quantity = 1) {
     await h.db.query(
       `INSERT INTO channels_inventory_item_facts (item_id,account_id,catalog_item_id,total_quantity,updated_at,item_stream_version)
        VALUES ($1,$2,$3,$4,now(),1)`,
@@ -627,6 +627,25 @@ describeDb("seller market evidence admission", () => {
     ]);
     expect((await ingest(evidenceSubmission(request))).status).toBe(202);
     expect(await coverage()).toMatchObject({ fresh: 2, notChecked: 0 });
+  });
+
+  it("reads a card and its foil listed under one TCGplayer product in turn, and counts both", async () => {
+    const coverage = (at = new Date()) => readMarketCoverage(h.db, target.accountId, target.connectionId, at);
+    await stock("cat_nonfoil", 101, [1011]);
+    await stock("cat_foil", "101:foil", [1012]);
+    expect(await coverage()).toMatchObject({ total: 2, fresh: 0, notChecked: 2, unmatched: 0 });
+    // One request names a product once, so it carries only one of the two cards' SKUs.
+    const first = (await claim("granted")).work!;
+    expect(first.request.products).toEqual([{ productId: 101, skuIds: [1012], skuTargetCount: 1 }]);
+    expect((await ingest(evidenceSubmission(first.request))).status).toBe(202);
+    expect(await coverage()).toMatchObject({ total: 2, fresh: 1, notChecked: 1 });
+    vi.setSystemTime(Date.now() + 15 * 60_000);
+    const second = (await claim("granted")).work!;
+    expect(second.request.products).toEqual([{ productId: 101, skuIds: [1011], skuTargetCount: 1 }]);
+    expect((await ingest(evidenceSubmission(second.request))).status).toBe(202);
+    expect(await coverage()).toMatchObject({ total: 2, fresh: 2, notChecked: 0 });
+    vi.setSystemTime(Date.now() + 15 * 60_000);
+    expect((await claim("granted")).work!.request.products).toEqual(first.request.products);
   });
 
   it("issues again after an unanswered request expires", async () => {
