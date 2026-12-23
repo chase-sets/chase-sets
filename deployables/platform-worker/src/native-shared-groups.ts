@@ -14,7 +14,9 @@
  * that is a reaction declares `reaction`, and one whose handlers also append
  * events to its target declares `signals`; the host of either also takes the
  * worker's decision whether those appends notify the wake relay. A single-source
- * group whose runner opens sessions on other databases names their contexts in
+ * group whose facts the API also applies as it commits them declares
+ * `inlineApply`; its runner passes over a fact the API has applied. A
+ * single-source group whose runner opens sessions on other databases names their contexts in
  * `furtherContextNames`, in the order the host's registry holds them: first the
  * one whose request terminals its writes settle, then those its handler reads.
  * Its host binds and attests each, and opens one more session at a time for them.
@@ -174,6 +176,7 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "checkout",
     projectionName: "checkout.cart-projection",
     sourceContextName: "checkout",
+    inlineApply: true,
   }),
   "checkout-session": Object.freeze({
     targetContextName: "checkout",
@@ -1173,6 +1176,11 @@ export function sharedGroupReacts(name: NativeSharedGroupName) {
  */
 export function sharedGroupAppends(name: NativeSharedGroupName) {
   return sharedGroupReacts(name) || "signals" in NATIVE_SHARED_GROUPS[name];
+}
+
+/** Whether the API also applies a registered group's facts as it commits them. */
+export function sharedGroupAppliesInline(name: NativeSharedGroupName) {
+  return "inlineApply" in NATIVE_SHARED_GROUPS[name];
 }
 
 /** The contexts a registered group's host opens further sessions on, one at a time. */

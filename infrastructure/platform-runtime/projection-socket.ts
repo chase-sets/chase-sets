@@ -172,8 +172,13 @@ export function categoryHostFingerprint(
   const source = binding.sourceContextName;
   const target = binding.targetContextName;
   // A binding names only databases it was configured with, never the control plane;
-  // Discovery is never a source.
-  if (!CONTEXT.test(source) || source === "discovery" || source === "control" || !Object.hasOwn(databases, source))
+  // Discovery is a source only for its own groups.
+  if (
+    !CONTEXT.test(source) ||
+    (source === "discovery" && target !== "discovery") ||
+    source === "control" ||
+    !Object.hasOwn(databases, source)
+  )
     throw unavailable();
   if (!CONTEXT.test(target) || target === "control" || !Object.hasOwn(databases, target)) throw unavailable();
   // Each further context is a database of its own beside them, named once.

@@ -39,6 +39,12 @@ export type ProjectionBinding = Readonly<{
    */
   handlerKind?: "projection" | "reaction";
   /**
+   * True when the API also applies this group's facts as it commits them. Each
+   * side claims a fact in the application ledger and passes over one the other
+   * applied, so the two may run at once.
+   */
+  inlineApply?: boolean;
+  /**
    * The contexts the host opens further sessions on, one at a time: the one whose
    * request terminals it settles, and those its handler reads. None is the source
    * or the target, and the host attests each after them, in this order.
@@ -232,7 +238,7 @@ export function createProjectionDispatch(
       subscription.order !== binding.order ||
       subscription.projectionCascadeChunkSize !== binding.cascadeBudget ||
       !samePrefixes(subscription.streamPrefixes) ||
-      subscription.inlineApply ||
+      (subscription.inlineApply === true) !== (binding.inlineApply === true) ||
       !binding.eventTypes.length ||
       !sameEvents(subscription.eventTypes) ||
       // A group only the host applies carries no handlers; otherwise the incumbent's
