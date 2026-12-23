@@ -1,6 +1,7 @@
 import type { StoredEvent } from "@chase-sets/event-core/storage";
 import {
   attachResponseMetadata,
+  encodeCommitEventIds,
   encodeCommitReceipt,
   getMutationResultCommandReceipt,
 } from "@chase-sets/http/responses";
@@ -11,7 +12,8 @@ export function marketplaceReceiptHeaders(value: unknown): Headers {
   if (receipt) {
     headers.set("Chase-Sets-Consistency", receipt.mode);
     if (receipt.commitPosition) headers.set("Chase-Sets-Commit-Position", receipt.commitPosition);
-    headers.set("Chase-Sets-Commit-Event-Ids", receipt.commitEventIds.join(","));
+    const commitEventIds = encodeCommitEventIds(receipt.commitEventIds);
+    if (commitEventIds) headers.set("Chase-Sets-Commit-Event-Ids", commitEventIds);
     headers.set("Chase-Sets-Commit-Receipt", encodeCommitReceipt(receipt.commitPositions));
   }
   return headers;
