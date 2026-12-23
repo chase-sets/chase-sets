@@ -19,6 +19,7 @@ fn item(rules: Value, order: Value) -> Item {
         id: "i".into(),
         blueprint: "bp".into(),
         categories: json!(["a", "b"]),
+        fields: json!([null, { "fieldId": "count", "value": 1 }, { "fieldId": "form", "value": "box" }]),
         rules,
         order,
     }
@@ -30,6 +31,7 @@ fn profile(version: &str) -> Profile {
         blueprint: None,
         categories: json!([]),
         options: json!([]),
+        fields: json!([]),
         snapshot: json!({ "measureVersion": version }),
     }
 }
@@ -174,7 +176,7 @@ fn the_rules_are_the_incumbent_text() {
             runtime,
             "async function loadCatalogProductRow(",
             "",
-            0xc241_42ef_ea71_7feb,
+            0x3bc7_31d9_f28f_9a7d,
         ),
         (
             publication,
@@ -186,7 +188,13 @@ fn the_rules_are_the_incumbent_text() {
             queries,
             "export async function listProductMeasureProfiles(",
             "export async function listResolvedProductMeasuresByProductIds(",
-            0x950c_92a9_94fe_3878,
+            0xdaa9_efff_4c85_29b3,
+        ),
+        (
+            queries,
+            "export function fieldValuesFromUnknown(",
+            "function selectedOptionsFromUnknown(",
+            0x45f1_4aa2_ef4d_37d8,
         ),
         (
             queries,
@@ -350,6 +358,14 @@ fn a_product_takes_the_first_profile_it_matches() {
             options: json!([{ "dimensionId": "f", "optionId": "gone" }]),
             ..profile("no")
         },
+        Profile {
+            fields: json!([{ "fieldId": "form", "value": "pack" }]),
+            ..profile("no")
+        },
+        Profile {
+            fields: json!([{ "fieldId": "form", "value": "box" }, { "fieldId": "other", "value": "box" }]),
+            ..profile("no")
+        },
     ];
     for (index, profile_skipped) in skipped.into_iter().enumerate() {
         assert_eq!(
@@ -363,6 +379,7 @@ fn a_product_takes_the_first_profile_it_matches() {
         categories: json!(["b"]),
         // Entries without two texts match nothing and ask for nothing.
         options: json!([null, { "dimensionId": "f" }]),
+        fields: json!([{ "fieldId": "form", "value": "box" }, { "fieldId": "count", "value": 1 }]),
         ..profile("first")
     };
     assert_eq!(taken(&item, &[matched, profile("later")]), both("first"));

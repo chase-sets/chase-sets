@@ -10,13 +10,14 @@ Profiles match Catalog Items and resolved Products by:
 
 - Blueprint.
 - Category.
+- Field values the Catalog Item records, such as a sealed product's form. These profiles are stored as `active-by-field`, which releases that cannot read the values skip.
 - Selected Product Options.
 
 The profile produces a `Resolved Product Measure` for each matching Product. Downstream contexts consume the resolved snapshot rather than reading Catalog profile tables.
 
 ## Publishing Resolved Product Measures
 
-Catalog publishes one Product Measure Publication per Catalog Item: the Resolved Product Measure of every Product a profile matches. The `catalog-product-measure-resolution` reaction publishes it when a Catalog Item is published and when a Category is assigned to or removed from it. Nothing else triggers it: a Blueprint cannot change once it is active, and a profile change does not republish existing Catalog Items.
+Catalog publishes one Product Measure Publication per Catalog Item: the Resolved Product Measure of every Product a profile matches. The `catalog-product-measure-resolution` reaction publishes it when a Catalog Item is published and when a Category is assigned to or removed from it. Nothing else triggers it: a Blueprint cannot change once it is active, and a profile change does not republish existing Catalog Items. To apply changed profiles to them, raise the reaction's `subscriptionVersion`: the reaction then reads every event again and appends only where the measures differ.
 
 - Only an active Catalog Item with a Blueprint is resolved. An event for a draft, archived or removed item is handled without a publication.
 - An active item that no profile matches gets one publication with no Products. A Category change that leaves no match replaces the previous set with an empty one.
@@ -46,13 +47,16 @@ Catalog does not decide whether a package can ship as a letter, what shipping co
 
 ## Initial Seed Profiles
 
-The seeded profiles cover common Pokemon products:
+The seeded profiles cover, for every game:
 
-- Standard raw single.
-- PSA slab.
+- Raw single.
+- Graded slab.
 - Booster pack.
 - Booster box.
-- Elite trainer box.
+
+Pokemon also has an Elite Trainer Box profile, matched by Category.
+
+An import records a sealed product's form in a field and assigns the same Category to every form, so booster packs and booster boxes are matched by that field. Any other form, such as a bundle, a deck, a case or a product whose form the import could not tell, resolves no measure rather than a guessed one. The seeded Pokemon packs and boxes and the seeded Magic, One Piece and Lorcana boxes record no form and are matched by their booster Category instead. No profile matches Magic's Booster Packs Category, because imports assign it to every Magic sealed product.
 
 Irregular products such as metal cards, jumbo cards, and collection boxes should receive a more specific profile or override before checkout is allowed.
 
