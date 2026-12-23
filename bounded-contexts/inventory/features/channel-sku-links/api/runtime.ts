@@ -38,6 +38,7 @@ import {
   readChannelSkuFormAssertion,
   recordChannelSkuReviewLookPage,
   seesEveryHeldChannelSku,
+  readChannelSkuLabels,
   readChannelSkuLink,
   readDecidedChannelSkuProducts,
   readMatchedChannelSkuLinks,
@@ -757,6 +758,9 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
     /** What TCGplayer calls the seller's products, from the SKUs already matched to them. */
     readMatchedNames: (input: Parameters<typeof readMatchedChannelSkuNames>[1]) =>
       readMatchedChannelSkuNames(deps.db, input),
+
+    /** What each of the seller's matched SKUs is, for picking a sold one. */
+    readLabels: (input: Parameters<typeof readChannelSkuLabels>[1]) => readChannelSkuLabels(deps.db, input),
   };
 }
 

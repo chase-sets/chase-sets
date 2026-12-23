@@ -310,7 +310,7 @@ async function resolveOrders(records: readonly ChannelFulfillmentRecordSnapshot[
     }),
   }));
   const variants = new Map(
-    (products.size ? await channelPickProductResolver([...products.values()]) : []).map((variant) => [
+    (products.size ? await channelPickProductResolver(seller, [...products.values()]) : []).map((variant) => [
       productKey(variant),
       variant,
     ]),
