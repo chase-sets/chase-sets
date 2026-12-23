@@ -56,13 +56,27 @@ jobs:
           fi
           pnpm run ops -- release-health:merge-group-failure-signatures "${args[@]}"
 
+      - name: Validate canonical delivery failure signature artifact
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          record="artifacts/release-health/delivery-failure-signatures.json"
+          test -s "$record" || { echo "Canonical delivery failure signature record is missing: $record" >&2; exit 1; }
+          node - "$record" <<'NODE'
+          const fs = require("node:fs");
+          const record = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          if (record?.schemaVersion !== "merge-group-failure-signatures/v1") {
+            throw new Error("Canonical delivery failure signature record has an invalid schema version.");
+          }
+          NODE
+
       - name: Upload delivery failure signature state
         if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: platform-delivery-failure-signatures-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/release-health/delivery-failure-signatures.*
-          if-no-files-found: ignore
+          path: artifacts/release-health/delivery-failure-signatures.json
+          if-no-files-found: error
           retention-days: 30
 
   reporter:

@@ -184,11 +184,15 @@ jobs:
 
       - name: Upload merge-gate preflight evidence
         if: always()
+        run: test -s artifacts/merge-gate/preflight.json
+
+      - name: Upload merge-gate preflight evidence
+        if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: merge-gate-preflight-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/merge-gate
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 30
 
   # Deliberately strands a labeled gate fixture namespace whose cleanup
@@ -800,9 +804,16 @@ jobs:
 
       - name: Upload merge-gate evidence
         if: always()
+        run: |
+          set -euo pipefail
+          test -s artifacts/merge-gate/qualification-record-write.json
+          test -s artifacts/merge-gate/merge-gate-run-record.json
+
+      - name: Upload merge-gate evidence
+        if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: merge-gate-verification-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/merge-gate
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 30

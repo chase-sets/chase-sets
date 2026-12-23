@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import { tcgplayerLiveExportHeader } from "../../tcgplayer-csv/domain/profile";
 import {
+  createRecordedTcgplayerMoveToLiveStage,
   createTcgplayerMoveToLiveStage,
   decodeTcgplayerMoveToLiveQualification,
   recordedTcgplayerMoveToLiveQualification,
   tcgplayerMoveToLiveAuthority,
+  tcgplayerMoveToLiveHopCeilingMs,
 } from "../domain/tcgplayer-move-to-live-qualification";
 import {
   deriveTcgplayerLiveMoveExpectedState,
@@ -17,23 +19,76 @@ import {
 } from "../domain/tcgplayer-live-move-readback-verdict";
 import { stagedImportLiveMovePath } from "../domain/staged-import-dispatch";
 import { createTcgplayerStagedImportExecutor } from "../domain/tcgplayer-staged-import-executor";
+import {
+  decodeTcgplayerStagedImportQualification,
+  recordedTcgplayerStagedImportQualification,
+} from "../domain/tcgplayer-staged-import-qualification";
 import { syntheticMoveQualification, syntheticQualification } from "./staged-import-executor-test-support";
 
 /** Issue: https://github.com/chase-sets/chase-sets/issues/12495 */
 const loopback = "http://127.0.0.1:9";
+const recordedStagedDigest = decodeTcgplayerStagedImportQualification(
+  recordedTcgplayerStagedImportQualification,
+).captureDigest;
+const deepFrozen = (value: unknown): boolean =>
+  !value || typeof value !== "object" || (Object.isFrozen(value) && Object.values(value).every(deepFrozen));
 
 describe("Move to Live qualification gate", () => {
-  it("is unrecorded, so the qualified host cannot build the move stage", () => {
-    expect(recordedTcgplayerMoveToLiveQualification).toBeNull();
-    expect(() => createTcgplayerMoveToLiveStage({ stagedCaptureDigest: "e".repeat(64) })).toThrow(
-      "move-to-live-qualification-qualification-unrecorded",
-    );
-    expect(() =>
-      createTcgplayerMoveToLiveStage({
-        providerOrigin: "https://store.tcgplayer.com",
-        stagedCaptureDigest: "e".repeat(64),
-      }),
-    ).toThrow("move-to-live-qualification-qualification-unrecorded");
+  it("records exactly what the founder window of 2026-12-22 observed", () => {
+    const list = (value: string) => ({ kind: "literal", value });
+    expect(decodeTcgplayerMoveToLiveQualification(recordedTcgplayerMoveToLiveQualification)).toEqual({
+      schemaVersion: 1,
+      grammarVersion: "TcgplayerMoveToLiveGrammar/v1",
+      source: "founder-session",
+      providerBuild: "unobserved",
+      recordedAt: "2026-12-22T23:15:47.287Z",
+      captureDigest: "05765133979cb8b26a4bc6a3d1b9ad300aa79ce17ea8f2cefbec41a5cabd2667",
+      stagedCaptureDigest: recordedStagedDigest,
+      scope: "named-upload",
+      quantity: "additive-at-move",
+      stagedTotalTracksLive: true,
+      stagedAfterMove: "rows-leave-staged",
+      form: [
+        { key: "scope", value: list("3") },
+        { key: "connectionId", value: list("") },
+        { key: "stagedPricingUploadId", value: { kind: "upload-id" } },
+        { key: "type", value: list("Pricing") },
+      ],
+      hops: { move: { maximumDurationMs: 2_782 }, liveRead: { maximumDurationMs: 13_783 } },
+      // Every list no proven move filled is a refusal list, "Success" included: only "Update" was ever filled.
+      acknowledgement: {
+        status: 200,
+        contentType: "application/json",
+        maxBytes: 94_840,
+        outcomeLists: ["Success", "Warning", "Error", "Update"],
+        refusalLists: ["Success", "Warning", "Error"],
+        skuField: "ProductConditionId",
+      },
+      liveVisibleWithinMs: 5_581,
+      liveReadback: { header: tcgplayerLiveExportHeader, maxBytes: 8_921_004, maxRecords: 56_122 },
+    });
+    expect(deepFrozen(recordedTcgplayerMoveToLiveQualification)).toBe(true);
+  });
+
+  it("builds the qualified host's stage from the two recorded qualifications and nothing else", () => {
+    const stage = createRecordedTcgplayerMoveToLiveStage();
+    expect(stage.origin).toBe("https://store.tcgplayer.com");
+    expect(stage.sales).toBeUndefined();
+    const executor = createTcgplayerStagedImportExecutor({
+      moveToLive: stage,
+      clock: { now: () => 0 },
+      settle: () => ({ outcomes: [] }),
+    });
+    // The move and its Live read need a longer dispatch than a bracket alone.
+    expect(executor.dispatchDeadlineMs).toBe(900_000);
+    expect(
+      createTcgplayerStagedImportExecutor({ clock: { now: () => 0 }, settle: () => ({ outcomes: [] }) })
+        .dispatchDeadlineMs,
+    ).toBe(600_000);
+    for (const providerOrigin of [undefined, "https://store.tcgplayer.com"])
+      expect(() => createTcgplayerMoveToLiveStage({ providerOrigin, stagedCaptureDigest: "e".repeat(64) })).toThrow(
+        "move-to-live-qualification-staged-qualification-mismatch",
+      );
     // An injected record never qualifies the real host.
     expect(() =>
       createTcgplayerMoveToLiveStage({
@@ -41,6 +96,15 @@ describe("Move to Live qualification gate", () => {
         stagedCaptureDigest: "e".repeat(64),
       }),
     ).toThrow("move-to-live-qualification-injected-qualification-refused");
+  });
+
+  it("gives the move at least the bound the window gave it, and a Live read its measured time", () => {
+    const measured = (move: number, liveRead: number) => ({
+      hops: { move: { maximumDurationMs: move }, liveRead: { maximumDurationMs: liveRead } },
+    });
+    expect(tcgplayerMoveToLiveHopCeilingMs(measured(2_782, 13_783), "move")).toBe(30_000);
+    expect(tcgplayerMoveToLiveHopCeilingMs(measured(41_000, 13_783), "move")).toBe(41_000);
+    expect(tcgplayerMoveToLiveHopCeilingMs(measured(2_782, 13_783), "liveRead")).toBe(13_783);
   });
 
   it("builds on loopback only for the staged qualification whose uploads it moves, and the same origin", () => {
@@ -114,6 +178,11 @@ describe("Move to Live qualification gate", () => {
     [
       "live-visibility-exceeds-floor",
       { liveVisibleWithinMs: 61_000, hops: { move: { maximumDurationMs: 1 }, liveRead: { maximumDurationMs: 1 } } },
+    ],
+    // A fast measured move still runs under the reviewed 30-second ceiling, and visibility is judged against that.
+    [
+      "live-visibility-exceeds-floor",
+      { liveVisibleWithinMs: 30_001, hops: { move: { maximumDurationMs: 1 }, liveRead: { maximumDurationMs: 1 } } },
     ],
     ["invalid-record", { extra: true }],
     [
