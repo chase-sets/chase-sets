@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { expect, it } from "vitest";
 import {
+  bootstrapContextDatabase,
   composeModuleSchemaSql,
   createProjectionAwarePool,
   createSubscriptionRunner,
@@ -148,7 +149,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await channels.query("ALTER SEQUENCE event_store_events_global_position_seq RESTART WITH 1001");
   // The worker reads Channels' facts from its own store. A schema of their own
   // here gives the reader a role of its own and both sides the same facts.
-  for (const target of [native, inc]) await target.query(composeModuleSchemaSql(channelsModule));
+  for (const target of [native, inc]) await bootstrapContextDatabase(channelsModule, target);
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
   await inventory.query(
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO retry_inventory_reader",
