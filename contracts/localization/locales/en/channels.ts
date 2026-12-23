@@ -167,7 +167,7 @@ export const channelsEnglishTranslations = {
   "channels.ebay.matches.legacy.blocker.unmatched":
     "This exact card isn’t in your inventory. Add it to your inventory, then check again.",
   "channels.ebay.matches.legacy.blocker.stock":
-    "Your inventory doesn’t have this copy in the listed quantity and grade. Correct the listing or your inventory, then check again.",
+    "Your inventory doesn’t have this copy in the listed quantity, condition and grade. Correct the listing or your inventory, then check again.",
   "channels.ebay.matches.legacy.moved": "Moved {count} listings. Check again to link them to your inventory.",
   "channels.ebay.matches.legacy.moved_single": "Moved 1 listing. Check again to link it to your inventory.",
   "channels.ebay.matches.legacy.refused":

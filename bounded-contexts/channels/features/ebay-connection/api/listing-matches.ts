@@ -197,7 +197,9 @@ export function createEbayListingMatches(deps: {
         ...(census.status === "complete"
           ? census.listings.flatMap((listing) =>
               listing.items.flatMap((item) =>
-                item.product || item.variation ? [{ product: item.product, variation: item.variation ?? "" }] : [],
+                item.product || item.variation || item.certificate
+                  ? [{ product: item.product, variation: item.variation ?? "", certificate: item.certificate }]
+                  : [],
               ),
             )
           : []),

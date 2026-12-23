@@ -3860,7 +3860,7 @@ export const englishTranslations = {
   "channels.ebay.matches.legacy.blocker.on-hold": "eBay is reviewing this listing. Resolve any issue in Seller Hub, then check again.",
   "channels.ebay.matches.legacy.blocker.price": "Give it a fixed price in US dollars in Seller Hub, then check again.",
   "channels.ebay.matches.legacy.blocker.quantity": "Set the quantity available in Seller Hub (1 for a graded card), then check again.",
-  "channels.ebay.matches.legacy.blocker.stock": "Your inventory doesn’t have this copy in the listed quantity and grade. Correct the listing or your inventory, then check again.",
+  "channels.ebay.matches.legacy.blocker.stock": "Your inventory doesn’t have this copy in the listed quantity, condition and grade. Correct the listing or your inventory, then check again.",
   "channels.ebay.matches.legacy.blocker.unmatched": "This exact card isn’t in your inventory. Add it to your inventory, then check again.",
   "channels.ebay.matches.legacy.blocker.variations": "Listings with variations stay on eBay. Keep managing it in Seller Hub.",
   "channels.ebay.matches.legacy.can_move": "Can move to Chase Sets: {count}",
