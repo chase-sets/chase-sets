@@ -7,7 +7,7 @@ use crate::{Cascades, Fact, Replay, rejection_kind};
 use chase_sets_bounded_context_runtime::{
     SubscriptionHandlerFailureKind, SubscriptionHandlerProgress,
 };
-use tokio_postgres::{Client, Row, Statement, types::ToSql};
+use tokio_postgres::{Client, Row, Statement, error::SqlState, types::ToSql};
 
 // Same cursor protocol as bounded-context-runtime/subscription-store.ts.
 // Runtime ledger completion clears all sites on this same transaction.
@@ -360,6 +360,23 @@ impl<'a> Handler<'a> {
             .query(stmt, params)
             .await
             .map_err(rejection)
+    }
+
+    /// `query` under REPEATABLE READ, for a read that locks rows: None when one
+    /// of them changed after the transaction's snapshot (SQLSTATE 40001). That
+    /// aborts the transaction, so the caller must return without another
+    /// statement, and its end then writes nothing.
+    pub async fn query_unless_moved(
+        &self,
+        stmt: &Statement,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<Option<Vec<Row>>, Error> {
+        self.guard()?;
+        match self.db.client()?.query(stmt, params).await {
+            Ok(rows) => Ok(Some(rows)),
+            Err(error) if error.code() == Some(&SqlState::T_R_SERIALIZATION_FAILURE) => Ok(None),
+            Err(error) => Err(rejection(error)),
+        }
     }
 
     /// A text-bound write an incumbent handler makes outside its transaction
