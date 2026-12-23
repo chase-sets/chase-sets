@@ -189,7 +189,7 @@ fn the_rules_are_the_incumbent_text() {
             index,
             "\"ordering.inventory-order-reservation-workflow\"",
             "\"fulfillment.inventory-fulfillment-restock-workflow\"",
-            0x58bf_d11f_d67a_ee07,
+            0xbb32_5f6e_3d9e_6327,
         ),
         (workflow, "", "", 0x6a53_24c4_9aab_c0ad),
         (
@@ -220,7 +220,7 @@ fn the_rules_are_the_incumbent_text() {
             holds,
             "export const decideInventoryHold",
             "",
-            0xa28d_8834_7849_dee3,
+            0xb143_5cd8_391e_b37f,
         ),
         (
             items,
