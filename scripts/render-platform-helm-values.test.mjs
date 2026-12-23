@@ -713,13 +713,14 @@ describe("render platform Helm values", () => {
     ]);
     // Staging lists Inventory's censused single-source groups, parents first, on one Inventory binding, then
     // Identity's on a direct Identity binding and Catalog's on the Catalog binding the host always has, then
-    // Auth's, Commercial Terms', Collections', Checkout's and Customer Feedback's with the bindings they add.
+    // Auth's, Commercial Terms', Collections', Checkout's and Customer Feedback's with the bindings they add, then
+    // Discovery's, Marketplace's, Authenticity's and Pricing's read models with the last six bindings.
     // Production lists the Inventory, Identity, Catalog and feed row groups.
     expect(doksStagingWorkerNativeGroupsEnv).toEqual([
       {
         name: "WORKER_NATIVE_PROJECTION_GROUPS",
         value:
-          "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics",
+          "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,alert-notify,policy-market,listing-catalog,account-page,review-account,review-orders,review-ships,review-support,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,review-notice,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub",
       },
       { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
       { name: "BOOTSTRAP_DATABASE_URL_IDENTITY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_IDENTITY" },
@@ -737,6 +738,7 @@ describe("render platform Helm values", () => {
         secret: true,
         secretKey: "BOOTSTRAP_DATABASE_URL_CUSTOMER_FEEDBACK",
       },
+      ...["BOOTSTRAP_DATABASE_URL_ORDERING","BOOTSTRAP_DATABASE_URL_FULFILLMENT","BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS","BOOTSTRAP_DATABASE_URL_AUTHENTICITY","BOOTSTRAP_DATABASE_URL_SETTLEMENT","BOOTSTRAP_DATABASE_URL_PRICING"].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
     // Staging hands the host every group production does, in the same order, before its own.
