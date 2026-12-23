@@ -314,7 +314,7 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     connectionConsumers?: ConnectionConsumerTopology;
     /** Governed TCGplayer order-pull authority; absent until bound, which denies scheduling. */
     resolveTcgplayerOrderPullAuthority?: () => Promise<unknown>;
-    /** Inventory's channel SKU links; absent, connectors are never asked to read SKUs. */
+    /** Inventory's channel SKU links and stock counts; absent, connectors are never asked to read SKUs. */
     channelSkuReads?: ChannelSkuReadPort;
     /** Inventory's check of each automatic TCGplayer Live export; absent, exports persist as snapshots only. */
     liveExportShadowImports?: LiveExportShadowImportPort;
@@ -644,6 +644,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         db: pool,
         readAdmittedConnectorInboundEvents: createConnectorInboundReader(pool),
         channelSaleRecorder: ports.channelSaleRecorder,
+        ...(ports.channelSkuReads ? { readStockCount: ports.channelSkuReads.stockCount } : {}),
         backdatingAttentionAfterMs: async () =>
           (await policies.resolvePolicy(channelReconciliationPolicy)).value.backdatingAttentionAfterMs,
       }),

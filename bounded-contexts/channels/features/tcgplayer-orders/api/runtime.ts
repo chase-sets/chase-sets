@@ -4,6 +4,7 @@ import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@
 import type { ChannelReconciliationRuntimeDependencies } from "../../reconciliation/domain/contracts";
 type RecordExternalChannelSale = ChannelReconciliationRuntimeDependencies["channelSaleRecorder"];
 import type { ConnectorTransportServices } from "../../connector-feed/api/transport";
+import type { ChannelSkuReadPort } from "../../connector-feed/domain/sku-reads";
 import { hashChannelDesiredState } from "../../listing-composition/domain/canonical";
 import { resolveTcgplayerOrderSaleTarget } from "../../reconciliation/read-model/sale-target";
 import {
@@ -28,6 +29,7 @@ import {
 import {
   absorbedLineFacts,
   classifySaleAbsorption,
+  classifyStockCount,
   orderLevelOutcomes,
   saleLineStep,
   type SaleAbsorptionClass,
@@ -39,6 +41,8 @@ type Dependencies = Readonly<{
   db: PgTransactionalPool;
   readAdmittedConnectorInboundEvents: ConnectorTransportServices["readAdmittedConnectorInboundEvents"];
   channelSaleRecorder: RecordExternalChannelSale;
+  /** When Inventory last counted an item's stock; absent, every sale is taken out of it. */
+  readStockCount?: ChannelSkuReadPort["stockCount"];
   backdatingAttentionAfterMs: () => Promise<number>;
 }>;
 type Observation = {
@@ -51,7 +55,9 @@ type Observation = {
   sequence: string;
   line_outcomes: readonly LineOutcome[];
   sale_started: readonly string[];
+  sale_targets: readonly SaleTarget[];
 };
+type SaleTarget = Readonly<{ identity: string; inventoryItemId: string; storageLocationId: string }>;
 type LineOutcome = Readonly<{
   identity: string;
   state: "sale" | "gap";
@@ -203,7 +209,7 @@ export function createTcgplayerOrderRuntime(deps: Dependencies) {
       });
       const pending = await deps.db.query<Observation>(
         `SELECT provider_event_id,account_id,record,state,revision::text,received_at,sequence::text,line_outcomes,
-          sale_started
+          sale_started,sale_targets
         FROM channel_order_observations WHERE connection_id=$1 AND state IN ('pending','processing','gap')
         ORDER BY attempted_at,sequence LIMIT 100`,
         [connectionId],
@@ -331,7 +337,7 @@ async function interpretOrder(
   deps: Dependencies,
   connectionId: string,
   accountId: string,
-  observation: Pick<Observation, "provider_event_id" | "line_outcomes" | "sale_started">,
+  observation: Pick<Observation, "provider_event_id" | "line_outcomes" | "sale_started" | "sale_targets">,
   order: TcgplayerOrderObservation,
   now: string,
   threshold: number,
@@ -356,6 +362,7 @@ async function interpretOrder(
   const backdated = !seller.record && Date.parse(now) - Date.parse(order.soldAt) >= threshold;
   let recordedLines = history?.recorded.size ?? 0;
   let leftLines = 0;
+  let unsureLines = 0;
   const identities = new Set<string>();
   for (const [index, line] of order.lines.entries()) {
     const identity = JSON.stringify([line.productId, line.skuId]);
@@ -406,19 +413,46 @@ async function interpretOrder(
       if (!order.cancelled) leftLines += 1;
       continue;
     }
-    const target = await resolveTcgplayerOrderSaleTarget(deps.db, { accountId, connectionId, skuId: line.skuId! });
+    // Inventory may already hold a sale an earlier attempt sent, so it is finished on that item
+    // whatever the listing is linked to now.
+    const sentTo = observation.sale_targets.find((sent) => sent.identity === identity);
+    const target = sentTo
+      ? { kind: "mapped" as const, ...sentTo }
+      : await resolveTcgplayerOrderSaleTarget(deps.db, { accountId, connectionId, skuId: line.skuId! });
     if (target.kind === "unmappable") {
       outcomes.push({ identity, state: "gap", reason: "tcgplayer-order-unmapped", detail: target.reason });
       continue;
     }
-    if (!started.has(identity)) {
+    if (!started.has(identity) && deps.readStockCount) {
+      // An order can wait a long time for its item to be linked, and stock may be counted meanwhile.
+      const count = await deps.readStockCount({ accountId, inventoryItemId: target.inventoryItemId });
+      if (count === null) {
+        outcomes.push({ identity, state: "gap", reason: null, detail: null });
+        continue;
+      }
+      const counted = classifyStockCount(count, order.soldAt);
+      if (counted === "in-count") continue;
+      if (counted === "unsure" && !seller.record) {
+        unsureLines += 1;
+        continue;
+      }
+    }
+    if (!sentTo) {
       // Inventory commits the sale in its own database. The mark is committed first, so a later
       // read of the order is compared with this one even if this attempt stops before its rows.
       await fenced(async (db) => {
         await db.query(
-          `UPDATE channel_order_observations SET sale_started=sale_started||to_jsonb($2::text)
-          WHERE provider_event_id=$1 AND NOT sale_started @> to_jsonb($2::text)`,
-          [observation.provider_event_id, identity],
+          `UPDATE channel_order_observations SET sale_targets=sale_targets||$3::jsonb,
+            sale_started=CASE WHEN sale_started @> to_jsonb($2::text) THEN sale_started
+              ELSE sale_started||to_jsonb($2::text) END
+          WHERE provider_event_id=$1`,
+          [
+            observation.provider_event_id,
+            identity,
+            JSON.stringify([
+              { identity, inventoryItemId: target.inventoryItemId, storageLocationId: target.storageLocationId },
+            ]),
+          ],
         );
       });
       started.add(identity);
@@ -462,6 +496,7 @@ async function interpretOrder(
       lineCount: order.lines.length,
       recordedLines,
       leftLines,
+      unsureLines,
       settledBySeller: seller.leave,
       recordedLineMissing: [...(history?.recorded ?? [])].some((identity) => !identities.has(identity)),
       rereadChanged: history?.changed ?? false,
