@@ -1332,6 +1332,12 @@
     font-size: 0.875rem;
   }
 }
+@media (width < 24rem) {
+  .section[data-section="fee_comparison"] .table th,
+  .section[data-section="fee_comparison"] .table td {
+    padding-inline: var(--space-1);
+  }
+}
 @media (width < 30rem) {
   /* Keep the first visit scannable on a phone without removing the product story. */
   .hero-grid {

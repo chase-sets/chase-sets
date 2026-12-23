@@ -150,7 +150,7 @@ async function checkInvitation(page, width) {
     columns: table.querySelectorAll("thead th").length,
     hidden: table.parentElement.scrollWidth - table.parentElement.clientWidth,
   }));
-  assert.deepEqual(fees, { columns: 4, hidden: 0 }, "every marketplace is compared without a sideways scroll");
+  assert.deepEqual(fees, { columns: 4, hidden: 0 }, "every marketplace is compared without a sideways scroll at " + width);
   const theme = await page.locator("html").getAttribute("data-theme");
   for (const section of ["game_roster", "fee_comparison", "final_cta"]) {
     const name = `public-${section}-${theme}-${width}.png`;
