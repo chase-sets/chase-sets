@@ -31,17 +31,17 @@ describe("route visual contract", () => {
     ]);
     expect(contract.evidence.scriptRequirements).toMatchObject({
       "deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs": expect.arrayContaining([
-        "page.screenshot",
+        "visualEvidence.capture",
         "forcedColors",
         "reducedMotion",
       ]),
       "deployables/corten-pilot/scripts/smoke-seller-workbench.mjs": expect.arrayContaining([
-        "page.screenshot",
+        "visualEvidence.capture",
         "forcedColors",
         "reducedMotion",
       ]),
       "deployables/corten-pilot/scripts/smoke-market-support.mjs": expect.arrayContaining([
-        "page.screenshot",
+        "visualEvidence.capture",
         "forcedColors",
         "reducedMotion",
       ]),
@@ -53,7 +53,7 @@ describe("route visual contract", () => {
       readFileSync(path.resolve("packages/design-system/ROUTE_VISUAL_CONTRACT.json"), "utf8"),
     );
     for (const markers of Object.values(contract.evidence.scriptRequirements)) {
-      expect(markers).toEqual(expect.arrayContaining(["page.screenshot", "forcedColors", "reducedMotion"]));
+      expect(markers).toEqual(expect.arrayContaining(["visualEvidence.capture", "forcedColors", "reducedMotion"]));
     }
   });
 

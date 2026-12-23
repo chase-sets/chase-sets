@@ -404,6 +404,20 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "fulfillment",
     signals: true,
   }),
+  // Signals: an order that is ready creates its shipment, and a cancelled one cancels it.
+  "order-source": Object.freeze({
+    targetContextName: "fulfillment",
+    projectionName: "fulfillment-order-source-projection",
+    sourceContextName: "ordering",
+    signals: true,
+  }),
+  // Signals: an early fraud warning cancels the shipments of the orders it names.
+  "fraud-hold": Object.freeze({
+    targetContextName: "fulfillment",
+    projectionName: "fulfillment-payment-fraud-source-projection",
+    sourceContextName: "payments",
+    signals: true,
+  }),
   economics: Object.freeze({
     targetContextName: "pricing",
     projectionName: "pricing-economics-overrides-projection",

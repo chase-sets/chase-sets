@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { checkSectionPanel } from "./check-section-panel.mjs";
+import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
 const origin = process.argv[2];
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -12,6 +13,12 @@ const errors = [];
 const evidence = createRequire(new URL("../../../infrastructure/playwright-evidence/package.json", import.meta.url));
 const axe = createRequire(evidence.resolve("@axe-core/playwright"))("axe-core");
 const violations = [];
+const visualEvidence = createVisualEvidenceRecorder({
+  output: fileURLToPath(
+    new URL("../../../artifacts/corten-pilot/visual-evidence-seller-workbench.json", import.meta.url),
+  ),
+  producer: "smoke-seller-workbench",
+});
 const imports = "/account/inventory/imports";
 const workspace = ["Shipping", "Inventory", "Listings", "Sales", "Browse"];
 const batch = imports + "/imb_1";
@@ -24,7 +31,17 @@ async function capture(page, name, theme, forcedColors = "none") {
   assert.ok(overflow <= 1, name + " overflows by " + overflow + "px at " + width);
   const suffix = forcedColors === "active" ? "-forced" : "";
   const file = new URL(`../../../artifacts/corten-pilot/shop-${name}-${theme}-${width}${suffix}.png`, import.meta.url);
-  await page.screenshot({ path: fileURLToPath(file), animations: "disabled" });
+  await visualEvidence.capture(page, fileURLToPath(file), {
+    theme,
+    forcedColors,
+    state: /empty/i.test(name)
+      ? "empty"
+      : /error|missing/i.test(name)
+        ? "error"
+        : /loading/i.test(name)
+          ? "loading"
+          : "ready",
+  });
 }
 
 async function visit(page, path) {
@@ -638,5 +655,6 @@ try {
   assert.deepEqual(errors, []);
   assert.deepEqual(violations, []);
 } finally {
+  await visualEvidence.write();
   await browser.close();
 }

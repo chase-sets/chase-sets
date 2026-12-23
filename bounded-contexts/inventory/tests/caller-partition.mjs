@@ -21,6 +21,7 @@ const methods = {
   getItem: "item-read",
   listItems: "item-read",
   getHold: "hold-read",
+  getHoldState: "hold-read",
   getCheckoutHold: "hold-read",
   getStorageLocation: "location-read",
   listStorageLocations: "location-read",

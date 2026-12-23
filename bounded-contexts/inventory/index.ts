@@ -37,7 +37,6 @@ import { orderReservationHoldId } from "./features/reservations/api/order-reserv
 import { buildInventoryCatalogItemProjectionHandlers } from "./features/inventory-items/integrations/catalog/projection";
 import { buildInventoryFulfillmentSourceProjectionHandlers } from "./features/restock-decisions/read-model/projection";
 import { buildInventoryTurnaroundPublicationHandlers } from "./features/turnaround/read-model/projection";
-import { InventoryDomainError } from "./support/runtime-support/common";
 import { createInventoryServices } from "./support/runtime-support/services";
 import { inventorySchemaMigrations, inventorySchemaSql } from "./support/runtime-support/schema";
 import { inventoryUnloggedProjectionSchemaMigrations } from "./support/runtime-support/unlogged-projection-migrations";
@@ -167,7 +166,7 @@ const baseModule = defineBoundedContextModule<InventoryServices, PgTransactional
                 continue;
               }
 
-              const hold = await services.holds.getHold(request.holdId, request.sellerAccountId);
+              const hold = await services.holds.getHoldState(request.holdId, request.sellerAccountId);
               if (hold?.status === "consumed") {
                 await services.restockDecisions.markPending(
                   {
@@ -202,17 +201,14 @@ const baseModule = defineBoundedContextModule<InventoryServices, PgTransactional
                 releaseIntent,
                 attemptedContext,
                 async () => {
-                  try {
-                    if (!hold) throw new InventoryDomainError("Inventory hold not found.");
+                  // A hold that is already released or expired holds no stock; only its reservation is left.
+                  if (hold?.status === "active") {
                     await services.holds.releaseHold(
                       releaseIntent,
                       withInventorySystemHoldReleaseAuthority(
                         withInventoryMutationChildAttempt(attemptedContext, "release-hold"),
                       ),
                     );
-                  } catch (error) {
-                    if (!(error instanceof InventoryDomainError) || error.message !== "Inventory hold not found.")
-                      throw error;
                   }
                   const result = await services.reservations.commandHandler({
                     streamId: `inventory.reservation-${request.reservationRequestId}`,
