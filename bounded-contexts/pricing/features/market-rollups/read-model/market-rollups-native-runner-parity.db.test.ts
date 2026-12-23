@@ -544,11 +544,12 @@ it.skipIf(!config)(
         console.info("b: the trailing window");
 
         // Both tails are cut once one trade is worth cutting, and medians are
-        // interpolated between cents.
+        // interpolated between cents. A third of the trades share the lowest
+        // price, so only the upper tail loses any and the median moves.
         const prices = (key: string, count: number, ago: number) =>
           onBoth(
             `INSERT INTO pricing_market_trades (order_id,line_id,seller_account_id,buyer_account_id,catalog_catalog_item_id,product_id,unit_price_amount,currency_code,quantity,sale_channel,sold_at,updated_at)
-              SELECT 'ord_'||$1||n,'line_'||n,'acc_seller','acc_buyer','cat_'||$1,'prod_'||$1||'_1',(n*n*7+n%3)/100.0+n%2*0.01,'USD',1+n%4,'buy-now',$2::timestamptz+n*interval '1 minute',$2::timestamptz
+              SELECT 'ord_'||$1||n,'line_'||n,'acc_seller','acc_buyer','cat_'||$1,'prod_'||$1||'_1',CASE WHEN n*3<=$3::int THEN 0.07 ELSE (n*n*7+n%3)/100.0+n%2*0.01 END,'USD',1+n%4,'buy-now',$2::timestamptz+n*interval '1 minute',$2::timestamptz
               FROM generate_series(1,$3::int) n`,
             [key, at(ago), count],
           );
