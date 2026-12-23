@@ -66,7 +66,7 @@ export async function listFeedbackAttention(
   const caseClause = filters.caseId === undefined ? "" : `AND attention_queue."caseId" = $${values.length}`;
   const overdueClause = filters.overdueOnly ? `AND ${feedbackOverdueSql(queueSlaColumns, "$1::timestamptz")}` : "";
   values.push(limit);
-  const result = await db.query<FeedbackAttentionItem>(
+  const result = await db.query<FeedbackAttentionRow>(
     `WITH derived_sla_attention AS (
        SELECT case_id AS "caseId", rating, priority, owner_id AS "ownerId", opened_at AS "openedAt",
               triaged_at AS "triagedAt", due_at AS "dueAt", closed_at AS "closedAt",
@@ -107,10 +107,31 @@ export async function listFeedbackAttention(
      LIMIT $${values.length}`,
     values,
   );
-  return result.rows.map((row) => ({ ...row, sla: attentionSlaState(row, now) }));
+  return result.rows.map((row) => {
+    const item = attentionItem(row);
+    return { ...item, sla: attentionSlaState(item, now) };
+  });
 }
 
-// node-postgres returns timestamptz columns as Date; the helper parses strings, so normalize first.
+type AttentionTimestamp = "openedAt" | "triagedAt" | "dueAt" | "triageDueAt" | "closedAt" | "deliveryReportedAt";
+
+/** A queue row as node-postgres returns it: timestamptz columns are Date. */
+type FeedbackAttentionRow = Omit<FeedbackAttentionItem, AttentionTimestamp> & {
+  readonly [K in AttentionTimestamp]: Date | FeedbackAttentionItem[K];
+};
+
+function attentionItem(row: FeedbackAttentionRow): FeedbackAttentionItem {
+  return {
+    ...row,
+    openedAt: isoTimestamp(row.openedAt),
+    triagedAt: optionalIsoTimestamp(row.triagedAt),
+    dueAt: optionalIsoTimestamp(row.dueAt),
+    triageDueAt: isoTimestamp(row.triageDueAt),
+    closedAt: optionalIsoTimestamp(row.closedAt),
+    deliveryReportedAt: optionalIsoTimestamp(row.deliveryReportedAt),
+  };
+}
+
 function isoTimestamp(value: Date | string): string {
   return new Date(value).toISOString();
 }
@@ -119,17 +140,6 @@ function optionalIsoTimestamp(value: Date | string | null): string | null {
   return value === null ? null : isoTimestamp(value);
 }
 
-function attentionSlaState(row: FeedbackAttentionItem, now: string): FeedbackSlaState {
-  const closedAt = optionalIsoTimestamp(row.closedAt);
-  return feedbackCaseSlaState(
-    {
-      openedAt: isoTimestamp(row.openedAt),
-      priority: row.priority,
-      triagedAt: optionalIsoTimestamp(row.triagedAt),
-      dueAt: optionalIsoTimestamp(row.dueAt),
-      status: closedAt ? "closed" : "new",
-      closedAt,
-    },
-    now,
-  );
+function attentionSlaState(item: FeedbackAttentionItem, now: string): FeedbackSlaState {
+  return feedbackCaseSlaState({ ...item, status: item.closedAt ? "closed" : "new" }, now);
 }
