@@ -717,7 +717,10 @@ export function catalogMergeCandidateFingerprint(
   })}`;
 }
 
-/** Whether two revisions of one observation still identify the same product, whatever scope holds it. */
+/**
+ * Whether two revisions of one observation still identify the same product. The set is left out, so
+ * a set its provider only renamed still matches, and so does a record moved to another set unchanged.
+ */
 export function identifiesSameProduct(
   approved: SourceObservationNormalized | null,
   current: SourceObservationNormalized | null,
