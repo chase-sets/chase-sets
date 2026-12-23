@@ -1,4 +1,4 @@
-import { NATIVE_JOBS, type NativeJobName } from "./native-jobs";
+import { NATIVE_JOBS, nativeJobFurtherContexts, type NativeJobName } from "./native-jobs";
 
 /**
  * The projection groups the native host serves through the shared runner's
@@ -1305,8 +1305,9 @@ export function hostContexts(
     }
   }
   for (const name of jobs) {
-    const context: string = NATIVE_JOBS[name].targetContextName;
-    if (!BASE_CONTEXTS.includes(context) && !contexts.includes(context)) contexts.push(context);
+    for (const context of [NATIVE_JOBS[name].targetContextName, ...nativeJobFurtherContexts(name)]) {
+      if (!BASE_CONTEXTS.includes(context) && !contexts.includes(context)) contexts.push(context);
+    }
   }
   return contexts;
 }

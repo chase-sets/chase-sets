@@ -1,11 +1,11 @@
 /**
  * The scheduled jobs the native host can run in place of their TypeScript
- * runners, by runner name: the context each works on, and the worker setting that
- * holds its interval or, where its context fixes one, the interval itself. The
- * host's registry is native/src/projections/jobs.rs. A job due every second also
- * has the query that finds a row while anything waits for it: the worker asks it
- * before it takes the host. A job that addresses people also names the worker
- * setting that lists them.
+ * runners, by runner name: the context each works on, any further ones, and the
+ * worker setting that holds its interval or, where the interval is fixed, the
+ * interval itself. The host's registry is native/src/projections/jobs.rs. A job
+ * due every second also has the query that finds a row while anything waits for
+ * it: the worker asks it before it takes the host. A job that addresses people
+ * also names the worker setting that lists them.
  *
  * Both runtimes take the same lease and claim the same schedule row, so while a
  * job moves between them only one runs it for each interval.
@@ -71,6 +71,33 @@ export const NATIVE_JOBS = Object.freeze({
     intervalKey: "customerFeedbackAttentionDigestIntervalMs",
     recipientsKey: "customerFeedbackAttentionTeamRecipientUserIds",
   }),
+  // Every context and the control plane: deletes the rows each no longer keeps.
+  // It runs hourly, as DEFAULT_RETENTION_SWEEP_RUNNER_INTERVAL_MS has it.
+  "retention-sweeps": Object.freeze({
+    targetContextName: "catalog",
+    furtherContextNames: Object.freeze([
+      "auth",
+      "authenticity",
+      "channels",
+      "checkout",
+      "collections",
+      "commercial-terms",
+      "customer-feedback",
+      "discovery",
+      "fulfillment",
+      "identity",
+      "inventory",
+      "marketplace",
+      "notifications",
+      "ordering",
+      "payments",
+      "platform-operations",
+      "pricing",
+      "public-presence",
+      "settlement",
+    ] as const),
+    intervalMs: 3_600_000,
+  }),
 } as const);
 
 export type NativeJobName = keyof typeof NATIVE_JOBS;
@@ -96,6 +123,12 @@ export function validNativeJobRecipients({ name, recipients }: NativeJobSchedule
   return "recipientsKey" in NATIVE_JOBS[name]
     ? recipients !== undefined && recipients.every((id) => id.length > 0 && !id.includes(","))
     : recipients === undefined;
+}
+
+/** The contexts a job works on beyond its target and the control plane, in the order the host attests them. */
+export function nativeJobFurtherContexts(name: NativeJobName): readonly string[] {
+  const job = NATIVE_JOBS[name];
+  return "furtherContextNames" in job ? job.furtherContextNames : [];
 }
 
 /** The host's environment variable for one of a job's settings. */

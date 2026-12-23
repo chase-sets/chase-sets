@@ -121,6 +121,7 @@ mod reference;
 mod retry;
 pub mod row;
 pub(crate) mod source;
+pub mod sweeps;
 pub(crate) mod target;
 pub use group::{GroupApplied, MemberPass, Members, run_group_fenced};
 pub use group_recovery::{GroupRecovered, GroupRecovery, recover_group_fenced, retry_group_fenced};

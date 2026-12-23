@@ -1,4 +1,6 @@
 use super::*;
+use chase_sets_platform_worker::retention;
+use chase_sets_projection_runner::postgres::sweeps::Failed;
 use std::cell::Cell;
 use std::path::PathBuf;
 use tokio::sync::Notify;
@@ -2096,7 +2098,7 @@ fn every_registered_group_attests_within_the_limit_with_production_names() {
         line.expect(group.name);
     }
     for job in jobs::JOBS {
-        let binding = bound(vec![job.schedule.target, "control"]);
+        let binding = bound(job.contexts().chain(["control"]).collect());
         let line = job_fingerprint(&build, &job.schedule, i32::MAX, &binding);
         line.expect(job.name());
     }
@@ -2802,17 +2804,11 @@ fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
         }
         let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
         let (group, key) = rest.rsplit_once('_')?;
-        if ![
-            "CATALOG",
-            "DISCOVERY",
-            "CONTROL",
-            "MARKETPLACE",
-            "SETTLEMENT",
-            "PRICING",
-            "CUSTOMER_FEEDBACK",
-        ]
-        .contains(&group)
-        {
+        let mut contexts = jobs::JOBS
+            .iter()
+            .flat_map(jobs::HostedJob::contexts)
+            .chain(["control"]);
+        if !contexts.any(|c| c.to_ascii_uppercase().replace('-', "_") == group) {
             return None;
         }
         let name = group.to_ascii_lowercase();
@@ -2890,6 +2886,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <feedback::AttentionDigest as Job>::SCHEDULE.name,
                 "customer-feedback.attention-digest.run"
+            ),
+            (
+                retention::RetentionSweeps::SCHEDULE.name,
+                "retention-sweeps.run"
             ),
         ]
     );
@@ -2989,14 +2989,47 @@ fn only_the_job_that_addresses_people_comes_with_whom() {
     assert!(job_config(&[(&other, Some("usr_a"))]).is_none());
     // They do not come without the job.
     let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::ADDRESSED, s));
-    // Nothing else here works on its context, so the binding goes too.
-    let binding = ["URL", "ROLE", "DATABASE", "SCHEMA"]
-        .map(|key| format!("DISCOVERY_CATEGORY_CUSTOMER_FEEDBACK_{key}"));
-    let off = off.iter().chain(&binding);
-    let mut edits: Vec<_> = off.map(|name| (name.as_str(), None)).collect();
+    let mut edits: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
     assert!(job_config(&edits).is_none());
     edits.push((&recipients, None));
     assert_eq!(job_config(&edits).unwrap().jobs.len(), jobs::JOBS.len() - 1);
+}
+
+/// The retention job binds every context it deletes from. It is refused without
+/// one of them, and the ones nothing else works on are refused without it.
+#[test]
+fn a_job_over_several_contexts_binds_and_attests_them_all() {
+    assert!(retention::sweeps().iter().all(|(context, sweeps)| {
+        let names: Vec<_> = sweeps.iter().map(|sweep| sweep.runner(context)).collect();
+        !names.is_empty()
+            && sweeps.iter().all(|sweep| sweep.valid())
+            && (1..names.len()).all(|i| !names[..i].contains(&names[i]))
+    }));
+    let job = jobs::JOBS
+        .iter()
+        .find(|job| job.name() == "retention-sweeps")
+        .unwrap();
+    assert_eq!(job.contexts().count(), 1 + retention::FURTHER.len());
+    let on = job_config(&[]).unwrap();
+    let binding = on.job_binding(job).unwrap();
+    let named: Vec<_> = binding
+        .split(' ')
+        .map(|bound| bound.split_once('=').unwrap().0)
+        .collect();
+    assert_eq!(
+        named,
+        job.contexts().chain(["control"]).collect::<Vec<_>>()
+    );
+    let further: Vec<_> = on.further().unwrap().iter().map(|(c, _)| *c).collect();
+    assert_eq!(further, retention::FURTHER);
+
+    const AUTH: [&str; 4] = [
+        "DISCOVERY_CATEGORY_AUTH_URL",
+        "DISCOVERY_CATEGORY_AUTH_ROLE",
+        "DISCOVERY_CATEGORY_AUTH_DATABASE",
+        "DISCOVERY_CATEGORY_AUTH_SCHEMA",
+    ];
+    assert!(job_config(&AUTH.map(|key| (key, None))).is_none());
 }
 
 #[test]
@@ -3012,6 +3045,33 @@ fn job_replies_count_what_was_due_ran_and_acted() {
     assert_eq!(reply(Ok(Some(JobPass::NotDue))), "not-due\n");
     assert_eq!(reply(Ok(Some(JobPass::Contended))), "contended\n");
     assert_eq!(reply::<JobPass>(Err(Error::Drain)), "failed\n");
+
+    // Items that failed without ending the pass follow, the first eight by name.
+    let failed = |item: &str, code: Option<&str>| Failed {
+        item: item.to_owned(),
+        code: code.map(str::to_owned),
+    };
+    let mut done = Done {
+        pass: JobPass::Ran {
+            due: 12,
+            ran: 2,
+            acted: 0,
+        },
+        failed: vec![
+            failed("auth.expired-sessions", Some("57014")),
+            failed("pricing.captures", None),
+        ],
+    };
+    assert_eq!(
+        reply(Ok(Some(done.clone()))),
+        "ran 12 2 0 auth.expired-sessions=57014 pricing.captures=-\n"
+    );
+    done.failed = vec![failed("a.b", None); 10];
+    assert_eq!(
+        reply(Ok(Some(done))),
+        format!("ran 12 2 0{}\n", " a.b=-".repeat(8))
+    );
+    assert_eq!(reply(Ok(Some(Done::from(JobPass::NotDue)))), "not-due\n");
 }
 
 /// A job has no checkpoint to recover, rebuild or retry a stream from.

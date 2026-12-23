@@ -153,6 +153,29 @@ impl Handler<'_> {
     }
 }
 
+/// Takes the scheduled runner's row for one interval, if it is due, and
+/// creates it when there is none.
+pub(super) async fn claim(control: &Client, name: &str, interval_ms: i32) -> Result<bool, Error> {
+    control
+        .execute(ENROL, &[&name, &interval_ms])
+        .await
+        .map_err(|_| Error::Lease)?;
+    let claimed = control
+        .execute(CLAIM, &[&name, &interval_ms])
+        .await
+        .map_err(|_| Error::Lease)?;
+    Ok(claimed != 0)
+}
+
+/// Records that the claimed run finished.
+pub(super) async fn complete(control: &Client, name: &str) -> Result<(), Error> {
+    control
+        .execute(COMPLETE, &[&name])
+        .await
+        .map(|_| ())
+        .map_err(|_| Error::Lease)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobPass {
     /// Another worker holds the job's lease.
@@ -224,15 +247,7 @@ async fn claimed<J: Job>(
     target: &Transactions<'_>,
 ) -> Result<JobPass, Error> {
     let started = Instant::now();
-    control
-        .execute(ENROL, &[&schedule.name, &interval_ms])
-        .await
-        .map_err(|_| Error::Lease)?;
-    let claimed = control
-        .execute(CLAIM, &[&schedule.name, &interval_ms])
-        .await
-        .map_err(|_| Error::Lease)?;
-    if claimed == 0 {
+    if !claim(control, schedule.name, interval_ms).await? {
         return Ok(JobPass::NotDue);
     }
     let items = target
@@ -256,10 +271,7 @@ async fn claimed<J: Job>(
         ran += 1;
         acted += u64::from(changed);
     }
-    control
-        .execute(COMPLETE, &[&schedule.name])
-        .await
-        .map_err(|_| Error::Lease)?;
+    complete(control, schedule.name).await?;
     Ok(JobPass::Ran {
         due: items.len() as u64,
         ran,

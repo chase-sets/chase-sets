@@ -5,6 +5,10 @@ import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  DEFAULT_RETENTION_SWEEP_RUNNER_INTERVAL_MS,
+  RETENTION_SWEEP_RUNNER_NAME,
+} from "@chase-sets/platform-runtime/retention-sweep";
 import { jobHostFingerprint } from "@chase-sets/platform-runtime/worker";
 import {
   admitDiscoveryCategoryStartup,
@@ -15,7 +19,14 @@ import {
   startDiscoveryCategoryHost,
   startDiscoveryCategoryNative,
 } from "../src/discovery-category-host";
-import { loadNativeJobs, NATIVE_JOBS, nativeJobSchedules, nativeJobVariable } from "../src/native-jobs";
+import {
+  loadNativeJobs,
+  NATIVE_JOBS,
+  nativeJobFurtherContexts,
+  nativeJobSchedules,
+  nativeJobVariable,
+  type NativeJobName,
+} from "../src/native-jobs";
 import { hostContexts, NATIVE_HOST_CONTEXTS } from "../src/native-shared-groups";
 
 const RESTORES = "marketplace.seller-availability-restore-sweep";
@@ -77,14 +88,19 @@ async function listen(path: string, answer: (line: string) => string | undefined
 }
 
 describe("native scheduled jobs", () => {
-  it("registers the jobs the host's registry serves, on the context each works on", () => {
+  it("registers the jobs the host's registry serves, on the contexts each works on", () => {
     const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
-    const listed = [...registry.matchAll(/^ {4}"([a-z.-]+)" => \w+::\w+, \w+;$/gmu)].map((match) => match[1]);
+    const listed = [...registry.matchAll(/^ {4}"([a-z.-]+)" => \w+::\w+, \w+(?:, FURTHER)?;$/gmu)].map((match) => match[1]);
     expect(Object.keys(NATIVE_JOBS).sort()).toEqual(listed.sort());
     expect(hostContexts(false, [], [RESTORES, STARTS])).toEqual(["marketplace"]);
     expect(hostContexts(false, [], [])).toEqual([]);
-    for (const { targetContextName } of Object.values(NATIVE_JOBS))
-      expect(["catalog", "discovery", ...NATIVE_HOST_CONTEXTS]).toContain(targetContextName);
+    for (const name of Object.keys(NATIVE_JOBS) as NativeJobName[]) {
+      const contexts = [NATIVE_JOBS[name].targetContextName, ...nativeJobFurtherContexts(name)];
+      expect(["catalog", "discovery", ...NATIVE_HOST_CONTEXTS]).toEqual(expect.arrayContaining(contexts));
+      // Each is bound for it, in this order.
+      const bound = contexts.filter((context) => !["catalog", "discovery"].includes(context));
+      expect(hostContexts(false, [], [name]), name).toEqual(bound);
+    }
     expect(nativeJobVariable(RESTORES, "INTERVAL_MS")).toBe(
       "NATIVE_JOB_MARKETPLACE_SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS",
     );
@@ -169,7 +185,10 @@ describe("native scheduled jobs", () => {
 
   it("takes each job's interval from where its context's own schedule does", () => {
     const contexts = new URL("../../../bounded-contexts/", import.meta.url);
-    for (const [name, job] of Object.entries(NATIVE_JOBS)) {
+    // The worker's own, which no context schedules.
+    const { [RETENTION_SWEEP_RUNNER_NAME]: retention, ...owned } = NATIVE_JOBS;
+    expect(retention.intervalMs).toBe(DEFAULT_RETENTION_SWEEP_RUNNER_INTERVAL_MS);
+    for (const [name, job] of Object.entries(owned)) {
       const context = JSON.parse(
         readFileSync(new URL(`${job.targetContextName}/context.json`, contexts), "utf8"),
       ) as Readonly<{ scheduledJobs: readonly Readonly<{ id: string; schedule: unknown }>[] }>;
@@ -262,14 +281,15 @@ describe("a native job's runner", () => {
       return answer(line);
     });
     const info = vi.fn();
+    const error = vi.fn();
     const query = vi.fn(async () => ({ rows: options.notDue ? [{}] : [] }));
     const dispatch = createNativeJobDispatch(RESTORES, {
       host: { build, databases, jobs: { [RESTORES]: { socket, intervalMs: options.intervalMs ?? 60_000 } } },
       control: { query } as never,
       admission: (options.admission ?? admitted) as never,
-      logger: { info, warn: vi.fn(), error: vi.fn() },
+      logger: { info, warn: vi.fn(), error },
     });
-    return { dispatch, lines, info, query };
+    return { dispatch, lines, info, error, query };
   };
 
   it("runs the job on the host once it is due and admitted, under a lease of its own", async () => {
@@ -284,6 +304,20 @@ describe("a native job's runner", () => {
     expect(info).toHaveBeenCalledExactlyOnceWith(
       "Native scheduled job completed.",
       expect.objectContaining({ type: RESTORES, runtime: "native", due: 3, ran: 2, acted: 1 }),
+    );
+  });
+
+  it("reports each item that failed without ending the pass, with a code only if it is a known one", async () => {
+    if (process.platform === "win32") return;
+    const { dispatch, info, error } = await setup(() => "ran 4 1 1 auth.expired-sessions=57014 a.b=ZZ123 a.c=-\n");
+    await expect(dispatch.runner.runOnce()).resolves.toMatchObject({ processed: 1 });
+    expect(info).toHaveBeenCalledOnce();
+    expect(error.mock.calls.map(([, fields]) => fields)).toEqual(
+      [
+        ["auth.expired-sessions", "57014"],
+        ["a.b", null],
+        ["a.c", null],
+      ].map(([item, errorCode]) => ({ type: RESTORES, runtime: "native", item, errorCode })),
     );
   });
 
