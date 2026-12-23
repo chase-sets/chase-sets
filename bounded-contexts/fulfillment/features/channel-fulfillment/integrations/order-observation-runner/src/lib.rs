@@ -91,7 +91,6 @@ impl From<Unplanned> for Stop {
 }
 
 /// One stored event of the record's stream with its tenant and account.
-#[derive(Debug, Clone)]
 pub struct Stored {
     pub fact: Fact,
     pub tenant: String,

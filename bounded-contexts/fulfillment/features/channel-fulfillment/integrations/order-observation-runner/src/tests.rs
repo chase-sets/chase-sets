@@ -379,9 +379,8 @@ fn a_record_over_the_payload_limit_is_split_and_read_back() {
         |history| history.last_mut().unwrap().fact.payload["partCount"] = json!(1),
         |history| history.last_mut().unwrap().fact.payload["createdAt"] = json!("x"),
         |history| {
-            let mut again = history[0].clone();
-            again.fact.version = history.len() as i64 + 1;
-            history.push(again);
+            let (version, part) = (history.len() as i64 + 1, &history[0].fact.payload);
+            history.push(stored(version, PART, part.clone()));
         },
     ];
     for change in changes {
