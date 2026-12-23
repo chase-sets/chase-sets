@@ -217,6 +217,8 @@ describe("tracking write-back coordinator fences", () => {
     expect(sent).toEqual(sends ? ["order-1"] : []);
     if (!sends) return;
 
+    // A turn that sent nothing leaves the rest to the next wake, so this never becomes a loop.
+    expect(await fixture.coordinator().coordinate(fixture.input)).toEqual({ outcome: "ok", waitingForWindow: true });
     fixture.setNow(fixture.now() + 10_500);
     expect(await fixture.coordinator().coordinate(fixture.input)).toEqual({ outcome: "ok", pollWindowSeconds: 60 });
     expect(sent).toEqual(["order-1", "order-2"]);

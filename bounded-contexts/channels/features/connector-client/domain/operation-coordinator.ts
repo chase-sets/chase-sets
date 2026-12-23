@@ -1574,12 +1574,14 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         });
       }
       const processed = new Set<string>();
-      // Without this a day's order updates would go out one per wake.
+      // Without this a day's order updates would go out one per wake. An acked update is not processed again,
+      // so each one sent brings at most one early turn, whatever the next work is waiting for.
       const waiting = async (result: CoordinatorResult): Promise<CoordinatorResult> => {
         if (!result.waitingForWindow || result.outcome !== "ok") return result;
         const sent = (await journal.read(input.connectionId)).reservations.some(
           (row) =>
             processed.has(row.reservationId) &&
+            row.phase === "acked" &&
             row.reportEnvelope?.outcomes.some(
               (item) =>
                 "operationKind" in item &&
