@@ -136,7 +136,7 @@ async function cases(width, theme, { js = true, forced = false } = {}) {
 
   await account("case_buyer");
   await visit(page, support + "?orderId=ord_two&line=ln_1&step=issue");
-  // The browser's own blue is not a brand color.
+  // The browser's own blue is not a brand color. Forced colors reset it, as they should.
   const brand = await main.evaluate((element) => {
     const sample = document.createElement("span");
     sample.style.color = "var(--color-primary)";
@@ -145,7 +145,7 @@ async function cases(width, theme, { js = true, forced = false } = {}) {
     sample.remove();
     return color;
   });
-  await expect(main.getByRole("radio", { checked: true })).toHaveCSS("accent-color", brand);
+  await expect(main.getByRole("radio", { checked: true })).toHaveCSS("accent-color", forced ? "auto" : brand);
   await check(page, "report", theme, js, forced);
   await visit(page, support + "?orderId=ord_dup");
   await expect(main.getByText("A case is already open for this order")).toBeVisible();
