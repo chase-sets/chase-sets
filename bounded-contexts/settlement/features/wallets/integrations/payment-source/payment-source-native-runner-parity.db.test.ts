@@ -1048,10 +1048,12 @@ it.skipIf(!config)(
         await move(inc);
         await ts();
         await parity();
-        expect.soft(await moved(moving)).toEqual([
+        expect(await moved(moving)).toEqual([
           "i ledger-entry-posted debit 4.00",
           "i ledger-entry-posted credit 6.00 pending",
+          "i negative-balance-entered -4.00",
           "i ledger-entry-posted credit 4.00",
+          "i negative-balance-recovered 0.00",
         ]);
         console.info("i: a wallet that moved under the command is decided again");
 
@@ -1085,11 +1087,16 @@ it.skipIf(!config)(
         // fact until they are mended: a release without its time, an id and a
         // list of another type, a time only V8 reads and a payload that is no
         // object, which stalls the incumbent as well.
-        const mend = (streamId: string, version: number, member: string, value: unknown) =>
+        const correct = (streamId: string, version: number, member: string, value: unknown) =>
           source.query(
             "UPDATE event_store_events SET payload=jsonb_set(payload,ARRAY[$3],$4::text::jsonb) WHERE stream_id=$1 AND stream_version=$2",
             [streamId, version, member, JSON.stringify(value)],
           );
+        // Applied at once, because a page that stalls spends its earlier appends' positions.
+        const mend = async (streamId: string, version: number, member: string, value: unknown) => {
+          await correct(streamId, version, member, value);
+          expect(await probe()).toMatch(/^applied /u);
+        };
         await failed("s1", { balanceCreditAmount: "1.00", failedAt: undefined });
         note("s-untimed", await probe());
         await mend(payment("s1"), 1, "failedAt", at(2));
@@ -1193,7 +1200,7 @@ it.skipIf(!config)(
         await parity();
         // The payment's buyer is corrected: a retry records it and settles the
         // deferred capture.
-        await mend(payment("q2"), 1, "buyerAccountId", "acc_buyer");
+        await correct(payment("q2"), 1, "buyerAccountId", "acc_buyer");
         const late = await size();
         note("d-late", await probe({ retry: payment("q2") }));
         note("d-late-incumbent", await retryIncumbent("q2"));
