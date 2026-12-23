@@ -1,0 +1,13 @@
+{
+  "dir": "bounded-contexts/channels/features/order-fulfillment-observations/integrations/observation-retry-runner",
+  "holds": "Binds Channels' fulfillment observation retry to the shared runner, which writes a connection's reads, orders and issues and appends each order's fulfillment facts, and reads the shared Fact.",
+  "manifest": "0000000000000000000000000000000000000000000000000000000000000000",
+  "consumers": {
+    "examples/channel_observation_retry_runner_parity.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/lib.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/observation.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/page.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/postgres.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/tests.rs": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

@@ -626,3 +626,50 @@ fn the_statements_are_the_incumbents() {
     let retention = include_str!("../../../../connector-feed/domain/retention.ts");
     assert!(retention.contains("\"order-observation\": 90 * DAY_SECONDS,"));
 }
+
+/// The decisions this crate translates. A changed one is read again before its
+/// pin is moved.
+#[test]
+fn the_decisions_are_the_incumbents() {
+    let runtime = include_str!("../../../api/runtime.ts");
+    let sweep = runtime
+        .split_once("  async function interpretConnection(")
+        .and_then(|(_, rest)| rest.split_once("  return {\n    readAcceptedReadyToShipMembership:"))
+        .unwrap()
+        .0;
+    let interpret = runtime.split_once("async function interpret(\n").unwrap().1;
+    for (name, text, pin) in [
+        (
+            "the sweep",
+            sweep,
+            "c800a2d153933288e0fc9adb7cf80576ec2e8239f4b9a9dbbc0995eac75ca653",
+        ),
+        (
+            "interpret",
+            interpret,
+            "1e59cdcd429053ed2775eaf80f1c2802f31992887f595fb82003895485e6b2b8",
+        ),
+        (
+            "contracts.ts",
+            include_str!("../../../domain/contracts.ts"),
+            "d3ab16769e6237a46e2d054e25640cadfe1b70b70a9eb537c63ea6e2d75b948d",
+        ),
+        (
+            "publish.ts",
+            include_str!("../../../api/publish.ts"),
+            "917bc5b7edf62b00409b952d6866ec807c9c6d590cfb3c59aa2e8af2a6c03756",
+        ),
+        (
+            "sale-target.ts",
+            include_str!("../../../../reconciliation/read-model/sale-target.ts"),
+            "aa1e727bd5db69a6a3c71e8c1439ceead4e96e444441015d49d5e8017c68c42f",
+        ),
+        (
+            "order-contributions.ts",
+            include_str!("../../../../connection-attention/read-model/order-contributions.ts"),
+            "2b8a23d7a45143f4defe9bfeeee5550f7ffad59019d839938caa97f63eab7dea",
+        ),
+    ] {
+        assert_eq!(super::observation::sha256(text), pin, "{name}");
+    }
+}

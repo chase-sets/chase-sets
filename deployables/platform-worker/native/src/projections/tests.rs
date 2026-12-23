@@ -2098,7 +2098,7 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
         .filter(|g| g.reaction)
         .map(|g| g.name)
         .collect();
-    assert_eq!(reactions, ["repricing-signal"]);
+    assert_eq!(reactions, ["repricing-signal", "observation-retry"]);
     let group = shared::MULTI_GROUPS.iter().find(|g| g.reaction).unwrap();
     assert!(<runner::postgres::CompetingAsks as Projection>::REACTION);
     assert!(<runner::postgres::MarketPrices as Projection>::REACTION);
@@ -2150,6 +2150,40 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
         group_fingerprint("build-1", group.members, true, Some(true), &binding)
             .unwrap()
             .contains(" handler=reaction indexing=on marketplace=")
+    );
+
+    // The other one reads its own target beside another context.
+    use chase_sets_channels_observation_retry_runner as retry;
+    let group = shared::MULTI_GROUPS
+        .iter()
+        .find(|g| g.name == "observation-retry")
+        .unwrap();
+    assert!(<retry::postgres::Sales as Projection>::REACTION);
+    assert!(<retry::postgres::Listings as Projection>::REACTION);
+    assert!(group.appends() && !group.signals && !group.indexing);
+    assert_eq!(
+        group
+            .members
+            .iter()
+            .map(|m| (m.replay.source, m.replay.checkpoint, m.order))
+            .collect::<Vec<_>>(),
+        [
+            ("inventory", retry::INVENTORY_KEY, retry::SALE_ORDER),
+            ("channels", retry::CHANNELS_KEY, retry::LISTING_ORDER)
+        ]
+    );
+    let contexts = &["INVENTORY", "CHANNELS"][..];
+    let on = signalling_config(group.name, contexts, Some("on")).unwrap();
+    assert_eq!(on.commit_wakes(), ["channels"]);
+    assert!(signalling_config(group.name, contexts, None).is_none());
+    let binding = on.multi_binding(group).unwrap();
+    assert!(
+        group_fingerprint("build-1", group.members, group.reaction, None, &binding)
+            .unwrap()
+            .contains(
+                " handler=reaction inventory=inventory_db.inventory.inventory_role@localhost:5433 \
+                 channels=channels_db.channels.channels_role@localhost:5433 "
+            )
     );
 }
 
