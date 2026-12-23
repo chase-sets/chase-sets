@@ -49,7 +49,7 @@ order converges over the kept rows.
 incumbent worker's lease `job:pricing.forecast-grading` and claims the job's row
 in `platform_scheduled_runners`, so one of the two workers runs it for each
 interval. A pass reads the policy `pricing.forecast-ledger` once, lists each goal
-version and role priced within the two longest horizons before today's UTC
+version and role priced within twice the longest horizon before today's UTC
 midnight, and gives each a transaction of its own:
 
 1. It takes the incumbent's advisory lock on the scope's day.
@@ -59,22 +59,27 @@ midnight, and gives each a transaction of its own:
 3. Otherwise it reads the scope's entries, realized sales and stock, builds the
    cohort of each horizon, Forecast Kind and model as `buildForecastCohort` does,
    and grades it as `gradeForecast` does.
-4. It appends one `pricing.forecast.graded` for each grade, replaces the scope's
-   rows of the day in `pricing_forecast_grades` and records the rules and inputs.
-   A grade whose stream exists is not recorded again.
+4. It replaces the scope's rows of the day in `pricing_forecast_grades`, records
+   the rules and inputs, and appends one `pricing.forecast.graded` for each
+   grade. A grade whose stream exists is not recorded again.
 
 It differs from the incumbent in these ways:
 
 - The facts and the cache commit together. The incumbent appends each fact by
   itself before the cache moves, and a pass that ends between the two finds its
   facts recorded at the next one. The native pass goes on from that state too.
+  If the incumbent records one between the native pass's look and its append, the
+  scope rolls back and the next pass grades it.
 - The incumbent takes the lock only while it replaces the grades.
-- An entry with a forecast that has no text `model` or no numeric
-  `medianSellDays` fails the pass before its scope writes anything, and the
-  worker logs the failed job at each interval. The incumbent leaves an entry
-  without days out of the cohort. For one without a model it can record a fact
-  and then fail on the cache. No Forecast Kind writes either. Before cutover,
-  count such entries priced within the window.
+- An entry with a forecast that has no text `model`, or a `medianSellDays` that
+  is neither a number nor absent, fails its scope before it writes anything. The
+  incumbent can record a fact for one without a model and then fail on the cache.
+  No Forecast Kind writes either. Before cutover, count such entries priced within
+  the window.
+- A scope that fails ends the pass, as it does for the incumbent, and the worker
+  logs the failed job. Scopes run in the same order at each interval, so those
+  after it are not graded until it passes. Only the native pass also fails on
+  time: a statement has 15 seconds and the pass 60.
 - A power is computed by the host's C library, and by Node for the incumbent. The
   two differ in the last bits for some inputs, so `expectedShare` and `brier`
   can too. A grade's values are not part of its stream's name, so a handover

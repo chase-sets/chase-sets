@@ -898,33 +898,30 @@ it.skipIf(!config)(
         await comeDue();
         note("w-handed-over", [await graded(native, control), await gradeNatively(), await graded()].join(" | "));
         await gradingParity();
+        // The native side now holds facts the incumbent recorded.
+        for (const table of ["pricing_forecast_grades", "pricing_forecast_grading_inputs"])
+          await onBoth("DELETE FROM " + table);
+        await passes("w-recorded-by-the-other");
         await ownSale("sale_8", "inv_lst_w08", 25);
         await age();
         await comeDue();
         note("w-handed-back", [await gradeNatively(), await graded(native, control), await graded()].join(" | "));
         await gradingParity();
 
-        // A forecast without a model or without days ends the native pass
-        // before it writes anything for the scope. The incumbent skips one
-        // without days, and records a fact for one without a model that its
-        // cache then refuses.
-        for (const [tag, forecasts] of [
-          ["w-no-model", { curve: { medianSellDays: 5 } }],
-          ["w-no-days", { curve: { model: "builder-v1" } }],
-        ] as const) {
-          const kept = await grades(native);
-          await add("lst_w20", [40], forecasts, undefined, 1, [native]);
-          await native.query("UPDATE pricing_forecast_grading_inputs SET rules_version='another'");
-          const waiting = await grades(native);
-          await comeDue();
-          note(tag, await gradeNatively());
-          expect(await grades(native)).toEqual(waiting);
-          await native.query("DELETE FROM pricing_forecast_ledger_entries WHERE listing_id='lst_w20'");
-          await native.query(
-            "UPDATE pricing_forecast_grading_inputs i SET rules_version=(SELECT rules_version FROM pricing_forecast_grades g WHERE g.goal_version=i.goal_version LIMIT 1)",
-          );
-          expect(await grades(native)).toEqual(kept);
-        }
+        // An entry whose forecast has no days joins no cohort on either side.
+        await add("lst_w20", [40], { curve: { model: "builder-v1" } });
+        await age();
+        await passes("w-no-days");
+
+        // A forecast without a model ends the native pass before it writes
+        // anything for the scope, and the scope after it is not graded. The
+        // incumbent records a fact for it that its cache then refuses.
+        await add("lst_w21", [40], { curve: { medianSellDays: 5 } }, undefined, 1, [native]);
+        await native.query("UPDATE pricing_forecast_grading_inputs SET rules_version='another'");
+        const waiting = await grades(native);
+        await comeDue();
+        note("w-no-model", await gradeNatively());
+        expect(await grades(native)).toEqual(waiting);
         console.info("w: the forecast grading");
       });
       console.info("receipts", JSON.stringify(receipts));
@@ -988,7 +985,8 @@ const RECEIPTS = [
   "w-launch-again=ran 2 2 2 | 2 | grades 11 facts 34",
   "w-recorded-already=ran 2 2 2 | 2 | grades 11 facts 34",
   "w-handed-over=1 | not due | 1",
+  "w-recorded-by-the-other=ran 2 2 2 | 2 | grades 11 facts 42",
   "w-handed-back=ran 2 2 1 | not due | 1",
+  "w-no-days=ran 2 2 1 | 1 | grades 11 facts 58",
   "w-no-model=grading refused",
-  "w-no-days=grading refused",
 ];

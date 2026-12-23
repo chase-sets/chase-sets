@@ -193,7 +193,8 @@ impl Job for ForecastGrading {
     const SCHEDULE: Schedule = Schedule {
         name: "pricing.forecast-grading",
         target: "pricing",
-        // A scope's statements each read up to 56 days of its ledger entries.
+        // A scope's statements each read its ledger entries of twice the longest
+        // horizon: 56 days, or 180 under the longest the policy allows.
         statement_seconds: NonZeroU32::new(15).unwrap(),
         idle_transaction_seconds: NonZeroU32::new(8).unwrap(),
         pass_timeout: Duration::from_secs(60),
@@ -278,17 +279,6 @@ impl Job for ForecastGrading {
         };
         execute(handler, CLEAR, &day).await?;
         for graded in &grades {
-            let stream = facts.stream(graded);
-            // The incumbent may have recorded it and stopped before the cache moved.
-            if handler.target_stream(&stream).await?.is_empty() {
-                let recorded = [Decided {
-                    kind: GRADED,
-                    payload: facts.payload(graded),
-                }];
-                handler
-                    .append_at(&system(), &stream, 0, Some(&pass.now), &recorded)
-                    .await?;
-            }
             let horizon_days = i32::try_from(graded.horizon_days).map_err(|_| Error::State)?;
             let grade = js::stringify(&graded.grade);
             let values: [&(dyn ToSql + Sync); 11] = [
@@ -316,6 +306,21 @@ impl Job for ForecastGrading {
             &pass.now,
         ];
         execute(handler, RECORD, &read).await?;
+        // The facts come last: the first takes the store's append lock until the
+        // commit.
+        for graded in &grades {
+            let stream = facts.stream(graded);
+            // The incumbent may have recorded it and stopped before the cache moved.
+            if handler.target_stream(&stream).await?.is_empty() {
+                let recorded = [Decided {
+                    kind: GRADED,
+                    payload: facts.payload(graded),
+                }];
+                handler
+                    .append_at(&system(), &stream, 0, Some(&pass.now), &recorded)
+                    .await?;
+            }
+        }
         Ok(true)
     }
 }

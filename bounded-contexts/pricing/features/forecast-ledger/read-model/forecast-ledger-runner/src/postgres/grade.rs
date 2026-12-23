@@ -78,6 +78,7 @@ impl Rules {
 pub(crate) struct Forecast {
     pub kind: String,
     pub model: String,
+    /// Zero when none was recorded, which joins no cohort.
     pub days: f64,
 }
 
@@ -91,14 +92,17 @@ pub(crate) struct Entry {
     pub forecasts: Vec<Forecast>,
 }
 
-/// The ledger's forecasts of one entry. None for one without a model or a
-/// number of days, which every writer records.
+/// The ledger's forecasts of one entry. None for one without a model or with
+/// days that are no number, which no writer records.
 pub(crate) fn forecasts(stored: &Value) -> Option<Vec<Forecast>> {
     let read = |(kind, forecast): (&String, &Value)| {
         Some(Forecast {
             kind: kind.clone(),
             model: forecast.get("model")?.as_str()?.to_owned(),
-            days: forecast.get("medianSellDays")?.as_f64()?,
+            days: match forecast.get("medianSellDays") {
+                None | Some(Value::Null) => 0.0,
+                Some(days) => days.as_f64()?,
+            },
         })
     };
     stored.as_object()?.iter().map(read).collect()

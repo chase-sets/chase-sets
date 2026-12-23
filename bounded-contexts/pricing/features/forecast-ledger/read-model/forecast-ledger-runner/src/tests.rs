@@ -576,7 +576,7 @@ mod grading {
     }
 
     #[test]
-    fn a_forecast_needs_its_model_and_its_days() {
+    fn a_forecast_needs_its_model_and_may_lack_its_days() {
         assert_eq!(forecasts(&json!({})), Some(Vec::new()));
         assert_eq!(
             forecasts(&json!({ "curve": { "medianSellDays": 10, "model": "m", "more": 1 } })),
@@ -586,6 +586,12 @@ mod grading {
                 days: 10.0,
             }])
         );
+        for no_days in [
+            json!({ "curve": { "model": "m" } }),
+            json!({ "curve": { "medianSellDays": null, "model": "m" } }),
+        ] {
+            assert_eq!(forecasts(&no_days).unwrap()[0].days, 0.0, "{no_days}");
+        }
         for refused in [
             json!(null),
             json!([]),
@@ -594,7 +600,6 @@ mod grading {
             json!({ "curve": { "medianSellDays": 10 } }),
             json!({ "curve": { "medianSellDays": 10, "model": 1 } }),
             json!({ "curve": { "medianSellDays": "10", "model": "m" } }),
-            json!({ "curve": { "model": "m" } }),
         ] {
             assert_eq!(forecasts(&refused), None, "{refused}");
         }
