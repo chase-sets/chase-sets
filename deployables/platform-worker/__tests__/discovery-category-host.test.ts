@@ -833,10 +833,14 @@ describe("Discovery category host configuration", () => {
       const { subscriptionRunners, ...rest } = group as Record<string, unknown> & { subscriptionRunners: object[] };
       const flipped = { ...subscriptionRunners[0], inlineApply: runner.inlineApply !== true };
       expect(() => dispatch({ ...rest, subscriptionRunners: [flipped] } as never), name).toThrow("binding refused");
-      // So is every event the TypeScript subscription reads without a handler: one more is refused.
+      // So is every event the TypeScript subscription reads without a handler: one more or one fewer is refused.
       const { handlers } = subscriptionRunners[0] as { handlers: Record<string, unknown> };
       const lost = { ...subscriptionRunners[0], handlers: Object.fromEntries(Object.entries(handlers).slice(1)) };
       expect(() => dispatch({ ...rest, subscriptionRunners: [lost] } as never), name).toThrow("handback");
+      for (const type of runner.eventTypes.filter((type) => !handled.includes(type))) {
+        const gained = { ...subscriptionRunners[0], handlers: { ...handlers, [type]: async () => {} } };
+        expect(() => dispatch({ ...rest, subscriptionRunners: [gained] } as never), type).toThrow("handback");
+      }
     }
     expect(inline).toEqual(["cart"]);
     expect(unhandled).toEqual(["item-detail"]);
