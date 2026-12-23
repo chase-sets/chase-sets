@@ -324,6 +324,52 @@ describe("release health flake digest", () => {
     expect(digest.collection.sources["actions-current"].shards).toHaveLength(2);
   });
 
+  it.each([
+    ["accepts a union above GitHub's saturated run count", 2_500, 2_700, "complete"],
+    ["refuses a union below the saturated run count", 2_500, 2_400, "unknown"],
+    ["still requires an exact match below saturation", 2_499, 2_700, "unknown"],
+  ])("%s", async (_name, reportedTotal, actualTotal, status) => {
+    const current = buildDigestWindows(CHECKED_AT, 7).current;
+    const span = Date.parse(current.end) - Date.parse(current.start);
+    const runs = Array.from({ length: actualTotal }, (_, index) =>
+      run(
+        index + 1,
+        1,
+        "success",
+        "Platform PR",
+        new Date(Date.parse(current.start) + Math.floor((span * (index + 0.5)) / actualTotal)).toISOString(),
+      ),
+    );
+    const fetchImpl = async (input) => {
+      const url = new URL(input);
+      if (url.pathname === "/search/issues")
+        return jsonResponse({ total_count: 0, incomplete_results: false, items: [] });
+      if (url.pathname.endsWith("/actions/artifacts")) return jsonResponse({ total_count: 0, artifacts: [] });
+      const [start, end] = url.searchParams.get("created").split("..").map(Date.parse);
+      if (end <= Date.parse(current.start)) return jsonResponse({ total_count: 0, workflow_runs: [] });
+      const inRange = runs.filter(({ created_at: at }) => Date.parse(at) >= start && Date.parse(at) <= end);
+      if (inRange.length > 1_000) {
+        const wholeWindow = inRange.length === actualTotal;
+        return jsonResponse({
+          total_count: wholeWindow ? reportedTotal : inRange.length,
+          workflow_runs: inRange.slice(0, 100),
+        });
+      }
+      return pagedRuns(url, inRange);
+    };
+    const digest = await collectReleaseHealthFlakeDigest(collectorOptions(fetchImpl));
+    expect(digest.collection.status, JSON.stringify(digest.collection.reasons)).toBe(status);
+    if (status === "complete") {
+      expect(digest.collection.sources["actions-current"]).toMatchObject({
+        reportedTotal: actualTotal,
+        uniqueCollectedCount: actualTotal,
+        countSaturated: true,
+      });
+    } else {
+      expect(digest.collection.reasons).toEqual([`actions-current:moving-snapshot:${actualTotal}/${reportedTotal}`]);
+    }
+  });
+
   it("accepts a run created inside the window that finishes after the window ends", async () => {
     const digest = await collectReleaseHealthFlakeDigest(
       collectorOptions(

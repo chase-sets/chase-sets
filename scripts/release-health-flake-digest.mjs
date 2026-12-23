@@ -30,6 +30,8 @@ const CANONICAL_ISSUE_TITLE = "CI flake digest aggregate signal";
 const LEGACY_CANONICAL_TITLE = "CI flake digest breach: 2026-08-17 to 2026-08-24";
 const LEGACY_CANONICAL_BODY_SHA256 = "e989dc35c239232f5238c93f386ba725932d54d014cea52d9420b04a8b6135ab";
 const ACTIONS_RESULT_CAP = 1_000;
+// GitHub stops counting workflow runs here, so this total is a lower bound rather than an exact count.
+const ACTIONS_COUNT_SATURATION = 2_500;
 const PAGE_SIZE = 100;
 const MAX_SHARD_DEPTH = 32;
 // Spec telemetry is advisory. These bounds keep it inside the digest job's time and API quota.
@@ -585,10 +587,17 @@ async function collectActionsShard(options, window, depth) {
     if (movedSample) {
       return unknownSource(`moving-snapshot-sample:${movedSample.id}`, authority, merged.values);
     }
-    if (merged.values.length !== reportedTotal) {
+    const saturated = reportedTotal === ACTIONS_COUNT_SATURATION;
+    if (saturated ? merged.values.length < reportedTotal : merged.values.length !== reportedTotal) {
       return unknownSource(`moving-snapshot:${merged.values.length}/${reportedTotal}`, authority, merged.values);
     }
-    return { status: "complete", reasons: [], values: merged.values, authority };
+    // Every leaf shard reconciled with its own exact total, so their union is the exact total here.
+    return {
+      status: "complete",
+      reasons: [],
+      values: merged.values,
+      authority: saturated ? { ...authority, reportedTotal: merged.values.length, countSaturated: true } : authority,
+    };
   }
   return collectActionsLeaf(options, window, first, reportedTotal);
 }
