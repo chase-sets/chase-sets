@@ -2833,6 +2833,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
     use chase_sets_pricing_market_rollups_runner::postgres as market_rollups;
+    use chase_sets_pricing_repricing_signal_runner::postgres as repricing;
     use chase_sets_projection_runner::postgres::job::Job;
     use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
     assert!(jobs::registry_valid());
@@ -2881,6 +2882,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <market_rollups::MarketRollups as Job>::SCHEDULE.name,
                 "pricing.market-rollups-closer.run"
+            ),
+            (
+                <repricing::DriftSweep as Job>::SCHEDULE.name,
+                "pricing.repricing-drift-sweep.run"
             ),
         ]
     );

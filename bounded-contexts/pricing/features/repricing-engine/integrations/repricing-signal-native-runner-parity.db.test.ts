@@ -27,11 +27,15 @@ import {
 } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import type { JsonObject } from "@chase-sets/primitives/json";
-import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
+import {
+  createPostgresPlatformControlPlane,
+  platformControlPlaneSchemaSql,
+} from "@chase-sets/platform-runtime/control-plane";
 import { createProjectionGroupWorkerRunner } from "@chase-sets/platform-runtime/worker";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import { module as pricingModule } from "../../../index";
+import { createPricingMaintenanceRunners } from "../../../support/runtime-support/worker-jobs";
 import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE } from "../domain/policy";
 
 const name = "pricing_repricing_signal_runner_parity";
@@ -39,6 +43,8 @@ const projection = "pricing-repricing-evaluation-reaction";
 const keys = [projection + ":marketplace:v1", projection + ":pricing:v1"] as const;
 const leaseName = "projection-group:pricing." + projection;
 const channel = "durable_job_events";
+const sweep = "pricing.repricing-drift-sweep";
+const sweepIntervalMs = 300_000;
 const roles = [
   "signal_marketplace_settler",
   "signal_pricing_reader",
@@ -166,7 +172,8 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // The requests that reserve a product's freeze have their terminals in Marketplace.
   await marketplace.query(`GRANT SELECT ON event_configuration_store_identity TO signal_marketplace_settler;
         GRANT SELECT,UPDATE ON event_request_terminals TO signal_marketplace_settler`);
-  await native.query(`GRANT SELECT ON pricing_market_listing_inputs,platform_policy_documents TO signal_target_writer;
+  await native.query(`GRANT SELECT ON pricing_market_listing_inputs,platform_policy_documents,pricing_repricing_policies,pricing_repricing_policy_assignments TO signal_target_writer;
+        GRANT SELECT,INSERT,UPDATE ON pricing_repricing_daily_sweep_cursor TO signal_target_writer;
         GRANT SELECT,INSERT,UPDATE ON pricing_repricing_product_round_cooldowns TO signal_target_writer;
         GRANT SELECT,INSERT ON pricing_repricing_evaluation_jobs,pricing_repricing_evaluation_job_events TO signal_target_writer;
         GRANT SELECT,UPDATE ON event_owner_stream_reservations TO signal_target_writer;
@@ -174,21 +181,33 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_cascade_progress TO signal_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_poison_events,event_projection_blocked_streams TO signal_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO signal_target_writer`);
-  await control.query(
-    "GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO signal_lease_writer",
-  );
+  await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO signal_lease_writer;
+        GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO signal_lease_writer`);
   return { marketplace, otherMarketplace, pricing, native, control, inc, otherControl, passwords };
 }
 
 type Sources = { marketplace: PgTransactionalPool; pricing: PgTransactionalPool };
-// The worker builds both reactions from Pricing's manifest and its engine. Each
-// call has services of its own, as the engine keeps a policy for up to a second.
-function incumbent(target: PgTransactionalPool, sources: Sources) {
-  const services = pricingModule.createServices(createProjectionAwarePool(target), {
+// Each call has services of its own, as the engine keeps a policy for up to a second.
+const engine = (target: PgTransactionalPool, sources: Sources) =>
+  pricingModule.createServices(createProjectionAwarePool(target), {
     commercialTermsResolver: createNoopCommercialTermsResolver(),
     channelConnectionIdentityReader: { resolve: async () => null },
     pricingPredicateConsumerPool: sources.marketplace,
   });
+/** The worker's own scheduled runner of the daily sweep, over this target and control plane. */
+function incumbentSweep(target: PgTransactionalPool, control: PgTransactionalPool, sources: Sources) {
+  const runners = createPricingMaintenanceRunners({
+    services: { pricing: engine(target, sources) },
+    config: { marketRollupsCloserIntervalMs: sweepIntervalMs },
+    controlPlane: createPostgresPlatformControlPlane(control),
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+  } as never).filter((runner) => runner.name === sweep);
+  expect(runners.map(({ kind, leaseName }) => ({ kind, leaseName }))).toEqual([{ kind: "job", leaseName: undefined }]);
+  return runners[0]!;
+}
+// The worker builds both reactions from Pricing's manifest and its engine.
+function incumbent(target: PgTransactionalPool, sources: Sources) {
+  const services = engine(target, sources);
   const matches = pricingModule.buildSubscriptions!(services).filter((s) => s.projectionName === projection);
   expect(matches.map((s) => [s.sourceContextName, s.handlerKind])).toEqual([
     ["marketplace", "reaction"],
@@ -224,10 +243,15 @@ function incumbent(target: PgTransactionalPool, sources: Sources) {
   return group!;
 }
 
-async function leased<T>(control: PgQueryable, owner: string, work: (context: ProjectionRunContext) => Promise<T>) {
+async function leased<T>(
+  control: PgQueryable,
+  owner: string,
+  work: (context: ProjectionRunContext) => Promise<T>,
+  lease = leaseName,
+) {
   const result = await tryRunWithRenewedLease(
     createPostgresWorkerLeasePort(control),
-    { leaseName, ownerId: owner, ttlMs: 20000, renewIntervalMs: 1500 },
+    { leaseName: lease, ownerId: owner, ttlMs: 20000, renewIntervalMs: 1500 },
     work,
   );
   if (!result.acquired) throw new Error("incumbent could not acquire the repricing signal lease");
@@ -245,11 +269,16 @@ async function checkpoints(db: PgQueryable) {
 const all = async (db: PgQueryable, sql: string) => (await db.query<Record<string, unknown>>(sql)).rows;
 // Every column of the queued jobs and what their stores told of them. The times
 // are the writer's own: a job has one, its event the same, and both are recent.
+// A daily job carries the time its pass began, which is a little before it.
+const passTime = "payload#>>'{trigger,occurredAt}'";
+const timeless = `CASE WHEN payload#>>'{trigger,kind}'='daily-drift-sweep' THEN jsonb_set(payload,'{trigger,occurredAt}',
+        to_jsonb(${passTime}~'^[0-9-]{10}T[0-9:]{8}[.][0-9]{3}Z$'
+          AND (${passTime})::timestamptz BETWEEN created_at-interval '1 minute' AND created_at+interval '1 millisecond')) ELSE payload END`;
 async function jobs(db: PgQueryable) {
   return {
     jobs: await all(
       db,
-      `SELECT (to_jsonb(j)-'created_at'-'updated_at'-'next_eligible_at')::text AS job,created_at=updated_at AS one_time,
+      `SELECT (to_jsonb(j)-'created_at'-'updated_at'-'next_eligible_at'-'payload')::text AS job,(${timeless})::text AS payload,created_at=updated_at AS one_time,
         next_eligible_at=created_at AS eligible,created_at BETWEEN now()-interval '10 minutes' AND now() AS recent
         FROM pricing_repricing_evaluation_jobs j ORDER BY job_id`,
     ),
@@ -331,7 +360,7 @@ async function generation(db: PgQueryable) {
   ).rows[0];
 }
 
-type ProbeInput = { step?: "recover" | "rebuild"; retry?: string; checkpoint?: string };
+type ProbeInput = { step?: "recover" | "rebuild"; retry?: string; checkpoint?: string; sweep?: number };
 
 async function withProbe(
   config: NonNullable<ReturnType<typeof configuration>>,
@@ -930,6 +959,139 @@ it.skipIf(!config)(
         expect(await generation(inc)).toEqual(unfinished);
         await parity();
         console.info("h: a reset with a blocked stream leaves both rebuilds unfinished");
+
+        // The daily drift sweep: a job on a schedule, over the same tables.
+        const onBoth = async (sql: string, values: readonly unknown[] = []) => {
+          for (const db of [native, inc]) await db.query(sql, values);
+        };
+        const swept = async (db = inc, c = otherControl, sources = theirs) => {
+          const run = () => incumbentSweep(db, c, sources).runOnce({} as never);
+          return `processed ${(await leased(c, "sweep-incumbent", run, "job:" + sweep)).processed}`;
+        };
+        const place = async (db: PgQueryable) =>
+          JSON.stringify(
+            await all(
+              db,
+              `SELECT sweep_name,(now() AT TIME ZONE 'UTC')::date-sweep_day AS ago,after_catalog_item_id AS item,after_product_id AS product,completed
+                FROM pricing_repricing_daily_sweep_cursor`,
+            ),
+          );
+        const schedules = (db: PgQueryable) =>
+          all(
+            db,
+            `SELECT runner_name,interval_ms,next_run_at-last_started_at=interval_ms*interval '1 millisecond' AS on_interval,
+              last_completed_at>=last_started_at AS completed FROM platform_scheduled_runners ORDER BY 1`,
+          );
+        const sweepParity = async () => {
+          await parity();
+          expect(await place(native)).toBe(await place(inc));
+          expect(await schedules(control)).toEqual(await schedules(otherControl));
+        };
+        const comeDue = async () => {
+          for (const c of [control, otherControl])
+            await c.query("UPDATE platform_scheduled_runners SET next_run_at=now()");
+        };
+        const sweeps = async (tag: string) => {
+          await comeDue();
+          await drain();
+          const receipt = [await probe({ sweep: sweepIntervalMs })];
+          const nativeTold = await drain();
+          receipt.push(await swept());
+          expect(nativeTold).toEqual(await drain());
+          note(tag, [...receipt, await place(native)].join(" | "));
+          await sweepParity();
+        };
+        // As if the last sweep ran the day before and its jobs were cleared since.
+        const newDay = async () => {
+          await onBoth("UPDATE pricing_repricing_daily_sweep_cursor SET sweep_day=sweep_day-1");
+          for (const table of ["pricing_repricing_evaluation_job_events", "pricing_repricing_evaluation_jobs"])
+            await onBoth(`DELETE FROM ${table} WHERE job_id LIKE 'repricing-evaluation:daily-%'`);
+        };
+        const drifting = (
+          label: string,
+          { listing = label, seller = "acc_drift", status = "active", pause = null as string | null } = {},
+        ) =>
+          onBoth(
+            `INSERT INTO pricing_market_listing_inputs (listing_id,seller_account_id,catalog_catalog_item_id,product_id,price_amount,quantity_cap,status,pause_reason,updated_at)
+              VALUES ($1,$2,$3,$4,10,1,$5,$6,'2026-12-01Z')`,
+            ["lst_" + listing, seller, "cat_" + label, "prod_" + label, status, pause],
+          );
+        const assigns = (seller: string, status: string) =>
+          onBoth(
+            `INSERT INTO pricing_repricing_policies (policy_id,seller_account_id,name,status,scope_kind,rules,max_changes_per_day,created_at,updated_at)
+              VALUES ('rpp_'||$1::text,$1,'fixture',$2,'all-listings','{}',5,'2026-12-01Z','2026-12-01Z')`,
+            [seller, status],
+          );
+
+        const contended = async () => note("w-contended", await probe({ sweep: sweepIntervalMs }));
+        await leased(control, "another-worker", contended, "job:" + sweep);
+        await drifting("w1");
+        await sweeps("w-unassigned");
+        note("w-waits", [await probe({ sweep: sweepIntervalMs }), await swept()].join(" | "));
+        await assigns("acc_drift", "active");
+        await assigns("acc_quiet", "paused");
+        await sweeps("w-day-done");
+
+        // Each product once, whatever its number of listings; a round that
+        // waits and a job stored already queue nothing.
+        await drifting("w1", { listing: "w1b" });
+        await drifting("w2", { status: "paused", pause: "policy-input-missing" });
+        await drifting("w3", { status: "paused", pause: "seller-paused" });
+        await drifting("w4", { status: "withdrawn" });
+        await drifting("w5", { seller: "acc_quiet" });
+        for (const label of ["w6", "w7", "w8", "w9"]) await drifting(label);
+        await round("w6", "2999-01-01Z");
+        await round("w7", "2026-12-01Z", "2999-01-01Z");
+        await round("w8", "2026-12-01Z", "2026-12-01Z");
+        await newDay();
+        await onBoth(
+          `INSERT INTO pricing_repricing_evaluation_jobs (job_id,job_kind,status,payload,progress,event_context,created_at,updated_at)
+            SELECT 'repricing-evaluation:daily-drift-sweep:'||(now() AT TIME ZONE 'UTC')::date||':cat_w9:prod_w9','repricing-evaluation','queued','{}','{}','{}',now(),now()`,
+        );
+        await sweeps("w-new-day");
+        await sweeps("w-same-day");
+
+        // Behind a stored place of this day, and from the start when it names
+        // no product or is another day's.
+        const left = (ago: number, item: string | null, product: string | null) =>
+          onBoth(
+            `UPDATE pricing_repricing_daily_sweep_cursor SET sweep_day=(now() AT TIME ZONE 'UTC')::date-$1::int,after_catalog_item_id=$2,after_product_id=$3,completed=false`,
+            [ago, item, product],
+          );
+        await newDay();
+        await left(0, "cat_w7", "prod_w7");
+        await sweeps("w-behind");
+        await newDay();
+        await left(0, "cat_w7", null);
+        await sweeps("w-half-named");
+        await newDay();
+        await left(1, "cat_w7", "prod_w7");
+        await sweeps("w-another-day");
+
+        // A pass that uses up its time keeps its place, and the next serves the
+        // rest of the day. The incumbent has no such limit.
+        await newDay();
+        await native.query(`CREATE FUNCTION slow_job() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(11); RETURN NEW; END';
+          CREATE TRIGGER slow_job BEFORE INSERT ON pricing_repricing_evaluation_jobs FOR EACH ROW EXECUTE FUNCTION slow_job()`);
+        await comeDue();
+        note("w-cut-short", [await probe({ sweep: sweepIntervalMs }), await place(native)].join(" | "));
+        await native.query("DROP TRIGGER slow_job ON pricing_repricing_evaluation_jobs; DROP FUNCTION slow_job()");
+        await comeDue();
+        note("w-the-rest", [await probe({ sweep: sweepIntervalMs }), await swept(), await place(native)].join(" | "));
+        await sweepParity();
+
+        // Both workers know the job during a handover, and one runs each interval.
+        await newDay();
+        await comeDue();
+        note("w-native", await probe({ sweep: sweepIntervalMs }));
+        note("w-incumbent-waits", await swept(native, control, ours));
+        await newDay();
+        await comeDue();
+        note("w-incumbent", await swept(native, control, ours));
+        note("w-native-waits", await probe({ sweep: sweepIntervalMs }));
+        await swept();
+        await sweepParity();
+        console.info("w: the daily drift sweep");
       });
       console.info("receipts", JSON.stringify(receipts));
       expect(receipts).toEqual(RECEIPTS);
