@@ -29,6 +29,8 @@ describe("planCensus", () => {
     expect(planCensus(["order-page"], undefined).sources).toEqual(["ordering"]);
     expect(planCensus(["listing-supply"], undefined).sources).toEqual(["marketplace", "catalog", "ordering"]);
     expect(planCensus(["fulfill-account"], undefined)).toMatchObject({ target: "fulfillment", sources: ["identity"] });
+    // A reaction that appends nothing.
+    expect(planCensus(["evidence-erasure"], undefined)).toMatchObject({ target: "channels", sources: ["identity"] });
   });
 
   it("refuses unregistered, repeated, empty and oversized group lists", () => {

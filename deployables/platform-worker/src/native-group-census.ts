@@ -67,6 +67,9 @@ export type CensusPlan = Readonly<{
   indexing: boolean | undefined;
 }>;
 
+/** Reactions that write rows and append no events, so they fold no stream of their target. */
+const ROWS_ONLY: readonly NativeSharedGroupName[] = ["evidence-erasure", "repricing-signal"];
+
 /** The groups in order: registered, distinct, one target context, and the indexing decision only where read. */
 export function planCensus(names: readonly string[], indexing: string | undefined): CensusPlan {
   if (names.length === 0 || names.length > 32) throw new Error("Name between 1 and 32 groups.");
@@ -82,7 +85,7 @@ export function planCensus(names: readonly string[], indexing: string | undefine
   const sources = [
     ...new Set([
       ...groups.flatMap((name) => sharedGroupSources(name)),
-      ...(groups.some((name) => sharedGroupAppends(name)) ? [target] : []),
+      ...(groups.some((name) => sharedGroupAppends(name) && !ROWS_ONLY.includes(name)) ? [target] : []),
     ]),
   ];
   const reads = groups.some((name) => sharedGroupReadsIndexing(name));
