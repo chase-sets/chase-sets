@@ -663,7 +663,13 @@ describe("render platform Helm values", () => {
       ],
     });
     expect(stagingAutoscaling.minReplicaCount).toBe(1);
-    expect(stagingAutoscaling.maxReplicaCount).toBe(4);
+    expect(stagingAutoscaling.maxReplicaCount).toBe(2);
+    expect(stagingValues.components["platform-worker"].resources).toEqual({
+      requests: { cpu: "200m", memory: "768Mi" },
+      limits: { cpu: "1", memory: "2Gi" },
+    });
+    expect(stagingValues.components["platform-worker"].nodeSelector).toEqual({ "chase-sets.com/pool": "runtime-xl" });
+    expect(baselineValues.components["platform-worker"]).not.toHaveProperty("nodeSelector");
     expect(stagingAutoscaling.pollingInterval).toBe(15);
     expect(stagingAutoscaling.cooldownPeriod).toBe(300);
     expect(stagingAutoscaling.triggers[0]).toEqual({

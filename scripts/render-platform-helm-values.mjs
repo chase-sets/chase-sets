@@ -163,7 +163,8 @@ export const doksStagingWorkerAutoscaling = {
   // shared work-signal database are intentionally not part of the estate.
   enabled: false,
   minReplicaCount: 1,
-  maxReplicaCount: 4,
+  // Two is what fits: see doksStagingWorkerResources.
+  maxReplicaCount: 2,
   pollingInterval: 15,
   cooldownPeriod: 300,
   triggers: [
@@ -399,6 +400,26 @@ export const doksStagingApiOverrides = {
   },
   rollout: rolloutValues(true, true, "/health/ready"),
 };
+
+// Staging workers had no request, so KEDA's extra pods landed on the small node
+// and were evicted there mid-run, one of them while using 558Mi. A worker with
+// no limit was measured at 1168Mi, so the limit is 2Gi rather than production's
+// 1Gi.
+//
+// The request stays under that peak on purpose. A larger one could leave a
+// rollout's third API pod with nowhere to schedule, and the API pods used about
+// 500Mi of the 1536Mi each requests, which left the node about 1.5Gi spare with
+// two workers at that peak. Both workers growing towards 2Gi would use that up.
+//
+// Both workers belong on the larger node (6414Mi allocatable, about 1714Mi
+// requested by the rest of the estate). Two of them (1536Mi) and both API pods
+// (3072Mi) fit there, and a rollout's third API pod (1536Mi) then always has room
+// on one node or the other. A third worker could leave a release waiting on it.
+const doksStagingWorkerResources = {
+  requests: { cpu: "200m", memory: "768Mi" },
+  limits: { cpu: "1", memory: "2Gi" },
+};
+const doksStagingWorkerNodeSelector = { "chase-sets.com/pool": "runtime-xl" };
 
 export function platformHelmFullname(options = {}) {
   const fullnameOverride = options.fullnameOverride ?? "";
@@ -664,6 +685,8 @@ export function buildPlatformHelmStagingValues(options = {}) {
       },
       "platform-worker": {
         autoscaling: doksStagingWorkerScalerAutoscaling,
+        resources: doksStagingWorkerResources,
+        nodeSelector: doksStagingWorkerNodeSelector,
         terminationGracePeriodSeconds: doksWorkerTerminationGracePeriodSeconds,
         // Helm replaces lists, so the overlay carries the whole worker env with the scaler value.
         env: stagingApiValues.components["platform-worker"].env,
@@ -859,8 +882,8 @@ export function renderPlatformHelmStagingValues() {
     "  platform-worker:\n",
     [
       "  platform-worker:",
-      "    # Keep one warm worker for health and deploy continuity; KEDA adds up to four pods when eligible wake intents accumulate.",
-      "    # The cap preserves the staging database connection budget while covering representative wake and import bursts.",
+      "    # Keep one warm worker for health and deploy continuity; KEDA adds a second when eligible wake intents accumulate.",
+      "    # Two is what the larger node holds beside both API pods; a worker without room there is evicted mid-run.",
     ].join("\n") + "\n",
   );
 }

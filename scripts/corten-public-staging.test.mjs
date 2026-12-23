@@ -47,7 +47,8 @@ describe("Corten public staging, first slice", () => {
       // Then for retiring admin-web: the base values no longer carry the admin-web component.
       // Then for the upload routes' own Ingress entries (#13285).
       // Then for giving the bootstrap Jobs the worker's marketplace indexing decision.
-      "values.yaml": "60d55ba912bb54822118a02bd42864f83838cc1c6937c745842404fec6421c1e",
+      // Then for lowering the disabled worker autoscaler's maximum to staging's two workers.
+      "values.yaml": "62e7ee3628b894d3e3e65885fcbe9678ede8632802065e036b6f4798a622e07b",
       // Then for retiring admin-web: production keeps no admin-web resources and disables it.
       // Then for retiring public-web: production keeps no public-web resources and disables it.
       // Then for removing public-web from the base values: production no longer needs to disable it.
