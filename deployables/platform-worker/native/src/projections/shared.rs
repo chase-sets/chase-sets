@@ -945,7 +945,7 @@ multi_groups! {
         sources: [marketplace, pricing],
         reaction: CompetingAsks,
         members: [(ASKS, ASK_ORDER, &[]), (PRICES, PRICE_ORDER, &[])];
-    "observation-retry" => chase_sets_channels_observation_retry_runner,
+    "observe-retry" => chase_sets_channels_observation_retry_runner,
         sources: [inventory, channels],
         reaction: Sales,
         members: [(SALES, SALE_ORDER, &[]), (LISTINGS, LISTING_ORDER, &[])];

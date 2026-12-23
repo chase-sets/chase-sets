@@ -2098,7 +2098,7 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
         .filter(|g| g.reaction)
         .map(|g| g.name)
         .collect();
-    assert_eq!(reactions, ["repricing-signal", "observation-retry"]);
+    assert_eq!(reactions, ["repricing-signal", "observe-retry"]);
     let group = shared::MULTI_GROUPS.iter().find(|g| g.reaction).unwrap();
     assert!(<runner::postgres::CompetingAsks as Projection>::REACTION);
     assert!(<runner::postgres::MarketPrices as Projection>::REACTION);
@@ -2156,7 +2156,7 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
     use chase_sets_channels_observation_retry_runner as retry;
     let group = shared::MULTI_GROUPS
         .iter()
-        .find(|g| g.name == "observation-retry")
+        .find(|g| g.name == "observe-retry")
         .unwrap();
     assert!(<retry::postgres::Sales as Projection>::REACTION);
     assert!(<retry::postgres::Listings as Projection>::REACTION);

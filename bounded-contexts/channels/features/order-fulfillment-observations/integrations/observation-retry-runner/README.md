@@ -12,7 +12,7 @@ Channels subscription (`channels.channel-listing.desired-state-changed` and
 runner's `run_group_fenced`, `recover_group_fenced` and `retry_group_fenced`. Its
 settings are checked against the worker graph and `context.json`, and the
 incumbent's statements and decisions are pinned. The native host registers the
-group as `observation-retry`, off unless a worker selects it, and serves it only
+group as `observe-retry`, off unless a worker selects it, and serves it only
 with the commit wake decision for Channels. This crate has no grant, readiness,
 session or serving change.
 

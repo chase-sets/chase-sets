@@ -1159,7 +1159,7 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     reaction: true,
   }),
   // A reaction: a recorded sale or a changed listing has a connection's unsettled order reads tried again.
-  "observation-retry": Object.freeze({
+  "observe-retry": Object.freeze({
     targetContextName: "channels",
     projectionName: "channel-fulfillment-observation-retry",
     sourceContextNames: Object.freeze(["inventory", "channels"] as const),
