@@ -30,7 +30,10 @@ pub const READY: &str = "ordering.order.ready-for-fulfillment-recorded";
 /// The manifest subscription's order, which the event page binds.
 pub const EVENT_TYPES: [&str; 4] = [CREATED, PENDING_PAYMENT, CANCELLED, READY];
 /// The group's `ownedTables`. Its reset is replay-only.
-pub const OWNED_TABLES: &[&str] = &["fulfillment_order_sources", "fulfillment_order_source_lines"];
+pub const OWNED_TABLES: &[&str] = &[
+    "fulfillment_order_sources",
+    "fulfillment_order_source_lines",
+];
 
 pub const REPLAY: Replay = Replay {
     subscription: SUBSCRIPTION,
@@ -80,8 +83,7 @@ pub const CREATED_SQL: &str = r#"INSERT INTO fulfillment_order_sources (
            updated_at = EXCLUDED.updated_at,
            cancelled_at = EXCLUDED.cancelled_at"#;
 /// A creation replaces the order's lines.
-pub const DELETE_LINES_SQL: &str =
-    "DELETE FROM fulfillment_order_source_lines WHERE order_id = $1";
+pub const DELETE_LINES_SQL: &str = "DELETE FROM fulfillment_order_source_lines WHERE order_id = $1";
 /// One line of a created order.
 pub const LINE_SQL: &str = r#"INSERT INTO fulfillment_order_source_lines (
              order_id,
@@ -242,10 +244,7 @@ pub fn plan(row: &Fact) -> Result<Option<Planned<'_>>, Stop> {
                 reason: data.get("reason").unwrap_or(&Value::Null),
                 origin: Origin::OrderCancelled,
             };
-            (
-                update(CANCELLED_SQL, at)?,
-                Some(Signal::Cancelled(cancel)),
-            )
+            (update(CANCELLED_SQL, at)?, Some(Signal::Cancelled(cancel)))
         }
         _ => {
             let at = data.get("readyForFulfillmentAt");

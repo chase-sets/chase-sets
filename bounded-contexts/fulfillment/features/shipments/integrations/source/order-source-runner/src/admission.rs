@@ -45,7 +45,11 @@ impl Admissions {
             (RESERVED, None | Some(Phase::Released)) if !repeated && open => Some(Phase::Reserved),
             (REJECTED, _) if !repeated => None,
             (COMMITTED | RELEASED, Some(phase)) => {
-                if self.active.as_ref().is_none_or(|(_, active)| *active != identity) {
+                if self
+                    .active
+                    .as_ref()
+                    .is_none_or(|(_, active)| *active != identity)
+                {
                     return None;
                 }
                 let aborted = data.get("reason").and_then(Value::as_str) == Some("aborted");

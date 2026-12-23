@@ -116,10 +116,7 @@ fn verification(stored: Option<&Value>) -> Result<Value, Stop> {
     let mut out = Map::new();
     let mut put = |name: &str, value: Value| out.insert(name.to_owned(), value);
     put("status", status.into());
-    put(
-        "source",
-        optional(of("source")).unwrap_or("unknown").into(),
-    );
+    put("source", optional(of("source")).unwrap_or("unknown").into());
     put(
         "checkedAt",
         optional(of("checkedAt"))

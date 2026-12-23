@@ -286,9 +286,7 @@ fn check_line(line: &Value) -> Result<(), Stop> {
     }
     for name in ["orderLineId", "catalogItemId", "productId", "itemTitle"] {
         let stored = given(name).and_then(Value::as_str).map(js::trim);
-        stored
-            .filter(|text| !text.is_empty())
-            .ok_or(Stop::Poison)?;
+        stored.filter(|text| !text.is_empty()).ok_or(Stop::Poison)?;
     }
     if ["itemSubtitle", "productSummary"]
         .iter()

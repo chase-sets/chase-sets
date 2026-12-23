@@ -210,9 +210,7 @@ async fn one_tenant(
     let read = history.last().map_or(0, |event| event.version);
     let statement = handler.prepare(FOREIGN).await?;
     let tenant = &context.audit.tenant_id;
-    let rows = handler
-        .query(&statement, &[&stream, &read, tenant])
-        .await?;
+    let rows = handler.query(&statement, &[&stream, &read, tenant]).await?;
     let [row] = rows.as_slice() else {
         return Err(Error::State);
     };
