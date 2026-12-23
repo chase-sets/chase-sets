@@ -312,8 +312,20 @@ const STOP_GRACE_MS = 85_000;
 export const DISCOVERY_CATEGORY_HOST_STOP_TIMEOUT_MS = STOP_GRACE_MS + 5_000;
 /** The host verifies its three bindings (with retries) before it binds its socket. */
 const READY_TIMEOUT_MS = 90_000;
-/** A ready host answers its fingerprint at once; a shared group's boot check waits no longer. */
-const SHARED_ATTEST_TIMEOUT_MS = 10_000;
+/**
+ * A ready host answers its fingerprint at once, but a worker short of CPU or
+ * memory can miss the answer. A shared group's boot check asks again while it is
+ * unanswered, for as long as all the groups' checks together have left; a group
+ * reached after that is asked once, briefly. The rest of a start may already have
+ * used STARTUP_ADMISSION_DEADLINE_MS and READY_TIMEOUT_MS of the startup probe's 300 s.
+ */
+const SHARED_ATTEST: SharedAttestTiming = Object.freeze({
+  attemptMs: 10_000,
+  budgetMs: 45_000,
+  leastMs: 1_000,
+  retryMs: 500,
+});
+type SharedAttestTiming = Readonly<{ attemptMs: number; budgetMs: number; leastMs: number; retryMs: number }>;
 const RESTART_MIN_MS = 1_000;
 const RESTART_MAX_MS = 60_000;
 // A host that ran this long before exiting starts its backoff over.
@@ -1605,6 +1617,27 @@ export async function admitDiscoveryCategoryStartup(
 }
 
 /**
+ * The fingerprint a shared group's socket attests, or undefined when it has not
+ * answered by `deadline`. Only a missing answer is asked for again: whatever the
+ * host does attest is its answer.
+ */
+async function attestSharedGroup(
+  socket: Pick<ProjectionPort, "attest">,
+  deadline: number,
+  timing: SharedAttestTiming,
+): Promise<string | undefined> {
+  for (;;) {
+    const left = deadline - Date.now();
+    try {
+      return await socket.attest(AbortSignal.timeout(Math.max(timing.leastMs, Math.min(timing.attemptMs, left))));
+    } catch {
+      if (Date.now() + timing.retryMs >= deadline) return undefined;
+      await new Promise((resolve) => setTimeout(resolve, timing.retryMs));
+    }
+  }
+}
+
+/**
  * Starts the native host and its dispatcher when selected. When the host cannot
  * start or verify its bindings, or the live projection groups refuse the
  * category or search dispatcher, it stops the host and fails the worker's
@@ -1649,7 +1682,7 @@ export async function startDiscoveryCategoryNative(
       DiscoveryCategoryHostOptions,
       "buildFile" | "spawnProcess" | "socketRoot" | "environment" | "platform"
     > &
-      Readonly<{ readyTimeoutMs?: number }>;
+      Readonly<{ readyTimeoutMs?: number; sharedAttest?: SharedAttestTiming }>;
   }>,
 ): Promise<DiscoveryCategoryNative> {
   const startup = input.startup;
@@ -1780,9 +1813,12 @@ export async function startDiscoveryCategoryNative(
     }
     // Each shared group likewise keeps its TypeScript runner when its dispatcher refuses.
     const sharedDispatches: Partial<Record<NativeSharedGroupName, ProjectionDispatch>> = {};
+    const attestTiming = input.launch?.sharedAttest ?? SHARED_ATTEST;
+    const attestDeadline = Date.now() + attestTiming.budgetMs;
     for (const name of shared) {
       stage = name;
       const served = host.shared[name];
+      let reason: "binding" | "contract" | "unanswered" = "binding";
       try {
         const dispatch = createSharedGroupDispatch(name, {
           projectionGroups: input.projectionGroups,
@@ -1802,14 +1838,18 @@ export async function startDiscoveryCategoryNative(
               sharedGroupSources(name).map((source) => sharedGroupMemberCascadeBudget(name, source) ?? 0),
             )
           : createProjectionSocket(() => served!.socket, name, sharedGroupCascadeBudget(name) ?? 0);
-        const attested = await socket.attest(AbortSignal.timeout(SHARED_ATTEST_TIMEOUT_MS));
-        if (attested !== dispatch.fingerprint) throw new Error("Native group attestation refused.");
+        const attested = await attestSharedGroup(socket, attestDeadline, attestTiming);
+        if (attested !== dispatch.fingerprint) {
+          reason = attested === undefined ? "unanswered" : "contract";
+          throw new Error("Native group attestation refused.");
+        }
         sharedDispatches[name] = dispatch;
       } catch (error) {
         if (input.local) throw error;
         input.logger.error("Native group dispatcher refused at boot; the TypeScript runner keeps the group.", {
           type: `discovery-${name}-host.boot_refused`,
           stage: "dispatcher",
+          reason,
         });
       }
     }
