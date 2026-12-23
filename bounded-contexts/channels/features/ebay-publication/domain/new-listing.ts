@@ -1,0 +1,177 @@
+import { catalogSeedIds } from "@chase-sets/catalog-seed/ids";
+import {
+  ebayCertificate,
+  ebayCondition,
+  identifyingCertificate,
+  type EbayCondition,
+} from "../../ebay-connection/domain/condition";
+import type { Scan } from "../../ebay-connection/domain/listing-matches";
+import type { SetupSelection } from "../../ebay-connection/domain/setup-selection";
+import { ebaySku } from "../../ebay-connection/domain/sku";
+import { composeChannelListingPublication } from "../../listing-composition/domain/compose";
+import type {
+  ChannelListingCompositionInput,
+  ChannelPublicationBlockingReason,
+  ChannelPublicationSettings,
+} from "../../listing-composition/domain/contracts";
+import type { ChannelPublicationPrice } from "../../publication-port/domain/contracts";
+import { ebayCompositionProfiles } from "./profile";
+
+/** Everything eBay needs for a listing it does not have yet, apart from its photos. */
+export type NewEbayListing = Readonly<{
+  sku: string;
+  title: string;
+  description: string;
+  aspects: Readonly<Record<string, readonly string[]>>;
+  condition: EbayCondition;
+  certificate: string | null;
+  categoryId: string;
+  quantity: number;
+  price: ChannelPublicationPrice;
+  merchantLocationKey: string;
+  policies: Readonly<{ fulfillment: string; payment: string; return: string }>;
+}>;
+
+export type NewListingFacts = Readonly<{
+  listing: Extract<ChannelListingCompositionInput["listing"], { kind: "present" }>;
+  inventoryItemId: string;
+  storageLocationId: string | null;
+  /** The eBay products Catalog knows for this exact card. */
+  products: readonly string[];
+}>;
+
+export type NewListingScope = Readonly<{
+  connection: ChannelListingCompositionInput["connection"];
+  settings: ChannelPublicationSettings;
+  setup: SetupSelection;
+  scan: Pick<Scan, "heldItems" | "heldProducts" | "assigned">;
+}>;
+
+/** What stops a listing and the seller can change. */
+export const newListingProblems = ["matches", "location", "price", "condition", "sealed", "game", "settings"] as const;
+export type NewListingProblem = (typeof newListingProblems)[number];
+
+export type NewListingJudgement =
+  | Readonly<{ kind: "ready"; listing: NewEbayListing }>
+  | Readonly<{ kind: "problem"; problem: NewListingProblem }>
+  /** Sold out, not for sale, or already on eBay: nothing to say about it here. */
+  | Readonly<{ kind: "unavailable" }>;
+
+/** eBay's category for a single trading card, raw or graded. */
+const singleCards = "183454";
+/** eBay refuses a fixed price below this. */
+const minimumPriceMinor = 99;
+const maximumTitle = 80;
+const maximumAspect = 65;
+const maximumCertificate = 30;
+
+const { categories } = catalogSeedIds;
+/** Games by the categories Catalog files their single cards under, with eBay's name for each. */
+const games: readonly (readonly [categoryIds: readonly string[], name: string])[] = [
+  [[categories.singles, categories.pokemonTcg], "Pok\u00e9mon TCG"],
+  [[categories.magicCardPrints, categories.magicTheGathering], "Magic: The Gathering"],
+  [[categories.yugiohCardPrints, categories.yugioh], "Yu-Gi-Oh! TCG"],
+  [[categories.onePieceCardPrints, categories.onePieceCardGame], "One Piece CCG"],
+  [[categories.lorcanaCardPrints, categories.lorcana], "Disney Lorcana"],
+];
+
+const sellerSettings: readonly ChannelPublicationBlockingReason[] = [
+  "listing-excluded",
+  "category-not-allowed",
+  "low-stock-withheld",
+];
+const prices: readonly ChannelPublicationBlockingReason[] = ["missing-price", "price-out-of-range", "invalid-currency"];
+
+export function judgeNewEbayListing(scope: NewListingScope, facts: NewListingFacts): NewListingJudgement {
+  const problem = (reason: NewListingProblem) => ({ kind: "problem", problem: reason }) as const;
+  const { identity } = facts.listing;
+  const link = scope.scan.assigned.find((assigned) => assigned.inventoryItemId === facts.inventoryItemId);
+  if (link?.managed && link.connectionId === scope.connection.connectionId) return { kind: "unavailable" };
+
+  const profile = ebayCompositionProfiles.find(
+    ({ identity: { environment } }) => environment === scope.connection.environment,
+  )!;
+  // Prices, quantities and the seller's own rules are the ones every later update follows.
+  const composed = composeChannelListingPublication({
+    connection: scope.connection,
+    listing: facts.listing,
+    providerProductReference: { kind: "unlinked" },
+    providerCatalogItemReference: { kind: "unlinked" },
+    settings: { kind: "configured", settings: scope.settings },
+    link: { kind: "none" },
+    profile: { kind: "registered", profile },
+    mappings: [],
+  });
+  if (composed.kind === "blocked") {
+    const { reasons } = composed;
+    if (reasons.every((reason) => sellerSettings.includes(reason))) return problem("settings");
+    if (reasons.every((reason) => sellerSettings.includes(reason) || prices.includes(reason))) return problem("price");
+    return { kind: "unavailable" };
+  }
+  if (composed.intent === "delist" || identity.itemTitle.kind === "absent") return { kind: "unavailable" };
+  const { price, quantity } = composed.draft;
+
+  if (
+    link ||
+    scope.scan.heldItems.includes(facts.inventoryItemId) ||
+    facts.products.some((product) => scope.scan.heldProducts.includes(product))
+  )
+    return problem("matches");
+
+  const graded = identity.gradedCard.kind === "present" ? identity.gradedCard.snapshot : null;
+  if (!graded && !identity.selectedOptions.length) return problem("sealed");
+  const game = games.find(([categoryIds]) => identity.categoryIds.some((id) => categoryIds.includes(id)))?.[1];
+  if (!game) return problem("game");
+  const condition = ebayCondition(identity.selectedOptions, graded !== null);
+  if (!condition) return problem("condition");
+  if (price.amountMinor < minimumPriceMinor) return problem("price");
+  const location = scope.setup.locationPairs.find((pair) => pair.storageLocationId === facts.storageLocationId);
+  if (!location) return problem("location");
+
+  const name = identity.itemTitle.value;
+  const subtitle = identity.itemSubtitle.kind === "present" ? identity.itemSubtitle.value : "";
+  const summary = identity.productSummary.kind === "present" ? identity.productSummary.value : "";
+  const number = subtitle
+    .split(/\s+/u)
+    .filter((word) => /\d/u.test(word))
+    .at(-1);
+  const certificate = identifyingCertificate(ebayCertificate(graded?.certificationNumber));
+  const policy = (type: SetupSelection["policies"][number]["policyType"]) =>
+    scope.setup.policies.find(({ policyType }) => policyType === type)!.policyId;
+  return {
+    kind: "ready",
+    listing: {
+      sku: ebaySku(facts.inventoryItemId),
+      title: shorten([graded && `${graded.gradingCompany} ${graded.grade}`, name, subtitle], maximumTitle),
+      description: [...new Set([name, subtitle, summary])]
+        .filter(Boolean)
+        .map((line) => `<p>${escapeHtml(line)}</p>`)
+        .join(""),
+      aspects: {
+        Game: [game],
+        "Card Name": [shorten([name], maximumAspect)],
+        ...(number ? { "Card Number": [shorten([number.replace(/^#/u, "")], maximumAspect)] } : {}),
+      },
+      condition,
+      certificate: certificate && certificate.length <= maximumCertificate ? certificate : null,
+      categoryId: singleCards,
+      quantity,
+      price,
+      merchantLocationKey: location.merchantLocationKey,
+      policies: { fulfillment: policy("fulfillment"), payment: policy("payment"), return: policy("return") },
+    },
+  };
+}
+
+/** The parts joined, without cutting a word in half unless one word alone is too long. */
+function shorten(parts: readonly (string | null)[], maximum: number) {
+  const text = parts.filter(Boolean).join(" ").replace(/\s+/gu, " ").trim();
+  if (text.length <= maximum) return text;
+  const cut = text.slice(0, maximum + 1);
+  const end = cut.lastIndexOf(" ");
+  return (end > 0 ? cut.slice(0, end) : text.slice(0, maximum)).trimEnd();
+}
+
+function escapeHtml(value: string) {
+  return value.replace(/[&<>"]/gu, (character) => `&#${character.charCodeAt(0)};`);
+}

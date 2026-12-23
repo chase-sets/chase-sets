@@ -1,0 +1,232 @@
+import { randomUUID } from "node:crypto";
+import type { BcRetentionSweep, BcSchemaMigration } from "@chase-sets/bounded-context-module";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import type { ChannelEnvironment } from "../../connections/domain/contracts";
+import {
+  presentListing,
+  publishableStock,
+  type ListingFactRow,
+  type ListingStockRow,
+} from "../../listing-composition/read-model/queries";
+import type { ChannelStockAllocationBufferPolicyValue } from "../../listing-composition/domain/allocation";
+import type { NewListingFacts } from "../domain/new-listing";
+
+/**
+ * Listings the seller asked for that eBay does not have yet. A row is waiting while `due_at` is set,
+ * refused once `reason` is, and gone once eBay has the listing.
+ */
+export const ebayNewListingMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20261226_channels_ebay_new_listings",
+    description: "Queue the eBay listings a seller asks Chase Sets to create.",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS channels_ebay_new_listings (
+  connection_id text NOT NULL, listing_id text NOT NULL, account_id text NOT NULL,
+  photos jsonb NOT NULL, context jsonb NOT NULL, requested_at timestamptz NOT NULL DEFAULT now(),
+  due_at timestamptz, attempts integer NOT NULL DEFAULT 0, lease_id uuid,
+  publishing_at timestamptz, reason text, message text,
+  PRIMARY KEY (connection_id, listing_id),
+  CHECK ((due_at IS NULL) = (reason IS NOT NULL))
+)`,
+      `CREATE INDEX IF NOT EXISTS channels_ebay_new_listings_due_idx
+  ON channels_ebay_new_listings(due_at) WHERE due_at IS NOT NULL`,
+    ],
+  },
+];
+
+export const ebayNewListingRetentionSweeps: readonly BcRetentionSweep[] = [
+  {
+    // eBay's answer to a request nobody came back to. The listing itself can be sent again at any time.
+    name: "forgotten-ebay-listing-refusals",
+    tableName: "channels_ebay_new_listings",
+    predicateSql: "candidate.due_at IS NULL AND candidate.requested_at < CURRENT_TIMESTAMP - interval '90 days'",
+    orderBySql: "candidate.requested_at ASC, candidate.connection_id ASC, candidate.listing_id ASC",
+    intervalMs: 60 * 60 * 1000,
+    batchLimit: 500,
+  },
+];
+
+/** Why eBay does not have the listing, when its owner has to look at it. */
+export const newListingRefusals = ["already-listed", "refused", "unanswered"] as const;
+export type NewListingRefusal = (typeof newListingRefusals)[number];
+
+type Target = Readonly<{ connectionId: string; accountId: string }>;
+export type NewListingRow = Readonly<{
+  listingId: string;
+  waiting: boolean;
+  reason: NewListingRefusal | null;
+  message: string | null;
+}>;
+
+export async function readNewListingRows(db: PgQueryable, target: Target): Promise<readonly NewListingRow[]> {
+  const { rows } = await db.query<NewListingRow>(
+    `SELECT listing_id AS "listingId",due_at IS NOT NULL AS waiting,reason,message FROM channels_ebay_new_listings
+     WHERE connection_id=$1 AND account_id=$2 ORDER BY requested_at,listing_id`,
+    [target.connectionId, target.accountId],
+  );
+  return rows;
+}
+
+/** Asks again for a refused listing and leaves one that is already waiting alone. */
+export async function requestNewListings(
+  db: PgQueryable,
+  target: Target,
+  listings: readonly Readonly<{ listingId: string; photos: readonly string[] }>[],
+  context: EventStoreContext,
+) {
+  await db.query(
+    `INSERT INTO channels_ebay_new_listings AS queued(connection_id,listing_id,account_id,photos,context,due_at)
+     SELECT $1,wanted."listingId",$2,wanted.photos,$4,now()
+       FROM jsonb_to_recordset($3::jsonb) AS wanted("listingId" text,photos jsonb)
+     ON CONFLICT(connection_id,listing_id) DO UPDATE SET photos=EXCLUDED.photos,context=EXCLUDED.context,
+       requested_at=now(),due_at=now(),attempts=0,lease_id=NULL,reason=NULL,message=NULL
+     WHERE queued.account_id=EXCLUDED.account_id AND queued.due_at IS NULL`,
+    [target.connectionId, target.accountId, JSON.stringify(listings), JSON.stringify(context)],
+  );
+}
+
+export type NewListingClaim = Target &
+  Readonly<{
+    lease: string;
+    listings: readonly Readonly<{
+      listingId: string;
+      photos: readonly string[];
+      context: EventStoreContext;
+      attempts: number;
+      publishingAt: Date | null;
+    }>[];
+  }>;
+
+/** Takes one seller's oldest waiting listings. A worker that dies gives them back when the lease ends. */
+export async function claimNewListings(
+  db: PgQueryable,
+  environment: ChannelEnvironment,
+  limits: Readonly<{ rows: number; leaseSeconds: number }>,
+): Promise<NewListingClaim | null> {
+  const lease = randomUUID();
+  const { rows } = await db.query<
+    Target & {
+      listingId: string;
+      photos: string[];
+      context: EventStoreContext;
+      attempts: number;
+      publishingAt: Date | null;
+    }
+  >(
+    `WITH next AS (SELECT queued.connection_id FROM channels_ebay_new_listings queued
+       JOIN channels_connection_facts connection ON connection.connection_id=queued.connection_id
+         AND connection.environment=$2 AND connection.status='active'
+       WHERE queued.due_at<=now() ORDER BY queued.due_at,queued.connection_id LIMIT 1),
+     due AS (SELECT queued.connection_id,queued.listing_id FROM channels_ebay_new_listings queued JOIN next USING(connection_id)
+       WHERE queued.due_at<=now() ORDER BY queued.due_at,queued.listing_id LIMIT $3 FOR UPDATE OF queued SKIP LOCKED)
+     UPDATE channels_ebay_new_listings queued SET lease_id=$1,attempts=queued.attempts+1,
+       due_at=now()+make_interval(secs=>$4)
+     FROM due WHERE queued.connection_id=due.connection_id AND queued.listing_id=due.listing_id
+     RETURNING queued.connection_id AS "connectionId",queued.account_id AS "accountId",queued.listing_id AS "listingId",
+       queued.photos,queued.context,queued.attempts,queued.publishing_at AS "publishingAt"`,
+    [lease, environment, limits.rows, limits.leaseSeconds],
+  );
+  const [first] = rows;
+  return first ? { connectionId: first.connectionId, accountId: first.accountId, lease, listings: rows } : null;
+}
+
+type Held = Readonly<{ connectionId: string; lease: string }>;
+const held = (claim: Held, listingId: string) => [claim.connectionId, listingId, claim.lease];
+
+/** The moment from which a sale on eBay counts. Kept from the first try, whose answer may have been lost. */
+export async function startPublishing(db: PgQueryable, claim: Held, listingId: string) {
+  const { rows } = await db.query<{ publishingAt: Date }>(
+    `UPDATE channels_ebay_new_listings SET publishing_at=coalesce(publishing_at,clock_timestamp())
+     WHERE connection_id=$1 AND listing_id=$2 AND lease_id=$3 AND due_at>clock_timestamp()
+     RETURNING publishing_at AS "publishingAt"`,
+    held(claim, listingId),
+  );
+  return rows[0]?.publishingAt ?? null;
+}
+
+export async function refuseNewListing(
+  db: PgQueryable,
+  claim: Held,
+  listingId: string,
+  refusal: Readonly<{ reason: NewListingRefusal; message: string | null }>,
+) {
+  await db.query(
+    `UPDATE channels_ebay_new_listings SET due_at=NULL,lease_id=NULL,publishing_at=NULL,reason=$4,message=$5
+     WHERE connection_id=$1 AND listing_id=$2 AND lease_id=$3`,
+    [...held(claim, listingId), refusal.reason, refusal.message],
+  );
+}
+
+/** Gives a listing back for a later try, without counting this one when it never started. */
+export async function postponeNewListing(
+  db: PgQueryable,
+  claim: Held,
+  listingId: string,
+  seconds: number,
+  uncounted = false,
+) {
+  await db.query(
+    `UPDATE channels_ebay_new_listings SET lease_id=NULL,due_at=now()+make_interval(secs=>$4),
+       attempts=attempts-CASE WHEN $5 THEN 1 ELSE 0 END
+     WHERE connection_id=$1 AND listing_id=$2 AND lease_id=$3`,
+    [...held(claim, listingId), seconds, uncounted],
+  );
+}
+
+export async function dropNewListing(db: PgQueryable, claim: Held, listingId: string) {
+  await db.query(
+    "DELETE FROM channels_ebay_new_listings WHERE connection_id=$1 AND listing_id=$2 AND lease_id=$3",
+    held(claim, listingId),
+  );
+}
+
+export async function forgetNewListings(db: PgQueryable, connectionId: string) {
+  await db.query("DELETE FROM channels_ebay_new_listings WHERE connection_id=$1", [connectionId]);
+}
+
+/** What Chase Sets knows about these listings right now, in one read however many there are. */
+export async function readNewListingFacts(
+  db: PgQueryable,
+  target: Target,
+  listingIds: readonly string[],
+  buffer: ChannelStockAllocationBufferPolicyValue,
+): Promise<readonly NewListingFacts[]> {
+  if (!listingIds.length) return [];
+  const { rows } = await db.query<
+    ListingFactRow &
+      ListingStockRow & { storage_location_id: string | null; category_ids: string[]; products: string[] }
+  >(
+    `SELECT listing.*,COALESCE(availability.status,'available') AS seller_availability_status,
+       item.total_quantity,item.storage_location_id,
+       settings.publish_quantity_cap,settings.low_stock_withhold_units,
+       allocation.mode AS allocation_mode,allocation.partitions AS allocation_partitions,
+       (SELECT COALESCE(SUM(hold.quantity),0) FROM channels_inventory_hold_facts hold
+         WHERE hold.item_id=listing.inventory_item_id AND hold.status='active') AS held_quantity,
+       ARRAY(SELECT category.category_id FROM channels_catalog_item_category_facts category
+         WHERE category.catalog_item_id=listing.catalog_item_id AND category.assigned ORDER BY category.category_id) AS category_ids,
+       ARRAY(SELECT reference.external_key FROM channels_external_product_reference_facts reference
+         WHERE reference.provider_key='ebay' AND reference.link_state='linked'
+           AND reference.catalog_item_id=listing.catalog_item_id
+           AND reference.selected_option_key=listing.selected_option_key ORDER BY reference.external_key) AS products
+     FROM channels_listing_publication_facts listing
+     LEFT JOIN channels_inventory_item_facts item ON item.item_id=listing.inventory_item_id AND item.account_id=listing.account_id
+     LEFT JOIN channels_inventory_allocation_facts allocation ON allocation.item_id=listing.inventory_item_id
+       AND allocation.account_id=listing.account_id
+     LEFT JOIN channels_connection_publication_settings settings ON settings.connection_id=$2
+     LEFT JOIN channels_seller_availability_facts availability ON availability.account_id=listing.account_id
+     WHERE listing.account_id=$1 AND listing.listing_id=ANY($3::text[])
+     ORDER BY listing.item_title,listing.listing_id`,
+    [target.accountId, target.connectionId, listingIds],
+  );
+  return rows.map((row) => ({
+    listing: presentListing(
+      row,
+      row.category_ids,
+      publishableStock(row, { connectionId: target.connectionId, buffer }),
+    ),
+    inventoryItemId: row.inventory_item_id,
+    storageLocationId: row.storage_location_id,
+    products: row.products,
+  }));
+}

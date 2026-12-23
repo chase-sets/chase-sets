@@ -63,6 +63,7 @@ export async function matchingStock(
          ELSE EXISTS (SELECT 1 FROM jsonb_array_elements(l.selected_options) opt
            WHERE m.source_key=concat('selected-option:', opt->>'dimensionId', ':', opt->>'optionId')) END)
      WHERE l.account_id=$1 AND (r.external_key IS NOT NULL OR encode(sha256(convert_to(i.item_id,'UTF8')),'hex')=ANY($5::text[])
+         OR encode(sha256(convert_to(regexp_replace(i.item_id,'[^A-Za-z0-9]','','g'),'UTF8')),'hex')=ANY($5::text[])
          OR regexp_replace(regexp_replace(upper(normalize(l.graded_card->>'certificationNumber',NFKC)),'\\s','','g'),'^#','')=ANY($6::text[]))
        AND l.listing_status IN ('active','draft')
        AND i.total_quantity>0 AND l.quantity_cap>=i.total_quantity AND l.item_title IS NOT NULL
