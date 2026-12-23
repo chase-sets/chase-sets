@@ -34,7 +34,6 @@ import {
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import { module as pricingModule } from "../../../index";
-import { createPricingMaintenanceRunners } from "../../../support/runtime-support/worker-jobs";
 import { compactListingOutcomeFacts } from "./listing-outcomes";
 
 const name = "pricing_repricing_evaluation_runner_parity";
@@ -171,7 +170,7 @@ const pricing = (target: PgTransactionalPool) =>
   });
 /** The worker's own scheduled runner of the daily digest, over this target and control plane. */
 function incumbentDigest(target: PgTransactionalPool, control: PgTransactionalPool) {
-  const runners = createPricingMaintenanceRunners({
+  const runners = pricingModule.workerJobFactories.createPricingMaintenanceRunners({
     services: { pricing: pricing(target) },
     config: { marketRollupsCloserIntervalMs: digestIntervalMs },
     controlPlane: createPostgresPlatformControlPlane(control),
