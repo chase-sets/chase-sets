@@ -1647,7 +1647,8 @@ jobs:
           checker="$RUNNER_TEMP/deployment-configuration"
           mkdir -p "$checker"
           git archive "$GITHUB_SHA" scripts/deployment-configuration.mjs scripts/stripe-key-mode.mjs | tar -x -C "$checker"
-          node "$checker/scripts/deployment-configuration.mjs" --environment staging
+          cd "$checker"
+          node scripts/deployment-configuration.mjs --environment staging
 
       - uses: ./.github/actions/setup-pnpm-workspace
         env:
@@ -3821,7 +3822,8 @@ jobs:
           checker="$RUNNER_TEMP/deployment-configuration"
           mkdir -p "$checker"
           git archive "$GITHUB_SHA" scripts/deployment-configuration.mjs scripts/stripe-key-mode.mjs | tar -x -C "$checker"
-          node "$checker/scripts/deployment-configuration.mjs" --environment production
+          cd "$checker"
+          node scripts/deployment-configuration.mjs --environment production --release "$GITHUB_WORKSPACE"
 
       - uses: ./.github/actions/setup-pnpm-workspace
         env:

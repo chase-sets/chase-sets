@@ -1722,6 +1722,7 @@ describe("production Catalog integration deploy preflight (#8072)", () => {
       const env = {
         ...process.env,
         GITHUB_SHA: "c".repeat(40),
+        GITHUB_WORKSPACE: root.replaceAll("\\", "/"),
         RUNNER_TEMP: "runner-temp",
         CHECKER_SOURCE: resolve(".").replaceAll("\\", "/"),
         ...Object.fromEntries(

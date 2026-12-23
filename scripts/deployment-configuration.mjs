@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 import { readFileSync, realpathSync } from "node:fs";
+import { join } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { runStripeKeyModeCli } from "./stripe-key-mode.mjs";
 
 // Decides whether a deploy job holds the configuration its environment needs. Every message names
@@ -200,16 +202,29 @@ function checkProduction(env, io, readRuntimeValues) {
 
 const checks = { preview: checkPreview, staging: checkStaging, production: checkProduction };
 
+function parseOptions(argv) {
+  try {
+    return parseArgs({
+      args: argv,
+      options: { environment: { type: "string" }, release: { type: "string", default: "." } },
+    }).values;
+  } catch {
+    return {};
+  }
+}
+
 export function runDeploymentConfigurationCli(argv, env = process.env, io = process) {
-  const environment = argv.length === 2 && argv[0] === "--environment" ? argv[1] : null;
-  if (environment === null || !Object.hasOwn(checks, environment)) {
-    io.stderr.write("deployment-configuration requires --environment preview|staging|production.\n");
+  const { environment, release } = parseOptions(argv);
+  if (environment === undefined || !Object.hasOwn(checks, environment)) {
+    io.stderr.write(
+      "deployment-configuration requires --environment preview|staging|production [--release <checkout>].\n",
+    );
     return 2;
   }
   try {
-    // The runtime values come from the working directory, which holds the release being deployed.
+    // The runtime values belong to the release being deployed, which can differ from this script's commit.
     checks[environment](env, io, () =>
-      JSON.parse(readFileSync("infrastructure/helm/platform/runtime-values.json", "utf8")),
+      JSON.parse(readFileSync(join(release, "infrastructure/helm/platform/runtime-values.json"), "utf8")),
     );
     return 0;
   } catch (error) {

@@ -711,7 +711,10 @@ describe("workflow and footprint preservation", () => {
 
   function workflowSurfaceErrors(steps, environment) {
     const errors = [];
-    const call = new RegExp(`scripts/deployment-configuration\\.mjs"? --environment ${environment}\\s*$`, "u");
+    const call = new RegExp(
+      `scripts/deployment-configuration\\.mjs --environment ${environment}(?: --release "\\$GITHUB_WORKSPACE")?\\s*$`,
+      "u",
+    );
     const calls = steps.filter((step) => call.test(step.run ?? ""));
     if (calls.length !== 1 || calls[0]["continue-on-error"]) errors.push("missing-or-duplicate-configuration-check");
     if (steps.some((step) => d1Matches(step.run ?? ""))) errors.push("inline-key-prefix");

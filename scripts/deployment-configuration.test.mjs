@@ -195,13 +195,13 @@ describe("deployment configuration command", () => {
   afterAll(() => rmSync(release, { recursive: true, force: true }));
 
   // The runtime values belong to the release being deployed, not to the commit holding the checker.
-  it("reads the control plane mode from the working directory and fails without it", () => {
+  it("reads the control plane mode from the named release and fails without it", () => {
     const run = (env) =>
-      spawnSync(process.execPath, [resolve("scripts/deployment-configuration.mjs"), "--environment", "production"], {
-        cwd: release,
-        env,
-        encoding: "utf8",
-      });
+      spawnSync(
+        process.execPath,
+        [resolve("scripts/deployment-configuration.mjs"), "--environment", "production", "--release", release],
+        { cwd: tmpdir(), env, encoding: "utf8" },
+      );
     const withheld = { ...production, TF_VAR_scrydex_api_key: "" };
     expect(run(production).status).not.toBe(0);
     for (const [mode, status] of [
