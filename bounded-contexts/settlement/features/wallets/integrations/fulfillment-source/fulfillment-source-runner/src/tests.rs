@@ -642,8 +642,10 @@ fn a_refund_is_credited_once_and_linked() {
         assert_eq!(posting.account, "acc_s");
         assert_eq!(posting.entry, entry);
         assert!(posting.credit);
-        assert_eq!((posting.cents, posting.order.as_deref()),
-            (512, Some("ord_1")));
+        assert_eq!(
+            (posting.cents, posting.order.as_deref()),
+            (512, Some("ord_1"))
+        );
         assert_eq!(
             posting.description,
             format!(

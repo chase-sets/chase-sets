@@ -85,7 +85,6 @@ pub const REPLAY: Replay = Replay {
 };
 
 /// The incumbent's step for a stored fact.
-#[derive(Debug)]
 pub enum Step<'a> {
     Rows(Vec<Statement>),
     /// A fact that moves money once its row is written.
@@ -170,8 +169,7 @@ fn created(row: &Fact, data: &Map<String, Value>) -> Result<Vec<Statement>, Stop
         sql: sql::CREATED,
         values,
     }];
-    let eligible =
-        signed(processor)? > 0 && signed(member(data, "marketplaceSalesFeeAmount"))? > 0;
+    let eligible = signed(processor)? > 0 && signed(member(data, "marketplaceSalesFeeAmount"))? > 0;
     let at = bind(data.get("createdAt"))?;
     for payout in &payouts {
         statements.push(Statement {
@@ -244,6 +242,7 @@ fn refund_requested(row: &Fact, data: &Map<String, Value>) -> Result<Vec<Stateme
     });
     Ok(statements)
 }
+
 /// What a payment promised one seller for one order
 /// (`normalizeSellerPayoutComponents`). Amounts are cents.
 #[derive(Clone, Debug, PartialEq)]
@@ -377,7 +376,7 @@ pub enum Move<'a> {
 }
 
 /// A payment fact that moves money.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct Payment<'a> {
     pub event: &'a Fact,
     data: &'a Map<String, Value>,
@@ -604,6 +603,7 @@ impl<'a> Payment<'a> {
             && instant(row.get("recorded_at")) == Some(captured);
         if same { Ok(()) } else { Err(Stop::Poison) }
     }
+
     /// `postSellerDisputeLedgerEntries`, for what the payment's row says it was
     /// worth and promised.
     pub fn disputed(&self, source: &Source) -> Result<Vec<Move<'a>>, Stop> {
@@ -683,7 +683,7 @@ impl Source {
 }
 
 /// A `payments.payment-refunded` fact.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct Refund<'a> {
     pub payment: Payment<'a>,
     /// The refund's id, unless it is absent or empty.
@@ -812,7 +812,11 @@ impl<'a> Refund<'a> {
     pub fn completed(&self) -> Result<(i64, &'a Value, &'a Value), Stop> {
         let cents = cents(self.of("amount").ok_or(Stop::Poison)?)?;
         let currency = self.of("currencyCode").ok_or(Stop::Poison)?;
-        Ok((cents, currency, self.of("refundedAt").unwrap_or(&Value::Null)))
+        Ok((
+            cents,
+            currency,
+            self.of("refundedAt").unwrap_or(&Value::Null),
+        ))
     }
 
     /// The liability record's columns both outcomes write.
@@ -880,7 +884,10 @@ impl<'a> Refund<'a> {
             statements.push(Statement {
                 sql: sql::REVERSAL,
                 values: vec![
-                    Some(format!("protection_reversal_{id}_{order}_{}", event.version)),
+                    Some(format!(
+                        "protection_reversal_{id}_{order}_{}",
+                        event.version
+                    )),
                     Some(order.clone()),
                     Some(id.into()),
                     self.version(),
