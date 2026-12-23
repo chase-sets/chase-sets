@@ -1018,12 +1018,12 @@ export function catalogProviderProfileFixtureCases(): readonly CatalogProviderPr
       {
         profileKey: "yugioh-card-print-reference-data",
         ingestionUnitKey: "ygoprodeck:yugioh:single-card:reference-data",
-        profileVersion: "2026.12.16",
+        profileVersion: "2026.12.23",
       },
       {
         normal: {
           expectedObservation: {
-            externalKey: "card:46986414:SDY-006",
+            externalKey: "card:46986414:SDY-006:starter-deck-yugi:ultra-rare",
             normalizedKind: "yugioh-card-print",
             normalizedFields: {
               name: "Dark Magician",
@@ -1031,6 +1031,7 @@ export function catalogProviderProfileFixtureCases(): readonly CatalogProviderPr
               setName: "Starter Deck: Yugi",
               setCode: "sdy-006",
               rarity: "Ultra Rare",
+              cardVariantKey: "ultra-rare",
               tcg: "yugioh",
               productLineName: "Yu-Gi-Oh!",
             },

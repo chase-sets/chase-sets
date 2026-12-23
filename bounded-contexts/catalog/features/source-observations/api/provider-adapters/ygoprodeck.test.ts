@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  createYgoprodeckProviderAdapter,
   createYgoprodeckValidationProviderAdapter,
   runYgoprodeckCardReferenceValidationDryRun,
   runYgoprodeckSetReferenceValidationDryRun,
@@ -82,7 +83,7 @@ describe("YGOPRODeck provider adapter", () => {
       expect.objectContaining({
         unitKey: YGOPRODECK_YUGIOH_SINGLE_CARD_REFERENCE_DATA_UNIT_KEY,
         providerKey: "ygoprodeck",
-        externalKey: "card:46986414:SDY-006",
+        externalKey: "card:46986414:SDY-006:starter-deck-yugi:ultra-rare",
         provenance: expect.objectContaining({
           fetchedAt: "2026-06-21T00:00:00.000Z",
           sourceUrl: "https://db.ygoprodeck.com/api/v7/cardinfo.php?id=46986414",
@@ -167,7 +168,7 @@ describe("YGOPRODeck provider adapter", () => {
       observations: [
         {
           providerKey: "ygoprodeck",
-          externalKey: "card:46986414:SDY-006",
+          externalKey: "card:46986414:SDY-006:starter-deck-yugi:ultra-rare",
           normalizedFacts: {
             name: "Dark Magician",
             passcode: "46986414",
@@ -239,7 +240,130 @@ describe("YGOPRODeck provider adapter", () => {
       }),
     ]);
   });
+
+  it("records every number and rarity a card has in the imported set", async () => {
+    expect(
+      await importSet([
+        { set_code: "JUSH-EN040", set_rarity: "Starlight Rare" },
+        { set_code: "JUSH-EN040", set_rarity: "Super Rare" },
+        { set_code: "JUSH-EN099", set_rarity: "Super Rare" },
+        { set_name: "Another Set", set_code: "OTHR-EN001", set_rarity: "Common" },
+      ]),
+    ).toEqual([
+      ["card:1:JUSH-EN040:justice-hunters:starlight-rare", "Starlight Rare"],
+      ["card:1:JUSH-EN040:justice-hunters:super-rare", "Super Rare"],
+      ["card:1:JUSH-EN099:justice-hunters:super-rare", "Super Rare"],
+    ]);
+  });
+
+  it("keeps an anniversary reprint apart from the original that shares its number and rarity", async () => {
+    const prints = [
+      { set_name: "Metal Raiders", set_code: "MRD-EN061", set_rarity: "Common" },
+      { set_name: "Metal Raiders (25th Anniversary Edition)", set_code: "MRD-EN061", set_rarity: "Common" },
+    ];
+
+    expect(await importSet(prints, "Metal Raiders")).toEqual([["card:1:MRD-EN061:metal-raiders:common", "Common"]]);
+    expect(await importSet(prints, "Metal Raiders (25th Anniversary Edition)")).toEqual([
+      ["card:1:MRD-EN061:metal-raiders-25th-anniversary-edition:common", "Common"],
+    ]);
+  });
+
+  it.each(["New", "New artwork", "Reprint", "2", "European & Oceanian debut", "force-SMW", " "])(
+    "never turns the provider note %j into a rarity",
+    async (note) => {
+      expect(
+        await importSet([
+          { set_code: "JUSH-EN001", set_rarity: note },
+          { set_code: "JUSH-EN001", set_rarity: "Ultra Rare" },
+          { set_code: "JUSH-EN041", set_rarity: note },
+        ]),
+      ).toEqual([
+        ["card:1:JUSH-EN001:justice-hunters:ultra-rare", "Ultra Rare"],
+        ["card:1:JUSH-EN041:justice-hunters:unlisted", undefined],
+      ]);
+    },
+  );
+
+  it.each([
+    [["Common", "Short Print"], "Common"],
+    [["Super Short Print", "Short Print"], "Common"],
+    [["Starfoil", "Starfoil Rare"], "Starfoil Rare"],
+    [["Extra Secret", "Extra Secret Rare"], "Extra Secret Rare"],
+    [["PLatinum Secret Rare", "Platinum Secret Rare"], "Platinum Secret Rare"],
+    [["Cr", "Collector's Rare"], "Collector's Rare"],
+  ])("records %j as one print", async (spellings, rarity) => {
+    const prints = await importSet(spellings.map((set_rarity) => ({ set_code: "JUSH-EN001", set_rarity })));
+
+    expect(prints.map(([, printed]) => printed)).toEqual([rarity]);
+  });
+
+  it("imports every rarity of a single card's print code and only that code", async () => {
+    const card = testCard([
+      { set_code: "JUSH-EN040", set_rarity: "Starlight Rare" },
+      { set_code: "JUSH-EN040", set_rarity: "Super Rare" },
+      { set_code: "JUSH-EN099", set_rarity: "Super Rare" },
+    ]);
+
+    expect(await importPrints(card, { cardId: "1", printCode: "jush-en040" })).toEqual([
+      ["card:1:JUSH-EN040:justice-hunters:starlight-rare", "Starlight Rare"],
+      ["card:1:JUSH-EN040:justice-hunters:super-rare", "Super Rare"],
+    ]);
+    expect(await importPrints(card, { cardId: "1" })).toEqual([
+      ["card:1:JUSH-EN040:justice-hunters:starlight-rare", "Starlight Rare"],
+    ]);
+  });
+
+  it("offers each number once with every rarity it is printed in", async () => {
+    const card = testCard([
+      { set_code: "JUSH-EN040", set_rarity: "Starlight Rare" },
+      { set_code: "JUSH-EN040", set_rarity: "Super Rare" },
+      { set_code: "JUSH-EN099", set_rarity: "Super Rare" },
+    ]);
+    const { items } = await adapterServing(card).listOptions({
+      unitKey: YGOPRODECK_YUGIOH_SINGLE_CARD_REFERENCE_DATA_UNIT_KEY,
+      optionKind: "cards",
+      parentValues: { setName: "Justice Hunters" },
+    });
+
+    expect(items.map((item) => [item.value, item.metadata?.rarity])).toEqual([
+      ["1:JUSH-EN040", "Starlight Rare, Super Rare"],
+      ["1:JUSH-EN099", "Super Rare"],
+    ]);
+  });
 });
+
+type ListedPrint = Readonly<{ set_name?: string; set_code: string; set_rarity: string }>;
+
+function testCard(prints: readonly ListedPrint[]) {
+  return {
+    id: 1,
+    name: "Test Card",
+    type: "Normal Monster",
+    card_sets: prints.map((print) => ({ set_name: "Justice Hunters", ...print })),
+  };
+}
+
+function adapterServing(card: ReturnType<typeof testCard>) {
+  return createYgoprodeckProviderAdapter({ fetch: async () => Response.json({ data: [card] }) });
+}
+
+function importSet(prints: readonly ListedPrint[], setName = "Justice Hunters") {
+  return importPrints(testCard(prints), { setName });
+}
+
+async function importPrints(card: ReturnType<typeof testCard>, values: Readonly<Record<string, string>>) {
+  const adapter = adapterServing(card);
+  const plan = await adapter.planImport({
+    unitKey: YGOPRODECK_YUGIOH_SINGLE_CARD_REFERENCE_DATA_UNIT_KEY,
+    scopeKey: values.cardId ? "single-card" : "set",
+    values,
+  });
+  const payloads = await collectPayloads(adapter.fetchPayloads(plan));
+  return payloads.map(({ externalKey, payload }) => [
+    externalKey,
+    payload.kind === "single-card" ? payload.selectedPrint?.set_rarity : null,
+  ]);
+}
 
 async function collectPayloads<TPayload>(
   payloads: AsyncIterable<ProviderPayloadEnvelope<TPayload>>,
