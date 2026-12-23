@@ -54,12 +54,14 @@ pub(crate) const PROOF: &str = "SELECT checkpoint.projection_name, checkpoint.la
        WHERE blocked.projection_key = checkpoint.checkpoint_key AND blocked.state <> 'resolved'
      )";
 /// The last fact of the streams the two local projections read.
-pub(crate) const HEAD: &str = "SELECT COALESCE(MAX(global_position), 0)::text AS position FROM event_store_events
+pub(crate) const HEAD: &str =
+    "SELECT COALESCE(MAX(global_position), 0)::text AS position FROM event_store_events
      WHERE stream_id LIKE 'marketplace.review-%'
        AND stream_id NOT LIKE 'marketplace.review-opportunity-%'";
 /// Taken before the snapshot, so that a table a rebuild truncates is read whole
 /// or waited for.
-pub(crate) const HOLD: &str = "LOCK TABLE marketplace_review_order_sources, marketplace_review_eligibility_pages,
+pub(crate) const HOLD: &str =
+    "LOCK TABLE marketplace_review_order_sources, marketplace_review_eligibility_pages,
             marketplace_review_pages IN ACCESS SHARE MODE";
 /// The next order whose snapshot changed since it was published.
 pub(crate) const PICK: &str = "SELECT order_id, generation::text AS generation, published_stream_version, last_fact
@@ -82,7 +84,8 @@ pub(crate) const DIRECTIONS: &str = "SELECT eligibility.author_role, eligibility
          AND eligibility.subject_account_id = source.seller_account_id) OR
        (eligibility.author_role = 'seller' AND eligibility.author_account_id = source.seller_account_id
          AND eligibility.subject_account_id = source.buyer_account_id))";
-pub(crate) const ACKNOWLEDGE: &str = "UPDATE marketplace_review_opportunity_work SET published_generation = $2,
+pub(crate) const ACKNOWLEDGE: &str =
+    "UPDATE marketplace_review_opportunity_work SET published_generation = $2,
                published_stream_version = $3, last_fact = $4::text::jsonb
              WHERE order_id = $1 AND generation = $2";
 /// Starts over for a new source generation, and only then.
@@ -90,7 +93,8 @@ pub(crate) const START: &str = "INSERT INTO marketplace_review_opportunity_backf
            ON CONFLICT (singleton) DO UPDATE SET source_generation = EXCLUDED.source_generation,
              after_order_id = '', completed = false
            WHERE marketplace_review_opportunity_backfill.source_generation <> EXCLUDED.source_generation";
-pub(crate) const CURSOR: &str = "SELECT after_order_id, completed FROM marketplace_review_opportunity_backfill FOR UPDATE";
+pub(crate) const CURSOR: &str =
+    "SELECT after_order_id, completed FROM marketplace_review_opportunity_backfill FOR UPDATE";
 pub(crate) const PAGE: &str = "SELECT order_id FROM (
              SELECT order_id FROM marketplace_review_order_sources
              UNION SELECT order_id FROM marketplace_review_opportunity_work
@@ -99,7 +103,8 @@ pub(crate) const MARK: &str = "INSERT INTO marketplace_review_opportunity_work (
              ON CONFLICT (order_id) DO UPDATE SET generation = marketplace_review_opportunity_work.generation + 1,
                backfill_generation = EXCLUDED.backfill_generation, updated_at = now()
              WHERE marketplace_review_opportunity_work.backfill_generation IS DISTINCT FROM EXCLUDED.backfill_generation";
-pub(crate) const ADVANCE: &str = "UPDATE marketplace_review_opportunity_backfill SET after_order_id = $1, completed = $2
+pub(crate) const ADVANCE: &str =
+    "UPDATE marketplace_review_opportunity_backfill SET after_order_id = $1, completed = $2
            WHERE source_generation = $3";
 
 const fn schedule(name: &'static str) -> Schedule {

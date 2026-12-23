@@ -152,7 +152,18 @@ fn the_statements_are_the_incumbent_text() {
     use postgres::*;
     let source = format!("{PUBLICATION_TS}{PROOF_TS}").replace('\r', "");
     for sql in [
-        HOLD, PROOF, HEAD, PICK, ORDER, DIRECTIONS, ACKNOWLEDGE, START, CURSOR, PAGE, MARK, ADVANCE,
+        HOLD,
+        PROOF,
+        HEAD,
+        PICK,
+        ORDER,
+        DIRECTIONS,
+        ACKNOWLEDGE,
+        START,
+        CURSOR,
+        PAGE,
+        MARK,
+        ADVANCE,
     ] {
         let sql = sql.replace("::text::jsonb", "::jsonb");
         assert_eq!(source.matches(&format!("`{sql}`")).count(), 1, "{sql}");
@@ -172,20 +183,75 @@ fn the_statements_are_the_incumbent_text() {
 #[test]
 fn the_rules_are_the_incumbent_text() {
     let pins = [
-        (PUBLICATION_TS, "export function opportunitySlot(", "\n}\n", 0xaf2d_4873_e2c3_b38e),
-        (PUBLICATION_TS, "async function readSnapshot(", "\n}\n", 0x0122_be10_5848_6ba1),
-        (PUBLICATION_TS, "    async run(context) {", "\n    },\n", 0x11ee_90d3_15c4_25cb),
-        (PUBLICATION_TS, "    async backfill() {", "\n    },\n", 0x3365_3fc3_cc72_cff1),
-        (PROOF_TS, "export async function readOpportunitySourceProof(", "\n}\n", 0xd8b8_547d_1f5d_5021),
+        (
+            PUBLICATION_TS,
+            "export function opportunitySlot(",
+            "\n}\n",
+            0xaf2d_4873_e2c3_b38e,
+        ),
+        (
+            PUBLICATION_TS,
+            "async function readSnapshot(",
+            "\n}\n",
+            0x0122_be10_5848_6ba1,
+        ),
+        (
+            PUBLICATION_TS,
+            "    async run(context) {",
+            "\n    },\n",
+            0x11ee_90d3_15c4_25cb,
+        ),
+        (
+            PUBLICATION_TS,
+            "    async backfill() {",
+            "\n    },\n",
+            0x3365_3fc3_cc72_cff1,
+        ),
+        (
+            PROOF_TS,
+            "export async function readOpportunitySourceProof(",
+            "\n}\n",
+            0xd8b8_547d_1f5d_5021,
+        ),
         (FACTS_TS, "function closed(", "\n}\n", 0x63a7_228c_2c45_b0b5),
         (FACTS_TS, "function text(", "\n}\n", 0x5af9_3372_3144_fa8e),
-        (FACTS_TS, "export function isReviewOpportunityPosition(", "\n}\n", 0xca6c_b9c1_cbe8_9d26),
-        (FACTS_TS, "function instant(", "\n}\n", 0x616f_5d52_843f_3d17),
+        (
+            FACTS_TS,
+            "export function isReviewOpportunityPosition(",
+            "\n}\n",
+            0xca6c_b9c1_cbe8_9d26,
+        ),
+        (
+            FACTS_TS,
+            "function instant(",
+            "\n}\n",
+            0x616f_5d52_843f_3d17,
+        ),
         (FACTS_TS, "function slot(", "\n}\n", 0xa542_71e3_faad_6137),
-        (FACTS_TS, "export function isReviewOpportunityChangedV1(", "\n}\n", 0xcc0f_cbc7_d1ca_5575),
-        (JOBS_TS, "const SYSTEM_CONTEXT", "\n};\n", 0xa2a2_28da_8eb2_225b),
-        (JOBS_TS, "      createScheduledJobRunner(\"marketplace.review-opportunity-publication\"", "\n      ),\n", 0x366e_d61f_8ac0_7826),
-        (JOBS_TS, "      createScheduledJobRunner(\"marketplace.review-opportunity-backfill\"", "\n      ),\n", 0xa288_0401_1da4_1a5d),
+        (
+            FACTS_TS,
+            "export function isReviewOpportunityChangedV1(",
+            "\n}\n",
+            0xcc0f_cbc7_d1ca_5575,
+        ),
+        (
+            JOBS_TS,
+            "const SYSTEM_CONTEXT",
+            "\n};\n",
+            0xa2a2_28da_8eb2_225b,
+        ),
+        (
+            JOBS_TS,
+            "      createScheduledJobRunner(\"marketplace.review-opportunity-publication\"",
+            "\n      ),\n",
+            0x366e_d61f_8ac0_7826,
+        ),
+        (
+            JOBS_TS,
+            "      createScheduledJobRunner(\"marketplace.review-opportunity-backfill\"",
+            "\n      ),\n",
+            0xa288_0401_1da4_1a5d,
+        ),
     ];
     let changed: Vec<_> = pins
         .iter()

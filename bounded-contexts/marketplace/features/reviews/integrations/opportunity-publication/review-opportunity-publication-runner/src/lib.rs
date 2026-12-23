@@ -27,11 +27,7 @@ pub const SOURCES: [(&str, &str, i32); 8] = [
         "platform-operations",
         2,
     ),
-    (
-        "marketplace-review-hold-reaction",
-        "platform-operations",
-        1,
-    ),
+    ("marketplace-review-hold-reaction", "platform-operations", 1),
     (
         "marketplace-review-scoring-reaction",
         "platform-operations",
@@ -50,7 +46,9 @@ pub const SOURCES: [(&str, &str, i32); 8] = [
 pub fn expected_sources() -> Value {
     SOURCES
         .iter()
-        .map(|(name, source, version)| json!({ "name": name, "source": source, "version": version }))
+        .map(
+            |(name, source, version)| json!({ "name": name, "source": source, "version": version }),
+        )
         .collect()
 }
 
