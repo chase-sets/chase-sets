@@ -1330,7 +1330,12 @@ it.skipIf(!config)(
             let at = "";
             for (let i = 0; i < 40 && !/^applied \d+ 0$/u.test(at); i++) {
               at = await probe({ group });
-              if (!at.startsWith("applied")) throw new Error("a generated fact stopped " + group + ": " + at);
+              if (at.startsWith("applied")) continue;
+              const { rows } = await source.query(
+                "SELECT event_type,payload FROM event_store_events WHERE stream_context_name=$1 AND global_position>$2 ORDER BY global_position LIMIT 1",
+                [projections[group].sourceContextName, (await checkpoint(native, group))?.pos],
+              );
+              throw new Error(at + " at " + JSON.stringify(rows));
             }
             seen.push(at);
             while ((await incumbentPass(group)) > 0);
