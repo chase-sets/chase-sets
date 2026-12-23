@@ -1,3 +1,5 @@
+import { NATIVE_JOBS, type NativeJobName } from "./native-jobs";
+
 /**
  * The projection groups the native host serves through the shared runner's
  * endpoints (a source, a target and the control plane), by the name its socket,
@@ -1277,10 +1279,14 @@ export function isMultiSourceGroup(name: NativeSharedGroupName) {
 const BASE_CONTEXTS: readonly string[] = ["catalog", "discovery", "control"];
 
 /**
- * The contexts the picker (Collections) and these groups bind beyond Catalog,
- * Discovery and control, each once, in a stable order.
+ * The contexts the picker (Collections), these groups and these scheduled jobs
+ * bind beyond Catalog, Discovery and control, each once, in a stable order.
  */
-export function hostContexts(picker: boolean, groups: readonly NativeSharedGroupName[]): string[] {
+export function hostContexts(
+  picker: boolean,
+  groups: readonly NativeSharedGroupName[],
+  jobs: readonly NativeJobName[] = [],
+): string[] {
   const contexts: string[] = picker ? ["collections"] : [];
   for (const name of groups) {
     for (const context of [
@@ -1291,12 +1297,20 @@ export function hostContexts(picker: boolean, groups: readonly NativeSharedGroup
       if (!BASE_CONTEXTS.includes(context) && !contexts.includes(context)) contexts.push(context);
     }
   }
+  for (const name of jobs) {
+    const context: string = NATIVE_JOBS[name].targetContextName;
+    if (!BASE_CONTEXTS.includes(context) && !contexts.includes(context)) contexts.push(context);
+  }
   return contexts;
 }
 
 /** Every context the host could bind beyond Catalog, Discovery and control. */
 export const NATIVE_HOST_CONTEXTS: readonly string[] = Object.freeze(
-  hostContexts(true, Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[]),
+  hostContexts(
+    true,
+    Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[],
+    Object.keys(NATIVE_JOBS) as NativeJobName[],
+  ),
 );
 
 /** A context's token in environment names: `inventory`, `commercial-terms` -> `INVENTORY`, `COMMERCIAL_TERMS`. */

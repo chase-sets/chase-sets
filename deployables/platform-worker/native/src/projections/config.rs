@@ -1,3 +1,4 @@
+use crate::jobs::{self, HostedJob, JOBS};
 use crate::shared::{self, GROUPS, Group, MULTI_GROUPS, MultiGroup, Sources};
 use chase_sets_discovery_category_runner::postgres::{Endpoint, Endpoints, Error};
 use chase_sets_discovery_saved_list_picker_runner::postgres::Endpoints as PickerEndpoints;
@@ -68,12 +69,23 @@ pub struct Multi {
     pub wakes: bool,
 }
 
+/// A registered scheduled job the worker configured: its private socket, its
+/// interval and whether its appends notify the wake relay. All three come
+/// together, with the binding of the context it works on.
+pub struct Scheduled {
+    pub job: &'static HostedJob,
+    pub socket: String,
+    pub interval_ms: i32,
+    pub wakes: bool,
+}
+
 pub struct Config {
     pub socket: String,
     pub search: Option<Search>,
     pub picker: Option<Picker>,
     pub shared: Vec<Shared>,
     pub multi: Vec<Multi>,
+    pub jobs: Vec<Scheduled>,
     targets: [Target; 3],
     /// The bindings beyond Catalog, Discovery and control, by context name.
     contexts: Vec<(&'static str, Target)>,
@@ -82,7 +94,8 @@ pub struct Config {
 
 /// Every context the host can bind beyond Catalog, Discovery and control: the
 /// picker's Collections, each registered group's source and target and the
-/// further contexts it opens. None of them may be the control plane.
+/// further contexts it opens, and each registered job's. None of them may be the
+/// control plane.
 fn optional_contexts() -> Option<Vec<&'static str>> {
     let mut contexts = vec!["collections"];
     let multi = MULTI_GROUPS
@@ -94,7 +107,8 @@ fn optional_contexts() -> Option<Vec<&'static str>> {
         .map(|group| group.replay)
         .chain(multi)
         .flat_map(|replay| [replay.source, replay.target])
-        .chain(GROUPS.iter().flat_map(|group| group.further()));
+        .chain(GROUPS.iter().flat_map(|group| group.further()))
+        .chain(JOBS.iter().map(|job| job.schedule.target));
     for context in named {
         if context == "control" {
             return None;
@@ -221,7 +235,7 @@ impl Config {
             })
         };
         let targets = [target("CATALOG")?, target("DISCOVERY")?, target("CONTROL")?];
-        if !registry_valid() {
+        if !registry_valid() || !jobs::registry_valid() {
             return None;
         }
         let picker = get("DISCOVERY_PICKER_SOCKET").map(|socket| Picker { socket });
@@ -270,6 +284,24 @@ impl Config {
                 });
             }
         }
+        let mut jobs: Vec<Scheduled> = Vec::new();
+        for job in JOBS {
+            let setting = |setting: &str| get(&jobs::variable(job.name(), setting));
+            match (setting("SOCKET"), setting("INTERVAL_MS"), setting("WAKES")) {
+                (None, None, None) => {}
+                (Some(socket), Some(interval), Some(wakes)) => jobs.push(Scheduled {
+                    job,
+                    socket,
+                    interval_ms: jobs::interval(&interval)?,
+                    wakes: match wakes.as_str() {
+                        "on" => true,
+                        "off" => false,
+                        _ => return None,
+                    },
+                }),
+                _ => return None,
+            }
+        }
         // Every further socket is a private endpoint of its own.
         let sockets: Vec<&str> = search
             .iter()
@@ -277,6 +309,7 @@ impl Config {
             .chain(picker.iter().map(|p| p.socket.as_str()))
             .chain(shared.iter().map(|s| s.socket.as_str()))
             .chain(multi.iter().map(|m| m.socket.as_str()))
+            .chain(jobs.iter().map(|j| j.socket.as_str()))
             .collect();
         for (i, path) in sockets.iter().enumerate() {
             if !socket_path(path) || *path == socket || sockets[..i].contains(path) {
@@ -300,6 +333,7 @@ impl Config {
                     .flat_map(|m| m.group.members)
                     .flat_map(|member| [member.replay.source, member.replay.target]),
             )
+            .chain(jobs.iter().map(|j| j.job.schedule.target))
             .collect();
         let mut contexts = Vec::new();
         for context in optional_contexts()? {
@@ -325,7 +359,11 @@ impl Config {
         }
         // The parity marker selects the category fixture's database only.
         if comment.is_some()
-            && (search.is_some() || picker.is_some() || !shared.is_empty() || !multi.is_empty())
+            && (search.is_some()
+                || picker.is_some()
+                || !shared.is_empty()
+                || !multi.is_empty()
+                || !jobs.is_empty())
         {
             return None;
         }
@@ -335,6 +373,7 @@ impl Config {
             picker,
             shared,
             multi,
+            jobs,
             targets,
             contexts,
             comment,
@@ -423,25 +462,30 @@ impl Config {
             .map(|s| s.socket.as_str())
     }
 
-    /// The contexts a selected group appends to whose appends notify the wake
-    /// relay, each once.
+    /// The contexts a selected group or job appends to whose appends notify the
+    /// wake relay, each once.
     pub fn commit_wakes(&self) -> Vec<String> {
         let shared = self
             .shared
             .iter()
             .filter(|s| s.wakes)
-            .map(|s| s.group.replay);
+            .map(|s| s.group.replay.target);
         // A multi-source group's members share its target.
         let multi = self
             .multi
             .iter()
             .filter(|m| m.wakes)
             .filter_map(|m| m.group.members.first())
-            .map(|m| m.replay);
+            .map(|m| m.replay.target);
+        let jobs = self
+            .jobs
+            .iter()
+            .filter(|j| j.wakes)
+            .map(|j| j.job.schedule.target);
         let mut contexts: Vec<String> = Vec::new();
-        for replay in shared.chain(multi) {
-            if !contexts.iter().any(|c| c == replay.target) {
-                contexts.push(replay.target.to_owned());
+        for target in shared.chain(multi).chain(jobs) {
+            if !contexts.iter().any(|c| c == target) {
+                contexts.push(target.to_owned());
             }
         }
         contexts
@@ -502,6 +546,22 @@ impl Config {
                 .endpoint(comment),
             control: control.endpoint(comment),
         })
+    }
+
+    /// A job's attested binding: its context, then the control plane.
+    pub fn job_binding(&self, job: &HostedJob) -> Option<String> {
+        self.attest_all(&[job.schedule.target])
+    }
+
+    /// The context a job works on and the control plane that holds its lease and
+    /// schedule, each under its own role.
+    pub fn job_endpoints(&self, job: &HostedJob) -> Option<(Endpoint<'_>, Endpoint<'_>)> {
+        let [_, _, control] = &self.targets;
+        let comment = self.comment.as_deref();
+        Some((
+            self.bound(job.schedule.target)?.endpoint(comment),
+            control.endpoint(comment),
+        ))
     }
 
     pub fn endpoints(&self) -> Endpoints<'_> {

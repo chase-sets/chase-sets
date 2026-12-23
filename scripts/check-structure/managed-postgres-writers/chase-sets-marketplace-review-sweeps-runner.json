@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/marketplace/features/reviews/api/review-sweeps-runner",
+  "holds": "Runs Marketplace's review sweeps as leased scheduled jobs, which append the reveal of reviews both parties have written or whose window has passed, and file the reminder for a party who has not reviewed an order.",
+  "manifest": "bc052bb4b79ad4b7108f895a958cad0735f2e1e9fa3cac9bad4c78fac016cabf",
+  "consumers": {
+    "examples/marketplace_review_sweeps_runner_parity.rs": "345e4023d9068bd9be2c6dbd0cd2a4bfd6ed37c868ddfcc222a45965fc82d0ac",
+    "src/lib.rs": "b0da186015c40705e08557d34affca10f8f675146a35fc024e776da8c1ed7992",
+    "src/postgres.rs": "451afdd5d179ce60574f5b2eaba155535df9856e49510efc46a7d08716ebeab6",
+    "src/tests.rs": "c361ea5f9108cc08d3a5604a9d38242a60ae3828f79e58ec5c9511d13617eacf"
+  }
+}

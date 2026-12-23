@@ -129,14 +129,16 @@ pub fn command(row: &Fact) -> Result<Option<Command>, Stop> {
     }))
 }
 
-/// The parts of `ReviewState` the three commands read.
-struct Review {
+/// The parts of `ReviewState` these three commands and the review sweeps read.
+pub struct Review {
     /// `state.reviewId` as stored: a JSON null until a review is submitted, and
     /// `None` for one submitted without the member, which the incumbent reads
     /// as undefined and omits from its events.
-    id: Option<Value>,
+    pub id: Option<Value>,
+    pub withdrawn: bool,
+    /// `state.revealedAt !== null`.
+    pub revealed: bool,
     feedback: bool,
-    withdrawn: bool,
     replied: bool,
     reply_withdrawn: bool,
 }
@@ -169,11 +171,17 @@ fn feedback(data: &Value) -> Result<bool, Stop> {
 }
 
 /// `evolveReview` over the review's stream, with every check it throws on.
-fn fold(history: &[Fact]) -> Result<Review, Stop> {
+pub fn fold(history: &[Fact]) -> Result<Review, Stop> {
+    // The incumbent's stream read throws on a payload that is not an object,
+    // whatever its type, before it folds anything.
+    if !history.iter().all(|event| event.payload.is_object()) {
+        return Err(Stop::Poison);
+    }
     let mut review = Review {
         id: Some(Value::Null),
-        feedback: false,
         withdrawn: false,
+        revealed: false,
+        feedback: false,
         replied: false,
         reply_withdrawn: false,
     };
@@ -185,10 +193,15 @@ fn fold(history: &[Fact]) -> Result<Review, Stop> {
                     return Err(Stop::Poison);
                 }
                 rating(data)?;
+                // One from before the reveal window counts as revealed when it
+                // was submitted.
+                let windowed =
+                    !matches!(data.get("reviewWindowExpiresAt"), None | Some(Value::Null));
                 review = Review {
                     id: data.get("reviewId").cloned(),
-                    feedback: feedback(data)?,
                     withdrawn: false,
+                    revealed: !windowed && data.get("submittedAt") != Some(&Value::Null),
+                    feedback: feedback(data)?,
                     replied: false,
                     reply_withdrawn: false,
                 };
@@ -203,6 +216,7 @@ fn fold(history: &[Fact]) -> Result<Review, Stop> {
                 if !matches!(reason, "counterpart-submitted" | "window-expired") {
                     return Err(Stop::Poison);
                 }
+                review.revealed = data.get("revealedAt") != Some(&Value::Null);
             }
             REDACTED => review.feedback = false,
             "marketplace.review.reply-submitted" => {
@@ -220,11 +234,6 @@ fn fold(history: &[Fact]) -> Result<Review, Stop> {
 /// The event a command decides over its review's complete history at `now`,
 /// `None` for one that changes nothing.
 pub fn decide(history: &[Fact], command: &Command, now: &str) -> Result<Option<Decision>, Stop> {
-    // The incumbent's stream read throws on a payload that is not an object,
-    // whatever its type, before it folds anything.
-    if !history.iter().all(|event| event.payload.is_object()) {
-        return Err(Stop::Poison);
-    }
     let review = fold(history)?;
     let submitted = review.id != Some(Value::Null);
     let (allowed, settled, kind, at) = match command.moderation {

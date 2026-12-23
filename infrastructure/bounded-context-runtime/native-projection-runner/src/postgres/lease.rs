@@ -199,17 +199,40 @@ pub(super) async fn fenced_sources<T>(
         source.push(Source(session));
     }
     let target = Session::open(target).await?;
-    let ctrl = Control(Session::open(control).await?);
+    let control = Session::open(control).await?;
+    held(
+        config.lease,
+        config.pass_timeout,
+        control,
+        owner,
+        async move |_, active, owner_id, token| {
+            work(source.as_slice(), target, active, owner_id, token).await
+        },
+    )
+    .await
+}
+
+/// Runs `work` while this owner holds `lease` on the control session, which
+/// `work` may also use. None means contention. The result is returned only
+/// once both drain and release are confirmed.
+pub(super) async fn held<T>(
+    lease: &str,
+    pass_timeout: Duration,
+    control: Session,
+    owner: &str,
+    work: impl AsyncFnOnce(&Session, &dyn Fn() -> bool, &str, i64) -> WorkerLeaseWork<Result<T, Error>>,
+) -> Result<Option<T>, Error> {
+    let ctrl = Control(control);
     let start = Instant::now();
     let now = || start.elapsed().as_millis() as u64;
-    // If a control operation stalls, drop all three sessions, without issuing
-    // a release. A timed-out target operation never returns to a pool.
+    // If a control operation stalls, drop every session, without issuing a
+    // release. A timed-out target operation never returns to a pool.
     let result = tokio::time::timeout(
-        config.pass_timeout.saturating_add(Duration::from_secs(10)),
+        pass_timeout.saturating_add(Duration::from_secs(10)),
         run_worker_lease_session(
             &ctrl,
             WorkerLeaseRequest {
-                lease_name: config.lease,
+                lease_name: lease,
                 owner_id: owner,
                 ttl_ms: 10_000,
                 metadata: None,
@@ -218,11 +241,10 @@ pub(super) async fn fenced_sources<T>(
             now,
             |ms| tokio::time::sleep(Duration::from_millis(ms)),
             std::future::pending(),
-            async move |held| {
+            async |held| {
                 let active = || held.is_active(now());
                 work(
-                    source.as_slice(),
-                    target,
+                    &ctrl.0,
                     &active,
                     &held.receipt().owner_id,
                     held.receipt().fencing_token,
