@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -603,6 +605,38 @@ describe("render platform Helm values", () => {
     );
   });
 
+  it("runs the worker's start:production in place of the container shell, so the pod's SIGTERM starts its drain", () => {
+    const manifest = JSON.parse(readFileSync(path.join(repoRoot, "deployables/platform-worker/package.json"), "utf8"));
+
+    // `sh -lc "pnpm ..."` stays PID 1 and never forwards SIGTERM: the worker keeps
+    // working through its whole termination grace and is then killed with its leases held.
+    expect(buildPlatformHelmValues({ repoRoot }).components["platform-worker"].command).toBe(
+      `cd deployables/platform-worker && exec ${manifest.scripts["start:production"]}`,
+    );
+  });
+
+  it.skipIf(process.platform === "win32")("delivers SIGTERM to the worker through the chart's shell", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "worker-sigterm-"));
+    let child;
+    try {
+      const dist = path.join(root, "deployables/platform-worker/dist");
+      mkdirSync(dist, { recursive: true });
+      writeFileSync(
+        path.join(dist, "main.js"),
+        'process.once("SIGTERM", () => process.exit(42)); setInterval(() => {}, 1000); console.log("ready");',
+      );
+      const { command } = buildPlatformHelmValues({ repoRoot }).components["platform-worker"];
+      child = spawn("sh", ["-lc", command], { cwd: root, stdio: ["ignore", "pipe", "inherit"] });
+      const exited = once(child, "exit");
+      await once(child.stdout, "data");
+      child.kill("SIGTERM");
+      expect(await exited).toEqual([42, null]);
+    } finally {
+      child?.kill("SIGKILL");
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("derives the in-cluster platform-api service name from the Helm fullname", () => {
     expect(platformHelmFullname()).toBe("chase-sets-platform-chase-sets-platform");
     expect(platformHelmComponentName("platform-api")).toBe("chase-sets-platform-chase-sets-platform-platform-api");
@@ -741,13 +775,14 @@ describe("render platform Helm values", () => {
     ]);
     // Staging lists Inventory's censused single-source groups, parents first, on one Inventory binding, then
     // Identity's on a direct Identity binding and Catalog's on the Catalog binding the host always has, then
-    // Auth's, Commercial Terms', Collections', Checkout's and Customer Feedback's with the bindings they add.
+    // Auth's, Commercial Terms', Collections', Checkout's and Customer Feedback's with the bindings they add, then
+    // Discovery's, Marketplace's, Authenticity's and Pricing's read models with the last five bindings.
     // Production lists the Inventory, Identity, Catalog and feed row groups.
     expect(doksStagingWorkerNativeGroupsEnv).toEqual([
       {
         name: "WORKER_NATIVE_PROJECTION_GROUPS",
         value:
-          "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics",
+          "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,policy-market,listing-catalog,account-page,review-account,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub",
       },
       { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
       { name: "BOOTSTRAP_DATABASE_URL_IDENTITY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_IDENTITY" },
@@ -765,6 +800,13 @@ describe("render platform Helm values", () => {
         secret: true,
         secretKey: "BOOTSTRAP_DATABASE_URL_CUSTOMER_FEEDBACK",
       },
+      ...[
+        "BOOTSTRAP_DATABASE_URL_ORDERING",
+        "BOOTSTRAP_DATABASE_URL_FULFILLMENT",
+        "BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS",
+        "BOOTSTRAP_DATABASE_URL_AUTHENTICITY",
+        "BOOTSTRAP_DATABASE_URL_PRICING",
+      ].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
     // Staging hands the host every group production does, in the same order, before its own.

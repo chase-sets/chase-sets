@@ -121,7 +121,7 @@ describe("synthetic staged-import floor lifecycle", () => {
       expect(f.starts).toEqual([]);
     },
   );
-  it("a post-send overrun remains outcome-unknown across every lifecycle wake and re-pair/redelivery", async () => {
+  it("a post-send overrun stays unknown across every lifecycle wake, and a re-pair or redelivery never repeats it", async () => {
     const f = await floorFixture([1000, 1000]);
     const request = f.ports.request;
     f.ports.request = async (req) => {
@@ -135,15 +135,17 @@ describe("synthetic staged-import floor lifecycle", () => {
     expect((await f.journal.read(f.input.connectionId)).reservations[0].phase).toBe("outcome-unknown");
     for (const reason of ["boot", "update", "work", "unpair"] as const)
       await createConnectorOperationCoordinator(f.ports).coordinate({ ...f.input, reason });
+    expect((await f.journal.read(f.input.connectionId)).reservations[0].stagedImport?.state).toBe("intent");
     f.advance(86400000);
     f.claims.push({
       ...f.claim,
       reservationId: "redelivery",
       claimant: { claimantKind: "connector", claimantId: "repaired" },
     });
-    await createConnectorOperationCoordinator(f.ports).coordinate(f.input);
+    // The server's clock is past the lease, so the record is let go, but its operation is still refused.
+    expect((await createConnectorOperationCoordinator(f.ports).coordinate(f.input)).outcome).toBe("unknown");
     expect(f.starts).toHaveLength(1);
-    expect((await f.journal.read(f.input.connectionId)).reservations[0].stagedImport?.state).toBe("intent");
+    expect((await f.journal.read(f.input.connectionId)).reservations).toEqual([]);
   });
   it("two workers racing different reservations on one connection have one admission winner", async () => {
     const f = await floorFixture([1000]);

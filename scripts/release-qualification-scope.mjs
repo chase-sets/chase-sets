@@ -377,6 +377,7 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "corten-pilot-check": "release",
     "export-managed-postgres-authority": "release",
     "production-marker-recovery-context": "release",
+    "publish-playwright-flake-report": "ci",
     "report-scheduled-workflow-alert": "ci",
     "setup-pnpm-workspace": "release",
   }),

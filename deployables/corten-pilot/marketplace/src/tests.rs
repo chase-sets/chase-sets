@@ -935,7 +935,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         let sent: Value = serde_json::from_str(&body).unwrap();
         assert!(sent.get("detail").is_none(), "the API draws every allocation: {sent}");
         // The second order names the case: `stale`, `down`, `legacy`, `plain` (an item with no SKU,
-        // condition or printing), `shared` (in another saved list) or `max` (the largest list, 50,000 rows).
+        // condition or printing), `unlinked` (a card known only by its channel listing), `shared` (in another saved list) or `max` (the largest list, 50,000 rows).
         let case = sent["recordIds"][1].as_str().unwrap_or_default().to_owned();
         if sent.get("counts").is_some() {
             assert_eq!(session, "shipper");
@@ -976,7 +976,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             }))
             .into_response();
         }
-        if !matches!(case.as_str(), "legacy" | "plain" | "shared") {
+        if !matches!(case.as_str(), "legacy" | "plain" | "shared" | "unlinked") {
             assert_eq!(sent["recordIds"], json!(["first", "second"]));
         }
         let picked = sent["counts"][0]["pickedQuantity"].as_u64().unwrap_or_default();
@@ -998,6 +998,13 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         });
         if case == "legacy" {
             row.as_object_mut().unwrap().remove("orderReferences");
+        }
+        if case == "unlinked" {
+            row["unlinked"] = json!(true);
+            row["productId"] = Value::Null;
+            for blank in ["printing", "language"] {
+                row[blank] = json!("");
+            }
         }
         if case == "plain" {
             for blank in ["sku", "condition", "printing"] {
@@ -10741,6 +10748,12 @@ async fn pick_list_keeps_counts_through_search_pictures_and_shows_where_each_cop
     let (status, _, legacy) = pilot.send(post(uri, "shipper", "order=first&order=legacy", false)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(legacy.contains("Monkey D. Luffy") && legacy.contains(">SKU 900987650<"), "{legacy}");
+    // A card known only by its channel listing says so, beside the listing's own condition.
+    let note = "Not linked to your stock, so its bin may be different.";
+    assert!(!legacy.contains(note), "{legacy}");
+    let (status, _, unlinked) = pilot.send(post(uri, "shipper", "order=first&order=unlinked", false)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(unlinked.contains(note) && unlinked.contains(">Near Mint<"), "{unlinked}");
     // An item with no SKU, condition or printing shows only what it has.
     let (status, _, plain) = pilot.send(post(uri, "shipper", "order=first&order=plain", false)).await;
     assert_eq!(status, StatusCode::OK);

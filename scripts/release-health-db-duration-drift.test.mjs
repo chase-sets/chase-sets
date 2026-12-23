@@ -266,7 +266,12 @@ describe("unexpanded DB matrix", () => {
 describe("sharded DB observation", () => {
   const api = "@chase-sets/app-platform-api";
   const extra = "@chase-sets/another-db";
-  const sharded = { ...options, topology: "api-other-sharded/v1", workspaceNames: [api, workspaceName, extra] };
+  const sharded = {
+    ...options,
+    topology: "api-other-sharded/v1",
+    createdAfter: "2026-10-05T00:00:00Z",
+    workspaceNames: [api, workspaceName, extra],
+  };
   const log = (...names) => `RUN_WORKSPACES_SUMMARY ${JSON.stringify(summary(names))}`;
 
   function shardedSource() {
@@ -311,6 +316,53 @@ describe("sharded DB observation", () => {
     const old = await collectDbDurationJobs({ ...sharded, fetchImpl: github(splitSource()) });
     expect(old.jobs).toEqual([]);
     expect(old.excluded[0].reason).toBe("different-topology");
+  });
+
+  it("reads the job names the Platform PR matrix produces by default, from the day it was split", async () => {
+    const job = parse(await readFile(".github/workflows/platform-pr.yml", "utf8")).jobs["db-tests"];
+    const groups = JSON.parse(job.strategy.matrix["db-workspace-group"].match(/&& '(\[[^']+\])'/)[1]);
+    const data = shardedSource();
+    expect(groups.map((group) => job.name.replace("${{ matrix.db-workspace-group }}", group))).toEqual(
+      data.jobs.map(({ name }) => name),
+    );
+    const byDefault = { ...sharded, topology: undefined };
+    const observed = await collectDbDurationJobs({ ...byDefault, fetchImpl: github(data) });
+    expect(observed.topology).toBe(sharded.topology);
+    expect(observed.jobs).toHaveLength(1);
+
+    const fetchImpl = github(data);
+    const result = await collectDbDurationJobs({
+      ...byDefault,
+      createdAfter: undefined,
+      checkedAt: "2026-12-24T00:00:00Z",
+      fetchImpl,
+    });
+    expect(result).toMatchObject({ status: "complete", jobs: [], excluded: [] });
+    const created = fetchImpl.mock.calls.map(([url]) => new URL(url).searchParams.get("created")).filter(Boolean);
+    expect(created).toEqual(["2026-12-23T00:00:00.000Z..2026-12-24T00:00:00.000Z"]);
+  });
+
+  it("excludes a scoped run from its two shards without reading the API log", async () => {
+    const data = shardedSource();
+    data.logs[2] = log();
+    const fetchImpl = github(data);
+    const result = await collectDbDurationJobs({ ...sharded, fetchImpl });
+    expect(result).toMatchObject({ status: "complete", jobs: [] });
+    expect(result.excluded).toEqual([{ eligible: false, runId: 101, jobId: 2, reason: "scoped-summary" }]);
+    const logs = fetchImpl.mock.calls.filter(([url]) => url.endsWith("/logs")).map(([url]) => url.split("/").at(-2));
+    expect(logs).toEqual(["2", "3"]);
+  });
+
+  it("resolves historical pair anchors but does not compare their wall times to sharded runs", async () => {
+    const data = splitSource();
+    data.logs[1] = log(workspaceName, extra);
+    const collection = await collectDbDurationJobs({ ...sharded, baselineJobIds: [1], fetchImpl: github(data) });
+    expect(collection.status).toBe("complete");
+    expect(collection.baselineTopology).toBe("api-other/v1");
+    expect(collection.baselineSources[0].sources).toHaveLength(2);
+    const digest = buildDbDurationDigest({ ...sharded, baseline: baseline(), collection });
+    expect(digest).toMatchObject({ state: "baseline-pending", topologyChanged: true, eligibleCount: 0 });
+    expect(digest.verdicts).toBeUndefined();
   });
 
   it.each([

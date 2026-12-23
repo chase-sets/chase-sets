@@ -919,6 +919,21 @@ export function createLeaseHeldByOtherProbe(db: PgQueryable) {
   };
 }
 
+/**
+ * Whether a scheduled runner is due by the database clock; one never enrolled is.
+ * It only spares a run that would find nothing to claim: the claim itself decides.
+ */
+export function createScheduledRunnerDueProbe(db: PgQueryable) {
+  return async (runnerName: string) => {
+    const result = await db.query(
+      `SELECT 1 FROM platform_scheduled_runners
+       WHERE runner_name = $1 AND next_run_at > now()`,
+      [runnerName],
+    );
+    return result.rows.length === 0;
+  };
+}
+
 export function createPostgresPlatformControlPlane(
   db: PgTransactionalPool,
   options: Readonly<{

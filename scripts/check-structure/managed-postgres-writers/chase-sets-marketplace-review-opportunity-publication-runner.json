@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/marketplace/features/reviews/integrations/opportunity-publication/review-opportunity-publication-runner",
+  "holds": "Runs Marketplace's review opportunity publication as leased scheduled jobs, which append what each party to an order may still review whenever it changed, and mark every order for publication again after a source projection is rebuilt.",
+  "manifest": "f95fc7c29c9d8681462904f8582ce871dc2f5138f1a01d7dfd1b787e2b483139",
+  "consumers": {
+    "examples/marketplace_review_opportunity_runner_parity.rs": "3413b5cac100c87dbaedb48a173624ac5bbf64e8cfdd27daa44dbe05271c8f64",
+    "src/lib.rs": "59fa632fafd7476ece99c7361f8f531d5e53b33fe0fbf7d8a83dfe15bfa7aaa3",
+    "src/postgres.rs": "453dda8183f1e737702b7d4bf5dd9e0acdba5074a9d481bb73a86450b4d81d8f",
+    "src/tests.rs": "77a586958a68d3ed43a47f80f9a32bd2b69bbe1e991b41b2f363b8ce733f753b"
+  }
+}

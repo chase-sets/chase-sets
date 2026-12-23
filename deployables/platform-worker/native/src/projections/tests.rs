@@ -1842,6 +1842,7 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
     use chase_sets_ordering_order_page_runner as runner;
     use chase_sets_settlement_coverage_command_runner as coverage;
     use chase_sets_settlement_fulfillment_source_runner as postage;
+    use chase_sets_settlement_payment_source_runner as payments;
     use chase_sets_settlement_payout_hold_migration_runner as reviews;
     use chase_sets_settlement_support_hold_facts_runner as holds;
     use chase_sets_support_shipment_source_runner as shipments;
@@ -1973,6 +1974,13 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             &["FULFILLMENT", "SETTLEMENT"][..],
             "",
         ),
+        (
+            "payment-source",
+            &payments::REPLAY,
+            &[][..],
+            &["PAYMENTS", "SETTLEMENT"][..],
+            "",
+        ),
     ];
     assert_eq!(signalling.len(), expected.len());
     for (group, (name, replay, streams, contexts, attested)) in signalling.into_iter().zip(expected)
@@ -2086,6 +2094,11 @@ fn every_registered_group_attests_within_the_limit_with_production_names() {
         let binding = bound(vec![group.replay.source, group.replay.target, "control"]);
         let line = fingerprint(&build, group.replay, &setting, &binding);
         line.expect(group.name);
+    }
+    for job in jobs::JOBS {
+        let binding = bound(vec![job.schedule.target, "control"]);
+        let line = job_fingerprint(&build, &job.schedule, i32::MAX, &binding);
+        line.expect(job.name());
     }
 }
 
@@ -2762,6 +2775,217 @@ fn multi_source_replies_name_each_member_that_ran() {
     );
     assert_eq!(reply::<GroupStepped>(Ok(None)), "contended\n");
     assert_eq!(reply::<GroupApplied>(Err(Error::Lease)), "failed\n");
+}
+
+/// A host with every registered job on, on sockets named by their order.
+fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
+    config::Config::load(|s| {
+        if let Some((_, value)) = edits.iter().find(|(key, _)| *key == s) {
+            return value.map(String::from);
+        }
+        if s == "DISCOVERY_CATEGORY_SOCKET" {
+            return Some(CATEGORY_SOCKET.into());
+        }
+        for (i, job) in jobs::JOBS.iter().enumerate() {
+            if s == jobs::variable(job.name(), "SOCKET") {
+                return Some(job_socket(i));
+            }
+            if s == jobs::variable(job.name(), "INTERVAL_MS") {
+                return Some("60000".into());
+            }
+            if s == jobs::variable(job.name(), "WAKES") {
+                return Some("off".into());
+            }
+        }
+        let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
+        let (group, key) = rest.rsplit_once('_')?;
+        if ![
+            "CATALOG",
+            "DISCOVERY",
+            "CONTROL",
+            "MARKETPLACE",
+            "SETTLEMENT",
+        ]
+        .contains(&group)
+        {
+            return None;
+        }
+        let name = group.to_ascii_lowercase();
+        Some(match key {
+            "URL" => format!("postgresql://{name}_role:fixture@localhost:5433/{name}_db"),
+            "ROLE" => format!("{name}_role"),
+            "DATABASE" => format!("{name}_db"),
+            "SCHEMA" => name,
+            _ => return None,
+        })
+    })
+}
+
+/// A private endpoint beside the category's.
+fn job_socket(index: usize) -> String {
+    CATEGORY_SOCKET.replace("test", &format!("job-{index}"))
+}
+
+#[test]
+fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
+    use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
+    use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
+    use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
+    use chase_sets_projection_runner::postgres::job::Job;
+    use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
+    assert!(jobs::registry_valid());
+    assert_eq!(
+        jobs::JOBS
+            .iter()
+            .map(|j| (j.name(), j.verb))
+            .collect::<Vec<_>>(),
+        [
+            (
+                <sweeps::Restores as Job>::SCHEDULE.name,
+                "marketplace.seller-availability-restore-sweep.run"
+            ),
+            (
+                <sweeps::AwayStarts as Job>::SCHEDULE.name,
+                "marketplace.seller-away-window-start-sweep.run"
+            ),
+            (
+                <reviews::Window as Job>::SCHEDULE.name,
+                "marketplace.review-window-sweep.run"
+            ),
+            (
+                <reviews::Reminders as Job>::SCHEDULE.name,
+                "marketplace.review-opportunity-reminder-sweep.run"
+            ),
+            (
+                <opportunities::Publication as Job>::SCHEDULE.name,
+                "marketplace.review-opportunity-publication.run"
+            ),
+            (
+                <opportunities::Backfill as Job>::SCHEDULE.name,
+                "marketplace.review-opportunity-backfill.run"
+            ),
+            (
+                <wallets::SpendHolds as Job>::SCHEDULE.name,
+                "settlement.spend-hold-sweep.run"
+            ),
+            (
+                <wallets::SellerFunds as Job>::SCHEDULE.name,
+                "settlement.seller-funds-release.run"
+            ),
+            (
+                <wallets::AccountLinkage as Job>::SCHEDULE.name,
+                "settlement.account-linkage-closer.run"
+            ),
+        ]
+    );
+    // The host's limit covers every job's own.
+    for job in jobs::JOBS {
+        assert!(job.schedule.pass_timeout < PASS_LIMIT, "{}", job.name());
+    }
+    let restores = &jobs::JOBS[0];
+    let names = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(restores.name(), s));
+    let [socket, interval, wakes] = [&names[0], &names[1], &names[2]].map(String::as_str);
+    assert_eq!(
+        socket,
+        "NATIVE_JOB_MARKETPLACE_SELLER_AVAILABILITY_RESTORE_SWEEP_SOCKET"
+    );
+
+    let on = job_config(&[]).unwrap();
+    assert_eq!(on.jobs.len(), jobs::JOBS.len());
+    assert!(on.shared.is_empty() && on.multi.is_empty());
+    assert_eq!(on.jobs[0].interval_ms, 60_000);
+    assert_eq!(on.jobs[0].socket, job_socket(0));
+    // It works under its context's role and is leased on control under its own.
+    let (target, control) = on.job_endpoints(restores).unwrap();
+    assert_eq!(
+        [&target, &control].map(|e| (e.role, e.database, e.schema)),
+        [
+            ("marketplace_role", "marketplace_db", "marketplace"),
+            ("control_role", "control_db", "control"),
+        ]
+    );
+    let binding = on.job_binding(restores).unwrap();
+    assert_eq!(
+        job_fingerprint("build-1", &restores.schedule, 60_000, &binding).unwrap(),
+        "fingerprint v1 build=build-1 job=marketplace.seller-availability-restore-sweep \
+         target=marketplace lease=job:marketplace.seller-availability-restore-sweep \
+         interval=60000 marketplace=marketplace_db.marketplace.marketplace_role@localhost:5433 \
+         control=control_db.control.control_role@localhost:5433\n"
+    );
+    assert!(job_fingerprint("not a build", &restores.schedule, 60_000, &binding).is_none());
+
+    // Its appends notify the relay only as decided, once for the context.
+    assert!(on.commit_wakes().is_empty());
+    let notifying = job_config(&[(wakes, Some("on"))]).unwrap();
+    assert_eq!(notifying.commit_wakes(), ["marketplace"]);
+    let other = jobs::variable(jobs::JOBS[1].name(), "WAKES");
+    let both = job_config(&[(wakes, Some("on")), (&other, Some("on"))]).unwrap();
+    assert_eq!(both.commit_wakes(), ["marketplace"]);
+
+    // None of its settings leaves it off; some of them, or a bad one, is refused.
+    let alone = job_config(&[(socket, None), (interval, None), (wakes, None)]).unwrap();
+    assert_eq!(alone.jobs.len(), jobs::JOBS.len() - 1);
+    for setting in [socket, interval, wakes] {
+        assert!(job_config(&[(setting, None)]).is_none(), "{setting}");
+    }
+    for bad in ["", "0", "-1", "+5", "007", "1.5", "60s", "2147483648"] {
+        assert!(job_config(&[(interval, Some(bad))]).is_none(), "{bad}");
+    }
+    assert!(job_config(&[(wakes, Some("true"))]).is_none());
+    // Its socket is its own, and a private endpoint.
+    for taken in [CATEGORY_SOCKET, job_socket(1).as_str(), "relative.sock"] {
+        assert!(job_config(&[(socket, Some(taken))]).is_none(), "{taken}");
+    }
+    // Its context is bound with it, whole.
+    const KEYS: [&str; 4] = [
+        "DISCOVERY_CATEGORY_MARKETPLACE_URL",
+        "DISCOVERY_CATEGORY_MARKETPLACE_ROLE",
+        "DISCOVERY_CATEGORY_MARKETPLACE_DATABASE",
+        "DISCOVERY_CATEGORY_MARKETPLACE_SCHEMA",
+    ];
+    assert!(job_config(&KEYS.map(|key| (key, None))).is_none());
+    for key in KEYS {
+        assert!(job_config(&[(key, None)]).is_none(), "{key}");
+    }
+}
+
+#[test]
+fn job_replies_count_what_was_due_ran_and_acted() {
+    assert_eq!(
+        reply(Ok(Some(JobPass::Ran {
+            due: 5,
+            ran: 3,
+            acted: 2
+        }))),
+        "ran 5 3 2\n"
+    );
+    assert_eq!(reply(Ok(Some(JobPass::NotDue))), "not-due\n");
+    assert_eq!(reply(Ok(Some(JobPass::Contended))), "contended\n");
+    assert_eq!(reply::<JobPass>(Err(Error::Drain)), "failed\n");
+}
+
+/// A job has no checkpoint to recover, rebuild or retry a stream from.
+#[tokio::test]
+async fn a_job_socket_admits_only_its_run_verb() {
+    let fingerprint: Arc<str> = Arc::from("fingerprint fixture\n");
+    let job = &jobs::JOBS[0];
+    for (verb, admitted) in [
+        (job.verb.to_owned(), true),
+        (format!("{}.recover", job.name()), false),
+        (format!("{}.rebuild", job.name()), false),
+        (format!("{}.retry 6f2d31", job.name()), false),
+        (jobs::JOBS[1].verb.to_owned(), false),
+    ] {
+        let (mut a, b) = pair();
+        a.write_all(format!("{verb} fingerprint fixture\n").as_bytes())
+            .await
+            .unwrap();
+        a.shutdown().await.unwrap();
+        let kind = request(b, job.verb, None, fingerprint.clone())
+            .await
+            .map(|(_, kind)| kind);
+        assert_eq!(kind, admitted.then_some(Kind::Run), "{verb}");
+    }
 }
 
 #[test]

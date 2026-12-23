@@ -36,6 +36,9 @@
 .spotlight {
   --color-text: var(--color-spotlight-foreground);
   --color-text-secondary: color-mix(in srgb, var(--color-spotlight-foreground) 82%, transparent);
+  --color-text-muted: color-mix(in srgb, var(--color-spotlight-foreground) 72%, transparent);
+  /* The kit resolves its own name at the root, so the dark field sets both. */
+  --muted-foreground: var(--color-text-muted);
   --color-surface-2: var(--color-spotlight-background);
   --color-input: color-mix(in srgb, var(--color-spotlight-foreground) 30%, transparent);
   --color-border: var(--color-spotlight-border);

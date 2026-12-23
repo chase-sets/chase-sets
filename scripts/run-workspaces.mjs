@@ -598,11 +598,16 @@ function scheduleEligibleWorkspaces(workspaces, registry, scriptName) {
     );
 }
 
-function selectShardTasks(tasks, shard) {
+function selectShardTasks(tasks, shard, dbExecution) {
   const loads = Array.from({ length: shard.total }, () => 0);
   const partitions = Array.from({ length: shard.total }, () => []);
 
-  for (const task of tasks) {
+  // The fallback is the largest hint in the registry, not a measurement of an
+  // unhinted DB workspace. Place those last; each shard still starts them first.
+  const placement = dbExecution
+    ? tasks.toSorted((left, right) => Number(left.usedFallback) - Number(right.usedFallback))
+    : tasks;
+  for (const task of placement) {
     let target = 0;
     for (let index = 1; index < loads.length; index += 1) {
       if (loads[index] < loads[target]) target = index;
@@ -611,7 +616,8 @@ function selectShardTasks(tasks, shard) {
     loads[target] += task.estimatedDurationSeconds;
   }
 
-  return partitions[shard.index - 1];
+  const selected = new Set(partitions[shard.index - 1]);
+  return tasks.filter((task) => selected.has(task));
 }
 
 function buildRunWorkspacesSummary({ concurrency, elapsedMs, scriptName, taskResults, unhintedTasks }) {
@@ -702,7 +708,8 @@ export async function runWorkspaceScripts(options) {
         workspace,
         scriptNames: workspaceScriptNames(workspace, parsed.scriptName),
       }));
-  const selectedTasks = parsed.shard === undefined ? scheduledTasks : selectShardTasks(scheduledTasks, parsed.shard);
+  const selectedTasks =
+    parsed.shard === undefined ? scheduledTasks : selectShardTasks(scheduledTasks, parsed.shard, dbExecution);
   const tasks = selectedTasks.toSorted(
     (left, right) =>
       Number(parsed.exclusiveWorkspaceNames?.has(right.workspace.name) ?? false) -

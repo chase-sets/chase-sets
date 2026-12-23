@@ -145,6 +145,12 @@ export function createInventoryChannelSkuNameReader(getInventoryServices: () => 
     channelSkuLinksOf(getInventoryServices()).readMatchedNames(input);
 }
 
+/** What each of the seller's matched TCGplayer SKUs is, bound lazily to the mounted Inventory services. */
+export function createInventoryChannelSkuLabelReader(getInventoryServices: () => unknown) {
+  return async (input: Parameters<InventoryChannelSkuLinkServices["readLabels"]>[0]) =>
+    channelSkuLinksOf(getInventoryServices()).readLabels(input);
+}
+
 /**
  * The paired connector's SKU reads, bound lazily to the mounted Inventory services: Channels opens
  * links from a listed export, hands due SKUs to the seller's connector and records what it read. It

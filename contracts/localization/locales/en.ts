@@ -6822,6 +6822,8 @@ export const englishTranslations = {
   "fulfillment.features.channelFulfillment.picks.unknownBoth": "The printing and language are not confirmed.",
   "fulfillment.features.channelFulfillment.picks.unknownLanguage": "The language is not confirmed.",
   "fulfillment.features.channelFulfillment.picks.unknownPrinting": "The printing is not confirmed.",
+  "fulfillment.features.channelFulfillment.picks.unlinkedSize": "An item in this order isn't linked to your stock, so its size is unknown.",
+  "fulfillment.features.channelFulfillment.picks.unlinkedSizeAction": "Pack and ship this order on TCGplayer.",
   "fulfillment.features.channelFulfillment.picks.variant": "The exact card version could not be confirmed.",
   "fulfillment.features.channelFulfillment.picks.variantAction": "Check the item match in Inventory.",
   "fulfillment.features.channelFulfillment.picks.verify": "Verify the item match in Inventory before packing.",

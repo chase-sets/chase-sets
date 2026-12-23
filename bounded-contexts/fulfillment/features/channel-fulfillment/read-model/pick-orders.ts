@@ -8,6 +8,8 @@ import type {
   ChannelPickPorts,
   PickBlock,
   PickCount,
+  PickDetails,
+  PickedCard,
   PickProduct,
   PickSelection,
   ReadyPickOrder,
@@ -285,19 +287,33 @@ async function resolveOrders(records: readonly ChannelFulfillmentRecordSnapshot[
     lines: record.lines.map((line) => {
       const sale = sales[index++];
       if (!sale) return null;
-      const product = {
-        sku: sale.sku,
-        providerKey: record.providerKey,
-        catalogItemId: line.catalogItemId,
-        productId: line.productId,
-      };
+      const { providerKey } = record;
+      const { sku, refusedQuantity } = sale;
+      if (line.productId === null) {
+        // The channel's words are all that is known of it, so its printing and language are blank.
+        const card: PickedCard & PickDetails = {
+          providerKey,
+          sku,
+          catalogItemId: null,
+          productId: null,
+          unlinked: true,
+          condition: line.listing.condition ?? "",
+          printing: "",
+          language: "",
+        };
+        return { card, line, refusedQuantity };
+      }
+      const product = { sku, providerKey, catalogItemId: line.catalogItemId, productId: line.productId };
       const key = productKey(product);
       products.set(key, product);
-      return { key, line, refusedQuantity: sale.refusedQuantity };
+      return { key, line, refusedQuantity };
     }),
   }));
   const variants = new Map(
-    (await channelPickProductResolver([...products.values()])).map((variant) => [productKey(variant), variant]),
+    (products.size ? await channelPickProductResolver(seller, [...products.values()]) : []).map((variant) => [
+      productKey(variant),
+      variant,
+    ]),
   );
   const locations = new Map<string, Awaited<ReturnType<typeof storageLocationShipFromResolver>>>();
   for (const { record, lines } of candidates) {
@@ -333,8 +349,8 @@ async function resolveOrders(records: readonly ChannelFulfillmentRecordSnapshot[
     const picks: PickLine[] = [];
     for (const candidate of lines) {
       if (!candidate) break;
-      const variant = variants.get(candidate.key);
-      if (!variant) {
+      const card = candidate.card ?? variants.get(candidate.key);
+      if (!card) {
         blocked.push({
           externalOrderReference,
           itemTitle: candidate.line.itemTitle,
@@ -358,7 +374,7 @@ async function resolveOrders(records: readonly ChannelFulfillmentRecordSnapshot[
         break;
       }
       picks.push({
-        ...variant,
+        ...card,
         itemTitle,
         storageLocationId,
         locationCode: location.ship_from_code,

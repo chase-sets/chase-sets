@@ -35,6 +35,10 @@ export async function changeDispatchWindow(
        SELECT claimed_until FROM channel_live_export_operations
        WHERE connection_id = $1 AND claim_owner_id = $2 AND reservation_id = $3
          AND claimant_kind = 'connector' AND status = 'in-flight' AND claimed_until > $5
+       UNION ALL
+       SELECT claimed_until FROM channel_tracking_writeback_operations
+       WHERE connection_id = $1 AND claim_owner_id = $2 AND reservation_id = $3
+         AND claimant_kind = 'connector' AND status = 'in-flight' AND claimed_until > $5
      )
      INSERT INTO channel_connector_dispatch_windows
        (connection_id, pairing_id, reservation_id, nonce, cooldown_ms, not_before, completed)

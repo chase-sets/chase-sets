@@ -78,6 +78,7 @@ import {
   type IdentityServices,
 } from "@chase-sets/identity/server";
 import {
+  createInventoryChannelSkuLabelReader,
   createInventoryChannelSkuNameReader,
   createInventoryChannelSkuReadPort,
   createInventoryExternalChannelSaleRecorderForPool,
@@ -469,6 +470,11 @@ export function createPlatformApiHost(
       : {}),
   });
 
+  // Only the seller's own TCGplayer link proves which Product a SKU of theirs is.
+  const readSellerSkus = inventoryPool
+    ? createInventoryChannelSkuLabelReader(() => runtime?.services.inventory)
+    : async () => [];
+
   runtime = createApiHost(apiContextRegistry, "platform-api", {
     ...options,
     runtimeProfile,
@@ -480,7 +486,11 @@ export function createPlatformApiHost(
         ? ({
             channelPickSaleResolver: (seller, lines) => readReadyChannelPickSales(channelsPool, seller, lines),
             channelPickReadyResolver: (seller) => listReadyChannelPickOrders(channelsPool, seller),
-            channelPickProductResolver: (products) => readChannelPickProducts(catalogPool, products),
+            channelPickProductResolver: async (accountId, products) => {
+              const sold = products.filter((product) => product.providerKey === "tcgplayer");
+              const skus = await readSellerSkus({ accountId, skuIds: sold.map((product) => product.sku) });
+              return readChannelPickProducts(catalogPool, products, skus);
+            },
             channelPickHeldResolver: (seller) => listHeldChannelPickOrders(channelsPool, seller),
             channelShipToResolver: async (seller, orders) => {
               const services = runtime?.services.channels;

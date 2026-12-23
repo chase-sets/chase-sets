@@ -1,5 +1,5 @@
 use crate::eligibility::{self, Clock, Direction, Refused, Support};
-use crate::notify::{self, Role};
+use crate::notify::{self, Notice, Role};
 use crate::{
     BUYER_EMAIL_SQL, CLOCK_READ_SQL, DELIVERED_ORDER_SQL, DELIVERED_READ_SQL,
     ELIGIBILITY_DELETE_SQL, ELIGIBILITY_UPSERT_SQL, Group, ORDER_READ_SQL, ORDER_REPLAY,
@@ -269,20 +269,28 @@ async fn apply_direction(
     ];
     run(handler, ELIGIBILITY_UPSERT_SQL, &values).await?;
     if new_grant {
-        notify_opportunity(handler, order, author, subject, role, at).await?;
+        invite(
+            handler,
+            &notify::OPPORTUNITY,
+            (order, author, subject, role),
+            at,
+            at,
+        )
+        .await?;
     }
     Ok(())
 }
 
-/// `notifyReviewOpportunity`: the subject's name, the buyer's email for a
-/// buyer, then one outbox row per channel.
-async fn notify_opportunity(
+/// `notifyReviewOpportunity` and what the reminder sweep enqueues: the
+/// subject's name, the buyer's email for a buyer, then one outbox row per
+/// channel. The direction is its order, author and subject, and the author's
+/// role. `at` is the notice's own time and `occurred` its source event's.
+pub async fn invite(
     handler: &mut Handler<'_>,
-    order: &str,
-    author: &str,
-    subject: &str,
-    role: Role,
+    notice: &Notice,
+    (order, author, subject, role): (&str, &str, &str, Role),
     at: &str,
+    occurred: &str,
 ) -> Result<(), Error> {
     let s = |v: &str| Some(v.to_owned());
     let name = first_text(&run(handler, SUBJECT_READ_SQL, &[s(subject)]).await?)?;
@@ -290,23 +298,31 @@ async fn notify_opportunity(
         Role::Buyer => first_text(&run(handler, BUYER_EMAIL_SQL, &[s(order)]).await?)?,
         Role::Seller => None,
     };
-    let message = notify::message(order, author, role, name.as_deref(), email.as_deref(), at)
-        .ok_or(Error::Handler)?;
+    let message = notify::message(
+        notice,
+        order,
+        author,
+        role,
+        name.as_deref(),
+        email.as_deref(),
+        at,
+    )
+    .ok_or(Error::Handler)?;
     let recorded = now()?;
     for delivery in message.deliveries {
         let values = [
             Some(delivery.delivery_id),
             Some(message.idempotency_key.clone()),
             s(delivery.channel),
-            s(notify::MESSAGE_TYPE),
+            s(notice.message_type),
             s(notify::CRITICALITY),
             Some(message.correlation_id.clone()),
             Some(message.message_json.clone()),
             Some(delivery.channel_json),
             Some(message.source_event_id.clone()),
             s("0"),
-            s(at),
-            s(notify::SOURCE_PROJECTION),
+            s(occurred),
+            s(notice.projection),
             s(notify::MAX_ATTEMPTS),
             Some(recorded.clone()),
             Some(recorded.clone()),
