@@ -5,14 +5,15 @@ step or an operator's blocked-stream retry of the
 `catalog-product-measure-resolution` group (source and target Catalog, revision 1)
 on the shared runner's `run_fenced`, `recover_fenced` and `retry_fenced`. It has one
 subscription, `catalog.product-measure-resolution`, with checkpoint
-`catalog-product-measure-resolution:catalog:v1` and lease
+`catalog-product-measure-resolution:catalog:v2` and lease
 `projection-group:catalog.catalog-product-measure-resolution`. The native host
 registers the group as `measure-publish`, off unless a worker selects it. This crate
 has no grant, readiness, session or serving change.
 
 When a Catalog Item is published, or a Category is assigned to it or removed from
 it, the reaction resolves the measures of every Product its Blueprint allows. Each
-Product takes the snapshot of the first active Product Measure Profile it matches,
+Product takes the snapshot of the first active Product Measure Profile it matches
+(status `active`, or `active-by-field` for one that matches Field values),
 by precedence and then key. The reaction appends the result to
 `catalog.product-measures-<item>` unless the stream's latest complete publication
 already says the same. A result past 64,512 bytes is appended in parts, followed by
@@ -74,7 +75,7 @@ database. It compares the appended events, stream heads, commit wakes, ledger,
 quarantine and the row count of every table through:
 
 - Blueprints with conditional, optional and no Dimensions, and profiles that differ
-  by status, precedence, Blueprint, Category and Option
+  by status, precedence, Blueprint, Category, Field value and Option
 - items that need no publication, and each wait with its resolution
 - publications in parts, one left unfinished, one whose stored parts the contract
   refuses, and one that shrinks to a single event

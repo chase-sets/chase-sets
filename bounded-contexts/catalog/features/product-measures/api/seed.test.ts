@@ -22,7 +22,7 @@ describe("product measure seed", () => {
 
     await seedProductMeasureProfiles(services);
 
-    expect(productMeasures.upsertProfile).toHaveBeenCalledTimes(18);
+    expect(productMeasures.upsertProfile).toHaveBeenCalledTimes(28);
     const profiles = productMeasures.upsertProfile.mock.calls.map(([profile]) => profile);
     expect(profiles.find((profile) => profile.key === "one-piece-raw-single")).toEqual({
       ...profiles.find((profile) => profile.key === "pokemon-raw-single"),
@@ -31,14 +31,53 @@ describe("product measure seed", () => {
       name: "One Piece raw single",
       matchBlueprintId: catalogSeedIds.blueprints.onePieceCardPrint,
     });
-    expect(profiles.find((profile) => profile.key === "one-piece-booster-box")).toEqual({
-      ...profiles.find((profile) => profile.key === "pokemon-booster-box"),
-      profileId: "pmp_seed_one_piece_booster_box",
-      key: "one-piece-booster-box",
-      name: "One Piece booster box",
+    expect(profiles.find((profile) => profile.key === "one-piece-booster-box-category")).toEqual({
+      ...profiles.find((profile) => profile.key === "pokemon-booster-box-category"),
+      profileId: "pmp_seed_one_piece_booster_box_category",
+      key: "one-piece-booster-box-category",
+      name: "One Piece booster box by category",
       matchBlueprintId: catalogSeedIds.blueprints.onePieceSealedProduct,
       matchCategoryIds: [catalogSeedIds.categories.onePieceBoosterBoxes],
     });
+    expect(new Set(profiles.map(({ profileId }) => profileId)).size).toBe(28);
+    expect(new Set(profiles.map(({ key }) => key)).size).toBe(28);
+  });
+
+  it("measures every game's booster packs and boxes by the form its imports record", async () => {
+    const { services, productMeasures } = createSeedServices();
+
+    await seedProductMeasureProfiles(services);
+
+    const { blueprints, fields, categories } = catalogSeedIds;
+    const profiles = productMeasures.upsertProfile.mock.calls.map(([profile]) => profile);
+    const sealedBlueprints = Object.entries(blueprints).filter(([name]) => name.endsWith("SealedProduct"));
+    expect(sealedBlueprints).toHaveLength(5);
+    for (const [name, blueprintId] of sealedBlueprints) {
+      const fieldId = ["pokemonSealedProduct", "magicSealedProduct"].includes(name)
+        ? fields.cardVariant
+        : fields.sealedProductForm;
+      const matching = profiles.filter(({ matchBlueprintId }) => matchBlueprintId === blueprintId);
+      expect(
+        matching
+          .filter(({ matchFieldValues }) => matchFieldValues)
+          .map(({ matchFieldValues, matchCategoryIds, unitWeightOunces }) => ({
+            matchFieldValues,
+            matchCategoryIds,
+            unitWeightOunces,
+          })),
+        name,
+      ).toEqual([
+        { matchFieldValues: [{ fieldId, value: "booster-pack" }], unitWeightOunces: 0.9 },
+        { matchFieldValues: [{ fieldId, value: "booster-box" }], unitWeightOunces: 27 },
+      ]);
+      // A profile that asked for the Blueprint alone would size every sealed product alike.
+      for (const { key, matchFieldValues, matchCategoryIds } of matching)
+        expect((matchFieldValues ?? matchCategoryIds)?.length, key).toBe(1);
+    }
+    // Imports put every Magic sealed product in this Category, whatever it is.
+    expect(profiles.flatMap(({ matchCategoryIds }) => matchCategoryIds ?? [])).not.toContain(
+      categories.magicBoosterPacks,
+    );
   });
 
   it("measures the raw and graded copies of every game's cards alike", async () => {
@@ -80,20 +119,30 @@ describe("product measure seed", () => {
       "pokemon-psa-slab": ["rigid"],
       "pokemon-graded-slab": ["rigid"],
       "pokemon-booster-pack": [],
+      "pokemon-booster-pack-category": [],
       "pokemon-booster-box": ["rigid"],
+      "pokemon-booster-box-category": ["rigid"],
       "pokemon-elite-trainer-box": ["rigid"],
       "magic-raw-single": ["bendable"],
       "magic-psa-slab": ["rigid"],
       "magic-graded-slab": ["rigid"],
       "magic-booster-pack": [],
       "magic-booster-box": ["rigid"],
+      "magic-booster-box-category": ["rigid"],
       "one-piece-raw-single": ["bendable"],
       "one-piece-graded-slab": ["rigid"],
+      "one-piece-booster-pack": [],
       "one-piece-booster-box": ["rigid"],
+      "one-piece-booster-box-category": ["rigid"],
       "lorcana-raw-single": ["bendable"],
       "lorcana-graded-slab": ["rigid"],
+      "lorcana-booster-pack": [],
+      "lorcana-booster-box": ["rigid"],
+      "lorcana-booster-box-category": ["rigid"],
       "yugioh-raw-single": ["bendable"],
       "yugioh-graded-slab": ["rigid"],
+      "yugioh-booster-pack": [],
+      "yugioh-booster-box": ["rigid"],
     });
   });
 });

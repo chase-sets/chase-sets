@@ -13,7 +13,7 @@
     {
       "sourceContextName": "catalog",
       "reactionName": "catalog-product-measure-resolution",
-      "subscriptionVersion": 1,
+      "subscriptionVersion": 2,
       "eventTypes": [
         "catalog.catalog-item.published",
         "catalog.catalog-item.category-assigned",
