@@ -40,7 +40,9 @@ A refresh from rows makes two passes, 500 items at a time, in the fact's one
 transaction. The first checks every item before anything is written and
 collects the records the items name, because the incumbent looks aliases up
 once for the whole refresh and an identity's hash depends on them. The second
-writes. The incumbent carries every item at once instead.
+writes, and leaves the fact to the next pass when another transaction deleted
+an item or gave it another record in between. The incumbent carries every item
+at once instead.
 
 The group's reset truncates the two page tables and replays every fact, as
 its `truncate-owned-tables` strategy does. Identities and recompute work are

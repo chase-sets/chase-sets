@@ -502,6 +502,7 @@ async fn refresh(handler: &Handler<'_>, items: &[String]) -> Result<(), Error> {
         return Ok(());
     }
     let shared = Shared::load(handler, &direct).await?;
+    let collected: HashSet<&str> = direct.iter().map(String::as_str).collect();
     for chunk in held.chunks(CHUNK) {
         let keys = [Some(list(chunk))];
         let items: Vec<Item> = rows(handler, ITEMS_SQL, &keys)
@@ -509,8 +510,11 @@ async fn refresh(handler: &Handler<'_>, items: &[String]) -> Result<(), Error> {
             .iter()
             .map(item)
             .collect::<Result<_, _>>()?;
-        // Another transaction deleted one since the first pass.
-        if items.len() != chunk.len() {
+        // Another transaction deleted one since the first pass, or changed the
+        // records it names: the incumbent reads the rows once.
+        if items.len() != chunk.len()
+            || !items.iter().all(|item| names_only(&item.fields, &collected))
+        {
             return Err(Error::Source);
         }
         let mut references: HashMap<String, References> = HashMap::new();
@@ -597,6 +601,13 @@ fn direct_references(fields: &[history::FieldValue]) -> Vec<String> {
         .filter_map(|entry| identity::reference_id(entry.value.as_ref()))
         .map(str::to_owned)
         .collect()
+}
+
+/// Whether the first pass already collected every record the field values name.
+fn names_only(fields: &[history::FieldValue], collected: &HashSet<&str>) -> bool {
+    direct_references(fields)
+        .iter()
+        .all(|record| collected.contains(record.as_str()))
 }
 
 /// What every item of a refresh resolves with.
@@ -817,4 +828,22 @@ async fn page_records(
         frontier.retain(|id| !records.contains_key(id));
     }
     Ok(records)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_refresh_retries_an_item_that_names_another_record_by_its_second_read() {
+        let fields = history::fields(&json!([
+            { "fieldId": "f_set", "value": { "referenceId": "r_1" } },
+            { "fieldId": "f_name", "value": "Charizard" },
+        ]))
+        .unwrap();
+        assert!(names_only(&fields, &HashSet::from(["r_1", "r_2"])));
+        assert!(!names_only(&fields, &HashSet::from(["r_2"])));
+        assert!(names_only(&[], &HashSet::new()));
+    }
 }
