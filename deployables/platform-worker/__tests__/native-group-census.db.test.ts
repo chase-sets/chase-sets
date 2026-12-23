@@ -231,7 +231,7 @@ it.skipIf(!config)(
 );
 
 it.skipIf(!config)(
-  "copies a group's reference rows from its read-only context into the disposable target before rebuilding it",
+  "copies the reference rows and streams a group reads from its read-only context before rebuilding it",
   async () => {
     if (!config) throw new Error("missing census fixture");
     const admin = config.url;
@@ -265,13 +265,35 @@ it.skipIf(!config)(
         INSERT INTO catalog_product_content_inclusion_policies (inclusion_policy_id, key, display_name)
           VALUES ('pol_random', 'randomized', '{"defaultLocale":"en","values":{"en":"Randomized"}}');`);
       const store = createPostgresEventStore({ pool: source });
+      const context = {
+        tenantId: "tnt_census_fixture",
+        audit: { performedByUserId: "usr_audit", forAccountId: "acc_fixture" },
+      } as Append["context"];
+      const text = (en: string) => ({ defaultLocale: "en", values: { en } });
+      const metadata = (title: string) => ({
+        languageCode: "en",
+        title: text(title),
+        subtitle: null,
+        description: text(""),
+      });
+      // The admin page of a revised item is folded from the item's whole stream,
+      // which only the source's event store holds.
+      await store.appendToStream({
+        streamId: "catalog.item-ci_container",
+        expectedVersion: "any",
+        context,
+        events: [
+          {
+            eventType: "catalog.catalog-item.created",
+            payload: { itemId: "ci_container", ...metadata("Before") } as JsonObject,
+          },
+          { eventType: "catalog.catalog-item.metadata-revised", payload: metadata("After") as JsonObject },
+        ],
+      });
       await store.appendToStream({
         streamId: "catalog.product-contents-ci_container",
         expectedVersion: "any",
-        context: {
-          tenantId: "tnt_census_fixture",
-          audit: { performedByUserId: "usr_audit", forAccountId: "acc_fixture" },
-        } as Append["context"],
+        context,
         events: [
           {
             eventType: "catalog.product-contents.resolved",
@@ -316,7 +338,7 @@ it.skipIf(!config)(
         }).toString();
         const record = await runNativeGroupCensus({
           environment: "test",
-          groups: ["product-contents"],
+          groups: ["catalog-item", "admin-item", "product-contents"],
           binary: config.binary,
           out: join(dir, "reference.json"),
           env: {
@@ -329,14 +351,27 @@ it.skipIf(!config)(
         expect(record).toMatchObject({
           target: "catalog",
           result: "clean",
-          groups: [{ group: "product-contents", outcome: "completed" }],
+          groups: [
+            { group: "catalog-item", outcome: "completed" },
+            { group: "admin-item", outcome: "completed" },
+            { group: "product-contents", outcome: "completed" },
+          ],
           reference: [
             { table: "catalog_product_content_types", rows: 2 },
             { table: "catalog_product_content_inclusion_policies", rows: 1 },
           ],
+          history: [
+            { streams: "catalog.item-", events: 2, later: 0 },
+            { streams: "catalog.reference-record-", events: 0, later: 0 },
+            { streams: "catalog.product-contents-", events: 1, later: 0 },
+          ],
           blocked: [],
           poison: [],
-          ledger: [{ key: "catalog-product-contents-projection:catalog:v1", status: "applied", events: 1 }],
+          ledger: [
+            { key: "catalog-admin-catalog-item-projection:catalog:v1", status: "applied", events: 2 },
+            { key: "catalog-item-projection:catalog:v1", status: "applied", events: 2 },
+            { key: "catalog-product-contents-projection:catalog:v1", status: "applied", events: 1 },
+          ],
         });
         // The target holds the source's rows as its own row type.
         const target = new URL(admin.href);
@@ -363,6 +398,23 @@ it.skipIf(!config)(
         expect(
           await query(target, "SELECT inclusion_policy_id FROM catalog_product_content_inclusion_policies"),
         ).toEqual([{ inclusion_policy_id: "pol_random" }]);
+        expect(
+          await query(
+            target,
+            "SELECT catalog_item_id, title, source_stream_version::int AS version FROM catalog_admin_catalog_item_list_pages",
+          ),
+        ).toEqual([{ catalog_item_id: "ci_container", title: "After", version: 2 }]);
+        // The copied facts are the stored ones, positions and microseconds included.
+        const facts =
+          "SELECT to_jsonb(e) AS fact FROM event_store_events e WHERE stream_id LIKE 'catalog.%' ORDER BY global_position";
+        await query(sourceAdmin, "ALTER TABLE event_store_events NO FORCE ROW LEVEL SECURITY");
+        expect(await query(target, facts)).toEqual((await source.query(facts)).rows);
+        expect(
+          await query(target, "SELECT stream_id, current_version::int AS version FROM event_store_streams ORDER BY 1"),
+        ).toEqual([
+          { stream_id: "catalog.item-ci_container", version: 2 },
+          { stream_id: "catalog.product-contents-ci_container", version: 1 },
+        ]);
         const written = await readFile(join(dir, "reference.json"), "utf8");
         for (const secret of [password, "ct_card", "pol_random", "ci_container", dir])
           expect(written).not.toContain(secret);

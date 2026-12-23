@@ -1,5 +1,14 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -2384,7 +2393,11 @@ describe("managed Postgres Rust client recognition", () => {
     for (const writer of registered) {
       const manifest = readFileSync(new URL("../../" + writer.dir + "/Cargo.toml", import.meta.url), "utf8");
       expect(manifest).toMatch(new RegExp(String.raw`^name = "${writer.crate}"$`, "mu"));
-      const sources = ["src", "examples"].flatMap((folder) =>
+      // A crate whose parity example lives in a sibling crate has no examples folder.
+      const folders = ["src", "examples"].filter((folder) =>
+        existsSync(new URL("../../" + writer.dir + "/" + folder + "/", import.meta.url)),
+      );
+      const sources = folders.flatMap((folder) =>
         readdirSync(new URL("../../" + writer.dir + "/" + folder + "/", import.meta.url), { recursive: true })
           .filter((name) => String(name).endsWith(".rs"))
           .map((name) => folder + "/" + String(name).replaceAll("\\", "/")),

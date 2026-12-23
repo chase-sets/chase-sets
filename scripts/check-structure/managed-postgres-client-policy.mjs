@@ -264,9 +264,9 @@ const projectionRunner = {
     "src/postgres/recovery.rs": "35f39e3beb554bf3fc09312056c136dcf6983c7d5718270de13b84a3d322481a",
     "src/postgres/retry.rs": "9039639cfbf79b680c96260b566994b995a7662a97d38a536e457dee211a6b98",
     "src/pass.rs": "03ed364dbed78eca289a07cc81f8741490d28af5cf356191dd623dbd3428898d",
-    "src/postgres.rs": "b37fd4a95caddb23a78f235d2f671832e8c5862f38b7d0baa39e1ec17c31fa5a",
+    "src/postgres.rs": "c5fbcce213344f26c22bbebbcee81ac462cbd4da8636d0aa4209f25777322e60",
     // Census only: copies a group's reference tables from a read-only source into the target.
-    "src/postgres/reference.rs": "0316bfe7ff1db614f28c4f4817d1292627c5c448dbb584d96d2022a694918d93",
+    "src/postgres/reference.rs": "49dc4da361152ec8097627951d3bf197ece6ddd69ed66febaba5e6cd74332cf6",
     "src/postgres/row.rs": "f69e4ffc24f9bd412e7b0ef05548bb7cf227fcfc4c393927f91dea8f6af00ea2",
     // Stages and assembles Product Measure Publications for a consumer.
     "src/postgres/measures.rs": "cfbb4870c477e639bc22452a2042080c614ff66208d30d24a5331c2eebe28d13",
@@ -313,17 +313,17 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "b2d6707ac6fc242715a0d8ffc672f59902cd0cc7ba186828ad2512f12521f27a",
+  manifest: "4ed78ead7c9e72ade05289dd85d414a429eb5b4e2535fad3fe6c1a4d9e57dd68",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "ef4e8ff9f5e96217a61051ef8f09bc10504a1f355612648671076e806f098c81",
     "src/bin/discovery-projections.rs": "e13a4186c9b1b40dadc4daa34f0ac30c2550781a87414d62d42ab9089d409507",
     "src/projections/config.rs": "6b2608e8a1d2e4d274b3a5ec88859b41d5c3f895c35e748d29f5858544ff541c",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "b7ebbdea1dce5cbce087fa67ec9118a66db7020c9c910a38f484396dc165f764",
-    "src/projections/tests.rs": "e60a441ff033299b65d70254089b248b3f7c2344830aa359fd208e10cf528562",
+    "src/projections/shared.rs": "acb91d522198ee88a0beb9340414e88c17429b7d6e45d7404fc6ba0d2ab5db63",
+    "src/projections/tests.rs": "1c8ba55f62a4fea7c8bab7179ab387fd21a05205f470e24692f6a59a9626b07e",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
-    "src/bin/native-group-census.rs": "b6b4d95aa4d349c32ee784b7e68ce4527d59f72b434a5b0f0a89f33da49eaf16",
+    "src/bin/native-group-census.rs": "43c696dc50fb295eac9d27057d78d06a932bf0be8cfdbe62109010854fe78629",
   },
 };
 const searchWriter = {

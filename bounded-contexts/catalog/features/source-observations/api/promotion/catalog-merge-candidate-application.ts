@@ -107,6 +107,7 @@ import {
   resolveCatalogProviderDuplicatePrevention,
   type CatalogProviderDuplicatePreventionResult,
 } from "./provider-duplicate-prevention-resolver";
+import { promotionImageFallbackCommand } from "./promotion-image-fallback";
 import { promotionCurrentItem } from "./source-observation-target-exclusion";
 
 /**
@@ -198,7 +199,7 @@ type ResolvedMember = ItemAuthor &
  * target streams; projections only ever nominate reuse candidates.
  *
  * - applied: the initiating unit recovers its promoted result; later units may
- *   fill missing pictures on the bound Item without replaying promotion.
+ *   fill a missing picture or card back on the bound Item without replaying promotion.
  * - planned, not applied: resume the bound plan under the original target.
  * - no item-producing member: skip as reference-only before any write.
  * - ready: preflight, approve at the checked version, then bind the plan.
@@ -217,21 +218,21 @@ export async function applyCatalogMergeCandidatePromotion(
   if (application) {
     if (application.jobId === unit.jobId && application.unitId === unit.unitId)
       return promotedOutcome(unit.candidateId, state.snapshot, application, plan?.assetPlan);
-    const assets = plan
-      ? await reapplyMissingCandidateAssets(ports, unit, state.snapshot, plan).catch((error: unknown) => {
+    const backfill = plan
+      ? await backfillAppliedCandidatePictures(ports, unit, state.snapshot, plan).catch((error: unknown) => {
           if (isCandidateAssetReplayRefusal(error)) return null;
           throw error;
         })
       : null;
-    return assets?.productAssetSets && assets.imageUrls
-      ? promotedOutcome(unit.candidateId, state.snapshot, application)
+    return backfill?.changed
+      ? promotedOutcome(unit.candidateId, state.snapshot, application, backfill)
       : unappliedOutcome(
           unit.candidateId,
           "skipped-not-eligible",
-          assets?.diagnosticCode
+          backfill?.diagnosticCode
             ? "Catalog Merge Candidate application is already complete; its missing picture could not be backfilled."
             : "Catalog Merge Candidate application is already complete.",
-          assets?.diagnosticCode,
+          backfill?.diagnosticCode,
         );
   }
   if (plan) {
@@ -871,35 +872,52 @@ async function executeBoundPlan(
 }
 
 /**
- * Whole-game replay preserves terminal candidates. Fill only missing pictures
- * on an already applied target; never change its approval or retained plan.
+ * Whole-game replay preserves terminal candidates. Fill only a missing picture
+ * or card back on an already applied target; never change its approval or
+ * retained plan.
  */
-async function reapplyMissingCandidateAssets(
+async function backfillAppliedCandidatePictures(
   ports: CatalogMergeCandidateApplicationPorts,
   unit: ApplicationUnit,
   snapshot: CatalogMergeCandidateReviewSnapshot,
   plan: CatalogMergeCandidatePromotionPlan,
-): Promise<CandidateAssetPlan | null> {
-  if (
-    plan.assetPlan?.productAssetSets ||
-    !snapshot.membership.some(({ providerKey }) => canSupplyCatalogOwnedPromotionImage(providerKey)) ||
-    !plan.profiles.some(({ providerKey, profileKey, profileVersion }) => {
-      const pinned = getCatalogProviderIntegrationProfileVersion(providerKey, profileVersion, { profileKey });
-      return pinned !== null && isCatalogOwnedPromotionImageKind(pinned.profile.normalizedObservationMapping.kind);
-    })
-  )
-    return null;
+): Promise<Readonly<{ changed: boolean; diagnosticCode?: "asset-processing-failed" }> | null> {
+  const profiles = plan.profiles.flatMap(({ providerKey, profileKey, profileVersion }) => {
+    const pinned = getCatalogProviderIntegrationProfileVersion(providerKey, profileVersion, { profileKey });
+    return pinned ? [pinned.profile] : [];
+  });
+  const canSupplyPicture =
+    !plan.assetPlan?.productAssetSets &&
+    snapshot.membership.some(({ providerKey }) => canSupplyCatalogOwnedPromotionImage(providerKey)) &&
+    profiles.some((profile) => isCatalogOwnedPromotionImageKind(profile.normalizedObservationMapping.kind));
+  // Plans made before card backs existed did not record the Blueprint key; their profiles had to agree on it.
+  const { blueprintKey } = plan.catalogMapping;
+  const blueprintKeys = new Set(
+    typeof blueprintKey === "string"
+      ? [blueprintKey]
+      : profiles.map((profile) => profile.catalogFieldMapping.blueprintKey),
+  );
+  const [cardBackBlueprint] = blueprintKeys;
+  // Promotion leaves a linked Item's own presentation alone, so this does too.
+  const fallback =
+    plan.mode === "link-existing" || !cardBackBlueprint || blueprintKeys.size !== 1
+      ? null
+      : promotionImageFallbackCommand(cardBackBlueprint, snapshot.identity.languageCode);
+  if (!canSupplyPicture && !fallback) return null;
 
   const streamId = `catalog.item-${plan.catalogItemId}`;
   const codec = createPassthroughDomainEventCodec<CatalogItemEvent>();
   const history = await readCompleteStream(ports.deps.eventStore, { streamId });
   const item = history.map(codec.decode).reduce(evolveCatalogItem, initialCatalogItemState);
-  if (!needsCandidatePicture(item, history)) return null;
+  const needsPicture = canSupplyPicture && needsCandidatePicture(item, history);
+  const needsCardBack = fallback !== null && needsImageFallback(item, history);
+  if (!needsPicture && !needsCardBack) return null;
 
-  const authors = (await resolveItemAuthors(ports, snapshot)).filter(({ normalized }) =>
-    isCatalogOwnedPromotionImageKind(normalized.kind),
-  );
-  if (!authors.some(imageEvidence)) return null;
+  const authors = await resolveItemAuthors(ports, snapshot);
+  const pictureAuthors = needsPicture
+    ? authors.filter(({ normalized }) => isCatalogOwnedPromotionImageKind(normalized.kind))
+    : [];
+  if (authors.length === 0 || (!needsCardBack && !pictureAuthors.some(imageEvidence))) return null;
   const session = await acquireCandidateTarget(ports, {
     candidateId: unit.candidateId,
     snapshot,
@@ -912,18 +930,28 @@ async function reapplyMissingCandidateAssets(
   const target = session.evidence.items.get(plan.catalogItemId)!;
   const baseline = session.evidence.histories.get(streamId) ?? [];
   if (
-    !needsCandidatePicture(target, baseline) ||
     target.blueprintId !== plan.catalogMapping.blueprintId ||
     !sameLanguage(target.languageCode, snapshot.identity.languageCode)
   )
     return null;
   verifyBoundTargetHistory(baseline, plan, "applied-prefix");
-  const assets = await prepareCandidateAssets(ports.deps, authors, target.id!, target);
-  if (!assets?.productAssetSets || !assets.imageUrls) return assets;
+  const assets = needsCandidatePicture(target, baseline)
+    ? await prepareCandidateAssets(ports.deps, pictureAuthors, target.id!, target)
+    : null;
+  const diagnostic = assets?.diagnosticCode ? { diagnosticCode: assets.diagnosticCode } : {};
   const events = [
-    ...decideCatalogItem(target, { type: "SetCatalogItemImageUrls", imageUrls: assets.imageUrls }),
-    ...decideCatalogItem(target, { type: "SetCatalogItemProductAssetSets", productAssetSets: assets.productAssetSets }),
+    ...(assets?.productAssetSets && assets.imageUrls
+      ? [
+          ...decideCatalogItem(target, { type: "SetCatalogItemImageUrls", imageUrls: assets.imageUrls }),
+          ...decideCatalogItem(target, {
+            type: "SetCatalogItemProductAssetSets",
+            productAssetSets: assets.productAssetSets,
+          }),
+        ]
+      : []),
+    ...(fallback && needsImageFallback(target, baseline) ? decideCatalogItem(target, fallback) : []),
   ];
+  if (events.length === 0) return { changed: false, ...diagnostic };
   // Both projections advance from one fenced Item append. If another writer
   // changes the Item before this append, that version wins and this unit retries.
   await session.append({
@@ -932,7 +960,7 @@ async function reapplyMissingCandidateAssets(
     events: events.map(codec.encode),
     context: unit.context,
   });
-  return assets;
+  return { changed: true, ...diagnostic };
 }
 
 function isCandidateAssetReplayRefusal(error: unknown): boolean {
@@ -947,10 +975,22 @@ function isCandidateAssetReplayRefusal(error: unknown): boolean {
   );
 }
 
+function acceptsPictures(item: CatalogItemState): boolean {
+  return item.id !== null && (item.status === "draft" || item.status === "active");
+}
+
+function needsImageFallback(item: CatalogItemState, history: readonly { eventType: string }[]): boolean {
+  return (
+    acceptsPictures(item) &&
+    item.imageFallback === null &&
+    // Do not restore a card back an operator cleared.
+    !history.some(({ eventType }) => eventType === "catalog.catalog-item.image-fallback-set")
+  );
+}
+
 function needsCandidatePicture(item: CatalogItemState, history: readonly { eventType: string }[]): boolean {
   return (
-    item.id !== null &&
-    (item.status === "draft" || item.status === "active") &&
+    acceptsPictures(item) &&
     item.productAssetSets.length === 0 &&
     // Do not undo an earlier asset removal (for example a takedown).
     !history.some(({ eventType }) => eventType === "catalog.catalog-item.product-asset-sets-set")

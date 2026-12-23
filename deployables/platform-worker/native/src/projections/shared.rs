@@ -338,6 +338,12 @@ groups! {
     "order-reserve" => chase_sets_inventory_order_reservation_runner,
         signals: OrderReservations,
         streams: &[];
+    "order-source" => chase_sets_fulfillment_order_source_runner,
+        signals: OrderSources,
+        streams: &[];
+    "fraud-hold" => chase_sets_fulfillment_fraud_source_runner,
+        signals: FraudSources,
+        streams: &[];
     "economics" => chase_sets_pricing_economics_override_runner,
         streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;
     "forecast-ledger" => chase_sets_pricing_forecast_ledger_runner,

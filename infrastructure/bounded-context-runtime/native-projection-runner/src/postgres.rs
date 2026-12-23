@@ -121,7 +121,9 @@ pub use group_recovery::{GroupRecovered, GroupRecovery, recover_group_fenced, re
 pub use lease::{run_fenced, run_once};
 pub use member::Member;
 pub use recovery::{Recovered, Recovery, Request, recover_fenced};
-pub use reference::{REFERENCE_ROW_LIMIT, copy_reference_rows};
+pub use reference::{
+    REFERENCE_ROW_LIMIT, copy_reference_rows, copy_stream_history, count_stream_history,
+};
 pub use retry::{
     BlockedStreamRetried, BlockedStreamRetryState, Retried, STREAM_ID_LIMIT, StillBlocked,
     retry_fenced,

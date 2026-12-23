@@ -1185,6 +1185,8 @@ describe("Discovery category host configuration", () => {
       "recovered-intake",
       "shipment-source",
       "order-reserve",
+      "order-source",
+      "fraud-hold",
       "listing-supply",
       "repricing-signal",
     ]);
@@ -1210,6 +1212,8 @@ describe("Discovery category host configuration", () => {
       ["recovered-intake", "NATIVE_HOST_RECOVERED_INTAKE", ""],
       ["shipment-source", "NATIVE_HOST_SHIPMENT_SOURCE", ""],
       ["order-reserve", "NATIVE_HOST_ORDER_RESERVE", ""],
+      ["order-source", "NATIVE_HOST_ORDER_SOURCE", ""],
+      ["fraud-hold", "NATIVE_HOST_FRAUD_HOLD", ""],
     ] as const) {
       const { projectionName, sourceContextName, targetContextName } = NATIVE_SHARED_GROUPS[name];
       // The context whose request terminals its runner settles on a session of their own.

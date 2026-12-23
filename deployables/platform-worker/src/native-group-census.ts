@@ -53,6 +53,7 @@ const ERRORS = new Set([
   "stalled",
   "handler",
   "transaction-budget",
+  "unsettled",
   "database",
   "cursor",
   "drain",
@@ -126,20 +127,31 @@ type GroupReport = Readonly<{
 
 type ReferenceReport = Readonly<{ table: string; rows: number }>;
 
+/** `later`: events the source gained after the copy, which a rebuild may have refused; null if not counted. */
+type HistoryReport = Readonly<{ streams: string; events: number; later: number | null }>;
+
+/** `<context>.<aggregate>-`, never a whole stream identifier. */
+const streamPrefix = /^[a-z][a-z-]{0,62}\.[a-z][a-z-]{0,62}-$/u;
+
 /** The binary's report, accepted only in its closed shape. */
 export function parseBinaryReport(
   text: string,
   plan: CensusPlan,
-): Readonly<{ groups: readonly GroupReport[]; reference: readonly ReferenceReport[] }> {
+): Readonly<{
+  groups: readonly GroupReport[];
+  reference: readonly ReferenceReport[];
+  history: readonly HistoryReport[];
+}> {
   const report: unknown = JSON.parse(text);
-  const shape = report as { target?: unknown; groups?: unknown; reference?: unknown };
+  const shape = report as { target?: unknown; groups?: unknown; reference?: unknown; history?: unknown };
   if (
     !report ||
     typeof report !== "object" ||
     shape.target !== plan.target ||
     !Array.isArray(shape.groups) ||
     !Array.isArray(shape.reference) ||
-    !Object.keys(report).every((key) => ["groups", "reference", "target"].includes(key))
+    !Array.isArray(shape.history) ||
+    !Object.keys(report).every((key) => ["groups", "history", "reference", "target"].includes(key))
   )
     throw new Error("The census binary returned an unexpected report.");
   const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -156,6 +168,21 @@ export function parseBinaryReport(
     )
       throw new Error("The census binary returned an unexpected reference entry.");
     return entry as ReferenceReport;
+  });
+  // Streams copied into the target's event store before any rebuild: stream kinds and event counts only.
+  const history = (shape.history as Record<string, unknown>[]).map((entry, i, all) => {
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      Object.keys(entry).sort().join() !== "events,later,streams" ||
+      typeof entry.streams !== "string" ||
+      !streamPrefix.test(entry.streams) ||
+      all.findIndex((other) => other?.streams === entry.streams) !== i ||
+      !count(entry.events) ||
+      (entry.later !== null && !count(entry.later))
+    )
+      throw new Error("The census binary returned an unexpected history entry.");
+    return entry as HistoryReport;
   });
   const groups = shape.groups as Record<string, unknown>[];
   if (groups.length !== plan.groups.length) throw new Error("The census binary skipped a group.");
@@ -176,7 +203,7 @@ export function parseBinaryReport(
       throw new Error("The census binary returned an unexpected group entry.");
     return entry as GroupReport;
   });
-  return { groups: entries, reference };
+  return { groups: entries, reference, history };
 }
 
 const identifier = /^[a-z][a-z0-9_]{0,62}$/u;
@@ -373,7 +400,7 @@ export async function runNativeGroupCensus(options: CensusOptions) {
       control: verified(control),
       ...(plan.indexing === undefined ? {} : { indexing: plan.indexing }),
     };
-    const { groups, reference } = parseBinaryReport(
+    const { groups, reference, history } = parseBinaryReport(
       await runBinary(options.binary, runnerTemp, input, options.timeoutMs ?? 50 * 60_000),
       plan,
     );
@@ -397,6 +424,7 @@ export async function runNativeGroupCensus(options: CensusOptions) {
       result: clean ? "clean" : "review",
       groups,
       reference,
+      history,
       ...counts,
     };
     await mkdir(dirname(options.out), { recursive: true });

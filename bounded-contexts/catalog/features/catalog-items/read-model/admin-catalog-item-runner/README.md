@@ -111,4 +111,7 @@ the stalls applied on handback, and a replay over stalled facts.
 Before wiring, census the stored facts for the stalling shapes above, confirm
 that the group has no blocked stream and that its generation is `active`, and
 count the items of the largest dependents. Wire it with
-`catalog-item-projection` or after it.
+`catalog-item-projection` or after it. The handler folds an item's own stream
+and the streams of the reference records it names from Catalog's event store, so
+the census copies both into its disposable target first. Name `catalog-item`
+before this group in the same census.
