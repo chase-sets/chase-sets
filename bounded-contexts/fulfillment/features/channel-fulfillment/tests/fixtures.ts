@@ -1,10 +1,14 @@
 import { vi } from "vitest";
-import type { ChannelOrderFulfillmentAcceptedPayload } from "@chase-sets/event-core/public-event-payloads";
+import type {
+  ChannelOrderFulfillmentAcceptedPayload,
+  ChannelOrderFulfillmentLinePayload,
+} from "@chase-sets/event-core/public-event-payloads";
 import { defaultPostagePolicy } from "@chase-sets/product-measures";
 import type { ChannelPackagePlanPorts } from "../api/package-plan-ports";
 
 export const accepted: ChannelOrderFulfillmentAcceptedPayload & {
   shipTo: NonNullable<ChannelOrderFulfillmentAcceptedPayload["shipTo"]>;
+  lines: readonly Extract<ChannelOrderFulfillmentLinePayload, { productId: string }>[];
 } = {
   accountId: "acc_seller",
   providerKey: "tcgplayer",
@@ -43,6 +47,24 @@ export const accepted: ChannelOrderFulfillmentAcceptedPayload & {
   shippingAmount: "2.50",
   currencyCode: "USD",
 };
+
+/** A card the seller's TCGplayer listing names and nothing here stocks. */
+export function unlinkedLine(
+  listing: Readonly<{ condition: string | null; singleCard: boolean }> = { condition: "Near Mint", singleCard: true },
+): ChannelOrderFulfillmentLinePayload {
+  const { saleKey, storageLocationId } = accepted.lines[0]!;
+  return {
+    saleKey: { ...saleKey, orderLineIdentity: "unlinked" },
+    inventoryItemId: null,
+    storageLocationId,
+    catalogItemId: null,
+    productId: null,
+    itemTitle: "Umbreon · Neo Discovery · 13/75",
+    quantity: 1,
+    unitPriceAmount: "10.00",
+    listing,
+  };
+}
 
 export function largeObservation(count: number): ChannelOrderFulfillmentAcceptedPayload {
   const line = accepted.lines[0]!;

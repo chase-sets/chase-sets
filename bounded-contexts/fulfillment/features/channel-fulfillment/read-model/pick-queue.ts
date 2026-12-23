@@ -16,7 +16,10 @@ export type PickAccess = Readonly<{
 type SessionLink = { batch?: string; size?: number; position?: string };
 type Summary = Omit<ReadyPickOrder, "quantity" | "packageNumber" | "packageId"> & {
   packageId: string | null;
-  lines: readonly Omit<ChannelOrderFulfillmentAcceptedPayload["lines"][number], "itemTitle">[];
+  lines: readonly Pick<
+    ChannelOrderFulfillmentAcceptedPayload["lines"][number],
+    "saleKey" | "inventoryItemId" | "storageLocationId" | "catalogItemId" | "productId" | "quantity"
+  >[];
 };
 const pageSize = 50;
 const heldText: Record<HeldPickReason, readonly [string, string]> = {
@@ -47,6 +50,29 @@ function cursors(access: PickAccess) {
       return boundary + sign(boundary);
     },
   };
+}
+
+/** Which of these orders have no package only because an item that is not linked has no known size. */
+async function unknownSizes(db: PgQueryable, orders: readonly Readonly<{ id: string; summary: Summary }>[]) {
+  const unlinked = new Map(
+    orders.flatMap(({ id, summary: { packageId, lines } }) => {
+      const identities = lines.flatMap((line) => (line.productId === null ? [line.saleKey.orderLineIdentity] : []));
+      return packageId === null && identities.length ? [[id, new Set(identities)] as const] : [];
+    }),
+  );
+  if (!unlinked.size) return new Set<string>();
+  const { rows } = await db.query<{ id: string; missing: readonly string[] }>(
+    `SELECT created.payload->>'channelFulfillmentRecordId' AS id,
+       created.payload->'packagePlan'->'missingProductIds' AS missing
+     FROM unnest($1::text[]) AS selected(id)
+     JOIN event_store_events created ON created.stream_id='fulfillment.channel-fulfillment-record-' || selected.id
+       AND created.event_type='fulfillment.channel-fulfillment-record.created'
+     WHERE created.payload->'exceptions'='["missing-product-measures"]'::jsonb`,
+    [[...unlinked.keys()]],
+  );
+  return new Set(
+    rows.filter(({ id, missing }) => missing.every((item) => unlinked.get(id)?.has(item))).map((r) => r.id),
+  );
 }
 
 export async function readyQueue(
@@ -155,6 +181,7 @@ export async function readyQueue(
     summary.lines.map((line) => {
       const sale = sales[index++];
       if (!sale) return null;
+      if (line.catalogItemId === null || line.productId === null) return "";
       const product = {
         sku: sale.sku,
         providerKey: summary.providerKey,
@@ -172,6 +199,7 @@ export async function readyQueue(
       variant,
     ]),
   );
+  const unsized = await unknownSizes(db, rows);
   const items: ReadyPickOrder[] = [];
   const sessions = new Map<string, { size: number; recordIds: string[]; position: bigint; references: string[] }>();
   const blocked: PickBlock[] = [];
@@ -217,12 +245,17 @@ export async function readyQueue(
     if (!packageId) {
       block({
         externalOrderReference,
-        reason: t("fulfillment.features.channelFulfillment.picks.package"),
-        nextAction: t("fulfillment.features.channelFulfillment.picks.packageAction"),
+        reason: unsized.has(id)
+          ? t("fulfillment.features.channelFulfillment.picks.unlinkedSize")
+          : t("fulfillment.features.channelFulfillment.picks.package"),
+        nextAction: unsized.has(id)
+          ? t("fulfillment.features.channelFulfillment.picks.unlinkedSizeAction")
+          : t("fulfillment.features.channelFulfillment.picks.packageAction"),
       });
       continue;
     }
-    const resolved = orderKeys.map((key) => variants.get(key!));
+    // An empty key is a card that is not linked: it is picked by what its listing says.
+    const resolved = orderKeys.flatMap((key) => (key ? [variants.get(key)] : []));
     if (resolved.some((variant) => !variant)) {
       block({
         externalOrderReference,
