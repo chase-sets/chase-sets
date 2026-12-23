@@ -147,19 +147,25 @@ describe("bounded context projection groups", () => {
     const reactionKey = "catalog-measure-resolution:catalog:v1";
 
     /** The reaction applies an item event only once the item projection's checkpoint has reached it. */
-    function liveCatalog(options: Readonly<{ itemsStuck?: boolean; storedReactionRevision?: number }> = {}) {
+    function liveCatalog(options: Readonly<{ itemsStuck?: boolean; reactionRevision?: number }> = {}) {
       const pool = createMockPool();
       const events = [createStoredEvent("1", "catalog.item.published", {})];
       sourceEventsByPool.set(pool, events);
       const append = () => events.push(createStoredEvent(String(events.length + 1), "catalog.item.published", {}));
       const revisions = getProjectionRevisionStore(pool);
       revisions.set("catalog:catalog-item-projection", 1);
-      revisions.set("catalog:catalog-measure-resolution", options.storedReactionRevision ?? 1);
+      revisions.set("catalog:catalog-measure-resolution", 1);
       const checkpoint = (key: string) => Number(getCheckpointStore(pool).get(key) ?? "0");
       const resolved: string[] = [];
-      const subscription = (projectionName: string, order: number, handle: (position: string) => void) =>
+      const subscription = (
+        projectionName: string,
+        handlerKind: "projection" | "reaction",
+        order: number,
+        handle: (position: string) => void,
+      ) =>
         createSubscriptionRunner("catalog", pool as never, pool as never, {
           subscriptionName: `catalog.${projectionName}`,
+          handlerKind,
           sourceContextName: "catalog",
           projectionName,
           subscriptionVersion: 1,
@@ -167,18 +173,19 @@ describe("bounded context projection groups", () => {
           eventTypes: ["catalog.item.published"],
           order,
         });
-      const items = subscription("catalog-item-projection", 1, (position) => {
+      const items = subscription("catalog-item-projection", "projection", 1, (position) => {
         if (options.itemsStuck && position !== "1") throw createProjectionDependencyWaitError("items stuck", "stuck");
       });
-      const reaction = subscription("catalog-measure-resolution", 100, (position) => {
+      const reaction = subscription("catalog-measure-resolution", "reaction", 100, (position) => {
         if (checkpoint(itemKey) < Number(position)) {
           throw createProjectionDependencyWaitError(`items have not applied evt_${position} yet.`, `evt_${position}`);
         }
         resolved.push(position);
       });
-      const group = (projectionName: string) => ({
+      const group = (projectionName: string, handlerKind: "projection" | "reaction", projectionRevision: number) => ({
         projectionName,
-        projectionRevision: 1,
+        handlerKind,
+        projectionRevision,
         sourceContextNames: ["catalog"],
         ownedTables: [],
         resetStrategy: "replay-only" as const,
@@ -187,7 +194,10 @@ describe("bounded context projection groups", () => {
       const runtime = createMountedRuntime(
         "catalog",
         pool,
-        [group("catalog-item-projection"), group("catalog-measure-resolution")],
+        [
+          group("catalog-item-projection", "projection", 1),
+          group("catalog-measure-resolution", "reaction", options.reactionRevision ?? 1),
+        ],
         [items, reaction],
       );
       // The import appends after the item group released its lease and before the reaction reads.
@@ -239,7 +249,7 @@ describe("bounded context projection groups", () => {
     });
 
     it("fails a rebuild that a second attempt leaves unfinished, without recording its revision", async () => {
-      const catalog = liveCatalog({ storedReactionRevision: 0 });
+      const catalog = liveCatalog({ reactionRevision: 2 });
 
       await expect(
         syncContextProjectionGroups(catalog.runtime, "catalog", {
