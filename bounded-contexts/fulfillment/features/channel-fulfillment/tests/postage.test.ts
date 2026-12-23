@@ -2343,6 +2343,26 @@ describe("combined packages and batch documents", () => {
     expect(provider.shipments.size).toBe(0);
   });
 
+  it("reviews and buys nothing while stock locations cannot be read, and still prints", async () => {
+    const { accept, postage, resolvers, provider, confirm, buyAll } = setup();
+    const { preview: printed } = await buyAll([await accept()]);
+    const id = await accept();
+    const { input } = await confirm([id]);
+    const location = resolvers.storageLocationShipFromResolver.getMockImplementation()!;
+    const down = async () => Promise.reject(new Error("connection lost"));
+    resolvers.storageLocationShipFromResolver.mockImplementation(down);
+    expect(await postage.preview(actor, context, [id])).toEqual({ error: "sources_unavailable" });
+    expect(await postage.buy(actor, context, input)).toEqual({ error: "sources_unavailable" });
+    const documents = (await postage.documents(actor, context, printed.attempt)) as PostageDocuments;
+    expect(documents.packages[0]!.shipFrom?.line1).toBe("2 Test St");
+    // The confirmation is reviewed again with the locations read, then its purchase finds them down.
+    resolvers.storageLocationShipFromResolver.mockImplementationOnce(location);
+    expect(await postage.buy(actor, context, input)).toMatchObject({ waitingCount: 1, boughtCount: 0 });
+    expect(provider.shipmentsFor(id)).toBe(0);
+    resolvers.storageLocationShipFromResolver.mockImplementation(location);
+    expect(await postage.buy(actor, context, input)).toMatchObject({ waitingCount: 0, boughtCount: 1 });
+  });
+
   it("never combines orders whose lines now ship from different addresses", async () => {
     const { accept, postage, resolvers } = setup({ combine: true });
     const a = await accept();

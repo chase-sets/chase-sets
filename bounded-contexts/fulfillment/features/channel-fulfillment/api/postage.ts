@@ -688,22 +688,21 @@ export function createChannelPostage(deps: Deps) {
    * addresses, and to the addresses their channel keeps, read there for this request alone and
    * stored nowhere here. `onHold` names the orders the channel says are no longer ready to ship.
    * An order whose address could not be read is left without one, and never holds up the orders of
-   * another connection.
+   * another connection. `sendersRead` is false when the stock locations could not be read: the
+   * orders then keep the addresses they arrived with, which nothing may be reviewed or bought with.
    */
   async function addressed(access: PickAccess, entries: readonly ChannelRecordEntry[]) {
     const locations = new Set(
       entries.flatMap(({ record }) => record.origins.map((origin) => origin.storageLocationId)),
     );
-    const senders = new Map(
-      deps.shipFrom
-        ? await Promise.all(
-            [...locations].map(async (id) => {
-              const location = await deps.shipFrom!(id, access.accountId);
-              return [id, location?.ship_from_address ?? null] as const;
-            }),
-          )
-        : [],
-    );
+    const { shipFrom: locate } = deps;
+    const read = await Promise.all(
+      (locate ? [...locations] : []).map(async (id) => {
+        const location = await locate!(id, access.accountId);
+        return [id, location?.ship_from_address ?? null] as const;
+      }),
+    ).catch(() => null);
+    const senders = new Map(read ?? []);
     const unread = new Map<string, ChannelRecordEntry[]>();
     for (const entry of entries) {
       const { shipTo, label, connectionId } = entry.record;
@@ -734,6 +733,7 @@ export function createChannelPostage(deps: Deps) {
         return { ...entry, record: { ...record, shipTo, origins } };
       }),
       onHold,
+      sendersRead: read !== null,
     };
   }
 
@@ -864,7 +864,8 @@ export function createChannelPostage(deps: Deps) {
     )
       return { error: "rates_unavailable" } as const;
     const quote = provider.quoteUspsLabel.bind(provider);
-    const { entries, onHold } = await addressed(access, recorded);
+    const { entries, onHold, sendersRead } = await addressed(access, recorded);
+    if (!sendersRead) return { error: "sources_unavailable" } as const;
     const byId = new Map(entries.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
     const ordered = recordIds.map((id) => byId.get(id)!);
     const held = await holding(access.accountId, recordIds);
@@ -1267,9 +1268,9 @@ export function createChannelPostage(deps: Deps) {
     const recorded = pkg.orders.map((order) => byId.get(order.recordId));
     if (recorded.some((entry) => !entry || entry.labeled)) return "order-unavailable" as const;
     if (recorded.some((entry, index) => entry!.version !== pkg.orders[index]!.version)) return "order-changed" as const;
-    const { entries, onHold } = await addressed(access, recorded as ChannelRecordEntry[]);
+    const { entries, onHold, sendersRead } = await addressed(access, recorded as ChannelRecordEntry[]);
     if (onHold.size) return "order-unavailable" as const;
-    if (entries.some(({ record }) => !record.shipTo)) return "unavailable" as const;
+    if (!sendersRead || entries.some(({ record }) => !record.shipTo)) return "unavailable" as const;
     // The package has one address, so it is only right while every order in it still ships there.
     if (new Set(entries.map(({ record }) => addressKey(record))).size > 1) return "order-changed" as const;
     const planned = entries.length === 1 ? channelLabelPlan(entries[0]!.record) : await combinedPlan(entries);
