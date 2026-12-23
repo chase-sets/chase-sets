@@ -16767,6 +16767,7 @@
           "timeoutMinutes": 10,
           "environment": null,
           "permissions": {
+            "actions": "read",
             "contents": "read",
             "issues": "write"
           },

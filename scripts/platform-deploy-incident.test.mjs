@@ -1,14 +1,19 @@
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 import {
+  DEPLOY_INCIDENT_JOBS,
   DEPLOY_ROOT_CAUSE_CODES,
+  STAGING_VERIFICATION_STEPS,
   buildDeployIncidentBody,
   buildSupersededNoOpResolutionComment,
   classifyDeploymentRootCause,
   classifyPlatformDeployRun,
   classifySupersededNoOpIncident,
+  firstFailedDeployStep,
   parsePlatformDeployIncidentOptions,
   readDeployDiagnostics,
   redactDeployDiagnosticText,
@@ -552,6 +557,194 @@ describe("deployment root-cause taxonomy", () => {
       affectedComponent: "terraform",
     });
     expect(result.providerReason).toContain("state lock");
+  });
+});
+
+describe("incident named by the failed step", () => {
+  const succeeded = (name) => ({ name, conclusion: "success" });
+  const failed = (name) => ({ name, conclusion: "failure" });
+  // Platform Deploy run 51447237091, reduced to the steps around its failure.
+  const convergenceFailure = [
+    { name: "Resolve Production Release", conclusion: "success", steps: [succeeded("Set up job")] },
+    {
+      name: "Deploy Staging",
+      conclusion: "failure",
+      steps: [
+        succeeded("Smoke check"),
+        failed("Await staging projection convergence"),
+        { name: "Staging Buy Now freshness probes", conclusion: "skipped" },
+        failed("Upload staging Buy Now probe evidence"),
+      ],
+    },
+    { name: "Deploy Production", conclusion: "skipped", steps: [] },
+  ];
+  const stagingFailure = {
+    resolveReleaseResult: "success",
+    buildImageResult: "success",
+    deployStagingResult: "failure",
+    deployProductionResult: "skipped",
+    recordStagingHealthResult: "success",
+    stagingRootCauseCode: "unknown",
+    // What the staging classifier made of the first diagnostics line in that run.
+    providerReason: "Staging PostgreSQL writability verified.",
+    rootCauseSummary: "The deployment failed without a known safe classification.",
+    affectedComponent: "unknown",
+    rootCausePhase: "unknown",
+    rootCauseSignature: "1d7b712fd2f3",
+  };
+
+  it("names the step that failed first, not the evidence upload that failed after it", () => {
+    expect(firstFailedDeployStep(convergenceFailure)).toEqual({
+      job: "Deploy Staging",
+      step: "Await staging projection convergence",
+    });
+  });
+
+  it("prefers a failed job over one cancelled because of it, and reads a cancelled run", () => {
+    const cancelled = {
+      name: "Build Release Image",
+      conclusion: "cancelled",
+      steps: [succeeded("Set up job"), { name: "Build and push", conclusion: "cancelled" }],
+    };
+    expect(firstFailedDeployStep([cancelled, ...convergenceFailure])?.job).toBe("Deploy Staging");
+    expect(firstFailedDeployStep([cancelled])).toEqual({ job: "Build Release Image", step: "Build and push" });
+  });
+
+  it("names the job the incident is attributed to when several failed, whatever their order", () => {
+    const multiline = [{ name: "Deploy Staging", conclusion: "failure", steps: [failed("Smoke check\naction=close")] }];
+    expect(firstFailedDeployStep(multiline)?.step).toBe("Smoke check action=close");
+
+    const other = (name) => ({ name, conclusion: "failure", steps: [failed(`${name} step`)] });
+    const jobs = [
+      other("Notify Staging Advisory Dispatch Failure"),
+      other("Record Staging Release Health"),
+      ...convergenceFailure,
+    ];
+    expect(firstFailedDeployStep(jobs)?.job).toBe("Deploy Staging");
+    expect(firstFailedDeployStep([...jobs].reverse())?.job).toBe("Deploy Staging");
+    expect(firstFailedDeployStep([other("Notify Staging Advisory Dispatch Failure")])).toBeNull();
+    const buildFailed = [{ ...convergenceFailure[1], conclusion: "cancelled" }, other("Build Release Image")];
+    expect(firstFailedDeployStep(buildFailed)?.job).toBe("Build Release Image");
+  });
+
+  it.each([[[]], [undefined], [[{ name: "Deploy Staging", conclusion: "failure" }]], [[{ conclusion: "failure" }]]])(
+    "names nothing when the jobs do not show a failed step (%j)",
+    (jobs) => {
+      expect(firstFailedDeployStep(jobs)).toBeNull();
+    },
+  );
+
+  it("reports a refused staging verification with a stable signature in place of an unrelated success line", () => {
+    const failedStep = firstFailedDeployStep(convergenceFailure);
+    const incident = classifyPlatformDeployRun({ ...stagingFailure, failedStep });
+    expect(incident).toMatchObject({
+      action: "create-or-update",
+      reason: "blocking-staging-verification",
+      rootCauseSummary: 'Deploy Staging failed at "Await staging projection convergence".',
+      affectedComponent: "Deploy Staging",
+      phase: "Await staging projection convergence",
+      providerReason: 'Deploy Staging failed at "Await staging projection convergence".',
+      blocking: true,
+    });
+    expect(incident.rootCauseSignature).not.toBe("1d7b712fd2f3");
+    expect(
+      classifyPlatformDeployRun({
+        ...stagingFailure,
+        providerReason: '{"capturedAt":"2026-12-23T21:41:07Z"}',
+        rootCauseSignature: "aaaaaaaaaaaa",
+        failedStep,
+      }).rootCauseSignature,
+    ).toBe(incident.rootCauseSignature);
+  });
+
+  it("gives another failed step its own incident without claiming a cause", () => {
+    const at = (step) => classifyPlatformDeployRun({ ...stagingFailure, failedStep: { job: "Deploy Staging", step } });
+    expect(at("Terraform apply")).toMatchObject({ reason: "unknown", phase: "Terraform apply" });
+    expect(at("Terraform apply").rootCauseSignature).not.toBe(at("Terraform plan").rootCauseSignature);
+  });
+
+  it("keeps a known root cause and the Corten image reports as they are", () => {
+    const failedStep = { job: "Deploy Staging", step: "Terraform apply" };
+    const known = { ...stagingFailure, stagingRootCauseCode: "staging-dns", rootCausePhase: "staging-dns" };
+    expect(classifyPlatformDeployRun({ ...known, failedStep })).toEqual(classifyPlatformDeployRun(known));
+    const corten = { resolveReleaseResult: "success", buildImageResult: "success", cortenImageResult: "failure" };
+    expect(classifyPlatformDeployRun({ ...corten, failedStep })).toEqual(classifyPlatformDeployRun(corten));
+    expect(classifyPlatformDeployRun({ ...stagingFailure, failedStep: null })).toEqual(
+      classifyPlatformDeployRun(stagingFailure),
+    );
+  });
+
+  it("lists only steps that Deploy Staging runs under that name", () => {
+    const { jobs } = parse(readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8"));
+    expect(jobs["deploy-staging"].name).toBe("Deploy Staging");
+    const names = jobs["deploy-staging"].steps.map(({ name }) => name);
+    expect(STAGING_VERIFICATION_STEPS.filter((name) => !names.includes(name))).toEqual([]);
+  });
+
+  describe("in the notifier's own step", () => {
+    const { jobs } = parse(readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8"));
+    const notifier = jobs["notify-production-deploy-incident"];
+
+    it("watches every job that files an incident except the Corten image jobs", () => {
+      const names = notifier.needs.flatMap((id) =>
+        ["staging", "production"].map((environment) => jobs[id].name.replace("${{ matrix.environment }}", environment)),
+      );
+      expect([...new Set(names)].filter((name) => !name.includes("Corten")).sort()).toEqual(
+        [...DEPLOY_INCIDENT_JOBS].sort(),
+      );
+    });
+
+    const { run } = notifier.steps.find(({ id }) => id === "classify_deploy_outcome");
+    const runStep = (gh) => {
+      const directory = mkdtempSync(join(tmpdir(), "deploy-incident-step-"));
+      try {
+        const output = join(directory, "output").replaceAll("\\", "/");
+        writeFileSync(join(directory, "jobs.jsonl"), convergenceFailure.map((job) => JSON.stringify(job)).join("\n"));
+        const script = join(directory, "step.sh");
+        writeFileSync(script, `gh() { ${gh}; }\n${run}`);
+        const bash = process.platform === "win32" ? join(process.env.ProgramFiles, "Git", "bin", "bash.exe") : "bash";
+        const result = spawnSync(bash, [script], {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            RUNNER_TEMP: directory.replaceAll("\\", "/"),
+            GITHUB_OUTPUT: output,
+            GITHUB_REPOSITORY: "chase-sets/chase-sets",
+            GITHUB_RUN_ID: "51447237091",
+            GITHUB_RUN_ATTEMPT: "1",
+            RESOLVE_RELEASE_RESULT: "success",
+            BUILD_IMAGE_RESULT: "success",
+            DEPLOY_STAGING_RESULT: "failure",
+            STAGING_ROOT_CAUSE_CODE: "unknown",
+            ROOT_CAUSE_PROVIDER_REASON: "Staging PostgreSQL writability verified.",
+          },
+        });
+        return { ...result, output: readFileSync(output, "utf8") };
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    };
+
+    it("reads this attempt's jobs with read-only access and reports the failed step", () => {
+      expect(notifier.permissions).toEqual({ actions: "read", contents: "read", issues: "write" });
+      expect(run).toContain("actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100");
+      const { status, stderr, output } = runStep('cat "$RUNNER_TEMP/jobs.jsonl"');
+      expect(status, stderr).toBe(0);
+      expect(output).toContain("root_cause_code=blocking-staging-verification\n");
+      expect(output).toContain('provider_reason=Deploy Staging failed at "Await staging projection convergence".\n');
+    });
+
+    it.each([
+      ["nothing usable", "echo '{\"message\":'; return 1"],
+      ["a complete first page", 'cat "$RUNNER_TEMP/jobs.jsonl"; return 1'],
+    ])("still files the incident without a step when reading the jobs fails after %s", (_case, gh) => {
+      const { status, stdout, stderr, output } = runStep(gh);
+      expect(status, stderr).toBe(0);
+      expect(stdout).toContain("::warning title=Failed step not read::");
+      expect(output).toContain("action=create-or-update\n");
+      expect(output).toContain("root_cause_code=unknown\n");
+      expect(output).toContain("provider_reason=Staging PostgreSQL writability verified.\n");
+    });
   });
 });
 
