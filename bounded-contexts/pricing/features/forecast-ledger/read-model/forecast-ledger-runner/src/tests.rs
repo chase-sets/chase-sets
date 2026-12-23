@@ -410,6 +410,7 @@ mod grading {
     use super::*;
     use crate::postgres::forecast_grading::*;
     use crate::postgres::grade::*;
+    use crate::postgres::grade::{Entry, forecasts};
     use chase_sets_projection_runner::postgres::job::Job;
 
     const RUNTIME: &str = include_str!("../../../api/runtime.ts");
@@ -468,18 +469,8 @@ mod grading {
             lf(include_str!("../../../domain/cohort.ts")),
             lf(include_str!("../../../domain/grade-ledger.ts")),
             lf(POLICY_SOURCE),
-            part(
-                &runtime,
-                "  const runForecastGrading = async",
-                "\n  };\n",
-            )
-            .to_owned(),
-            part(
-                &runtime,
-                "async function appendForecastGraded",
-                "\n}\n",
-            )
-            .to_owned(),
+            part(&runtime, "  const runForecastGrading = async", "\n  };\n").to_owned(),
+            part(&runtime, "async function appendForecastGraded", "\n}\n").to_owned(),
         ];
         assert_eq!(
             pinned.map(|text| (text.len(), fnv(&text))),
@@ -532,7 +523,10 @@ mod grading {
             "adoptionHorizonDays": 90,
             "gradeDisclosureMinimumCount": 9_007_199_254_740_991_i64,
         }));
-        assert_eq!(chosen.unwrap().version(), "grading-v1;grace=0;horizons=1,90");
+        assert_eq!(
+            chosen.unwrap().version(),
+            "grading-v1;grace=0;horizons=1,90"
+        );
         for refused in [
             json!(null),
             json!([]),
@@ -573,7 +567,11 @@ mod grading {
             r#"["pricing:forecast-grading","g_1",2,"shadow","2026-12-23"]"#
         );
         let pass = Pass::new("2026-12-22T23:59:59.999Z".into(), rules(json!({})).unwrap());
-        assert!(pass.unwrap().lock("g_1", 2, "shadow").contains("2026-12-22"));
+        assert!(
+            pass.unwrap()
+                .lock("g_1", 2, "shadow")
+                .contains("2026-12-22")
+        );
         assert!(Pass::new("soon".into(), rules(json!({})).unwrap()).is_none());
     }
 

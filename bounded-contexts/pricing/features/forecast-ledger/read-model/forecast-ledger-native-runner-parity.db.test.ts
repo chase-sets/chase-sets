@@ -971,5 +971,24 @@ const RECEIPTS = [
   "e-steps=reset,recovery database error",
   "e-incumbent=Projection group 'pricing.pricing-forecast-ledger-projection' cannot complete rebuild with blocked streams.",
   'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
-  // The grading's receipts are due, ran and graded, how many the incumbent graded, and what is stored.
+  // Due, ran and graded natively, how many the incumbent graded, and what is stored.
+  "w-contended=contended",
+  "w-first=ran 2 2 2 | 2 | grades 11 facts 11",
+  // Each cohort, its size and how many of it sold.
+  'w-members=["incumbent v1 buyer-choice cohort \\"é\\", 1 14d 6/1","incumbent v1 buyer-choice cohort \\"é\\", 1 21d 6/1","incumbent v1 buyer-choice cohort \\"é\\", 1 28d 6/2","incumbent v1 curve builder-v1 14d 16/2","incumbent v1 curve builder-v1 21d 16/1","incumbent v1 curve builder-v1 28d 16/3","incumbent v1 curve builder-v2 14d 1/0","incumbent v1 curve builder-v2 21d 1/0","shadow v2 curve builder-v1 14d 1/0","shadow v2 curve builder-v1 21d 2/1","shadow v2 curve builder-v1 28d 1/1"]',
+  "w-waits=not due | not due",
+  "w-hour=ran 2 2 0 | 0 | grades 11 facts 11",
+  "w-sale=ran 2 2 1 | 1 | grades 11 facts 19",
+  "w-unchanged=ran 2 2 0 | 0 | grades 11 facts 19",
+  "w-stock=ran 2 2 1 | 1 | grades 11 facts 27",
+  "w-rules=ran 2 2 2 | 2 | grades 7 facts 34",
+  'w-rules-members=["incumbent v1 buyer-choice cohort \\"é\\", 1 7d 6/0","incumbent v1 buyer-choice cohort \\"é\\", 1 28d 6/2","incumbent v1 curve builder-v1 7d 14/0","incumbent v1 curve builder-v1 28d 17/5","incumbent v1 curve builder-v2 7d 1/0","shadow v2 curve builder-v1 7d 1/0","shadow v2 curve builder-v1 28d 1/1"]',
+  "w-refused=grading refused | threw | grades 7 facts 34",
+  // These inputs were graded under the launch rules before.
+  "w-launch-again=ran 2 2 2 | 2 | grades 11 facts 34",
+  "w-recorded-already=ran 2 2 2 | 2 | grades 11 facts 34",
+  "w-handed-over=1 | not due | 1",
+  "w-handed-back=ran 2 2 1 | not due | 1",
+  "w-no-model=grading refused",
+  "w-no-days=grading refused",
 ];

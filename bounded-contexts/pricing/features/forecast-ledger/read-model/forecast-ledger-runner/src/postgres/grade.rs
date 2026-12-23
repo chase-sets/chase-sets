@@ -48,7 +48,8 @@ impl Rules {
             && kind.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
         let adoption = whole(&dials["adoptionHorizonDays"], 1, MOST_DAYS)?;
         let disclosed = dials["gradeDisclosureMinimumCount"].as_f64()?;
-        let counted = disclosed.fract() == 0.0 && (1.0..=9_007_199_254_740_991.0).contains(&disclosed);
+        let counted =
+            disclosed.fract() == 0.0 && (1.0..=9_007_199_254_740_991.0).contains(&disclosed);
         (named && counted && horizons_days.contains(&adoption)).then_some(Self {
             horizons_days,
             grace_days,

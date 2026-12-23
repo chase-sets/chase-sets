@@ -39,9 +39,11 @@ const POLICY: &str = "SELECT value FROM platform_policy_documents
 pub(crate) const SCOPES: &str = "SELECT DISTINCT goal_id, goal_version, role FROM pricing_forecast_ledger_entries
      WHERE priced_at >= $1::text::timestamptz AND priced_at < $2::text::timestamptz ORDER BY goal_id, goal_version, role";
 pub(crate) const LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
-pub(crate) const INPUT: &str = "SELECT rules_version, input_version, checked_at FROM pricing_forecast_grading_inputs
+pub(crate) const INPUT: &str =
+    "SELECT rules_version, input_version, checked_at FROM pricing_forecast_grading_inputs
      WHERE goal_id = $1 AND goal_version = $2 AND role = $3 AND closed_on = $4::text::date";
-pub(crate) const TOUCH: &str = "UPDATE pricing_forecast_grading_inputs SET checked_at = $5::text::timestamptz
+pub(crate) const TOUCH: &str =
+    "UPDATE pricing_forecast_grading_inputs SET checked_at = $5::text::timestamptz
      WHERE goal_id = $1 AND goal_version = $2 AND role = $3 AND closed_on = $4::text::date";
 
 /// `scopeListingsSql`.
