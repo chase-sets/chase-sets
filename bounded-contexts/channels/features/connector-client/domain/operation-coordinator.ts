@@ -36,6 +36,7 @@ import {
   type StagedImportTiming,
   type StagedSellerCheck,
 } from "./staged-import-dispatch";
+import { stagedImportDispatchDeadlineMaxMs } from "./staged-import-fit";
 import { StagedImportDispatchError } from "../../connector-feed/domain/staged-import-dispatch-policy";
 import { stagedHold, stagedUnconfirmed, type StagedHold } from "../../outbound-sync/domain/staged-hold";
 import { prepareStagedBasis, type StagedBasisRun } from "./staged-basis";
@@ -217,7 +218,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       !["operation", "reservation"].includes(executor.unit) ||
       !Number.isSafeInteger(executor.dispatchDeadlineMs) ||
       executor.dispatchDeadlineMs < 1000 ||
-      executor.dispatchDeadlineMs > 600000 ||
+      executor.dispatchDeadlineMs >
+        (executor.providerRequests === "tcgplayer-staged-import" ? stagedImportDispatchDeadlineMaxMs : 600_000) ||
       !executor.accepts.length ||
       (executor.stagedBasis && executor.providerRequests !== "tcgplayer-staged-import") ||
       (executor.readyToShipCanary &&

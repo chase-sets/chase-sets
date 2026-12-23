@@ -1,13 +1,18 @@
 import { tcgplayerLiveExportHeader } from "../../tcgplayer-csv/domain/profile";
 import { closedRecord, connectorValue, utcInstant } from "./extension-records";
 import { tcgplayerLiveExportAuthority } from "./live-export-authority";
-import { stagedImportLiveMovePath } from "./staged-import-dispatch";
+import { stagedImportLiveMovePath, stagedImportResponseMaxBytes } from "./staged-import-dispatch";
 import {
   tcgplayerLiveMoveReadbackCeilings,
   type TcgplayerLiveMoveExpectedState,
   type TcgplayerLiveMoveSales,
 } from "./tcgplayer-live-move-readback-verdict";
-import { stagedImportProviderOrigin } from "./tcgplayer-staged-import-qualification";
+import {
+  decodeTcgplayerStagedImportQualification,
+  deepFreeze,
+  recordedTcgplayerStagedImportQualification,
+  stagedImportProviderOrigin,
+} from "./tcgplayer-staged-import-qualification";
 
 /**
  * The one-time Move to Live qualification a founder session must record, once per protocol version,
@@ -50,17 +55,25 @@ export type TcgplayerMoveToLiveQualification = Readonly<{
   stagedAfterMove: (typeof stagedAfterMoveClasses)[number];
   /** The move form, in the observed order; the upload id is the staged bracket's initialize continuation. */
   form: readonly TcgplayerMoveToLiveFormField[];
-  /** Local admission limits for the move and the Live readback, from elapsed times one session measured. */
+  /**
+   * Elapsed times one session measured for the move and the Live readback. They are not provider maximums: the
+   * move's client ceiling is its measured time or `tcgplayerMoveToLiveCeilingFloorMs`, whichever is larger, and
+   * the Live read may also use time the reservation can spare, up to `stagedImportReadCeilingMs`.
+   */
   hops: Readonly<Record<TcgplayerMoveToLiveHop, Readonly<{ maximumDurationMs: number }>>>;
   /** The only move response that permits the Live readback; anything else is outcome-unknown. */
   acknowledgement: TcgplayerMoveToLiveAcknowledgement;
   /**
    * The longest time the window observed between the move acknowledgement and a Live export showing every
    * moved row. The Live read starts at least one floor after the move started, so this plus the move's
-   * maximum duration must fit in the floor's minimum interval.
+   * client ceiling must fit in the floor's minimum interval.
    */
   liveVisibleWithinMs: number;
-  /** The Live export the readback parses: its pinned header and local size limits. */
+  /**
+   * The Live export the readback parses: its pinned header, and size limits derived from this one seller's
+   * export. Only the header binds the executor; another seller's store may be larger, so a read is bounded by
+   * `tcgplayerLiveMoveReadbackCeilings` alone.
+   */
   liveReadback: Readonly<{ header: readonly string[]; maxBytes: number; maxRecords: number }>;
 }>;
 
@@ -86,9 +99,14 @@ export type TcgplayerMoveToLiveAcknowledgement = Readonly<{
 }>;
 
 export const tcgplayerMoveToLiveGrammarVersion = "TcgplayerMoveToLiveGrammar/v1";
-export const tcgplayerMoveToLiveAcknowledgementMaxBytes = 1_048_576;
+export const tcgplayerMoveToLiveAcknowledgementMaxBytes = stagedImportResponseMaxBytes.liveMutation;
 /** The request floor's minimum; a Live result slower than one floor is not admitted by grammar v1. */
 export const tcgplayerMoveToLiveVisibilityCeilingMs = 60_000;
+/**
+ * The probe's own bound on the move request, so an answer that slow was still inside what the window
+ * admitted. One measured move is far shorter and would turn ordinary slowness into an unknown outcome.
+ */
+export const tcgplayerMoveToLiveCeilingFloorMs = 30_000;
 
 /** The form keys grammar v1 admits, in order, and the one that carries the upload id. */
 export const tcgplayerMoveToLiveAdmittedFormKeys = Object.freeze([
@@ -108,10 +126,96 @@ export const tcgplayerMoveToLiveAuthority = Object.freeze({
 } as const);
 
 /**
- * No founder session has recorded a Move to Live window. While this is null no seller extension can
- * build the move stage. Recording a qualification replaces it in its own reviewed change.
+ * The founder window of 2026-12-22 (run 8), converted from its closed receipt. It held one canary move of two
+ * rows and one restore move per row. Every request answered 200 as expected, each move was proven on Live and
+ * in Staged, and the window ended with both rows at their baseline.
+ *
+ * What it does not show: no unit sold during the window, so `stagedTotalTracksLive` rests on the foreign Staged
+ * rows equalling Live before the first write; and no move failed, so each outcome list that stayed empty is a
+ * refusal list and any item in one leaves the move unknown until a Live read settles it.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12495
  */
-export const recordedTcgplayerMoveToLiveQualification: unknown = null;
+export const recordedTcgplayerMoveToLiveQualification: unknown = deepFreeze({
+  schemaVersion: 1,
+  grammarVersion: "TcgplayerMoveToLiveGrammar/v1",
+  source: "founder-session",
+  providerBuild: "unobserved",
+  recordedAt: "2026-12-22T23:15:47.287Z",
+  captureDigest: "05765133979cb8b26a4bc6a3d1b9ad300aa79ce17ea8f2cefbec41a5cabd2667",
+  stagedCaptureDigest: "07df7f18b0d3233376b27cec039a3926f393a845dc6db1ecd3a2d6e708350b67",
+  scope: "named-upload",
+  quantity: "additive-at-move",
+  stagedTotalTracksLive: true,
+  stagedAfterMove: "rows-leave-staged",
+  form: [
+    {
+      key: "scope",
+      value: {
+        kind: "literal",
+        value: "3",
+      },
+    },
+    {
+      key: "connectionId",
+      value: {
+        kind: "literal",
+        value: "",
+      },
+    },
+    {
+      key: "stagedPricingUploadId",
+      value: {
+        kind: "upload-id",
+      },
+    },
+    {
+      key: "type",
+      value: {
+        kind: "literal",
+        value: "Pricing",
+      },
+    },
+  ],
+  hops: {
+    move: {
+      maximumDurationMs: 2782,
+    },
+    liveRead: {
+      maximumDurationMs: 13783,
+    },
+  },
+  acknowledgement: {
+    status: 200,
+    contentType: "application/json",
+    maxBytes: 94840,
+    outcomeLists: ["Success", "Warning", "Error", "Update"],
+    refusalLists: ["Success", "Warning", "Error"],
+    skuField: "ProductConditionId",
+  },
+  liveVisibleWithinMs: 5581,
+  liveReadback: {
+    header: [
+      "TCGplayer Id",
+      "Product Line",
+      "Set Name",
+      "Product Name",
+      "Title",
+      "Number",
+      "Rarity",
+      "Condition",
+      "TCG Market Price",
+      "TCG Direct Low",
+      "TCG Low Price With Shipping",
+      "TCG Low Price",
+      "Total Quantity",
+      "Add to Quantity",
+      "TCG Marketplace Price",
+      "Photo URL",
+    ],
+    maxBytes: 8921004,
+    maxRecords: 56122,
+  },
+});
 
 export class TcgplayerMoveToLiveQualificationError extends Error {
   constructor(
@@ -135,6 +239,15 @@ export class TcgplayerMoveToLiveQualificationError extends Error {
 }
 
 const hops: readonly TcgplayerMoveToLiveHop[] = ["move", "liveRead"];
+
+/** One hop's client ceiling: the move gets its measured time or the reviewed floor, a read its measured time. */
+export function tcgplayerMoveToLiveHopCeilingMs(
+  qualified: Pick<TcgplayerMoveToLiveQualification, "hops">,
+  hop: TcgplayerMoveToLiveHop,
+): number {
+  const measured = qualified.hops[hop].maximumDurationMs;
+  return hop === "move" ? Math.max(measured, tcgplayerMoveToLiveCeilingFloorMs) : measured;
+}
 
 function invalid(): never {
   throw new TcgplayerMoveToLiveQualificationError("invalid-record");
@@ -253,7 +366,10 @@ export function decodeTcgplayerMoveToLiveQualification(input: unknown): Tcgplaye
   ) as Record<TcgplayerMoveToLiveHop, Readonly<{ maximumDurationMs: number }>>;
   const acknowledgement = decodeAcknowledgement(row.acknowledgement);
   const liveVisibleWithinMs = bounded(row.liveVisibleWithinMs, 0, Number.MAX_SAFE_INTEGER);
-  if (liveVisibleWithinMs + decodedHops.move.maximumDurationMs > tcgplayerMoveToLiveVisibilityCeilingMs)
+  if (
+    liveVisibleWithinMs + tcgplayerMoveToLiveHopCeilingMs({ hops: decodedHops }, "move") >
+    tcgplayerMoveToLiveVisibilityCeilingMs
+  )
     throw new TcgplayerMoveToLiveQualificationError("live-visibility-exceeds-floor");
   const readback = record(row.liveReadback, ["header", "maxBytes", "maxRecords"]);
   if (
@@ -288,9 +404,9 @@ export function decodeTcgplayerMoveToLiveQualification(input: unknown): Tcgplaye
 }
 /**
  * The Move to Live stage a staged-import executor may run after a proven Staged bracket. The qualified
- * host builds it only from the reviewed recorded qualification, so while that record is null it cannot
- * be built at all; loopback harnesses inject a record. The record must name the staged qualification the
- * executor runs, since the window moved uploads that qualification produced.
+ * host builds it only from the reviewed recorded qualification; loopback harnesses inject a record. The
+ * record must name the staged qualification the executor runs, since the window moved uploads that
+ * qualification produced.
  */
 export type TcgplayerMoveToLiveStage = Readonly<{
   origin: string;
@@ -323,4 +439,15 @@ export function createTcgplayerMoveToLiveStage(
   if (qualification.stagedCaptureDigest !== ports.stagedCaptureDigest)
     throw new TcgplayerMoveToLiveQualificationError("staged-qualification-mismatch");
   return Object.freeze({ origin, qualification, ...(ports.sales ? { sales: ports.sales } : {}) });
+}
+
+/**
+ * The stage a seller's extension runs on the qualified host: the recorded Move to Live qualification on the
+ * recorded staged-import qualification. It throws when either record is missing or they do not belong together.
+ */
+export function createRecordedTcgplayerMoveToLiveStage(): TcgplayerMoveToLiveStage {
+  return createTcgplayerMoveToLiveStage({
+    stagedCaptureDigest: decodeTcgplayerStagedImportQualification(recordedTcgplayerStagedImportQualification)
+      .captureDigest,
+  });
 }
