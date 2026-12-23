@@ -157,34 +157,28 @@ describe("bounded context projection groups", () => {
       revisions.set("catalog:catalog-measure-resolution", 1);
       const checkpoint = (key: string) => Number(getCheckpointStore(pool).get(key) ?? "0");
       const resolved: string[] = [];
-      const subscription = (
-        projectionName: string,
-        handlerKind: "projection" | "reaction",
-        order: number,
-        handle: (position: string) => void,
-      ) =>
+      const subscription = (projectionName: string, order: number, handle: (position: string) => void) =>
         createSubscriptionRunner("catalog", pool as never, pool as never, {
           subscriptionName: `catalog.${projectionName}`,
-          handlerKind,
           sourceContextName: "catalog",
           projectionName,
           subscriptionVersion: 1,
           handlers: { "catalog.item.published": async (event) => handle(event.globalPosition) },
           eventTypes: ["catalog.item.published"],
+          checkpointBatchSize: 1,
           order,
         });
-      const items = subscription("catalog-item-projection", "projection", 1, (position) => {
+      const items = subscription("catalog-item-projection", 1, (position) => {
         if (options.itemsStuck && position !== "1") throw createProjectionDependencyWaitError("items stuck", "stuck");
       });
-      const reaction = subscription("catalog-measure-resolution", "reaction", 100, (position) => {
+      const reaction = subscription("catalog-measure-resolution", 100, (position) => {
         if (checkpoint(itemKey) < Number(position)) {
           throw createProjectionDependencyWaitError(`items have not applied evt_${position} yet.`, `evt_${position}`);
         }
         resolved.push(position);
       });
-      const group = (projectionName: string, handlerKind: "projection" | "reaction", projectionRevision: number) => ({
+      const group = (projectionName: string, projectionRevision: number) => ({
         projectionName,
-        handlerKind,
         projectionRevision,
         sourceContextNames: ["catalog"],
         ownedTables: [],
@@ -195,8 +189,8 @@ describe("bounded context projection groups", () => {
         "catalog",
         pool,
         [
-          group("catalog-item-projection", "projection", 1),
-          group("catalog-measure-resolution", "reaction", options.reactionRevision ?? 1),
+          group("catalog-item-projection", 1),
+          group("catalog-measure-resolution", options.reactionRevision ?? 1),
         ],
         [items, reaction],
       );
