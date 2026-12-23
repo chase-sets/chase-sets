@@ -7,6 +7,7 @@ import { normalizeRelative, repoRoot } from "./lib/repo.mjs";
 
 const baselineRelativePath = "packages/design-system/CORTEN_PAINT_BUDGET.json";
 const governedPrefix = "deployables/corten-pilot/";
+const surfaceRolePath = "deployables/corten-pilot/platform/src/surface.rs";
 const colorLiteralPattern = /#[0-9a-fA-F]{3,8}|\b(?:rgb|rgba|hsl|hsla)\(/g;
 const semanticPaintFiles = [
   "deployables/corten-pilot/marketplace/src/views/batch_documents_page.css",
@@ -74,10 +75,44 @@ export function checkSemanticPaintFiles(current) {
     .map((file) => `${file}: must use semantic design tokens; raw paint literals are not allowed.`);
 }
 
+/**
+ * A spotlight is dark in both color modes. Without `data-theme="dark"` on the same tag, the cards,
+ * inputs and banners inside it keep the light palette's backgrounds under the spotlight's light text.
+ */
+export function checkSpotlightTheme(sources) {
+  const violations = [];
+  for (const [file, source] of Object.entries(sources)) {
+    for (const match of source.matchAll(/Elevation::Spotlight\b/g)) {
+      const start = source.lastIndexOf("<", match.index);
+      const end = source.slice(match.index).search(/(?<![-=])>/);
+      const tag = source.slice(start, end < 0 ? undefined : match.index + end);
+      if (!/\sdata-theme="dark"/.test(tag)) {
+        const line = source.slice(0, match.index).split("\n").length;
+        violations.push(`${file}:${line}: a Spotlight surface needs data-theme="dark" on the same element.`);
+      }
+    }
+  }
+  return violations;
+}
+
+async function collectCortenViews(rootDir) {
+  const files = await collectFiles(path.join(rootDir, "deployables", "corten-pilot"), { extensions: new Set([".rs"]) });
+  return Object.fromEntries(
+    files
+      .map((filePath) => normalizeRelative(filePath, rootDir))
+      .filter((file) => file.startsWith(governedPrefix) && file !== surfaceRolePath)
+      .map((file) => [file, readFileSync(path.join(rootDir, file), "utf8")]),
+  );
+}
+
 export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
   const current = await collectCortenPaintCounts({ rootDir });
   const baseline = loadBaseline(rootDir);
-  const violations = [...compareCortenPaintCounts(current, baseline), ...checkSemanticPaintFiles(current)].sort();
+  const violations = [
+    ...compareCortenPaintCounts(current, baseline),
+    ...checkSemanticPaintFiles(current),
+    ...checkSpotlightTheme(await collectCortenViews(rootDir)),
+  ].sort();
   return {
     passed: violations.length === 0,
     current,

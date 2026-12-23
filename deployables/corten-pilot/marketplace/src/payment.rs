@@ -43,6 +43,7 @@
 //!
 //! Stripe's fields keep Stripe's own appearance, as marketplace's do since chase-sets/chase-sets#11187
 //! removed its custom appearance (and with it the restyle when the color mode changes).
+//! `views/stripe_paper.rs` is the light panel that keeps them readable in the dark theme.
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use corten::{

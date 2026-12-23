@@ -92,6 +92,19 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+/* The step the buyer acts on: raised, with its contents straight on it rather than in a card. */
+.entry {
+  padding: clamp(var(--space-4), 2.5vw, var(--space-5));
+}
+.body {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.body > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .banner {
   display: grid;
   gap: var(--space-1);
