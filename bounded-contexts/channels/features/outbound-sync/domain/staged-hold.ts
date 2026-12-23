@@ -42,6 +42,28 @@ export type StagedHold = Readonly<{
   reviewListings?: true;
 }>;
 
+/** Listings TCGplayer never confirmed a change for. */
+export type UnconfirmedHold = Readonly<{
+  /** `checking` continues on its own. `unconfirmed` was sent too often without an answer. */
+  reason: "checking" | "unconfirmed";
+  listings: number;
+  titles: readonly string[];
+}>;
+
+/** Holds only the seller can clear. They come before the ones Chase Sets works through by itself. */
+export function needsSeller(reason: string): boolean {
+  return sellerReasons.includes(reason);
+}
+const sellerReasons: readonly string[] = [
+  "signIn",
+  "session",
+  "pending",
+  "invalid",
+  "absent",
+  "duplicate",
+  "unconfirmed",
+] satisfies readonly (StagedHoldReason | UnconfirmedHold["reason"])[];
+
 // The browser follows this link; the server never requests it. The repo verifies the seller
 // portal host, but no Staged deep-link is established, so unknown results use its root.
 export const tcgplayerSellerPortalUrl = "https://store.tcgplayer.com/";
@@ -58,23 +80,37 @@ export function mapStagedHold(
 
 export function stagedHold(reason: StagedHoldReason, heldListings: number): StagedHold {
   const [explanation, nextAction] = holds[reason];
-  const count = heldListings === 1 ? "1 listing" : `${heldListings} listings`;
   const scope = connectionWideStagedHolds.includes(reason)
     ? "All automatic TCGplayer inventory changes are paused."
-    : `${count} on hold.`;
+    : onHold(heldListings);
   return { heldListings, summary: `${scope} ${explanation}`, nextAction };
 }
 
 /**
- * The seller exception for a Staged change that one reconciliation read could not confirm. Nothing is
- * resent automatically, so the one recovery action is the seller's own check of their Staged inventory.
- * Issue: https://github.com/chase-sets/chase-sets/issues/12624
+ * Listings whose last change TCGplayer didn't confirm. Chase Sets reads Live again and sends the change again only if
+ * it isn't there, so there is nothing for the seller to do.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/13387
  */
 export function stagedUnconfirmed(heldListings: number): StagedHold {
-  const count = heldListings === 1 ? "1 listing" : `${heldListings} listings`;
   return {
     heldListings,
-    summary: `${count} on hold. Chase Sets couldn't confirm whether its last change reached your TCGplayer Staged inventory, so it won't resend it.`,
-    nextAction: "Check these listings in your TCGplayer Staged inventory.",
+    summary: `${onHold(heldListings)} TCGplayer didn't confirm Chase Sets' last change.`,
+    nextAction: "We'll check your Live inventory and continue automatically.",
   };
+}
+
+/** The same listings, or, once the change was sent several times without an answer, which ones to look at. */
+export function unconfirmedHold({ reason, listings, titles }: UnconfirmedHold): StagedHold {
+  if (reason === "checking") return stagedUnconfirmed(listings);
+  const more = listings - titles.length;
+  const named = titles.length === 0 ? "" : ` ${[...titles, ...(more > 0 ? [`${more} more`] : [])].join(", ")}.`;
+  return {
+    heldListings: listings,
+    summary: `${onHold(listings)} TCGplayer still hasn't confirmed Chase Sets' last change.${named}`,
+    nextAction: `Check ${listings === 1 ? "this listing" : "these listings"} on TCGplayer. We'll keep trying once a day.`,
+  };
+}
+
+function onHold(listings: number): string {
+  return `${listings === 1 ? "1 listing" : `${listings} listings`} on hold.`;
 }

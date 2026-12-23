@@ -479,6 +479,8 @@ export interface OutboundSyncServices {
   ): Promise<ClaimedOperationReservation<ClaimedSubjectOperation> | null>;
   scheduleDueOrderPulls(input: Readonly<{ registry: ChannelProviderRegistry }>): Promise<number>;
   scheduleDueLiveExports(input: Readonly<{ registry: ChannelProviderRegistry }>): Promise<number>;
+  /** Continues TCGplayer listings whose last change was never confirmed, once Live was read again. */
+  resumeUnconfirmedListings(): Promise<number>;
   readOrderPullOperations(input: Readonly<{ connectionId: string }>): Promise<readonly OrderPullOperationRecord[]>;
   /** Settles in `transaction` when given, such as the connector authority's, so its fence covers the settlement. */
   reportClaimedOperationOutcomes(

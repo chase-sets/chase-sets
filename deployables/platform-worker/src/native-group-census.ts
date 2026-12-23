@@ -11,8 +11,8 @@
  * includes the disposable server's own log, which the workflow prints when the
  * job ends: a constraint failure there would quote the stored fact's row.
  *
- * Run from a workflow job that exports the source contexts' direct URLs
- * (`DATABASE_URL_<CONTEXT>`) and the managed CA (`PGSSLROOTCERT`), with a
+ * Run from a workflow job that exports the direct URLs of the contexts the plan
+ * names (`DATABASE_URL_<CONTEXT>`) and the managed CA (`PGSSLROOTCERT`), with a
  * loopback superuser URL for the disposable PostgreSQL (`CENSUS_DISPOSABLE_URL`).
  */
 import { spawn } from "node:child_process";
@@ -33,6 +33,7 @@ import {
   NATIVE_SHARED_GROUPS,
   contextEnvironmentToken,
   isNativeSharedGroupName,
+  sharedGroupAppends,
   sharedGroupReadsIndexing,
   sharedGroupSources,
   type NativeSharedGroupName,
@@ -66,6 +67,9 @@ export type CensusPlan = Readonly<{
   indexing: boolean | undefined;
 }>;
 
+/** Reactions that write rows and append no events, so they fold no stream of their target. */
+const ROWS_ONLY: readonly NativeSharedGroupName[] = ["evidence-erasure", "repricing-signal"];
+
 /** The groups in order: registered, distinct, one target context, and the indexing decision only where read. */
 export function planCensus(names: readonly string[], indexing: string | undefined): CensusPlan {
   if (names.length === 0 || names.length > 32) throw new Error("Name between 1 and 32 groups.");
@@ -77,7 +81,13 @@ export function planCensus(names: readonly string[], indexing: string | undefine
   const target = NATIVE_SHARED_GROUPS[groups[0]!].targetContextName;
   if (groups.some((name) => NATIVE_SHARED_GROUPS[name].targetContextName !== target))
     throw new Error("Every group must write the same target context.");
-  const sources = [...new Set(groups.flatMap((name) => sharedGroupSources(name)))];
+  // A group that appends first folds streams of its target, which the census copies from the deployed context.
+  const sources = [
+    ...new Set([
+      ...groups.flatMap((name) => sharedGroupSources(name)),
+      ...(groups.some((name) => sharedGroupAppends(name) && !ROWS_ONLY.includes(name)) ? [target] : []),
+    ]),
+  ];
   const reads = groups.some((name) => sharedGroupReadsIndexing(name));
   if (indexing !== undefined && !["on", "off"].includes(indexing)) throw new Error("Indexing is on or off.");
   if (reads !== (indexing !== undefined)) throw new Error("Give the indexing decision exactly when a group reads it.");

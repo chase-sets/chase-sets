@@ -281,6 +281,34 @@ describeDb("live-export-producer", () => {
     expect((await state()).operations).toEqual([]);
   });
 
+  it("reads Live early for a listing whose last change was not confirmed, at most every 30 minutes", async () => {
+    const minute = 60_000;
+    at(0);
+    expect(await tick()).toBe(1);
+    const complete = async () => {
+      const { reservation, member } = await claimed();
+      const body = { reservationId: reservation.reservationId, outcomes: [report(member)] };
+      expect((await h.request("report", body)).status).toBe(200);
+    };
+    await complete();
+    await h.db.query(
+      `INSERT INTO channel_outbound_lanes (connection_id,channel_listing_id,blocked_operation_id,blocked_reason,blocked_at)
+       VALUES ($1,'channel_unconfirmed','cop_unconfirmed','outcome-unknown',$2)`,
+      [target.connectionId, new Date(start + minute)],
+    );
+    at(29 * minute);
+    expect(await tick()).toBe(0);
+    at(31 * minute);
+    expect((await Promise.all([tick(), tick()])).sort()).toEqual([0, 1]);
+    const schedule = await h.db.query<{ next_due_at: Date }>("SELECT next_due_at FROM channel_live_export_schedules");
+    expect(schedule.rows[0]!.next_due_at.toISOString()).toBe(new Date(start + 31 * minute + interval).toISOString());
+    await h.refresh();
+    await complete();
+    // That read is newer than the change, so nothing waits for another one.
+    at(70 * minute);
+    expect(await tick()).toBe(0);
+  });
+
   it("live-export-schedule-due-boundary: retained cadence and limits are policy-bound, not claim-bound", async () => {
     at(0);
     await h.connectorPolicy({
