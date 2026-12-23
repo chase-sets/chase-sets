@@ -35,6 +35,9 @@ import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-se
 import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import { module as pricingModule } from "../../../index";
 import { createPricingMaintenanceRunners } from "../../../support/runtime-support/worker-jobs";
+import { PROVIDER_OBSERVATION_LAUNCH_POLICY_VALUE } from "../../price-signals/domain/provider-observation-policy";
+import { MARKET_STAT_HYGIENE_LAUNCH_POLICY_VALUE } from "../../market-trades/domain/stat-hygiene-policy";
+import { DEMAND_CURVE_LAUNCH_POLICY_VALUE } from "../domain/demand-curve-policy";
 import { MARKET_ESTIMATE_LAUNCH_POLICY_VALUE } from "../domain/estimate-policy";
 import { buildPricingMarketEstimateProjectionHandlers } from "./projection";
 
@@ -44,6 +47,7 @@ const key = identity + ":pricing:v1";
 const leaseName = "projection-group:pricing." + identity;
 const eventTypes = ["pricing.market-price.estimated"];
 const closer = "pricing.market-estimates-closer";
+const curveCloser = "pricing.demand-curve-closer";
 const closerIntervalMs = 300_000;
 const dayMs = 86_400_000;
 const roles = [
@@ -148,10 +152,14 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   );
   // A pass upserts estimates; the group's reset truncates nothing.
   // The reset clears the subscription's ledger, checkpoint and marker. The
-  // closer reads sales, signals and its policy, moves its cursor and appends.
+  // closers read their evidence and policies, move their cursors and append.
   await native.query(`GRANT SELECT,INSERT,UPDATE ON pricing_market_price_estimates TO market_estimate_target_writer;
         GRANT SELECT ON pricing_market_trades,pricing_tcgplayer_price_signals,platform_policy_documents TO market_estimate_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON pricing_market_estimate_closer_cursors TO market_estimate_target_writer;
+        GRANT SELECT ON pricing_external_market_captures,pricing_external_sale_observations,pricing_external_weekly_sale_buckets,pricing_external_listing_snapshots,pricing_external_listing_ask_depth TO market_estimate_target_writer;
+        GRANT SELECT ON pricing_market_listing_inputs,pricing_inventory_item_inputs,pricing_inventory_hold_inputs TO market_estimate_target_writer;
+        GRANT SELECT,INSERT,UPDATE ON pricing_demand_curve_versions,pricing_demand_curve_closer_cursors TO market_estimate_target_writer;
+        GRANT INSERT ON pricing_demand_curve_points TO market_estimate_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_store_streams TO market_estimate_target_writer;
         GRANT SELECT,INSERT ON event_store_events TO market_estimate_target_writer;
         GRANT USAGE,SELECT ON SEQUENCE event_store_events_global_position_seq TO market_estimate_target_writer;
@@ -168,14 +176,14 @@ const pricing = (target: PgTransactionalPool) =>
     commercialTermsResolver: createNoopCommercialTermsResolver(),
     channelConnectionIdentityReader: { resolve: async () => null },
   });
-/** The worker's own scheduled runner of the closer, over this target and control plane. */
-function incumbentCloser(target: PgTransactionalPool, control: PgTransactionalPool) {
+/** The worker's own scheduled runner of a closer, over this target and control plane. */
+function incumbentCloser(target: PgTransactionalPool, control: PgTransactionalPool, name: string) {
   const runners = createPricingMaintenanceRunners({
     services: { pricing: pricing(target) },
     config: { marketRollupsCloserIntervalMs: closerIntervalMs },
     controlPlane: createPostgresPlatformControlPlane(control),
     logger: { info: () => {}, warn: () => {}, error: () => {} },
-  } as never).filter((runner) => runner.name === closer);
+  } as never).filter((runner) => runner.name === name);
   expect(runners.map(({ kind, leaseName }) => ({ kind, leaseName }))).toEqual([{ kind: "job", leaseName: undefined }]);
   return runners[0]!;
 }
@@ -345,7 +353,53 @@ async function closed(db: PgQueryable) {
   };
 }
 
-type ProbeInput = { step?: "recover" | "rebuild"; retry?: string; closer?: number };
+/** What the demand curve closer records and keeps, beside the figures that decay with the time of a pass. */
+async function curved(db: PgQueryable) {
+  const recent = (column: string, as: string) => `${column} BETWEEN now()-interval '30 minutes' AND now() AS ${as}`;
+  const ofCurves = "stream_id LIKE 'pricing.demand-curve-%'";
+  const decaying = (rows: Record<string, unknown>[]) => rows.map((row) => row.decaying as (number | null)[]);
+  const points = await all(
+    db,
+    `SELECT catalog_item_id,product_id,version,percentile,price_amount,competing_seller_count,store_win_share,qualifying_sale_count,
+      history_capped,hopeless,supply_status,ARRAY[buyer_arrival_interval_days,median_sell_days]::float8[] AS decaying
+      FROM pricing_demand_curve_points ORDER BY 1,2,3,4`,
+  );
+  const facts = await all(
+    db,
+    `SELECT to_jsonb(e)-'event_id'-'occurred_at'-'recorded_at'-'payload' AS event,
+      payload-'builtAt'-'fastestMedianSellDays'-'marketMedianSellDays' AS payload,
+      ARRAY[payload->>'fastestMedianSellDays',payload->>'marketMedianSellDays']::float8[] AS decaying,
+      event_id LIKE 'evt\\_%' AS own_id,${recent("occurred_at", "occurred")},${recent("recorded_at", "recorded")},
+      ${recent("(payload->>'builtAt')::timestamptz", "built")},(payload->>'builtAt')::timestamptz<=occurred_at AS built_before,
+      char_length(payload->>'builtAt') AS spelled
+      FROM event_store_events e WHERE ${ofCurves} ORDER BY global_position`,
+  );
+  const without = (rows: Record<string, unknown>[]) => rows.map(({ decaying: _, ...row }) => row);
+  return {
+    decaying: [...decaying(points), ...decaying(facts)].flat(),
+    exact: {
+      versions: await all(
+        db,
+        `SELECT catalog_item_id,product_id,version,provider_condition,provider_variant,provider_language,fingerprint,model_version,
+          policy_revision_id,ladder_method,anchor_condition,exposure_start_reason,sales_coverage,supply_status,
+          own_seller_exclusion_applied,currency_code,${recent("built_at", "built")},superseded_at IS NOT NULL AS superseded,
+          superseded_at>built_at AS superseded_after,fresh_until>=built_at+interval '1 hour' AS fresh,
+          fresh_until-built_at IN (interval '24 hours',interval '48 hours') AS never_refreshed
+          FROM pricing_demand_curve_versions ORDER BY 1,2,3`,
+      ),
+      points: without(points),
+      facts: without(facts),
+      streams: await all(db, `SELECT stream_id,current_version FROM event_store_streams WHERE ${ofCurves} ORDER BY 1`),
+      cursors: await all(
+        db,
+        `SELECT closer_name,after_priority,after_catalog_item_id,after_product_id,generation,${recent("updated_at", "updated")}
+          FROM pricing_demand_curve_closer_cursors`,
+      ),
+    },
+  };
+}
+
+type ProbeInput = { step?: "recover" | "rebuild"; retry?: string; closer?: number; curves?: number };
 
 /** The file the managed client trusts under RUNNER_TEMP in CI mode. */
 const fixtureCaPath = (dir: string) => join(dir, "digitalocean-managed-postgres-ca.pem");
@@ -713,12 +767,12 @@ it.skipIf(!config)(
           for (const { payload } of await all(db, "SELECT payload FROM event_store_events ORDER BY global_position"))
             await project({ data: payload } as never);
         };
-        const closedBy = async (db = inc, c = otherControl) => {
-          const started = () => all(c, "SELECT last_started_at::text FROM platform_scheduled_runners");
+        const closedBy = async (db = inc, c = otherControl, name = closer) => {
+          const started = () => all(c, `SELECT last_started_at::text FROM platform_scheduled_runners WHERE runner_name='${name}'`);
           const before = JSON.stringify(await started());
-          const run = () => incumbentCloser(db, c).runOnce({} as never);
+          const run = () => incumbentCloser(db, c, name).runOnce({} as never);
           try {
-            const { processed } = await leased(c, "closer-incumbent", run, "job:" + closer);
+            const { processed } = await leased(c, "closer-incumbent", run, "job:" + name);
             return JSON.stringify(await started()) === before ? "not due" : String(processed);
           } catch {
             return "threw";
@@ -729,15 +783,15 @@ it.skipIf(!config)(
           for (const c of [control, otherControl])
             await c.query("UPDATE platform_scheduled_runners SET next_run_at=now()");
         };
+        const schedules = (db: PgQueryable) =>
+          all(
+            db,
+            `SELECT runner_name,interval_ms,next_run_at-last_started_at=interval_ms*interval '1 millisecond' AS on_interval
+              FROM platform_scheduled_runners WHERE last_started_at>now()-interval '30 minutes' ORDER BY 1`,
+          );
         const closerParity = async () => {
           for (const db of [native, inc]) await project(db);
           expect(await closed(native)).toEqual(await closed(inc));
-          const schedules = (db: PgQueryable) =>
-            all(
-              db,
-              `SELECT runner_name,interval_ms,next_run_at-last_started_at=interval_ms*interval '1 millisecond' AS on_interval
-                FROM platform_scheduled_runners ORDER BY 1`,
-            );
           expect(await schedules(control)).toEqual(await schedules(otherControl));
         };
         const stored = async () => {
@@ -956,6 +1010,439 @@ it.skipIf(!config)(
         await passes("m-last");
         await passes("m-empty");
         console.info("m: the market estimates closer");
+
+        // The demand curve closer, over a provider's captures and the
+        // platform's own trades. A catalog item's evidence comes from its
+        // latest capture, so each case has an item of its own.
+        const insert = (table: string, row: Record<string, unknown>) => {
+          const columns = Object.keys(row);
+          return onBoth(
+            `INSERT INTO ${table} (${columns.join(",")}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(",")})`,
+            Object.values(row),
+          );
+        };
+        const day = (daysAgo: number) => ago(daysAgo).slice(0, 10);
+        const captured = (id: string, item: string, daysAgo: number, over: Record<string, unknown> = {}) =>
+          insert("pricing_external_market_captures", {
+            capture_id: id,
+            provider_key: "tcgplayer",
+            catalog_item_id: item,
+            external_key: `product:${item}`,
+            signal_pass_started_at: ago(daysAgo + 0.01),
+            signal_policy_revision_id: "signals-1",
+            products_per_pass: 1,
+            capture_started_at: ago(daysAgo),
+            capture_completed_at: ago(daysAgo - 0.001),
+            captures_per_pass: 3,
+            currency: "usd",
+            authenticated_request: false,
+            recorded_signal_count: 1,
+            unresolved_signal_count: 0,
+            outcome_kind: "recorded",
+            rejected_row_count: 0,
+            sales_status: "observed",
+            sales_coverage: "complete",
+            listings_status: "observed",
+            listings_coverage: "complete",
+            ...over,
+          });
+        type Tuple = readonly [condition: string, variant?: string, language?: string];
+        const nearMint: Tuple = ["Near Mint"];
+        const bound = (
+          item: string,
+          capture: string,
+          product: string | null,
+          [condition, variant = "Normal", language = "English"]: Tuple = nearMint,
+          over: Record<string, unknown> = {},
+        ) =>
+          insert("pricing_external_weekly_sale_buckets", {
+            provider_key: "tcgplayer",
+            external_key: `sku:${item}:${condition}:${variant}:${language}`,
+            catalog_item_id: item,
+            catalog_product_key: product,
+            week_start: day(7),
+            provider_condition: condition,
+            provider_variant: variant,
+            provider_language: language,
+            transaction_count: 2,
+            quantity_sold: 3,
+            low_sale_amount: "9.50",
+            high_delivered_amount: "12.25",
+            last_capture_id: capture,
+            last_observed_at: ago(2),
+            updated_at: ago(2),
+            ...over,
+          });
+        const observed = (
+          capture: string,
+          fingerprint: string,
+          price: number,
+          daysAgo: number,
+          [condition, variant = "Normal", language = "English"]: Tuple = nearMint,
+          over: Record<string, unknown> = {},
+        ) =>
+          insert("pricing_external_sale_observations", {
+            capture_id: capture,
+            sale_fingerprint: fingerprint,
+            observed_occurrence_count: 1,
+            provider_condition: condition,
+            provider_variant: variant,
+            provider_language: language,
+            listing_type: "ListingWithoutPhotos",
+            sold_at: ago(daysAgo),
+            quantity: 1,
+            unit_price: price,
+            order_shipping: 0,
+            ...over,
+          });
+        const listed = async (
+          item: string,
+          capture: string,
+          daysAgo: number,
+          asks: readonly (readonly [seller: number, condition: string, amount: number, coverage?: string])[],
+          variant = "Normal",
+        ) => {
+          await insert("pricing_external_listing_snapshots", {
+            provider_key: "tcgplayer",
+            catalog_item_id: item,
+            provider_variant: variant,
+            provider_language: "English",
+            provider_condition: "Near Mint",
+            observed_on: day(daysAgo),
+            distinct_seller_count: asks.length,
+            cheapest_delivered_amount: "9.99",
+            last_capture_id: capture,
+            last_observed_at: ago(daysAgo),
+            updated_at: ago(daysAgo),
+          });
+          for (const [seller, condition, amount, coverage = "complete"] of asks)
+            await insert("pricing_external_listing_ask_depth", {
+              capture_id: capture,
+              anonymous_capture_seller_ordinal: seller,
+              provider_condition: condition,
+              delivered_amount: amount,
+              coverage,
+            });
+        };
+        const curveNatively = () => probe({ curves: closerIntervalMs });
+        const curvedBy = (db = inc, c = otherControl) => closedBy(db, c, curveCloser);
+        const curveParity = async () => {
+          const [ours, theirs] = [await curved(native), await curved(inc)];
+          expect(ours.exact).toEqual(theirs.exact);
+          // The two passes run seconds apart, and these figures decay by the time.
+          expect(ours.decaying).toHaveLength(theirs.decaying.length);
+          for (const [i, figure] of ours.decaying.entries()) {
+            const other = theirs.decaying[i];
+            if (figure === null || other === null) expect(figure).toBe(other);
+            else expect(Math.abs(figure - other!) / other!).toBeLessThan(1e-3);
+          }
+          expect(await schedules(control)).toEqual(await schedules(otherControl));
+        };
+        const curves = async () => {
+          const { versions, facts, cursors } = (await curved(native)).exact;
+          const served = versions.filter((row) => !row.superseded).length;
+          const cursor = cursors.map((row) => ` after ${row.after_priority}${row.after_product_id}`).join("");
+          return `served ${served} of ${versions.length} facts ${facts.length}${cursor}`;
+        };
+        const draws = async (tag: string) => {
+          await comeDue();
+          note(tag, [await curveNatively(), await curvedBy(), await curves()].join(" | "));
+          await curveParity();
+        };
+        const drawn = async (product = "") =>
+          JSON.stringify(
+            (
+              await all(
+                native,
+                `SELECT concat_ws(' ',v.product_id||':','v'||v.version,split_part(v.ladder_method,'-',1),v.anchor_condition,v.exposure_start_reason,
+                  v.sales_coverage,v.supply_status||CASE WHEN v.own_seller_exclusion_applied THEN ' without own' ELSE '' END,
+                  string_agg(p.price_amount||'/'||p.qualifying_sale_count||'/'||coalesce(p.competing_seller_count::text,'-'),' ' ORDER BY p.percentile)) AS curve
+                  FROM pricing_demand_curve_versions v JOIN pricing_demand_curve_points p USING(catalog_item_id,product_id,version)
+                  WHERE v.superseded_at IS NULL AND p.percentile IN (5,50,95) AND v.product_id LIKE '${product}%'
+                  GROUP BY v.catalog_item_id,v.product_id,v.version ORDER BY v.catalog_item_id,v.product_id`,
+              )
+            ).map((row) => row.curve),
+          );
+        const ruled = async (documents: Record<string, unknown> = {}, id = "rules") => {
+          await onBoth("DELETE FROM platform_policy_documents");
+          for (const [policy, value] of Object.entries(documents))
+            await onBoth(
+              `INSERT INTO platform_policy_documents (document_id,policy_key,context_name,schema_summary,status,value,effective_from,created_at,updated_at)
+                VALUES ($1,$2,'pricing','fixture','active',$3::text::jsonb,'2026-12-01T01:02:03.456Z','2026-12-01Z','2026-12-01Z')`,
+              [`${id}-${policy}`, `pricing.${policy}`, JSON.stringify(value)],
+            );
+        };
+
+        await ruled();
+        // Its own ladder from the sales of three conditions, of which two
+        // captures saw one sale, asks of sellers it competes with, and trades.
+        await captured("cap_a1", "v_a", 3, { sales_coverage: "request-cap-truncated", listings_coverage: "unknown" });
+        await captured("cap_a2", "v_a", 0.5, {
+          observation_policy_revision_id: "observe-1",
+          history_status: "observed",
+          history_coverage: "observed",
+          own_seller_exclusion_applied: true,
+        });
+        await bound("v_a", "cap_a2", "vp_ladder");
+        await bound("v_a", "cap_a2", "vp_ladder_lp", ["Lightly Played"]);
+        await bound("v_a", "cap_a2", null, ["Damaged"]);
+        for (let i = 0; i < 12; i++)
+          await observed("cap_a2", `sale_a${i}`, 20 / (1 + (i % 3)) + (i % 4) / 10, 0.6 + i * 2.7, [
+            ["Near Mint", "Lightly Played", "Moderately Played"][i % 3]!,
+          ]);
+        await observed("cap_a1", "sale_a0", 20, 0.6, nearMint, { observed_occurrence_count: 3 });
+        await observed("cap_a2", "sale_foil", 90, 1, ["Near Mint", "Foil"]);
+        await observed("cap_a2", "sale_unknown", 90, 1, ["Unopened"]);
+        await listed("v_a", "cap_a1", 3, [[1, "Near Mint", 1]]);
+        await listed("v_a", "cap_a2", 0.5, [
+          [1, "Near Mint", 19.5],
+          [1, "Near Mint", 19.9],
+          [2, "Lightly Played", 9.75],
+          [3, "Damaged", 30],
+          [4, "Unopened", 1],
+        ]);
+        await traded(
+          "vp_ladder",
+          [
+            ["acc_a", 21, 4],
+            ["acc_a", 22.5, 2],
+            ["acc_b", 19, 6, { verified: true }],
+            ["acc_c", 500, 1, { excluded: true }],
+          ],
+          "v_a",
+        );
+        // Prices of other conditions, where its own sales tell nothing, and
+        // shipping added only from the threshold for free shipping.
+        await captured("cap_b", "v_b", 1, { listings_coverage: "ceiling-truncated" });
+        await bound("v_b", "cap_b", "vp_sibling", ["Moderately Played"]);
+        await bound("v_b", "cap_b", "vp_sibling_nm", nearMint, { provider_market_amount: "40.00" });
+        await bound("v_b", "cap_b", null, ["Lightly Played"], { provider_market_amount: "25.00", week_start: day(14) });
+        await listed("v_b", "cap_b", 1, [[1, "Near Mint", 11]]);
+        await observed("cap_b", "sale_b1", 5, 1, ["Moderately Played"], { quantity: 4, order_shipping: 1.99 });
+        await observed("cap_b", "sale_b2", 4.99, 2, ["Moderately Played"], { quantity: 2, order_shipping: 1.99 });
+        await observed("cap_b", "sale_b3", 6.25, 3, ["Moderately Played"], { listing_type: "ListingWithPhotos" });
+        await observed("cap_b", "sale_b4", 6.5, 4, ["Moderately Played"], { listing_type: "All" });
+        await observed("cap_b", "sale_b5", 900, 4, ["Moderately Played"], { listing_type: "Auction" });
+        await observed("cap_b", "sale_b6", 0, 4, ["Moderately Played"]);
+        // Trades alone, under each state of the provider's listings: turned
+        // off, not reached, of another variant, partly read, and read empty.
+        const three = [
+          ["acc_a", 10, 1],
+          ["acc_b", 12, 2, { verified: true }],
+          ["acc_c", 11, 3],
+        ] as const satisfies readonly Sale[];
+        for (const [i, [supply, over, asks, variant]] of (
+          [
+            ["disabled", { listings_status: "disabled", listings_coverage: null }],
+            ["unread", { listings_status: "unavailable", listings_coverage: null }],
+            ["unasked", { listings_status: null, listings_coverage: null, sales_status: null, sales_coverage: null }],
+            ["foil", {}, [[1, "Near Mint", 5]], "Foil"],
+            ["partial", {}, [[1, "Near Mint", 5, "page-budget-truncated"]]],
+            ["empty", {}],
+          ] as const satisfies readonly (readonly [
+            string,
+            Record<string, unknown>,
+            (readonly (readonly [number, string, number, string?])[])?,
+            string?,
+          ])[]
+        ).entries()) {
+          await captured(`cap_c${i}`, `v_c${i}`, 1, over);
+          await bound(`v_c${i}`, `cap_c${i}`, `vp_${supply}`);
+          if (asks) await listed(`v_c${i}`, `cap_c${i}`, 1, asks, variant);
+          await traded(`vp_${supply}`, three, `v_c${i}`);
+        }
+        // More sales than a curve takes: the newest.
+        await captured("cap_d", "v_d", 1);
+        await bound("v_d", "cap_d", "vp_capped");
+        for (let i = 0; i < 9; i++)
+          await observed("cap_d", `sale_d${(i * 4) % 9}`, 8 + i / 4, 1 + i, nearMint, { observed_occurrence_count: 14 });
+        // No curve: two currencies, asks of another than the sales', an unknown
+        // condition, too few sales, and two products under one tuple.
+        await captured("cap_e1", "v_e1", 1, { currency: "eur" });
+        await bound("v_e1", "cap_e1", "vp_currencies");
+        await observed("cap_e1", "sale_e", 10, 1);
+        await traded("vp_currencies", three, "v_e1");
+        await captured("cap_e2", "v_e2", 1, { currency: "eur" });
+        await bound("v_e2", "cap_e2", "vp_foreign_asks");
+        await listed("v_e2", "cap_e2", 1, [[1, "Near Mint", 5]]);
+        await traded("vp_foreign_asks", three, "v_e2");
+        await captured("cap_e3", "v_e3", 1);
+        await bound("v_e3", "cap_e3", "vp_unknown", ["Unopened"]);
+        await traded("vp_unknown", three, "v_e3");
+        await captured("cap_e4", "v_e4", 1);
+        await bound("v_e4", "cap_e4", "vp_thin");
+        await traded("vp_thin", three.slice(1), "v_e4");
+        await captured("cap_e5", "v_e5", 1);
+        await bound("v_e5", "cap_e5", "vp_twice");
+        await bound("v_e5", "cap_e5", "vp_twice_other", nearMint, { external_key: "sku:v_e5:other" });
+        await traded("vp_twice", three, "v_e5");
+        // Offered, stocked or held products come first.
+        await insert("pricing_market_listing_inputs", {
+          listing_id: "lst_v",
+          seller_account_id: "acc_s",
+          catalog_catalog_item_id: "v_d",
+          product_id: "vp_capped",
+          price_amount: 5,
+          quantity_cap: 1,
+          status: "active",
+          updated_at: ago(1),
+          last_stream_version: 1,
+        });
+        for (const [item, product, quantity] of [
+          ["v_c5", "vp_empty", 2],
+          ["v_c4", "vp_partial", 0],
+        ] as const)
+          await insert("pricing_inventory_item_inputs", {
+            item_id: `inv_${product}`,
+            seller_account_id: "acc_s",
+            catalog_catalog_item_id: item,
+            product_id: product,
+            total_quantity: quantity,
+            updated_at: ago(1),
+            last_stream_version: 1,
+          });
+        await insert("pricing_inventory_hold_inputs", {
+          hold_id: "hld_v",
+          item_id: "inv_vp_partial",
+          seller_account_id: "acc_s",
+          quantity: 1,
+          status: "active",
+          updated_at: ago(1),
+          last_stream_version: 1,
+        });
+
+        await leased(
+          control,
+          "another-worker",
+          async () => note("v-contended", await curveNatively()),
+          "job:" + curveCloser,
+        );
+        await draws("v-first");
+        note("v-curves", await drawn());
+        note("v-waits", [await curveNatively(), await curvedBy()].join(" | "));
+        // The same evidence only keeps the curves fresh for longer.
+        await draws("v-unchanged");
+
+        // A new sale changes a curve, and one left without its sales ends. The
+        // next evidence starts another version after it.
+        await observed("cap_a2", "sale_new", 25, 0.55);
+        await onBoth("DELETE FROM pricing_market_trades WHERE product_id='vp_empty'");
+        await draws("v-changed");
+        await traded("vp_empty", three, "v_c5");
+        await draws("v-returned");
+        note("v-returned-curves", await drawn("vp_e"));
+
+        // The provider renames the tuple of a served curve. The new one builds
+        // on, whether it comes before the old one or after it, and the old one
+        // ends nothing but its own curve.
+        const renamed = (from: string, to: string) =>
+          onBoth(
+            "UPDATE pricing_external_weekly_sale_buckets SET provider_variant=$2 WHERE catalog_product_key='vp_disabled' AND provider_variant=$1",
+            [from, to],
+          );
+        await renamed("Normal", "Foil");
+        await draws("v-renamed-before");
+        await draws("v-renamed-settled");
+        await renamed("Foil", "Reverse");
+        await draws("v-renamed-after");
+        await draws("v-renamed-settled-again");
+        note("v-renamed-curve", await drawn("vp_disabled"));
+
+        // Another revision builds every curve again, by all of its dials, and
+        // so does the same one under another id. A refused one ends the pass.
+        const { freshForHours: _fresh, ...older } = DEMAND_CURVE_LAUNCH_POLICY_VALUE;
+        const rules = {
+          "demand-curve": {
+            ...older,
+            conditionOrder: ["Near Mint", "Lightly Played", "Moderately Played", "Damaged"],
+            decayHalfLifeDays: 3.5,
+            historyDays: 60,
+            salesLimit: 20,
+            hopelessHorizonDays: 2,
+            minimumObservationsPerCondition: 3,
+            percentiles: [5, 40, 50, 95],
+            siblingRatioReachLimit: 4,
+            zipfExponentBounds: { minimum: 0.25, maximum: 0.75 },
+          },
+          "market-estimate": {
+            ...MARKET_ESTIMATE_LAUNCH_POLICY_VALUE,
+            sourceWeights: { platformVerifiedTrade: 0.9, platformTrade: 0.55, externalComp: 0.2 },
+            minimumEffectiveSampleSize: 1,
+            maximumParticipantWeightShare: 0.6,
+          },
+          "market-stat-hygiene": {
+            ...MARKET_STAT_HYGIENE_LAUNCH_POLICY_VALUE,
+            minimumTradeSample: 2,
+            outlierTrimPercentile: 20,
+          },
+          "provider-observation": { ...PROVIDER_OBSERVATION_LAUNCH_POLICY_VALUE, freeShippingThreshold: "4.99" },
+        };
+        await ruled(rules);
+        await draws("v-ruled");
+        note("v-ruled-curves", await drawn());
+        await ruled(rules, "again");
+        await draws("v-ruled-again");
+        await ruled({ "demand-curve": { ...older, percentiles: [50, 5] } });
+        await draws("v-refused");
+        await ruled({ "demand-curve": { ...DEMAND_CURVE_LAUNCH_POLICY_VALUE, freshForHours: 24 } });
+        await draws("v-short-lived");
+
+        // More products than one pass considers. The next starts after them.
+        await onBoth(
+          `INSERT INTO pricing_external_weekly_sale_buckets
+            (provider_key,external_key,catalog_item_id,catalog_product_key,week_start,provider_condition,provider_variant,provider_language,
+             transaction_count,quantity_sold,last_capture_id,last_observed_at,updated_at)
+            SELECT 'tcgplayer','sku:w'||n,'w_'||n,'wp_'||lpad(n::text,4,'0'),$1::date,'Near Mint','Normal','English',1,1,'cap_a2',$2,$2
+            FROM generate_series(1,500) AS n`,
+          [day(1), ago(1)],
+        );
+        await draws("v-page");
+        await draws("v-next-page");
+        await onBoth("DELETE FROM pricing_external_weekly_sale_buckets WHERE catalog_item_id LIKE 'w\\_%'");
+
+        // During a handover each goes on from the other's curves and cursor.
+        await traded("vp_foil", [["acc_d", 12.5, 0]], "v_c3");
+        await comeDue();
+        note("v-handed-over", [await curvedBy(native, control), await curveNatively(), await curvedBy()].join(" | "));
+        await curveParity();
+        await traded("vp_foil", [["acc_e", 13.5, 0]], "v_c3");
+        await comeDue();
+        note("v-handed-back", [await curveNatively(), await curvedBy(native, control), await curvedBy()].join(" | "));
+        await curveParity();
+
+        // A version that its stream does not know ends the pass at its product.
+        await captured("cap_f", "v_f", 1);
+        await bound("v_f", "cap_f", "vp_orphan");
+        await traded("vp_orphan", three, "v_f");
+        await onBoth(
+          `INSERT INTO pricing_demand_curve_versions
+            (catalog_item_id,product_id,version,provider_condition,provider_variant,provider_language,fingerprint,model_version,policy_revision_id,
+             ladder_method,exposure_start_reason,sales_coverage,supply_status,built_at,superseded_at,fresh_until)
+            VALUES ('v_f','vp_orphan',1,'Near Mint','Normal','English','orphan','m','r','l','e','s','observed',$1,now(),$1)`,
+          [ago(0.001)],
+        );
+        await traded("vp_foil", [["acc_f", 14.5, 0]], "v_c3");
+        await draws("v-orphan");
+        await onBoth("DELETE FROM pricing_demand_curve_versions WHERE product_id='vp_orphan'");
+
+        // A pass that uses up its time leaves the cursor on the last product it
+        // finished. The incumbent has no such limit.
+        await ruled();
+        await native.query(`CREATE FUNCTION slow_fact() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(11); RETURN NEW; END';
+          CREATE TRIGGER slow_fact BEFORE INSERT ON event_store_events FOR EACH ROW EXECUTE FUNCTION slow_fact()`);
+        await comeDue();
+        note("v-cut-short", [await curveNatively(), await curves()].join(" | "));
+        await native.query("DROP TRIGGER slow_fact ON event_store_events; DROP FUNCTION slow_fact()");
+        await control.query("UPDATE platform_scheduled_runners SET next_run_at=now()");
+        note("v-the-rest", [await curveNatively(), await curvedBy()].join(" | "));
+        await onBoth("DELETE FROM pricing_demand_curve_closer_cursors");
+        await curveParity();
+
+        // Without its evidence every curve ends, and then nothing is left.
+        await onBoth("DELETE FROM pricing_external_weekly_sale_buckets");
+        await draws("v-last");
+        await draws("v-empty");
+        console.info("v: the demand curve closer");
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused page is a stall.
