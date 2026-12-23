@@ -14,6 +14,11 @@ import {
   finishSupportReturnLabelWork,
   queueSupportReturnLabelWork,
 } from "../read-model/support-return-label-work";
+import {
+  recordReturnShipmentLabelOperationFailed,
+  recordReturnShipmentLabelOperationPending,
+} from "../read-model/label-operations";
+import { FulfillmentDomainError } from "../domain/common";
 import { createSupportReturnLabelWorker } from "./support-return-label-work";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -136,6 +141,36 @@ describeDb("return labels queued by support cases", () => {
       { id: "sup_1:issue", attempts: 2, due_in: 2 },
       { id: "sup_2:issue", attempts: 1, due_in: null },
     ]);
+  });
+
+  it("names Fulfillment's own refusal and no other message", async () => {
+    await issue("sup_1");
+    issueForResolution.mockRejectedValueOnce(new FulfillmentDomainError("The outbound shipment is missing."));
+    expect((await run()).problems).toMatchObject([{ problem: "error", detail: "The outbound shipment is missing." }]);
+  });
+
+  it("reserves a failed void again, and a failed purchase never", async () => {
+    const reserve = (operationKind: "purchase-label" | "void-label") =>
+      recordReturnShipmentLabelOperationPending(pool, {
+        operationKey: operationKind,
+        operationKind,
+        returnShipmentId: "rsh_1",
+        remedyId: "rmd_1",
+        providerName: "sandbox-usps",
+        providerMode: "test",
+        idempotencyKey: operationKind,
+      });
+    for (const kind of ["purchase-label", "void-label"] as const) {
+      expect(await reserve(kind)).toMatchObject({ operation_reserved: true, status: "pending" });
+      expect(await reserve(kind)).toMatchObject({ operation_reserved: false, status: "pending" });
+      await recordReturnShipmentLabelOperationFailed(pool, { operationKey: kind, errorMessage: "refused" });
+    }
+    expect(await reserve("purchase-label")).toMatchObject({
+      operation_reserved: false,
+      status: "failed",
+      error_message: "refused",
+    });
+    expect(await reserve("void-label")).toMatchObject({ operation_reserved: true, status: "pending" });
   });
 
   it("gives work to one worker at a time, and ignores a worker whose claim was taken over", async () => {

@@ -59,7 +59,7 @@ Scenario type is one of: **happy path**, **money-safety**, **custody**,
 | J02 | Buyer downloads label, carrier accepts, tracks, delivers, facility intakes | custody | Custody advances monotonically to a single facility intake; label document is customer-safe | `reverse-logistics-custody-journey.proof.test.ts`, `domain.test.ts` |
 | J03 | Refund trigger on carrier acceptance | money-safety | Carrier-accepted is a distinct, money-free fact that maps only to the carrier-accepted trigger | `reverse-logistics-custody-journey.proof.test.ts`, `remedy.test.ts`, `source-projection.test.ts` |
 | J04 | Refund trigger on facility intake | money-safety | Facility-intake is a distinct, money-free fact that maps only to the facility-intake trigger | `reverse-logistics-custody-journey.proof.test.ts`, `remedy.test.ts`, `source-projection.test.ts` |
-| J05 | Duplicate directive and label-purchase retry after timeout | replay recovery | Directive replay is a no-op; each retried purchase records a fresh actionable failure; a later success yields one label | `reverse-logistics-custody-journey.proof.test.ts`, `domain.test.ts` |
+| J05 | Duplicate directive and label-purchase retry after timeout | replay recovery | Directive replay is a no-op; a failed purchase records one actionable failure and is not bought again; a purchase that succeeds yields one label | `reverse-logistics-custody-journey.proof.test.ts`, `domain.test.ts` |
 | J06 | Webhook before API response; duplicate and out-of-order carrier scans | replay recovery | Duplicate and out-of-order scans converge without regressing custody; exact-once milestone publication | `reverse-logistics-custody-journey.proof.test.ts`, `domain.test.ts` |
 | J07 | Missing webhook repaired by scheduled reconciliation | deadline | Derived signals are deterministic per `asOf`, naming owner, next action, and escalation | `reverse-logistics-custody-journey.proof.test.ts`, `deadlines.test.ts` |
 | J08 | Buyer misses ship-by deadline and label expires/voids | deadline | Ship-by-overdue and void-eligible signals derive after their windows; label voids at most once | `reverse-logistics-custody-journey.proof.test.ts`, `deadlines.test.ts` |
@@ -124,7 +124,7 @@ as **pending** on the issue at release time.
 | Signal | Source | Alert condition |
 | --- | --- | --- |
 | Label purchase failures | `label-purchase-failed.v1` failure-reason taxonomy | Any `provider-timeout`, `no-eligible-facility`, or `secure-document-storage-failure` spike |
-| Duplicate purchase attempts | repeated `label-purchase-failed.v1` per shipment | More than one failure fact within the retry window |
+| Duplicate purchase attempts | repeated `label-purchase-failed.v1` per shipment | More than one failure fact for a shipment: a failed purchase is final |
 | Ready-but-unshipped age | `ship-by-reminder` / `ship-by-overdue` signals | Signal age past the escalation window |
 | Stalled tracking | `stalled-in-transit` signal | No movement scan beyond `stalledInTransitHours` |
 | Provider reconciliation lag | scheduled reconciliation sweep | Missing webhook not repaired within the sweep interval |
