@@ -105,7 +105,7 @@ describe("Channel Fulfillment Record committed authority", () => {
       ...resolvers,
       channelPickSaleResolver: async () => [{ sku: "101", refusedQuantity: 1 }],
       channelPickReadyResolver: async () => [accepted],
-      channelPickProductResolver: async (products) =>
+      channelPickProductResolver: async (_, products) =>
         products.map((product) => ({ ...product, condition: "Near Mint", printing: "Foil", language: "English" })),
     });
     const actor = { accountId: accepted.accountId, tenantId: "tnt_identity" };

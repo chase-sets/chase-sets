@@ -1375,6 +1375,25 @@ export async function readMatchedChannelSkuNames(
   }));
 }
 
+/**
+ * The Product each matched SKU is, with the printing and language TCGplayer gives it. An ignored SKU
+ * is still named, because ignoring it only stops managing its listing: a sold card must be picked.
+ */
+export async function readChannelSkuLabels(
+  db: PgQueryable,
+  input: Readonly<{ accountId: string; skuIds: readonly string[] }>,
+) {
+  if (input.skuIds.length === 0) return [];
+  const result = await db.query<{ sku: string; productId: string; printing: string; language: string }>(
+    `SELECT sku_id AS sku, product_id AS "productId", facts->>'printing' AS printing, facts->>'language' AS language
+     FROM inventory_channel_sku_links
+     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
+       AND state = 'matched' AND facts IS NOT NULL`,
+    [input.accountId, [...input.skuIds]],
+  );
+  return result.rows;
+}
+
 function compareSku(left: string, right: string): number {
   return left.length - right.length || (left < right ? -1 : left > right ? 1 : 0);
 }
