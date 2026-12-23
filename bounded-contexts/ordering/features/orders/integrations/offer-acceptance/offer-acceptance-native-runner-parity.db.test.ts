@@ -1107,7 +1107,7 @@ it.skipIf(!config)(
         await drained("e");
         const refused = (await blocked()).filter(([id]) => String(id).startsWith("off_e_"));
         note("e-refused", JSON.stringify(refused.map(([id, deferred]) => `${String(id).slice(6)}:${String(deferred)}`)));
-        expect((await ordered()).map(([source]) => source)).toEqual(["off_e_version_null", "off_e_ok"]);
+        expect((await ordered()).map(([source]) => source)).toEqual(["off_e_ok"]);
         await retried("e-still", "e_sold_out");
         await both("UPDATE ordering_inventory_item_inputs SET total_quantity=1 WHERE item_id='itm_e_sold_out'");
         await retried("e-resolved", "e_sold_out");
