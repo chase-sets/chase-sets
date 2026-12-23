@@ -99,6 +99,7 @@ import {
   type IdentityHostPorts,
   type IdentityServices,
 } from "@chase-sets/identity/server";
+import { createTaxQuoteHostPort } from "@chase-sets/ordering/server";
 import { createMoneyMovementGateway, createSettlementOperationsRecorder } from "@chase-sets/settlement/server";
 import {
   loadConfig,
@@ -109,7 +110,6 @@ import { closePlatformApiPools, createPlatformApiRuntimePools, runPlatformApiSta
 import { bindRealtimeLiveStores, selectRealtimeWakeListenerPools } from "./realtime-composition";
 import { buildDiscoverySuggestionHostPorts } from "./discovery-suggestion-reader";
 import { createSupportEvidenceAttachmentStorage, openPlatformSupportEvidenceCanonicalizer } from "./bootstrap-storage";
-import { createProductionTaxQuoteResolverBlocker, shouldBlockProductionTaxQuotes } from "./tax-readiness";
 const observability = getObservabilityRuntime();
 const logger = observability.logger;
 registerPostWriteConsistencyRecorder(recordPostWriteConsistencyEvent);
@@ -275,12 +275,6 @@ await runPlatformApiStartup(runtimePools, async () => {
   const supportEvidenceCanonicalizer = await openPlatformSupportEvidenceCanonicalizer(
     ["production", "staging", "preview"].includes(config.deploymentEnvironment ?? "dev"),
   );
-  const taxQuoteResolver = shouldBlockProductionTaxQuotes(
-    config.deploymentEnvironment,
-    Boolean(config.taxProviderBackedQuotesRequired),
-  )
-    ? createProductionTaxQuoteResolverBlocker()
-    : undefined;
 
   if (config.paymentProcessor.kind === "fake") {
     logger.warn("Platform API is using the fake payment processor.", {
@@ -346,7 +340,7 @@ await runPlatformApiStartup(runtimePools, async () => {
       returnIntakeEvidenceStorage,
       supportEvidenceAttachmentStorage,
       supportEvidenceCanonicalizer,
-      ...(taxQuoteResolver ? { taxQuoteResolver } : {}),
+      ...createTaxQuoteHostPort(config),
       socialLoginProviders,
       adminGoogleWorkspaceSso: config.adminGoogleWorkspaceSso,
       registrationAdmission: config.registrationAdmission,

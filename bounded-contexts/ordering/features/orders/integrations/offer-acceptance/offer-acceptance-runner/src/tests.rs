@@ -1,0 +1,704 @@
+use super::{
+    address,
+    money::Cents,
+    order::{Draft, Group, Ids, Terms, events, groups},
+    plan::{Listing, Offer, Priced, Usage, price},
+    rates::Rates,
+    *,
+};
+use chase_sets_projection_runner::package_plan::Policy;
+use serde_json::json;
+
+const AT: &str = "2026-12-01T00:00:00.000Z";
+
+fn fact(payload: Value) -> Fact {
+    Fact {
+        id: "evt_1".into(),
+        stream: "marketplace.offer-ofr_1".into(),
+        version: 4,
+        position: 9,
+        kind: ACCEPTED.into(),
+        payload,
+        recorded_at: AT.into(),
+        occurred_at: AT.into(),
+        trace_id: None,
+    }
+}
+
+fn destination() -> Value {
+    json!({
+        "name": "Ada", "line1": "1 Main", "city": "Troy", "state": "ny",
+        "postalCode": "12180", "country": "us",
+    })
+}
+
+fn accepted() -> Value {
+    json!({
+        "offerId": "ofr_1", "buyerAccountId": "acc_b", "sellerAccountId": "acc_s",
+        "listingId": "lst_1", "inventoryItemId": "itm_1", "inventoryItemVersion": 3,
+        "listingVersion": 2, "catalogItemId": "cat_1", "productId": "cat_1::d:o",
+        "itemTitle": "Card", "itemSubtitle": null,
+        "selectedOptions": [{"dimensionId": "d", "optionId": "o"}],
+        "productSummary": null, "priceAmount": "10.00", "priceCurrencyCode": "USD",
+        "marketplaceSalesFeePercentageBps": 500, "marketplaceSalesFeeFixedAmount": "0.00",
+        "marketplaceSalesFeeCapAmount": null, "marketplaceSalesFeeUnitAmount": "0.50",
+        "sellerNetUnitAmount": "9.50", "shippingAllowancePercentageBps": 1000,
+        "termsScheduleId": "sch_1", "termsAgreementId": null, "termsResolvedAt": AT,
+        "feeQuoteFingerprint": "fp", "listingEvidencePolicyId": null,
+        "listingEvidencePolicyVersion": null, "listingEvidencePolicyHash": "h",
+        "listingEvidenceSnapshot": {"photos": []}, "quantityRequested": 2,
+        "shippingDestinationSnapshot": destination(), "acceptedAt": AT,
+    })
+}
+
+fn listed() -> Value {
+    json!({
+        "sellerAccountId": "acc_s", "inventoryItemId": "itm_1", "catalogItemId": "cat_1",
+        "productId": "cat_1::d:o", "itemTitle": " Card ", "itemSubtitle": " ",
+        "selectedOptions": [{"dimensionId": "d", "optionId": "o"}],
+        "productSummary": "Raw",
+        "productMeasureSnapshot": {
+            "unitLengthInches": 3.5, "unitWidthInches": 2.5, "unitHeightInches": 0.012,
+            "unitWeightOunces": 0.07, "physicalFlags": ["bendable"],
+            "stackBehavior": "stackable", "measureVersion": "m1",
+        },
+        "gradedCard": null, "shipFromAddress": destination(),
+        "shippingAllowancePercentageBps": 500, "availableQuantity": 4,
+        "maxUnitsPerOrder": null, "maxUnitsPerDay": null, "maxUnitsPerCustomerAccount": null,
+    })
+}
+
+/// `value` with members replaced. A test that means a missing one says so.
+fn with(mut value: Value, changes: Value) -> Value {
+    for (name, change) in changes.as_object().unwrap() {
+        value[name] = change.clone();
+    }
+    value
+}
+
+fn without(mut value: Value, name: &str) -> Value {
+    value.as_object_mut().unwrap().remove(name);
+    value
+}
+
+fn offer(changes: Value) -> Result<Offer, Stop> {
+    Offer::read(with(accepted(), changes).as_object().unwrap())
+}
+
+fn listing(changes: Value) -> Result<Listing, Stop> {
+    Listing::read(with(listed(), changes).as_object().unwrap())
+}
+
+fn priced(offered: Value, stocked: Value) -> Result<Priced, Stop> {
+    price(&offer(offered)?, &listing(stocked)?, Usage::default())
+}
+
+fn terms() -> Terms {
+    Terms {
+        source: "ofr_1".into(),
+        policy: Policy::stored(None).unwrap(),
+        rates: Rates::stored(None).unwrap(),
+        now: AT.into(),
+    }
+}
+
+/// The two payloads of a group's only order.
+fn ordered(group: &Group) -> Result<[Value; 2], Stop> {
+    let [draft] = &group.drafts[..] else {
+        panic!("one order");
+    };
+    events(group, draft, &ids(draft), &terms())
+}
+
+fn ids(draft: &Draft) -> Ids {
+    let numbered = 1..=draft.lines.len();
+    Ids {
+        order: "ord_1".into(),
+        parts: numbered
+            .map(|at| (format!("oli_{at}"), format!("rsv_{at}")))
+            .collect(),
+    }
+}
+
+#[test]
+fn the_replay_matches_the_worker_graph_contract_and_the_context() {
+    let contract: Value = serde_json::from_str(include_str!(
+        "../../../../../../tests/worker-graph.contract.json"
+    ))
+    .unwrap();
+    let context: Value =
+        serde_json::from_str(include_str!("../../../../../../context.json")).unwrap();
+    let named = |within: &Value, list: &str, key: &str| -> Value {
+        let entries = within[list].as_array().unwrap().iter();
+        let found: Vec<_> = entries
+            .filter(|entry| entry[key] == json!(PROJECTION))
+            .collect();
+        assert_eq!(found.len(), 1, "{list}");
+        found[0].clone()
+    };
+    assert!(REPLAY.valid());
+    let s = named(&contract, "runners", "projectionName");
+    assert_eq!(s["subscriptionName"], json!(REPLAY.subscription));
+    assert_eq!(s["handlerKind"], json!("reaction"));
+    assert_eq!(s["sourceContextName"], json!(REPLAY.source));
+    assert_eq!(s["targetContextName"], json!(REPLAY.target));
+    assert_eq!(s["subscriptionVersion"], json!(REPLAY.version));
+    assert_eq!(s["checkpointKey"], json!(REPLAY.checkpoint));
+    assert_eq!(s["errorPolicy"], json!("strict-per-stream"));
+    assert_eq!(
+        s["checkpointBatchSize"],
+        json!(REPLAY.checkpoint_stride.get())
+    );
+    assert!(matches!(REPLAY.cascades, Cascades::Disabled));
+    for unset in [
+        "projectionCascadeChunkSize",
+        "projectionTransactionTimeoutMs",
+        "projectionStatementTimeoutMs",
+        "streamPrefixes",
+    ] {
+        assert_eq!(s[unset], json!("<undefined>"), "{unset}");
+    }
+    assert_eq!(s["inlineApply"], json!(false));
+    assert_eq!(s["eventTypes"], json!(EVENT_TYPES));
+    assert_eq!(CHECKPOINT, format!("{PROJECTION}:{}:v4", REPLAY.source));
+    assert_eq!(LEASE, format!("projection-group:ordering.{PROJECTION}"));
+    let g = named(&context, "projectionGroups", "projectionName");
+    assert_eq!(g["handlerKind"], json!("reaction"));
+    assert_eq!(g["resetStrategy"], json!("replay-only"));
+    assert_eq!(g["ownedTables"], json!(OWNED_TABLES));
+    assert_eq!(g["sourceContextNames"], json!([REPLAY.source]));
+    assert!(g.get("projectionRevision").is_none());
+    assert_eq!(REPLAY.revision, 1);
+    let r = named(&context, "eventReactions", "reactionName");
+    assert_eq!(r["sourceContextName"], json!(REPLAY.source));
+    assert_eq!(r["subscriptionVersion"], json!(REPLAY.version));
+    assert_eq!(r["eventTypes"], json!(EVENT_TYPES));
+}
+
+/// The incumbent rules this port follows, by the FNV-1a hash of each one's
+/// text. A change to a rule fails here: port it, then pin its new hash.
+#[test]
+fn the_rules_are_the_incumbent_text() {
+    let index = include_str!("../../../../../../index.ts");
+    let supply = include_str!("../../../supply/supply-queries.ts");
+    let runtime = include_str!("../../../../api/runtime.ts");
+    let domain = include_str!("../../../../domain/domain.ts");
+    let common = include_str!("../../../../domain/common.ts");
+    let policies = include_str!("../../../../domain/policies.ts");
+    let capacity = include_str!("../../../../api/order-capacity.ts");
+    let pins = [
+        (
+            index,
+            "const acceptedOfferInputWaitMs",
+            "\nfunction createPaymentCaptureDispatchError",
+            0xe9c8_88c9_e40b_f19b,
+        ),
+        (
+            index,
+            "\"marketplace.ordering-marketplace-offer-acceptance\": () =>",
+            "params.context,\n                );\n",
+            0x8267_a097_4616_7c89,
+        ),
+        (
+            include_str!("../../../supply/supply-projection.ts"),
+            "    \"marketplace.offer.accepted\": async (",
+            "    \"marketplace.seller-order-capacity.set\": async (",
+            0x49ba_930b_40fc_b09f,
+        ),
+        (
+            supply,
+            "function normalizeVersionSelection",
+            "\n}\n",
+            0xf6b1_11e9_f374_6a5f,
+        ),
+        (
+            supply,
+            "export async function getOrderingSupplyCandidateByListingId",
+            "\nfunction availableFeeLocks",
+            0x5b1b_771d_43dc_9add,
+        ),
+        (
+            supply,
+            "function productMeasureFromUnknown",
+            "\nexport ",
+            0xead2_30c7_19d9_d752,
+        ),
+        (
+            supply,
+            "export async function listAcceptedOfferBatchInputs",
+            "\n}\n",
+            0xa2e4_04cb_d6d5_aeb4,
+        ),
+        (
+            include_str!("../../../../read-model/queries.ts"),
+            "export async function hasOrderForSource",
+            "\n}\n",
+            0x3d21_d61b_d88c_2669,
+        ),
+        (
+            include_str!("../../../../api/purchase-limits.ts"),
+            "",
+            "\nexport async function assertPlanPurchaseLimits",
+            0x917a_fd27_c67b_afd3,
+        ),
+        (
+            capacity,
+            "export async function loadSellerOrderCapacityCap",
+            "\n}\n",
+            0xea87_71b7_ffd1_4346,
+        ),
+        (
+            capacity,
+            "export async function claimSellerOrderCapacity",
+            "\n}\n",
+            0xd1b7_c9a3_aa56_16d3,
+        ),
+        (
+            runtime,
+            "const zeroTaxQuoteResolver",
+            "\n};\n",
+            0xca19_ac4d_869c_08d5,
+        ),
+        (
+            runtime,
+            "function planShippingAllowanceBps",
+            "\n}\n",
+            0x70ee_a93c_6cbe_d4ba,
+        ),
+        (
+            runtime,
+            "function quotePlan",
+            "\nasync function buildDemandOptions",
+            0x6939_b576_79a2_1b41,
+        ),
+        (
+            runtime,
+            "  const createOrdersFromPlan = async (",
+            "  return {\n    evidenceWindowSources",
+            0x1c90_3d37_fe6d_4912,
+        ),
+        (
+            policies,
+            "",
+            "const orderPaymentDeadlines",
+            0x7c13_cc6c_c193_e5ee,
+        ),
+        (
+            policies,
+            "export const defaultShippingQuotePolicy",
+            "",
+            0xcf4b_4f02_fe70_93b1,
+        ),
+        (common, "", "", 0x75fd_8fd1_6c9d_d4ac),
+        (
+            domain,
+            "function normalizeOrderLines",
+            "\nfunction updateReservationRequest",
+            0xfa2d_2590_d119_9bc6,
+        ),
+        (
+            domain,
+            "    case \"CreateOrder\": {",
+            "    case \"RecordReservationConfirmed\": {",
+            0x74d4_5c25_541c_e5b1,
+        ),
+        (
+            include_str!("../../../../domain/shipping-rates.ts"),
+            "",
+            "",
+            0xf03d_d7f0_d0ec_6cb1,
+        ),
+        (
+            include_str!("../../../../../postage-policies/read-model/queries.ts"),
+            "export async function getActivePostagePolicy",
+            "\n}\n",
+            0x7119_58fa_dc41_423d,
+        ),
+        (
+            include_str!("../../../../../postage-policies/api/runtime.ts"),
+            "export async function getActivePolicy",
+            "\n}\n",
+            0xaa9d_6afb_7194_a4b9,
+        ),
+        (
+            include_str!("../../../../../../../../contracts/primitives/money.ts"),
+            "",
+            "",
+            0xb2c7_50b5_4777_6ecb,
+        ),
+        (
+            include_str!("../../../../../../../../contracts/primitives/address-snapshot.ts"),
+            "",
+            "",
+            0xac8a_4792_f8c6_b977,
+        ),
+    ];
+    let changed: Vec<_> = pins
+        .iter()
+        .filter_map(|(text, from, to, pin): &(&str, &str, &str, u64)| {
+            let text = text.replace('\r', "");
+            let start = text.find(from).unwrap();
+            let end = match *to {
+                "" => text.len(),
+                to => start + text[start..].find(to).unwrap(),
+            };
+            let hash = text[start..end]
+                .bytes()
+                .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                    (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+                });
+            (hash != *pin).then(|| format!("{from}|{to} {hash:#018x}"))
+        })
+        .collect();
+    assert!(changed.is_empty(), "{changed:#?}");
+    let projection = include_str!("../../../supply/supply-projection.ts").replace('\r', "");
+    assert!(projection.contains(&format!("`{UPSERT_SQL}`")));
+}
+
+#[test]
+fn the_row_binds_what_the_incumbent_binds() {
+    let bound = |payload: Value| accept(&fact(payload)).unwrap().unwrap().0.values;
+    let bind = |payload: Value, at: usize| bound(payload)[at - 1].clone();
+    let text = |value: &str| Some(value.to_owned());
+    let all = bound(accepted());
+    assert_eq!(all.len(), 36);
+    assert_eq!(all[0], text("ofr_1"));
+    assert_eq!(all[9], None);
+    assert_eq!(all[10], text(r#"[{"dimensionId":"d","optionId":"o"}]"#));
+    assert_eq!(all[14], text("4"));
+    assert_eq!(all[28], text(r#"{"photos":[]}"#));
+    assert_eq!(all[34], text(AT));
+    assert_eq!(all[35], text("3"));
+    for (at, name, fallback) in [
+        (11, "selectedOptions", text("[]")),
+        (14, "priceCurrencyCode", None),
+        (16, "marketplaceSalesFeePercentageBps", text("0")),
+        (17, "marketplaceSalesFeeFixedAmount", text("0.50")),
+        (18, "marketplaceSalesFeeCapAmount", None),
+        (21, "shippingAllowancePercentageBps", text("500")),
+        (29, "listingEvidenceSnapshot", None),
+        (33, "acceptanceBatchId", None),
+        (34, "acceptanceBatchSize", None),
+        (36, "inventoryItemVersion", None),
+    ] {
+        assert_eq!(bind(without(accepted(), name), at), fallback, "{name}");
+    }
+    // Only a member that is there can be stringified as null.
+    let null = json!({"listingEvidenceSnapshot": null, "selectedOptions": null});
+    assert_eq!(bind(with(accepted(), null.clone()), 29), text("null"));
+    assert_eq!(bind(with(accepted(), null), 11), text("[]"));
+}
+
+#[test]
+fn a_fact_is_ordered_alone_or_with_its_batch() {
+    let next = |payload: Value| accept(&fact(payload)).map(|accepted| accepted.unwrap().1);
+    let alone = |version| Next::Offer {
+        id: "ofr_1".into(),
+        recorded_ms: 1_796_083_200_000,
+        supply: Supply {
+            listing: "lst_1".into(),
+            item: "itm_1".into(),
+            version,
+        },
+    };
+    assert_eq!(next(accepted()), Ok(alone(Some(3))));
+    let unversioned = without(accepted(), "inventoryItemVersion");
+    assert_eq!(next(unversioned), Ok(alone(None)));
+    let batch = |id: Value, size: Value| {
+        let batch = json!({"acceptanceBatchId": id, "acceptanceBatchSize": size});
+        next(with(accepted(), batch))
+    };
+    assert_eq!(batch(json!(""), json!(2)), Ok(alone(Some(3))));
+    for (size, expected) in [(json!(2), Some(2.0)), (json!(null), None)] {
+        assert_eq!(
+            batch(json!("bat_1"), size),
+            Ok(Next::Batch {
+                id: "bat_1".into(),
+                size: expected,
+            })
+        );
+    }
+    for currency in [json!("EUR"), json!(null)] {
+        let foreign = with(accepted(), json!({"priceCurrencyCode": currency}));
+        assert_eq!(next(foreign), Ok(Next::Kept));
+    }
+    // The version is checked before the currency.
+    for version in [json!(null), json!(0), json!(1.5), json!("3")] {
+        let odd = json!({"inventoryItemVersion": version, "priceCurrencyCode": "EUR"});
+        assert_eq!(next(with(accepted(), odd)), Err(Stop::Poison));
+    }
+    assert_eq!(next(json!([])), Err(Stop::Data));
+    let other = Fact {
+        kind: "marketplace.offer.expired".into(),
+        ..fact(json!([]))
+    };
+    assert_eq!(accept(&other), Ok(None));
+}
+
+#[test]
+fn the_offer_is_priced_as_it_was_accepted() {
+    let line = priced(json!({}), json!({})).unwrap();
+    assert_eq!(line.total.to_string(), "20.00");
+    assert_eq!(line.fee_total.to_string(), "1.00");
+    assert_eq!(line.net_total.to_string(), "19.00");
+    assert_eq!(line.allowance_bps, 1000);
+    assert_eq!(
+        Value::Object(line.described),
+        json!({
+            "listingId": "lst_1", "inventoryItemId": "itm_1", "catalogItemId": "cat_1",
+            "productId": "cat_1::d:o", "itemTitle": "Card", "itemSubtitle": null,
+            "selectedOptions": [{"dimensionId": "d", "optionId": "o"}],
+            "productSummary": "Raw", "gradedCard": null,
+            "listingEvidenceSnapshot": {"photos": []},
+        })
+    );
+    // A fact with no share of its own leaves the listing's.
+    let share = Offer::read(
+        without(accepted(), "shippingAllowancePercentageBps")
+            .as_object()
+            .unwrap(),
+    );
+    let share = share.unwrap();
+    let from = |listed: Value| price(&share, &listing(listed).unwrap(), Usage::default());
+    assert_eq!(from(json!({})).unwrap().allowance_bps, 500);
+    // Only then is the listing's share checked.
+    let over = json!({"shippingAllowancePercentageBps": 12000});
+    assert_eq!(from(over.clone()), Err(Stop::Poison));
+    assert_eq!(priced(json!({}), over).unwrap().allowance_bps, 1000);
+    // The cap decides the fee once the share passes it.
+    let capped = json!({"marketplaceSalesFeeCapAmount": "0.20",
+        "marketplaceSalesFeeUnitAmount": "0.20"});
+    assert_eq!(
+        priced(capped, json!({})).unwrap().net_unit.to_string(),
+        "9.80"
+    );
+}
+
+#[test]
+fn an_offer_the_incumbent_refuses_quarantines() {
+    for refused in [
+        json!({"sellerAccountId": "acc_x"}),
+        json!({"inventoryItemId": "itm_x"}),
+        json!({"catalogItemId": "cat_x"}),
+        json!({"productId": "cat_x"}),
+        json!({"quantityRequested": 5}),
+        json!({"quantityRequested": 0}),
+        json!({"quantityRequested": 1.5}),
+        json!({"priceAmount": "0.00"}),
+        json!({"priceAmount": 10}),
+        json!({"marketplaceSalesFeeUnitAmount": "0.51"}),
+        json!({"marketplaceSalesFeeCapAmount": "0.00"}),
+        json!({"marketplaceSalesFeePercentageBps": 10_001}),
+        json!({"sellerNetUnitAmount": null}),
+        json!({"selectedOptions": null}),
+        json!({"shippingDestinationSnapshot": null}),
+    ] {
+        assert_eq!(
+            priced(refused.clone(), json!({})),
+            Err(Stop::Poison),
+            "{refused}"
+        );
+    }
+    for refused in [
+        json!({"availableQuantity": 0}),
+        json!({"availableQuantity": null}),
+        json!({"itemTitle": " "}),
+        json!({"shipFromAddress": null}),
+        json!({"shipFromAddress": {"name": "Shop"}}),
+        json!({"selectedOptions": [{"dimensionId": "d", "optionId": "a"},
+            {"dimensionId": " d ", "optionId": "b"}]}),
+    ] {
+        assert_eq!(
+            priced(json!({}), refused.clone()),
+            Err(Stop::Poison),
+            "{refused}"
+        );
+    }
+}
+
+#[test]
+fn a_limit_leaves_what_the_buyer_has_not_bought() {
+    let day = |units| json!({"maxUnitsPerDay": units});
+    let allowed = |limits: Value, used: Usage| {
+        let listing = listing(limits).unwrap();
+        assert!(listing.limited());
+        price(&offer(json!({})).unwrap(), &listing, used).is_ok()
+    };
+    let used = |day, customer| Usage { day, customer };
+    assert!(!listing(json!({})).unwrap().limited());
+    assert!(allowed(day(3), used(1, 9)));
+    assert!(!allowed(day(3), used(2, 0)));
+    assert!(!allowed(day(3), used(9, 9)));
+    let customer = json!({"maxUnitsPerCustomerAccount": 3});
+    assert!(allowed(customer.clone(), used(9, 1)));
+    assert!(!allowed(customer, used(0, 2)));
+    let order = |units| json!({"maxUnitsPerOrder": units});
+    assert!(allowed(order(2), used(9, 9)));
+    assert!(!allowed(order(1), used(0, 0)));
+}
+
+#[test]
+fn options_are_sorted_as_the_incumbent_sorts_them() {
+    let sorted = |dimensions: &[&str]| {
+        let options: Vec<_> = dimensions
+            .iter()
+            .map(|dimension| json!({"dimensionId": dimension, "optionId": " o "}))
+            .collect();
+        priced(json!({}), json!({"selectedOptions": options})).map(|line| {
+            let options = line.described["selectedOptions"].as_array().unwrap();
+            let names = options.iter().map(|o| o["dimensionId"].as_str().unwrap());
+            names.collect::<Vec<_>>().join(" ")
+        })
+    };
+    assert_eq!(
+        sorted(&["dim_b", "dim-a", "Dim_a", "dim_a", "dim", "dim_10", "dim_2"]).unwrap(),
+        "dim dim_10 dim_2 dim_a Dim_a dim_b dim-a"
+    );
+    assert_eq!(sorted(&["b", " ", "a"]).unwrap(), "a b");
+    // One entry is never compared, so its characters do not matter.
+    assert_eq!(sorted(&["\u{e9}"]).unwrap(), "\u{e9}");
+    assert_eq!(sorted(&["\u{e9}", "a"]), Err(Stop::Shape));
+    let kept = priced(json!({}), json!({"selectedOptions": {}})).unwrap();
+    assert_eq!(kept.described["selectedOptions"], json!([]));
+    let untyped = json!({"selectedOptions": [{"dimensionId": 1, "optionId": "o"}]});
+    assert_eq!(priced(json!({}), untyped), Err(Stop::Poison));
+}
+
+#[test]
+fn a_graded_card_needs_its_company_and_grade() {
+    let graded = |card: Value| {
+        priced(json!({}), json!({"gradedCard": card}))
+            .map(|line| line.described["gradedCard"].clone())
+    };
+    assert_eq!(
+        graded(json!({"gradingCompany": " PSA ", "grade": 10, "certificationNumber": " 1 "})),
+        Ok(json!({"gradingCompany": "PSA", "grade": "10", "certificationNumber": "1"}))
+    );
+    assert_eq!(
+        graded(json!({"gradingCompany": "PSA", "grade": "9.5"})),
+        Ok(json!({"gradingCompany": "PSA", "grade": "9.5", "certificationNumber": null}))
+    );
+    for bare in [json!({}), json!([]), json!({"gradingCompany": "PSA"})] {
+        assert_eq!(graded(bare), Ok(Value::Null));
+    }
+    let nested = json!({"gradingCompany": {}, "grade": "9"});
+    assert_eq!(graded(nested), Err(Stop::Shape));
+}
+
+#[test]
+fn offers_are_grouped_by_buyer_then_seller_and_origin() {
+    let line = |buyer: &str, city: &str, seller: &str, origin: &str| Priced {
+        buyer: buyer.into(),
+        destination: address::normalize(&with(destination(), json!({"city": city}))).unwrap(),
+        seller: seller.into(),
+        origin: address::normalize(&with(destination(), json!({"city": origin}))).unwrap(),
+        ..priced(json!({}), json!({})).unwrap()
+    };
+    let grouped = groups(vec![
+        line("b1", "Troy", "s1", "Rome"),
+        line("b1", "Troy", "s2", "Rome"),
+        line("b1", "Utica", "s1", "Rome"),
+        line("b1", "Troy", "s1", "Rome"),
+        line("b1", "Troy", "s1", "Elmira"),
+        line("b2", "Troy", "s1", "Rome"),
+    ]);
+    let sizes: Vec<_> = grouped
+        .iter()
+        .map(|group| {
+            let drafts = group.drafts.iter();
+            let drafts = drafts.map(|draft| (draft.seller.as_str(), draft.lines.len()));
+            (group.buyer.as_str(), drafts.collect::<Vec<_>>())
+        })
+        .collect();
+    assert_eq!(
+        sizes,
+        [
+            ("b1", vec![("s1", 2), ("s2", 1), ("s1", 1)]),
+            ("b1", vec![("s1", 1)]),
+            ("b2", vec![("s1", 1)]),
+        ]
+    );
+}
+
+#[test]
+fn an_order_records_its_amounts_and_its_terms() {
+    let [group] = &groups(vec![priced(json!({}), json!({})).unwrap()])[..] else {
+        panic!("one group");
+    };
+    let [created, amounts] = ordered(group).unwrap();
+    // The allowance is 2.00: 0.20 of protection, then the 1.49 postage.
+    for (name, value) in [
+        ("orderId", json!("ord_1")),
+        ("sourceType", json!("offer-acceptance")),
+        ("sourceReferenceId", json!("ofr_1")),
+        ("itemSubtotalAmount", json!("20.00")),
+        ("shippingBaseAmount", json!("1.49")),
+        ("shippingAllowanceAmount", json!("1.49")),
+        ("shippingOverageAmount", json!("0.00")),
+        ("protectionAmount", json!("0.20")),
+        ("protectionAllowanceAmount", json!("0.20")),
+        ("shippingChargeAmount", json!("0.00")),
+        ("totalAmount", json!("20.00")),
+        ("salesTaxAmount", json!("0.00")),
+        ("authenticityPlanSnapshot", json!(null)),
+    ] {
+        assert_eq!(created[name], value, "{name}");
+    }
+    assert_eq!(created["taxSnapshot"]["jurisdictionState"], "NY");
+    assert_eq!(created["taxSnapshot"]["quotedAt"], AT);
+    let terms = &created["commercialTermsSnapshot"];
+    assert_eq!(terms["sellerNetAmount"], "19.00");
+    assert_eq!(terms["sellerPayoutAmount"], "18.80");
+    assert_eq!(terms["termsScheduleId"], "sch_1");
+    assert_eq!(terms["termsAgreementId"], Value::Null);
+    assert_eq!(terms["marketplaceSalesFeeLines"][0]["lineId"], "oli_1");
+    assert_eq!(created["lines"][0]["lineTotalAmount"], "20.00");
+    assert_eq!(
+        created["reservationRequests"],
+        json!([{"reservationRequestId": "rsv_1", "inventoryItemId": "itm_1",
+            "sellerAccountId": "acc_s", "quantity": 2, "holdId": null}])
+    );
+    assert_eq!(
+        amounts,
+        json!({"orderId": "ord_1", "lineItems": [{"lineId": "oli_1", "amount": "20.00"}]})
+    );
+}
+
+#[test]
+fn merged_offers_share_one_package_and_the_lowest_share() {
+    let first = priced(json!({}), json!({})).unwrap();
+    let second = priced(
+        json!({"shippingAllowancePercentageBps": 0, "termsScheduleId": "sch_2",
+            "termsResolvedAt": "2026-12-02T00:00:00.000Z"}),
+        json!({}),
+    )
+    .unwrap();
+    let grouped = groups(vec![first, second]);
+    let [created, amounts] = ordered(&grouped[0]).unwrap();
+    assert_eq!(created["itemSubtotalAmount"], "40.00");
+    // One letter for both, and no allowance to pay it or the protection.
+    assert_eq!(created["shippingChargeAmount"], "1.89");
+    assert_eq!(created["totalAmount"], "41.89");
+    let terms = &created["commercialTermsSnapshot"];
+    assert_eq!(terms["shippingAllowancePercentageBps"], 0);
+    assert_eq!(terms["termsScheduleId"], Value::Null);
+    // Terms resolved at two times are recorded at the order's.
+    assert_eq!(terms["termsResolvedAt"], AT);
+    assert_eq!(amounts["lineItems"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn an_order_the_command_refuses_quarantines() {
+    let refused = |line: Priced| ordered(&groups(vec![line])[0]);
+    let unmeasured = priced(json!({}), json!({"productMeasureSnapshot": null})).unwrap();
+    assert_eq!(refused(unmeasured), Err(Stop::Poison));
+    let own = json!({"sellerAccountId": "acc_b"});
+    assert_eq!(
+        refused(priced(own.clone(), own).unwrap()),
+        Err(Stop::Poison)
+    );
+    let huge = json!({"quantityRequested": 2, "priceAmount": "9999999999.99",
+        "marketplaceSalesFeePercentageBps": 0, "marketplaceSalesFeeUnitAmount": "0.00"});
+    assert_eq!(priced(huge, json!({})), Err(Stop::Poison));
+    assert_eq!(Cents::default().to_string(), "0.00");
+}

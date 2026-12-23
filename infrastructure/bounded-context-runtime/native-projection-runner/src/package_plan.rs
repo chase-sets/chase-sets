@@ -1,12 +1,11 @@
 //! `buildPackagePlan` (`contracts/product-measures/index.ts`) over a stored
 //! postage policy and the stored product measures. The arithmetic is
 //! JavaScript's, on doubles, in its order.
-use chase_sets_projection_runner::js;
+use crate::js;
 use serde_json::{Map, Value, json};
 
 /// A policy or measure the incumbent's plan throws over, or one whose types
-/// this port does not coerce as JavaScript would. The incumbent calls every
-/// throw while it plans transient.
+/// this port does not coerce as JavaScript would.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Unplanned;
 
@@ -24,6 +23,8 @@ pub struct Policy {
     letter_flags: Vec<Value>,
     parcel_flags: Vec<Value>,
     signature_options: Vec<Value>,
+    /// Whether the policy itself names `signature_options`.
+    signature_options_named: bool,
     signature_value: Option<f64>,
     signature_flags: Vec<Value>,
     /// Whether the policy itself names `signature_flags`.
@@ -54,10 +55,6 @@ impl Policy {
             Some(value) => value.as_array().cloned().ok_or(Unplanned),
         };
         let named = |name: &str| payload.is_none() || stored.contains_key(name);
-        // The record spreads these before any default applies.
-        if !named("signatureRequiredShippingOptions") {
-            return Err(Unplanned);
-        }
         Ok(Self {
             max_letter_units: number("maxLetterUnits", 8.0)?,
             max_letter_weight: number("maxLetterWeightOunces", 3.5)?,
@@ -76,6 +73,7 @@ impl Policy {
                 &["rigid", "metal", "jumbo", "irregular"],
             )?,
             signature_options: list("signatureRequiredShippingOptions", &["priority"])?,
+            signature_options_named: named("signatureRequiredShippingOptions"),
             signature_value: threshold("signatureRequiredDeclaredValueAmount", 250.0)?,
             signature_flags: list("signatureRequiredPhysicalFlags", &[])?,
             signature_flags_named: named("signatureRequiredPhysicalFlags"),
@@ -84,13 +82,17 @@ impl Policy {
     }
 
     /// What a channel record asks of any policy: a signature for priority, and
-    /// no letter for an order that must be tracked.
-    pub fn for_record(mut self, tracked: bool) -> Self {
+    /// no letter for an order that must be tracked. It spreads the policy's own
+    /// shipping options before any default applies, so one that has none throws.
+    pub fn for_record(mut self, tracked: bool) -> Result<Self, Unplanned> {
+        if !self.signature_options_named {
+            return Err(Unplanned);
+        }
         self.signature_options.push(json!("priority"));
         if tracked {
             self.max_letter_units = 0.0;
         }
-        self
+        Ok(self)
     }
 
     /// Whether a physical flag can require a signature. The record reads the

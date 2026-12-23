@@ -7,6 +7,7 @@ const envNames = [
   "PRICING_REPRICING_DRY_RUN_JOB_LANE_COUNT",
   "DATABASE_URL",
   "DEPLOYMENT_ENVIRONMENT",
+  "TAX_PROVIDER_BACKED_QUOTES_REQUIRED",
   "PLATFORM_CONTROL_DATABASE_URL",
   "PLATFORM_WORK_SIGNAL_DATABASE_URL",
   "CHASE_SETS_RUNTIME_PROFILE",
@@ -242,6 +243,12 @@ describe("platform worker config", () => {
     expect(loadConfig().pricingRepricingDryRunJobLaneCount).toBe(1);
     process.env.PRICING_REPRICING_DRY_RUN_JOB_LANE_COUNT = "3";
     expect(loadConfig().pricingRepricingDryRunJobLaneCount).toBe(3);
+  });
+  it("reads whether production requires provider-backed tax quotes, off by default", () => {
+    process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
+    expect(loadConfig().taxProviderBackedQuotesRequired).toBe(false);
+    process.env.TAX_PROVIDER_BACKED_QUOTES_REQUIRED = "true";
+    expect(loadConfig().taxProviderBackedQuotesRequired).toBe(true);
   });
   it("falls back to fake provider adapters outside production", () => {
     process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
