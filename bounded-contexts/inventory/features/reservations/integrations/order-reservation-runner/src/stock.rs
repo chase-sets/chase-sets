@@ -1,0 +1,318 @@
+//! What Inventory's stock history says is on hand and held:
+//! `validateInventoryItemStockHistory` and `foldInventoryStockHold`. Either
+//! refuses a history it cannot account for, and the incumbent then throws.
+use crate::Stop;
+use chase_sets_projection_runner::{
+    js,
+    time::{self, Parsed},
+};
+use serde_json::Value;
+
+const SAFE_INTEGER_MAX: f64 = 9_007_199_254_740_991.0;
+
+/// One stored event of an item or a hold.
+#[derive(Clone, Debug)]
+pub struct Stored {
+    pub stream: String,
+    pub version: i64,
+    /// Its stream's current version, or none if the store has no such stream.
+    pub head: Option<i64>,
+    pub kind: String,
+    pub payload: Value,
+    /// Whether it is stored for the tenant the command runs for.
+    pub ours: bool,
+}
+
+/// An item as its own stream records it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Item {
+    pub version: i64,
+    pub total: i64,
+}
+
+/// The seller's item, or none if the stream does not hold one: the incumbent
+/// asks that before it checks the rest of the history.
+pub fn item(events: &[Stored], id: &str, seller: &str) -> Result<Option<Item>, Stop> {
+    let mut owned = false;
+    for event in events {
+        match event.kind.as_str() {
+            "inventory.item.created" => {
+                owned = event.payload["itemId"] == id && event.payload["accountId"] == seller;
+            }
+            "inventory.item.adjusted"
+            | "inventory.item.offline-sale-recorded"
+            | "inventory.item.stock-authority-claimed" => {}
+            _ => return Err(Stop::Poison),
+        }
+    }
+    if !owned {
+        return if contiguous(events) {
+            Ok(None)
+        } else {
+            Err(Stop::Poison)
+        };
+    }
+    envelope(events)?;
+    let mut total = 0;
+    for (index, event) in events.iter().enumerate() {
+        let data = &event.payload;
+        require(data["itemId"] == id)?;
+        match event.kind.as_str() {
+            "inventory.item.created" => {
+                require(index == 0)?;
+                total = quantity(&data["totalQuantity"])?;
+            }
+            _ if index == 0 => return Err(Stop::Poison),
+            "inventory.item.adjusted" => {
+                let delta = whole(&data["quantityDelta"]).ok_or(Stop::Poison)?;
+                text(&data["reason"])?;
+                total += delta;
+            }
+            "inventory.item.offline-sale-recorded" => {
+                quantity(&data["quantity"])?;
+            }
+            _ => {
+                quantity(&data["quantity"])?;
+                text(&data["authorityRef"])?;
+                require(
+                    data["operation"] == "hold-placement" || data["operation"] == "stock-reduction",
+                )?;
+            }
+        }
+        require(total >= 0 && total as f64 <= SAFE_INTEGER_MAX)?;
+    }
+    let version = events.last().map_or(0, |event| event.version);
+    Ok(Some(Item { version, total }))
+}
+
+/// A hold as the stock it keeps is counted.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Held {
+    pub quantity: i64,
+    pub active: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    Manual,
+    Checkout,
+    Order,
+}
+
+/// `foldInventoryStockHold` over a hold's whole stream.
+pub fn hold(events: &[Stored], item: &str, seller: &str) -> Result<Held, Stop> {
+    envelope(events)?;
+    let (first, rest) = events.split_first().ok_or(Stop::Poison)?;
+    let placed = closed(
+        &first.payload,
+        &[
+            "holdId",
+            "accountId",
+            "itemId",
+            "quantity",
+            "reason",
+            "notes",
+            "purpose",
+            "sourceRef",
+            "expiresAt",
+        ],
+    )?;
+    let id = text(&placed["holdId"])?;
+    require(first.kind == "inventory.hold.placed")?;
+    require(first.stream.strip_prefix("inventory.hold-") == Some(id))?;
+    require(placed["accountId"] == seller && placed["itemId"] == item)?;
+    let quantity = quantity(&placed["quantity"])?;
+    text(&placed["reason"])?;
+    require(placed["notes"].is_null() || placed["notes"].is_string())?;
+    let (mut source, mut expires) = (None, None);
+    let mut purpose = match placed["purpose"].as_str() {
+        Some("order") => {
+            source = Some(order(&placed["sourceRef"])?);
+            require(placed["expiresAt"].is_null())?;
+            Purpose::Order
+        }
+        Some("checkout") => {
+            let line = &placed["sourceRef"];
+            require(line.as_object().is_some_and(|line| line.len() == 2))?;
+            text(&line["checkoutSessionId"])?;
+            text(&line["lineKey"])?;
+            expires = Some(instant(&placed["expiresAt"])?);
+            Purpose::Checkout
+        }
+        Some("manual") => {
+            require(placed.get("sourceRef") == Some(&Value::Null))?;
+            require(placed["expiresAt"].is_null())?;
+            Purpose::Manual
+        }
+        _ => return Err(Stop::Poison),
+    };
+    let (mut active, mut extensions) = (true, 0);
+    for event in rest {
+        require(active)?;
+        let data = &event.payload;
+        require(data["holdId"] == id)?;
+        match event.kind.as_str() {
+            "inventory.hold.extended" => {
+                closed(
+                    data,
+                    &["holdId", "extendedAt", "expiresAt", "extensionCount"],
+                )?;
+                instant(&data["extendedAt"])?;
+                let until = expires.ok_or(Stop::Poison)?;
+                extensions += 1;
+                require(whole(&data["extensionCount"]) == Some(extensions))?;
+                let next = instant(&data["expiresAt"])?;
+                require(next > until)?;
+                expires = Some(next);
+            }
+            "inventory.hold.converted" => {
+                closed(
+                    data,
+                    &["holdId", "convertedAt", "purpose", "sourceRef", "expiresAt"],
+                )?;
+                require(purpose == Purpose::Checkout && data["purpose"] == "order")?;
+                require(data.get("expiresAt") == Some(&Value::Null))?;
+                instant(&data["convertedAt"])?;
+                source = Some(order(&data["sourceRef"])?);
+                (purpose, expires) = (Purpose::Order, None);
+            }
+            "inventory.hold.released" => {
+                closed(data, &["holdId", "releasedAt", "releaseReason"])?;
+                instant(&data["releasedAt"])?;
+                let reason = data["releaseReason"].as_str().ok_or(Stop::Poison)?;
+                require(RELEASE_REASONS.contains(&reason))?;
+                active = false;
+            }
+            "inventory.hold.expired" => {
+                closed(data, &["holdId", "expiredAt"])?;
+                let until = expires.ok_or(Stop::Poison)?;
+                require(instant(&data["expiredAt"])? >= until)?;
+                active = false;
+            }
+            "inventory.hold.consumed" => {
+                closed(
+                    data,
+                    &["holdId", "consumedAt", "consumptionReason", "sourceRef"],
+                )?;
+                instant(&data["consumedAt"])?;
+                text(&data["consumptionReason"])?;
+                require(source.is_some() && source == Some(order(&data["sourceRef"])?))?;
+                active = false;
+            }
+            _ => return Err(Stop::Poison),
+        }
+    }
+    Ok(Held { quantity, active })
+}
+
+/// `inventoryHoldReleaseReasons`.
+pub const RELEASE_REASONS: [&str; 7] = [
+    "order-cancelled",
+    "checkout-cancelled",
+    "checkout-expired",
+    "payment-deadline",
+    "hold-collision",
+    "manual",
+    "superseded",
+];
+
+/// What the active holds of an item keep. `streams` holds each hold's whole
+/// history, one after another.
+pub fn held(events: &[Stored], item: &str, seller: &str) -> Result<i64, Stop> {
+    let mut total: i64 = 0;
+    for stream in events.chunk_by(|a, b| a.stream == b.stream) {
+        let head = stream.last().and_then(|event| event.head);
+        require(head.is_some() && head == i64::try_from(stream.len()).ok())?;
+        let held = hold(stream, item, seller)?;
+        if held.active {
+            total += held.quantity;
+            require(total as f64 <= SAFE_INTEGER_MAX)?;
+        }
+    }
+    Ok(total)
+}
+
+fn contiguous(events: &[Stored]) -> bool {
+    events
+        .iter()
+        .zip(1..)
+        .all(|(event, at)| event.version == at)
+}
+
+/// `assertEnvelope`.
+fn envelope(events: &[Stored]) -> Result<(), Stop> {
+    require(!events.is_empty() && contiguous(events) && events.iter().all(|event| event.ours))
+}
+
+fn require(condition: bool) -> Result<(), Stop> {
+    if condition { Ok(()) } else { Err(Stop::Poison) }
+}
+
+fn closed<'a>(value: &'a Value, keys: &[&str]) -> Result<&'a Value, Stop> {
+    let members = value.as_object().ok_or(Stop::Poison)?;
+    require(members.keys().all(|key| keys.contains(&key.as_str())))?;
+    Ok(value)
+}
+
+fn text(value: &Value) -> Result<&str, Stop> {
+    let text = value.as_str().ok_or(Stop::Poison)?;
+    require(!js::trim(text).is_empty())?;
+    Ok(text)
+}
+
+/// `Number.isSafeInteger`.
+pub fn whole(value: &Value) -> Option<i64> {
+    let number = value.as_f64()?;
+    (number.fract() == 0.0 && number.abs() <= SAFE_INTEGER_MAX).then_some(number as i64)
+}
+
+pub fn quantity(value: &Value) -> Result<i64, Stop> {
+    whole(value).filter(|n| *n > 0).ok_or(Stop::Poison)
+}
+
+/// `orderSource`: the order and the reservation request, and nothing else.
+fn order(value: &Value) -> Result<[&str; 2], Stop> {
+    require(value.as_object().is_some_and(|source| source.len() == 2))?;
+    Ok([
+        text(&value["orderId"])?,
+        text(&value["reservationRequestId"])?,
+    ])
+}
+
+/// `instant`: a time with its zone, as `Date.parse` reads it. One this port does
+/// not evaluate stalls the group rather than guess.
+fn instant(value: &Value) -> Result<i64, Stop> {
+    let source = text(value)?;
+    require(zoned(source))?;
+    match time::parse(source) {
+        Parsed::Ms(ms) => Ok(ms),
+        Parsed::NaN => Err(Stop::Poison),
+        Parsed::Unknown => Err(Stop::Shape),
+    }
+}
+
+/// `/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/`
+fn zoned(source: &str) -> bool {
+    let like = |text: &str, form: &str| {
+        text.len() == form.len()
+            && text.bytes().zip(form.bytes()).all(|(c, f)| match f {
+                b'0' => c.is_ascii_digit(),
+                f => c == f,
+            })
+    };
+    let Some((date, rest)) = source.split_at_checked(19) else {
+        return false;
+    };
+    let zone = match rest.strip_prefix('.') {
+        None => rest,
+        Some(fraction) => {
+            let zone = fraction.trim_start_matches(|c: char| c.is_ascii_digit());
+            if !(1..=9).contains(&(fraction.len() - zone.len())) {
+                return false;
+            }
+            zone
+        }
+    };
+    like(date, "0000-00-00T00:00:00")
+        && (zone == "Z" || like(zone, "+00:00") || like(zone, "-00:00"))
+}

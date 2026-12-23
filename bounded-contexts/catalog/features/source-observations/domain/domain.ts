@@ -280,6 +280,7 @@ export type SourceObservationYugiohCardPrintNormalized = JsonObject &
     setCode: string | null;
     setName: string;
     rarity: string | null;
+    cardVariantKey?: string;
     cardType: string | null;
     attribute: string | null;
     archetype: string | null;

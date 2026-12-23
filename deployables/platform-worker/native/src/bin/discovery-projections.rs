@@ -49,7 +49,8 @@ mod tests;
 
 const IO_LIMIT: Duration = Duration::from_secs(2);
 const CLIENTS: usize = 32;
-const FINGERPRINT_LIMIT: usize = 4096;
+// The market group's line is over 4 KiB with a managed database's names.
+const FINGERPRINT_LIMIT: usize = 8192;
 // A build without CHASE_SETS_BUILD_ID attests "unversioned"; the worker decides
 // whether it accepts that.
 const BUILD: &str = match option_env!("CHASE_SETS_BUILD_ID") {
@@ -1186,6 +1187,9 @@ async fn host() -> Result<(), ()> {
     }
     let config = &config;
     if !chase_sets_projection_runner::postgres::append::commit_wakes(config.commit_wakes()) {
+        return Err(());
+    }
+    if !chase_sets_projection_runner::postgres::contexts::keep(config.further().ok_or(())?) {
         return Err(());
     }
     let mut paths = vec![path];

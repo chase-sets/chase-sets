@@ -1,5 +1,6 @@
 use super::{
-    Error, Handler, Session, handler::OnRejection, member::Member, predicate, source::Source,
+    Error, Handler, Session, Terminals, contexts, handler::OnRejection, member::Member, predicate,
+    source::Source,
 };
 use crate::{Cascades, Fact, recovery};
 use chase_sets_bounded_context_runtime::*;
@@ -30,10 +31,10 @@ pub(crate) struct Target<'a> {
     source: Option<&'a Source>,
     /// The write the last rejected fact's handler left for its quarantine.
     on_rejection: Option<OnRejection>,
-    /// The owner predicate the last fact's write could not close, settled once
-    /// that fact has rolled back.
-    unsettled: Option<String>,
-    /// Whether the last rollback settled one, so its fact is applied once more.
+    /// The owner keys the last fact's write could not close, settled once that
+    /// fact has rolled back.
+    unsettled: Vec<String>,
+    /// Whether the last rollback settled them, so its fact is applied once more.
     settled: bool,
 }
 impl<'a> Target<'a> {
@@ -99,7 +100,7 @@ impl<'a> Target<'a> {
             pass_refreshed: 0,
             source: None,
             on_rejection: None,
-            unsettled: None,
+            unsettled: Vec::new(),
             settled: false,
         })
     }
@@ -255,12 +256,9 @@ impl<'a> Target<'a> {
                     .batch_execute("ROLLBACK")
                     .await
                     .map_err(|_| Error::Drain)?;
-                let unsettled = self.unsettled.take();
-                let settled = match &unsettled {
-                    Some(key) => self.settle_predicate(key).await,
-                    None => Ok(()),
-                };
-                self.settled = unsettled.is_some() && settled.is_ok();
+                let unsettled = std::mem::take(&mut self.unsettled);
+                let settled = self.settle_keys(&unsettled).await;
+                self.settled = !unsettled.is_empty() && settled.is_ok();
                 // A settlement confirms the end of each of its transactions,
                 // unless it reports a drain.
                 if settled != Err(Error::Drain) {
@@ -270,16 +268,26 @@ impl<'a> Target<'a> {
             }
         }
     }
-    /// Settles a predicate whose write has rolled back, with the terminals on
-    /// the database that holds them (`Projection::SOURCE_TERMINALS`).
-    async fn settle_predicate(&self, key: &str) -> Result<(), Error> {
+    /// Settles the owner keys of a write that has rolled back, with the
+    /// terminals on the database that holds them (`Projection::TERMINALS`).
+    async fn settle_keys(&self, keys: &[String]) -> Result<(), Error> {
+        if keys.is_empty() {
+            return Ok(());
+        }
         let owner = self.session.db.client();
-        let terminals = if self.member.source_terminals {
-            self.source.ok_or(Error::Source)?.0.db.client()
-        } else {
-            owner
+        let opened;
+        let terminals = match self.member.terminals {
+            Terminals::Target => owner,
+            Terminals::Source => self.source.ok_or(Error::Source)?.0.db.client(),
+            Terminals::Context(context) => {
+                opened = contexts::open(context).await?;
+                opened.db.client()
+            }
         };
-        predicate::settle(owner, terminals, self.active, key).await
+        for key in keys {
+            predicate::settle(owner, terminals, self.active, key).await?;
+        }
+        Ok(())
     }
     /// Completes the rebuild this target is fenced on, in one transaction that
     /// first rechecks the generation and the recovery marker of each of the

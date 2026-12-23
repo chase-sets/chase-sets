@@ -13,7 +13,13 @@
  * `memberCascadeBudgets`, by the source that member reads. A group of any arity
  * that is a reaction declares `reaction`, and one whose handlers also append
  * events to its target declares `signals`; the host of either also takes the
- * worker's decision whether those appends notify the wake relay.
+ * worker's decision whether those appends notify the wake relay. A single-source
+ * group whose facts the API also applies as it commits them declares
+ * `inlineApply`; its runner passes over a fact the API has applied. A
+ * single-source group whose runner opens sessions on other databases names their contexts in
+ * `furtherContextNames`, in the order the host's registry holds them: first the
+ * one whose request terminals its writes settle, then those its handler reads.
+ * Its host binds and attests each, and opens one more session at a time for them.
  */
 export const NATIVE_SHARED_GROUPS = Object.freeze({
   allocation: Object.freeze({
@@ -170,6 +176,7 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "checkout",
     projectionName: "checkout.cart-projection",
     sourceContextName: "checkout",
+    inlineApply: true,
   }),
   "checkout-session": Object.freeze({
     targetContextName: "checkout",
@@ -355,6 +362,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "settlement",
     signals: true,
   }),
+  // Signals: an item without enough stock takes its listings off sale, and enough puts them back.
+  "inventory-supply": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-inventory-supply-projection",
+    sourceContextName: "inventory",
+    signals: true,
+  }),
   // Signals: a changed payout review badge appends a fact that places or releases the account's hold.
   "payout-hold": Object.freeze({
     targetContextName: "settlement",
@@ -404,6 +418,22 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "fulfillment",
     signals: true,
   }),
+  // Signals: an order's reservation requests hold its stock, and its cancellation gives the stock back. A stock
+  // write first settles any exact repricing request that reserved the item, whose terminals Marketplace holds.
+  "order-reserve": Object.freeze({
+    targetContextName: "inventory",
+    projectionName: "inventory-order-reservation-workflow",
+    sourceContextName: "ordering",
+    furtherContextNames: Object.freeze(["marketplace"] as const),
+    signals: true,
+  }),
+  // Signals: an order group reserves, commits and releases its anchor order's shipment.
+  "group-admission": Object.freeze({
+    targetContextName: "fulfillment",
+    projectionName: "fulfillment-order-group-admission-subscription",
+    sourceContextName: "ordering",
+    signals: true,
+  }),
   // Signals: an order that is ready creates its shipment, and a cancelled one cancels it.
   "order-source": Object.freeze({
     targetContextName: "fulfillment",
@@ -416,6 +446,22 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "fulfillment",
     projectionName: "fulfillment-payment-fraud-source-projection",
     sourceContextName: "payments",
+    signals: true,
+  }),
+  // Signals: an order sold on another channel becomes a fulfillment record. Its package is planned from the
+  // postage policy, product measures and storage locations that the further contexts hold.
+  "channel-order": Object.freeze({
+    targetContextName: "fulfillment",
+    projectionName: "fulfillment-channel-observation-subscription",
+    sourceContextName: "channels",
+    furtherContextNames: Object.freeze(["ordering", "catalog", "inventory"] as const),
+    signals: true,
+  }),
+  // Signals: a marketplace label's postage is debited from its seller's wallet and credited back.
+  "label-postage": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-fulfillment-source-projection",
+    sourceContextName: "fulfillment",
     signals: true,
   }),
   economics: Object.freeze({
@@ -1112,6 +1158,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextNames: Object.freeze(["marketplace", "pricing"] as const),
     reaction: true,
   }),
+  // A reaction: a recorded sale or a changed listing has a connection's unsettled order reads tried again.
+  "observe-retry": Object.freeze({
+    targetContextName: "channels",
+    projectionName: "channel-fulfillment-observation-retry",
+    sourceContextNames: Object.freeze(["inventory", "channels"] as const),
+    reaction: true,
+  }),
 } as const);
 
 export type NativeSharedGroupName = keyof typeof NATIVE_SHARED_GROUPS;
@@ -1153,6 +1206,17 @@ export function sharedGroupAppends(name: NativeSharedGroupName) {
   return sharedGroupReacts(name) || "signals" in NATIVE_SHARED_GROUPS[name];
 }
 
+/** Whether the API also applies a registered group's facts as it commits them. */
+export function sharedGroupAppliesInline(name: NativeSharedGroupName) {
+  return "inlineApply" in NATIVE_SHARED_GROUPS[name];
+}
+
+/** The contexts a registered group's host opens further sessions on, one at a time. */
+export function sharedGroupFurtherContexts(name: NativeSharedGroupName): readonly string[] {
+  const group: NativeSharedGroup = NATIVE_SHARED_GROUPS[name];
+  return "furtherContextNames" in group ? group.furtherContextNames : [];
+}
+
 /** The host's environment variable for whether a group's appends notify the wake relay, `on` or `off`. */
 export function sharedGroupWakesVariable(name: NativeSharedGroupName) {
   return `NATIVE_HOST_${contextEnvironmentToken(name)}_WAKES`;
@@ -1190,7 +1254,11 @@ const BASE_CONTEXTS: readonly string[] = ["catalog", "discovery", "control"];
 export function hostContexts(picker: boolean, groups: readonly NativeSharedGroupName[]): string[] {
   const contexts: string[] = picker ? ["collections"] : [];
   for (const name of groups) {
-    for (const context of [...sharedGroupSources(name), NATIVE_SHARED_GROUPS[name].targetContextName]) {
+    for (const context of [
+      ...sharedGroupSources(name),
+      NATIVE_SHARED_GROUPS[name].targetContextName,
+      ...sharedGroupFurtherContexts(name),
+    ]) {
       if (!BASE_CONTEXTS.includes(context) && !contexts.includes(context)) contexts.push(context);
     }
   }

@@ -1,25 +1,28 @@
-//! The owner predicates a write must close first: the one Marketplace's event
-//! store closes before it writes a listing, and any a handler names for a write
-//! of its own (`Handler::predicate_write`). An exact repricing request reserves
-//! what it decided on, and a write that changes it must first settle that
-//! reservation: the request either committed already or never will.
+//! The owner keys a write must close first: the predicate Marketplace's event
+//! store closes before it writes a listing, the predicate and owner streams
+//! Inventory's closes before it writes an item's stock, and any predicate a
+//! handler names for a write of its own (`Handler::predicate_write`). An exact
+//! repricing request reserves what it decided on, and a write that changes it
+//! must first settle that reservation: the request either committed already or
+//! never will.
 //!
 //! The incumbent's `withOwnerPredicateWrite` rolls the write back, settles, and
-//! writes once more. Here the fact rolls back, `settle` runs on the pass's own
-//! sessions, and the fact is applied again (see `Error::Unsettled`).
+//! writes once more. Here the fact rolls back, `settle` runs for each key that
+//! was still reserved, and the fact is applied again (see `Error::Unsettled`).
 //!
-//! A request's terminal is looked for in the target's own database, as
-//! Marketplace's `consumerPool` is its own pool, unless the projection says its
-//! source holds them (`Projection::SOURCE_TERMINALS`). The predicates the
-//! Catalog and Pricing event stores enrol are not ported: an append that needs
-//! one is refused.
-use super::{Error, Handler, append::Decided};
+//! A request's terminal is looked for where the projection says it is
+//! (`Projection::TERMINALS`). The predicates the Catalog and Pricing event
+//! stores enrol are not ported: an append that needs one is refused.
+use super::{
+    Error, Handler,
+    append::{Append, Decided},
+};
 use crate::{
     js,
     time::{self, Parsed},
 };
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use tokio_postgres::{Client, Row, Statement, types::ToSql};
 
 const LISTING_STREAM: &str = "marketplace.listing-";
@@ -35,6 +38,11 @@ const LISTING_EVENTS: [&str; 9] = [
     "marketplace.listing.withdrawn",
     "marketplace.listing.channel-activated",
 ];
+const STOCK_STREAM: &str = "inventory.item-";
+const ALLOCATION_STREAM: &str = "inventory.channel-stock-allocation-";
+const HOLD_STREAM: &str = "inventory.hold-";
+const COLLISION_STREAM: &str = "inventory.hold-collision-";
+const HOLD_PLACED: &str = "inventory.hold.placed";
 const ITEM_STREAM: &str = "catalog.item-";
 const ITEM_EVENTS: [&str; 2] = [
     "catalog.catalog-item.category-assigned",
@@ -59,6 +67,9 @@ const OPEN_INTENT: &str = "INSERT INTO event_owner_stream_invalidations AS inten
 /// `applyOwnerStreamInvalidationInTransaction`: nothing while a recorded
 /// reservation has no final outcome.
 const APPLY_INTENT: &str = "UPDATE event_owner_stream_invalidations AS intent SET status = 'APPLIED', updated_at = now() WHERE intent.owner_stream_id = $1 AND intent.status <> 'APPLIED' AND NOT EXISTS (SELECT 1 FROM unnest(intent.affected_reservation_ids) AS affected (id) WHERE NOT EXISTS (SELECT 1 FROM event_owner_stream_reservations AS reservation WHERE reservation.reservation_id = affected.id AND reservation.status = 'RELEASED' AND reservation.release_status IN ('COMMITTED', 'ABORTED')))";
+
+const FIRST: &str =
+    "SELECT payload FROM event_store_events WHERE stream_id = $1 ORDER BY stream_version LIMIT 1";
 
 const BEGIN: &str = "BEGIN; SET LOCAL statement_timeout = '5s'; SET LOCAL lock_timeout = '5s'; SET LOCAL idle_in_transaction_session_timeout = '8s'";
 const REQUEST_ABORT: &str = "UPDATE event_owner_stream_invalidations SET status = 'ABORT-REQUESTED', updated_at = now() WHERE owner_stream_id = $1 AND status <> 'APPLIED' RETURNING affected_reservation_ids";
@@ -96,18 +107,109 @@ fn named(kind: &str, parts: &[&str]) -> String {
     format!("predicate:{}", js::stringify(&json!(parts)))
 }
 
+/// The item whose stock an append to a `stocked` stream changes. `first` is a
+/// hold's first stored payload, for an append that does not place it.
+fn stock_item(stream: &str, events: &[Decided], first: Option<&Value>) -> Result<String, Error> {
+    for prefix in [STOCK_STREAM, ALLOCATION_STREAM] {
+        if let Some(item) = stream.strip_prefix(prefix) {
+            return Ok(item.to_owned());
+        }
+    }
+    placed(events)
+        .or(first)
+        .and_then(|payload| payload["itemId"].as_str())
+        .map(str::to_owned)
+        .ok_or(Error::Handler)
+}
+
+fn placed(events: &[Decided]) -> Option<&Value> {
+    let placed = events.iter().find(|event| event.kind == HOLD_PLACED);
+    placed.map(|event| &event.payload)
+}
+
+/// Whether `writerStreams` finds an item's stock behind this stream.
+fn stocked(stream: &str) -> bool {
+    stream.starts_with(STOCK_STREAM)
+        || stream.starts_with(ALLOCATION_STREAM)
+        || (stream.starts_with(HOLD_STREAM) && !stream.starts_with(COLLISION_STREAM))
+}
+
+/// A payload's `accountId`, when it is a string with text.
+fn account(payload: &Value) -> Option<&str> {
+    payload["accountId"].as_str().filter(|id| !id.is_empty())
+}
+
 impl Handler<'_> {
-    /// `enrollOwnerPredicateWriteInTransaction` for one key. Its lock holds
-    /// until the group's transaction ends, so no request can reserve the
-    /// listing before the append commits.
-    pub(super) async fn enrol(&mut self, key: &str) -> Result<(), Error> {
-        self.rows(BOUND, &[]).await?;
-        self.rows(OWNER_LOCK, &[&key]).await?;
-        self.run(OPEN_INTENT, &[&key]).await?;
-        if self.run(APPLY_INTENT, &[&key]).await? == 1 {
+    /// The keys the appends of one transaction close, as sets in the order the
+    /// event store takes them: the predicates, then Inventory's owner streams
+    /// (its `writerStreams`). A stock write whose item or account is unknown is
+    /// the permanent failure the incumbent throws.
+    pub(super) async fn owner_keys(
+        &self,
+        writes: &[Append<'_>],
+    ) -> Result<[BTreeSet<String>; 2], Error> {
+        let [mut predicates, mut streams] = [BTreeSet::new(), BTreeSet::new()];
+        let mut accounts: HashMap<String, String> = HashMap::new();
+        for Append { stream, events, .. } in writes {
+            predicates.extend(key(stream, events)?);
+            if !stocked(stream) {
+                continue;
+            }
+            let first = if stream.starts_with(HOLD_STREAM) && placed(events).is_none() {
+                self.first_payload(stream).await?
+            } else {
+                None
+            };
+            let item = stock_item(stream, events, first.as_ref())?;
+            if item.is_empty() {
+                continue;
+            }
+            let owner = format!("{STOCK_STREAM}{item}");
+            let writing = events.iter().find_map(|event| account(&event.payload));
+            let account = match writing.or(accounts.get(&item).map(String::as_str)) {
+                Some(account) => account.to_owned(),
+                None => {
+                    let first = self.first_payload(&owner).await?;
+                    let account = first.as_ref().and_then(account);
+                    account.ok_or(Error::Handler)?.to_owned()
+                }
+            };
+            predicates.insert(named("repricing-stock", &[&account, &item]));
+            streams.insert(format!("{ALLOCATION_STREAM}{item}"));
+            streams.insert(owner);
+            accounts.insert(item, account);
+        }
+        Ok([predicates, streams])
+    }
+
+    async fn first_payload(&self, stream: &str) -> Result<Option<Value>, Error> {
+        let rows = self.rows(FIRST, &[&stream]).await?;
+        let payload = rows.first().map(|row| row.try_get(0)).transpose();
+        payload.map_err(|_| Error::State)
+    }
+
+    /// `enrollOwnerPredicateWriteInTransaction`, and for Inventory's owner
+    /// streams `enrollInventoryStockStreamsInTransaction`. The locks hold until
+    /// the group's transaction ends, so no request can reserve a key before the
+    /// write commits. Every key still reserved is kept for the group to settle.
+    pub(super) async fn enrol(&mut self, sets: &[BTreeSet<String>]) -> Result<(), Error> {
+        let mut pending = Vec::new();
+        for keys in sets.iter().filter(|keys| !keys.is_empty()) {
+            self.rows(BOUND, &[]).await?;
+            for key in keys {
+                self.rows(OWNER_LOCK, &[key]).await?;
+            }
+            for key in keys {
+                self.run(OPEN_INTENT, &[key]).await?;
+                if self.run(APPLY_INTENT, &[key]).await? != 1 {
+                    pending.push(key.clone());
+                }
+            }
+        }
+        if pending.is_empty() {
             return Ok(());
         }
-        self.leave_unsettled(key);
+        self.leave_unsettled(pending);
         Err(Error::Unsettled)
     }
 
@@ -127,7 +229,7 @@ impl Handler<'_> {
         self.rows(OWNER_LOCK, &[&key]).await?;
         let changed = self.execute(statement, params).await?;
         if changed > 0 {
-            self.enrol(&key).await?;
+            self.enrol(&[BTreeSet::from([key])]).await?;
         }
         Ok(changed)
     }
@@ -135,12 +237,12 @@ impl Handler<'_> {
 
 /// `settleOriginalTerminals` after the write that needed it has rolled back.
 /// The closed generation is committed first, so no new request can reserve the
-/// listing. Then each open reservation takes the outcome of its request, which
+/// key. Then each open reservation takes the outcome of its request, which
 /// is aborted if it has none yet. A reservation whose request cannot be read
 /// or matched stays open and blocking, as in the incumbent.
 ///
 /// `client` holds the predicate and its reservations, `terminals` the requests:
-/// one session for both, or the target's and the source's.
+/// one session for both, or the target's and another's.
 ///
 /// Each step is a transaction of its own and never holds the predicate's lock
 /// while it takes a request's. Any error but `Drain` leaves no transaction open.

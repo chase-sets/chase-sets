@@ -81,32 +81,41 @@ pub struct Config {
 }
 
 /// Every context the host can bind beyond Catalog, Discovery and control: the
-/// picker's Collections and each registered group's source and target. None of
-/// them may be the control plane.
+/// picker's Collections, each registered group's source and target and the
+/// further contexts it opens. None of them may be the control plane.
 fn optional_contexts() -> Option<Vec<&'static str>> {
     let mut contexts = vec!["collections"];
     let multi = MULTI_GROUPS
         .iter()
         .flat_map(|group| group.members)
         .map(|member| member.replay);
-    for replay in GROUPS.iter().map(|group| group.replay).chain(multi) {
-        for context in [replay.source, replay.target] {
-            if context == "control" {
-                return None;
-            }
-            if context != "catalog" && context != "discovery" && !contexts.contains(&context) {
-                contexts.push(context);
-            }
+    let named = GROUPS
+        .iter()
+        .map(|group| group.replay)
+        .chain(multi)
+        .flat_map(|replay| [replay.source, replay.target])
+        .chain(GROUPS.iter().flat_map(|group| group.further()));
+    for context in named {
+        if context == "control" {
+            return None;
+        }
+        if context != "catalog" && context != "discovery" && !contexts.contains(&context) {
+            contexts.push(context);
         }
     }
     Some(contexts)
 }
 
 /// Each registered group is well formed and named apart from the others and
-/// from the dedicated services.
+/// from the dedicated services, and names each further context it opens once and
+/// none its runner already holds a session on.
 fn registry_valid() -> bool {
     GROUPS.iter().enumerate().all(|(i, group)| {
         shared::valid_name(group.name)
+            && group.further().enumerate().all(|(i, context)| {
+                ![group.replay.source, group.replay.target, "discovery"].contains(&context)
+                    && !group.further().take(i).any(|other| other == context)
+            })
             && !["category", "search", "picker"].contains(&group.name)
             && group.replay.valid()
             && GROUPS[..i].iter().all(|other| other.name != group.name)
@@ -282,7 +291,8 @@ impl Config {
             .chain(
                 shared
                     .iter()
-                    .flat_map(|s| [s.group.replay.source, s.group.replay.target]),
+                    .flat_map(|s| [s.group.replay.source, s.group.replay.target])
+                    .chain(shared.iter().flat_map(|s| s.group.further())),
             )
             .chain(
                 multi
@@ -358,6 +368,19 @@ impl Config {
         }
     }
 
+    /// The database of each further context the selected groups open a session
+    /// on, once. None: one of them is not bound.
+    pub fn further(&self) -> Option<Vec<(&'static str, Endpoint<'_>)>> {
+        let mut further: Vec<(&str, Endpoint<'_>)> = Vec::new();
+        for context in self.shared.iter().flat_map(|s| s.group.further()) {
+            if !further.iter().any(|(named, _)| *named == context) {
+                let target = self.bound(context)?;
+                further.push((context, target.endpoint(self.comment.as_deref())));
+            }
+        }
+        Some(further)
+    }
+
     /// A projection's attested binding: its source, its target when that is
     /// another database, and the control plane that holds its lease.
     fn attest(&self, source: &str, target: &str) -> Option<String> {
@@ -427,7 +450,9 @@ impl Config {
     /// A selected shared group's attested binding.
     pub fn shared_binding(&self, group: &Group) -> Option<String> {
         self.shared_socket(group.name)?;
-        self.attest(group.replay.source, group.replay.target)
+        let mut contexts = vec![group.replay.source, group.replay.target];
+        contexts.extend(group.further());
+        self.attest_all(&contexts)
     }
 
     /// A selected shared group reads its source and writes its target under

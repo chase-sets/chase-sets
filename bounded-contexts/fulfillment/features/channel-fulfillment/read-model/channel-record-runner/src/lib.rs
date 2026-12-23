@@ -213,11 +213,15 @@ pub fn reads_tenant(kind: &str) -> bool {
 /// another type. `tenant` is the stored event's, read only for a kind that
 /// `reads_tenant`. The version guards are in the SQL.
 pub fn plan(row: &Fact, tenant: &str) -> Result<Option<Vec<Statement>>, Stop> {
-    let kind = row.kind.as_str();
+    planned(&row.kind, &row.payload, tenant)
+}
+
+/// `plan` for an event another group of this context is appending.
+pub fn planned(kind: &str, payload: &Value, tenant: &str) -> Result<Option<Vec<Statement>>, Stop> {
     if !EVENT_TYPES.contains(&kind) {
         return Ok(None);
     }
-    let data = row.payload.as_object().ok_or(Stop::Data)?;
+    let data = payload.as_object().ok_or(Stop::Data)?;
     let get = |name| bind(data, name);
     let tenant = || Some(tenant.to_owned());
     let one = |sql, values| vec![Statement { sql, values }];

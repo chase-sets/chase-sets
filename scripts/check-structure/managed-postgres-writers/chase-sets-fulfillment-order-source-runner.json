@@ -3,11 +3,11 @@
   "holds": "Binds Fulfillment's order source projection to the shared runner's handler, which writes the orders and their lines, reads a shipment's page and stream, and appends the shipment a ready order creates or a cancelled one ends. The payment fraud source runner shares its cancellation.",
   "manifest": "331456f4a5fe4b8245fd78b40139db14021e064f10a0a5504594abd2ed4eeaf9",
   "consumers": {
-    "src/admission.rs": "8231c4adae2845bfca5713659e34e6f0e1d5229135062c65e69d4e58cb794451",
+    "src/admission.rs": "9aeb420fdc2ff0f9c41541d28a73524102764fefece4fa19822097aa4e270d69",
     "src/creation.rs": "5a2bf2862308d3a787a68a19657d68420e33edeaf5d359e5a38adf023769dacc",
-    "src/lib.rs": "868ffd86c344ec4c918db90693965048ba2644c1ca96522935419cddf6809efd",
-    "src/postgres.rs": "8f66ad65945da0c2aa2893e8395098ea6c4cef5e5e3a912cd3fcf98eef0e1fac",
-    "src/shipment.rs": "b8cd46f6aaa804288d74c371871f88d570f52fda9e21aa570792881a635005d8",
+    "src/lib.rs": "191343a26a130d739db1ff1763afb433b11c1167178bde4f9f0e1f8f9ff6fcd1",
+    "src/postgres.rs": "0967b3ff960c66bbed73af4150c8b3c3cbde67735fd3e0ed04ac04887d2a1037",
+    "src/shipment.rs": "f84177fd5096e304cec00c2cfe6a7c19febe71ce170e32047bdc712c65c2c0c8",
     "src/tests.rs": "d026e7acb08fa9e5e11146d252f43ceea9373190392f2d978e515348d58e075d"
   }
 }

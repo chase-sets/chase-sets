@@ -512,6 +512,7 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           CI: "true"
           PLAYWRIGHT_SKIP_WEB_SERVER: "true"
+          PLAYWRIGHT_STAGING_ADVISORY_EVIDENCE: "true"
           PLATFORM_ADMIN_EMAIL: ${{ secrets.PLATFORM_ADMIN_EMAIL || '' }}
           PLATFORM_ADMIN_PASSWORD: ${{ secrets.PLATFORM_ADMIN_PASSWORD || '' }}
           MARKETPLACE_E2E_EMAIL: ${{ vars.MARKETPLACE_E2E_EMAIL || secrets.PLATFORM_ADMIN_EMAIL || '' }}
@@ -582,6 +583,8 @@ jobs:
           rm -rf "$reports_dir"
           mkdir -p "$reports_dir"
           failed_lists=()
+          # Playwright empties its output directory when a run starts, so each list writes to its own: the
+          # responsive evidence check below reads all three.
           run_kept_specs() {
             local system="$1" project="$2" budget report progress
             shift 2
@@ -593,6 +596,7 @@ jobs:
               PLAYWRIGHT_PROGRESS_FILE="$progress" \
               timeout --kill-after=10s "${budget}s" \
               pnpm exec playwright test "$@" --project="$project" \
+              --output="artifacts/playwright/test-results/${system}" \
               --reporter=json,./scripts/lib/playwright-progress-reporter.ts >/dev/null 2>&1; then
               failed_lists+=("$system")
             fi
@@ -769,7 +773,9 @@ jobs:
           export GITHUB_RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-${{ github.run_attempt }}}"
           export GITHUB_REPOSITORY="${GITHUB_REPOSITORY:-${{ github.repository }}}"
           node ./scripts/validate-responsive-evidence-artifacts.mjs --prepare-hosted-artifact --suite-batch=staging-advisory \
-            --artifact-root=artifacts/playwright/test-results
+            --artifact-root=artifacts/playwright/test-results/corten-marketplace \
+            --artifact-root=artifacts/playwright/test-results/corten-admin \
+            --artifact-root=artifacts/playwright/test-results/corten-public
 
       - name: Run post-window evaluator
         id: post_window

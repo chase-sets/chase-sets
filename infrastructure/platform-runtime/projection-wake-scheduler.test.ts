@@ -338,6 +338,22 @@ describe("delegated projection wakes", () => {
       }),
     ).toThrow("handback");
   });
+  it("binds a group the API applies inline only when both sides declare it", () => {
+    const { group, binding, host, port, publish } = selectedProjection();
+    const [runner] = group.subscriptionRunners;
+    const inline = { ...group, subscriptionRunners: [{ ...runner!, inlineApply: true }] };
+    const bind = (projectionGroup: typeof group, declared: { inlineApply?: true }) =>
+      createProjectionDispatch({
+        binding: { ...binding, ...declared },
+        projectionGroups: [projectionGroup],
+        port,
+        publish,
+        host,
+      });
+    expect(bind(inline, { inlineApply: true }).group).toBe(inline);
+    expect(() => bind(inline, {})).toThrow("handback");
+    expect(() => bind(group, { inlineApply: true })).toThrow("handback");
+  });
   it("skips the host on a caught-up poll, except once per idle interval and for wakes", async () => {
     let now = 1_000;
     const f = selectedProjection({ dispatch: { now: () => now } });

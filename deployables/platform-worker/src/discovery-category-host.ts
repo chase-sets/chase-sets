@@ -10,11 +10,13 @@ import {
   hostContexts,
   isMultiSourceGroup,
   sharedGroupCascadeBudget,
+  sharedGroupFurtherContexts,
   sharedGroupMemberCascadeBudget,
   isNativeSharedGroupName,
   NATIVE_SHARED_GROUPS,
   sharedGroupIndexingVariable,
   sharedGroupAppends,
+  sharedGroupAppliesInline,
   sharedGroupReacts,
   sharedGroupReadsIndexing,
   sharedGroupSocketVariable,
@@ -177,7 +179,8 @@ export const DISCOVERY_PICKER_PROJECTION_BINDING: ProjectionBinding = Object.fre
  * the native runner refuses rather than misapplies. A shared group reads its one
  * registered source through one subscription, cascades only by the budget its
  * registry entry declares, which the subscription's chunk size must equal, and is
- * a reaction exactly when its entry says so.
+ * a reaction, or also applied by the API as it commits, exactly when its entry
+ * says so.
  */
 export function sharedGroupBinding(
   projectionGroups: readonly ContextProjectionGroup[],
@@ -188,6 +191,8 @@ export function sharedGroupBinding(
   const source = sources.length === 1 ? sources[0] : undefined;
   const cascadeBudget = sharedGroupCascadeBudget(name);
   const reacts = sharedGroupReacts(name);
+  const further = sharedGroupFurtherContexts(name);
+  const inline = sharedGroupAppliesInline(name);
   const found = projectionGroups.filter(
     (group) =>
       group.targetContextName === registered.targetContextName && group.projectionName === registered.projectionName,
@@ -205,6 +210,7 @@ export function sharedGroupBinding(
     subscription.projectionName !== registered.projectionName ||
     subscription.projectionCascadeChunkSize !== cascadeBudget ||
     subscription.handlerKind !== (reacts ? "reaction" : "projection") ||
+    (subscription.inlineApply === true) !== inline ||
     !subscription.eventTypes?.length
   )
     throw new Error("Native shared group binding refused.");
@@ -221,6 +227,8 @@ export function sharedGroupBinding(
     eventTypes: Object.freeze([...subscription.eventTypes]),
     ...(subscription.streamPrefixes ? { streamPrefixes: Object.freeze([...subscription.streamPrefixes]) } : {}),
     ...(reacts ? { handlerKind: "reaction" as const } : {}),
+    ...(inline ? { inlineApply: true as const } : {}),
+    ...(further.length ? { furtherContextNames: further } : {}),
   });
 }
 
@@ -409,7 +417,7 @@ export function previewHostUrl(url: string | undefined, inherited: Readonly<Reco
 /**
  * The host's bindings: Catalog, Discovery and control, Collections only when it
  * also serves the picker projection, and the contexts each selected shared group
- * reads and writes.
+ * reads, writes and settles requests on.
  */
 export function categoryHostTargets(
   urls: DiscoveryCategoryHostUrls,

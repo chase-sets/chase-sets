@@ -50,6 +50,8 @@ import {
 } from "../src/discovery-category-host";
 import { loadDiscoveryPickerHostMode, loadDiscoverySearchHostMode } from "../src/config";
 import {
+  contextEnvironmentToken,
+  hostContexts,
   isMultiSourceGroup,
   loadNativeProjectionGroups,
   NATIVE_HOST_CONTEXTS,
@@ -58,6 +60,7 @@ import {
   sharedGroupIndexingVariable,
   sharedGroupMemberCascadeBudget,
   sharedGroupAppends,
+  sharedGroupFurtherContexts,
   sharedGroupReacts,
   sharedGroupReadsIndexing,
   sharedGroupSources,
@@ -734,13 +737,13 @@ describe("Discovery category host configuration", () => {
   });
 
   it("dispatches every registered multi-source group within the socket's line and member limits", () => {
-    // The longest server a deployment names today (staging's private host and port, 76 bytes).
+    // The longest names a deployment gives today: production's databases and roles, and a 76-byte private host and port.
     const database = (context: string) => {
       const name = context.replaceAll("-", "_");
       return {
-        database: `chase_sets_staging_${name}`,
+        database: `chase_sets_production_${name}`,
         schema: "public",
-        role: `cs_staging_${name}`,
+        role: `cs_production_${name}`,
         server: `${"h".repeat(70)}:25060`,
       };
     };
@@ -779,8 +782,56 @@ describe("Discovery category host configuration", () => {
         control: { query: async () => ({ rows: [] }) } as never,
         admission: { pass: async () => ({ admitted: false as const }) },
       });
-      expect(dispatch.fingerprint.length, name).toBeLessThanOrEqual(4096);
+      expect(dispatch.fingerprint.length, name).toBeLessThanOrEqual(8192);
     }
+  });
+
+  // The worker keeps a group on TypeScript when its dispatcher refuses it, so a
+  // registered group must be one the dispatcher takes as its worker graph declares it.
+  it("dispatches every registered single-source group as its worker graph declares it", () => {
+    const database = (context: string) => ({
+      database: context.replaceAll("-", "_"),
+      schema: "public",
+      role: context.replaceAll("-", "_"),
+      server: "localhost:5433",
+    });
+    const names = (Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[]).filter(
+      (name) => !isMultiSourceGroup(name),
+    );
+    const inline: string[] = [];
+    for (const name of names) {
+      const { targetContextName, projectionName } = NATIVE_SHARED_GROUPS[name];
+      const runner = workerGraphRunners(targetContextName, projectionName)[0]!;
+      const contexts = ["catalog", "discovery", "control", ...hostContexts(false, [name])];
+      const group = projectionGroup({
+        ...multiSourceMembers(name)[0]!,
+        ...(runner.handlerKind === "reaction" ? { handlerKind: "reaction" as const } : {}),
+        ...(runner.inlineApply === true ? { inlineApply: true as const } : {}),
+      });
+      if (runner.inlineApply === true) inline.push(name);
+      const dispatch = (candidate: typeof group) =>
+        createSharedGroupDispatch(name, {
+          projectionGroups: [candidate],
+          host: {
+            build,
+            shared: {
+              [name]: {
+                socket: "/tmp/x/group-0.sock",
+                ...(sharedGroupReadsIndexing(name) ? { setting: "indexing=off" as const } : {}),
+              },
+            },
+            databases: Object.fromEntries(contexts.map((context) => [context, database(context)])),
+          } as never,
+          control: { query: async () => ({ rows: [] }) } as never,
+          admission: { pass: async () => ({ admitted: false as const }) },
+        });
+      expect(() => dispatch(group), name).not.toThrow();
+      // Whether the API applies the group too is part of the entry, both ways.
+      const { subscriptionRunners, ...rest } = group as Record<string, unknown> & { subscriptionRunners: object[] };
+      const flipped = { ...subscriptionRunners[0], inlineApply: runner.inlineApply !== true };
+      expect(() => dispatch({ ...rest, subscriptionRunners: [flipped] } as never), name).toThrow("binding refused");
+    }
+    expect(inline).toEqual(["cart"]);
   });
 
   it("gives the market group's host the worker's indexing decision, which its line attests as the host's test pins", () => {
@@ -1175,6 +1226,7 @@ describe("Discovery category host configuration", () => {
       "ship-cancel",
       "hold-facts",
       "balance-pause",
+      "inventory-supply",
       "payout-hold",
       "shipped-outcome",
       "coverage-reserve",
@@ -1182,10 +1234,15 @@ describe("Discovery category host configuration", () => {
       "returned-stock",
       "recovered-intake",
       "shipment-source",
+      "order-reserve",
+      "group-admission",
       "order-source",
       "fraud-hold",
+      "channel-order",
+      "label-postage",
       "listing-supply",
       "repricing-signal",
+      "observe-retry",
     ]);
     const identifier = (name: string) => name.replaceAll("-", "_");
     const named = (name: string) => ({
@@ -1201,6 +1258,7 @@ describe("Discovery category host configuration", () => {
       ["ship-cancel", "NATIVE_HOST_SHIP_CANCEL", ""],
       ["hold-facts", "NATIVE_HOST_HOLD_FACTS", ""],
       ["balance-pause", "NATIVE_HOST_BALANCE_PAUSE", ""],
+      ["inventory-supply", "NATIVE_HOST_INVENTORY_SUPPLY", ""],
       ["payout-hold", "NATIVE_HOST_PAYOUT_HOLD", ""],
       ["shipped-outcome", "NATIVE_HOST_SHIPPED_OUTCOME", ""],
       ["coverage-reserve", "NATIVE_HOST_COVERAGE_RESERVE", ""],
@@ -1208,10 +1266,23 @@ describe("Discovery category host configuration", () => {
       ["returned-stock", "NATIVE_HOST_RETURNED_STOCK", ""],
       ["recovered-intake", "NATIVE_HOST_RECOVERED_INTAKE", ""],
       ["shipment-source", "NATIVE_HOST_SHIPMENT_SOURCE", ""],
+      ["order-reserve", "NATIVE_HOST_ORDER_RESERVE", ""],
+      ["group-admission", "NATIVE_HOST_GROUP_ADMISSION", ""],
       ["order-source", "NATIVE_HOST_ORDER_SOURCE", ""],
       ["fraud-hold", "NATIVE_HOST_FRAUD_HOLD", ""],
+      ["channel-order", "NATIVE_HOST_CHANNEL_ORDER", ""],
+      ["label-postage", "NATIVE_HOST_LABEL_POSTAGE", ""],
     ] as const) {
       const { projectionName, sourceContextName, targetContextName } = NATIVE_SHARED_GROUPS[name];
+      // The contexts its runner opens further sessions on: request terminals to settle, or tables to read.
+      const further = sharedGroupFurtherContexts(name);
+      expect(further).toEqual(
+        name === "order-reserve"
+          ? ["marketplace"]
+          : name === "channel-order"
+            ? ["ordering", "catalog", "inventory"]
+            : [],
+      );
       const runners = graph(targetContextName).runners.filter((r) => r.projectionName === projectionName);
       expect(runners).toHaveLength(1);
       const runner = runners[0]!;
@@ -1227,10 +1298,12 @@ describe("Discovery category host configuration", () => {
         order: runner.order as number,
         eventTypes: Object.freeze([...runner.eventTypes]),
         ...(Array.isArray(runner.streamPrefixes) ? { streamPrefixes: runner.streamPrefixes } : {}),
+        ...(further.length ? { furtherContextNames: further } : {}),
       });
       expect(sharedGroupBinding([categoryGroup(), projectionGroup(b)], name)).toEqual(b);
+      const read = [sourceContextName, targetContextName];
       const contexts = Object.fromEntries(
-        [sourceContextName, targetContextName].map((c) => [
+        [...read, ...further].map((c) => [
           c,
           url(`cs_production_${identifier(c)}`, `chase_sets_production_${identifier(c)}`),
         ]),
@@ -1252,29 +1325,46 @@ describe("Discovery category host configuration", () => {
       expect(environment(true)).toMatchObject({
         [variable + "_SOCKET"]: "/tmp/x/group-0.sock",
         [variable + "_WAKES"]: "on",
+        ...Object.fromEntries(
+          further.map((c) => [`DISCOVERY_CATEGORY_${contextEnvironmentToken(c)}_ROLE`, targets[c]!.database.role]),
+        ),
       });
       expect(environment(false)[variable + "_WAKES"]).toBe("off");
       expect(asked).toEqual([targetContextName, targetContextName]);
       expect(() => environment()).toThrow("refused");
-      const read = sourceContextName === targetContextName ? "" : bound(sourceContextName);
+      const databases = {
+        catalog: named("catalog"),
+        discovery: named("discovery"),
+        control: named("control"),
+        [sourceContextName]: named(sourceContextName),
+        [targetContextName]: named(targetContextName),
+      };
+      const all = { ...databases, ...Object.fromEntries(further.map((c) => [c, named(c)])) };
+      if (further.length) {
+        // The host is never trusted with a further database the worker did not configure, or one named twice.
+        expect(() => categoryHostFingerprint({ build: "build-1", binding: b, databases })).toThrow("unavailable");
+        for (const context of [sourceContextName, targetContextName, "discovery", "control", further[0]!])
+          expect(() =>
+            categoryHostFingerprint({
+              build: "build-1",
+              binding: { ...b, furtherContextNames: [...further, context] },
+              databases: all,
+            }),
+          ).toThrow("unavailable");
+      }
       // Byte for byte the line the native host attests for these bindings (its signalling test).
       expect(
         categoryHostFingerprint({
           build: "build-1",
           binding: b,
-          databases: {
-            catalog: named("catalog"),
-            discovery: named("discovery"),
-            control: named("control"),
-            [sourceContextName]: named(sourceContextName),
-            [targetContextName]: named(targetContextName),
-          },
+          databases: all,
         }),
       ).toBe(
         `fingerprint v1 build=build-1 source=${sourceContextName} target=${targetContextName} ` +
           `subscription=${b.subscriptionName}@${b.subscriptionVersion} projection=${projectionName}@1 checkpoint=${b.checkpointKey} ` +
-          `lease=projection-group:${targetContextName}.${projectionName} events=${[...b.eventTypes].sort().join(",")} ${streams}${read}` +
-          bound(targetContextName) +
+          `lease=projection-group:${targetContextName}.${projectionName} events=${[...b.eventTypes].sort().join(",")} ${streams}` +
+          [...new Set(read)].map(bound).join("") +
+          further.map(bound).join("") +
           "control=control_db.control.control_role@localhost:5433\n",
       );
     }
@@ -3609,17 +3699,21 @@ function categoryGroup() {
   return projectionGroup(DISCOVERY_CATEGORY_PROJECTION_BINDING);
 }
 
-/** A registered multi-source group's members, as its context's worker graph declares them, in run order. */
-function multiSourceMembers(name: NativeSharedGroupName): ProjectionBinding[] {
-  const { targetContextName, projectionName } = NATIVE_SHARED_GROUPS[name];
+/** The runners a context's worker graph declares for one of its groups. */
+function workerGraphRunners(targetContextName: string, projectionName: string) {
   const graph = JSON.parse(
     readFileSync(
       new URL(`../../../bounded-contexts/${targetContextName}/tests/worker-graph.contract.json`, import.meta.url),
       "utf8",
     ),
   ) as { runners: Array<Record<string, unknown> & { eventTypes: string[]; streamPrefixes: string[] | string }> };
-  return graph.runners
-    .filter((r) => r.projectionName === projectionName && r.targetContextName === targetContextName)
+  return graph.runners.filter((r) => r.projectionName === projectionName && r.targetContextName === targetContextName);
+}
+
+/** A registered group's members, as its context's worker graph declares them, in run order. */
+function multiSourceMembers(name: NativeSharedGroupName): ProjectionBinding[] {
+  const { targetContextName, projectionName } = NATIVE_SHARED_GROUPS[name];
+  return workerGraphRunners(targetContextName, projectionName)
     .sort(
       (a, b) =>
         (a.order as number) - (b.order as number) ||
@@ -3655,6 +3749,7 @@ function projectionGroup(b: typeof DISCOVERY_CATEGORY_PROJECTION_BINDING) {
     eventTypes: [...b.eventTypes],
     ...(b.cascadeBudget === undefined ? {} : { projectionCascadeChunkSize: b.cascadeBudget }),
     ...(b.streamPrefixes === undefined ? {} : { streamPrefixes: [...b.streamPrefixes] }),
+    ...(b.inlineApply === undefined ? {} : { inlineApply: b.inlineApply }),
     handlers: Object.fromEntries(b.eventTypes.map((type) => [type, async () => {}])),
   };
   return {

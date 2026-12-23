@@ -173,8 +173,8 @@ pub struct Handler<'a> {
     /// Whether a projection's handler may append.
     signals: bool,
     on_rejection: Option<OnRejection>,
-    /// The owner predicate an append could not close.
-    unsettled: Option<String>,
+    /// The owner keys a write could not close.
+    unsettled: Vec<String>,
 }
 
 fn rejection(error: tokio_postgres::Error) -> Error {
@@ -243,7 +243,7 @@ impl<'a> Handler<'a> {
             appended: None,
             signals: false,
             on_rejection: None,
-            unsettled: None,
+            unsettled: Vec::new(),
         }
     }
 
@@ -269,7 +269,7 @@ impl<'a> Handler<'a> {
         }
     }
 
-    fn guard(&self) -> Result<(), Error> {
+    pub(super) fn guard(&self) -> Result<(), Error> {
         if !(self.active)() {
             return Err(Error::Lease);
         }
@@ -356,13 +356,13 @@ impl<'a> Handler<'a> {
         self.on_rejection.take()
     }
 
-    /// Keeps the predicate the group must settle once this fact rolls back.
-    pub(super) fn leave_unsettled(&mut self, key: &str) {
-        self.unsettled = Some(key.to_owned());
+    /// Keeps the owner keys the group must settle once this fact rolls back.
+    pub(super) fn leave_unsettled(&mut self, keys: Vec<String>) {
+        self.unsettled = keys;
     }
 
-    pub(super) fn take_unsettled(&mut self) -> Option<String> {
-        self.unsettled.take()
+    pub(super) fn take_unsettled(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.unsettled)
     }
 
     pub fn remaining(&self) -> Option<u32> {
@@ -482,6 +482,46 @@ impl<'a> Handler<'a> {
         self.guard()?;
         Ok(history)
     }
+
+    /// The incumbent's `readSourceStreamHistory` before it leaves out the types
+    /// the group does not subscribe to: every event of the applied fact's stream
+    /// up to the fact, read as `source_stream` reads. An event of another
+    /// tenant, one stored after the fact, a missing version or a last event that
+    /// is not the fact is a permanent handler failure, as the incumbent's throw
+    /// is.
+    pub async fn source_prefix(&self) -> Result<Vec<Fact>, Error> {
+        self.guard()?;
+        let (source, fact) = self.source.ok_or(Error::State)?;
+        let read = async {
+            let mut history: Vec<Fact> = Vec::new();
+            loop {
+                let from = next_version(&history)?;
+                if from > fact.version {
+                    break;
+                }
+                let limit = STREAM_PAGE.min(fact.version - from + 1);
+                let page = source.stream(&fact.stream, from, limit).await?;
+                if page.is_empty() {
+                    return Err(Error::Handler);
+                }
+                history.extend(page);
+            }
+            let last = history.last().ok_or(Error::Handler)?;
+            if (&last.id, last.position) != (&fact.id, fact.position)
+                || history.iter().any(|event| event.position > fact.position)
+                || source.foreign_before(fact).await?
+            {
+                return Err(Error::Handler);
+            }
+            Ok(history)
+        };
+        let history = tokio::time::timeout(SOURCE_WAIT_LIMIT, read)
+            .await
+            .map_err(|_| Error::Source)??;
+        self.guard()?;
+        Ok(history)
+    }
+
     /// Caps the fan-out items this handler may refresh, never above its budget.
     pub(super) fn with_allowance(mut self, allowance: u32) -> Self {
         if let Some(progress) = self.progress.as_mut() {

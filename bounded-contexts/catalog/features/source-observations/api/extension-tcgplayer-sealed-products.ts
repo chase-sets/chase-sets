@@ -128,7 +128,8 @@ export function createExtensionTcgplayerSealedProductRecorder(
     const generated = await mergeCandidates.persistCatalogMergeCandidatesFromObservations(
       observations.map(mergeCandidates.sourceObservationRecordToCandidateRow),
       request.context,
-      { preserveUnchangedTerminalCandidates: true },
+      // A reviewed product whose evidence changed keeps its review; the rest of the post is still admitted.
+      { preserveUnchangedTerminalCandidates: true, preserveTerminalProviderReplays: true },
     );
     const admission = await eventStore.appendToStream({
       streamId: `catalog.operator-session-sealed-product-admission-${randomUUID()}`,

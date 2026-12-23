@@ -369,12 +369,14 @@ export const doksStagingApiOverrides = {
   // The cutover-evidence battery fans authenticated setup across many
   // clients. Keep one API available while another is briefly busy or rolling,
   // and give the scheduler enough information to avoid memory-pressure churn.
-  // Requests reserve a conservative baseline that lets the scheduler place
-  // both. The 1536Mi limit (production stays at 1 GiB) leaves room for the
-  // deploy's representative-commerce-state seed, which runs through tsx
-  // inside this container beside the live API: at 1 GiB it was OOM-killed
-  // (exit 137) while loading modules in Platform Deploy 48823804794 and
-  // 48833647408.
+  // The 1536Mi limit (production stays at 1 GiB) leaves room for the deploy's
+  // representative-commerce-state seed, which runs through tsx inside this
+  // container beside the live API: at 1 GiB it was OOM-killed (exit 137) while
+  // loading modules in Platform Deploy 48823804794 and 48833647408.
+  // The memory request equals that limit so the node cannot run short under
+  // the pod. At the earlier 512Mi request the pod was evicted mid-seed while
+  // using 1152Mi (Platform Deploy 51249764459). Both replicas and a rollout's
+  // third pod fit on the two staging nodes.
   //
   // Tolerant process liveness (startupPath/livenessPath/livenessProbe) is now
   // a base-chart default for platform-api (see componentsWithStartupProbe /
@@ -388,7 +390,7 @@ export const doksStagingApiOverrides = {
   resources: {
     requests: {
       cpu: "250m",
-      memory: "512Mi",
+      memory: "1536Mi",
     },
     limits: {
       cpu: "1",
@@ -754,7 +756,7 @@ export function buildDiscoverySuggestionStagingReleaseValues({
 // cert-manager and the observability collector, while the limits stay above
 // them (Burstable) so a traffic burst can still take a whole vCPU. Requests
 // are the only number the scheduler reads; the limits keep the same
-// 1 vCPU / 1 GiB envelope the staging API has run on (doksStagingApiOverrides).
+// 1 vCPU / 1 GiB envelope the staging API started on.
 // platform-bootstrap is a short pre-rollout hook and is deliberately absent.
 const productionAppComponentRequests = {
   "platform-api": { cpu: "250m", memory: "512Mi" },

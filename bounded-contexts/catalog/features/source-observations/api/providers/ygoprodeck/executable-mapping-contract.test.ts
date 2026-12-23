@@ -28,7 +28,7 @@ describe("YGOPRODeck executable mapping contract", () => {
     expect(ygoprodeckYugiohCardReferenceSourceObservationMappingContract).toMatchObject({
       providerKey: "ygoprodeck",
       profileKey: "yugioh-card-print-reference-data",
-      profileVersion: "2026.12.16",
+      profileVersion: "2026.12.23",
       ingestionUnitIdentity: {
         unitKey: "ygoprodeck:yugioh:single-card:reference-data",
         productDomain: "yugioh",
@@ -171,7 +171,57 @@ describe("YGOPRODeck executable mapping contract", () => {
     });
   });
 
-  it("adds the print code as card number without changing observation identity or source hash", () => {
+  it("makes each rarity of a card number its own merge candidate", () => {
+    const setName = "Justice Hunters";
+    const rows = ["Starlight Rare", "Super Rare"].map((set_rarity) =>
+      candidateRow(
+        normalizeCard({
+          id: 46986414,
+          name: "Dark Magician",
+          prints: [{ set_name: setName, set_code: "JUSH-EN040", set_rarity, set_rarity_code: "" }],
+        }),
+      ),
+    );
+
+    const batch = buildCatalogMergeCandidatesFromObservations(rows, {
+      addedAt: "2026-12-23T00:00:00.000Z",
+      acceptedScopeMappings: [scopeMapping(setName)],
+      providerUnitKeyByObservationId: Object.fromEntries(
+        rows.map((row) => [row.observation_id, YGOPRODECK_YUGIOH_SINGLE_CARD_REFERENCE_DATA_UNIT_KEY]),
+      ),
+    });
+
+    expect(new Set(rows.map((row) => row.observation_id)).size).toBe(2);
+    expect(batch.exclusions).toEqual([]);
+    expect(
+      batch.candidates.map(({ snapshot }) => [
+        snapshot.identity.collectorNumber,
+        snapshot.identity.variantKey,
+        snapshot.membership.length,
+        snapshot.conflicts.length,
+      ]),
+    ).toEqual(
+      expect.arrayContaining([
+        ["JUSH-EN040", "starlight-rare", 1, 0],
+        ["JUSH-EN040", "super-rare", 1, 0],
+      ]),
+    );
+    expect(batch.candidates).toHaveLength(2);
+  });
+
+  it("records a print the provider lists without a rarity", () => {
+    const observation = normalizeCard({
+      id: 26585784,
+      name: "K9-EW Special Release Experiment",
+      prints: [{ set_name: "Justice Hunters", set_code: "JUSH-EN041" }],
+    });
+
+    expect(observation.externalKey).toBe("card:26585784:JUSH-EN041:justice-hunters:unlisted");
+    expect(observation.normalized).not.toHaveProperty("rarity");
+    expect(observation.normalized).not.toHaveProperty("cardVariantKey");
+  });
+
+  it("identifies a print by its number, set and rarity without changing its source hash", () => {
     const observation = normalizeCard({
       id: 46986414,
       name: "Dark Magician",
@@ -180,8 +230,8 @@ describe("YGOPRODeck executable mapping contract", () => {
       ],
     });
 
-    expect(observation.observationId).toBe("ygoprodeck_yugioh_card_46986414_SDY-006");
-    expect(observation.externalKey).toBe("card:46986414:SDY-006");
+    expect(observation.observationId).toBe("ygoprodeck_yugioh_card_46986414_SDY-006_starter-deck-yugi_ultra-rare");
+    expect(observation.externalKey).toBe("card:46986414:SDY-006:starter-deck-yugi:ultra-rare");
     // Pinned before the print code joined the normalized facts; hash material is unchanged.
     expect(observation.sourceRecordHash).toBe(DARK_MAGICIAN_SDY_006_SOURCE_RECORD_HASH);
     expect(observation.normalized).toMatchObject({
@@ -269,7 +319,7 @@ describe("YGOPRODeck executable mapping contract", () => {
 
 const DARK_MAGICIAN_SDY_006_SOURCE_RECORD_HASH = "c79d1e759b151440c7cb1184c75df55a1a62acf9fe66ed369f76bfdc71d329b3";
 
-type CardPrint = Readonly<{ set_name: string; set_code: string; set_rarity: string; set_rarity_code: string }>;
+type CardPrint = Readonly<{ set_name: string; set_code: string; set_rarity?: string; set_rarity_code?: string }>;
 
 function normalizeCard(input: {
   id: number;

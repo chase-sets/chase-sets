@@ -5,7 +5,7 @@
 //! read-only for its whole life (`read_only_sources`), so the deployed
 //! environment is only read. stdin carries one JSON document:
 //! `{"groups": [...], "sources": {context: url}, "target": url, "control": url,
-//! "indexing": bool?, "stepLimit": n?}`. stdout carries one JSON document with
+//! "indexing": bool?, "stepLimit": n?, "timeLimitSeconds": n?}`. stdout carries one JSON document with
 //! each group's outcome, step count, processed events and checkpoints, each
 //! reference table it copied with its row count, and each kind of stream it
 //! copied with its event count and how many events the source has gained since
@@ -19,6 +19,7 @@ use serde_json::{Map, Value, json};
 use chase_sets_platform_worker::shared::{GROUPS, Group, MULTI_GROUPS, MultiGroup, Sources};
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 use url::Url;
 
 const INPUT_LIMIT: u64 = 64 * 1024;
@@ -26,18 +27,29 @@ const OWNER: &str = "native-census";
 /// The schema every deployed context role writes (the worker's host targets).
 const SCHEMA: &str = "public";
 const DEFAULT_STEP_LIMIT: u64 = 100_000;
-/// Tables a seed or the API writes outside any event stream that a group's
-/// rows reference by foreign key, by group: the census copies them from the
-/// group's own (read-only) source context, which is also its target context,
-/// before it rebuilds the group into the empty target. Groups whose parent rows
-/// come from another projection group name that group first instead.
-const REFERENCE: &[(&str, &[&str])] = &[(
-    "product-contents",
-    &[
-        "catalog_product_content_types",
-        "catalog_product_content_inclusion_policies",
-    ],
-)];
+/// Longer than any job that runs a census.
+const TIME_LIMIT_MAX_SECONDS: u64 = 24 * 60 * 60;
+/// Tables a seed, the API or the worker writes outside any event stream that a
+/// group reads or its rows reference by foreign key, by group: the census copies
+/// them from the group's deployed target context, which it only reads, before it
+/// rebuilds the group into the empty target. Groups whose parent rows come from
+/// another projection group name that group first instead.
+const REFERENCE: &[(&str, &[&str])] = &[
+    (
+        "product-contents",
+        &[
+            "catalog_product_content_types",
+            "catalog_product_content_inclusion_policies",
+        ],
+    ),
+    // Its items and their Blueprints come from their own groups, named first.
+    ("measure-publish", &["catalog_product_measure_profiles"]),
+    // When the worker started label postage.
+    (
+        "label-postage",
+        &["settlement_marketplace_label_postage_activation"],
+    ),
+];
 
 /// The streams a group's handler reads from its target context's event store,
 /// by group and stream prefix: those of its own context beside the fact it
@@ -66,12 +78,28 @@ const HISTORY: &[(&str, &[&str])] = &[
         &["marketplace.seller-listing-availability-"],
     ),
     (
+        "inventory-supply",
+        &[
+            "marketplace.listing-",
+            "marketplace.inventory-listing-capacity-",
+            "marketplace.seller-listing-availability-",
+        ],
+    ),
+    (
         "channel-record",
         &["fulfillment.channel-fulfillment-record-"],
     ),
     ("shipped-outcome", &["fulfillment.channel-package-"]),
     ("order-source", &["fulfillment.shipment-"]),
     ("fraud-hold", &["fulfillment.shipment-"]),
+    ("group-admission", &["fulfillment.shipment-"]),
+    // No further context is bound here, so a report without its record fails.
+    (
+        "channel-order",
+        &["fulfillment.channel-fulfillment-record-"],
+    ),
+    // No connection is stored here, so a report interprets no read.
+    ("observe-retry", &["channels.order-fulfillment-"]),
     ("reserve-outcome", &["ordering.order-"]),
     ("payment-capture", &["ordering.order-"]),
     ("support-cancel", &["ordering.order-"]),
@@ -101,6 +129,15 @@ const HISTORY: &[(&str, &[&str])] = &[
     ),
     ("returned-stock", &["inventory.restock-decision-"]),
     ("recovered-intake", &["inventory.recovered-item-"]),
+    (
+        "order-reserve",
+        &[
+            "inventory.reservation-",
+            "inventory.item-",
+            "inventory.hold-",
+            "inventory.restock-decision-",
+        ],
+    ),
     // Platform Operations names its support streams `support.`.
     ("collision-case", &["support.support-request-"]),
     ("shipment-source", &["support.support-request-"]),
@@ -108,6 +145,7 @@ const HISTORY: &[(&str, &[&str])] = &[
     ("coverage-recover", &["settlement.protection-reserve-"]),
     ("payout-hold", &["settlement.payout-review-hold-"]),
     ("hold-facts", &["settlement.support-hold-lifecycle-"]),
+    ("label-postage", &["settlement.wallet-"]),
 ];
 
 fn history(name: &str) -> &'static [&'static str] {
@@ -305,6 +343,17 @@ async fn census(input: Value) -> Option<Value> {
             .as_u64()
             .filter(|n| (1..=DEFAULT_STEP_LIMIT).contains(n))?,
     };
+    // No step starts past it, so a slow rebuild still reports how far it came.
+    let deadline = match input.get("timeLimitSeconds") {
+        None => None,
+        Some(v) => Some(
+            Instant::now()
+                + Duration::from_secs(
+                    v.as_u64()
+                        .filter(|n| (1..=TIME_LIMIT_MAX_SECONDS).contains(n))?,
+                ),
+        ),
+    };
     // Before any session: every source session from here on refuses writes.
     read_only_sources();
     let mut results = Vec::new();
@@ -333,11 +382,7 @@ async fn census(input: Value) -> Option<Value> {
             if copied.iter().any(|c| c["table"] == *table) {
                 continue;
             }
-            // Only a single-source group writing its own context names one.
-            let Selected::Single(g) = group else {
-                return None;
-            };
-            let from = source(g.replay.source)?.endpoint();
+            let from = source(target_context)?.endpoint();
             match copy_reference_rows(from, target.endpoint(), table).await {
                 Ok(rows) => copied.push(json!({"table": table, "rows": rows})),
                 Err(error) => {
@@ -352,6 +397,9 @@ async fn census(input: Value) -> Option<Value> {
             }
             if steps == limit {
                 break json!({"outcome": "step-limit"});
+            }
+            if deadline.is_some_and(|at| Instant::now() >= at) {
+                break json!({"outcome": "time-limit"});
             }
             steps += 1;
             let step = match group {
@@ -501,18 +549,23 @@ mod tests {
     }
 
     #[test]
-    fn each_reference_belongs_to_a_registered_group_of_its_own_context() {
+    fn each_reference_belongs_to_a_registered_group_that_reads_its_target_context() {
         for (name, tables) in REFERENCE {
-            let Some(Selected::Single(group)) = Selected::find(name) else {
-                panic!("{name} is not a registered single-source group");
-            };
-            assert_eq!(group.replay.source, group.replay.target, "{name}");
+            let group = Selected::find(name).expect(name);
+            let target = group.target().expect(name);
+            // The plan exports the target context only for such a group.
+            assert!(
+                group.sources().contains(&target) || group.appends(),
+                "{name}"
+            );
             assert!(!tables.is_empty(), "{name}");
             for (i, table) in tables.iter().enumerate() {
                 assert!(!tables[..i].contains(table), "{name} names {table} twice");
             }
         }
         assert_eq!(reference("product-contents").len(), 2);
+        assert_eq!(reference("label-postage").len(), 1);
+        assert_eq!(reference("measure-publish").len(), 1);
         assert!(reference("catalog-item").is_empty());
     }
 }
