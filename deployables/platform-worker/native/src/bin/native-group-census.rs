@@ -97,7 +97,8 @@ const HISTORY: &[(&str, &[&str])] = &[
     ("observe-retry", &["channels.order-fulfillment-"]),
     // Its listings' links and its reconciliation scopes (channels.channel-listing-
     // reconciliation-scope-). A listing composes only from facts a group rebuilt
-    // earlier in the report stored.
+    // earlier in the report stored. No eBay binding or scan is stored here, so no
+    // eBay listing is in scope.
     ("desired-state", &["channels.channel-listing-"]),
     ("reserve-outcome", &["ordering.order-"]),
     ("payment-capture", &["ordering.order-"]),

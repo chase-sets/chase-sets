@@ -54,7 +54,13 @@ title, description, category, condition and attributes, so no mapping is read.
 
 - When a stream this group appends to moves between its read and the append, the
   runner fails the pass and applies the fact again. The incumbent drops a refused
-  composition or enqueue without a trace.
+  composition or enqueue without a trace, and quarantines a run whose own event
+  another writer beat.
+- A fact's work commits whole or not at all. The incumbent commits each append of
+  a run's page by itself, so an unfinished page keeps the listings it reached.
+  Here the page holds the link streams it wrote until it commits, a writer of one
+  of them waits for it, and a page that cannot finish within the pass deadline
+  is applied again from its start.
 - An eBay listing that is not linked yet stops before its other facts are read, so
   a stored value the incumbent would refuse there does not quarantine the stream.
 - The channel's product reference, the mappings and the stored link row are not
@@ -97,4 +103,6 @@ quarantine and the counts of every other table through:
 Commit wakes are proven by the shared runner's own tests, not by this spec.
 Cutover still needs the runbook's readiness fingerprint, a census of stored facts
 and a handback rehearsal, a check that no stream is blocked, and a timed pass over
-the largest seller's hundred listings.
+the largest seller's hundred listings while the outbound worker records outcomes
+on them. The census cannot judge an eBay listing: it stores no eBay binding or
+listing scan, so every linked one reports `provider-scope-not-current`.
