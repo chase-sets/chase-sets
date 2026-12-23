@@ -446,6 +446,8 @@ groups! {
         streams: &[];
     "fulfill-account" => chase_sets_fulfillment_account_runner,
         streams: &[];
+    "support-return" => chase_sets_fulfillment_support_return_runner,
+        streams: &[];
     "shipment-email" => chase_sets_fulfillment_shipment_email_runner,
         streams: chase_sets_fulfillment_shipment_email_runner::STREAM_PREFIXES;
     "channel-record" => chase_sets_fulfillment_channel_record_runner,

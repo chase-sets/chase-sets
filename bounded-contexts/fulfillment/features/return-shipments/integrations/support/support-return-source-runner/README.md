@@ -7,8 +7,9 @@ revision 1, checkpoint
 `fulfillment-support-return-source-projection:platform-operations:v2`), its leased
 replay-only recovery and the operator's blocked-stream retry. Its settings are
 checked against Fulfillment's worker-graph contract and `context.json`, and its
-rules against the incumbent's text. This crate has no grant, readiness, session or
-serving change.
+rules against the incumbent's text. The worker's host serves it as the group
+`support-return`, which no deployed environment lists. This crate has no grant,
+readiness or session change.
 
 The shared runner owns the sessions, lease, transaction, application ledger and
 quarantine. Each fact does what the incumbent's

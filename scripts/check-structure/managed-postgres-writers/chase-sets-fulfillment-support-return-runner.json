@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/fulfillment/features/return-shipments/integrations/support/support-return-source-runner",
+  "holds": "Binds the Fulfillment support return source projection to the shared runner, which stores a case's return sources and queues its label work.",
+  "manifest": "",
+  "consumers": {
+    "examples/fulfillment_support_return_runner_parity.rs": "",
+    "src/lib.rs": "",
+    "src/postgres.rs": "",
+    "src/tests.rs": ""
+  }
+}

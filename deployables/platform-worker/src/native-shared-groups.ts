@@ -644,6 +644,12 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "fulfillment-account-projection",
     sourceContextName: "identity",
   }),
+  // It queues return label work. The worker's label job asks the carrier.
+  "support-return": Object.freeze({
+    targetContextName: "fulfillment",
+    projectionName: "fulfillment-support-return-source-projection",
+    sourceContextName: "platform-operations",
+  }),
   "shipment-email": Object.freeze({
     targetContextName: "fulfillment",
     projectionName: "fulfillment-shipment-transactional-email-projection",
