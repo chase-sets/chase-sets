@@ -1306,6 +1306,35 @@ describeDb("TCGplayer connector sale interpretation", () => {
     expect(await observations()).toEqual([{ state: "completed" }]);
     expect((await pools.channels.query(`SELECT 1 FROM channel_recorded_sale_receipts`)).rows).toHaveLength(1);
   });
+  it.each([
+    ["after Inventory kept it", "linked to another item"],
+    ["after Inventory kept it", "no longer linked"],
+    ["before Inventory kept it", "linked to another item"],
+  ] as const)(
+    "a sale that stopped %s is finished once on its first item when its listing is %s",
+    async (stopped, change) => {
+      await seedItem("item-2");
+      await admit(order);
+      await expect(
+        runtime(async (command) => {
+          if (stopped === "after Inventory kept it") await recorder()(command);
+          throw new Error("synthetic-crash");
+        }).interpretConnection("connection-1"),
+      ).rejects.toThrow("synthetic-crash");
+      await pools.channels.query(
+        change === "linked to another item"
+          ? "UPDATE channels_listing_publication_facts SET inventory_item_id='item-2' WHERE listing_id='listing-101'"
+          : "UPDATE channels_channel_listing_links SET external_listing_id=NULL WHERE listing_id='listing-101'",
+      );
+      for (let pass = 0; pass < 2; pass++) {
+        await runtime().interpretConnection("connection-1");
+        expect(await sales()).toMatchObject([{ payload: { inventoryItemId: "item-1", requestedQuantity: 2 } }]);
+        expect(await observations()).toEqual([{ state: "completed" }]);
+        expect(await openOrderAttention()).toEqual([]);
+        expect((await pools.channels.query("SELECT 1 FROM channel_order_lines")).rows).toHaveLength(1);
+      }
+    },
+  );
   it("orders to check: an order whose sale is being recorded takes no answer until that finishes", async () => {
     const at = historyClock(2 * 3_600_000);
     await enableAutomaticSales(at(0));
@@ -2833,18 +2862,25 @@ async function seed() {
   await pools.channels.query(`INSERT INTO channels_connection_facts
     (connection_id,account_id,provider_key,environment,status,updated_at,connection_stream_version)
     VALUES ('connection-1','account-1','tcgplayer','sandbox','active',now(),2)`);
-  await pools.channels.query(`INSERT INTO channels_inventory_item_facts
+  await seedItem("item-1");
+  await link("101", "Near Mint");
+}
+async function seedItem(itemId: string) {
+  await pools.channels.query(
+    `INSERT INTO channels_inventory_item_facts
     (item_id,account_id,catalog_item_id,storage_location_id,total_quantity,updated_at,item_stream_version)
-    VALUES ('item-1','account-1','catalog-1','location-1',10,now(),1)`);
+    VALUES ($1,'account-1','catalog-1','location-1',10,now(),1)`,
+    [itemId],
+  );
   await createPostgresEventStore({ pool: pools.inventory }).appendToStream({
-    streamId: "inventory.item-item-1",
+    streamId: `inventory.item-${itemId}`,
     expectedVersion: "no_stream",
     context,
     events: [
       {
         eventType: "inventory.item.created",
         payload: {
-          itemId: "item-1",
+          itemId,
           accountId: "account-1",
           catalogItemId: "catalog-1",
           productId: "catalog-1::raw",
@@ -2859,7 +2895,6 @@ async function seed() {
       },
     ],
   });
-  await link("101", "Near Mint");
 }
 /** Links a listing by the key TCGplayer's exports give its SKU. */
 async function link(sku: string, condition: string, id = sku) {

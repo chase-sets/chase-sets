@@ -110,6 +110,10 @@ const absorptionTable = `CREATE TABLE IF NOT EXISTS channel_order_absorption (
 // order are compared with even when the recording read stopped before its own line rows.
 const saleStartedColumn =
   "ALTER TABLE channel_order_observations ADD COLUMN IF NOT EXISTS sale_started jsonb NOT NULL DEFAULT '[]'";
+// The stock item each line's sale was sent to, written with the mark above. A listing can be linked to
+// another item before a stopped attempt is finished, and Inventory may hold the sale on the first one.
+const saleTargetsColumn =
+  "ALTER TABLE channel_order_observations ADD COLUMN IF NOT EXISTS sale_targets jsonb NOT NULL DEFAULT '[]'";
 // When the paired browser last read the seller's TCGplayer orders: a page or a detail TCGplayer
 // answered, including one that no longer exists. A claim, a refusal or a failed read leaves it.
 const historyReadColumn = "ALTER TABLE channel_order_history_scans ADD COLUMN IF NOT EXISTS last_read_at timestamptz";
@@ -149,6 +153,7 @@ export const tcgplayerOrdersSchemaSql =
     ...newOrderColumns,
     attentionAnswerColumn,
     ...shippingColumns,
+    saleTargetsColumn,
   ].join(";\n") + ";";
 export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
   {
@@ -213,5 +218,10 @@ export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
     migrationId: "20261228_channels_tcgplayer_listing_sku_keys",
     description: "Read the SKU from the listing keys TCGplayer exports use, and index the links by it again.",
     statements: [decoder, "DROP INDEX CONCURRENTLY IF EXISTS channel_tcgplayer_sku_idx", concurrentSkuIndex],
+  },
+  {
+    migrationId: "20261229_channels_order_sale_targets",
+    description: "Keep which stock item each order line's sale was sent to, so a stopped attempt can be finished.",
+    statements: ["SET LOCAL lock_timeout = '5s'", saleTargetsColumn],
   },
 ];
