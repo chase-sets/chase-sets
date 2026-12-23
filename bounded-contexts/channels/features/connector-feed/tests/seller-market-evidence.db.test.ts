@@ -615,6 +615,10 @@ describeDb("seller market evidence admission", () => {
     await stock("cat_both", 202, [2021, 2023]);
     await listed("same", "cat_both", 2021);
     await listed("extra", "cat_both", 2022);
+    // Sold out and delisted, then back in stock: still this card's SKU.
+    await h.db.query(
+      "UPDATE channels_channel_listing_links SET last_desired_intent='delist',publish_state='delisted' WHERE listing_id='played'",
+    );
     expect(await coverage()).toMatchObject({ total: 2, notChecked: 2, unmatched: 0 });
     const { request } = (await claim("granted")).work!;
     expect(request.products).toEqual([
