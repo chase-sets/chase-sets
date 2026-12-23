@@ -357,7 +357,7 @@ const magicSealedPromotionCommandPlan = {
     },
     {
       commandName: "AssignCatalogItemToCategory",
-      inputs: { categoryKey: constantExpression("magic-booster-packs", "catalog-truth", ["promotion-command"]) },
+      inputs: { categoryKey: constantExpression("magic-sealed-products", "catalog-truth", ["promotion-command"]) },
     },
     {
       commandName: "LinkExternalCatalogItemReference",

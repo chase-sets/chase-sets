@@ -23,6 +23,12 @@ export type ProjectionBinding = Readonly<{
   order: number;
   eventTypes: readonly string[];
   /**
+   * The bound events the incumbent subscribes to but has no handler for: it reads
+   * past them without claiming them, and so must the host. Absent when it handles
+   * every bound event.
+   */
+  unhandledEventTypes?: readonly string[];
+  /**
    * The most cascade refreshes one pass may commit without moving the checkpoint
    * (the group's `projectionCascadeChunkSize`). Absent for a group that does not
    * cascade.
@@ -208,11 +214,15 @@ export function createProjectionDispatch(
   const pool = group.targetPool ?? refuse();
   const subscription = group.subscriptionRunners[0] ?? refuse();
   const handlerKind = binding.handlerKind ?? "projection";
-  const handlers = binding.eventTypes.map((type) => subscription.handlers?.[type]);
-  const sameEvents = (actual: readonly string[] | undefined) =>
-    actual?.length === binding.eventTypes.length &&
+  const unhandled = binding.unhandledEventTypes ?? [];
+  if (new Set(unhandled).size !== unhandled.length || !unhandled.every((type) => binding.eventTypes.includes(type)))
+    refuse();
+  const handled = binding.eventTypes.filter((type) => !unhandled.includes(type));
+  const handlers = handled.map((type) => subscription.handlers?.[type]);
+  const sameEvents = (expected: readonly string[], actual: readonly string[] | undefined) =>
+    actual?.length === expected.length &&
     new Set(actual).size === actual.length &&
-    binding.eventTypes.every((type) => actual.includes(type));
+    expected.every((type) => actual.includes(type));
   const samePrefixes = (actual: readonly string[] | undefined) =>
     (actual ?? []).length === (binding.streamPrefixes ?? []).length &&
     (actual ?? []).every((prefix, i) => prefix === binding.streamPrefixes?.[i]);
@@ -240,13 +250,13 @@ export function createProjectionDispatch(
       !samePrefixes(subscription.streamPrefixes) ||
       (subscription.inlineApply === true) !== (binding.inlineApply === true) ||
       !binding.eventTypes.length ||
-      !sameEvents(subscription.eventTypes) ||
+      !sameEvents(binding.eventTypes, subscription.eventTypes) ||
       // A group only the host applies carries no handlers; otherwise the incumbent's
-      // handlers must cover exactly the bound events and stay the ones bound.
+      // handlers must cover exactly the bound events it handles and stay the ones bound.
       (subscription.nativeHost === true
         ? Object.keys(subscription.handlers ?? {}).length > 0
-        : !sameEvents(Object.keys(subscription.handlers ?? {})) ||
-          !binding.eventTypes.every(
+        : !sameEvents(handled, Object.keys(subscription.handlers ?? {})) ||
+          !handled.every(
             (type, i) => typeof handlers[i] === "function" && subscription.handlers?.[type] === handlers[i],
           ))
     )

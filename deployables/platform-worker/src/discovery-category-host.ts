@@ -27,6 +27,7 @@ import {
   sharedGroupIndexingVariable,
   sharedGroupAppends,
   sharedGroupAppliesInline,
+  sharedGroupUnhandledEventTypes,
   sharedGroupCreatesZeroTaxOrders,
   sharedGroupReacts,
   sharedGroupReadsIndexing,
@@ -209,6 +210,7 @@ export function sharedGroupBinding(
   const reacts = sharedGroupReacts(name);
   const further = sharedGroupFurtherContexts(name);
   const inline = sharedGroupAppliesInline(name);
+  const unhandled = sharedGroupUnhandledEventTypes(name);
   const found = projectionGroups.filter(
     (group) =>
       group.targetContextName === registered.targetContextName && group.projectionName === registered.projectionName,
@@ -241,6 +243,7 @@ export function sharedGroupBinding(
     order: subscription.order,
     ...(cascadeBudget === undefined ? {} : { cascadeBudget }),
     eventTypes: Object.freeze([...subscription.eventTypes]),
+    ...(unhandled.length ? { unhandledEventTypes: unhandled } : {}),
     ...(subscription.streamPrefixes ? { streamPrefixes: Object.freeze([...subscription.streamPrefixes]) } : {}),
     ...(reacts ? { handlerKind: "reaction" as const } : {}),
     ...(inline ? { inlineApply: true as const } : {}),

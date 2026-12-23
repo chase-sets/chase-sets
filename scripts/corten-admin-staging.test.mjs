@@ -53,7 +53,8 @@ describe("Corten admin staging deployment", () => {
       // Promotion verifies registry manifests without starting a builder.
       // Then for giving the worker production's tax-provider requirement (#13447).
       // Then for resolving the release record's metadata in one script shared with staging.
-      "deploy-production": "daf9f1514263c3e062a5d49a42695c4ad7907ce8321f01b804d37d58a5c5214a",
+      // Then for checking its configuration through one tested script shared with preview and staging.
+      "deploy-production": "cd752e7ff715150e46f5bb6e471727eb6dbd921995b1bbbc538d0a0d86729b43",
       "notify-production-deploy-incident": "5dc71a8ede89c4398c474610a6649d85999bc9318febeef75fd77630035c40b7",
       "notify-production-rollback-incident": "1e0678d269ac8786b26137cfe55aff92a8b044ba54346b8fba9ca4658a599616",
     };

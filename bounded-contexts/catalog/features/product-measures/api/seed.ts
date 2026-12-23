@@ -29,7 +29,7 @@ const sealedGames = [
     name: "Magic",
     blueprintId: blueprints.magicSealedProduct,
     formFieldId: fields.cardVariant,
-    // Imports put every Magic sealed product in Booster Packs, so that Category says nothing about size.
+    // Earlier imports put every Magic sealed product in Booster Packs, so that Category says nothing about size.
     packCategoryId: null,
     boxCategoryId: categories.magicBoosterBoxes,
   },
