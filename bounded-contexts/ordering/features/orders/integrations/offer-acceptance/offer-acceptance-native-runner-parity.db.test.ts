@@ -897,7 +897,9 @@ it.skipIf(!config)(
         await drainWakes();
         note("w", await probe({ wakes: true }));
         const unplaced = (list: unknown[]) =>
-          JSON.parse(JSON.stringify(list, (name, value: unknown) => (/position/iu.test(name) ? "at" : value))) as unknown[];
+          JSON.parse(
+            JSON.stringify(list, (name, value: unknown) => (/position/iu.test(name) ? "at" : value)),
+          ) as unknown[];
         const nativeWakes = unplaced(await drainWakes());
         await ts();
         expect(nativeWakes).toEqual(unplaced(await drainWakes()));
@@ -1024,7 +1026,14 @@ it.skipIf(!config)(
         await accepted(offer("b8", tight));
         await drained("b");
         note("b-blocked", JSON.stringify(await blocked()));
-        expect((await ordered()).map(([source]) => source)).toEqual(["off_b1", "off_b2", "off_b3", "off_b4", "off_b5", "off_b7"]);
+        expect((await ordered()).map(([source]) => source)).toEqual([
+          "off_b1",
+          "off_b2",
+          "off_b3",
+          "off_b4",
+          "off_b5",
+          "off_b7",
+        ]);
         console.info("b: purchase limits and seller Order Capacity");
 
         // The ledger write after the appends fails: the row, the orders, the
@@ -1106,7 +1115,10 @@ it.skipIf(!config)(
         await accepted(offer("e_ok", { quantityRequested: 50 }));
         await drained("e");
         const refused = (await blocked()).filter(([id]) => String(id).startsWith("off_e_"));
-        note("e-refused", JSON.stringify(refused.map(([id, deferred]) => `${String(id).slice(6)}:${String(deferred)}`)));
+        note(
+          "e-refused",
+          JSON.stringify(refused.map(([id, deferred]) => `${String(id).slice(6)}:${String(deferred)}`)),
+        );
         expect((await ordered()).map(([source]) => source)).toEqual(["off_e_ok"]);
         await retried("e-still", "e_sold_out");
         await both("UPDATE ordering_inventory_item_inputs SET total_quantity=1 WHERE item_id='itm_e_sold_out'");
@@ -1186,7 +1198,7 @@ it.skipIf(!config)(
             id,
             {
               seller_account_id: sellerId,
-              item_title: pick(["Card", " Card ", "Pokémon \"Card\"", "カード"]),
+              item_title: pick(["Card", " Card ", 'Pokémon "Card"', "カード"]),
               item_subtitle: pick([null, "Base", " "]),
               product_summary: pick([null, "Holo / NM"]),
               shipping_allowance_percentage_bps: pick([0, 500, 1_250, 10_000]),
@@ -1252,7 +1264,10 @@ it.skipIf(!config)(
         note("f-orders", String(many.length));
         note("f-refused", String((await blocked()).length - already));
         note("f-batched", String(many.filter((order) => order.sourceReferenceId.startsWith("bat_f")).length));
-        note("f-postage", JSON.stringify([...new Set(many.map((order) => order.shippingBaseAmount))].sort().slice(0, 6)));
+        note(
+          "f-postage",
+          JSON.stringify([...new Set(many.map((order) => order.shippingBaseAmount))].sort().slice(0, 6)),
+        );
         expect(JSON.stringify(many)).toContain("policy-current");
         console.info("f: generated offers under stored policies");
 
