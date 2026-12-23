@@ -144,10 +144,10 @@ test("restart-probe rejects a busy fixed port and non-loopback builds without ou
     await expect(startHoldServer()).rejects.toMatchObject({ code: "EADDRINUSE" });
     for (const host of [
       "https://www.tcgplayer.com",
-      "http://localhost:46173",
-      "http://127.0.0.1:46174",
-      "http://127.0.0.1:46173.evil.invalid",
-      "http://192.0.2.1:46173",
+      "http://localhost:26173",
+      "http://127.0.0.1:26174",
+      "http://127.0.0.1:26173.evil.invalid",
+      "http://192.0.2.1:26173",
     ]) {
       for (const surface of ["registry", "permissions"] as const) {
         const destination = resolve(root, `rejected-${surface}`);
