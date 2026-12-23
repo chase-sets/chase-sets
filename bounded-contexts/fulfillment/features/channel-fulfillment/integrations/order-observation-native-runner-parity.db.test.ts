@@ -285,24 +285,20 @@ async function checkpoint(db: PgQueryable) {
   );
   return rows[0];
 }
-// Every column of the target's events but the ids and times, which are the
-// appender's own: an id must have the store's shape and an event one time.
+// Every column of the target's events, in the order of their positions, but the
+// ids, times and positions, which are the appender's own: an id must have the
+// store's shape and an event one time. A rolled back page spends positions, and
+// the incumbent's pages hold more facts.
 async function events(db: PgQueryable) {
   return (
     await db.query<{ stream_id: string; event_type: string; payload: string; trace_id: string | null }>(
-      `SELECT global_position,stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,
+      `SELECT stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,
         payload::text AS payload,metadata::text AS metadata,performed_by_user_id,for_account_id,trace_id,span_id,
         parent_span_id,trace_state,event_id ~ '^evt_[0-9A-HJKMNP-TV-Z]{26}$' AS minted,occurred_at=recorded_at AS one_time,
         recorded_at BETWEEN now()-interval '10 minutes' AND now()+interval '1 minute' AS recent
         FROM event_store_events ORDER BY global_position`,
     )
   ).rows;
-}
-// A rolled back append spends positions. The next one then follows the last event.
-async function reposition(db: PgQueryable) {
-  await db.query(
-    "SELECT setval('event_store_events_global_position_seq',(SELECT max(global_position) FROM event_store_events))",
-  );
 }
 async function heads(db: PgQueryable) {
   return (
@@ -940,8 +936,6 @@ it.skipIf(!config)(
         await native.query(
           "DROP TRIGGER refuse_completion ON event_subscription_applications; DROP FUNCTION refuse_completion()",
         );
-        // The refused append spent a position, which the incumbent did not.
-        await reposition(native);
         note("j-again", await probe());
         await ts();
         await parity();
@@ -951,12 +945,10 @@ it.skipIf(!config)(
         // nothing. The acceptance ahead of it in its page is applied.
         const stalls = async (label: string, native_: ProbeInput = {}) => {
           note(label, await probe(native_));
-          await reposition(native);
           let refused = "applied";
           await ts().catch(() => {
             refused = "stalled";
           });
-          await reposition(inc);
           note(label + "-incumbent", refused);
           await parity();
         };
@@ -991,7 +983,6 @@ it.skipIf(!config)(
         await stalls("s-policy");
         await noPolicy();
         note("s-unbound", await probe({ unbound: true }));
-        await reposition(native);
         // A context that does not answer is given up on, not waited for.
         const locked = await inventory.connect();
         try {
@@ -1001,7 +992,6 @@ it.skipIf(!config)(
           await locked.query("ROLLBACK");
           locked.release();
         }
-        await reposition(native);
         await parity();
         note("s-mended", await probe());
         await ts();
