@@ -79,7 +79,7 @@ const commonNormalizedFields = {
     ["normalized-observation"],
   ),
   cardVariantLabel: scryfallCoalesceExpression(
-    [scryfallPathSelector("finish.label", false), { kind: "constant", value: magicNonfoilLabel }],
+    [scryfallPathSelector("finish.variant", false), { kind: "constant", value: magicNonfoilLabel }],
     "catalog-truth",
     ["normalized-observation"],
   ),

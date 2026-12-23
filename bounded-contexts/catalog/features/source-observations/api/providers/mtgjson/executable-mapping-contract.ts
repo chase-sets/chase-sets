@@ -201,7 +201,7 @@ function mtgjsonCardNormalizedObservation(): CatalogProviderExecutableMappingCon
         ["normalized-observation"],
       ),
       cardVariantLabel: mtgjsonCoalesceExpression(
-        [mtgjsonPathSelector("finish.label", false), { kind: "constant", value: magicNonfoilLabel }],
+        [mtgjsonPathSelector("finish.variant", false), { kind: "constant", value: magicNonfoilLabel }],
         "catalog-truth",
         ["normalized-observation"],
       ),

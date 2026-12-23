@@ -609,7 +609,7 @@ function cardVariantLabel({ normalized, revision }: ItemAuthor): string | undefi
     finish?: MagicCardFinish;
     card?: { finishes?: readonly string[] };
   } | null;
-  return (payload?.finish ?? magicCardFinishes(payload?.card?.finishes)[0])?.label ?? magicNonfoilLabel;
+  return (payload?.finish ?? magicCardFinishes(payload?.card?.finishes)[0])?.variant ?? magicNonfoilLabel;
 }
 
 /** A Lorcana profile's own `cardVariant` field is the card type. */

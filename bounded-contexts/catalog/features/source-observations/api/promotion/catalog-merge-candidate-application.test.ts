@@ -1881,10 +1881,10 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
   };
   it.each([
     ["a nonfoil", { card: { finishes: ["nonfoil", "foil"] } }, "Nonfoil"],
-    ["a foil", { card: { finishes: ["nonfoil", "foil"] }, finish: { key: "foil", label: "Foil" } }, "Foil"],
+    ["a foil", { card: { finishes: ["nonfoil", "foil"] }, finish: { key: "foil", variant: "Foil" } }, "Foil"],
     [
       "an etched foil",
-      { card: { finishes: ["etched"] }, finish: { key: "etched", label: "Etched Foil" } },
+      { card: { finishes: ["etched"] }, finish: { key: "etched", variant: "Etched Foil" } },
       "Etched Foil",
     ],
     ["a foil-only card recorded before finishes were split", { card: { finishes: ["foil"] } }, "Foil"],
