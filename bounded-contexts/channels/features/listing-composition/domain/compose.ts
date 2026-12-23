@@ -172,10 +172,15 @@ function lastPublishedOffer(
       price: { amountMinor: link.lastPushedPriceAmountMinor, currency: link.lastPushedPriceCurrency },
       quantity: link.lastPushedQuantity,
     };
-  // A listing the seller already had on eBay was never published from here. Once its stock sells
-  // somewhere else it still has to stop selling; any other reason leaves it as the seller had it.
-  return providerKey === "ebay" && reasons.includes("sold-out")
-    ? { price: price ?? { amountMinor: 0, currency: "USD" }, quantity: 0 }
+  // A listing the seller already had on the channel was never published from here. Once its stock
+  // sells somewhere else it still has to stop selling; any other reason leaves it as the seller had it.
+  if (!reasons.includes("sold-out")) return null;
+  if (providerKey === "ebay") return { price: price ?? { amountMinor: 0, currency: "USD" }, quantity: 0 };
+  // TCGplayer's upload names a price even when it empties a row. The seller keeps listings they left out.
+  return providerKey === "tcgplayer" &&
+    price &&
+    !reasons.some((reason) => reason === "listing-excluded" || reason === "category-not-allowed")
+    ? { price, quantity: 0 }
     : null;
 }
 
@@ -195,11 +200,13 @@ function collectConfigurationReasons(
   if (input.listing.kind === "present" && input.listing.offer.publishableQuantity.kind === "unavailable") {
     reasons.push("inventory-facts-unavailable");
   }
-  if (input.profile.kind === "registered" && input.profile.profile.requiresProviderProductReference) {
+  // A listing the channel already has names its own item there, so Catalog need not know it.
+  const linked = input.link.kind === "existing" && input.link.state.externalListingId !== null;
+  if (!linked && input.profile.kind === "registered" && input.profile.profile.requiresProviderProductReference) {
     if (input.providerProductReference.kind === "unlinked") reasons.push("provider-product-reference-unlinked");
     if (input.providerProductReference.kind === "ambiguous") reasons.push("provider-product-reference-ambiguous");
   }
-  if (input.profile.kind === "registered" && input.profile.profile.requiresProviderCatalogItemReference) {
+  if (!linked && input.profile.kind === "registered" && input.profile.profile.requiresProviderCatalogItemReference) {
     if (input.providerCatalogItemReference.kind === "unlinked")
       reasons.push("provider-catalog-item-reference-unlinked");
     if (input.providerCatalogItemReference.kind === "ambiguous")

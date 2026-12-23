@@ -454,10 +454,7 @@ CREATE TABLE IF NOT EXISTS catalog_merge_candidates (
   CONSTRAINT catalog_merge_candidates_status_check
     CHECK (status IN ('ready', 'has-conflicts', 'stale', 'deferred', 'rejected', 'promoted')),
   CONSTRAINT catalog_merge_candidates_promotion_intent_check
-    CHECK (promotion_intent IN ('create-catalog-item', 'update-catalog-item', 'link-existing-catalog-item')),
-  CONSTRAINT catalog_merge_candidates_scope_record_fk
-    FOREIGN KEY (scope_record_id)
-    REFERENCES catalog_scope_records (scope_record_id)
+    CHECK (promotion_intent IN ('create-catalog-item', 'update-catalog-item', 'link-existing-catalog-item'))
 );
 
 ALTER TABLE catalog_merge_candidates
@@ -905,6 +902,16 @@ END $$;`,
       "SET LOCAL lock_timeout = '5s';",
       catalogMergeCandidateApplicationColumnsSql,
       catalogMergeCandidateApplicationBackfillSql,
+    ],
+  },
+  {
+    // The two migrations of July 2026 that add this key run before this one, also on a fresh database.
+    migrationId: "20261223_catalog_merge_candidate_scope_record_key",
+    description:
+      "Drop the Merge Candidates' foreign key to Scope Records, which another projection group writes, so each group can rebuild its own table.",
+    statements: [
+      "SET LOCAL lock_timeout = '5s';",
+      "ALTER TABLE catalog_merge_candidates DROP CONSTRAINT IF EXISTS catalog_merge_candidates_scope_record_fk;",
     ],
   },
 ];

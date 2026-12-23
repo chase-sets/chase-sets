@@ -643,6 +643,23 @@ describe("resolveCatalogProviderDuplicatePrevention", () => {
       [{ fieldId: "field_set", value: { referenceId: "ref_expansion_swsh1" } }],
     ]);
   });
+
+  it("looks for a Magic sealed product under the Set promotion already resolved", async () => {
+    const db = duplicatePreventionDb({ deterministicCatalogItemIds: ["cat_magic_booster_pack"] });
+    await resolveCatalogProviderDuplicatePrevention({
+      db,
+      profile: tcgplayerMtgSealedProductProviderProfile,
+      providerKey: "tcgplayer",
+      externalKey: "96601",
+      normalized: magicSealedProductObservation({ externalProductReferences: [] }),
+      catalog: catalogMapping(),
+      resolvedReference: { typeKey: "set", referenceRecordId: "ref_scope_set" as ReferenceRecordId },
+    });
+
+    expect(fieldContainmentOperands(db, "item.status NOT IN")).toContainEqual([
+      { fieldId: "field_set", value: { referenceId: "ref_scope_set" } },
+    ]);
+  });
 });
 
 /** Parsed `item.field_values @>` operands of the first recorded query containing `marker`. */

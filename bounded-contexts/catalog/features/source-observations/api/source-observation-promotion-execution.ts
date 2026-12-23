@@ -91,7 +91,6 @@ export async function createCatalogDraftFromObservation(input: {
   providerProfile: CatalogProviderIntegrationProfile;
   providerProfileVersion: CatalogProviderIntegrationProfileVersionRecord;
   catalogMapping: CatalogProviderPromotionResolvedCatalogMapping;
-  sourceUpdatedAt: string | null;
   observedAt: string;
   productAssetSource?: RepresentativeCatalogProductAssetSource | null;
   context: EventStoreContext;
@@ -183,7 +182,6 @@ export async function refreshCatalogItemFromObservation(input: {
   providerProfile: CatalogProviderIntegrationProfile;
   providerProfileVersion: CatalogProviderIntegrationProfileVersionRecord;
   catalogMapping: CatalogProviderPromotionResolvedCatalogMapping;
-  sourceUpdatedAt: string | null;
   observedAt: string;
   productAssetSource?: RepresentativeCatalogProductAssetSource | null;
   context: EventStoreContext;
@@ -594,7 +592,6 @@ async function storePromotionProductAssetSet(input: {
   normalized: CatalogItemPromotableSourceObservationNormalized | SourceObservationYugiohCardPrintNormalized;
   providerKey: string;
   providerProfile: CatalogProviderIntegrationProfile;
-  sourceUpdatedAt: string | null;
   observedAt: string;
   productAssetSource?: RepresentativeCatalogProductAssetSource | null;
   currentProductAssetSets?: readonly ProductAssetSet[];
@@ -636,8 +633,6 @@ async function storePromotionProductAssetSet(input: {
     const evidence = extractApprovedLorcanaImageEvidence({
       providerKey: input.providerKey,
       imageUrls: input.normalized.imageUrls,
-      sourceUpdatedAt: input.sourceUpdatedAt,
-      observedAt: input.observedAt,
     });
     if (evidence.status !== "current") {
       return null;
@@ -646,7 +641,6 @@ async function storePromotionProductAssetSet(input: {
     return normalizeLorcanaImageAsset({
       providerKey: input.providerKey,
       imageUrls: evidence.imageUrls,
-      sourceUpdatedAt: input.sourceUpdatedAt,
       observedAt: input.observedAt,
       storageBaseKey: catalogItemAssetObjectBaseKey(input.catalogItemId),
       fetcher: globalThis.fetch,

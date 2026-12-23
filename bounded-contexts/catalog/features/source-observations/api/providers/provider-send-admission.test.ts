@@ -199,7 +199,6 @@ describe("Catalog provider-send admission", () => {
             imageUrls: ["https://synthetic.invalid/card.webp"],
             storageBaseKey: "synthetic",
             observedAt: "2026-10-02T00:00:00.000Z",
-            sourceUpdatedAt: "2026-10-02T00:00:00.000Z",
             fetcher: transport,
             assetStorage,
           }),
