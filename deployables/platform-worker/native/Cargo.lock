@@ -1138,7 +1138,6 @@ dependencies = [
  "base64",
  "chase-sets-fulfillment-channel-record-runner",
  "chase-sets-projection-runner",
- "ryu-js",
  "serde_json",
  "sha2 0.11.3",
  "tokio",
