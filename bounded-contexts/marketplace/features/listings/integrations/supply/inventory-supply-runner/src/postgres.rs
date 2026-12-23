@@ -385,18 +385,22 @@ async fn recovery(handler: &Handler<'_>, held: &Held) -> Result<Recovers, Error>
         None => (0, Vec::new()),
     };
     let (policy, document) = current(handler, at).await?;
+    let options = listing.options().map_err(stopped)?;
     let facts = Facts {
         catalog_item: &catalog_item,
         product: &product,
         blueprint: blueprint.as_deref(),
         categories: &categories,
-        options: &listing.options().map_err(stopped)?,
+        options: options.as_deref(),
         graded: listing.graded(),
         price,
         reviews,
         badges: &badges,
     };
     let snapshot = policy.snapshot(&document, &facts, &now).map_err(stopped)?;
+    let Some(snapshot) = snapshot else {
+        return Ok(Recovers::Waits("publication-unavailable"));
+    };
     let photos = readiness::photos(history).map_err(stopped)?;
     if !readiness::ready(&snapshot.requirements, &photos, reviews, &badges, at).map_err(stopped)? {
         return Ok(Recovers::Waits("evidence-incomplete"));

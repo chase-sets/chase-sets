@@ -261,13 +261,15 @@ impl Listing {
         self.graded != Graded::Card { certified: false }
     }
 
-    /// Each selected Dimension and Option.
-    pub fn options(&self) -> Result<Vec<(&str, &str)>, Stop> {
-        let options = stalled(self.options.as_array())?;
-        options
-            .iter()
-            .map(|option| stalled(selected(option)))
-            .collect()
+    /// Each selected Dimension and Option, or `None` for a listing created
+    /// before listings recorded them as `selectedOptions`.
+    pub fn options(&self) -> Result<Option<Vec<(&str, &str)>>, Stop> {
+        if self.options.is_null() {
+            return Ok(None);
+        }
+        let options = stalled(self.options.as_array())?.iter();
+        let options: Result<_, _> = options.map(|option| stalled(selected(option))).collect();
+        options.map(Some)
     }
 }
 

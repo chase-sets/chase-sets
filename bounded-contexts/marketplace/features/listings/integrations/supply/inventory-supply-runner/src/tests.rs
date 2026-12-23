@@ -1,6 +1,6 @@
 use super::*;
 use crate::listing::{Listing, Status};
-use crate::policy::{Document, Facts, Policy};
+use crate::policy::{Document, Facts, Policy, Snapshot};
 use serde_json::json;
 
 const AT: &str = "2026-12-01T00:00:00.000Z";
@@ -342,7 +342,9 @@ fn a_listing_reads_what_a_publication_needs() {
     assert!(listed(card, vec![number]).certified());
 
     let options = json!({ "selectedOptions": [{ "dimensionId": "d", "optionId": "o" }] });
-    assert_eq!(listed(options, vec![]).options(), Ok(vec![("d", "o")]));
+    assert_eq!(listed(options, vec![]).options(), Ok(Some(vec![("d", "o")])));
+    let older = listed(json!({ "selectedOptions": null }), vec![]);
+    assert_eq!(older.options(), Ok(None));
     let odd = listed(json!({ "selectedOptions": [{}] }), vec![]);
     assert_eq!(odd.options(), Err(Stop::Stall));
 }
@@ -431,7 +433,7 @@ fn facts<'a>() -> Facts<'a> {
         product: "cat_1::",
         blueprint: None,
         categories: &[],
-        options: &[],
+        options: Some(&[]),
         graded: false,
         price: "10.00",
         reviews: 0,
@@ -439,8 +441,13 @@ fn facts<'a>() -> Facts<'a> {
     }
 }
 
+fn asked(policy: &Policy, facts: &Facts<'_>) -> Snapshot {
+    let snapshot = policy.snapshot(&Document::default(), facts, AT);
+    snapshot.unwrap().unwrap()
+}
+
 fn matched(policy: &Policy, facts: &Facts<'_>) -> Value {
-    let snapshot = policy.snapshot(&Document::default(), facts, AT).unwrap();
+    let snapshot = asked(policy, facts);
     snapshot.stored["matchedRuleIds"].clone()
 }
 
@@ -464,7 +471,7 @@ fn the_launch_policy_asks_for_what_a_listing_is() {
     assert_eq!(is(|f| f.price = "250.0"), json!(["high-dollar-evidence"]));
     assert_eq!(is(|f| f.price = "a lot"), json!([]));
     let mint = Facts {
-        options: &mint,
+        options: Some(&mint),
         ..facts()
     };
     assert_eq!(matched(&policy, &mint), json!(["condition-mint"]));
@@ -478,7 +485,7 @@ fn the_launch_policy_asks_for_what_a_listing_is() {
         id: Some("pol_1".into()),
         version: Some(3),
     };
-    let snapshot = policy.snapshot(&document, &graded, AT).unwrap();
+    let snapshot = policy.snapshot(&document, &graded, AT).unwrap().unwrap();
     let slots: Vec<&str> = snapshot
         .requirements
         .required_slots
@@ -502,7 +509,7 @@ fn the_launch_policy_asks_for_what_a_listing_is() {
     // The hash does not cover when it was evaluated.
     let later = policy.snapshot(&document, &graded, "2027-01-01T00:00:00.000Z");
     assert_eq!(
-        later.unwrap().stored["requirementHash"],
+        later.unwrap().unwrap().stored["requirementHash"],
         stored["requirementHash"]
     );
 }
@@ -544,13 +551,38 @@ fn slot(extra: Value) -> Value {
 }
 
 #[test]
+fn options_a_listing_never_recorded_stop_only_a_rule_that_reads_them() {
+    let older = Facts {
+        options: None,
+        ..facts()
+    };
+    let stops = |selector: Value| {
+        let policy = policy(json!([{ "selector": selector }])).unwrap();
+        let snapshot = policy.snapshot(&Document::default(), &older, AT);
+        snapshot.unwrap().is_none()
+    };
+    let options = json!([{ "dimensionId": "d", "optionId": "o" }]);
+    assert!(stops(json!({ "options": options.clone() })));
+    assert!(stops(
+        json!({ "options": options.clone(), "gradedItem": true })
+    ));
+    assert!(!stops(
+        json!({ "options": options, "productIds": ["cat_2::"] })
+    ));
+    assert!(!stops(json!({ "gradedItem": true })));
+    // The policy the incumbent is compiled with asks about condition.
+    let launched = launch().snapshot(&Document::default(), &older, AT);
+    assert!(launched.unwrap().is_none());
+}
+
+#[test]
 fn each_part_of_a_selector_must_match() {
     let categories = ["cat_a".to_owned(), "cat_b".to_owned()];
     let badges = ["trusted-seller".to_owned()];
     let facts = Facts {
         blueprint: Some("bp_1"),
         categories: &categories,
-        options: &[("d", "o"), ("e", "p")],
+        options: Some(&[("d", "o"), ("e", "p")]),
         reviews: 5,
         badges: &badges,
         ..facts()
@@ -613,7 +645,7 @@ fn rules_that_share_a_slot_ask_for_the_stricter() {
             slot(json!({ "maximumAgeHours": 24 }))] } },
     ]))
     .unwrap();
-    let snapshot = policy.snapshot(&Document::default(), &facts(), AT).unwrap();
+    let snapshot = asked(&policy, &facts());
     let requirements = &snapshot.stored["requirements"];
     assert_eq!(
         requirements["requiredSlots"],
@@ -665,7 +697,7 @@ fn proves(slots: Value, history: &[Fact], reviews: i64) -> bool {
     let trust = if reviews < 0 { json!(null) } else { trust };
     let outcome = json!({ "requiredSlots": slots, "sellerTrust": trust });
     let policy = policy(json!([{ "outcome": outcome }])).unwrap();
-    let snapshot = policy.snapshot(&Document::default(), &facts(), AT).unwrap();
+    let snapshot = asked(&policy, &facts());
     let photos = readiness::photos(history).unwrap();
     readiness::ready(&snapshot.requirements, &photos, reviews, &[], AT_MS).unwrap()
 }
@@ -738,7 +770,7 @@ fn a_photo_proves_a_slot_it_fits() {
     assert!(proves(day(), &at(""), -1));
     // One this port cannot read is not guessed at.
     let policy = policy(json!([{ "outcome": { "requiredSlots": day() } }])).unwrap();
-    let snapshot = policy.snapshot(&Document::default(), &facts(), AT).unwrap();
+    let snapshot = asked(&policy, &facts());
     let photos = readiness::photos(&at("whenever")).unwrap();
     let unread = readiness::ready(&snapshot.requirements, &photos, 0, &[], AT_MS);
     assert_eq!(unread, Err(Stop::Stall));

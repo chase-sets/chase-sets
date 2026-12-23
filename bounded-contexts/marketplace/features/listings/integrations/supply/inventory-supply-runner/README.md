@@ -38,14 +38,17 @@ incumbent's.
 
 - A payload value, stored listing or stored policy that no command writes
   stalls the group until an operator hands it back. The incumbent coerces some
-  of these and quarantines others.
+  of these and quarantines others. A listing created before listings recorded
+  `selectedOptions` does not stall: it waits as `publication-unavailable` when a
+  rule reads its options, as it does on the incumbent.
 - The incumbent reads the policy through a cache of its own. This port reads it
   on every recovery, so a policy that was just activated applies at once.
 - The listing's stream is appended to before the item's capacity stream. The
   positions of one change therefore differ, and nothing reads them against each
   other. Two writers of the same streams can still deadlock when one fact
-  changes several listings; PostgreSQL ends one of them, and the page is
-  applied again.
+  changes several listings. PostgreSQL ends one of them: the page is applied
+  again, or the seller's command meets the conflict its store already reports
+  for a moved stream.
 - A stream that moves between the read and the append is transient: the page
   rolls back and nothing is quarantined.
 - A database failure while a listing recovers is transient. The incumbent

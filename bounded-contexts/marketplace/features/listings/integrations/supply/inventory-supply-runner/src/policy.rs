@@ -138,7 +138,8 @@ pub struct Facts<'a> {
     pub product: &'a str,
     pub blueprint: Option<&'a str>,
     pub categories: &'a [String],
-    pub options: &'a [(&'a str, &'a str)],
+    /// `None` for a listing that never recorded them.
+    pub options: Option<&'a [(&'a str, &'a str)]>,
     pub graded: bool,
     pub price: &'a str,
     pub reviews: i64,
@@ -253,13 +254,18 @@ impl Policy {
     }
 
     /// `resolveListingEvidenceRequirements`: what the rules that match ask for
-    /// together, at `now`.
+    /// together, at `now`. `None` where the incumbent throws: a rule reads
+    /// options the listing never recorded.
     pub fn snapshot(
         &self,
         document: &Document,
         facts: &Facts<'_>,
         now: &str,
-    ) -> Result<Snapshot, Stop> {
+    ) -> Result<Option<Snapshot>, Stop> {
+        let reads = |rule: &Rule| !rule.selector.options.is_empty() && rule.selector.names(facts);
+        if facts.options.is_none() && self.rules.iter().any(reads) {
+            return Ok(None);
+        }
         let price = cents(facts.price);
         let matched: Vec<&Rule> = self
             .rules
@@ -317,10 +323,10 @@ impl Policy {
         });
         stored["requirementHash"] = hash(&stored)?.into();
         stored["evaluatedAt"] = now.into();
-        Ok(Snapshot {
+        Ok(Some(Snapshot {
             requirements,
             stored,
-        })
+        }))
     }
 }
 
@@ -350,28 +356,35 @@ impl Rule {
     }
 }
 
+fn shares(wanted: &[String], held: &[String]) -> bool {
+    wanted.is_empty() || wanted.iter().any(|id| held.contains(id))
+}
+
 impl Selector {
-    /// `listingEvidenceRuleMatches`.
-    fn matches(&self, facts: &Facts<'_>, price: u64) -> bool {
+    /// What the incumbent checks before it reads the listing's options.
+    fn names(&self, facts: &Facts<'_>) -> bool {
         let named = |ids: &[String], id: Option<&str>| {
             ids.is_empty() || id.is_some_and(|id| ids.iter().any(|known| known == id))
         };
-        let shares = |wanted: &[String], held: &[String]| {
-            wanted.is_empty() || wanted.iter().any(|id| held.contains(id))
-        };
+        named(&self.catalog_item_ids, Some(facts.catalog_item))
+            && named(&self.product_ids, Some(facts.product))
+            && named(&self.blueprint_ids, facts.blueprint)
+            && shares(&self.category_ids, facts.categories)
+    }
+
+    /// `listingEvidenceRuleMatches`.
+    fn matches(&self, facts: &Facts<'_>, price: u64) -> bool {
         let bound = |amount: fn(&Band) -> &Option<String>| {
             self.price_band
                 .as_ref()
                 .and_then(|band| amount(band).as_deref())
                 .and_then(cents)
         };
-        named(&self.catalog_item_ids, Some(facts.catalog_item))
-            && named(&self.product_ids, Some(facts.product))
-            && named(&self.blueprint_ids, facts.blueprint)
-            && shares(&self.category_ids, facts.categories)
+        let selected = facts.options.unwrap_or_default();
+        self.names(facts)
             && self.options.iter().all(|wanted| {
                 let wanted = (wanted.dimension_id.as_str(), wanted.option_id.as_str());
-                facts.options.contains(&wanted)
+                selected.contains(&wanted)
             })
             && self.graded_item.is_none_or(|graded| graded == facts.graded)
             && bound(|band| &band.minimum_amount).is_none_or(|least| price >= least)
