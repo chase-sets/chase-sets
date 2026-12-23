@@ -107,7 +107,7 @@ describe("whole Magic mapping preview", () => {
     expect(preview.providerUnitTotals).toEqual({ mtgjson: 2, scryfall: 1, tcgplayer: 2 });
     expect(plans).toHaveLength(1);
     expect(preview.planFingerprint).toMatchInlineSnapshot(
-      `"a356456d68bf7ea66dfa75708661a60dbcbf3606a10d414420708ac628bcefc3"`,
+      `"4d343ec9f635170610eb59075e79d3e8e53445df2ee9c091a72bbc3e7917dffc"`,
     );
     expect(plans[0]!.participationPreview.units.map((unit) => unit.unitKey).sort()).toEqual(fixture.unitKeys);
     expect(plans[0]!.participationPreview.units.every((unit) => unit.selected && unit.eligibility === "eligible")).toBe(

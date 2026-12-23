@@ -645,6 +645,8 @@ describeDb("seller market evidence admission", () => {
     expect((await ingest(evidenceSubmission(second.request))).status).toBe(202);
     expect(await coverage()).toMatchObject({ total: 2, fresh: 2, notChecked: 0 });
     vi.setSystemTime(Date.now() + 15 * 60_000);
+    // Half an hour in, the access token no longer outlives a lease, so the connector renews it.
+    await h.refresh();
     expect((await claim("granted")).work!.request.products).toEqual(first.request.products);
   });
 
