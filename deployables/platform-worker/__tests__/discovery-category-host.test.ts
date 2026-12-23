@@ -799,6 +799,7 @@ describe("Discovery category host configuration", () => {
       (name) => !isMultiSourceGroup(name),
     );
     const inline: string[] = [];
+    const unhandled: string[] = [];
     for (const name of names) {
       const { targetContextName, projectionName } = NATIVE_SHARED_GROUPS[name];
       const runner = workerGraphRunners(targetContextName, projectionName)[0]!;
@@ -809,6 +810,8 @@ describe("Discovery category host configuration", () => {
         ...(runner.inlineApply === true ? { inlineApply: true as const } : {}),
       });
       if (runner.inlineApply === true) inline.push(name);
+      const handled = Object.keys(runner.handlers as object);
+      if (runner.eventTypes.some((type) => !handled.includes(type))) unhandled.push(name);
       const dispatch = (candidate: typeof group) =>
         createSharedGroupDispatch(name, {
           projectionGroups: [candidate],
@@ -830,8 +833,13 @@ describe("Discovery category host configuration", () => {
       const { subscriptionRunners, ...rest } = group as Record<string, unknown> & { subscriptionRunners: object[] };
       const flipped = { ...subscriptionRunners[0], inlineApply: runner.inlineApply !== true };
       expect(() => dispatch({ ...rest, subscriptionRunners: [flipped] } as never), name).toThrow("binding refused");
+      // So is every event the TypeScript subscription reads without a handler: one more is refused.
+      const { handlers } = subscriptionRunners[0] as { handlers: Record<string, unknown> };
+      const lost = { ...subscriptionRunners[0], handlers: Object.fromEntries(Object.entries(handlers).slice(1)) };
+      expect(() => dispatch({ ...rest, subscriptionRunners: [lost] } as never), name).toThrow("handback");
     }
     expect(inline).toEqual(["cart"]);
+    expect(unhandled).toEqual(["item-detail"]);
   });
 
   it("gives the market group's host the worker's indexing decision, which its line attests as the host's test pins", () => {
@@ -974,8 +982,12 @@ describe("Discovery category host configuration", () => {
       order: runner.order as number,
       cascadeBudget: 500,
       eventTypes: Object.freeze([...runner.eventTypes]),
+      ...unhandledIn(runner),
     });
     expect(sharedGroupBinding([categoryGroup(), projectionGroup(b)], "item-detail")).toEqual(b);
+    // The native runner passes over the same events the incumbent has no handler for.
+    const passedOver = /pub const UNHANDLED: \[&str; \d+\] = \[([^\]]*)\]/u.exec(runnerSource)?.[1] ?? "";
+    expect([...passedOver.matchAll(/"([^"]+)"/gu)].map((match) => match[1])).toEqual(b.unhandledEventTypes);
     // A subscription whose chunk differs from the registered budget is refused, as is
     // a cascading subscription for a group that registers none.
     for (const cascadeBudget of [undefined, 10, 501])
@@ -3818,8 +3830,16 @@ function multiSourceMembers(name: NativeSharedGroupName): ProjectionBinding[] {
         ? {}
         : { cascadeBudget: runner.projectionCascadeChunkSize as number }),
       eventTypes: runner.eventTypes,
+      ...unhandledIn(runner),
       ...(Array.isArray(runner.streamPrefixes) ? { streamPrefixes: runner.streamPrefixes } : {}),
     }));
+}
+
+/** The events a worker graph's subscription reads without a handler, as its binding names them. */
+function unhandledIn(runner: Readonly<{ eventTypes: readonly string[]; handlers?: unknown }>) {
+  const handled = Object.keys((runner.handlers ?? {}) as object);
+  const unhandledEventTypes = runner.eventTypes.filter((type) => !handled.includes(type));
+  return unhandledEventTypes.length ? { unhandledEventTypes } : {};
 }
 
 function projectionGroup(b: typeof DISCOVERY_CATEGORY_PROJECTION_BINDING) {
@@ -3836,7 +3856,9 @@ function projectionGroup(b: typeof DISCOVERY_CATEGORY_PROJECTION_BINDING) {
     ...(b.cascadeBudget === undefined ? {} : { projectionCascadeChunkSize: b.cascadeBudget }),
     ...(b.streamPrefixes === undefined ? {} : { streamPrefixes: [...b.streamPrefixes] }),
     ...(b.inlineApply === undefined ? {} : { inlineApply: b.inlineApply }),
-    handlers: Object.fromEntries(b.eventTypes.map((type) => [type, async () => {}])),
+    handlers: Object.fromEntries(
+      b.eventTypes.filter((type) => !b.unhandledEventTypes?.includes(type)).map((type) => [type, async () => {}]),
+    ),
   };
   return {
     targetContextName: b.targetContextName,
