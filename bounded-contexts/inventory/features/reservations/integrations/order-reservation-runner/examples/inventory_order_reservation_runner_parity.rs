@@ -1,6 +1,6 @@
 //! Marked loopback fixture only. Never return connection fields, payloads or diagnostics.
 use chase_sets_inventory_order_reservation_runner::postgres::*;
-use chase_sets_projection_runner::postgres::{append::commit_wakes, predicate::terminals};
+use chase_sets_projection_runner::postgres::{append::commit_wakes, contexts::keep};
 use serde_json::Value;
 use std::io::{self, Read, Write};
 use url::Url;
@@ -69,7 +69,7 @@ async fn probe(data: Value) -> Option<String> {
     }
     // The host names these once, before its first pass.
     if data.get("terminals").is_some()
-        && !terminals(
+        && !keep([(
             "marketplace",
             endpoint(
                 &data,
@@ -78,7 +78,7 @@ async fn probe(data: Value) -> Option<String> {
                 "inventory_order_reservation_terminal_writer",
                 &comment,
             )?,
-        )
+        )])
     {
         return None;
     }

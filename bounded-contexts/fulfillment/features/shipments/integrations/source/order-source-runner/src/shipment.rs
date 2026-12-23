@@ -84,7 +84,7 @@ pub fn iso_text(value: Option<&Value>) -> Result<&str, Stop> {
 
 /// The members of `FulfillmentShipmentState` a cancellation reads. An absent
 /// one is JavaScript's undefined, which `JSON.stringify` leaves out.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Shipment {
     id: Option<Value>,
     order: Option<Value>,
@@ -98,11 +98,11 @@ pub struct Shipment {
     admissions: Admissions,
 }
 
-impl Shipment {
-    /// The shipment after its complete history.
-    pub fn fold(history: &[Fact]) -> Result<Self, Stop> {
+impl Default for Shipment {
+    /// `initialFulfillmentShipmentState`
+    fn default() -> Self {
         let null = Some(Value::Null);
-        let mut shipment = Self {
+        Self {
             id: null.clone(),
             order: null.clone(),
             buyer: null.clone(),
@@ -111,11 +111,45 @@ impl Shipment {
             label: null,
             conflicts: Vec::new(),
             admissions: Admissions::default(),
-        };
+        }
+    }
+}
+
+impl Shipment {
+    /// The shipment after its complete history.
+    pub fn fold(history: &[Fact]) -> Result<Self, Stop> {
+        let mut shipment = Self::default();
         for event in history {
-            shipment.evolve(event)?;
+            shipment.evolve(&event.kind, &event.payload)?;
         }
         Ok(shipment)
+    }
+
+    pub fn id(&self) -> Option<&Value> {
+        self.id.as_ref()
+    }
+
+    pub fn order(&self) -> Option<&Value> {
+        self.order.as_ref()
+    }
+
+    /// `Boolean(state.sellerAccountId)`
+    pub fn has_seller(&self) -> bool {
+        self.seller
+            .as_ref()
+            .is_some_and(|seller| !seller.is_null() && truthy(seller))
+    }
+
+    pub fn status(&self) -> Option<&'static str> {
+        self.status
+    }
+
+    pub fn has_conflicts(&self) -> bool {
+        !self.conflicts.is_empty()
+    }
+
+    pub fn admissions(&self) -> &Admissions {
+        &self.admissions
     }
 
     /// `String(state.orderId) !== params.orderId`, which throws: another
@@ -139,12 +173,7 @@ impl Shipment {
         let Some(status) = self.status.filter(|_| self.id.as_ref() != null) else {
             return Ok(None);
         };
-        if [&self.order, &self.buyer, &self.seller]
-            .iter()
-            .any(|member| member.as_ref() == null)
-        {
-            return Err(Stop::Poison);
-        }
+        self.is_bound()?;
         if status == "cancelled" {
             return Ok(None);
         }
@@ -159,37 +188,84 @@ impl Shipment {
         }) {
             return Ok(None);
         }
-        let mut data = Map::new();
-        let mut put = |name: &str, value: Option<&Value>| {
-            if let Some(value) = value {
-                data.insert(name.to_owned(), value.clone());
-            }
-        };
-        put("shipmentId", self.id.as_ref());
-        put("orderId", self.order.as_ref());
         let grouped = matches!(phase, Some(Phase::Reserved | Phase::Committed));
-        let kind = if status != "awaiting-package" || grouped {
-            put("reason", Some(cancel.reason));
-            put("shipmentStatus", Some(&status.into()));
-            put("origin", Some(&origin));
-            CONFLICT
-        } else {
-            put("buyerAccountId", self.buyer.as_ref());
-            put("sellerAccountId", self.seller.as_ref());
-            put("cancelledAt", Some(&iso_text(cancel.at)?.into()));
-            CANCELLED
+        if status == "awaiting-package" && !grouped {
+            return Ok(Some(self.cancelled(iso_text(cancel.at)?)));
+        }
+        let (status, reason) = (status.into(), Some(cancel.reason));
+        Ok(Some(self.decided(
+            CONFLICT,
+            [
+                ("reason", reason),
+                ("shipmentStatus", Some(&status)),
+                ("origin", Some(&origin)),
+            ],
+        )))
+    }
+
+    /// `CancelShipment` without a signal, of a shipment no order group holds:
+    /// the event it decides, or `None` where it decides nothing. One that is
+    /// being packed needs its order's cancellation conflict.
+    pub fn cancel_unsignalled(&self, at: &str) -> Result<Option<Decision>, Stop> {
+        let null = Some(&Value::Null);
+        let Some(status) = self.status.filter(|_| self.id.as_ref() != null) else {
+            return Ok(None);
         };
-        let payload = Value::Object(data);
-        Ok(Some(Decision { kind, payload }))
+        self.is_bound()?;
+        if status == "cancelled" {
+            return Ok(None);
+        }
+        let origin = Value::from(Origin::OrderCancelled.text());
+        let resolves = matches!(status, "packing" | "awaiting-label")
+            && self.conflicts.iter().any(|(order, by)| {
+                order.as_ref() == self.order.as_ref() && by.as_ref() == Some(&origin)
+            });
+        if status != "awaiting-package" && !resolves {
+            return Err(Stop::Poison);
+        }
+        Ok(Some(self.cancelled(at)))
+    }
+
+    /// A cancellation asserts that the shipment names its order and accounts.
+    fn is_bound(&self) -> Result<(), Stop> {
+        let null = Some(&Value::Null);
+        let named = [&self.order, &self.buyer, &self.seller];
+        if named.iter().any(|member| member.as_ref() == null) {
+            return Err(Stop::Poison);
+        }
+        Ok(())
+    }
+
+    fn cancelled(&self, at: &str) -> Decision {
+        self.decided(
+            CANCELLED,
+            [
+                ("buyerAccountId", self.buyer.as_ref()),
+                ("sellerAccountId", self.seller.as_ref()),
+                ("cancelledAt", Some(&at.into())),
+            ],
+        )
+    }
+
+    /// An event of this shipment and its order. An undefined member is left out.
+    fn decided(&self, kind: &'static str, own: [(&str, Option<&Value>); 3]) -> Decision {
+        let shared = [
+            ("shipmentId", self.id.as_ref()),
+            ("orderId", self.order.as_ref()),
+        ];
+        let members = shared.into_iter().chain(own);
+        let payload = members
+            .filter_map(|(name, value)| Some((name.to_owned(), value?.clone())))
+            .collect();
+        Decision { kind, payload }
     }
 
     /// `evolveFulfillmentShipment`. A type the aggregate does not know throws.
-    fn evolve(&mut self, event: &Fact) -> Result<(), Stop> {
+    pub fn evolve(&mut self, kind: &str, payload: &Value) -> Result<(), Stop> {
         // The incumbent's stream read throws on a payload that is not an
         // object, whatever its type, before it folds anything.
-        let data = event.payload.as_object().ok_or(Stop::Poison)?;
+        let data = payload.as_object().ok_or(Stop::Poison)?;
         let of = |name: &str| data.get(name).cloned();
-        let kind = event.kind.as_str();
         self.status = Some(match kind {
             RESERVED | REJECTED | COMMITTED | RELEASED => {
                 return self.admit(kind, data).ok_or(Stop::Poison);

@@ -1,0 +1,15 @@
+{
+  "dir": "bounded-contexts/marketplace/features/listings/integrations/supply/inventory-supply-runner",
+  "holds": "Binds Marketplace's inventory supply projection to the shared runner's handler, which writes the sellers' locations, items and holds, reads the Listing Evidence Policy, the Catalog Item, the seller's account and the item's listing streams, and appends the pause or publication an item's supply decides with its capacity commitment.",
+  "manifest": "9f4625788fa16910abb313eaea6ac5154b723e5e274c9c682ccf73ab957deb8c",
+  "consumers": {
+    "examples/marketplace_inventory_supply_runner_parity.rs": "3459be3c3f74065771b528796dbade5806d4b5935a8d9226343b2ce26c65aa07",
+    "src/launch.rs": "ac396a8391f04c5635e17632e03fddb746d759da292057c9870327a62a5aa162",
+    "src/lib.rs": "0c07b16caae5f3fa092ca37473ba1e5b0b322cef5a2b001003c239a19f48ec4d",
+    "src/listing.rs": "e82ff509c7c460190106762e04c3403f5c1fbb6552f80b7cd38431e0bd75b58d",
+    "src/policy.rs": "d77c3e73bda1c2f433ffd98b7077587055b820ee98dc1b7d36d1439b2e6200d6",
+    "src/postgres.rs": "366e718d23dadee36b23259527302e8040fc56c57ad878eeeae12956a0b39a67",
+    "src/readiness.rs": "bac9fa3015daf82234f103dd2151e04b987c971cc765d441a56ff9ba50a6e14d",
+    "src/tests.rs": "50f3a8f9f79757b420821d46dd121e23af060505eaf4998c991f0304ed5e440c"
+  }
+}

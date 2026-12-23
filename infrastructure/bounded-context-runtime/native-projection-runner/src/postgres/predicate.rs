@@ -14,7 +14,7 @@
 //! (`Projection::TERMINALS`). The predicates the Catalog and Pricing event
 //! stores enrol are not ported: an append that needs one is refused.
 use super::{
-    Endpoint, Error, Handler, Session,
+    Error, Handler,
     append::{Append, Decided},
 };
 use crate::{
@@ -23,7 +23,6 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::OnceLock;
 use tokio_postgres::{Client, Row, Statement, types::ToSql};
 
 const LISTING_STREAM: &str = "marketplace.listing-";
@@ -86,51 +85,6 @@ const TEXT_MAX: usize = 512;
 const SAFE_INTEGER_MAX: f64 = 9_007_199_254_740_991.0;
 /// The longest window an exact preparation may span.
 const WINDOW_MS: i64 = 60_000;
-
-/// An endpoint kept for the life of the process.
-struct Kept {
-    context: String,
-    url: String,
-    database: String,
-    role: String,
-    schema: String,
-    comment: Option<String>,
-}
-
-static TERMINALS: OnceLock<Kept> = OnceLock::new();
-
-/// Set once by the host before its first pass: the database of the context
-/// that holds the request terminals of a group whose source and target do not
-/// (`Terminals::Context`). Its session opens only to settle a reservation.
-/// Returns false if it was already set.
-pub fn terminals(context: &str, endpoint: Endpoint<'_>) -> bool {
-    TERMINALS
-        .set(Kept {
-            context: context.to_owned(),
-            url: endpoint.url.to_owned(),
-            database: endpoint.database.to_owned(),
-            role: endpoint.role.to_owned(),
-            schema: endpoint.schema.to_owned(),
-            comment: endpoint.database_comment.map(str::to_owned),
-        })
-        .is_ok()
-}
-
-/// A session on the terminals of `context`, which the host must have set.
-pub(super) async fn terminals_of(context: &str) -> Result<Session, Error> {
-    let kept = TERMINALS
-        .get()
-        .filter(|kept| kept.context == context)
-        .ok_or(Error::Session)?;
-    Session::open(Endpoint {
-        url: &kept.url,
-        database: &kept.database,
-        role: &kept.role,
-        schema: &kept.schema,
-        database_comment: kept.comment.as_deref(),
-    })
-    .await
-}
 
 /// The predicate an append closes, if its event store enrols one for it.
 pub(super) fn key(stream: &str, events: &[Decided]) -> Result<Option<String>, Error> {

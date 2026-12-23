@@ -115,7 +115,7 @@ const BUILD = /^[A-Za-z0-9._-]{1,64}$/u;
 // A DNS name and nonzero port, as the host's connector accepts and formats them.
 const SERVER = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?:[1-9]\d{0,4}$/u;
 // Both sides bound the line; the host never starts with a longer one.
-const FINGERPRINT_LIMIT = 4096;
+const FINGERPRINT_LIMIT = 8192;
 const FINGERPRINT = /^fingerprint v1 [\x21-\x7e ]+\n$/u;
 
 /**
@@ -156,9 +156,9 @@ const STREAM_PREFIX = /^[\x21-\x2b\x2d-\x7e]{1,63}$/u;
  * The exact fingerprint line a projection host must attest for this worker: the
  * same build, replay contract, stream prefixes, handler kind (only a reaction's
  * is named), setting and database names the worker configured it with, naming the projection's own source and target
- * bindings (once when they are the same database) and that of the context whose
- * request terminals it settles, when it names one. Only search (its aliases)
- * and the feed-row group (the indexing decision) have a setting.
+ * bindings (once when they are the same database) and those of the further
+ * contexts it opens sessions on. Only search (its aliases) and the feed-row
+ * group (the indexing decision) have a setting.
  */
 export function categoryHostFingerprint(
   input: Readonly<{
@@ -172,17 +172,24 @@ export function categoryHostFingerprint(
   const source = binding.sourceContextName;
   const target = binding.targetContextName;
   // A binding names only databases it was configured with, never the control plane;
-  // Discovery is never a source.
-  if (!CONTEXT.test(source) || source === "discovery" || source === "control" || !Object.hasOwn(databases, source))
+  // Discovery is a source only for its own groups.
+  if (
+    !CONTEXT.test(source) ||
+    (source === "discovery" && target !== "discovery") ||
+    source === "control" ||
+    !Object.hasOwn(databases, source)
+  )
     throw unavailable();
   if (!CONTEXT.test(target) || target === "control" || !Object.hasOwn(databases, target)) throw unavailable();
-  // The terminals' context is a database of its own beside them.
-  const terminals = binding.terminalsContextName;
+  // Each further context is a database of its own beside them, named once.
+  const further = binding.furtherContextNames ?? [];
   if (
-    terminals !== undefined &&
-    (!CONTEXT.test(terminals) ||
-      [source, target, "discovery", "control"].includes(terminals) ||
-      !Object.hasOwn(databases, terminals))
+    further.some(
+      (context, i) =>
+        !CONTEXT.test(context) ||
+        [source, target, "discovery", "control", ...further.slice(0, i)].includes(context) ||
+        !Object.hasOwn(databases, context),
+    )
   )
     throw unavailable();
   const prefixes = binding.streamPrefixes ?? [];
@@ -221,7 +228,7 @@ export function categoryHostFingerprint(
       ...(setting === undefined ? [] : [setting]),
       named(source),
       ...(target === source ? [] : [target === "discovery" ? discovery : named(target)]),
-      ...(terminals === undefined ? [] : [named(terminals)]),
+      ...further.map(named),
       named("control"),
     ].join(" ") + "\n";
   if (line.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(line)) throw unavailable();

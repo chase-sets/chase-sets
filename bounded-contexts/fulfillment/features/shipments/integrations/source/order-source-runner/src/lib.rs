@@ -11,7 +11,7 @@ use shipment::{Cancel, Origin};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
-mod admission;
+pub mod admission;
 pub mod creation;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;

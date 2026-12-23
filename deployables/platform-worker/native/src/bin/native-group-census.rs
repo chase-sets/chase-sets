@@ -26,18 +26,25 @@ const OWNER: &str = "native-census";
 /// The schema every deployed context role writes (the worker's host targets).
 const SCHEMA: &str = "public";
 const DEFAULT_STEP_LIMIT: u64 = 100_000;
-/// Tables a seed or the API writes outside any event stream that a group's
-/// rows reference by foreign key, by group: the census copies them from the
-/// group's own (read-only) source context, which is also its target context,
-/// before it rebuilds the group into the empty target. Groups whose parent rows
-/// come from another projection group name that group first instead.
-const REFERENCE: &[(&str, &[&str])] = &[(
-    "product-contents",
-    &[
-        "catalog_product_content_types",
-        "catalog_product_content_inclusion_policies",
-    ],
-)];
+/// Tables a seed, the API or the worker writes outside any event stream that a
+/// group reads or its rows reference by foreign key, by group: the census copies
+/// them from the group's deployed target context, which it only reads, before it
+/// rebuilds the group into the empty target. Groups whose parent rows come from
+/// another projection group name that group first instead.
+const REFERENCE: &[(&str, &[&str])] = &[
+    (
+        "product-contents",
+        &[
+            "catalog_product_content_types",
+            "catalog_product_content_inclusion_policies",
+        ],
+    ),
+    // When the worker started label postage.
+    (
+        "label-postage",
+        &["settlement_marketplace_label_postage_activation"],
+    ),
+];
 
 /// The streams a group's handler reads from its target context's event store,
 /// by group and stream prefix: those of its own context beside the fact it
@@ -66,12 +73,28 @@ const HISTORY: &[(&str, &[&str])] = &[
         &["marketplace.seller-listing-availability-"],
     ),
     (
+        "inventory-supply",
+        &[
+            "marketplace.listing-",
+            "marketplace.inventory-listing-capacity-",
+            "marketplace.seller-listing-availability-",
+        ],
+    ),
+    (
         "channel-record",
         &["fulfillment.channel-fulfillment-record-"],
     ),
     ("shipped-outcome", &["fulfillment.channel-package-"]),
     ("order-source", &["fulfillment.shipment-"]),
     ("fraud-hold", &["fulfillment.shipment-"]),
+    ("group-admission", &["fulfillment.shipment-"]),
+    // No further context is bound here, so a report without its record fails.
+    (
+        "channel-order",
+        &["fulfillment.channel-fulfillment-record-"],
+    ),
+    // No connection is stored here, so a report interprets no read.
+    ("observe-retry", &["channels.order-fulfillment-"]),
     ("reserve-outcome", &["ordering.order-"]),
     ("payment-capture", &["ordering.order-"]),
     ("support-cancel", &["ordering.order-"]),
@@ -117,6 +140,7 @@ const HISTORY: &[(&str, &[&str])] = &[
     ("coverage-recover", &["settlement.protection-reserve-"]),
     ("payout-hold", &["settlement.payout-review-hold-"]),
     ("hold-facts", &["settlement.support-hold-lifecycle-"]),
+    ("label-postage", &["settlement.wallet-"]),
 ];
 
 fn history(name: &str) -> &'static [&'static str] {
@@ -342,11 +366,7 @@ async fn census(input: Value) -> Option<Value> {
             if copied.iter().any(|c| c["table"] == *table) {
                 continue;
             }
-            // Only a single-source group writing its own context names one.
-            let Selected::Single(g) = group else {
-                return None;
-            };
-            let from = source(g.replay.source)?.endpoint();
+            let from = source(target_context)?.endpoint();
             match copy_reference_rows(from, target.endpoint(), table).await {
                 Ok(rows) => copied.push(json!({"table": table, "rows": rows})),
                 Err(error) => {
@@ -510,18 +530,22 @@ mod tests {
     }
 
     #[test]
-    fn each_reference_belongs_to_a_registered_group_of_its_own_context() {
+    fn each_reference_belongs_to_a_registered_group_that_reads_its_target_context() {
         for (name, tables) in REFERENCE {
-            let Some(Selected::Single(group)) = Selected::find(name) else {
-                panic!("{name} is not a registered single-source group");
-            };
-            assert_eq!(group.replay.source, group.replay.target, "{name}");
+            let group = Selected::find(name).expect(name);
+            let target = group.target().expect(name);
+            // The plan exports the target context only for such a group.
+            assert!(
+                group.sources().contains(&target) || group.appends(),
+                "{name}"
+            );
             assert!(!tables.is_empty(), "{name}");
             for (i, table) in tables.iter().enumerate() {
                 assert!(!tables[..i].contains(table), "{name} names {table} twice");
             }
         }
         assert_eq!(reference("product-contents").len(), 2);
+        assert_eq!(reference("label-postage").len(), 1);
         assert!(reference("catalog-item").is_empty());
     }
 }
