@@ -6,6 +6,7 @@ import * as postgres from "@chase-sets/event-core-postgres";
 import * as admission from "../domain/admission";
 import * as stagedHold from "../domain/staged-hold";
 import * as stagedHolds from "../api/staged-holds";
+import * as resumeListings from "../api/resume-listings";
 import * as policy from "../domain/policy";
 import * as rejection from "../domain/rejection";
 import * as contracts from "../domain/contracts";
@@ -49,6 +50,7 @@ export function mutatedOutboundRuntime(
     "../domain/admission": admission,
     "../domain/staged-hold": stagedHold,
     "./staged-holds": stagedHolds,
+    "./resume-listings": resumeListings,
     "../domain/policy": policy,
     "../domain/rejection": rejection,
     "../domain/contracts": contracts,
