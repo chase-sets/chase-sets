@@ -1,6 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { captureResponsiveEvidence } from "@chase-sets/playwright-evidence";
-import { registerSyntheticAccount, signInThroughMarketplaceForm, syntheticAccountFor } from "./support/auth";
+import {
+  registerSyntheticAccount,
+  signInWithPassword,
+  signInThroughMarketplaceForm,
+  syntheticAccountFor,
+} from "./support/auth";
 import { marketplaceBrowserE2eBuyerCredentials, marketplaceBrowserE2eSeedContract } from "./support/seed-contract";
 import { onCortenMarketplace } from "./support/system";
 
@@ -124,7 +129,7 @@ test.describe("marketplace buyer purchase journey", () => {
     await expectNoHorizontalOverflow("Payment review");
   });
 
-  test("Corten cart steps write once per tap and stop at one @marketplace-checkout @mobile @browser-e2e-seed", async ({
+  test("Corten cart steps write once per tap and stop at one @marketplace-checkout @mobile @browser-e2e-staging-safe", async ({
     page,
   }, testInfo) => {
     test.skip(!onCortenMarketplace, "Exercises the Corten NumberField and cart patch form.");
@@ -132,15 +137,15 @@ test.describe("marketplace buyer purchase journey", () => {
 
     await page.goto("/");
     const origin = new URL(page.url()).origin;
-    await registerSyntheticAccount(page, origin, syntheticAccountFor(testInfo), { freshReadRoute: "/account" });
+    await signInWithPassword(page, origin, marketplaceBrowserE2eBuyerCredentials());
     const line = page.locator("li[data-cart-line]");
-    if (testInfo.retry > 0) {
-      // Registration resumes this test's buyer on retry. Start from an empty cart again.
-      await page.goto("/account/cart");
-      if (await line.count()) {
-        await line.getByRole("button", { name: "Remove", exact: true }).tap();
-        await expect(page.getByText("Your buy cart is empty", { exact: true })).toBeVisible({ timeout: 35_000 });
-      }
+    // The configured staging account is shared with other read-only checks. Start from an
+    // empty cart so this evidence is deterministic, and clean the line up again below.
+    await page.goto("/account/cart");
+    while (await line.count()) {
+      const previousLineCount = await line.count();
+      await line.first().getByRole("button", { name: "Remove", exact: true }).tap();
+      await expect(line).toHaveCount(previousLineCount - 1, { timeout: 35_000 });
     }
 
     await page.goto(marketplaceBrowserE2eSeedContract.itemDetail.selectedProductRoutePath);
@@ -200,6 +205,8 @@ test.describe("marketplace buyer purchase journey", () => {
     await expect(items).toHaveText("1", { timeout: 35_000 });
     await expect(quantity).toHaveValue("1");
     expect(writes).toEqual([["2"], ["1"]]);
+    await line.getByRole("button", { name: "Remove", exact: true }).tap();
+    await expect(page.getByText("Your buy cart is empty", { exact: true })).toBeVisible({ timeout: 35_000 });
   });
 
   test("seeded buyer submits the marketplace sign-in form @marketplace-account @browser-e2e-seed", async ({ page }) => {
