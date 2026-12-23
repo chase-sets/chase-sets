@@ -74,7 +74,9 @@ pub fn item(events: &[Stored], id: &str, seller: &str) -> Result<Option<Item>, S
             _ => {
                 quantity(&data["quantity"])?;
                 text(&data["authorityRef"])?;
-                require(data["operation"] == "hold-placement" || data["operation"] == "stock-reduction")?;
+                require(
+                    data["operation"] == "hold-placement" || data["operation"] == "stock-reduction",
+                )?;
             }
         }
         require(total >= 0 && total as f64 <= SAFE_INTEGER_MAX)?;
@@ -151,7 +153,10 @@ pub fn hold(events: &[Stored], item: &str, seller: &str) -> Result<Held, Stop> {
         require(data["holdId"] == id)?;
         match event.kind.as_str() {
             "inventory.hold.extended" => {
-                closed(data, &["holdId", "extendedAt", "expiresAt", "extensionCount"])?;
+                closed(
+                    data,
+                    &["holdId", "extendedAt", "expiresAt", "extensionCount"],
+                )?;
                 instant(&data["extendedAt"])?;
                 let until = expires.ok_or(Stop::Poison)?;
                 extensions += 1;
@@ -228,7 +233,10 @@ pub fn held(events: &[Stored], item: &str, seller: &str) -> Result<i64, Stop> {
 }
 
 fn contiguous(events: &[Stored]) -> bool {
-    events.iter().zip(1..).all(|(event, at)| event.version == at)
+    events
+        .iter()
+        .zip(1..)
+        .all(|(event, at)| event.version == at)
 }
 
 /// `assertEnvelope`.

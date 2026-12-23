@@ -69,7 +69,8 @@ const OPEN_INTENT: &str = "INSERT INTO event_owner_stream_invalidations AS inten
 /// reservation has no final outcome.
 const APPLY_INTENT: &str = "UPDATE event_owner_stream_invalidations AS intent SET status = 'APPLIED', updated_at = now() WHERE intent.owner_stream_id = $1 AND intent.status <> 'APPLIED' AND NOT EXISTS (SELECT 1 FROM unnest(intent.affected_reservation_ids) AS affected (id) WHERE NOT EXISTS (SELECT 1 FROM event_owner_stream_reservations AS reservation WHERE reservation.reservation_id = affected.id AND reservation.status = 'RELEASED' AND reservation.release_status IN ('COMMITTED', 'ABORTED')))";
 
-const FIRST: &str = "SELECT payload FROM event_store_events WHERE stream_id = $1 ORDER BY stream_version LIMIT 1";
+const FIRST: &str =
+    "SELECT payload FROM event_store_events WHERE stream_id = $1 ORDER BY stream_version LIMIT 1";
 
 const BEGIN: &str = "BEGIN; SET LOCAL statement_timeout = '5s'; SET LOCAL lock_timeout = '5s'; SET LOCAL idle_in_transaction_session_timeout = '8s'";
 const REQUEST_ABORT: &str = "UPDATE event_owner_stream_invalidations SET status = 'ABORT-REQUESTED', updated_at = now() WHERE owner_stream_id = $1 AND status <> 'APPLIED' RETURNING affected_reservation_ids";

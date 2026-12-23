@@ -181,7 +181,9 @@ impl Scope {
         rows(handler, LOCK, &[&format!("inventory-attempt:{key}")]).await?;
         let found = rows(handler, RECEIPT, &[key]).await?;
         if let Some(row) = found.first() {
-            let is = |at: usize, value: &str| column::<Option<&str>>(row, at).map(|found| found == Some(value));
+            let is = |at: usize, value: &str| {
+                column::<Option<&str>>(row, at).map(|found| found == Some(value))
+            };
             let first = |at: usize| column::<i32>(row, at).map(|version| version == 1);
             let result: Option<Value> = column(row, 10)?;
             let result = result.ok_or(Error::Handler)?;
@@ -196,7 +198,11 @@ impl Scope {
                 && first(8)?
                 && is(9, "succeeded")?
                 && is(11, &fingerprint(&result))?;
-            return if same { Ok(Some(result)) } else { Err(Error::Handler) };
+            return if same {
+                Ok(Some(result))
+            } else {
+                Err(Error::Handler)
+            };
         }
         let lock = format!("inventory-target:{tenant}:{account}:{family}:{target}");
         rows(handler, LOCK, &[&lock]).await?;
@@ -372,7 +378,9 @@ async fn histories(
         .iter()
         .map(|row| {
             let (payload, metadata) = (column::<Value>(row, 4)?, column::<Option<Value>>(row, 5)?);
-            if !payload.is_object() || !metadata.is_none_or(|data| data.is_object() || data.is_null()) {
+            if !payload.is_object()
+                || !metadata.is_none_or(|data| data.is_object() || data.is_null())
+            {
                 return Err(Error::Handler);
             }
             Ok(Stored {
@@ -410,7 +418,10 @@ async fn release(
         None => None,
         Some(row) => Some((column(row, 0)?, column(row, 1)?)),
     };
-    if hold.as_ref().is_some_and(|(_, status)| status == "consumed") {
+    if hold
+        .as_ref()
+        .is_some_and(|(_, status)| status == "consumed")
+    {
         return mark(handler, source, request).await;
     }
     let intent = request.intent().map_err(stopped)?;
@@ -449,7 +460,7 @@ async fn release_hold(
     item: &str,
 ) -> Result<i64, Error> {
     let stream = format!("inventory.hold-{}", request.hold);
-    let events = histories(handler, &context.audit.tenant_id, &[stream.clone()]).await?;
+    let events = histories(handler, &context.audit.tenant_id, std::slice::from_ref(&stream)).await?;
     let hold = stock::hold(&events, item, request.seller).map_err(stopped)?;
     if !hold.active {
         return Err(Error::Handler);

@@ -220,7 +220,13 @@ impl Request<'_> {
 
     /// The intent both of its receipts record.
     pub fn intent(&self, target: &str) -> Value {
-        receipt::placing(target, self.seller, self.item, self.quantity, &self.source())
+        receipt::placing(
+            target,
+            self.seller,
+            self.item,
+            self.quantity,
+            &self.source(),
+        )
     }
 
     /// Whether an active hold is already this order's: `already-placed` and

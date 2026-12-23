@@ -80,14 +80,17 @@ fn for_order(members: Value) -> Value {
 
 fn stored(stream: &str, events: &[(&str, Value)]) -> Vec<Stored> {
     let head = Some(events.len() as i64);
-    let stored = events.iter().zip(1..).map(|((kind, payload), version)| Stored {
-        stream: stream.into(),
-        version,
-        head,
-        kind: (*kind).into(),
-        payload: payload.clone(),
-        ours: true,
-    });
+    let stored = events
+        .iter()
+        .zip(1..)
+        .map(|((kind, payload), version)| Stored {
+            stream: stream.into(),
+            version,
+            head,
+            kind: (*kind).into(),
+            payload: payload.clone(),
+            ours: true,
+        });
     stored.collect()
 }
 
@@ -166,27 +169,102 @@ fn the_rules_are_the_incumbent_text() {
     let workflow = include_str!("../../../api/order-reservation-workflow.ts");
     let history = include_str!("../../../../../support/runtime-support/stock-history.ts");
     let pins = [
-        (index, "\"ordering.inventory-order-reservation-workflow\"", "\"fulfillment.inventory-fulfillment-restock-workflow\"", 0),
-        (workflow, "", "", 0),
-        (include_str!("../../../domain/domain.ts"), "", "", 0),
-        (holding, "  const planCreateHold = async", "    createHold: async", 0),
-        (holding, "    releaseHold: async", "    expireDueCheckoutHolds: async", 0),
-        (holds, "export const decideInventoryHold", "", 0),
-        (items, "    case \"ClaimInventoryStockAuthority\":", "    default:", 0),
-        (items, "export const evolveInventoryItem", "function requireCreatedInventoryItem(", 0),
-        (history, "", "", 0),
-        (snapshot, "export async function loadAuthoritativeInventoryStockSnapshot(", "export async function loadInventoryStockSnapshot(", 0),
-        (attempts, "export function withInventoryMutationTargetAccount(", "type Receipt", 0),
-        (attempts, "function validateReceipt(", "export function createInventoryMutationRuntime(", 0),
-        (attempts, "  async function execute<T>(", "  async function read(", 0),
-        (attempts, "  async function child<T>(", "  return { db,", 0),
-        (intents, "    case \"hold-create\": {", "    case \"listing-stock-ensure\": {", 0),
-        (intents, "export function inventoryMutationFingerprint(", "", 0),
-        (recovery, "export function recoverInventoryHolds(", "export function recoverInventoryReductions(", 0),
-        (restock, "    case \"MarkRestockDecisionPending\": {", "    case \"RecordRestockDecision\":", 0),
-        (restock, "function normalizePending(", "", 0),
-        (deciding, "export function restockDecisionId(", "export function createRestockDecisionRuntime(", 0),
-        (common, "export function assert(", "export function ensureNonNegativeInteger(", 0x8119_08a2_d72e_f1a1),
+        (
+            index,
+            "\"ordering.inventory-order-reservation-workflow\"",
+            "\"fulfillment.inventory-fulfillment-restock-workflow\"",
+            0x6301_888e_104e_5862,
+        ),
+        (workflow, "", "", 0x6a53_24c4_9aab_c0ad),
+        (include_str!("../../../domain/domain.ts"), "", "", 0x89ec_bfad_8d8d_9939),
+        (
+            holding,
+            "  const planCreateHold = async",
+            "    createHold: async",
+            0x855a_65c2_b1b7_ef73,
+        ),
+        (
+            holding,
+            "    releaseHold: async",
+            "    expireDueCheckoutHolds: async",
+            0x65da_ca0b_dd61_9685,
+        ),
+        (holds, "export const decideInventoryHold", "", 0xa28d_8834_7849_dee3),
+        (
+            items,
+            "    case \"ClaimInventoryStockAuthority\":",
+            "    default:",
+            0x6a10_c75a_ea3c_899e,
+        ),
+        (
+            items,
+            "export const evolveInventoryItem",
+            "function requireCreatedInventoryItem(",
+            0xa81a_394f_eb4d_e990,
+        ),
+        (history, "", "", 0x7c61_c38b_7ea1_969a),
+        (
+            snapshot,
+            "export async function loadAuthoritativeInventoryStockSnapshot(",
+            "export async function loadInventoryStockSnapshot(",
+            0x9294_c99b_2ffd_9988,
+        ),
+        (
+            attempts,
+            "export function withInventoryMutationTargetAccount(",
+            "type Receipt",
+            0xf50a_a017_9b05_554e,
+        ),
+        (
+            attempts,
+            "function validateReceipt(",
+            "export function createInventoryMutationRuntime(",
+            0x30bf_0b9f_f160_b8bf,
+        ),
+        (
+            attempts,
+            "  async function execute<T>(",
+            "  async function read(",
+            0x4e29_c24d_963b_4aca,
+        ),
+        (attempts, "  async function child<T>(", "  return { db,", 0xd5ea_1b02_3039_8a48),
+        (
+            intents,
+            "    case \"hold-create\": {",
+            "    case \"listing-stock-ensure\": {",
+            0x01ed_e3dd_1b46_0b1c,
+        ),
+        (
+            intents,
+            "export function inventoryMutationFingerprint(",
+            "",
+            0xa5e2_2977_98f6_29bd,
+        ),
+        (
+            recovery,
+            "export function recoverInventoryHolds(",
+            "export function recoverInventoryReductions(",
+            0x0f49_2ab9_4b9e_1907,
+        ),
+        (
+            restock,
+            "    case \"MarkRestockDecisionPending\": {",
+            "    case \"RecordRestockDecision\":",
+            0x19ae_f9e7_a276_73ee,
+        ),
+        (restock, "function normalizePending(", "", 0x5ecd_2231_e396_a51c),
+        (
+            deciding,
+            "export function restockDecisionId(",
+            "export function createRestockDecisionRuntime(",
+            0x8ed2_ea0a_031d_adbd,
+        ),
+        (
+            common,
+            "export function assert(",
+            "export function ensureNonNegativeInteger(",
+            0x8119_08a2_d72e_f1a1,
+        ),
     ];
     let changed: Vec<_> = pins
         .iter()
@@ -240,7 +318,10 @@ fn a_receipt_is_named_and_fingerprinted_as_the_incumbent_does() {
             fingerprint(&intent),
             "d1fb8a9b58ce749ff3782c9a10675dd78bd0712d1a94ad460d3fe02f7224960c"
         );
-        assert_eq!(receipt::releasing("acc_1", " hld_1 ", request.reason()), intent);
+        assert_eq!(
+            receipt::releasing("acc_1", " hld_1 ", request.reason()),
+            intent
+        );
     });
     // Members sort by UTF-16 code units, not by code points.
     assert_eq!(
@@ -261,7 +342,10 @@ fn a_created_order_asks_for_each_request_or_is_refused_whole() {
         json!([asked(json!({})), asked(json!({ "holdId": "hld_9" }))]),
     );
     let requests = created(&row).unwrap().unwrap();
-    assert_eq!((requests[0].checkout(), requests[1].checkout()), (None, Some("hld_9")));
+    assert_eq!(
+        (requests[0].checkout(), requests[1].checkout()),
+        (None, Some("hld_9"))
+    );
     assert_eq!(requests[1].target().unwrap(), "hld_9");
     for refused in [
         json!({}),
@@ -451,7 +535,9 @@ fn a_cancellation_reads_only_the_requests_that_had_a_hold() {
         json!([null]),
         json!({}),
         json!([asked(json!({ "holdId": 7 }))]),
-        json!([asked(json!({ "holdId": "hld_1", "reservationRequestId": null }))]),
+        json!([asked(
+            json!({ "holdId": "hld_1", "reservationRequestId": null })
+        )]),
     ] {
         assert_eq!(cancelled(&order(CANCELLED, refused)), Err(Stop::Poison));
     }
@@ -589,7 +675,8 @@ fn a_hold_counts_until_it_ends_and_an_unaccountable_one_is_refused() {
     };
     let checkout = || (PLACED, placed(json!({})));
     let ordered = || (PLACED, for_order(json!({})));
-    let manual = json!({ "purpose": "manual", "sourceRef": null, "expiresAt": null, "notes": "kept" });
+    let manual =
+        json!({ "purpose": "manual", "sourceRef": null, "expiresAt": null, "notes": "kept" });
     let source = json!({ "orderId": "ord_1", "reservationRequestId": "rsv_1" });
     let extended = |count: i64, until: &str| {
         (

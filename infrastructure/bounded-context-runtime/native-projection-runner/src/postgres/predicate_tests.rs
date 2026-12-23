@@ -114,17 +114,46 @@ fn finds_the_item_behind_each_stock_stream_inventory_enrols() {
     assert!(stocked(hold));
     for (stream, events, first, item) in [
         ("inventory.item-itm_1", vec![], None, itm("itm_1")),
-        ("inventory.channel-stock-allocation-itm_1", vec![], None, itm("itm_1")),
-        (hold, vec![place(json!("itm_1"))], Some(&first), itm("itm_1")),
-        (hold, vec![place(json!(1))], Some(&first), Err(Error::Handler)),
-        (hold, decided(&["inventory.hold.released"]), Some(&first), itm("itm_2")),
-        (hold, decided(&["inventory.hold.released"]), None, Err(Error::Handler)),
+        (
+            "inventory.channel-stock-allocation-itm_1",
+            vec![],
+            None,
+            itm("itm_1"),
+        ),
+        (
+            hold,
+            vec![place(json!("itm_1"))],
+            Some(&first),
+            itm("itm_1"),
+        ),
+        (
+            hold,
+            vec![place(json!(1))],
+            Some(&first),
+            Err(Error::Handler),
+        ),
+        (
+            hold,
+            decided(&["inventory.hold.released"]),
+            Some(&first),
+            itm("itm_2"),
+        ),
+        (
+            hold,
+            decided(&["inventory.hold.released"]),
+            None,
+            Err(Error::Handler),
+        ),
     ] {
         assert!(stocked(stream));
         assert_eq!(stock_item(stream, &events, first), item, "{stream}");
     }
     assert_eq!(account(&json!({ "accountId": "acc_1" })), Some("acc_1"));
-    for none in [json!({ "accountId": "" }), json!({ "accountId": 1 }), json!([])] {
+    for none in [
+        json!({ "accountId": "" }),
+        json!({ "accountId": 1 }),
+        json!([]),
+    ] {
         assert_eq!(account(&none), None);
     }
 }
