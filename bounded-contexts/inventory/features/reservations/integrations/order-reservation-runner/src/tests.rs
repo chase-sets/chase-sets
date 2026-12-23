@@ -52,11 +52,27 @@ fn with<T>(members: Value, check: impl FnOnce(&Request<'_>) -> T) -> T {
     check(&requests[0])
 }
 
+/// A reservation's confirmation, which names what a cancelled order gives back.
+fn confirmed(members: Value) -> Fact {
+    let base = json!({
+        "reservationRequestId": "rsv_1", "orderId": "ord_1", "sellerAccountId": "acc_1",
+        "inventoryItemId": "itm_1", "quantity": 2, "holdId": "hld_1",
+    });
+    fact(CONFIRMED, merged(base, members))
+}
+
+/// What the decider makes of a cancelled order's one confirmed reservation. The
+/// order itself never recorded the confirmation.
+fn cancelling<T>(row: &Fact, members: Value, check: impl FnOnce(&Cancelled<'_>) -> T) -> T {
+    let history = [confirmed(members)];
+    let state = reservation(&history).unwrap().unwrap();
+    let (data, ids) = cancelled(row).unwrap().unwrap();
+    check(&state.cancelled(data, ids[0]).unwrap().unwrap())
+}
+
 fn with_cancelled<T>(members: Value, check: impl FnOnce(&Cancelled<'_>) -> T) -> T {
-    let members = merged(json!({ "holdId": "hld_1" }), members);
-    let row = order(CANCELLED, json!([asked(members)]));
-    let requests = cancelled(&row).unwrap().unwrap();
-    check(&requests[0])
+    let row = order(CANCELLED, json!([asked(json!({ "status": "pending" }))]));
+    cancelling(&row, members, check)
 }
 
 fn placed(members: Value) -> Value {
@@ -542,31 +558,56 @@ fn a_checkout_hold_converts_once_and_only_for_the_same_stock() {
 }
 
 #[test]
-fn a_cancellation_reads_only_the_requests_that_had_a_hold() {
-    assert!(cancelled(&order(CREATED, json!([]))).unwrap().is_none());
+fn a_cancellation_names_every_request_whatever_the_order_recorded() {
+    assert_eq!(cancelled(&order(CREATED, json!([]))), Ok(None));
+    assert_eq!(cancelled(&fact(CANCELLED, json!([]))), Err(Stop::Data));
     let row = order(
         CANCELLED,
         json!([
             asked(json!({ "status": "rejected", "sellerAccountId": 7 })),
-            asked(json!({ "holdId": "" })),
-            asked(json!({})),
-            "text",
-            asked(json!({ "holdId": "hld_1" })),
+            { "reservationRequestId": "" },
+            asked(json!({ "reservationRequestId": " rsv_2 ", "holdId": 7 })),
         ]),
     );
-    let requests = cancelled(&row).unwrap().unwrap();
-    assert_eq!(requests.len(), 1);
-    assert_eq!((requests[0].hold, requests[0].id), ("hld_1", "rsv_1"));
+    let (data, ids) = cancelled(&row).unwrap().unwrap();
+    assert_eq!((data, ids), (&row.payload, vec!["rsv_1", "", " rsv_2 "]));
     for refused in [
         json!([null]),
+        json!(["text"]),
         json!({}),
-        json!([asked(json!({ "holdId": 7 }))]),
-        json!([asked(
-            json!({ "holdId": "hld_1", "reservationRequestId": null })
-        )]),
+        json!([asked(json!({ "reservationRequestId": null }))]),
+        json!([asked(json!({ "reservationRequestId": 7 }))]),
     ] {
         assert_eq!(cancelled(&order(CANCELLED, refused)), Err(Stop::Poison));
     }
+}
+
+#[test]
+fn a_cancellation_gives_back_what_the_reservation_confirmed() {
+    let data = json!({});
+    let read = |history: &[Fact]| {
+        let state = reservation(history).unwrap().unwrap();
+        let found = state.cancelled(&data, "rsv_1")?;
+        Ok(found.map(|found| {
+            (
+                found.seller.to_owned(),
+                found.item.to_owned(),
+                found.hold.to_owned(),
+            )
+        }))
+    };
+    let named = |seller: &str| Some((seller.to_owned(), "itm_1".to_owned(), "hld_1".to_owned()));
+    assert_eq!(read(&[confirmed(json!({}))]), Ok(named("acc_1")));
+    for name in ["sellerAccountId", "inventoryItemId", "holdId"] {
+        for none in [json!(null), json!("")] {
+            assert_eq!(read(&[confirmed(json!({ name: none }))]), Ok(None));
+        }
+        let number = [confirmed(json!({ name: 7 }))];
+        assert_eq!(read(&number), Err(Stop::Poison));
+    }
+    let released = [confirmed(json!({})), fact(RELEASED, json!({}))];
+    assert_eq!(read(&released), Ok(None));
+    assert_eq!(read(&[fact(REJECTED, json!({}))]), Ok(None));
     with_cancelled(json!({ "sellerAccountId": " acc_1" }), |request| {
         assert_eq!(request.intent(), Err(Stop::Poison));
     });
@@ -607,9 +648,16 @@ fn a_release_keeps_what_the_reservation_confirmed() {
             "inventoryItemId": "itm_1", "quantity": 2, "holdId": "hld_1",
         })
     );
-    let history = [fact(CONFIRMED, confirmed.payload)];
-    let state = reservation(&history).unwrap().unwrap();
-    let released = with_cancelled(json!({}), |request| state.release(request)).unwrap();
+    let row = |members| merged(json!({ "cancelledAt": AT }), members);
+    let release = |members: Value| {
+        let history = [fact(CONFIRMED, confirmed.payload.clone())];
+        let data = row(members);
+        let state = reservation(&history).unwrap().unwrap();
+        let request = state.cancelled(&data, "rsv_1").unwrap().unwrap();
+        (request.release(), request.release_hold("now"))
+    };
+    let (released, _) = release(json!({ "cancelledAt": format!(" {AT} ") }));
+    let released = released.unwrap();
     assert_eq!(released.kind, RELEASED);
     assert_eq!(
         released.payload,
@@ -618,34 +666,30 @@ fn a_release_keeps_what_the_reservation_confirmed() {
             "sellerAccountId": "acc_1", "releasedAt": AT, "releaseReason": "order-cancelled",
         })
     );
-    let mut row = order(CANCELLED, json!([asked(json!({ "holdId": "hld_1" }))]));
-    row.payload["reason"] = "payment-deadline".into();
-    let requests = cancelled(&row).unwrap().unwrap();
+    let (_, hold) = release(json!({ "reason": "payment-deadline" }));
     assert_eq!(
-        requests[0].release_hold("now").payload,
+        hold.payload,
         json!({ "holdId": "hld_1", "releasedAt": "now", "releaseReason": "payment-deadline" })
     );
-    row.payload["cancelledAt"] = Value::Null;
-    let requests = cancelled(&row).unwrap().unwrap();
-    assert_eq!(state.release(&requests[0]), Err(Stop::Poison));
+    let (untimed, _) = release(json!({ "cancelledAt": null }));
+    assert_eq!(untimed, Err(Stop::Poison));
 
     let ended = [fact(CONFIRMED, json!({})), fact(RELEASED, json!({}))];
     let state = reservation(&ended).unwrap().unwrap();
     assert_eq!(state.status, "released");
-    assert!(with_cancelled(json!({}), |request| state.release(request)).is_err());
     assert_eq!(reservation(&[]), Ok(None));
     assert_eq!(reservation(&[fact(PLACED, json!({}))]), Err(Stop::Poison));
 }
 
 #[test]
 fn stock_that_already_left_opens_one_restock_decision() {
-    let mut row = order(CANCELLED, json!([asked(json!({ "holdId": "hld_1" }))]));
+    let mut row = order(CANCELLED, json!([asked(json!({ "quantity": 9 }))]));
     row.payload["orderId"] = "ord_1".into();
-    let requests = cancelled(&row).unwrap().unwrap();
-    let mark = |history: &[Fact]| requests[0].mark(history);
+    let mark = |history: &[Fact]| cancelling(&row, json!({}), |request| request.mark(history));
     // Node's digest of `ord_1:itm_1`, cut to 24 digits.
     let decision = "rstk_059bfd815c748b57126905a9";
-    assert_eq!(requests[0].decision().unwrap(), decision);
+    let named = cancelling(&row, json!({}), |request| request.decision());
+    assert_eq!(named.unwrap(), decision);
     let decided = mark(&[]).unwrap().unwrap();
     assert_eq!(decided.kind, PENDING);
     assert_eq!(

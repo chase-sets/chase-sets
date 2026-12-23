@@ -114,31 +114,19 @@ pub fn created(row: &Fact) -> Result<Option<Vec<Request<'_>>>, Stop> {
     requests.collect::<Result<_, _>>().map(Some)
 }
 
-/// The cancelled order's requests, or `None` for another type. Each is read as
-/// far as the incumbent goes with it.
-pub fn cancelled(row: &Fact) -> Result<Option<Vec<Cancelled<'_>>>, Stop> {
+/// A cancelled order: its fact, and the ids of the reservations it asked for.
+pub type Cancellation<'a> = (&'a Value, Vec<&'a str>);
+
+/// The cancelled order, or `None` for another type. The fact only names the
+/// requests: what each one holds is what its reservation confirmed.
+pub fn cancelled(row: &Fact) -> Result<Option<Cancellation<'_>>, Stop> {
     let Some(data) = data(row, CANCELLED)? else {
         return Ok(None);
     };
-    let mut held = Vec::new();
-    for request in requests(data)? {
-        // Reading a member of null throws; any other value just lacks it.
-        if request.is_null() {
-            return Err(Stop::Poison);
-        }
-        let hold = &request["holdId"];
-        if request["status"] != "confirmed" || hold.is_null() || *hold == "" {
-            continue;
-        }
-        held.push(Cancelled {
-            data,
-            id: text(&request["reservationRequestId"])?,
-            hold: text(hold)?,
-            seller: text(&request["sellerAccountId"])?,
-            request,
-        });
-    }
-    Ok(Some(held))
+    let ids = requests(data)?
+        .iter()
+        .map(|request| text(&request["reservationRequestId"]));
+    Ok(Some((data, ids.collect::<Result<_, _>>()?)))
 }
 
 fn data<'a>(row: &'a Fact, kind: &str) -> Result<Option<&'a Value>, Stop> {
@@ -162,6 +150,14 @@ fn requests(data: &Value) -> Result<&[Value], Stop> {
 
 fn text(value: &Value) -> Result<&str, Stop> {
     value.as_str().ok_or(Stop::Poison)
+}
+
+/// A name the incumbent asks to be truthy, or `None` when it is not.
+fn named(value: &Value) -> Result<Option<&str>, Stop> {
+    match value {
+        Value::Null => Ok(None),
+        value => text(value).map(|text| (!text.is_empty()).then_some(text)),
+    }
 }
 
 /// `normalizeOptionalText`.
@@ -429,22 +425,29 @@ pub fn reservation(history: &[Fact]) -> Result<Option<Reservation<'_>>, Stop> {
     Ok(state.map(|(status, resolved)| Reservation { status, resolved }))
 }
 
-impl Reservation<'_> {
-    /// `ReleaseInventoryReservation` of a confirmed one.
-    pub fn release(&self, cancelled: &Cancelled<'_>) -> Result<Decision, Stop> {
+impl<'a> Reservation<'a> {
+    /// What a cancelled order gives back of it, or `None` when it is not
+    /// confirmed or does not name its seller, item and hold.
+    pub fn cancelled(&self, data: &'a Value, id: &'a str) -> Result<Option<Cancelled<'a>>, Stop> {
+        let resolved = self.resolved;
         if self.status != "confirmed" {
-            return Err(Stop::Poison);
+            return Ok(None);
         }
-        let payload = json!({
-            "reservationRequestId": self.resolved["reservationRequestId"],
-            "orderId": self.resolved["orderId"],
-            "holdId": self.resolved["holdId"],
-            "sellerAccountId": self.resolved["sellerAccountId"],
-            "releasedAt": js::trim(text(&cancelled.data["cancelledAt"])?),
-            "releaseReason": cancelled.reason(),
-        });
-        let kind = RELEASED;
-        Ok(Decision { kind, payload })
+        let (Some(seller), Some(item), Some(hold)) = (
+            named(&resolved["sellerAccountId"])?,
+            named(&resolved["inventoryItemId"])?,
+            named(&resolved["holdId"])?,
+        ) else {
+            return Ok(None);
+        };
+        Ok(Some(Cancelled {
+            data,
+            resolved,
+            id,
+            hold,
+            seller,
+            item,
+        }))
     }
 }
 
@@ -459,14 +462,17 @@ pub enum Kept<'a> {
     Nothing,
 }
 
-/// A cancelled order's request that had a hold.
+/// A cancelled order's confirmed reservation.
 #[derive(Debug, PartialEq)]
 pub struct Cancelled<'a> {
     data: &'a Value,
-    request: &'a Value,
+    /// The reservation's confirmation.
+    resolved: &'a Value,
+    /// The request's id, as the cancellation names it.
     pub id: &'a str,
     pub hold: &'a str,
     pub seller: &'a str,
+    item: &'a str,
 }
 
 impl Cancelled<'_> {
@@ -497,7 +503,22 @@ impl Cancelled<'_> {
         })
     }
 
+    /// `ReleaseInventoryReservation`.
+    pub fn release(&self) -> Result<Decision, Stop> {
+        let payload = json!({
+            "reservationRequestId": self.resolved["reservationRequestId"],
+            "orderId": self.resolved["orderId"],
+            "holdId": self.hold,
+            "sellerAccountId": self.seller,
+            "releasedAt": js::trim(text(&self.data["cancelledAt"])?),
+            "releaseReason": self.reason(),
+        });
+        let kind = RELEASED;
+        Ok(Decision { kind, payload })
+    }
+
     /// `ReleaseInventoryHold` of an active hold, whose history has been checked.
+    /// Its rule for a cancelled checkout is not asked: that is never the reason.
     pub fn release_hold(&self, now: &str) -> Decision {
         Decision {
             kind: HOLD_RELEASED,
@@ -512,8 +533,7 @@ impl Cancelled<'_> {
     /// `restockDecisionId`.
     pub fn decision(&self) -> Result<String, Stop> {
         let order = text(&self.data["orderId"])?;
-        let item = text(&self.request["inventoryItemId"])?;
-        let digest = receipt::hex(&format!("{order}:{item}"));
+        let digest = receipt::hex(&format!("{order}:{}", self.item));
         Ok(format!("rstk_{}", &digest[..24]))
     }
 
@@ -521,7 +541,7 @@ impl Cancelled<'_> {
     /// when the same stock already has a decision.
     pub fn mark(&self, history: &[Fact]) -> Result<Option<Decision>, Stop> {
         let order = js::trim(text(&self.data["orderId"])?);
-        let quantity = self.request["quantity"].as_f64().ok_or(Stop::Poison)?;
+        let quantity = self.resolved["quantity"].as_f64().ok_or(Stop::Poison)?;
         if quantity.fract() != 0.0 || quantity <= 0.0 {
             return Err(Stop::Poison);
         }
@@ -529,7 +549,7 @@ impl Cancelled<'_> {
             "decisionId": self.decision()?,
             "accountId": self.seller,
             "orderId": order,
-            "itemId": js::trim(text(&self.request["inventoryItemId"])?),
+            "itemId": js::trim(self.item),
             "quantity": quantity,
             "source": "order-cancelled-after-dispatch",
             "sourceRef": { "orderId": order, "reservationRequestId": js::trim(self.id) },

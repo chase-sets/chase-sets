@@ -115,15 +115,15 @@ impl Projection for OrderReservations {
             }
             return Ok(());
         }
-        let Some(requests) = cancelled(row).map_err(stopped)? else {
+        let Some((data, ids)) = cancelled(row).map_err(stopped)? else {
             return Ok(());
         };
-        if requests.is_empty() {
+        if ids.is_empty() {
             return Ok(());
         }
         let source = handler.source_context().await?;
-        for request in &requests {
-            release(handler, &source, &row.id, request).await?;
+        for id in ids {
+            release(handler, &source, &row.id, data, id).await?;
         }
         Ok(())
     }
@@ -398,16 +398,19 @@ async fn release(
     handler: &mut Handler<'_>,
     source: &Context,
     event: &str,
-    request: &Cancelled<'_>,
+    data: &Value,
+    id: &str,
 ) -> Result<(), Error> {
-    let stream = format!("inventory.reservation-{}", request.id);
+    let stream = format!("inventory.reservation-{id}");
     let history = handler.target_stream(&stream).await?;
     let Some(reservation) = reservation(&history).map_err(stopped)? else {
         return Ok(());
     };
-    if reservation.status != "confirmed" {
+    // Inventory's own reservation decides, not what the order had recorded.
+    let Some(request) = reservation.cancelled(data, id).map_err(stopped)? else {
         return Ok(());
-    }
+    };
+    let request = &request;
     // The hold's own stream, not `inventory_holds`: the read model has no row
     // while it rebuilds or is behind.
     let hold = format!("inventory.hold-{}", request.hold);
@@ -432,7 +435,7 @@ async fn release(
         }
     }
     let loaded = version(&history);
-    let released = reservation.release(request).map_err(stopped)?;
+    let released = request.release().map_err(stopped)?;
     handler
         .append(&scope.context, &stream, loaded, &[decided(released)])
         .await?;
@@ -459,8 +462,9 @@ async fn release_hold(
     let tenant = &context.audit.tenant_id;
     let events = histories(handler, tenant, std::slice::from_ref(stream)).await?;
     let hold = stock::hold(&events, item, request.seller).map_err(stopped)?;
+    // It was active a moment ago, so it moved: the next try decides from there.
     if !hold.active {
-        return Err(Error::Handler);
+        return Err(Error::Database);
     }
     let loaded = events.last().map_or(0, |event| event.version);
     let released = decided(request.release_hold(&now()?));
