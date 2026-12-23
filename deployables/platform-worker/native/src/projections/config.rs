@@ -111,24 +111,23 @@ fn optional_contexts() -> Option<Vec<&'static str>> {
 /// none its runner already holds a session on.
 fn registry_valid() -> bool {
     GROUPS.iter().enumerate().all(|(i, group)| {
-            shared::valid_name(group.name)
-                && group.further().enumerate().all(|(i, context)| {
-                    ![group.replay.source, group.replay.target, "discovery"].contains(&context)
-                        && !group.further().take(i).any(|other| other == context)
-                })
-                && !["category", "search", "picker"].contains(&group.name)
-                && group.replay.valid()
-                && GROUPS[..i].iter().all(|other| other.name != group.name)
-        })
-        && MULTI_GROUPS.iter().enumerate().all(|(i, group)| {
-            shared::valid_name(group.name)
-                && !["category", "search", "picker"].contains(&group.name)
-                && group.valid()
-                && GROUPS.iter().all(|other| other.name != group.name)
-                && MULTI_GROUPS[..i]
-                    .iter()
-                    .all(|other| other.name != group.name)
-        })
+        shared::valid_name(group.name)
+            && group.further().enumerate().all(|(i, context)| {
+                ![group.replay.source, group.replay.target, "discovery"].contains(&context)
+                    && !group.further().take(i).any(|other| other == context)
+            })
+            && !["category", "search", "picker"].contains(&group.name)
+            && group.replay.valid()
+            && GROUPS[..i].iter().all(|other| other.name != group.name)
+    }) && MULTI_GROUPS.iter().enumerate().all(|(i, group)| {
+        shared::valid_name(group.name)
+            && !["category", "search", "picker"].contains(&group.name)
+            && group.valid()
+            && GROUPS.iter().all(|other| other.name != group.name)
+            && MULTI_GROUPS[..i]
+                .iter()
+                .all(|other| other.name != group.name)
+    })
 }
 
 /// An absolute socket path in normal form (no `.`, `..`, repeated or trailing

@@ -210,7 +210,11 @@ function planPorts(
       return rows;
     },
     async storageLocationShipFromResolver(id, account) {
-      const { rows } = await inventory.query<{ ship_from_address: AddressSnapshot; name: string; ship_from_code: string }>(
+      const { rows } = await inventory.query<{
+        ship_from_address: AddressSnapshot;
+        name: string;
+        ship_from_code: string;
+      }>(
         `SELECT * FROM inventory_storage_locations WHERE storage_location_id = $1${account ? " AND account_id = $2" : ""}`,
         account ? [id, account] : [id],
       );
@@ -519,9 +523,7 @@ it.skipIf(!config)(
             streamId: recordStream(id),
             expectedVersion: "any",
             context: context(),
-            events: [
-              { eventType: "fulfillment.channel-fulfillment-record." + type, payload: payload as JsonObject },
-            ],
+            events: [{ eventType: "fulfillment.channel-fulfillment-record." + type, payload: payload as JsonObject }],
           });
       };
       const policy = async (id: string, payload: object | null, from = "2026-01-01", until: string | null = null) => {
@@ -728,7 +730,13 @@ it.skipIf(!config)(
           ["letter", "signed", "many", "tracked", "missing"].map(async (id) => {
             const { packagePlan, exceptions } = await created(id);
             const { shippingEvidenceTier, insuredValueAmount, policyVersion } = packagePlan.postagePolicySnapshot;
-            return [id, packagePlan.packages[0]?.mailpieceClass, shippingEvidenceTier, insuredValueAmount, policyVersion]
+            return [
+              id,
+              packagePlan.packages[0]?.mailpieceClass,
+              shippingEvidenceTier,
+              insuredValueAmount,
+              policyVersion,
+            ]
               .concat(exceptions)
               .join(" ");
           }),
@@ -1075,7 +1083,12 @@ it.skipIf(!config)(
         note("d-late", await probe({ retry: observations("q1") }));
         note("d-late-incumbent", await retryIncumbent("q1"));
         await parity();
-        expect(await recorded("k", "q1", "q2")).toEqual(["k created 1", "k cancelled 2", "q1 created 1", "q1 cancelled 2"]);
+        expect(await recorded("k", "q1", "q2")).toEqual([
+          "k created 1",
+          "k cancelled 2",
+          "q1 created 1",
+          "q1 cancelled 2",
+        ]);
         console.info("d: the throws quarantine the same streams; a retry appends");
 
         // A lost recovery marker with blocked streams: both replay and
