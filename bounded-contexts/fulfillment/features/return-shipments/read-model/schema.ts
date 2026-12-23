@@ -16,6 +16,19 @@ import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
  * `status` columns are intentionally unconstrained text (populated only by this
  * projector) to avoid coupling the read schema to the domain enum.
  */
+/** `due_at` is empty once the carrier answered. */
+const supportReturnLabelWorkTableSql = `CREATE TABLE IF NOT EXISTS fulfillment_support_return_label_work (
+  support_request_id text NOT NULL,
+  operation text NOT NULL CHECK (operation IN ('issue', 'void')),
+  flow_type text NULL,
+  resolved_at timestamptz NULL,
+  context_json jsonb NOT NULL,
+  attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  queued_at timestamptz NOT NULL DEFAULT now(),
+  due_at timestamptz NULL DEFAULT now(),
+  PRIMARY KEY (support_request_id, operation)
+)`;
+
 export const fulfillmentReturnShipmentSchemaSql = `
 CREATE TABLE IF NOT EXISTS fulfillment_return_shipment_customer_pages (
   return_shipment_id text PRIMARY KEY,
@@ -188,6 +201,10 @@ CREATE TABLE IF NOT EXISTS fulfillment_return_shipment_provider_events (
 
 CREATE INDEX IF NOT EXISTS fulfillment_return_shipment_provider_events_shipment_idx
   ON fulfillment_return_shipment_provider_events (return_shipment_id, occurred_at);
+
+${supportReturnLabelWorkTableSql};
+CREATE INDEX IF NOT EXISTS fulfillment_support_return_label_work_due_idx
+  ON fulfillment_support_return_label_work (due_at) WHERE due_at IS NOT NULL;
 `;
 
 export const fulfillmentReturnShipmentSchemaMigrations: readonly BcSchemaMigration[] = [
@@ -195,18 +212,7 @@ export const fulfillmentReturnShipmentSchemaMigrations: readonly BcSchemaMigrati
     migrationId: "20261223_fulfillment_support_return_label_work",
     description: "Queue the return labels and voids that support cases ask the carrier for.",
     statements: [
-      // `due_at` is empty once the carrier answered.
-      `CREATE TABLE IF NOT EXISTS fulfillment_support_return_label_work (
-         support_request_id text NOT NULL,
-         operation text NOT NULL CHECK (operation IN ('issue', 'void')),
-         flow_type text NULL,
-         resolved_at timestamptz NULL,
-         context_json jsonb NOT NULL,
-         attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
-         queued_at timestamptz NOT NULL DEFAULT now(),
-         due_at timestamptz NULL DEFAULT now(),
-         PRIMARY KEY (support_request_id, operation)
-       )`,
+      supportReturnLabelWorkTableSql,
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS fulfillment_support_return_label_work_due_idx
          ON fulfillment_support_return_label_work (due_at) WHERE due_at IS NOT NULL`,
     ],

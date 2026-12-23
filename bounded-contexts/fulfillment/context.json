@@ -74,6 +74,21 @@
         "public"
       ],
       "lockScope": "job:fulfillment.return-label-purchase-reconciliation"
+    },
+    {
+      "id": "fulfillment.support-return-labels",
+      "schedule": {
+        "kind": "interval",
+        "intervalMs": 5000
+      },
+      "runnerExport": "createFulfillmentSupportReturnLabelRunners",
+      "group": "scheduled",
+      "order": 125,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:fulfillment.support-return-labels"
     }
   ],
   "contextName": "fulfillment",
