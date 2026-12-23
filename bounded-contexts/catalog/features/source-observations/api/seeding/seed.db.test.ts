@@ -175,7 +175,7 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
       sku: "910001",
     };
     const slab = {
-      ...(await productOf(luffy, [
+      ...(await productOf(catalogSeedIds.items.charizardBaseSet, [
         { dimensionId: form.dimensionId, optionId: form.optionIds.graded },
         { dimensionId: gradingCompany.dimensionId, optionId: gradingCompany.optionIds.psa },
         { dimensionId: grade.dimensionId, optionId: grade.optionIds.gemMint10 },
