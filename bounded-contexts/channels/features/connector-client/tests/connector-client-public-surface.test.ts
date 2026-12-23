@@ -125,6 +125,7 @@ describe("connector-client-public-surface", () => {
       "createTcgplayerScheduler",
       "tcgplayerLaneDefaults",
       "recordedTcgplayerStagedImportQualification",
+      "createRecordedTcgplayerMoveToLiveStage",
       "decodeTcgplayerMoveToLiveQualification",
       "tcgplayerMoveToLiveAcknowledgementMaxBytes",
       "tcgplayerMoveToLiveAdmittedFormKeys",

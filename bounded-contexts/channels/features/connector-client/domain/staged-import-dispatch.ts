@@ -16,6 +16,7 @@ import {
 import {
   assertStagedImportFit,
   decodeStagedImportCapturePlan,
+  stagedImportDispatchDeadlineMaxMs,
   stagedImportProtocolCost,
   stagedImportReadBound,
 } from "./staged-import-fit";
@@ -309,7 +310,13 @@ function bindRefusedAsInvalid(text: string): boolean {
 class StagedImportReadSettledError extends Error {}
 
 /** Most bytes a provider hop's response may carry before the send stops reading it. */
-export const stagedImportResponseMaxBytes = Object.freeze({ read: 16_777_216, mutation: 65_536, liveRead: 33_554_432 });
+export const stagedImportResponseMaxBytes = Object.freeze({
+  read: 16_777_216,
+  mutation: 65_536,
+  // The move answers with one item per moved listing, so a full batch outgrows a staging acknowledgement.
+  liveMutation: 1_048_576,
+  liveRead: 33_554_432,
+});
 
 /** The body a send returns when the provider response exceeded its bound; reading it fails with this. */
 export class StagedImportResponseOverflowError extends Error {
@@ -377,7 +384,7 @@ export function parseStagedImportTiming(input: unknown): StagedImportTiming {
     Number(value.intervalMs) > 600000 ||
     !Number.isSafeInteger(value.dispatchDeadlineMs) ||
     Number(value.dispatchDeadlineMs) < 1000 ||
-    Number(value.dispatchDeadlineMs) > 600000 ||
+    Number(value.dispatchDeadlineMs) > stagedImportDispatchDeadlineMaxMs ||
     !Number.isSafeInteger(value.requestIndex) ||
     Number(value.requestIndex) < 0 ||
     Number(value.requestIndex) > 4096 ||
@@ -773,8 +780,8 @@ export async function prepareStagedImportDispatch(
           fresh();
           fit(0, true);
           actualStart = clock();
-          // A Staged read may run into time the reservation can spare; every other hop keeps its qualified bound.
-          if (kind === "read") boundMs = stagedImportReadBound(hop.maximumDurationMs, spareMs());
+          // An export read may run into time the reservation can spare; a write keeps its qualified bound.
+          if (!write) boundMs = stagedImportReadBound(hop.maximumDurationMs, spareMs());
           startedAt = actualStart;
           sent += 1;
           if (write) writes += 1;
@@ -795,7 +802,9 @@ export async function prepareStagedImportDispatch(
               const body = await boundedResponseBody(
                 response,
                 write
-                  ? stagedImportResponseMaxBytes.mutation
+                  ? kind === "live-mutation"
+                    ? stagedImportResponseMaxBytes.liveMutation
+                    : stagedImportResponseMaxBytes.mutation
                   : kind === "live-read"
                     ? stagedImportResponseMaxBytes.liveRead
                     : stagedImportResponseMaxBytes.read,
@@ -1259,11 +1268,12 @@ export function createStagedImportReconciliationRead(
       let policy = await readPolicy();
       const intervalMs = policy.policy.value.minimumRequestStartIntervalSeconds * 1000;
       const aroundMs = 2 * hop.platformReadMs + hop.parsingMs + hop.reportMs;
-      // A Staged read gets the bracket's read headroom inside the same 600-second envelope; a Live read after a
-      // journaled move keeps its qualified bound. Issue: https://github.com/chase-sets/chase-sets/issues/12625
-      const readMs = liveMove
-        ? hop.maximumDurationMs
-        : stagedImportReadBound(hop.maximumDurationMs, 600_000 - intervalMs - aroundMs - hop.maximumDurationMs);
+      // Either export read gets the bracket's read headroom inside one 600-second envelope.
+      // Issue: https://github.com/chase-sets/chase-sets/issues/12625
+      const readMs = stagedImportReadBound(
+        hop.maximumDurationMs,
+        600_000 - intervalMs - aroundMs - hop.maximumDurationMs,
+      );
       deadlineMs = Math.min(600_000, intervalMs + readMs + aroundMs);
       const fit = (wait: number, policyRead: boolean) => {
         const now = clock();

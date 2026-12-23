@@ -88,6 +88,14 @@ export function decodeStagedImportCapturePlan(input: unknown): StagedImportCaptu
   }
 }
 
+/**
+ * The longest one staged-import reservation may dispatch. A bracket followed by the Move to Live and its Live
+ * read starts seven provider requests at least a minute apart, which fills 600 seconds and leaves a slow
+ * export no room; the server's 30-minute lease still outlasts this deadline.
+ * Issue: https://github.com/chase-sets/chase-sets/issues/12495
+ */
+export const stagedImportDispatchDeadlineMaxMs = 900_000;
+
 function positiveDuration(value: unknown) {
   if (!Number.isSafeInteger(value) || Number(value) < 1 || Number(value) > 600000)
     throw new StagedImportDispatchError("staged-import-fit-refused");
@@ -160,7 +168,7 @@ export function assertStagedImportFit(
     !Number.isFinite(input.leaseExpiresAt) ||
     !Number.isSafeInteger(input.dispatchDeadlineMs) ||
     input.dispatchDeadlineMs < 1000 ||
-    input.dispatchDeadlineMs > 600000 ||
+    input.dispatchDeadlineMs > stagedImportDispatchDeadlineMaxMs ||
     input.costMs > input.remainingMs ||
     input.costMs > input.dispatchDeadlineMs ||
     input.now + input.dispatchDeadlineMs + 30000 >= input.leaseExpiresAt ||
