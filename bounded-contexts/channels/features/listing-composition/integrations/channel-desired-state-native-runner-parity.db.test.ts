@@ -1155,19 +1155,13 @@ it.skipIf(!config)(
         await stocked("item-l-bad", 1);
         await marketplace("l-bad", "published");
         await marketplace("l-bad", "price-updated");
-        await append(sources.catalog, "catalog.other-x", "catalog.catalog-item.category-assigned", {});
-        await allocated("neither", [], "item-odd");
-        await channels(
-          "channels.channel-listing-reconciliation-scope-odd",
-          "channel-listing-reconciliation.run-enqueued",
-          { runId: "not-a-run" },
-        );
-        await channels("channels.channel-listing-odd", "channel-listing.desired-state-changed", { intent: "remove" });
         await both("l");
-        note(
-          "l-blocked",
-          JSON.stringify((await quarantine(native)).blocked.map((b) => [b.stream_id, b.state, b.deferred_event_count])),
-        );
+        const blocked = async () =>
+          (await quarantine(native)).blocked
+            .filter((b) => b.state !== "resolved")
+            .map((b) => [b.stream_id, b.state, b.deferred_event_count].join(":"))
+            .join(" ");
+        note("l-blocked", await blocked());
         const stream = "marketplace.listing-l-bad";
         note("l-retry", await probe({ retry: stream, checkpoint: keys[0] }));
         note("l-retry-incumbent", await retryIncumbent(keys[0], stream));
@@ -1180,6 +1174,33 @@ it.skipIf(!config)(
         note("l-none", await probe({ retry: "marketplace.listing-l-a", checkpoint: keys[0] }));
         note("l-foreign", await probe({ retry: stream, checkpoint: "other:marketplace:v1" }));
         console.info("l: what the incumbent refuses quarantines the stream until it is corrected");
+
+        // A blocked member holds the later ones back, so each of the others is met alone.
+        const corrected = async (tag: string, key: (typeof keys)[number], on: PgQueryable[], id: string, value: JsonObject) => {
+          await both(tag);
+          note(tag + "-blocked", await blocked());
+          for (const db of on)
+            await db.query("UPDATE event_store_events SET payload=$1 WHERE stream_id=$2", [JSON.stringify(value), id]);
+          note(tag + "-corrected", await probe({ retry: id, checkpoint: key }));
+          note(tag + "-incumbent", await retryIncumbent(key, id));
+          await parity();
+        };
+        await allocated("neither", [], "item-odd");
+        await corrected("l-mode", keys[2], [sources.inventory], "inventory.channel-stock-allocation-item-odd", {
+          inventoryItemId: "item-odd",
+          accountId: "account-1",
+          mode: "shared-pool",
+          partitions: [],
+        });
+        const odd = "channels.channel-listing-reconciliation-scope-odd";
+        await channels(odd, "channel-listing-reconciliation.run-enqueued", { runId: "not-a-run" });
+        await corrected("l-run", keys[3], [native, inc], odd, { runId: `clr_${"0".repeat(64)}_1` });
+        await channels("channels.channel-listing-odd", "channel-listing.desired-state-changed", { intent: "remove" });
+        await both("l-desired");
+        await append(sources.catalog, "catalog.other-x", "catalog.catalog-item.category-assigned", {});
+        await both("l-stream");
+        note("l-left", await blocked());
+        console.info("l: each source's refused fact is quarantined");
 
         // A lost marker with a blocked stream: neither completes the rebuild.
         for (const db of [native, inc])
