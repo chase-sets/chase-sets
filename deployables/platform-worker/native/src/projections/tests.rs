@@ -681,6 +681,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_catalog_admin_item_runner::REPLAY.subscription,
             chase_sets_catalog_admin_item_runner::STREAM_PREFIXES,
         ),
+        // The Catalog source observation group reads its own context.
+        (
+            "source-observe",
+            chase_sets_catalog_source_observation_runner::REPLAY.subscription,
+            chase_sets_catalog_source_observation_runner::STREAM_PREFIXES,
+        ),
         (
             "alias",
             chase_sets_catalog_alias_runner::REPLAY.subscription,
