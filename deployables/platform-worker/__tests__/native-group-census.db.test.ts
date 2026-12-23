@@ -148,6 +148,7 @@ it.skipIf(!config)(
               CENSUS_DISPOSABLE_URL: admin.href,
             },
             timeoutMs: 120_000,
+            timeLimitSeconds: 110,
           });
 
         await readOnlyReads(true);
@@ -347,6 +348,7 @@ it.skipIf(!config)(
             CENSUS_DISPOSABLE_URL: admin.href,
           },
           timeoutMs: 120_000,
+          timeLimitSeconds: 110,
         });
         expect(record).toMatchObject({
           target: "catalog",
@@ -549,6 +551,7 @@ it.skipIf(!config)(
               ...env,
             },
             timeoutMs: 120_000,
+            timeLimitSeconds: 110,
           });
         await expect(census("missing.json", {})).rejects.toThrow("is missing");
         await dropCensusDatabases(admin);
@@ -691,7 +694,7 @@ it.skipIf(!config)(
               CENSUS_DISPOSABLE_URL: admin.href,
             },
             timeoutMs: 120_000,
-            timeLimitSeconds,
+            timeLimitSeconds: timeLimitSeconds ?? 110,
           });
         const groups = ["reference-data", "scope-registry", "source-observe"];
         const key = { table: "catalog_merge_candidates", constraint: "catalog_merge_candidates_scope_record_fk" };

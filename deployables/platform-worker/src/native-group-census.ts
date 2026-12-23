@@ -376,7 +376,7 @@ export type CensusOptions = Readonly<{
   binary: string;
   out: string;
   env: Readonly<Record<string, string | undefined>>;
-  /** When the binary is killed. It starts no step in the last five minutes before that. */
+  /** When the binary is killed. It starts no step in the last five minutes before that, or in the last half of a shorter limit. */
   timeoutMs?: number;
   timeLimitSeconds?: number;
 }>;
