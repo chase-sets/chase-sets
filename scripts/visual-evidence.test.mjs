@@ -20,7 +20,7 @@ describe("visual evidence recorder", () => {
         url: () => "https://marketplace.example/search?query=card",
         viewportSize: () => ({ width: 390, height: 844 }),
         screenshot: async ({ path }) => writeFile(path, Buffer.from("rendered")),
-        evaluate: async () => ({ motion: "reduce", forcedColors: "active" }),
+        evaluate: async () => ({ theme: "dark", motion: "reduce", forcedColors: "active" }),
       };
       await recorder.capture(page, screenshot, { theme: "dark", state: "ready" });
       await recorder.write();
@@ -42,6 +42,26 @@ describe("visual evidence recorder", () => {
           "abc123",
         ]),
       ).resolves.toBeTruthy();
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects a theme label that does not match the rendered document", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "chase-sets-visual-evidence-theme-"));
+    try {
+      const screenshot = join(directory, "browse-ready.png");
+      const recorder = createVisualEvidenceRecorder({ output: join(directory, "manifest.json"), producer: "test" });
+      const page = {
+        url: () => "https://marketplace.example/search",
+        viewportSize: () => ({ width: 390, height: 844 }),
+        screenshot: async ({ path }) => writeFile(path, Buffer.from("rendered")),
+        evaluate: async () => ({ theme: "light", motion: "no-preference", forcedColors: "none" }),
+      };
+
+      await expect(recorder.capture(page, screenshot, { theme: "dark", state: "ready" })).rejects.toThrow(
+        "does not match rendered theme",
+      );
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
