@@ -1,5 +1,5 @@
-export const platformOrigin = "http://127.0.0.1:46174";
-export const portalOrigin = "http://127.0.0.1:46175";
+export const platformOrigin = "http://127.0.0.1:26174";
+export const portalOrigin = "http://127.0.0.1:26175";
 export const sentinel = "SYNTHETIC_7940_PORTAL_SENTINEL";
 /** The captured 16-column Export From Live header (#7026), as the synthetic provider fake serves it. */
 export const syntheticExportHeader = [
