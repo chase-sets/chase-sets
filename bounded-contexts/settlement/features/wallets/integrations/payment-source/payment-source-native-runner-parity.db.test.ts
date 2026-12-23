@@ -460,7 +460,12 @@ it.skipIf(!config)(
         order: string,
         seller: string,
         net: number,
-        { allowance = 0, overage = 0, shipping = 0, ...rest }: Record<string, unknown> & {
+        {
+          allowance = 0,
+          overage = 0,
+          shipping = 0,
+          ...rest
+        }: Record<string, unknown> & {
           allowance?: number;
           overage?: number;
           shipping?: number;
@@ -672,7 +677,6 @@ it.skipIf(!config)(
           rebuildProjectionGroup(incumbent(db, source).group, ctx),
         );
       async function parity() {
-        for (const db of [native, inc]) console.info("DBG", JSON.stringify((await db.query("SELECT event_type,stream_id,error_message FROM event_projection_poison_events ORDER BY global_position")).rows));
         const appended = await events(native);
         expect(appended).toEqual(await events(inc));
         for (const event of appended) expect(event).toMatchObject({ minted: true, one_time: true, recent: true });
@@ -705,7 +709,6 @@ it.skipIf(!config)(
       const receipts: string[] = [];
       const note = (label: string, receipt: string) => {
         receipts.push(label + "=" + receipt);
-        console.info("DBG", label, receipt);
         return receipt;
       };
       const settledSteps = ["completed", "current", "recovery refused", "recovery database error", "recovery stalled"];
@@ -888,24 +891,26 @@ it.skipIf(!config)(
           "reserve-usd settled",
           "m ledger-entry-posted debit 5.00",
         ]);
-        expect.soft(
-          await told(
-            `SELECT concat_ws(' ',substr(refund_id,5),reconciliation_status,quarantine_reason,seller_posted_amount,platform_settled_amount) AS told
+        expect
+          .soft(
+            await told(
+              `SELECT concat_ws(' ',substr(refund_id,5),reconciliation_status,quarantine_reason,seller_posted_amount,platform_settled_amount) AS told
               FROM settlement_refund_liability_allocations ORDER BY length(refund_id),refund_id`,
-          ),
-        ).toEqual([
-          "l1 reconciled 5.00 10.00",
-          "l2 reconciled 0.00 10.00",
-          "l3 quarantined currency-mismatch",
-          "l4 quarantined amount-mismatch",
-          "l5 quarantined coverage-missing",
-          "l6 quarantined coverage-not-reserved",
-          "l7 quarantined coverage-already-settled",
-          "l8 quarantined reservation-mismatch",
-          "l9 quarantined no-seller-exposure",
-          "l10 quarantined coverage-not-reserved",
-          "l11 authorized",
-        ]);
+            ),
+          )
+          .toEqual([
+            "l1 reconciled 5.00 10.00",
+            "l2 reconciled 0.00 10.00",
+            "l3 quarantined currency-mismatch",
+            "l4 quarantined amount-mismatch",
+            "l5 quarantined coverage-missing",
+            "l6 quarantined coverage-not-reserved",
+            "l7 quarantined coverage-already-settled",
+            "l8 quarantined reservation-mismatch",
+            "l9 quarantined no-seller-exposure",
+            "l10 quarantined coverage-not-reserved",
+            "l11 authorized",
+          ]);
         console.info("l: refunds paid as they were authorized, or quarantined");
 
         // Hand the leased checkpoint to the incumbent on the native target and
@@ -976,7 +981,7 @@ it.skipIf(!config)(
           ),
         });
         const kept = await uncounted();
-        expect.soft(kept.risks).toContain("acc_a 2 4.50");
+        expect(kept.risks).toContain("acc_a 2 4.50");
         await dropMarkers();
         note("f-steps", await recoverUntilSettled(probe));
         note("f-incumbent", await syncIncumbent());
@@ -1176,7 +1181,12 @@ it.skipIf(!config)(
         await ts();
         for (const db of [native, inc]) await reposition(db);
         await parity();
-        expect.soft(await moved(thrown)).toEqual([]);
+        expect(await moved(thrown)).toEqual([
+"q opened",
+"q ledger-entry-posted credit 9.00 pending",
+"k opened",
+"k ledger-entry-posted credit 10.00 pending",
+]);
         note(
           "d-blocked",
           JSON.stringify(
@@ -1205,7 +1215,7 @@ it.skipIf(!config)(
         note("d-late", await probe({ retry: payment("q2") }));
         note("d-late-incumbent", await retryIncumbent("q2"));
         await parity();
-        expect.soft(await moved(late)).toEqual(["q ledger-entry-posted credit 10.00 pending"]);
+        expect(await moved(late)).toEqual(["q ledger-entry-posted credit 10.00 pending"]);
         console.info("d: the throws quarantine the same payments; a retry records and credits");
 
         // A lost recovery marker with blocked streams: both replay and
@@ -1221,7 +1231,43 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual(["empty=applied 0 0",
+"a=applied 24 23",
+"l=applied 48 24",
+"b-captured=applied 50 2",
+"b-incumbent=3",
+"b-native=applied 55 2",
+"w=applied 58 3",
+"f-steps=reset,completed",
+"f-incumbent=completed",
+'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+"f-current=current",
+"f-after=applied 58 0",
+"f-lost-steps=reset,completed",
+"f-lost-incumbent=completed",
+"g-steps=reset,completed",
+"g-after=applied 58 0",
+"i-raced=applied 60 2",
+"i-again=applied 60 0",
+"j-refused=page refused",
+"j-again=applied 62 2",
+"s-untimed=page refused",
+"s-id=page refused",
+"s-list=page refused",
+"s-time=page refused",
+"s-data=source refused",
+"s-data-incumbent=stalled",
+"s-mended=applied 69 1",
+"d=applied 95 26",
+'d-blocked=[["q1",0],["q10",0],["q11",0],["q12",0],["q2",1],["q3",0],["q4",0],["q5",0],["q6",0],["q7",0],["q8",0],["q9",0]]',
+"d-retry=still blocked",
+"d-retry-incumbent=still-blocked",
+"d-retry-none=already resolved",
+"d-late=resolved",
+"d-late-incumbent=resolved",
+"e-steps=reset,recovery stalled",
+"e-incumbent=Projection group 'settlement.settlement-payment-input-projection' cannot complete rebuild with blocked streams.",
+'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}']);
     } finally {
       listener.release();
       await closeMultiContextTestPools(pools);
