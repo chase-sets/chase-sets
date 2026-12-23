@@ -675,6 +675,8 @@ describe("clamp-paused-listing-composes-seller-intent", () => {
     for (const reason of governing) {
       const isListingReason = channelPublicationListingBlockingReasons.some((candidate) => candidate === reason);
       for (const link of [{ kind: "none" }, { kind: "existing", state: completePublishedLink }] as const) {
+        // A listing the channel already has needs no reference to say what it is.
+        if (link.kind === "existing" && /^provider-(?:product|catalog-item)-reference-/.test(reason)) continue;
         const active = { ...cases[reason](), link };
         const clampPaused = withStatus(active, "paused", clampPauseReason);
         const sellerPaused = withStatus(active, "paused", "seller");
@@ -732,6 +734,87 @@ describe("clamp-paused-listing-composes-seller-intent", () => {
   function orderedListingReasons(reasons: readonly ChannelPublicationBlockingReason[]) {
     return channelPublicationListingBlockingReasons.filter((reason) => reasons.includes(reason));
   }
+});
+
+describe("a listing the seller already had on the channel", () => {
+  const unpublished = publishedLink({
+    externalOfferId: null,
+    providerRevision: null,
+    lastDesiredStateSequence: null,
+    lastDesiredListingRevision: null,
+    lastDesiredStateHash: null,
+    lastDesiredIntent: null,
+    lastPushedListingRevision: null,
+    lastPushedPriceAmountMinor: null,
+    lastPushedPriceCurrency: null,
+    lastPushedQuantity: null,
+    publishState: "blocked",
+  });
+  const compose = (
+    providerKey: string,
+    change: (input: Mutable<ChannelListingCompositionInput>) => void = () => undefined,
+  ) =>
+    composeChannelListingPublication(
+      mutateInput((input) => {
+        input.connection.providerKey = providerKey;
+        input.link = { kind: "existing", state: mutable(unpublished) };
+        change(input);
+      }),
+    );
+  const soldOut = (input: Mutable<ChannelListingCompositionInput>) => {
+    if (input.listing.kind !== "present") throw new Error("expected listing facts");
+    input.listing.offer.publishableQuantity = { kind: "resolved", value: 0 };
+  };
+
+  it("needs no provider reference to be kept current, and still needs one without a link", () => {
+    for (const reference of [{ kind: "unlinked" as const }, { kind: "ambiguous" as const, candidateCount: 2 }]) {
+      const without = (input: Mutable<ChannelListingCompositionInput>) => {
+        input.providerProductReference = reference;
+        input.providerCatalogItemReference = reference;
+      };
+      expect(compose("tcgplayer", without)).toMatchObject({ kind: "publishable", intent: "update" });
+      const ended = compose("tcgplayer", (input) => {
+        without(input);
+        input.link = { kind: "existing", state: mutable({ ...unpublished, externalListingId: null }) };
+      });
+      expect(ended).toEqual({
+        kind: "blocked",
+        reasons: [`provider-product-reference-${reference.kind}`, `provider-catalog-item-reference-${reference.kind}`],
+      });
+    }
+  });
+
+  it("empties a TCGplayer row once its stock sells elsewhere, at the seller's own price", () => {
+    expect(compose("tcgplayer", soldOut)).toMatchObject({
+      kind: "publishable",
+      intent: "delist",
+      delist: {
+        lastPublishedPrice: { amountMinor: 2_000, currency: "USD" },
+        lastPublishedQuantity: 0,
+        delistReasons: ["sold-out"],
+      },
+    });
+  });
+
+  it("leaves a TCGplayer row alone when the seller left it out, has no price, or has no other reason", () => {
+    const leftOut = compose("tcgplayer", (input) => {
+      soldOut(input);
+      if (input.settings.kind !== "configured") throw new Error("expected settings");
+      input.settings.settings.excludedListingIds = ["listing-synthetic"];
+    });
+    expect(leftOut).toMatchObject({ kind: "blocked" });
+    const unpriced = compose("tcgplayer", (input) => {
+      soldOut(input);
+      if (input.listing.kind !== "present") throw new Error("expected listing facts");
+      input.listing.offer.price = { kind: "absent" };
+    });
+    expect(unpriced).toMatchObject({ kind: "blocked" });
+    const paused = compose("tcgplayer", (input) => {
+      Object.assign(input.listing, { listingStatus: "paused", pauseReason: "seller" });
+    });
+    expect(paused).toEqual({ kind: "blocked", reasons: ["listing-not-active"] });
+    expect(compose("synthetic-provider", soldOut)).toEqual({ kind: "blocked", reasons: ["sold-out"] });
+  });
 });
 
 describe("channel-listing-catalog-reference-requirement-mutant", () => {

@@ -33,6 +33,8 @@ export type ChannelListingAggregateState = ChannelListingLinkState &
     desiredStates: readonly ChannelDesiredStateRecord[];
     operationBindings: Readonly<Record<string, ChannelOperationBinding>>;
     appliedReports: readonly string[];
+    /** Version at which this last stopped managing a listing. Earlier changes were for that listing. */
+    endedAtVersion: number;
   }>;
 
 export const initialChannelListingAggregateState: ChannelListingAggregateState = {
@@ -59,6 +61,7 @@ export const initialChannelListingAggregateState: ChannelListingAggregateState =
   desiredStates: [],
   operationBindings: {},
   appliedReports: [],
+  endedAtVersion: 0,
 };
 
 export type LinkCompositionDecision =
@@ -192,6 +195,8 @@ export function decideChannelListingPublicationOutcome(
   }
   const reportIdentity = reportKey(input);
   if (state.appliedReports.includes(reportIdentity)) return { kind: "unchanged", recompose: false };
+  // Sent for a listing this no longer manages: its result must not bring that listing back.
+  if (input.reportedDesiredStateSequence <= state.endedAtVersion) return { kind: "unchanged", recompose: false };
 
   const isSuccess = input.outcome.kind === "succeeded";
   if (isSuccess && identityConflicts(state, input.outcome)) {
@@ -244,6 +249,7 @@ export const evolveChannelListing: AggregateEvolver<ChannelListingAggregateState
         publishState: "blocked",
         blockingReasonCodes: ["provider-scope-not-current"],
         lastStreamVersion,
+        endedAtVersion: lastStreamVersion,
       };
     case "channels.channel-listing.existing-managed":
       return {

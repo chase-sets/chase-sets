@@ -516,6 +516,15 @@ describeDb("connector-feed-round-trip / connector-feed-lease-redelivery / connec
     const next = await claim();
     expect(next?.operations.map((operation) => operation.listingId)).toEqual(["neighbor"]);
   });
+  it("leaves a blocked listing's queued change behind instead of holding up its neighbors", async () => {
+    await h.enqueue("let_go");
+    await h.enqueue("neighbor");
+    await h.db.query("UPDATE channels_channel_listing_links SET publish_state='blocked' WHERE listing_id='let_go'");
+    expect((await claim())?.operations.map((operation) => operation.listingId)).toEqual(["neighbor"]);
+    // It wants something again, so its newer change replaces the one that waited.
+    await h.enqueue("let_go", undefined, "update");
+    expect((await claim())?.operations.map((operation) => operation.listingId)).toEqual(["let_go"]);
+  });
   it.each(["manual-first", "connector-first"] as const)(
     "keeps manual compose and claimAndDownload disjoint from connector claims: %s",
     async (schedule) => {

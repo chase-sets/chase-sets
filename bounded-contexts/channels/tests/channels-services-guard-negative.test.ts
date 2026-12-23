@@ -43,17 +43,20 @@ describe("channels-services-guard-negative", () => {
       expect(isChannelsServices({ ...candidate, outboundSync })).toBe(false);
     },
   );
-  it.each(["consumeConnection", "consumeDueConnections"] as const)("rejects an omitted live-export %s", (method) => {
-    const candidate = validCandidate();
-    expect(
-      isChannelsServices({
-        ...candidate,
-        liveExportSnapshots: Object.fromEntries(
-          Object.entries(candidate.liveExportSnapshots).filter(([key]) => key !== method),
-        ),
-      }),
-    ).toBe(false);
-  });
+  it.each(["consumeConnection", "consumeDueConnections", "linkDueListings"] as const)(
+    "rejects an omitted live-export %s",
+    (method) => {
+      const candidate = validCandidate();
+      expect(
+        isChannelsServices({
+          ...candidate,
+          liveExportSnapshots: Object.fromEntries(
+            Object.entries(candidate.liveExportSnapshots).filter(([key]) => key !== method),
+          ),
+        }),
+      ).toBe(false);
+    },
+  );
 
   it.each([null, undefined, false, 0, "channels", []])("rejects non-aggregate input %s", (candidate) => {
     expect(isChannelsServices(candidate)).toBe(false);
@@ -186,6 +189,7 @@ function validCandidate() {
     liveExportSnapshots: {
       consumeConnection: vi.fn<ChannelsServices["liveExportSnapshots"]["consumeConnection"]>(),
       consumeDueConnections: vi.fn<ChannelsServices["liveExportSnapshots"]["consumeDueConnections"]>(),
+      linkDueListings: vi.fn<ChannelsServices["liveExportSnapshots"]["linkDueListings"]>(),
     } satisfies ChannelsServices["liveExportSnapshots"],
     fulfillmentObservations: {
       interpretConnection: vi.fn(),

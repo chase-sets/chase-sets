@@ -563,6 +563,13 @@ async function reserveClaimedOutboundOperations(
                  AND pause.last_rejection_code = ANY($6::text[])
              ))
              AND lane.blocked_operation_id IS NULL
+             -- A blocked listing's last change stays queued until it wants a newer one. Claimed, it would be refused
+             -- along with every other listing in the reservation, so it waits here instead.
+             AND ($5 <> 'connector' OR NOT EXISTS (
+               SELECT 1 FROM channels_channel_listing_links AS link
+               WHERE link.connection_id=operation.connection_id AND link.listing_id=operation.listing_id
+                 AND link.channel_listing_id=operation.channel_listing_id AND link.publish_state='blocked'
+             ))
              AND operation.operation_id = (
                SELECT earliest.operation_id FROM channel_outbound_operations AS earliest
                WHERE earliest.connection_id=operation.connection_id
