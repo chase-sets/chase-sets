@@ -1378,7 +1378,8 @@ it.skipIf(!config)(
         note("u-later-appended", await appendedSince(from));
 
         // The same with one member of one fact damaged. A fact this port stops at
-        // is counted and taken away, with what follows it on its stream.
+        // is counted and taken away, with what follows it on its stream and the
+        // ledger's note of the attempt.
         const stopped = { orders: 0, fraud: 0 };
         for (let i = 0; i < 200; i++) {
           const { order, id } = await generated(2000 + i, true);
@@ -1391,6 +1392,10 @@ it.skipIf(!config)(
               group === "orders" ? orderStream(order) : paymentStream(id),
               (await checkpoint(native, group))?.pos,
             ]);
+            await native.query(
+              "DELETE FROM event_subscription_applications WHERE projection_key=$1 AND status='transient'",
+              [projections[group].key],
+            );
           }
           await ts();
         }
