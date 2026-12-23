@@ -2292,7 +2292,9 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     );
     await list(["7004001", "7004002"]);
     expect(await state()).toEqual([heldOut[0], ["7004002", "matching", null, null]]);
-    await enrich({ "7004002": "Foil" });
+    // From the facts already read: no TCGplayer read is asked for.
+    expect(await claimAll()).toEqual([]);
+    expect(await service.rematchKnownFacts()).toBe(1);
     const matched = [heldOut[0], ["7004002", "matched", null, "cat_sliver_foil"]];
     expect(await state()).toEqual(matched);
 
@@ -2309,6 +2311,45 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     await list(["7004003"]);
     await enrich({ "7004003": "Foil" });
     expect((await state())[2]).toEqual(["7004003", "matched", null, "cat_sliver_foil"]);
+
+    // A Catalog SKU reference that names the nonfoil disagrees with the foil Item, so neither is linked.
+    await referenceSku("7004004", "cat_sliver");
+    await list(["7004004"]);
+    await enrich({ "7004004": "Foil" });
+    expect((await state())[3]).toEqual(["7004004", "excluded", "catalog-reference-conflict", "cat_sliver"]);
+  });
+
+  it("keeps a foil SKU the seller ignored out of stock when its foil Item appears", async () => {
+    const service = links();
+    const list = () =>
+      service.noteListedSkus({
+        accountId: "acc_seller",
+        connectionId: "conn_1",
+        listings: [{ skuId: "7005001", listing: listing("Fury Sliver") }],
+      });
+    await list();
+    // Held out against the nonfoil, then ignored by the seller.
+    await pools.inventory.query(
+      `UPDATE inventory_channel_sku_links SET state = 'excluded', reason = 'printing-not-in-catalog', ignored = true,
+         catalog_item_id = 'cat_eevee', facts = $1::jsonb WHERE sku_id = '7005001'`,
+      [JSON.stringify(facts("7005001", { productId: "14240", printing: "Foil" }))],
+    );
+    await pools.inventory.query(
+      `INSERT INTO inventory_catalog_items (catalog_item_id, language_code, title, status, product_schema, card_variant)
+       VALUES ('cat_sliver_foil', 'en', 'Fury Sliver', 'active', $1::jsonb, 'Foil')`,
+      [JSON.stringify(schema)],
+    );
+    await pools.inventory.query(
+      `INSERT INTO inventory_catalog_external_catalog_item_references (provider_key, external_key, catalog_item_id)
+       VALUES ('tcgplayer', 'product:14240:foil', 'cat_sliver_foil')`,
+    );
+    await list();
+    expect(await claimAll()).toEqual([]);
+    expect(await service.rematchKnownFacts()).toBe(0);
+    expect(await service.readMatchedProducts({ accountId: "acc_seller", skuIds: ["7005001"] })).toEqual([]);
+    expect((await service.readReviewItems({ accountId: "acc_seller", group: "excluded" })).items).toMatchObject([
+      { skuId: "7005001", reason: "ignored", action: { kind: "include-again" } },
+    ]);
   });
 
   it("holds out a listing whose card number is not the Catalog card's", async () => {
