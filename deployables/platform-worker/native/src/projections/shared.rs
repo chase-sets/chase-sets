@@ -332,6 +332,9 @@ groups! {
     "label-postage" => chase_sets_settlement_fulfillment_source_runner,
         signals: FulfillmentSources,
         streams: &[];
+    "payment-source" => chase_sets_settlement_payment_source_runner,
+        signals: PaymentSources,
+        streams: &[];
     "economics" => chase_sets_pricing_economics_override_runner,
         streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;
     "forecast-ledger" => chase_sets_pricing_forecast_ledger_runner,

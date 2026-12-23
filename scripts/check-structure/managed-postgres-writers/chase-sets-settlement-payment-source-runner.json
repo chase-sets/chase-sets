@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/settlement/features/wallets/integrations/payment-source/payment-source-runner",
+  "holds": "Binds Settlement's payment input projection to the shared runner's handler, which writes the payments, refunds, refund allocations and protection reserve facts, reads the sellers' reviews, the coverage reservations and the wallet and reserve streams, and appends the wallet entries and the reserve settlement a payment, refund or dispute causes.",
+  "manifest": "0000000000000000000000000000000000000000000000000000000000000000",
+  "consumers": {
+    "examples/settlement_payment_source_runner_parity.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/lib.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/liability.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/postgres.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/tests.rs": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

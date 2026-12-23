@@ -438,6 +438,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-risk-runner",
   "bounded-contexts/settlement/features/wallets/integrations/account-risk-source/payout-hold-migration-runner",
   "bounded-contexts/settlement/features/wallets/integrations/fulfillment-source/fulfillment-source-runner",
+  "bounded-contexts/settlement/features/wallets/integrations/payment-source/payment-source-runner",
   "bounded-contexts/settlement/features/wallets/integrations/support-hold-lifecycle/support-hold-facts-runner",
   "bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-runner",
   "infrastructure/bounded-context-runtime/native",

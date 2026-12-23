@@ -1185,6 +1185,7 @@ describe("Discovery category host configuration", () => {
       "order-source",
       "fraud-hold",
       "label-postage",
+      "payment-source",
       "listing-supply",
       "repricing-signal",
     ]);
@@ -1212,6 +1213,7 @@ describe("Discovery category host configuration", () => {
       ["order-source", "NATIVE_HOST_ORDER_SOURCE", ""],
       ["fraud-hold", "NATIVE_HOST_FRAUD_HOLD", ""],
       ["label-postage", "NATIVE_HOST_LABEL_POSTAGE", ""],
+      ["payment-source", "NATIVE_HOST_PAYMENT_SOURCE", ""],
     ] as const) {
       const { projectionName, sourceContextName, targetContextName } = NATIVE_SHARED_GROUPS[name];
       const runners = graph(targetContextName).runners.filter((r) => r.projectionName === projectionName);
