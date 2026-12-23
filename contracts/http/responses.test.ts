@@ -14,6 +14,7 @@ import {
   createPostWriteTokenPayloadFromSources,
   decodeCommitReceipt,
   decodeFreshWriteReceipt,
+  encodeCommitEventIds,
   encodeCommitReceipt,
   evaluatePostWriteHandoff,
   getMutationResultCommandReceipt,
@@ -232,6 +233,34 @@ describe("response consistency metadata", () => {
     expect(decodeCommitReceipt(encodedSources).map((entry) => entry.maxGlobalPosition)).toEqual(
       manySources.map((entry) => entry.maxGlobalPosition),
     );
+  });
+
+  it("lists a write's event ids in their header only while they fit", () => {
+    const eventIds = Array.from({ length: 129 }, (_, index) => `evt_${String(index).padStart(26, "0")}`);
+
+    expect(encodeCommitEventIds(["evt_1", "evt_2", "evt_1"])).toBe("evt_1,evt_2");
+    expect(encodeCommitEventIds(eventIds.slice(0, 32))).toBe(eventIds.slice(0, 32).join(","));
+    expect(encodeCommitEventIds(eventIds)).toBeNull();
+    expect(encodeCommitEventIds([])).toBeNull();
+  });
+
+  it("keeps the redirect after a large write short when its result lists every event", () => {
+    const large = {
+      ...source,
+      eventIds: Array.from({ length: 129 }, (_, index) => `evt_${String(index).padStart(26, "0")}`),
+    };
+    const href = appendFreshWriteToken(
+      "/account/listings",
+      { commitPosition: "42", commitPositions: [large], commitEventIds: large.eventIds },
+      1234,
+    );
+
+    expect(href.length).toBeLessThan(2_100);
+    expect(readFreshWriteToken(href, 1234)).toEqual({
+      observedAtMs: 1234,
+      commitPosition: "42",
+      sources: [{ ...source, eventIds: [] }],
+    });
   });
 
   it("never lists only some of a source's events after combining a large write with a small one", () => {

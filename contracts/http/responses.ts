@@ -452,8 +452,10 @@ const MAX_COMMIT_RECEIPT_LENGTH = 2_000;
  * the ids of its largest sources out. A source without ids is waited for by
  * position alone.
  */
-export function encodeCommitReceipt(sources: readonly SourceCommitPosition[]): string {
-  const encode = (listed: readonly SourceCommitPosition[]) => encodeURIComponent(JSON.stringify(listed));
+function encodeReceiptSources(
+  sources: readonly SourceCommitPosition[],
+  encode: (kept: readonly SourceCommitPosition[]) => string,
+): string {
   let kept = sources;
   let encoded = encode(kept);
   while (encoded.length > MAX_COMMIT_RECEIPT_LENGTH) {
@@ -463,6 +465,10 @@ export function encodeCommitReceipt(sources: readonly SourceCommitPosition[]): s
     encoded = encode(kept);
   }
   return encoded;
+}
+
+export function encodeCommitReceipt(sources: readonly SourceCommitPosition[]): string {
+  return encodeReceiptSources(sources, (kept) => encodeURIComponent(JSON.stringify(kept)));
 }
 
 export function decodeCommitReceipt(value: string | null | undefined): readonly SourceCommitPosition[] {
@@ -479,7 +485,9 @@ export function decodeCommitReceipt(value: string | null | undefined): readonly 
 }
 
 export function encodeFreshWriteReceipt(receipt: FreshWriteReceipt): string {
-  return encodeURIComponent(JSON.stringify(receipt));
+  return encodeReceiptSources(receipt.sources, (sources) =>
+    encodeURIComponent(JSON.stringify({ ...receipt, sources })),
+  );
 }
 
 function normalizeFreshWriteReceipt(receipt: FreshWriteReceipt): FreshWriteReceipt {
@@ -573,6 +581,15 @@ function maxCommitPosition(left: string | undefined, right: string | undefined) 
     return left;
   }
   return BigInt(right) > BigInt(left) ? right : left;
+}
+
+/** With the receipt's own limit, keeps a write's response headers under nginx's 4 KB. */
+const MAX_COMMIT_EVENT_IDS_LENGTH = 1_000;
+
+/** The `Chase-Sets-Commit-Event-Ids` value, or null when there are none or too many to list. */
+export function encodeCommitEventIds(eventIds: Iterable<string>): string | null {
+  const encoded = [...new Set(eventIds)].join(",");
+  return encoded.length > 0 && encoded.length <= MAX_COMMIT_EVENT_IDS_LENGTH ? encoded : null;
 }
 
 /** The event ids of one source in two receipts: none when either left them out, never only some of them. */

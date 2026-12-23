@@ -3,6 +3,7 @@ import { hasPermission as hasActorPermission } from "@chase-sets/platform-runtim
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   CHASE_SETS_COMMIT_RECEIPT_HEADER,
+  encodeCommitEventIds,
   encodeCommitReceipt,
   mergeCommitEventIds,
   getMutationResultCommandReceipt,
@@ -170,13 +171,14 @@ export function mutationReceiptHeadersFromSources(sources: readonly unknown[]): 
     return {};
   }
 
+  const encodedEventIds = encodeCommitEventIds(commitEventIds);
   return {
     "Chase-Sets-Consistency": "eventual",
     ...(commitPosition ? { "Chase-Sets-Commit-Position": commitPosition } : {}),
     ...(mergedCommitPositions.length > 0
       ? { [CHASE_SETS_COMMIT_RECEIPT_HEADER]: encodeCommitReceipt(mergedCommitPositions) }
       : {}),
-    ...(commitEventIds.size > 0 ? { "Chase-Sets-Commit-Event-Ids": [...commitEventIds].join(",") } : {}),
+    ...(encodedEventIds ? { "Chase-Sets-Commit-Event-Ids": encodedEventIds } : {}),
   };
 }
 

@@ -8,6 +8,7 @@ import {
   CHASE_SETS_READ_TARGET_CONTEXT_HEADER,
   decodeCommitReceipt,
   decodeFreshWriteReceipt,
+  encodeCommitEventIds,
   encodeCommitReceipt,
   mergeCommitEventIds,
   type FreshWriteReceipt,
@@ -460,9 +461,6 @@ function commaSeparatedHeaderValues(value: string | null | undefined) {
     .filter(Boolean);
 }
 
-/** With the receipt's own limit, keeps a write's response headers under nginx's 4 KB. */
-const MAX_COMMIT_EVENT_IDS_LENGTH = 1_000;
-
 function writeConsistencyHeaders(
   metadata: EventCommitMetadata,
   existingHeaders?: Headers | null,
@@ -484,14 +482,12 @@ function writeConsistencyHeaders(
     headers.push([CHASE_SETS_COMMIT_RECEIPT_HEADER, encodeCommitReceipt(commitPositions)]);
   }
 
-  const compactEventIds = [
-    ...new Set([
-      ...commaSeparatedHeaderValues(existingHeaders?.get("Chase-Sets-Commit-Event-Ids")),
-      ...metadata.eventIds,
-    ]),
-  ].join(",");
-  if (compactEventIds.length <= MAX_COMMIT_EVENT_IDS_LENGTH) {
-    headers.push(["Chase-Sets-Commit-Event-Ids", compactEventIds]);
+  const commitEventIds = encodeCommitEventIds([
+    ...commaSeparatedHeaderValues(existingHeaders?.get("Chase-Sets-Commit-Event-Ids")),
+    ...metadata.eventIds,
+  ]);
+  if (commitEventIds) {
+    headers.push(["Chase-Sets-Commit-Event-Ids", commitEventIds]);
   }
 
   return headers;
