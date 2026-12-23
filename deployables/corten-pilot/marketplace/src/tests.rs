@@ -19349,7 +19349,9 @@ async fn a_buyer_who_has_accepted_the_terms_is_offered_no_terms_action() {
     }
     assert!(!html.contains(r#"name="intent""#), "{html}");
     assert!(html.contains(r#"<option value="max" selected>Use up to $25.00</option>"#), "{html}");
-    assert!(page.contains("Using the most you can leaves $613.83 to pay by card or bank account."), "{page}");
+    // What the wallet leaves, without the fee, which depends on the method; the summary has the card's.
+    let leaves = "Using the most you can leaves $595.00, plus the Marketplace Checkout Fee, to pay by card or bank account.";
+    assert!(page.contains(leaves) && page.contains("Card charge $613.08"), "{page}");
     assert_eq!(terms_accepts(&pilot), 0);
 }
 
