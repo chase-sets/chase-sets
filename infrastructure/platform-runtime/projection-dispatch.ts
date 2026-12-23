@@ -43,7 +43,7 @@ export type ProjectionBinding = Readonly<{
    * side claims a fact in the application ledger and passes over one the other
    * applied, so the two may run at once.
    */
-  inlineApply?: true;
+  inlineApply?: boolean;
 }>;
 
 /**
