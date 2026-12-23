@@ -1870,7 +1870,8 @@ export function createProjectionDependencyWaitError(message: string, eventId: st
   return error;
 }
 
-function projectionDependencyWaitEventId(error: unknown): string | null {
+/** The event a dependency wait is held on, or null for any other failure. */
+export function projectionDependencyWaitEventId(error: unknown): string | null {
   if (typeof error !== "object" || error === null || !(PROJECTION_DEPENDENCY_WAIT_EVENT_ID in error)) {
     return null;
   }
