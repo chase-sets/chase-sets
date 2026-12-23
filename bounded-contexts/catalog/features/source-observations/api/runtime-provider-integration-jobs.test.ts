@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import scrydexLorcanaCardResponse from "./__fixtures__/scrydex-lorcana-card-print/documented-card-response.json";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
+import { DurableJobHandoffError } from "@chase-sets/platform-runtime/durable-job-store";
 import type { SourceObservationListRow } from "../read-model/queries";
 import type { ProviderScopeMappingRow } from "../../provider-scope-mapping/read-model/queries";
 import type { ProviderAdapter } from "./provider-adapters/provider-adapter";
@@ -2577,6 +2578,171 @@ describe("source observation runtime: provider integration jobs", () => {
     expect(harness.job.error_message).toBeNull();
     expect(harness.appendedSourceEvents).toEqual([]);
     expect(harness.renewAttempts).toBe(1);
+  });
+
+  it("continues an interrupted import instead of recording the same cards again", async () => {
+    const { eventStore, streams } = createInMemoryEventStore();
+    const projected = new Map<string, Record<string, unknown>>();
+    const db: CatalogRuntimeDeps["db"] = {
+      query: async <Row>(sql: string, values: readonly unknown[] = []) => {
+        const rows =
+          sql.includes("FROM catalog_source_observations") && sql.includes("WHERE sync_run_id = $1")
+            ? [...projected.values()].filter((row) => row.sync_run_id === values[0] && row.provider_key === values[1])
+            : [];
+        return { rows: rows as Row[], rowCount: rows.length };
+      },
+    };
+    const deps: CatalogRuntimeDeps = {
+      db,
+      eventStore,
+      checkpointStore: { loadCheckpoint: async () => "0" as never, saveCheckpoint: async () => undefined },
+    };
+    const version = (await staticCatalogProviderIntegrationProfileVersions.listProfileVersions("mtgjson")).find(
+      (item) =>
+        item.active && catalogProviderProfileVersionIngestionUnitKey(item) === "mtgjson:mtg:single-card:reference-data",
+    )!;
+    const cards: Array<[uuid: string, rarity: string]> = [
+      ["card-1", "common"],
+      ["card-2", "common"],
+      ["card-3", "common"],
+    ];
+    const adapter: ProviderAdapter = {
+      providerKey: "mtgjson",
+      capabilities: { supportsOptionQueries: false, supportsImportPlanning: true, supportsPayloadFetch: true },
+      listIntegrationUnits: async () => [],
+      listOptions: async () => ({ items: [] }),
+      planImport: async (scope) => ({ unitKey: scope.unitKey, planKey: "set", scope, transportSteps: [] }),
+      fetchPayloads: async function* (plan) {
+        for (const [uuid, rarity] of cards) {
+          yield {
+            unitKey: plan.unitKey,
+            providerKey: "mtgjson",
+            externalKey: `card:${uuid}`,
+            payload: {
+              kind: "single-card",
+              sourceUrl: "https://provider.example/mtgjson",
+              meta: { date: "2026-07-14", version: "5.2.0" },
+              set: { code: "TSP", name: "Time Spiral", releaseDate: "2006-10-06" },
+              card: { uuid, name: `Name ${uuid}`, number: uuid.slice(-1), rarity, identifiers: {} },
+            },
+            provenance: { fetchedAt: "2026-07-14T12:00:00.000Z" },
+          };
+        }
+      },
+      getCredentialReadiness: async () => [],
+      getTransportDiagnostics: async () => [],
+    };
+    const services = createSourceObservationRuntime(deps, {} as CatalogItemServices, {} as ReferenceDataServices);
+    const mergeCandidates = createSourceObservationMergeCandidateRuntime({
+      deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    const reconciled: Array<readonly SourceObservationListRow[]> = [];
+    const recorded: string[] = [];
+    const importRuntime = createSourceObservationProviderImportRuntime({
+      deps,
+      items: {} as CatalogItemServices,
+      referenceData: {} as ReferenceDataServices,
+      aliasCandidateSink: async () => undefined,
+      providerAdapterRegistry: services.providerAdapterRegistry,
+      mergeCandidates: {
+        sourceObservationRecordToCandidateRow: mergeCandidates.sourceObservationRecordToCandidateRow,
+        persistCatalogMergeCandidatesFromObservations: async (rows, ...rest) => {
+          reconciled.push(rows);
+          return mergeCandidates.persistCatalogMergeCandidatesFromObservations(rows, ...rest);
+        },
+      },
+      commandHandler: async (input) => {
+        const result = await services.commandHandler(input);
+        if (input.command.type === "RecordSourceObservation") {
+          recorded.push(input.command.externalKey);
+          // PostgreSQL returns microseconds, and jsonb drops undefined values.
+          const stored = JSON.parse(JSON.stringify(result.storedEvents[0]!.payload)) as Record<string, string | null>;
+          projected.set(input.command.observationId, {
+            observation_id: stored.observationId,
+            sync_run_id: stored.syncRunId,
+            provider_key: stored.providerKey,
+            source_record_hash: stored.sourceRecordHash,
+            source_updated_at: stored.sourceUpdatedAt
+              ? new Date(stored.sourceUpdatedAt).toISOString().replace("Z", "000Z")
+              : null,
+            observed_at: stored.observedAt!.replace("Z", "000Z"),
+            source_profile_key: stored.sourceProfileKey,
+            source_profile_version: stored.sourceProfileVersion,
+            source_mapping_fingerprint: stored.sourceMappingFingerprint,
+            normalized: stored.normalized,
+          });
+        }
+        return result;
+      },
+    });
+    let writesLeft = Number.POSITIVE_INFINITY;
+    const attempt = async (syncRunId: string, now: string) => {
+      vi.setSystemTime(new Date(now));
+      recorded.length = 0;
+      return importRuntime.importProviderAdapterIntegrationTarget({
+        target: {
+          targetId: "set:TSP",
+          name: "Time Spiral",
+          scopeKey: "set",
+          values: { setCode: "TSP", languageCode: "en" },
+          languageCode: "en",
+        },
+        providerProfile: version.profile,
+        providerProfileVersion: version,
+        syncRunId,
+        context,
+        adapterOverride: adapter,
+        runImportSideEffect: async (work) => {
+          if (writesLeft <= 0) throw new DurableJobHandoffError("The worker stopped.");
+          writesLeft -= 1;
+          return work(new AbortController().signal);
+        },
+      });
+    };
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      writesLeft = 2;
+      await expect(attempt("job_run_1", "2026-07-14T12:00:00.000Z")).rejects.toThrow("The worker stopped.");
+      expect(recorded).toEqual(["card:card-1", "card:card-2"]);
+
+      writesLeft = Number.POSITIVE_INFINITY;
+      await expect(attempt("job_run_1", "2026-07-14T12:10:00.000Z")).resolves.toMatchObject({
+        status: "imported",
+        observed: 3,
+      });
+      expect(recorded).toEqual(["card:card-3"]);
+      // Candidates are still built from the whole set, each card with the time it was recorded.
+      expect(reconciled.at(-1)?.map((row) => [row.external_key, row.observed_at])).toEqual([
+        ["card:card-1", "2026-07-14T12:00:00.000Z"],
+        ["card:card-2", "2026-07-14T12:00:00.000Z"],
+        ["card:card-3", "2026-07-14T12:10:00.000Z"],
+      ]);
+
+      // A card that changed at the source, or that this release maps differently, is recorded again.
+      cards[1] = ["card-2", "rare"];
+      const third = [...projected.values()].find(
+        (row) => (row.normalized as { cardNumber?: string }).cardNumber === "3",
+      )!;
+      third.normalized = { ...(third.normalized as object), illustrator: "Mapped by an earlier release" };
+      await attempt("job_run_1", "2026-07-14T12:20:00.000Z");
+      expect(recorded).toEqual(["card:card-2", "card:card-3"]);
+
+      // A new run records every card, because each run states what it saw.
+      await attempt("job_run_2", "2026-07-14T13:00:00.000Z");
+      expect(recorded).toEqual(["card:card-1", "card:card-2", "card:card-3"]);
+      expect([...streams.keys()].filter((id) => id.startsWith("catalog.source-observation-"))).toHaveLength(3);
+
+      // A card sent twice with different facts ends with the last ones, on every attempt.
+      cards.push(["card-1", "rare"]);
+      await attempt("job_run_2", "2026-07-14T13:10:00.000Z");
+      expect(recorded).toEqual(["card:card-1"]);
+      await attempt("job_run_2", "2026-07-14T13:20:00.000Z");
+      expect(recorded).toEqual(["card:card-1", "card:card-1"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("returns an empty active integration job list when request context is missing", async () => {

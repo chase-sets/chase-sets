@@ -20,10 +20,12 @@ import {
   decideSourceObservation,
   evolveSourceObservation,
   initialSourceObservationState,
+  normalizeSourceObservationNaturalKeys,
   type RecordSourceObservationCommand,
   type SourceObservationEvent,
 } from "../domain/domain";
 import { buildSourceObservationProjectionHandlers } from "./projection";
+import { listSourceObservationsRecordedBySyncRun } from "./queries";
 
 const adminDatabaseUrl = process.env.TEST_DATABASE_URL;
 if (!adminDatabaseUrl && process.env.CI) {
@@ -62,7 +64,7 @@ describeDb("oversized Source Observation event storage", () => {
       evolve: evolveSourceObservation,
       decide: decideSourceObservation,
     });
-    const command = oversizedFifthDawnCommand();
+    const command = { ...oversizedFifthDawnCommand(), syncRunId: "job_oversized_run" };
 
     const result = await commandHandler({
       streamId: "catalog.source-observation-mtgjson_set_en_5DN",
@@ -106,6 +108,32 @@ describeDb("oversized Source Observation event storage", () => {
     await expect(
       pool.query<{ count: string }>("SELECT COUNT(*) AS count FROM catalog_source_observation_payload_assemblies"),
     ).resolves.toMatchObject({ rows: [{ count: "0" }] });
+
+    // An interrupted import compares these facts with what the provider sends next time.
+    const recordedByRun = await listSourceObservationsRecordedBySyncRun(pool, {
+      syncRunId: "job_oversized_run",
+      providerKey: command.providerKey,
+    });
+    expect(recordedByRun).toEqual([
+      {
+        observation_id: command.observationId,
+        source_record_hash: command.sourceRecordHash,
+        source_updated_at: expect.any(String),
+        observed_at: expect.any(String),
+        source_profile_key: command.sourceProfileKey,
+        source_profile_version: command.sourceProfileVersion,
+        source_mapping_fingerprint: command.sourceMappingFingerprint,
+        normalized: normalizeSourceObservationNaturalKeys(command.normalized),
+      },
+    ]);
+    expect(Date.parse(recordedByRun[0]!.source_updated_at!)).toBe(Date.parse(command.sourceUpdatedAt!));
+    expect(Date.parse(recordedByRun[0]!.observed_at)).toBe(Date.parse(command.observedAt));
+    await expect(
+      listSourceObservationsRecordedBySyncRun(pool, {
+        syncRunId: "job_another_run",
+        providerKey: command.providerKey,
+      }),
+    ).resolves.toEqual([]);
   });
 
   it("rejects one synthetic over-limit event without writing a stream", async () => {
