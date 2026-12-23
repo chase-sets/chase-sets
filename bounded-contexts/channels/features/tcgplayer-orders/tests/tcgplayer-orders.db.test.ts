@@ -1330,7 +1330,8 @@ describeDb("TCGplayer connector sale interpretation", () => {
         await runtime().interpretConnection("connection-1");
         expect(await sales()).toMatchObject([{ payload: { inventoryItemId: "item-1", requestedQuantity: 2 } }]);
         expect(await observations()).toEqual([{ state: "completed" }]);
-        expect(await openOrderAttention()).toEqual([]);
+        // Only the note that this months-old sale was recorded late; nothing asks the seller to match it.
+        expect(await openOrderAttention()).toEqual([{ order_reference: "synthetic-order", reason: "backdated-sale" }]);
         expect((await pools.channels.query("SELECT 1 FROM channel_order_lines")).rows).toHaveLength(1);
       }
     },
