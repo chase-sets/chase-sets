@@ -149,6 +149,21 @@ export type HostDatabases = Readonly<
   { discovery: CategoryHostDatabase; control: CategoryHostDatabase } & Partial<Record<HostSource, CategoryHostDatabase>>
 >;
 
+/** One configured database as a fingerprint names it. */
+function namedDatabase(databases: HostDatabases, name: string) {
+  const configuredDatabases: Readonly<Record<string, CategoryHostDatabase | undefined>> = databases;
+  const configured = configuredDatabases[name];
+  if (!configured) throw unavailable();
+  const { database, schema, role, server } = configured;
+  if (
+    ![database, schema, role].every((value) => IDENTIFIER.test(value)) ||
+    !SERVER.test(server) ||
+    Number(server.slice(server.lastIndexOf(":") + 1)) > 65535
+  )
+    throw unavailable();
+  return `${name}=${database}.${schema}.${role}@${server}`;
+}
+
 // A stream prefix the line names: printable, without a space or a comma.
 const STREAM_PREFIX = /^[\x21-\x2b\x2d-\x7e]{1,63}$/u;
 
@@ -194,19 +209,7 @@ export function categoryHostFingerprint(
     throw unavailable();
   const prefixes = binding.streamPrefixes ?? [];
   if (!prefixes.every((prefix) => STREAM_PREFIX.test(prefix))) throw unavailable();
-  const configuredDatabases: Readonly<Record<string, CategoryHostDatabase | undefined>> = databases;
-  const named = (name: string) => {
-    const configured = configuredDatabases[name];
-    if (!configured) throw unavailable();
-    const { database, schema, role, server } = configured;
-    if (
-      ![database, schema, role].every((value) => IDENTIFIER.test(value)) ||
-      !SERVER.test(server) ||
-      Number(server.slice(server.lastIndexOf(":") + 1)) > 65535
-    )
-      throw unavailable();
-    return `${name}=${database}.${schema}.${role}@${server}`;
-  };
+  const named = (name: string) => namedDatabase(databases, name);
   if (!BUILD.test(build) || (setting !== undefined && !HOST_SETTINGS.includes(setting))) throw unavailable();
   // Every host holds the Discovery binding, so it is checked even where the
   // projection reads and writes its source alone and the line omits it.
@@ -289,19 +292,7 @@ export function groupHostFingerprint(
     )
       throw unavailable();
   }
-  const configuredDatabases: Readonly<Record<string, CategoryHostDatabase | undefined>> = databases;
-  const named = (name: string) => {
-    const configured = configuredDatabases[name];
-    if (!configured) throw unavailable();
-    const { database, schema, role, server } = configured;
-    if (
-      ![database, schema, role].every((value) => IDENTIFIER.test(value)) ||
-      !SERVER.test(server) ||
-      Number(server.slice(server.lastIndexOf(":") + 1)) > 65535
-    )
-      throw unavailable();
-    return `${name}=${database}.${schema}.${role}@${server}`;
-  };
+  const named = (name: string) => namedDatabase(databases, name);
   const contexts = [...new Set([...members.map((member) => member.sourceContextName), target])];
   const line =
     [
@@ -322,6 +313,52 @@ export function groupHostFingerprint(
       ...(setting === undefined ? [] : [setting]),
       ...contexts.map(named),
       named("control"),
+    ].join(" ") + "\n";
+  if (line.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(line)) throw unavailable();
+  return line;
+}
+
+// A scheduled job's name, as the host's registry accepts it.
+const JOB_NAME = /^[a-z0-9](?:[a-z0-9._-]{0,126}[a-z0-9])?$/u;
+// The host reads the interval as a signed 32-bit number of milliseconds.
+const MAX_INTERVAL_MS = 2_147_483_647;
+
+/**
+ * The exact fingerprint line a scheduled job's socket must attest: the build, the
+ * job, the context it works on, the lease its TypeScript runner takes too, the
+ * interval it claims its schedule for, then that context and the control plane.
+ */
+export function jobHostFingerprint(
+  input: Readonly<{
+    build: string;
+    job: string;
+    targetContextName: string;
+    intervalMs: number;
+    databases: HostDatabases;
+  }>,
+) {
+  const { build, job, targetContextName: target, intervalMs, databases } = input;
+  if (
+    !BUILD.test(build) ||
+    !JOB_NAME.test(job) ||
+    !CONTEXT.test(target) ||
+    target === "control" ||
+    !Object.hasOwn(databases, target) ||
+    !Number.isSafeInteger(intervalMs) ||
+    intervalMs < 1 ||
+    intervalMs > MAX_INTERVAL_MS
+  )
+    throw unavailable();
+  const line =
+    [
+      "fingerprint v1",
+      `build=${build}`,
+      `job=${job}`,
+      `target=${target}`,
+      `lease=job:${job}`,
+      `interval=${intervalMs}`,
+      namedDatabase(databases, target),
+      namedDatabase(databases, "control"),
     ].join(" ") + "\n";
   if (line.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(line)) throw unavailable();
   return line;
@@ -634,15 +671,66 @@ export function createGroupProjectionSocket(
   };
 }
 
+/**
+ * What one run of a hosted scheduled job did: `ran` of the `due` items (fewer when
+ * the pass had used half its time; the rest stay due) and how many `acted`, that is
+ * changed something. `not-due` means its interval has not passed since the last
+ * claim, by either runtime; `contended` that another worker holds its lease.
+ */
+export type JobReply =
+  | Readonly<{ kind: "ran"; due: number; ran: number; acted: number }>
+  | Readonly<{ kind: "not-due" | "contended" | "failed" }>;
+
+/** A scheduled job's socket. A job has no checkpoint, so nothing to recover, rebuild or retry. */
+export type JobPort = Readonly<{
+  attest: (signal: AbortSignal) => Promise<string>;
+  /** Runs the job once only if the host still attests exactly `fingerprint`. */
+  run: (fingerprint: string, signal: AbortSignal) => Promise<JobReply>;
+}>;
+
+const JOB_RAN = /^ran (0|[1-9]\d{0,8}) (0|[1-9]\d{0,8}) (0|[1-9]\d{0,8})\n$/u;
+
+function parseJobReply(frame: string): JobReply {
+  if (frame === "not-due\n") return { kind: "not-due" };
+  if (frame === "contended\n") return { kind: "contended" };
+  if (frame === "failed\n") return { kind: "failed" };
+  const match = JOB_RAN.exec(frame);
+  if (!match) throw unavailable();
+  const [due, ran, acted] = match.slice(1).map(Number) as [number, number, number];
+  if (ran > due || acted > ran) throw unavailable();
+  return { kind: "ran", due, ran, acted };
+}
+
+/** A client for one scheduled job's socket on the native host; it sends only that job's run verb. */
+export function createJobSocket(path: string | (() => string), job: string): JobPort {
+  if (!JOB_NAME.test(job)) throw unavailable();
+  const request = hostConnection(path);
+  return {
+    attest: async (signal) => {
+      const frame = await request("fingerprint\n", signal, FINGERPRINT_REQUEST);
+      if (!FINGERPRINT.test(frame)) throw unavailable();
+      return frame;
+    },
+    run: async (fingerprint, signal) => {
+      if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
+      return parseJobReply(
+        await request(`${job}.run ${fingerprint}`, signal, {
+          deadlineMs: PASS_DEADLINE_MS,
+          replyLimit: REPLY_LIMIT,
+        }),
+      );
+    },
+  };
+}
+
 /** One request at a time on a projection's socket; a group of several members' replies may be longer. */
 function projectionConnection(path: string | (() => string), projection: HostProjection, members: number) {
   if (!hostProjectionName(projection)) throw unavailable();
-  const endpoint = typeof path === "function" ? path : () => path;
   const run = `${projection}.run` as const;
   const recover = `${projection}.recover` as const;
   const rebuild = `${projection}.rebuild` as const;
   const retry = `${projection}.retry` as const;
-  let busy = false;
+  const send = hostConnection(path);
   const request = async (
     verb:
       | `${HostProjection}.run`
@@ -655,6 +743,30 @@ function projectionConnection(path: string | (() => string), projection: HostPro
     signal: AbortSignal,
     argument?: string,
   ) => {
+    const line = argument === undefined ? verb + "\n" : `${verb} ${argument}`;
+    if (verb === "fingerprint") return send(line, signal, FINGERPRINT_REQUEST);
+    const leased = verb === run || verb === recover || verb === rebuild || verb === retry;
+    return send(line, signal, {
+      deadlineMs: leased ? PASS_DEADLINE_MS : PROBE_DEADLINE_MS,
+      replyLimit: verb === retry ? RETRY_REPLY_LIMIT : members > 1 && leased ? GROUP_REPLY_LIMIT : REPLY_LIMIT,
+    });
+  };
+  return { request, verbs: { run, recover, rebuild, retry } };
+}
+
+type HostRequest = Readonly<{ deadlineMs: number; replyLimit: number }>;
+const PROBE_DEADLINE_MS = 5_000;
+const REPLY_LIMIT = 128;
+const FINGERPRINT_REQUEST: HostRequest = Object.freeze({
+  deadlineMs: PROBE_DEADLINE_MS,
+  replyLimit: FINGERPRINT_LIMIT,
+});
+
+/** Sends one newline-ended line at a time to a host socket and reads its whole reply. */
+function hostConnection(path: string | (() => string)) {
+  const endpoint = typeof path === "function" ? path : () => path;
+  let busy = false;
+  return async (line: string, signal: AbortSignal, { deadlineMs, replyLimit }: HostRequest) => {
     if (busy || signal.aborted) throw unavailable();
     busy = true;
     try {
@@ -667,8 +779,7 @@ function projectionConnection(path: string | (() => string), projection: HostPro
           socket.destroy();
           reject(unavailable());
         };
-        const leased = verb === run || verb === recover || verb === rebuild || verb === retry;
-        const timer = setTimeout(fail, leased ? PASS_DEADLINE_MS : 5_000);
+        const timer = setTimeout(fail, deadlineMs);
         signal.addEventListener("abort", fail, { once: true });
         socket.once("error", fail);
         socket.once("close", () => {
@@ -677,15 +788,7 @@ function projectionConnection(path: string | (() => string), projection: HostPro
           reject(unavailable());
         });
         socket.on("data", (chunk: Buffer) => {
-          const limit =
-            verb === "fingerprint"
-              ? FINGERPRINT_LIMIT
-              : verb === retry
-                ? RETRY_REPLY_LIMIT
-                : members > 1 && leased
-                  ? GROUP_REPLY_LIMIT
-                  : 128;
-          if (frame.length + chunk.length > limit) return fail();
+          if (frame.length + chunk.length > replyLimit) return fail();
           frame += chunk.toString("latin1");
         });
         socket.once("end", () => {
@@ -693,7 +796,6 @@ function projectionConnection(path: string | (() => string), projection: HostPro
           resolve(frame);
           socket.destroy();
         });
-        const line = argument === undefined ? verb + "\n" : `${verb} ${argument}`;
         // A named pipe (a Windows development host) cannot half-close: ending it closes
         // the reply's way back too, so the host reads the frame to its newline instead.
         if (pipe) socket.write(line);
@@ -705,5 +807,4 @@ function projectionConnection(path: string | (() => string), projection: HostPro
       busy = false;
     }
   };
-  return { request, verbs: { run, recover, rebuild, retry } };
 }

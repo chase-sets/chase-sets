@@ -1,15 +1,16 @@
 //! Private Unix sockets (owner-only named pipes on a Windows development
 //! machine), one per hosted projection: the category projection always, and the
-//! search and Saved List picker projections and each registered shared group
-//! (see projections/shared.rs) only when the worker configures its socket. One
+//! search and Saved List picker projections, each registered shared group (see
+//! projections/shared.rs) and each registered scheduled job (see
+//! projections/jobs.rs) only when the worker configures its socket. One
 //! exact ASCII line followed by EOF per connection; a named pipe cannot
 //! half-close, so there the line ends at its newline. Each socket takes its run
 //! verb (`category.run`, `search.run`, `picker.run`, `<group>.run`), its
 //! recovery verb (`*.recover`), one leased step of its group's reset and replay, its
 //! rebuild verb (`*.rebuild`), an operator's rebuild: the same step, resetting
 //! even a current group, and its retry verb (`*.retry`), an operator's retry of
-//! one blocked stream. Readiness is local admission after
-//! startup verification, not projection freshness.
+//! one blocked stream. A job has only its run verb. Readiness is local admission
+//! after startup verification, not projection freshness.
 use chase_sets_discovery_category_runner::postgres::{
     self, Applied, BlockedStreamRetryState, Error, Recovered, Recovery, Request, Retried,
     STREAM_ID_LIMIT, StillBlocked,
@@ -18,7 +19,10 @@ use chase_sets_discovery_saved_list_picker_runner as picker;
 use chase_sets_discovery_search_runner::postgres as search;
 use chase_sets_projection_runner::{
     Replay,
-    postgres::{GroupApplied, GroupRecovered, GroupRecovery, MemberPass},
+    postgres::{
+        GroupApplied, GroupRecovered, GroupRecovery, MemberPass,
+        job::{JobPass, Schedule},
+    },
 };
 #[cfg(unix)]
 use std::{
@@ -42,7 +46,7 @@ mod config;
 #[cfg(windows)]
 #[path = "../projections/pipe.rs"]
 mod pipe;
-use chase_sets_platform_worker::shared;
+use chase_sets_platform_worker::{jobs, shared};
 #[cfg(test)]
 #[path = "../projections/tests.rs"]
 mod tests;
@@ -182,6 +186,18 @@ impl Line for GroupStepped {
     }
 }
 
+/// One pass of a job: `ran <due> <ran> <acted>`, `not-due`, or `contended`
+/// while another worker holds the job's lease.
+impl Line for JobPass {
+    fn line(self) -> String {
+        match self {
+            JobPass::Contended => "contended\n".into(),
+            JobPass::NotDue => "not-due\n".into(),
+            JobPass::Ran { due, ran, acted } => format!("ran {due} {ran} {acted}\n"),
+        }
+    }
+}
+
 fn reply<T: Line>(result: Result<Option<T>, Error>) -> String {
     match result {
         Ok(Some(done)) => done.line(),
@@ -307,7 +323,6 @@ struct Verbs {
 type Recover<H> = Option<(Verbs, H)>;
 
 /// For a socket that serves no recovery.
-#[cfg(test)]
 fn no_recovery() -> Recover<fn(Step) -> std::future::Ready<StepOutcome>> {
     None
 }
@@ -396,6 +411,24 @@ fn group_fingerprint(
     }
     line.push_str(&format!(" {binding}\n"));
     (line.len() <= FINGERPRINT_LIMIT).then_some(line)
+}
+
+/// A job's fingerprint: the build, the job, the context it works on, its lease,
+/// the interval it claims its schedule for, and the bindings of that context and
+/// the control plane.
+fn job_fingerprint(
+    build: &str,
+    schedule: &Schedule,
+    interval_ms: i32,
+    binding: &str,
+) -> Option<String> {
+    let line = format!(
+        "fingerprint v1 build={build} job={} target={} lease={} interval={interval_ms} {binding}\n",
+        schedule.name,
+        schedule.target,
+        schedule.lease(),
+    );
+    (build_valid(build) && line.len() <= FINGERPRINT_LIMIT).then_some(line)
 }
 
 /// A bound endpoint that yields one connection per accept.
@@ -959,6 +992,37 @@ where
     })
 }
 
+/// A job's service: its pass alone. A job has no checkpoint to recover from.
+fn job_service<'a, L, F>(
+    listener: L,
+    verb: &'static str,
+    attested: Arc<str>,
+    run: impl Fn() -> F + 'a,
+) -> Service<'a>
+where
+    L: Accept + 'a,
+    F: Future<Output = Result<Option<JobPass>, Error>> + 'a,
+{
+    Box::new(move |stopping, stop| {
+        Box::pin(async move {
+            serve(
+                listener,
+                verb,
+                attested,
+                run,
+                no_recovery(),
+                wait_stop(stopping),
+                || {
+                    stop.send_replace(true);
+                },
+                #[cfg(test)]
+                &tokio::sync::Notify::new(),
+            )
+            .await
+        })
+    })
+}
+
 /// One leased step, other than a pass, within the outer limit: a recovery or
 /// rebuild step through `recover`, or an operator's retry through `retry`.
 async fn step<R, T>(
@@ -1041,6 +1105,16 @@ struct MultiHost<'a> {
     group: &'static shared::MultiGroup,
     path: &'a Path,
     indexing: bool,
+    attested: Arc<str>,
+    owner: String,
+}
+
+/// A scheduled job's service: its job, socket, interval, attested fingerprint
+/// and owner.
+struct JobHost<'a> {
+    job: &'static jobs::HostedJob,
+    path: &'a Path,
+    interval_ms: i32,
     attested: Arc<str>,
     owner: String,
 }
@@ -1180,6 +1254,28 @@ async fn host() -> Result<(), ()> {
             })
         })
         .collect::<Result<Vec<_>, ()>>()?;
+    let job_hosts = config
+        .jobs
+        .iter()
+        .map(|j| {
+            let path = Path::new(&j.socket);
+            private_endpoint(path)?;
+            Ok(JobHost {
+                job: j.job,
+                path,
+                interval_ms: j.interval_ms,
+                attested: job_fingerprint(
+                    BUILD,
+                    &j.job.schedule,
+                    j.interval_ms,
+                    &config.job_binding(j.job).ok_or(())?,
+                )
+                .ok_or(())?
+                .into(),
+                owner: owner_id("job")?,
+            })
+        })
+        .collect::<Result<Vec<_>, ()>>()?;
     tokio::select! {
         biased;
         _ = term.recv() => return Ok(()),
@@ -1197,6 +1293,7 @@ async fn host() -> Result<(), ()> {
     paths.extend(picker_host.as_ref().map(|host| host.path));
     paths.extend(shared_hosts.iter().map(|host| host.path));
     paths.extend(multi_hosts.iter().map(|host| host.path));
+    paths.extend(job_hosts.iter().map(|host| host.path));
     let bound = bind_all(&paths)?;
     let (listeners, marks): (Vec<_>, Vec<_>) = bound.into_iter().unzip();
     let remove_all = || {
@@ -1206,12 +1303,13 @@ async fn host() -> Result<(), ()> {
             .map(|(path, mark)| remove_bound(path, mark))
             .fold(Ok(()), Result::and)
     };
-    let (owner, search_host, picker_host, shared_hosts, multi_hosts) = (
+    let (owner, search_host, picker_host, shared_hosts, multi_hosts, job_hosts) = (
         &owner,
         &search_host,
         &picker_host,
         &shared_hosts,
         &multi_hosts,
+        &job_hosts,
     );
     // One listener per configured service, in bind order. Should that ever not
     // hold, the bound sockets are removed rather than left behind.
@@ -1419,6 +1517,23 @@ async fn host() -> Result<(), ()> {
                         )
                     },
                 ),
+            ));
+        }
+        for host in job_hosts {
+            services.push(job_service(
+                listeners.next()?,
+                host.job.verb,
+                host.attested.clone(),
+                move || async move {
+                    let (target, control) = config.job_endpoints(host.job).ok_or(Error::State)?;
+                    timeout(
+                        PASS_LIMIT,
+                        (host.job.run)(host.interval_ms, target, control, &host.owner),
+                    )
+                    .await
+                    .unwrap_or(Err(Error::Drain))
+                    .map(Some)
+                },
             ));
         }
         Some(services)

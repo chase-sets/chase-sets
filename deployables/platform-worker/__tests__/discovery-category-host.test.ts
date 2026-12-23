@@ -1241,6 +1241,7 @@ describe("Discovery category host configuration", () => {
       "fraud-hold",
       "channel-order",
       "label-postage",
+      "payment-source",
       "listing-supply",
       "repricing-signal",
       "observe-retry",
@@ -1274,6 +1275,7 @@ describe("Discovery category host configuration", () => {
       ["fraud-hold", "NATIVE_HOST_FRAUD_HOLD", ""],
       ["channel-order", "NATIVE_HOST_CHANNEL_ORDER", ""],
       ["label-postage", "NATIVE_HOST_LABEL_POSTAGE", ""],
+      ["payment-source", "NATIVE_HOST_PAYMENT_SOURCE", ""],
     ] as const) {
       const { projectionName, sourceContextName, targetContextName } = NATIVE_SHARED_GROUPS[name];
       // The contexts its runner opens further sessions on: request terminals to settle, or tables to read.
@@ -4037,13 +4039,13 @@ describe("platform-worker category host wiring", () => {
       "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0), observe, ), input.admission, ),",
     );
     expect(host).toContain(
-      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}), ...(input.local ? { local: input.local } : {}), };",
+      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(jobs.length > 0 ? { jobs } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}), ...(input.local ? { local: input.local } : {}), };",
     );
     expect(host).toContain(
       "startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission });",
     );
-    // Every dispatcher takes the startup admission, so category, search, picker and shared group passes share it.
-    expect(host.split("control: input.control, admission, logger: input.logger, }")).toHaveLength(5);
+    // Every dispatcher takes the startup admission, so category, search, picker, shared group and job passes share it.
+    expect(host.split("control: input.control, admission, logger: input.logger, }")).toHaveLength(6);
   });
 
   it("never accepts an unversioned host in deployed wiring", () => {

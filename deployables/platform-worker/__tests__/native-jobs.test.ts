@@ -1,0 +1,502 @@
+import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer, type Server, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { jobHostFingerprint } from "@chase-sets/platform-runtime/worker";
+import {
+  admitDiscoveryCategoryStartup,
+  categoryHostEnvironment,
+  categoryHostTargets,
+  createNativeJobDispatch,
+  DISCOVERY_CATEGORY_PROJECTION_BINDING,
+  startDiscoveryCategoryHost,
+  startDiscoveryCategoryNative,
+} from "../src/discovery-category-host";
+import { loadNativeJobs, NATIVE_JOBS, nativeJobSchedules, nativeJobVariable } from "../src/native-jobs";
+import { hostContexts, NATIVE_HOST_CONTEXTS } from "../src/native-shared-groups";
+
+const RESTORES = "marketplace.seller-availability-restore-sweep";
+const STARTS = "marketplace.seller-away-window-start-sweep";
+const PUBLICATION = "marketplace.review-opportunity-publication";
+const BACKFILL = "marketplace.review-opportunity-backfill";
+const url = (name: string) =>
+  `postgresql://cs_production_${name}:s3cret-value@private-db.example.ondigitalocean.com:25060/chase_sets_production_${name}?sslmode=verify-full&sslrootcert=/var/run/ca.crt`;
+const urls = { catalog: url("catalog"), discovery: url("discovery"), control: url("control") };
+const marketplace = url("marketplace");
+const build = "src-" + "a".repeat(40);
+const jobs = [{ name: RESTORES, intervalMs: 60_000 }] as const;
+const databases = Object.fromEntries(
+  Object.entries(categoryHostTargets({ ...urls, marketplace }, false, [], {}, jobs)).map(([name, target]) => [
+    name,
+    target!.database,
+  ]),
+) as Parameters<typeof jobHostFingerprint>[0]["databases"];
+const fingerprint = (overrides: Partial<Parameters<typeof jobHostFingerprint>[0]> = {}) =>
+  jobHostFingerprint({
+    build,
+    job: RESTORES,
+    targetContextName: "marketplace",
+    intervalMs: 60_000,
+    databases,
+    ...overrides,
+  });
+
+const cleanups: (() => Promise<unknown>)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+async function scratch() {
+  const root = await mkdtemp(join(tmpdir(), "native-jobs-"));
+  cleanups.push(() => rm(root, { recursive: true, force: true }));
+  const buildFile = join(root, "build");
+  await writeFile(buildFile, build + "\n");
+  return { root, buildFile };
+}
+/** Answers each request line on a socket; an undefined answer leaves the request open. */
+async function listen(path: string, answer: (line: string) => string | undefined) {
+  const sockets: Socket[] = [];
+  const server: Server = createServer({ allowHalfOpen: true }, (socket) => {
+    sockets.push(socket);
+    socket.on("error", () => {});
+    let line = "";
+    socket.on("data", (chunk) => (line += chunk.toString("latin1")));
+    socket.once("end", () => {
+      const reply = answer(line);
+      if (reply !== undefined) socket.end(reply);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(path, resolve));
+  cleanups.push(() => {
+    for (const socket of sockets) socket.destroy();
+    return new Promise((resolve) => server.close(resolve));
+  });
+}
+
+describe("native scheduled jobs", () => {
+  it("registers the jobs the host's registry serves, on the context each works on", () => {
+    const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
+    const listed = [...registry.matchAll(/^ {4}"([a-z.-]+)" => \w+::\w+, \w+;$/gmu)].map((match) => match[1]);
+    expect(Object.keys(NATIVE_JOBS).sort()).toEqual(listed.sort());
+    expect(hostContexts(false, [], [RESTORES, STARTS])).toEqual(["marketplace"]);
+    expect(hostContexts(false, [], [])).toEqual([]);
+    for (const { targetContextName } of Object.values(NATIVE_JOBS))
+      expect(["catalog", "discovery", ...NATIVE_HOST_CONTEXTS]).toContain(targetContextName);
+    expect(nativeJobVariable(RESTORES, "INTERVAL_MS")).toBe(
+      "NATIVE_JOB_MARKETPLACE_SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS",
+    );
+  });
+
+  it("selects registered jobs only beside a native category host", () => {
+    expect(loadNativeJobs(undefined, "off")).toEqual([]);
+    expect(loadNativeJobs(" ", "off")).toEqual([]);
+    expect(loadNativeJobs(` ${STARTS} , ${RESTORES}`, "native")).toEqual([STARTS, RESTORES]);
+    expect(() => loadNativeJobs(RESTORES, "off")).toThrow("requires WORKER_DISCOVERY_CATEGORY_HOST=native");
+    for (const value of ["sweep", "toString", `${RESTORES},${RESTORES}`, RESTORES.toUpperCase()])
+      expect(() => loadNativeJobs(value, "native"), value).toThrow("registered native jobs, each once");
+  });
+
+  it("schedules a job at the interval its TypeScript runner claims, or not at all", () => {
+    const intervals = {
+      sellerAvailabilityRestoreSweepIntervalMs: 60_000,
+      sellerAwayWindowStartSweepIntervalMs: null as number | null,
+      reviewWindowSweepIntervalMs: null,
+      reviewOpportunityReminderSweepIntervalMs: null,
+      spendHoldSweepIntervalMs: null,
+      sellerFundsReleaseIntervalMs: null,
+      settlementAccountLinkageCloserIntervalMs: null,
+      marketRollupsCloserIntervalMs: null,
+    };
+    expect(nativeJobSchedules([RESTORES, STARTS], intervals)).toEqual([{ name: RESTORES, intervalMs: 60_000 }]);
+    const at = (interval: number) =>
+      nativeJobSchedules([RESTORES], { ...intervals, sellerAvailabilityRestoreSweepIntervalMs: interval });
+    expect(at(1_500.9)).toEqual([{ name: RESTORES, intervalMs: 1_500 }]);
+    expect(at(0.2)).toEqual([{ name: RESTORES, intervalMs: 1 }]);
+    expect(at(2 ** 31 - 1)).toHaveLength(1);
+    // The host would refuse its whole configuration, and every projection with it.
+    expect(() => at(2 ** 31)).toThrow("sellerAvailabilityRestoreSweepIntervalMs must be at most");
+    expect(nativeJobSchedules([PUBLICATION, BACKFILL], intervals)).toEqual([
+      { name: PUBLICATION, intervalMs: 1_000 },
+      { name: BACKFILL, intervalMs: 60_000 },
+    ]);
+  });
+
+  it("takes each job's interval from where its context's own schedule does", () => {
+    const contexts = new URL("../../../bounded-contexts/", import.meta.url);
+    for (const [name, job] of Object.entries(NATIVE_JOBS)) {
+      const context = JSON.parse(
+        readFileSync(new URL(`${job.targetContextName}/context.json`, contexts), "utf8"),
+      ) as Readonly<{ scheduledJobs: readonly Readonly<{ id: string; schedule: unknown }>[] }>;
+      expect(context.scheduledJobs.find(({ id }) => id === name)?.schedule, name).toEqual(
+        "intervalMs" in job
+          ? { kind: "interval", intervalMs: job.intervalMs }
+          : { kind: "configured-interval", configKey: job.intervalKey },
+      );
+    }
+  });
+
+  it("asks a frequent job's own question before it takes the host", () => {
+    const runner = readFileSync(
+      new URL(
+        "../../../bounded-contexts/marketplace/features/reviews/integrations/opportunity-publication/review-opportunity-publication-runner/src/postgres.rs",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const flat = (text: string | undefined) => text?.replace(/\s+/gu, " ");
+    const pending = flat(/const PENDING: &str = "([^"]+)";/u.exec(runner)?.[1]);
+    expect(pending).toMatch(/ LIMIT \$1$/u);
+    expect(NATIVE_JOBS[PUBLICATION].pendingSql).toBe(pending?.replace(/\$1$/u, "1"));
+    // Any other job due this often would hold the admission each time too.
+    for (const [name, job] of Object.entries(NATIVE_JOBS))
+      if ("intervalMs" in job && job.intervalMs < 60_000) expect(job, name).toHaveProperty("pendingSql");
+  });
+
+  it("gives the host a job's socket, interval and wake decision with its context, or refuses", () => {
+    const targets = categoryHostTargets({ ...urls, marketplace }, false, [], {}, jobs);
+    expect(Object.keys(targets)).toEqual(["catalog", "discovery", "control", "marketplace"]);
+    // Without a job the URL is never read or passed on.
+    const without = categoryHostTargets({ ...urls, marketplace });
+    expect(without).not.toHaveProperty("marketplace");
+    const environment = (wakes: boolean | undefined, served = targets, listed: readonly unknown[] = jobs) =>
+      categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        served,
+        {},
+        undefined,
+        undefined,
+        undefined,
+        {},
+        undefined,
+        wakes === undefined ? undefined : (context) => (context === "marketplace" ? wakes : !wakes),
+        listed.map((job) => ({ ...(job as (typeof jobs)[0]), socket: "/tmp/x/job-0.sock" })),
+      );
+    for (const wakes of [true, false])
+      expect(environment(wakes)).toEqual({
+        ...categoryHostEnvironment("/tmp/x/host.sock", without, {}),
+        NATIVE_JOB_MARKETPLACE_SELLER_AVAILABILITY_RESTORE_SWEEP_SOCKET: "/tmp/x/job-0.sock",
+        NATIVE_JOB_MARKETPLACE_SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS: "60000",
+        NATIVE_JOB_MARKETPLACE_SELLER_AVAILABILITY_RESTORE_SWEEP_WAKES: wakes ? "on" : "off",
+        DISCOVERY_CATEGORY_MARKETPLACE_URL: marketplace,
+        DISCOVERY_CATEGORY_MARKETPLACE_ROLE: "cs_production_marketplace",
+        DISCOVERY_CATEGORY_MARKETPLACE_DATABASE: "chase_sets_production_marketplace",
+        DISCOVERY_CATEGORY_MARKETPLACE_SCHEMA: "public",
+      });
+    expect(() => environment(undefined)).toThrow("refused");
+    expect(() => environment(true, without)).toThrow("refused");
+    expect(() => environment(true, targets, [])).toThrow("refused");
+    for (const bad of [
+      [{ name: "sweep", intervalMs: 1 }],
+      [{ name: RESTORES, intervalMs: 0 }],
+      [{ name: RESTORES, intervalMs: 1.5 }],
+      [{ name: RESTORES, intervalMs: 2 ** 31 }],
+      [...jobs, ...jobs],
+    ])
+      expect(() => environment(true, targets, bad), JSON.stringify(bad)).toThrow("refused");
+  });
+});
+
+describe("a native job's runner", () => {
+  const admitted = {
+    pass: async <T>(_: AbortSignal, work: () => Promise<T>) => ({ admitted: true as const, value: await work() }),
+  };
+  const setup = async (
+    answer: (line: string) => string | undefined,
+    options: Readonly<{
+      notDue?: boolean;
+      intervalMs?: number;
+      admission?: typeof admitted | { pass: () => Promise<{ admitted: false }> };
+    }> = {},
+  ) => {
+    const { root } = await scratch();
+    const socket = join(root, "job.sock");
+    const lines: string[] = [];
+    await listen(socket, (line) => {
+      lines.push(line);
+      return answer(line);
+    });
+    const info = vi.fn();
+    const query = vi.fn(async () => ({ rows: options.notDue ? [{}] : [] }));
+    const dispatch = createNativeJobDispatch(RESTORES, {
+      host: { build, databases, jobs: { [RESTORES]: { socket, intervalMs: options.intervalMs ?? 60_000 } } },
+      control: { query } as never,
+      admission: (options.admission ?? admitted) as never,
+      logger: { info, warn: vi.fn(), error: vi.fn() },
+    });
+    return { dispatch, lines, info, query };
+  };
+
+  it("runs the job on the host once it is due and admitted, under a lease of its own", async () => {
+    if (process.platform === "win32") return;
+    const { dispatch, lines, info, query } = await setup(() => "ran 3 2 1\n");
+    expect(dispatch.fingerprint).toBe(fingerprint());
+    // The host takes the job's own lease, so the runner must not hold it.
+    expect(dispatch.runner).toMatchObject({ name: RESTORES, kind: "job", leaseName: `native-job:${RESTORES}` });
+    await expect(dispatch.runner.runOnce()).resolves.toEqual({ processed: 2, lastGlobalPosition: "0" });
+    expect(lines).toEqual([`${RESTORES}.run ${fingerprint()}`]);
+    expect(query).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("platform_scheduled_runners"), [RESTORES]);
+    expect(info).toHaveBeenCalledExactlyOnceWith(
+      "Native scheduled job completed.",
+      expect.objectContaining({ type: RESTORES, runtime: "native", due: 3, ran: 2, acted: 1 }),
+    );
+  });
+
+  it("reports an idle pass only of a job that runs a minute apart or more", async () => {
+    if (process.platform === "win32") return;
+    for (const [intervalMs, reply, reported] of [
+      [60_000, "ran 0 0 0\n", 1],
+      [59_999, "ran 0 0 0\n", 0],
+      [1_000, "ran 0 0 0\n", 0],
+      [1_000, "ran 1 1 0\n", 1],
+    ] as const) {
+      const { dispatch, info, lines } = await setup(() => reply, { intervalMs });
+      await dispatch.runner.runOnce();
+      expect(lines).toHaveLength(1);
+      expect(info, `${intervalMs} ${reply}`).toHaveBeenCalledTimes(reported);
+    }
+  });
+
+  it("takes the host for a frequent job only while its own pool finds work waiting", async () => {
+    if (process.platform === "win32") return;
+    const { root } = await scratch();
+    const socket = join(root, "job.sock");
+    let runs = 0;
+    await listen(socket, () => {
+      runs += 1;
+      return "ran 1 1 1\n";
+    });
+    const pass = vi.fn(admitted.pass);
+    const waiting = vi.fn(async () => ({ rows: [] as unknown[] }));
+    const { runner } = createNativeJobDispatch(PUBLICATION, {
+      host: { build, databases, jobs: { [PUBLICATION]: { socket, intervalMs: 1_000 } } },
+      control: { query: async () => ({ rows: [] }) } as never,
+      target: { query: waiting } as never,
+      admission: { pass } as never,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+    await expect(runner.runOnce()).resolves.toMatchObject({ processed: 0 });
+    expect(waiting).toHaveBeenCalledExactlyOnceWith(NATIVE_JOBS[PUBLICATION].pendingSql);
+    expect([pass.mock.calls.length, runs]).toEqual([0, 0]);
+    waiting.mockResolvedValue({ rows: [{}] });
+    await expect(runner.runOnce()).resolves.toMatchObject({ processed: 1 });
+    expect([pass.mock.calls.length, runs]).toEqual([1, 1]);
+    // A job without such a question never asks its context's pool.
+    const target = vi.fn();
+    const other = createNativeJobDispatch(RESTORES, {
+      host: { build, databases, jobs: { [RESTORES]: { socket, intervalMs: 60_000 } } },
+      control: { query: async () => ({ rows: [] }) } as never,
+      target: { query: target } as never,
+      admission: { pass } as never,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+    await other.runner.runOnce();
+    expect(target).not.toHaveBeenCalled();
+    expect(runs).toBe(2);
+  });
+
+  it("asks nothing of the host while the job is not due or the host is not admitted", async () => {
+    if (process.platform === "win32") return;
+    const pass = vi.fn(async () => ({ admitted: false as const }));
+    const early = await setup(() => "ran 1 1 1\n", { notDue: true, admission: { pass } });
+    await expect(early.dispatch.runner.runOnce()).resolves.toEqual({ processed: 0, lastGlobalPosition: "0" });
+    expect(pass).not.toHaveBeenCalled();
+    const waiting = await setup(() => "ran 1 1 1\n", { admission: { pass } });
+    await expect(waiting.dispatch.runner.runOnce()).resolves.toEqual({ processed: 0, lastGlobalPosition: "0" });
+    expect(pass).toHaveBeenCalledOnce();
+    expect([early.lines, waiting.lines]).toEqual([[], []]);
+  });
+
+  it("reports no work when the job was claimed or leased elsewhere, and fails when it failed or went unanswered", async () => {
+    if (process.platform === "win32") return;
+    for (const reply of ["not-due\n", "contended\n"]) {
+      const { dispatch, info } = await setup(() => reply);
+      await expect(dispatch.runner.runOnce()).resolves.toEqual({ processed: 0, lastGlobalPosition: "0" });
+      expect(info).not.toHaveBeenCalled();
+    }
+    const failed = await setup(() => "failed\n");
+    await expect(failed.dispatch.runner.runOnce()).rejects.toThrow(`Native job failed: ${RESTORES}.`);
+    const silent = await setup(() => undefined);
+    const stop = new AbortController();
+    const running = silent.dispatch.runner.runOnce({ signal: stop.signal });
+    await vi.waitFor(() => expect(silent.lines).toHaveLength(1));
+    stop.abort();
+    await expect(running).rejects.toThrow("unavailable");
+  });
+});
+
+class FakeChild extends EventEmitter {
+  exitCode: number | null = null;
+  signalCode: NodeJS.Signals | null = null;
+  pid: number | undefined = 4242;
+  constructor(readonly env: Record<string, string>) {
+    super();
+  }
+  kill() {
+    queueMicrotask(() => {
+      this.exitCode = 0;
+      this.emit("exit", 0, null);
+    });
+    return true;
+  }
+}
+
+describe("a job on the native host at boot", () => {
+  const binding = DISCOVERY_CATEGORY_PROJECTION_BINDING;
+  const category = {
+    targetContextName: binding.targetContextName,
+    projectionName: binding.projectionName,
+    projectionRevision: binding.projectionRevision,
+    sourceContextNames: [binding.sourceContextName],
+    subscriptionRunners: [
+      {
+        ...binding,
+        handlerKind: "projection",
+        handlers: Object.fromEntries(binding.eventTypes.map((type) => [type, async () => {}])),
+      },
+    ],
+    targetPool: { query: async () => ({ rows: [] }), connect: async () => ({}) },
+  };
+  const start = async (
+    options: Readonly<{
+      attests?: string;
+      silent?: boolean;
+      marketplaceUrl?: string;
+      commitWakes?: boolean;
+    }>,
+  ) => {
+    const { root, buildFile } = await scratch();
+    const children: FakeChild[] = [];
+    const errors: unknown[][] = [];
+    const logger = { info: () => {}, warn: () => {}, error: (...args: unknown[]) => void errors.push(args) };
+    const startup = await admitDiscoveryCategoryStartup({
+      mode: "native",
+      control: {} as never,
+      ownerId: "worker-a",
+      logger,
+      startWaiting: async () => false,
+      leases: {
+        acquireLease: async (lease: { leaseName: string; ownerId: string }) => ({
+          ...lease,
+          fencingToken: "1",
+          expiresAt: "",
+        }),
+        renewLease: async () => true,
+        releaseLease: async () => {},
+      } as never,
+    });
+    const starting = startDiscoveryCategoryNative({
+      startup,
+      projectionGroups: [category as never],
+      urls: { ...urls, marketplace: options.marketplaceUrl ?? marketplace },
+      control: { query: async () => ({ rows: [] }) } as never,
+      logger,
+      jobs,
+      ...(options.commitWakes === false ? {} : { commitWakes: () => true }),
+      launch: {
+        spawnProcess: ((_binary: string, _args: string[], spawned: { env: Record<string, string> }) => {
+          const child = new FakeChild(spawned.env);
+          children.push(child);
+          return child;
+        }) as never,
+        socketRoot: root,
+        buildFile,
+        readyTimeoutMs: 5_000,
+        sharedAttest: options.silent
+          ? { attemptMs: 250, budgetMs: 1_000, leastMs: 50, retryMs: 10 }
+          : { attemptMs: 1_500, budgetMs: 30_000, leastMs: 50, retryMs: 10 },
+      },
+    });
+    await vi.waitFor(() => expect(children).toHaveLength(1), 5_000);
+    const env = children[0]!.env;
+    const jobSocket = env[nativeJobVariable(RESTORES, "SOCKET")];
+    if (jobSocket) await listen(jobSocket, () => (options.silent ? undefined : (options.attests ?? fingerprint())));
+    await listen(env.DISCOVERY_CATEGORY_SOCKET!, () => undefined);
+    const started = await starting;
+    if (started.state !== "native") throw new Error("expected native");
+    cleanups.push(() => started.host.stop());
+    return { started, env, errors };
+  };
+  const refusal = (stage: string, reason: string) => [
+    [
+      "Native job refused at boot; the TypeScript runner keeps the job.",
+      { type: "native-job-host.boot_refused", job: RESTORES, stage, reason },
+    ],
+  ];
+
+  it("takes the job over once its socket attests this worker's build, interval and databases", async () => {
+    if (process.platform === "win32") return;
+    const { started, env, errors } = await start({});
+    expect(errors).toEqual([]);
+    expect(Object.keys(started.jobRunners)).toEqual([RESTORES]);
+    expect(started.jobRunners[RESTORES]).toMatchObject({ name: RESTORES, kind: "job" });
+    expect(env).toMatchObject({
+      [nativeJobVariable(RESTORES, "INTERVAL_MS")]: "60000",
+      [nativeJobVariable(RESTORES, "WAKES")]: "on",
+    });
+    expect(started.host.jobs[RESTORES]?.socket).toBe(env[nativeJobVariable(RESTORES, "SOCKET")]);
+  });
+
+  it("leaves the job to its TypeScript runner when its host attests anything else or nothing", async () => {
+    if (process.platform === "win32") return;
+    for (const [options, reason] of [
+      [{ attests: fingerprint({ build: "src-" + "b".repeat(40) }) }, "contract"],
+      [{ attests: fingerprint({ intervalMs: 30_000 }) }, "contract"],
+      [{ silent: true }, "unanswered"],
+    ] as const) {
+      const { started, errors } = await start(options);
+      expect(started.jobRunners).toEqual({});
+      expect(errors).toEqual(refusal("dispatcher", reason));
+    }
+  });
+
+  it("never configures the host for a job without its binding or wake decision", async () => {
+    if (process.platform === "win32") return;
+    for (const [options, reason] of [
+      // Marketplace shares Catalog's role, which the host would refuse for every service.
+      [{ marketplaceUrl: urls.catalog }, "binding"],
+      [{ commitWakes: false }, "wakes"],
+    ] as const) {
+      const { started, env, errors } = await start(options);
+      expect(Object.keys(env).filter((name) => /NATIVE_JOB|MARKETPLACE/u.test(name))).toEqual([]);
+      expect(started.jobRunners).toEqual({});
+      expect(errors).toEqual(refusal("host", reason));
+      expect(JSON.stringify(errors)).not.toContain("s3cret");
+    }
+    const { root, buildFile } = await scratch();
+    await expect(
+      startDiscoveryCategoryHost({
+        urls: { ...urls, marketplace },
+        logger: { info: () => {}, warn: () => {}, error: () => {} },
+        socketRoot: root,
+        buildFile,
+        jobs,
+      }),
+    ).rejects.toThrow("refused");
+  });
+});
+
+describe("platform-worker native job wiring", () => {
+  const flat = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8").replace(/\s+/gu, "");
+
+  it("checks the schedules before it waits for the host and hands them over only when listed", () => {
+    const checked = flat.indexOf("constnativeJobs=nativeJobSchedules(config.nativeJobs,config);");
+    expect(checked).toBeGreaterThan(0);
+    expect(checked).toBeLessThan(flat.indexOf("awaitadmitDiscoveryCategoryStartup("));
+    expect(flat).toContain("...(nativeJobs.length>0?{jobs:nativeJobs}:{}),");
+    expect(flat).toContain("control:pools.control,pools,logger,");
+  });
+
+  it("runs a job in one lane only, apart from the TypeScript jobs and the pool budget", () => {
+    // Its native runner takes a composed runner's place, and that runner leaves the scheduled lane.
+    expect(flat).toContain("jobComposition.scheduled.some((incumbent)=>incumbent.name===runner.name)");
+    expect(flat).toContain(
+      "constscheduledJobRunners=jobComposition.scheduled.filter((runner)=>!nativeJobRunners.some((native)=>native.name===runner.name),);",
+    );
+    expect(flat).toContain("createRunnerGroup(NATIVE_JOBS_RUNNER_GROUP,nativeJobRunners,1),");
+    expect(flat).toContain(
+      "runnerGroupCapacityInputs(runnerGroups.filter((group)=>group.name!==NATIVE_JOBS_RUNNER_GROUP)),",
+    );
+  });
+});

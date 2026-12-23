@@ -766,6 +766,9 @@ describe("native Discovery host in a development stack", () => {
       collections: "postgresql://cs_x_collections:cs_x_collections@localhost:6400/cs_x_collections",
       discovery: "postgresql://cs_x_discovery:cs_x_discovery@localhost:6400/cs_x_discovery",
       inventory: "postgresql://cs_x_inventory:cs_x_inventory@localhost:6400/cs_x_inventory",
+      marketplace: "postgresql://cs_x_marketplace:cs_x_marketplace@localhost:6400/cs_x_marketplace",
+      pricing: "postgresql://cs_x_pricing:cs_x_pricing@localhost:6400/cs_x_pricing",
+      settlement: "postgresql://cs_x_settlement:cs_x_settlement@localhost:6400/cs_x_settlement",
     },
     controlDatabaseUrl: "postgresql://cs_x_control:cs_x_control@localhost:6400/cs_x_control",
   };
@@ -792,6 +795,8 @@ describe("native Discovery host in a development stack", () => {
       WORKER_DISCOVERY_SEARCH_HOST: "native",
       WORKER_DISCOVERY_PICKER_HOST: "native",
       WORKER_NATIVE_PROJECTION_GROUPS: "allocation",
+      WORKER_NATIVE_JOBS:
+        "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer,pricing.repricing-drift-sweep",
       WORKER_DISCOVERY_HOST_BINARY: binary,
       CHASE_SETS_DEV_POSTGRES_CA: ca,
     });
@@ -800,6 +805,9 @@ describe("native Discovery host in a development stack", () => {
       ["BOOTSTRAP_DATABASE_URL_COLLECTIONS", "cs_x_collections"],
       ["BOOTSTRAP_DATABASE_URL_DISCOVERY", "cs_x_discovery"],
       ["BOOTSTRAP_DATABASE_URL_INVENTORY", "cs_x_inventory"],
+      ["BOOTSTRAP_DATABASE_URL_MARKETPLACE", "cs_x_marketplace"],
+      ["BOOTSTRAP_DATABASE_URL_PRICING", "cs_x_pricing"],
+      ["BOOTSTRAP_DATABASE_URL_SETTLEMENT", "cs_x_settlement"],
       ["BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL", "cs_x_control"],
     ]) {
       const url = new URL(env[name]);
@@ -827,11 +835,23 @@ describe("native Discovery host in a development stack", () => {
     const { collections: _, ...withoutCollections } = sandbox.contextDatabaseUrls;
     expect(() =>
       devDiscoveryHostWorkerEnv({ binary, ca, sandbox: { ...sandbox, contextDatabaseUrls: withoutCollections } }),
-    ).toThrow("no Catalog, Collections, Discovery or Inventory database");
+    ).toThrow("no Catalog, Collections, Discovery, Inventory, Marketplace, Pricing or Settlement database");
+    const { marketplace: ___, ...withoutMarketplace } = sandbox.contextDatabaseUrls;
+    expect(() =>
+      devDiscoveryHostWorkerEnv({ binary, ca, sandbox: { ...sandbox, contextDatabaseUrls: withoutMarketplace } }),
+    ).toThrow("no Catalog, Collections, Discovery, Inventory, Marketplace, Pricing or Settlement database");
     const { inventory: __, ...withoutInventory } = sandbox.contextDatabaseUrls;
     expect(() =>
       devDiscoveryHostWorkerEnv({ binary, ca, sandbox: { ...sandbox, contextDatabaseUrls: withoutInventory } }),
-    ).toThrow("no Catalog, Collections, Discovery or Inventory database");
+    ).toThrow("no Catalog, Collections, Discovery, Inventory, Marketplace, Pricing or Settlement database");
+    const { settlement: ____, ...withoutSettlement } = sandbox.contextDatabaseUrls;
+    expect(() =>
+      devDiscoveryHostWorkerEnv({ binary, ca, sandbox: { ...sandbox, contextDatabaseUrls: withoutSettlement } }),
+    ).toThrow("no Catalog, Collections, Discovery, Inventory, Marketplace, Pricing or Settlement database");
+    const { pricing: _____, ...withoutPricing } = sandbox.contextDatabaseUrls;
+    expect(() =>
+      devDiscoveryHostWorkerEnv({ binary, ca, sandbox: { ...sandbox, contextDatabaseUrls: withoutPricing } }),
+    ).toThrow("no Catalog, Collections, Discovery, Inventory, Marketplace, Pricing or Settlement database");
     expect(() => devDiscoveryHostWorkerEnv({ binary: "discovery-projections", ca, sandbox })).toThrow("absolute");
     expect(() => devDiscoveryHostWorkerEnv({ binary, ca: "ca.crt", sandbox })).toThrow("absolute");
   });
