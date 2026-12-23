@@ -31,6 +31,10 @@ export function connectorTransport(
                 (request.method === "POST" &&
                   /^\/orders\/[a-zA-Z0-9](?:[a-zA-Z0-9._-]|%3A){0,127}\/tracking$/.test(url.pathname) &&
                   json) ||
+                // Marking a letter shipped without tracking is one request with no body.
+                (request.method === "POST" &&
+                  /^\/orders\/[a-zA-Z0-9](?:[a-zA-Z0-9._-]|%3A){0,127}\/ship-no-tracking$/.test(url.pathname) &&
+                  request.body === null) ||
                 (request.method === "POST" && url.pathname === "/orders/search" && json))
             : candidate === "messages"
               ? request.method === "POST" &&
