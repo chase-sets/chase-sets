@@ -1,7 +1,7 @@
 //! A wallet, as far as Settlement's projections move money in it: the balances,
 //! the negative status, the entries and the spend holds `evolveWallet` keeps, and
-//! the `OpenWallet`, `PostLedgerEntry`, `CreditSellerCapture` and
-//! `ReleaseSpendHold` branches of `decideWallet`.
+//! the `OpenWallet`, `PostLedgerEntry`, `CreditSellerCapture`,
+//! `MarkLedgerEntryAvailable` and `ReleaseSpendHold` branches of `decideWallet`.
 use crate::Stop;
 use chase_sets_projection_runner::{
     Fact, js,
@@ -298,18 +298,46 @@ impl Wallet {
                 "postedAt": at,
             }),
         )];
-        let standing = match (self.negative, next < 0) {
-            (false, true) => Some((ENTERED, "enteredAt")),
-            (true, false) => Some((RECOVERED, "recoveredAt")),
-            _ => None,
+        events.extend(self.standing(account, next, at));
+        Ok(events)
+    }
+
+    /// `negativeBalanceTransitionEvents`: what the next available balance changes
+    /// of the wallet's standing.
+    fn standing(&self, account: &str, next: i64, at: &str) -> Option<Event> {
+        let (kind, key) = match (self.negative, next < 0) {
+            (false, true) => (ENTERED, "enteredAt"),
+            (true, false) => (RECOVERED, "recoveredAt"),
+            _ => return None,
         };
-        if let Some((kind, key)) = standing {
-            let balance = format_cents(next);
-            events.push((
-                kind,
-                json!({ "accountId": account, "balanceAmount": balance, key: at }),
-            ));
+        let balance = format_cents(next);
+        let data = json!({ "accountId": account, "balanceAmount": balance, key: at });
+        Some((kind, data))
+    }
+
+    /// `MarkLedgerEntryAvailable`: a pending credit's funds are available, and the
+    /// change of the wallet's standing that makes. Nothing when they already are.
+    pub fn clear(&self, entry: &str, at: Option<&Value>) -> Result<Vec<Event>, Stop> {
+        let account = self.account.as_ref().ok_or(Stop::Poison)?;
+        let mut entries = self.entries.iter();
+        let found = entries.find(|own| own.id == entry).ok_or(Stop::Poison)?;
+        if found.funds == "available" {
+            return Ok(Vec::new());
         }
+        if found.direction != "credit" {
+            return Err(Stop::Poison);
+        }
+        let at = timestamp(at)?;
+        let cents = signed_cents(&found.amount).ok_or(Stop::Poison)?;
+        let next = in_range(self.available + cents)?;
+        let data = json!({
+            "accountId": account,
+            "ledgerEntryId": entry,
+            "amount": found.amount,
+            "availableAt": at,
+        });
+        let mut events = vec![(AVAILABLE, data)];
+        events.extend(self.standing(account, next, at));
         Ok(events)
     }
 

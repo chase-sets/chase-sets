@@ -1,0 +1,162 @@
+use super::*;
+use serde_json::json;
+
+const QUERIES_TS: &str = include_str!("../../../read-model/queries.ts");
+const RUNTIME_TS: &str = include_str!("../../runtime.ts");
+const JOBS_TS: &str = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
+const POLICY_TS: &str = include_str!("../../../../../../../infrastructure/platform-policy/queries.ts");
+const RESOLVER_TS: &str = include_str!("../../../../../../../infrastructure/platform-policy/resolver.ts");
+
+const WRITTEN: &str = "2030-01-01T00:00:00.000Z";
+const NOW: &str = "2030-01-15T00:01:00.000Z";
+
+/// A wallet's stream: opened, then these events.
+fn history(events: &[(&str, Value)]) -> Vec<Fact> {
+    let opened = json!({ "accountId": "acc_1", "currencyCode": "usd", "openedAt": WRITTEN });
+    let all = [("opened", opened)].into_iter().chain(events.iter().cloned());
+    let fact = |(index, (kind, payload)): (usize, (&str, Value))| Fact {
+        id: format!("evt_{index}"),
+        stream: "settlement.wallet-acc_1".into(),
+        version: index as i64 + 1,
+        position: index as i64 + 1,
+        kind: format!("settlement.wallet.{kind}"),
+        payload,
+        recorded_at: WRITTEN.into(),
+        occurred_at: WRITTEN.into(),
+        trace_id: None,
+    };
+    all.enumerate().map(fact).collect()
+}
+
+fn entry(direction: &str, amount: &str, funds: &str) -> (&'static str, Value) {
+    let data = json!({
+        "accountId": "acc_1", "ledgerEntryId": format!("led_{funds}"), "kind": "sale",
+        "direction": direction, "amount": amount, "currencyCode": "usd", "fundsStatus": funds,
+        "orderId": "ord_1", "paymentId": "pay_1", "payoutId": null, "description": null,
+        "postedAt": WRITTEN,
+    });
+    ("ledger-entry-posted", data)
+}
+
+fn placed() -> (&'static str, Value) {
+    let data = json!({
+        "accountId": "acc_1", "holdId": "hold_1", "paymentId": "pay_1", "amount": "12.50",
+        "currencyCode": "usd", "placedAt": WRITTEN, "expiresAt": WRITTEN,
+    });
+    ("spend-hold-placed", data)
+}
+
+#[test]
+fn an_expired_hold_is_released_once() {
+    let now = json!(NOW);
+    let events = expire(&history(&[placed()]), "hold_1", &now).unwrap();
+    let expected = json!({
+        "accountId": "acc_1", "holdId": "hold_1", "paymentId": "pay_1", "amount": "12.50",
+        "reason": "expired", "releasedAt": NOW,
+    });
+    assert_eq!(events, [("settlement.wallet.spend-hold-released", expected.clone())]);
+    let released = ("spend-hold-released", expected);
+    let quiet = history(&[placed(), released]);
+    assert_eq!(expire(&quiet, "hold_1", &now), Ok(vec![]));
+    assert_eq!(expire(&history(&[]), "hold_1", &now), Ok(vec![]));
+    // A row whose wallet has no stream.
+    assert_eq!(expire(&[], "hold_1", &now), Err(Stop::Poison));
+}
+
+#[test]
+fn a_matured_credit_becomes_available_once() {
+    let now = json!(NOW);
+    let pending = entry("credit", "40.00", "pending");
+    let events = mature(&history(std::slice::from_ref(&pending)), "led_pending", &now).unwrap();
+    let cleared = json!({
+        "accountId": "acc_1", "ledgerEntryId": "led_pending", "amount": "40.00",
+        "availableAt": NOW,
+    });
+    let recorded = "settlement.wallet.ledger-entry-available-recorded";
+    assert_eq!(events, [(recorded, cleared.clone())]);
+    let again = history(&[pending.clone(), ("ledger-entry-available-recorded", cleared)]);
+    assert_eq!(mature(&again, "led_pending", &now), Ok(vec![]));
+    // It lifts an overdrawn wallet out of its negative balance.
+    let owed = json!({ "accountId": "acc_1", "balanceAmount": "-15.00", "enteredAt": WRITTEN });
+    let overdrawn = history(&[
+        pending,
+        entry("debit", "15.00", "available"),
+        ("negative-balance-entered", owed),
+    ]);
+    let events = mature(&overdrawn, "led_pending", &now).unwrap();
+    let recovered = json!({ "accountId": "acc_1", "balanceAmount": "25.00", "recoveredAt": NOW });
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[1], ("settlement.wallet.negative-balance-recovered", recovered));
+}
+
+#[test]
+fn a_credit_the_incumbent_refuses_is_refused() {
+    let now = json!(NOW);
+    let debit = history(&[entry("debit", "1.00", "pending")]);
+    assert_eq!(mature(&debit, "led_pending", &now), Err(Stop::Poison));
+    assert_eq!(mature(&history(&[]), "led_pending", &now), Err(Stop::Poison));
+    assert_eq!(mature(&[], "led_pending", &now), Err(Stop::Poison));
+}
+
+#[test]
+fn the_document_in_force_or_the_launch_policy_decides() {
+    assert_eq!(clearance(None), Ok(ClearancePolicy::launch()));
+    let document = json!({
+        "baseClearanceDays": 1, "extendedClearanceDays": 10, "highValueThresholdAmount": "99.5",
+    });
+    let policy = clearance(Some(document)).unwrap();
+    assert_eq!(policy.base_clearance_days, 1);
+    assert_eq!(policy.extended_clearance_days, 10);
+    assert_eq!(policy.high_value_threshold_amount, "99.50");
+    // One that does not decode ends the sweep. It never falls back.
+    assert_eq!(clearance(Some(json!({}))), Err(Stop::Poison));
+    assert_eq!(clearance(Some(Value::Null)), Err(Stop::Poison));
+}
+
+#[cfg(feature = "native-postgres")]
+#[test]
+fn the_statements_are_the_incumbent_text() {
+    let source = QUERIES_TS.replace('\r', "");
+    for sql in [postgres::EXPIRED, postgres::MATURED] {
+        let sql = sql
+            .replace("$1::text::timestamptz", "$1::timestamptz")
+            .replace("$4::text::numeric", "$4::numeric");
+        assert_eq!(source.matches(&format!("`{sql}`,\n")).count(), 1, "{sql}");
+    }
+}
+
+/// The incumbent's text this port was written from. A change there changes what
+/// the sweeps write, so port it before moving its pin. The fulfillment source
+/// runner pins the wallet's own commands.
+#[test]
+fn the_rules_are_the_incumbent_text() {
+    let pins = [
+        (QUERIES_TS, "export async function listExpiredActiveSpendHolds(", "\n}\n", 0xb37d_a32a_08d3_6a73),
+        (QUERIES_TS, "export async function listPendingCreditEntriesMaturedBy(", "\n}\n", 0x8f23_5742_1b99_d994),
+        (RUNTIME_TS, "  async function resolveClearancePolicy(", "\n  }\n", 0x24eb_9371_dcdb_472e),
+        (RUNTIME_TS, "  async function releaseSpendHoldImpl(", "\n  }\n", 0x8ce6_c7d4_9fba_8192),
+        (RUNTIME_TS, "    async sweepExpiredSpendHolds(", "\n    },\n", 0xc78c_da43_1bae_990d),
+        (RUNTIME_TS, "    async releaseMaturePendingSaleCredits(", "\n    },\n", 0x47bc_5e48_caf9_30eb),
+        (JOBS_TS, "const SYSTEM_CONTEXT", "\n};\n", 0xa2a2_28da_8eb2_225b),
+        (JOBS_TS, "        \"settlement.seller-funds-release\",", "\n      ),\n", 0x4afd_1e2f_b8f2_fc42),
+        (JOBS_TS, "        \"settlement.spend-hold-sweep\",", "\n      ),\n", 0x4d69_8721_b9ea_6ce5),
+        (POLICY_TS, "export async function listActivePolicyDocuments(", "\n}\n", 0xb3fb_1f97_1f82_6e34),
+        (POLICY_TS, "function timestampToIso(", "\n}\n", 0xfb08_6691_7f05_b37d),
+        (RESOLVER_TS, "export function pickEffectiveCandidate<", "\n}\n", 0xd1a5_7d83_b724_5c94),
+    ];
+    let changed: Vec<_> = pins
+        .iter()
+        .filter_map(|(text, from, to, pin): &(&str, &str, &str, u64)| {
+            let text = text.replace('\r', "");
+            let start = text.find(from).unwrap();
+            let end = start + text[start..].find(to).unwrap();
+            let hash = text[start..end]
+                .bytes()
+                .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                    (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+                });
+            (hash != *pin).then(|| format!("{from}|{hash:#018x}"))
+        })
+        .collect();
+    assert!(changed.is_empty(), "{changed:#?}");
+}

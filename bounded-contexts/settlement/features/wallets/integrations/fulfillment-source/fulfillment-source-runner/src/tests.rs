@@ -272,6 +272,12 @@ fn the_rules_are_the_incumbent_text() {
         ),
         (
             DOMAIN,
+            "    case \"MarkLedgerEntryAvailable\": {",
+            "    case \"EvaluateNegativeBalanceCollections\": {",
+            0xaf68_5e98_5f79_d19e,
+        ),
+        (
+            DOMAIN,
             "    case \"ReleaseSpendHold\": {",
             "    case \"RetireSpendHold\": {",
             0x878b_2a9a_fb43_cafa,
@@ -1063,6 +1069,63 @@ fn a_debit_that_may_not_overdraw_needs_the_funds() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].1["paymentId"], "pay_1");
     assert_eq!(events[0].1["orderId"], Value::Null);
+}
+
+#[test]
+fn a_pending_credit_is_made_available_once() {
+    let at = json!(AT);
+    let due = |amount: &str| {
+        let pending = json!({ "fundsStatus": "pending" });
+        entry("led_1", "credit", amount, pending)
+    };
+    let clear = |history: &[(&str, Value)]| fold(history)?.clear("led_1", Some(&at));
+    let cleared = |amount: &str| {
+        let data = json!({ "accountId": "acc_s", "ledgerEntryId": "led_1", "amount": amount, "availableAt": AT });
+        (wallet::AVAILABLE, data)
+    };
+    let mut history = vec![opened("usd"), due("5.12")];
+    assert_eq!(clear(&history), Ok(vec![cleared("5.12")]));
+    history.push(cleared("5.12"));
+    assert_eq!(clear(&history), Ok(vec![]));
+    // One posted as available never waited, and its direction is not looked at.
+    let ready = entry("led_1", "debit", "5.12", json!({}));
+    assert_eq!(clear(&[opened("usd"), ready]), Ok(vec![]));
+    // The amount is the one the entry was posted with, as it was written.
+    let terse = [opened("usd"), due("5.1")];
+    assert_eq!(clear(&terse), Ok(vec![cleared("5.1")]));
+
+    // What an overdrawn wallet owes is paid from it first.
+    let owed = |standing: &'static str| {
+        let debit = entry("led_0", "debit", "5.12", json!({}));
+        vec![opened("usd"), debit, (standing, json!({}))]
+    };
+    let recovered = |balance: &str| {
+        let data = json!({ "accountId": "acc_s", "balanceAmount": balance, "recoveredAt": AT });
+        (wallet::RECOVERED, data)
+    };
+    for standing in [wallet::ENTERED, wallet::COLLECTIONS] {
+        for (amount, balance) in [("5.12", "0.00"), ("6.00", "0.88")] {
+            let history = [owed(standing), vec![due(amount)]].concat();
+            let expected = vec![cleared(amount), recovered(balance)];
+            assert_eq!(clear(&history), Ok(expected), "{standing} {amount}");
+        }
+        let short = [owed(standing), vec![due("5.11")]].concat();
+        assert_eq!(clear(&short), Ok(vec![cleared("5.11")]));
+    }
+    // A wallet nobody marked as overdrawn is marked when it still is.
+    let unmarked = [owed(wallet::RECOVERED), vec![due("0.12")]].concat();
+    let entered = json!({ "accountId": "acc_s", "balanceAmount": "-5.00", "enteredAt": AT });
+    let expected = vec![cleared("0.12"), (wallet::ENTERED, entered)];
+    assert_eq!(clear(&unmarked), Ok(expected));
+
+    // One nobody posted, a pending debit, and a wallet nobody opened.
+    let debit = entry("led_1", "debit", "5.12", json!({ "fundsStatus": "pending" }));
+    for history in [vec![], vec![opened("usd")], vec![opened("usd"), debit]] {
+        assert_eq!(clear(&history), Err(Stop::Poison), "{history:?}");
+    }
+    let whole = [opened("usd"), due("5.12")];
+    let never = fold(&whole).unwrap().clear("led_1", None);
+    assert_eq!(never, Err(Stop::Poison));
 }
 
 #[test]
