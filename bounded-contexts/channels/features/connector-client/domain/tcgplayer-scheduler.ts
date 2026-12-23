@@ -529,6 +529,7 @@ export function createTcgplayerScheduler(ports: Ports) {
     let wrongOrigin = false;
     // Only a request the transport let go says anything about TCGplayer. Preparation, a refused
     // permission or a last check that says no must not hold the endpoint for every later read.
+    // A transport must ask `beforeSend` directly before its fetch: that is what marks it as sent.
     let unsent = true;
     let transportFailure = false;
     let reservationExpired = false;
