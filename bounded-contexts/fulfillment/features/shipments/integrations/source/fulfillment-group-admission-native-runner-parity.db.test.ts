@@ -573,6 +573,7 @@ const RECEIPTS: string[] = [
   "e-steps=reset,recovery stalled",
   "e-incumbent=Projection group 'fulfillment.fulfillment-order-group-admission-subscription' cannot complete rebuild with blocked streams.",
   'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+];
 
 const config = configuration();
 it.skipIf(!config)(

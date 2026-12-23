@@ -1104,6 +1104,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-fulfillment-group-admission-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-fulfillment-order-source-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-fulfillment-order-source-runner"
 version = "0.1.0"
 dependencies = [
@@ -2084,6 +2095,7 @@ dependencies = [
  "chase-sets-fulfillment-account-runner",
  "chase-sets-fulfillment-channel-record-runner",
  "chase-sets-fulfillment-fraud-source-runner",
+ "chase-sets-fulfillment-group-admission-runner",
  "chase-sets-fulfillment-order-source-runner",
  "chase-sets-fulfillment-return-shipment-runner",
  "chase-sets-fulfillment-shipment-email-runner",
