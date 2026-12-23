@@ -6,6 +6,7 @@ import ts from "@chase-sets/typescript-compiler-api";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const devSourceTag = "@browser-e2e-dev-source";
+const stagingEvidenceTag = "@browser-e2e-staging-safe";
 const e2eDirectories = ["corten-pilot"];
 
 function sourceImportsInDeployedSpec(source, file) {
@@ -76,6 +77,12 @@ describe("deployed browser E2E profile", () => {
     );
     expect(deployedViolations(specs, ["@browser-e2e-seed", devSourceTag])).toEqual([]);
     expect(config).toMatch(/grepInvert:\s*skipWebServer\s*\?\s*\/@browser-e2e-\(\?:seed\|dev-source\)\//);
+    expect(config).toContain("PLAYWRIGHT_STAGING_ADVISORY_EVIDENCE");
+    expect(config).toContain("deployedMobile");
+    const cart = specs.find(([file]) => file.endsWith("buyer-purchase-journey.spec.ts"));
+    expect(cart?.[1]).toContain(stagingEvidenceTag);
+    expect(cart?.[1]).toContain("signInWithPassword(page, origin, marketplaceBrowserE2eBuyerCredentials())");
+    expect(cart?.[1]).not.toMatch(new RegExp(`Corten cart steps[^\n]*${stagingEvidenceTag}[^\n]*@browser-e2e-seed`));
   });
 
   it("rejects source URLs and variable or literal dynamic imports without a declared exclusion", () => {

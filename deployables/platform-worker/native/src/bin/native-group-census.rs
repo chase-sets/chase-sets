@@ -98,6 +98,8 @@ const HISTORY: &[(&str, &[&str])] = &[
         "channel-order",
         &["fulfillment.channel-fulfillment-record-"],
     ),
+    // No connection is stored here, so a report interprets no read.
+    ("observe-retry", &["channels.order-fulfillment-"]),
     ("reserve-outcome", &["ordering.order-"]),
     ("payment-capture", &["ordering.order-"]),
     ("support-cancel", &["ordering.order-"]),
