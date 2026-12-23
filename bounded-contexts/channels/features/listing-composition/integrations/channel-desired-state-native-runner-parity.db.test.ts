@@ -982,6 +982,50 @@ it.skipIf(!config)(
         await scanned("e-ended");
         console.info("e: an eBay listing is composed once it is linked and while the last scan covers it");
 
+        // TCGplayer: a listing needs Catalog's name for it until it is linked to
+        // the row the seller already had, which no offer names.
+        const row = (kind: string) => {
+          const channelListingId = deriveChannelListingId("t", "l-t");
+          return channels("channels.channel-listing-" + channelListingId, "channel-listing.existing-" + kind, {
+            connectionId: "t",
+            channelListingId,
+            listingId: "l-t",
+            inventoryItemId: "item-l-t",
+            externalListingId: "row-" + "\u00e9".repeat(508),
+            externalOfferId: null,
+          });
+        };
+        const own = (over: Record<string, unknown> = {}) =>
+          listed("l-t", { account_id: "account-4", catalog_item_id: "catalog-t", ...over });
+        const told = async (tag: string) => {
+          await marketplace("l-t", "price-updated");
+          await both(tag);
+        };
+        await connected("t", { account_id: "account-4" });
+        await settings("t");
+        await own();
+        await stocked("item-l-t", 2);
+        await told("t-unlinked");
+        await referenced("catalog-t", "row:1");
+        await referenced("catalog-t", "row:2");
+        await told("t-ambiguous");
+        await row("managed");
+        await told("t-managed");
+        await stocked("item-l-t", 0);
+        await told("t-sold-out");
+        await settings("t", { excluded_listing_ids: '["l-t"]' });
+        await told("t-excluded");
+        await settings("t", { category_allowlist: "[]" });
+        await told("t-category");
+        await settings("t");
+        await own({ price_amount: null });
+        await told("t-unpriced");
+        await own();
+        await told("t-priced");
+        await row("ended");
+        await told("t-ended");
+        console.info("t: a TCGplayer row the seller already had stops once it is sold out, unless they left it out");
+
         // What a lane already holds: a repair and a repeated push give way, one
         // in flight stays, and a newer operation wins.
         const lane = deriveChannelListingId("a", "l-lane");
@@ -1259,9 +1303,9 @@ const RECEIPTS = [
   "b-no-item=1,0,0,0 | blocked l-a inventory-facts-unavailable",
   "b-graded=1,0,0,1 | update l-a 2000x4",
   "b-graded-null=1,0,0,1 | update l-a 2000x4",
-  "b-unset=0,0,0,3 | run a/connection:a; blocked l-a publication-settings-missing+provider-catalog-item-reference-ambiguous; complete 1",
-  "b-ambiguous=0,1,0,2 | run a/catalog-item:catalog-1; blocked l-a provider-catalog-item-reference-ambiguous; complete 1",
-  "b-unlinked=0,1,0,2 | run a/catalog-item:catalog-1; blocked l-a provider-catalog-item-reference-unlinked; complete 1",
+  "b-unset=0,0,0,3 | run a/connection:a; blocked l-a publication-settings-missing; complete 1",
+  "b-ambiguous=0,1,0,3 | run a/catalog-item:catalog-1; update l-a 2000x4; complete 1",
+  "b-unlinked=0,1,0,2 | run a/catalog-item:catalog-1; complete 1",
   "b-connection-paused=0,0,0,4 | run a/connection:a; delist l-a 2301x0 connection-not-active; complete 1",
   "b-connection-resumed=0,0,0,4 | run a/connection:a; update l-a 2000x4; complete 1",
   "b-unregistered=1,0,0,0 | blocked l-other provider-composition-profile-unregistered+inventory-facts-unavailable",
@@ -1283,6 +1327,15 @@ const RECEIPTS = [
   "e-checking=0,0,0,3 | run e/connection:e; complete 1",
   "e-checked=0,0,0,4 | run e/connection:e; update l-e 2200x3; complete 1",
   "e-ended=0,0,0,3 | run e/connection:e; complete 1",
+  "t-unlinked=1,0,0,0 | blocked l-t provider-catalog-item-reference-unlinked",
+  "t-ambiguous=1,0,0,0 | blocked l-t provider-catalog-item-reference-ambiguous",
+  "t-managed=1,0,0,1 | update l-t 2000x2",
+  "t-sold-out=1,0,0,1 | delist l-t 2000x0 sold-out",
+  "t-excluded=1,0,0,0 | blocked l-t sold-out+listing-excluded",
+  "t-category=1,0,0,0 | blocked l-t sold-out+category-not-allowed",
+  "t-unpriced=1,0,0,0 | blocked l-t sold-out+missing-price",
+  "t-priced=1,0,0,1 | delist l-t 2000x0 sold-out",
+  "t-ended=1,0,0,0 | blocked l-t provider-catalog-item-reference-ambiguous",
   "f-first=1,0,0,1 | publish l-lane 100x2",
   "f-superseded=1,0,0,1 | publish l-lane 200x2",
   "f-replaced=repair:1:failed:4:superseded-by-newer-desired-state repush:1:failed:4:superseded-by-newer-desired-state derived:2:pending:2:",

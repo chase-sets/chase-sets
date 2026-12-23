@@ -49,6 +49,8 @@ pub const LISTING_REASONS: &[&str] = REASONS.split_at(8).1;
 
 pub const EBAY: &str = "ebay";
 const TCGPLAYER: &str = "tcgplayer";
+/// Why a seller left a listing off a channel themselves.
+const LEFT_OUT: [&str; 2] = ["listing-excluded", "category-not-allowed"];
 /// Both profiles' only currency and largest quantity.
 const CURRENCY: &str = "USD";
 const MAX_QUANTITY: i64 = 1_000_000;
@@ -174,16 +176,22 @@ pub fn compose(facts: &Facts<'_>) -> Result<Composed, Stop> {
                 price: Some(price),
                 quantity: Some(quantity),
             } => Some((price.clone(), *quantity)),
-            // A listing the seller already had on eBay was never published from
-            // here, but it still has to stop selling once its stock is gone.
-            _ if ebay && reasons.contains(&"sold-out") => {
+            // A listing the seller already had on the channel was never
+            // published from here, but it still has to stop selling once its
+            // stock is gone.
+            _ if !reasons.contains(&"sold-out") => None,
+            _ if ebay => {
                 let free = Price {
                     amount: 0,
                     currency: CURRENCY.into(),
                 };
                 Some((price.unwrap_or(free), 0))
             }
-            _ => None,
+            // TCGplayer's upload names a price even when it empties a row, and
+            // the seller keeps the listings they left out.
+            _ => price
+                .filter(|_| !reasons.iter().any(|reason| LEFT_OUT.contains(reason)))
+                .map(|price| (price, 0)),
         };
         return match offered {
             Some((price, quantity)) if external && link.state != State::Delisted => {
@@ -263,8 +271,10 @@ impl Facts<'_> {
             Some(Quantity::Unavailable) => reasons.push("inventory-facts-unavailable"),
             Some(_) => {}
         }
-        // Only TCGplayer's profile asks for the Catalog Item's name there.
-        if self.connection.provider == TCGPLAYER {
+        // Only TCGplayer's profile asks for the Catalog Item's name there, and a
+        // listing the channel already has names its own item.
+        let linked = self.link.ids.is_some() && self.link.external_listing.is_some();
+        if !linked && self.connection.provider == TCGPLAYER {
             match self.reference {
                 Reference::Unlinked => reasons.push("provider-catalog-item-reference-unlinked"),
                 Reference::Ambiguous => reasons.push("provider-catalog-item-reference-ambiguous"),

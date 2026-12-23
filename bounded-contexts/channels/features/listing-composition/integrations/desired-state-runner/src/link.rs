@@ -244,24 +244,33 @@ impl Link {
 
     /// A listing the seller already had on the channel, linked or ended.
     fn existing(&mut self, data: &Fields, managed: bool) -> Result<(), Stop> {
+        let ids = identity(data, 128)?;
+        text(data, "inventoryItemId", 128)?;
         let keys = [
             "connectionId",
-            "bindingId",
             "channelListingId",
             "listingId",
             "inventoryItemId",
             "externalListingId",
             "externalOfferId",
         ];
-        closed(data, &[&keys[..], &["variation"]].concat())?;
-        for key in keys {
-            text(data, key, 128)?;
-        }
-        digest(data, "variation")?;
+        // TCGplayer has no separate offers, so its rows name none.
+        let offer = if data.get("externalOfferId") == Some(&Value::Null) {
+            closed(data, &keys)?;
+            text(data, "externalListingId", 512)?;
+            None
+        } else {
+            closed(data, &[&keys[..], &["bindingId", "variation"]].concat())?;
+            for key in ["bindingId", "externalListingId"] {
+                text(data, key, 128)?;
+            }
+            digest(data, "variation")?;
+            Some(text(data, "externalOfferId", 128)?.to_owned())
+        };
         if managed {
-            self.ids = Some(identity(data, 128)?);
+            self.ids = Some(ids);
             self.external_listing = Some(string(data, "externalListingId")?.into());
-            self.external_offer = Some(string(data, "externalOfferId")?.into());
+            self.external_offer = offer;
         } else {
             self.external_listing = None;
             self.external_offer = None;

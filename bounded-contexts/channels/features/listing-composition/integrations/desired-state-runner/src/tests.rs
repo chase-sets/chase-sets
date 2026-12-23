@@ -356,6 +356,19 @@ fn existing(kind: &str) -> Fact {
     )
 }
 
+/// A row the seller already had on TCGplayer, which has no separate offers.
+fn row(kind: &str) -> Fact {
+    let payload = json!({
+        "connectionId": CONNECTION_ID, "channelListingId": CHANNEL_LISTING,
+        "listingId": LISTING_ID, "inventoryItemId": "itm_1",
+        "externalListingId": "r".repeat(512), "externalOfferId": null,
+    });
+    fact(
+        &format!("channels.channel-listing.existing-{kind}"),
+        payload,
+    )
+}
+
 const RECORDED: &str = "channels.channel-listing.publication-recorded";
 
 fn published() -> Vec<Fact> {
@@ -580,6 +593,53 @@ fn a_listing_the_seller_already_had_on_ebay_stops_once_it_is_sold_out() {
         case.listed().quantity = Quantity::Units(0);
     });
     assert_eq!(ended.reasons(), ["sold-out"]);
+}
+
+#[test]
+fn a_row_the_seller_already_had_on_tcgplayer_stops_unless_they_left_it_out() {
+    let sold = |change: &dyn Fn(&mut Case)| {
+        changed("tcgplayer", |case| {
+            case.link = Link::load(&[row("managed")]).unwrap();
+            // The channel names its own item, so Catalog need not.
+            case.reference = Reference::Unlinked;
+            case.listed().quantity = Quantity::Units(0);
+            change(case);
+        })
+    };
+    let (kind, data) = sold(&|_| {}).decided().unwrap();
+    assert_eq!((kind, &data["intent"]), (link::DESIRED, &json!("delist")));
+    assert_eq!(
+        data["delist"]["lastPublishedPrice"]["amountMinor"],
+        json!(2140)
+    );
+    assert_eq!(data["delist"]["lastPublishedQuantity"], json!(0));
+    assert_eq!(
+        sold(&|case| case.listed().price = None).reasons(),
+        ["sold-out", "missing-price"]
+    );
+    assert_eq!(
+        sold(&|case| case.set().excluded = vec![LISTING_ID.into()]).reasons(),
+        ["sold-out", "listing-excluded"]
+    );
+    assert_eq!(
+        sold(&|case| case.set().categories = Some(Vec::new())).reasons(),
+        ["sold-out", "category-not-allowed"]
+    );
+    assert_eq!(
+        sold(&|case| case.listed().quantity = Quantity::Withheld).reasons(),
+        ["low-stock-withheld"]
+    );
+    let stocked = sold(&|case| {
+        case.reference = Reference::Ambiguous;
+        case.listed().quantity = Quantity::Units(1);
+    });
+    assert_eq!(stocked.hash().0, "update");
+    // Once it has ended Catalog has to name the item again.
+    let ended = sold(&|case| case.link = Link::load(&[row("managed"), row("ended")]).unwrap());
+    assert_eq!(
+        ended.reasons(),
+        ["provider-catalog-item-reference-unlinked"]
+    );
 }
 
 #[test]
@@ -887,9 +947,32 @@ fn only_events_the_codec_admits_are_folded() {
         "/outcome",
         json!({ "kind": "outcome-unknown", "code": "conflict" }),
     );
-    let mut managed = existing("managed");
-    managed.payload["variation"] = json!("v");
-    refused(managed);
+    let altered = |event: Fact, key: &str, to: Value| {
+        let mut event = event;
+        event.payload[key] = to;
+        event
+    };
+    for (key, to) in [
+        ("variation", json!("v")),
+        ("bindingId", json!("")),
+        ("externalListingId", json!("e".repeat(129))),
+        ("externalOfferId", json!(null)),
+    ] {
+        refused(altered(existing("managed"), key, to));
+    }
+    for (key, to) in [
+        ("externalListingId", json!("r".repeat(513))),
+        ("externalOfferId", json!("off_1")),
+        ("inventoryItemId", json!("")),
+        ("bindingId", json!("bnd_1")),
+        ("variation", json!("a".repeat(64))),
+    ] {
+        refused(altered(row("managed"), key, to));
+    }
+    let mut unnamed = row("ended");
+    let payload = unnamed.payload.as_object_mut().unwrap();
+    payload.remove("externalOfferId");
+    refused(unnamed);
 }
 
 #[test]
@@ -1218,12 +1301,12 @@ fn the_decisions_are_the_incumbents() {
         (
             "compose.ts",
             include_str!("../../../domain/compose.ts"),
-            "2a43f57c6b513a375dfa394f80e22b2dfca5147c9606f760a283ca9978fe6ba0",
+            "c9fade077aac1eb692d1944b68d6628f428a2569cfec3d9bfe891718f5da86c8",
         ),
         (
             "link.ts",
             include_str!("../../../domain/link.ts"),
-            "9836e264a9333a358a47d8ee3f8a574ee28e2fd5f10d8f33b333a7e181d330f4",
+            "858aa1d17438cc5d2ee47c415762cb8d0cf7a0667c0ad7a537c55a7b37a295ad",
         ),
         (
             "parse.ts",
@@ -1233,7 +1316,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "codecs.ts",
             include_str!("../../../domain/codecs.ts"),
-            "a135d44897bb5ac2310c8ba49c853f61a3dbb20ea4de6a41ca8c66dddb53b7ec",
+            "c9841599666b5ca35110e4cf72f22dfd6a7f534c791b20350baaec415c462df4",
         ),
         (
             "reconciliation.ts",
