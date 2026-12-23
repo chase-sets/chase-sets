@@ -266,7 +266,7 @@ pub struct Supply {
 }
 
 /// What follows a row that was written.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Next {
     /// An offer in another currency is only recorded.
     Kept,
