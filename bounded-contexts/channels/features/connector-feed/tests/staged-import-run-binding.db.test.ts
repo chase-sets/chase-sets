@@ -352,19 +352,25 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
       return { stagedLeftovers, chaseSetsPriceAmountMinor };
     };
     const bind = async (work: ClaimedOperationReservation, pending: number) => {
-      const bound = binding(work, 3, undefined, pending);
+      const bound = binding(work, live, undefined, pending);
       const { status } = await h.request("report", bound);
       return { status, runId: `tcgplayer-staged-${bound.stagedRun.batchDigest}` };
     };
     // An unconfirmed change stops the listing until Live was read again.
     const resumed = () =>
       h.db.query("UPDATE channel_outbound_lanes SET blocked_operation_id=NULL,blocked_reason=NULL,blocked_at=NULL");
-    const at100 = (addToQuantity: number) => ({ addToQuantity, priceAmountMinor: 100 });
+    // Live holds 10 throughout, and every change asks for a quantity of its own.
+    const live = 10;
+    const asked = (work: ClaimedOperationReservation) => {
+      const { payload } = work.operations[0]!;
+      if (payload.kind !== "draft") throw new Error("missing-draft");
+      return payload.draft.quantity;
+    };
+    const left = (work: ClaimedOperationReservation) => ({ addToQuantity: asked(work) - live, priceAmountMinor: 100 });
 
-    // Live holds 3 throughout, and each change asks for one more than the last: 1, 2, then 3.
     const first = await claim();
     expect(await basis(first)).toEqual({ stagedLeftovers: [], chaseSetsPriceAmountMinor: null });
-    expect((await bind(first, -2)).status).toBe(400);
+    expect((await bind(first, -1)).status).toBe(400);
     const staged = await bind(first, 0);
     expect(staged.status).toBe(200);
     expect((await h.request("report", settlement(first, staged.runId, "staged-applied"))).status).toBe(200);
@@ -372,7 +378,8 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
 
     // Proven in Staged and never moved: the row waits with exactly that change.
     const second = await claim();
-    expect(await basis(second)).toEqual({ stagedLeftovers: [at100(-2)], chaseSetsPriceAmountMinor: 100 });
+    expect(asked(second)).not.toBe(asked(first));
+    expect(await basis(second)).toEqual({ stagedLeftovers: [left(first)], chaseSetsPriceAmountMinor: 100 });
     // Linked to another TCGplayer listing since: that one holds nothing of Chase Sets' own.
     expect(await basis(second, tcgplayerExternalListingId("another-sku", null))).toEqual({
       stagedLeftovers: [],
@@ -380,15 +387,18 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
     });
     expect((await bind(second, -1)).status).toBe(400);
     expect(await runs()).toHaveLength(1);
-    const unproven = await bind(second, -2);
+    const unproven = await bind(second, left(first).addToQuantity);
     expect(unproven.status).toBe(200);
     expect((await h.request("report", settlement(second, unproven.runId, "application-unknown"))).status).toBe(200);
     await resumed();
 
     // The second upload may or may not have landed on top of the first.
     const third = await claim();
-    expect(await basis(third)).toEqual({ stagedLeftovers: [at100(-1), at100(-2)], chaseSetsPriceAmountMinor: null });
-    const finished = await bind(third, -1);
+    expect(await basis(third)).toEqual({
+      stagedLeftovers: [left(second), left(first)],
+      chaseSetsPriceAmountMinor: null,
+    });
+    const finished = await bind(third, left(second).addToQuantity);
     expect(finished.status).toBe(200);
     expect(
       (
@@ -397,7 +407,7 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
           [finished.runId],
         )
       ).rows,
-    ).toEqual([{ member_kind: "composed", basis_total_quantity: 3, target_quantity: 3 }]);
+    ).toEqual([{ member_kind: "composed", basis_total_quantity: live, target_quantity: asked(third) }]);
     expect((await h.request("report", admission(third, finished.runId))).status).toBe(200);
     expect((await h.request("report", liveSettlement(third, finished.runId, liveApplied))).status).toBe(200);
     // Proven on Live: nothing of Chase Sets' own waits any more.
