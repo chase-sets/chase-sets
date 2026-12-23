@@ -18,6 +18,21 @@ describe("planCensus", () => {
     });
   });
 
+  it("reads the target context too when a group appends to it, after the contexts it reads", () => {
+    // Its streams are what the group folds before it decides.
+    expect(planCensus(["reserve-outcome", "payment-capture"], undefined).sources).toEqual([
+      "inventory",
+      "payments",
+      "ordering",
+    ]);
+    // One that appends to the context it reads, one over several sources, and one that only writes rows.
+    expect(planCensus(["order-page"], undefined).sources).toEqual(["ordering"]);
+    expect(planCensus(["listing-supply"], undefined).sources).toEqual(["marketplace", "catalog", "ordering"]);
+    expect(planCensus(["fulfill-account"], undefined)).toMatchObject({ target: "fulfillment", sources: ["identity"] });
+    // A reaction that appends nothing.
+    expect(planCensus(["evidence-erasure"], undefined)).toMatchObject({ target: "channels", sources: ["identity"] });
+  });
+
   it("refuses unregistered, repeated, empty and oversized group lists", () => {
     expect(() => planCensus([], undefined)).toThrow("between 1 and 32");
     expect(() => planCensus(["allocation", "nope"], undefined)).toThrow("registered native groups");

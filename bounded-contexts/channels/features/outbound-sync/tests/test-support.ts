@@ -14,6 +14,7 @@ export function createUnavailableOutboundSyncServices(): OutboundSyncServices {
     reserveConnectorClaimedOperations: unavailable,
     scheduleDueOrderPulls: unavailable,
     scheduleDueLiveExports: unavailable,
+    resumeUnconfirmedListings: unavailable,
     readOrderPullOperations: unavailable,
     reportClaimedOperationOutcomes: unavailable,
     clearOutboundOperationLane: unavailable,

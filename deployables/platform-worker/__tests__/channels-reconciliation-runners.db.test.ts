@@ -68,6 +68,7 @@ describeDb("Channels reconciliation real scheduled runner", () => {
       channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pools.inventory),
     });
     const consume = vi.spyOn(services.liveExportSnapshots, "consumeDueConnections");
+    const resume = vi.spyOn(services.outboundSync, "resumeUnconfirmedListings");
     const controlPlane = createPostgresPlatformControlPlane(pools.control);
     const claim = vi.spyOn(controlPlane, "claimScheduledRunner");
     const runnerName = "channels-live-export-snapshots";
@@ -80,13 +81,21 @@ describeDb("Channels reconciliation real scheduled runner", () => {
     expect(claim).toHaveBeenCalledWith({ runnerName, intervalMs: 60_000 });
     await runner.runOnce();
     expect(consume).toHaveBeenCalledTimes(1);
-    await pools.control.query(
-      "UPDATE platform_scheduled_runners SET next_run_at=now()-interval '1 minute' WHERE runner_name=$1",
-      [runnerName],
-    );
+    const due = () =>
+      pools.control.query(
+        "UPDATE platform_scheduled_runners SET next_run_at=now()-interval '1 minute' WHERE runner_name=$1",
+        [runnerName],
+      );
+    await due();
     await runner.runOnce();
     expect(consume).toHaveBeenCalledTimes(2);
     expect((await pools.channels.query("SELECT * FROM channel_live_export_consumer")).rows).toEqual([]);
+    // Stopped listings continue even when storing the exports fails, and the failure is still reported.
+    expect(resume).toHaveBeenCalledTimes(2);
+    consume.mockRejectedValueOnce(new Error("exports unavailable"));
+    await due();
+    await expect(runner.runOnce()).rejects.toThrow("exports unavailable");
+    expect(resume).toHaveBeenCalledTimes(3);
   });
 
   it.each(["tcgplayerOrders", "fulfillmentObservations"] as const)(

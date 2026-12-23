@@ -33,6 +33,7 @@ import {
   evolveCatalogItem,
   initialCatalogItemState,
   type CatalogItemEvent,
+  type CatalogItemState,
 } from "../../../catalog-items/domain/domain";
 import {
   decideCatalogMergeCandidate,
@@ -44,7 +45,7 @@ import {
 } from "../../domain/catalog-merge-candidate";
 import { decideSourceObservation, initialSourceObservationState } from "../../domain/domain";
 import { getSourceObservationDetail } from "../../read-model/queries";
-import type { BlueprintId, CatalogItemId, ReferenceRecordId } from "../../../../ids";
+import type { BlueprintId, CatalogItemId, FieldId, ReferenceRecordId } from "../../../../ids";
 import { createCatalogIntegrationRolloutControlPolicyFromEnv } from "../governance/catalog-integration-rollout-controls";
 import {
   loadCatalogItemPromotionProfile,
@@ -980,11 +981,12 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
 
   function member(
     providerKey: string,
-    kind: ImageKind | "lorcana-card-print",
+    kind: ImageKind | "lorcana-card-print" | "pokemon-card",
     url = imageUrls[providerKey] ?? imageUrls.ygoprodeck!,
+    normalized: JsonObject = {},
   ): { observation: CatalogProviderSourceObservationInput; version: CatalogProviderIntegrationProfileVersionRecord } {
     const registered =
-      kind === "lorcana-card-print"
+      kind === "lorcana-card-print" || kind === "pokemon-card"
         ? catalogProviderIntegrationProfileVersions.find(
             (entry) => entry.providerKey === providerKey && entry.profile.normalizedObservationMapping.kind === kind,
           )!
@@ -1012,8 +1014,11 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
               ? "lorcana"
               : kind.startsWith("one-piece-")
                 ? "one-piece"
-                : "yugioh",
+                : kind === "pokemon-card"
+                  ? "pokemon"
+                  : "yugioh",
         imageUrls: url ? [url] : [],
+        ...normalized,
       },
     } as CatalogProviderSourceObservationInput;
     return { observation, version };
@@ -1208,19 +1213,37 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       item: () => item,
       itemEvents: () => itemEvents,
       recordItem,
-      forgetPlannedBlueprintKey() {
-        const recorded = streams.get(candidateStream)!.map((event) => {
-          const data = structuredClone(event.data) as { plan?: { catalogMapping: Record<string, unknown> } };
-          if (data.plan) delete data.plan.catalogMapping.blueprintKey;
-          return { ...event, data };
+      forgetPlannedBlueprintKey: () =>
+        rewritePlan((plan) => {
+          delete plan.catalogMapping.blueprintKey;
+        }),
+      /** The plan and Item as promotion wrote them before it recorded a card's variant. */
+      forgetCardVariant() {
+        rewritePlan((plan) => {
+          const fields = plan.catalogMapping.fields as { fieldPath: string }[];
+          plan.catalogMapping.fields = fields.filter(({ fieldPath }) => fieldPath !== "catalogItem.cardVariant");
+          plan.commands = plan.commands.filter(({ fieldId }) => fieldId !== "card-variant");
         });
-        streams.set(candidateStream, recorded);
-        candidateState = (recorded as unknown as readonly CatalogMergeCandidateEvent[]).reduce(
-          evolveCatalogMergeCandidate,
-          initialCatalogMergeCandidateState,
-        );
+        const kept = itemEvents.filter(({ data }) => (data as { fieldId?: string }).fieldId !== "card-variant");
+        itemEvents = [];
+        item = initialCatalogItemState;
+        recordItem(kept);
       },
     };
+
+    type RecordedPlan = { catalogMapping: Record<string, unknown>; commands: { fieldId?: string }[] };
+    function rewritePlan(edit: (plan: RecordedPlan) => void) {
+      const recorded = streams.get(candidateStream)!.map((event) => {
+        const data = structuredClone(event.data) as { plan?: RecordedPlan };
+        if (data.plan) edit(data.plan);
+        return { ...event, data };
+      });
+      streams.set(candidateStream, recorded);
+      candidateState = (recorded as unknown as readonly CatalogMergeCandidateEvent[]).reduce(
+        evolveCatalogMergeCandidate,
+        initialCatalogMergeCandidateState,
+      );
+    }
   }
 
   it("carries only the resolver's support-safe display identity evidence on a blocked plan", async () => {
@@ -1688,6 +1711,66 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
 
     await expect(fixture.apply("job_synthetic_card_back")).resolves.toMatchObject({ status: "skipped-not-eligible" });
     expect(fixture.item().imageFallback).toBeNull();
+    expect(fixture.itemEvents()).toHaveLength(before);
+  });
+
+  const holofoil = () =>
+    member("tcgdex", "pokemon-card", "", { cardVariantKey: "holofoil", cardVariantLabel: "Standard Set Foil" });
+  const variantValues = (item: CatalogItemState) =>
+    item.fieldValues.filter(({ fieldId }) => String(fieldId) === "card-variant").map(({ value }) => value);
+
+  it("records which printing a promoted Pokemon card is", async () => {
+    const fixture = await arrange([holofoil()]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+    expect(variantValues(fixture.item())).toEqual(["Standard Set Foil"]);
+  });
+
+  it("leaves the card variant of other games alone", async () => {
+    const fixture = await arrange([member("scryfall", "magic-card-print")]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+    expect(variantValues(fixture.item())).toEqual([]);
+  });
+
+  it("sets an already-applied Pokemon candidate's missing card variant once", async () => {
+    const fixture = await arrange([holofoil()]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+    fixture.forgetCardVariant();
+    expect(variantValues(fixture.item())).toEqual([]);
+    const plan = fixture.plan();
+    const before = fixture.itemEvents().length;
+
+    await expect(fixture.apply("job_synthetic_card_variant")).resolves.toMatchObject({ status: "promoted" });
+    expect(fixture.itemEvents().slice(before)).toEqual([
+      expect.objectContaining({
+        type: "catalog.catalog-item.field-value-set",
+        data: { fieldId: "card-variant", value: "Standard Set Foil" },
+      }),
+    ]);
+    expect(fixture.plan()).toEqual(plan);
+
+    await expect(fixture.apply("job_synthetic_card_variant_later")).resolves.toMatchObject({
+      status: "skipped-not-eligible",
+    });
+    expect(fixture.itemEvents()).toHaveLength(before + 1);
+  });
+
+  it("does not restore a card variant an operator cleared", async () => {
+    const fixture = await arrange([holofoil()]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+    fixture.forgetCardVariant();
+    await expect(fixture.apply("job_synthetic_card_variant")).resolves.toMatchObject({ status: "promoted" });
+    fixture.recordItem(
+      decideCatalogItem(fixture.item(), {
+        type: "ClearCatalogItemFieldValue",
+        fieldId: "card-variant" as FieldId,
+        requiredFieldIds: [],
+      }),
+    );
+    const before = fixture.itemEvents().length;
+
+    await expect(fixture.apply("job_synthetic_card_variant_later")).resolves.toMatchObject({
+      status: "skipped-not-eligible",
+    });
     expect(fixture.itemEvents()).toHaveLength(before);
   });
 

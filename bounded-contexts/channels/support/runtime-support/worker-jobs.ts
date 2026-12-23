@@ -216,9 +216,17 @@ export function createChannelsReconciliationRunners(
       }
       return done;
     }),
-    createScheduledJobRunner("channels-live-export-snapshots", 60_000, input.controlPlane, async () =>
-      input.services.liveExportSnapshots.consumeDueConnections(),
-    ),
+    // A stopped listing continues from the newest Live inventory, so that is stored first. A failure in one half
+    // still lets the other run, then fails the pass so the runner reports it.
+    createScheduledJobRunner("channels-live-export-snapshots", 60_000, input.controlPlane, async () => {
+      const stored = await input.services.liveExportSnapshots.consumeDueConnections().then(
+        (consumed) => ({ kind: "stored" as const, consumed }),
+        (error: unknown) => ({ kind: "failed" as const, error }),
+      );
+      const resumed = await input.services.outboundSync.resumeUnconfirmedListings();
+      if (stored.kind === "failed") throw stored.error;
+      return stored.consumed + resumed;
+    }),
     createScheduledJobRunner("channels-order-fulfillment-observations", 60_000, input.controlPlane, async () =>
       input.services.fulfillmentObservations.interpretDueConnections(),
     ),

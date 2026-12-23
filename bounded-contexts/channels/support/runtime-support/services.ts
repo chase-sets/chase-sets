@@ -188,6 +188,7 @@ export function isChannelsServices(value: unknown): value is ChannelsServices {
     typeof Reflect.get(outboundSync, "processNextInlineOperation") === "function" &&
     typeof Reflect.get(outboundSync, "scheduleDueOrderPulls") === "function" &&
     typeof Reflect.get(outboundSync, "scheduleDueLiveExports") === "function" &&
+    typeof Reflect.get(outboundSync, "resumeUnconfirmedListings") === "function" &&
     isObject(reconciliation) &&
     typeof Reflect.get(reconciliation, "reconcileDueConnections") === "function" &&
     typeof Reflect.get(reconciliation, "readChannelDriftDetail") === "function" &&
