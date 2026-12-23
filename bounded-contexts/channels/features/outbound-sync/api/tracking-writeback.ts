@@ -113,6 +113,7 @@ export async function reserveTrackingWriteBack(
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended('tracking-writeback:' || $1, 0))", [
     input.connectionId,
   ]);
+  // The least tried goes first, so an order TCGplayer won't show yet never holds up the others.
   const pending = await db.query<TrackingRow>(
     `SELECT ${columns} FROM channel_tracking_writeback_operations
      WHERE connection_id=$1 AND status='pending'
@@ -123,7 +124,7 @@ export async function reserveTrackingWriteBack(
             AND active.external_order_reference=channel_tracking_writeback_operations.external_order_reference
             AND active.status='in-flight'
        )
-     ORDER BY enqueued_at,operation_id LIMIT 1 FOR UPDATE SKIP LOCKED`,
+     ORDER BY attempt_count,enqueued_at,operation_id LIMIT 1 FOR UPDATE SKIP LOCKED`,
     [input.connectionId, input.operationKinds ?? [trackingWriteBackOperationKind, shipWithoutTrackingOperationKind]],
   );
   const row = pending.rows[0];
