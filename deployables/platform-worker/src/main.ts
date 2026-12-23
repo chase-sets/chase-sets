@@ -148,7 +148,12 @@ import {
 } from "@chase-sets/observability";
 import { loadConfig } from "./config";
 import { createAgentWebhookOrderResolvers } from "@chase-sets/auth/server";
-import { getActivePolicy, resolveOrderRecipient, resolveShipmentOrderId } from "@chase-sets/ordering/server";
+import {
+  createTaxQuoteHostPort,
+  getActivePolicy,
+  resolveOrderRecipient,
+  resolveShipmentOrderId,
+} from "@chase-sets/ordering/server";
 import {
   closePlatformWorkerPools,
   createPlatformWorkerPools,
@@ -371,6 +376,8 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
         storageLocationShipFromResolver: (id, seller) => getStorageLocation(pools.inventory, id, seller),
       } satisfies ChannelPackagePlanPorts),
       addressVerificationProvider: postageLabelProvider,
+      // Accepted offers become orders here, so the worker refuses an untaxed order the way the API does.
+      ...createTaxQuoteHostPort(config),
       catalogAssetStorage,
       ...(pricingHostPorts ?? {}),
       sourceObservationTelemetry,

@@ -346,6 +346,28 @@ describe("render platform Helm values", () => {
     }
   });
 
+  it("gives every host that creates orders production's tax-provider requirement", () => {
+    const requirement = "TAX_PROVIDER_BACKED_QUOTES_REQUIRED";
+    const { components } = buildPlatformHelmValues({ deploymentEnvironment: "production" });
+    for (const name of ["platform-api", "platform-worker"]) {
+      expect(components[name].env.filter((entry) => entry.name === requirement)).toEqual([
+        { name: requirement, value: "false" },
+      ]);
+    }
+    // The chart default is false, so the deploy has to pass the environment's own value.
+    const { env, steps } = parseYaml(readFileSync(".github/workflows/platform-production.yml", "utf8")).jobs[
+      "deploy-production"
+    ];
+    expect(env.TF_VAR_tax_provider_backed_quotes_required).toBe(
+      "${{ vars.TAX_PROVIDER_BACKED_QUOTES_REQUIRED == 'true' && 'true' || 'false' }}",
+    );
+    const deploy = steps.filter((step) => step.run?.includes("platform:kubernetes-deployment -- deploy"));
+    expect(deploy).toHaveLength(1);
+    expect(deploy[0].run).toContain(
+      `--runtime-env "${requirement}=\${TF_VAR_tax_provider_backed_quotes_required:-false}"`,
+    );
+  });
+
   it("keeps generated values current", () => {
     expect(() => syncPlatformHelmValues({ repoRoot, check: true })).not.toThrow();
   });
@@ -1476,7 +1498,7 @@ spec:
     ).toEqual({
       "platform-api": 133,
       "platform-bootstrap": 60,
-      "platform-worker": 133,
+      "platform-worker": 134,
     });
     const retiredNames = Object.values(values.components).flatMap((component) =>
       component.env.filter(
