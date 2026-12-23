@@ -7,6 +7,16 @@ export const catalogProductMeasureSchemaMigrations: readonly BcSchemaMigration[]
       "Keep Product Measure Profiles through a crash: only the seed writes them, so nothing replays an emptied table.",
     statements: ["SET lock_timeout = '5s';", "ALTER TABLE catalog_product_measure_profiles SET LOGGED;"],
   },
+  {
+    migrationId: "20261223_catalog_product_measure_profile_field_values",
+    description:
+      "Let a Product Measure Profile match the values a Catalog Item records in its fields; existing profiles ask for none.",
+    statements: [
+      "SET LOCAL lock_timeout = '5s';",
+      `ALTER TABLE catalog_product_measure_profiles
+  ADD COLUMN IF NOT EXISTS match_field_values jsonb NOT NULL DEFAULT '[]'::jsonb`,
+    ],
+  },
 ];
 
 export const catalogProductMeasureSchemaSql = `
@@ -18,6 +28,7 @@ CREATE TABLE IF NOT EXISTS catalog_product_measure_profiles (
   match_blueprint_id text NULL,
   match_category_ids jsonb NOT NULL DEFAULT '[]'::jsonb,
   match_selected_options jsonb NOT NULL DEFAULT '[]'::jsonb,
+  match_field_values jsonb NOT NULL DEFAULT '[]'::jsonb,
   measure_snapshot jsonb NOT NULL,
   precedence integer NOT NULL DEFAULT 100,
   updated_at timestamptz NOT NULL DEFAULT now()

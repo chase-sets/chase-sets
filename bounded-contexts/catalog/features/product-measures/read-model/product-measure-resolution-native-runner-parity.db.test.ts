@@ -31,7 +31,7 @@ import { module as catalog } from "../../../index";
 
 const name = "catalog_measure_resolution_runner_parity";
 const projectionName = "catalog-product-measure-resolution";
-const key = projectionName + ":catalog:v1";
+const key = projectionName + ":catalog:v2";
 const leaseName = "projection-group:catalog." + projectionName;
 const eventTypes = [
   "catalog.catalog-item.published",
@@ -170,7 +170,7 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
     subscriptionName: "catalog.product-measure-resolution",
     handlerKind: "reaction",
     sourceContextName: "catalog",
-    subscriptionVersion: 1,
+    subscriptionVersion: 2,
     eventTypes,
   });
   expect(subscription.streamPrefixes).toBeUndefined();
@@ -220,7 +220,7 @@ async function checkpoint(db: PgQueryable) {
   const { rows } = await db.query(
     `SELECT c.last_global_position AS pos,r.last_global_position AS marker,c.lease_owner_id AS owner,c.lease_fencing_token AS token
         FROM event_subscription_checkpoints c LEFT JOIN event_projection_recovery_markers r ON r.projection_key=c.checkpoint_key AND r.projection_kind='subscription'
-        WHERE c.checkpoint_key=$1 AND projection_name=$2 AND source_context_name='catalog' AND subscription_version=1`,
+        WHERE c.checkpoint_key=$1 AND projection_name=$2 AND source_context_name='catalog' AND subscription_version=2`,
     [key, projectionName],
   );
   return rows[0];
@@ -454,12 +454,15 @@ it.skipIf(!config)(
         await append(...input);
         await itemsProjected();
       };
-      type Row = Readonly<{ status?: string; blueprint?: string | null; categories?: unknown }>;
-      const item = (id: string, { status = "active", blueprint = "bp_card", categories = ["cat_card"] }: Row = {}) =>
+      type Row = Readonly<{ status?: string; blueprint?: string | null; categories?: unknown; fields?: unknown }>;
+      const item = (
+        id: string,
+        { status = "active", blueprint = "bp_card", categories = ["cat_card"], fields = [] }: Row = {},
+      ) =>
         onBoth(
-          `INSERT INTO catalog_items (catalog_item_id,status,blueprint_id,category_ids) VALUES ($1,$2,$3,$4::text::jsonb)
-            ON CONFLICT (catalog_item_id) DO UPDATE SET status=EXCLUDED.status,blueprint_id=EXCLUDED.blueprint_id,category_ids=EXCLUDED.category_ids`,
-          [id, status, blueprint, JSON.stringify(categories)],
+          `INSERT INTO catalog_items (catalog_item_id,status,blueprint_id,category_ids,field_values) VALUES ($1,$2,$3,$4::text::jsonb,$5::text::jsonb)
+            ON CONFLICT (catalog_item_id) DO UPDATE SET status=EXCLUDED.status,blueprint_id=EXCLUDED.blueprint_id,category_ids=EXCLUDED.category_ids,field_values=EXCLUDED.field_values`,
+          [id, status, blueprint, JSON.stringify(categories), JSON.stringify(fields)],
         );
       const blueprint = (id: string, rules: unknown, order: unknown, status = "active") =>
         onBoth(
@@ -473,6 +476,7 @@ it.skipIf(!config)(
         blueprint?: string | null;
         categories?: unknown;
         options?: unknown;
+        fields?: unknown;
         precedence?: number;
       }>;
       const snapshot = (measureVersion: string) => ({
@@ -489,13 +493,20 @@ it.skipIf(!config)(
       const profile = (
         id: string,
         measures: unknown,
-        { status = "active", blueprint = null, categories = [], options = [], precedence = 100 }: Match = {},
+        {
+          status = "active",
+          blueprint = null,
+          categories = [],
+          options = [],
+          fields = [],
+          precedence = 100,
+        }: Match = {},
       ) =>
         onBoth(
-          `INSERT INTO catalog_product_measure_profiles (profile_id,key,name,status,match_blueprint_id,match_category_ids,match_selected_options,measure_snapshot,precedence)
-            VALUES ($1,$1,$1,$2,$3,$4::text::jsonb,$5::text::jsonb,$6::text::jsonb,$7)
+          `INSERT INTO catalog_product_measure_profiles (profile_id,key,name,status,match_blueprint_id,match_category_ids,match_selected_options,match_field_values,measure_snapshot,precedence)
+            VALUES ($1,$1,$1,$2,$3,$4::text::jsonb,$5::text::jsonb,$6::text::jsonb,$7::text::jsonb,$8)
             ON CONFLICT (profile_id) DO UPDATE SET measure_snapshot=EXCLUDED.measure_snapshot`,
-          [id, status, blueprint, ...[categories, options, measures].map((v) => JSON.stringify(v)), precedence],
+          [id, status, blueprint, ...[categories, options, fields, measures].map((v) => JSON.stringify(v)), precedence],
         );
       const ts = (db = inc, c = otherControl, owner = "catalog-measure-resolution-incumbent") =>
         leased(c, owner, (ctx) => incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }));
@@ -580,8 +591,9 @@ it.skipIf(!config)(
         // A card whose grade depends on its form and whose language is
         // optional, a box with no dimensions, and a plain item no profile
         // matches. The first of the profiles by precedence and key wins; an
-        // inactive one is passed over. A second fact on an item and another
-        // type append nothing.
+        // inactive one is passed over, and so is one whose Field value the box
+        // does not record. A second fact on an item and another type append
+        // nothing.
         await blueprint(
           "bp_card",
           [
@@ -605,13 +617,25 @@ it.skipIf(!config)(
         });
         await profile("card_b", snapshot("mv_later"), { categories: ["cat_card"] });
         await profile("card_a", snapshot("mv_card"), { blueprint: "bp_card", categories: ["cat_card"] });
+        const form = (value: unknown) => ({ fieldId: "fld_form", value });
+        await profile("box", snapshot("mv_box"), { blueprint: "bp_box" });
+        await profile("box_pack", snapshot("mv_pack"), {
+          blueprint: "bp_box",
+          fields: [form("booster-pack")],
+          precedence: 1,
+        });
         await profile(
-          "box",
-          { ...snapshot("mv_box"), productId: "stored", note: "\u00e9\u2028", big: 1e21 },
-          { blueprint: "bp_box" },
+          "box_form",
+          { ...snapshot("mv_form"), productId: "stored", note: "\u00e9\u2028", big: 1e21 },
+          // An entry without two texts asks for nothing.
+          { blueprint: "bp_box", fields: [form("booster-box"), form(24)], precedence: 2 },
         );
         await item("card", { categories: ["cat_new", "cat_card"] });
-        await item("box", { blueprint: "bp_box", categories: [] });
+        await item("box", {
+          blueprint: "bp_box",
+          categories: [],
+          fields: [null, { fieldId: "fld_other", value: "booster-pack" }, form("booster-box")],
+        });
         await item("plain", { categories: [] });
         await append("card");
         await append("card", "category-assigned");
@@ -653,7 +677,7 @@ it.skipIf(!config)(
         await happened("plain", "category-assigned");
         await both("c-assigned");
         await item("plain", { categories: [] });
-        await profile("box", snapshot("mv_box2"));
+        await profile("box_form", snapshot("mv_form2"));
         await happened("plain", "category-removed");
         await happened("box", "category-assigned");
         await both("c-removed");

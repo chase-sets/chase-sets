@@ -22,7 +22,7 @@ import type {
   ProductMeasureConfidence,
 } from "@chase-sets/product-measures";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
-import { listProductMeasureProfiles, listResolvedProductMeasures } from "../read-model/queries";
+import { fieldValuesFromUnknown, listProductMeasureProfiles, listResolvedProductMeasures } from "../read-model/queries";
 import { publishProductMeasures } from "./publication";
 
 export const catalogProductMeasureSubscription = {
@@ -43,6 +43,7 @@ type ProductMeasureProfileInput = Readonly<{
   matchBlueprintId?: string | null;
   matchCategoryIds?: readonly string[];
   matchSelectedOptions?: readonly { dimensionId: string; optionId: string }[];
+  matchFieldValues?: readonly { fieldId: string; value: string }[];
   precedence?: number;
   unitLengthInches: number;
   unitWidthInches: number;
@@ -57,6 +58,7 @@ type CatalogProductRow = Readonly<{
   catalog_item_id: string;
   blueprint_id: string | null;
   category_ids: unknown;
+  field_values: unknown;
   dimension_rules: unknown;
   canonical_dimension_order: unknown;
 }>;
@@ -141,8 +143,9 @@ async function upsertProfile(db: PgQueryable, profile: ProductMeasureProfileInpu
        match_selected_options,
        measure_snapshot,
        precedence,
+       match_field_values,
        updated_at
-     ) VALUES ($1, $2, $3, 'active', $4, $5, $6, $7, $8, now())
+     ) VALUES ($1, $2, $3, 'active', $4, $5, $6, $7, $8, $9, now())
      ON CONFLICT (profile_id) DO UPDATE SET
        key = EXCLUDED.key,
        name = EXCLUDED.name,
@@ -152,6 +155,7 @@ async function upsertProfile(db: PgQueryable, profile: ProductMeasureProfileInpu
        match_selected_options = EXCLUDED.match_selected_options,
        measure_snapshot = EXCLUDED.measure_snapshot,
        precedence = EXCLUDED.precedence,
+       match_field_values = EXCLUDED.match_field_values,
        updated_at = EXCLUDED.updated_at`,
     [
       profile.profileId,
@@ -162,6 +166,7 @@ async function upsertProfile(db: PgQueryable, profile: ProductMeasureProfileInpu
       JSON.stringify(profile.matchSelectedOptions ?? []),
       JSON.stringify(measure),
       profile.precedence ?? 100,
+      JSON.stringify(profile.matchFieldValues ?? []),
     ],
   );
 }
@@ -378,6 +383,7 @@ async function loadCatalogProductRow(db: PgQueryable, catalogItemId: string): Pr
     `SELECT item.catalog_item_id,
        item.blueprint_id,
        item.category_ids,
+       item.field_values,
        COALESCE(blueprint.dimension_rules, '[]'::jsonb) AS dimension_rules,
        COALESCE(blueprint.canonical_dimension_order, '[]'::jsonb) AS canonical_dimension_order
      FROM catalog_items AS item
@@ -499,6 +505,14 @@ function profileMatches(
   if (
     profile.match_category_ids.length > 0 &&
     !profile.match_category_ids.every((categoryId) => categoryIds.includes(categoryId))
+  ) {
+    return false;
+  }
+  const fieldValues = profile.match_field_values.length > 0 ? fieldValuesFromUnknown(item.field_values) : [];
+  if (
+    !profile.match_field_values.every((required) =>
+      fieldValues.some((stored) => stored.fieldId === required.fieldId && stored.value === required.value),
+    )
   ) {
     return false;
   }

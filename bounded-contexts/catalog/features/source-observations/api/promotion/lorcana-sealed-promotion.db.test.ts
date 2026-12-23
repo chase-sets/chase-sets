@@ -27,6 +27,8 @@ import {
 import { describeDb, useOperatorSessionDatabase } from "../../../operator-session/tests/db-fixture";
 import { composeSealedProducts, acceptSealedMapping } from "../../../operator-session/tests/sealed-product-db-fixture";
 import { salvage, sealedPost } from "../../../operator-session/tests/sealed-product-observation-fixture";
+import { seedProductMeasureProfiles } from "../../../product-measures/api/seed";
+import type { CatalogServices } from "../../../../support/authoring-support/services";
 import { testContext } from "../../../operator-session/tests/set-name-observation-fixture";
 
 describeDb("TCGplayer Lorcana sealed promotion", () => {
@@ -128,6 +130,29 @@ describeDb("TCGplayer Lorcana sealed promotion", () => {
       expect(item.fieldValues).toEqual(
         expect.arrayContaining([{ fieldId: catalogSeedIds.fields.sealedProductForm, value: "booster-box" }]),
       );
+
+      // Without a measure the box could be neither listed nor packed.
+      await seedProductMeasureProfiles(services as unknown as CatalogServices);
+      const itemId = result.appliedCatalogItemId!;
+      const measures = async () =>
+        (await services.productMeasures.listResolvedProductMeasures(itemId)).map((row) => row.measure_snapshot);
+      await pool.query(
+        `INSERT INTO catalog_items (catalog_item_id, status, blueprint_id, category_ids, field_values)
+         VALUES ($1, 'active', $2, $3::jsonb, $4::jsonb)
+         ON CONFLICT (catalog_item_id) DO UPDATE SET blueprint_id = EXCLUDED.blueprint_id,
+           category_ids = EXCLUDED.category_ids, field_values = EXCLUDED.field_values`,
+        [itemId, item.blueprintId, JSON.stringify(item.categoryIds), JSON.stringify(item.fieldValues)],
+      );
+      await services.productMeasures.resolveCatalogItemMeasures(itemId);
+      expect(await measures()).toEqual([
+        expect.objectContaining({ measureVersion: "lorcana-booster-box:v1", unitWeightOunces: 27 }),
+      ]);
+      await pool.query(
+        "UPDATE catalog_items SET field_values = replace(field_values::text, 'booster-box', 'sealed-product')::jsonb WHERE catalog_item_id = $1",
+        [itemId],
+      );
+      await services.productMeasures.resolveCatalogItemMeasures(itemId);
+      expect(await measures()).toEqual([]);
     },
   );
 });
