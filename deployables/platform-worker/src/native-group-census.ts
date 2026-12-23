@@ -452,7 +452,9 @@ export async function runNativeGroupCensus(options: CensusOptions) {
     const input = {
       groups: plan.groups,
       // The last step still ends, and the report is written, before the binary would be killed.
-      timeLimitSeconds: options.timeLimitSeconds ?? Math.max(1, Math.floor((timeoutMs - Math.min(FINAL_STEP_MS, timeoutMs / 2)) / 1000)),
+      timeLimitSeconds:
+        options.timeLimitSeconds ??
+        Math.max(1, Math.floor((timeoutMs - Math.min(FINAL_STEP_MS, timeoutMs / 2)) / 1000)),
       sources: Object.fromEntries(
         plan.sources.map((context) => [
           context,
