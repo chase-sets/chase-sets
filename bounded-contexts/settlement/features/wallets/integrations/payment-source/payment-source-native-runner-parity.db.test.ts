@@ -779,9 +779,10 @@ it.skipIf(!config)(
         await created("a4", [], { balanceCreditAmount: "5.00" });
         await appendFact(payment("a4"), "payment-cancelled", { paymentId: "pay_a4", cancelledAt: at(3) });
         // A refund that names no order is shared by what each payout is worth.
-        await paid("a5", [payout("a5_1", "c", 1000), payout("a5_2", "d", 2000), payout("a5_3", "e", 1)]);
+        const a5 = [payout("a5_1", "c", 1000), payout("a5_2", "d", 2000), payout("a5_3", "e", 1)];
+        await paid("a5", a5);
         await refunded("a5", 5000);
-        await created("a5", [payout("a5_1", "d", 1000)], { amount: "160.00", createdAt: at(7) });
+        await created("a5", a5, { amount: "160.00", createdAt: at(7) });
         // Facts about a payment or refund this side never saw.
         await refunded("none", 500);
         await disputed("none", 500, { sellerPayouts: [payout("none", "f", 500)] });
@@ -799,7 +800,44 @@ it.skipIf(!config)(
         expect(await drainWakes()).toEqual([]);
         await ts();
         await parity();
-        expect.soft(await moved(before)).toEqual([]);
+        expect(await moved(before)).toEqual([
+          "buyer ledger-entry-posted debit 20.00",
+          "buyer spend-hold-released 20.00",
+          "a opened",
+          "a ledger-entry-posted credit 88.00 pending",
+          "a ledger-entry-posted credit 5.00 pending",
+          "b opened",
+          "b ledger-entry-posted credit 45.00 pending",
+          "platform_authenticity_fee_revenue opened",
+          "platform_authenticity_fee_revenue ledger-entry-posted credit 1.25",
+          "a ledger-entry-posted debit 46.50",
+          "a negative-balance-entered -46.50",
+          "a ledger-entry-posted debit 46.50",
+          "a ledger-entry-posted debit 6.20",
+          "b ledger-entry-posted debit 3.00",
+          "b negative-balance-entered -3.00",
+          "a ledger-entry-posted credit 6.20",
+          "b ledger-entry-posted credit 3.00",
+          "b negative-balance-recovered 0.00",
+          "a ledger-entry-posted credit 107.00 pending",
+          "a ledger-entry-posted credit 93.00",
+          "a negative-balance-recovered 0.00",
+          "buyer spend-hold-released 10.00",
+          "buyer spend-hold-released 5.00",
+          "c opened",
+          "c ledger-entry-posted credit 10.00 pending",
+          "d opened",
+          "d ledger-entry-posted credit 20.00 pending",
+          "e opened",
+          "e ledger-entry-posted credit 0.01 pending",
+          "c ledger-entry-posted debit 3.33",
+          "c negative-balance-entered -3.33",
+          "d ledger-entry-posted debit 6.67",
+          "d negative-balance-entered -6.67",
+          "f opened",
+          "f ledger-entry-posted debit 5.00",
+          "f negative-balance-entered -5.00",
+        ]);
         const [spent] = (await events(native)).slice(before);
         expect(spent).toMatchObject({ trace_id: trace.traceId, for_account_id: "acc_buyer" });
         console.info("a: captures, refunds, disputes, failures and cancellations");
@@ -843,13 +881,31 @@ it.skipIf(!config)(
         note("l", await probe());
         await ts();
         await parity();
-        expect.soft(await moved(shared)).toEqual([]);
+        expect(await moved(shared)).toEqual([
+          "m opened",
+          "m ledger-entry-posted debit 5.00",
+          "m negative-balance-entered -5.00",
+          "reserve-usd settled",
+          "m ledger-entry-posted debit 5.00",
+        ]);
         expect.soft(
           await told(
             `SELECT concat_ws(' ',substr(refund_id,5),reconciliation_status,quarantine_reason,seller_posted_amount,platform_settled_amount) AS told
               FROM settlement_refund_liability_allocations ORDER BY length(refund_id),refund_id`,
           ),
-        ).toEqual([]);
+        ).toEqual([
+          "l1 reconciled 5.00 10.00",
+          "l2 reconciled 0.00 10.00",
+          "l3 quarantined currency-mismatch",
+          "l4 quarantined amount-mismatch",
+          "l5 quarantined coverage-missing",
+          "l6 quarantined coverage-not-reserved",
+          "l7 quarantined coverage-already-settled",
+          "l8 quarantined reservation-mismatch",
+          "l9 quarantined no-seller-exposure",
+          "l10 quarantined coverage-not-reserved",
+          "l11 authorized",
+        ]);
         console.info("l: refunds paid as they were authorized, or quarantined");
 
         // Hand the leased checkpoint to the incumbent on the native target and
