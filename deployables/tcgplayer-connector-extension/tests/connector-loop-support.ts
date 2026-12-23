@@ -8,6 +8,7 @@ import { vi } from "vitest";
 import { TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels";
 import {
   marketEvidenceSellerDigest,
+  privateSentinel,
   reserveSyntheticCanary,
   row,
   standInProvider,
@@ -27,6 +28,7 @@ import { chromeFixture, credentialKey, profileKey } from "./chrome-test-support"
 // clock is simulated, and the only socket is a loopback one.
 // Issue: https://github.com/chase-sets/chase-sets/issues/9987
 
+export { privateSentinel };
 export const loopPlatformOrigin = "http://localhost:6182";
 const connectionId = "connection_synthetic";
 const pairingId = "synthetic-pairing";
@@ -332,10 +334,14 @@ function orderOperation(operationKind: OperationKind, externalOrderReference: st
 const json = (value: unknown, status = 200, headers: Record<string, string> = {}) =>
   Response.json(value, { status, headers });
 
+const orderUpdates: readonly LoopKind[] = ["tcgplayer-tracking-writeback", "tcgplayer-ship-without-tracking"];
+const nothingSent: readonly string[] = ["abandoned", "not-attempted"];
 /** The platform's connector endpoints, answering from a queue of work and checking each message with its own codec. */
 function standInPlatform(live: () => Parameters<typeof storedLiveBasis>[0]) {
-  type Queued = { work: Work; claim?: Claim };
+  type Queued = { work: Work; claim?: Claim; last?: Claim };
   const queue: Queued[] = [];
+  /** One sending window for the whole connection: it reopens ten seconds after the last one was completed. */
+  let sending = { nonce: "", reservationId: "", open: false, until: 0 };
   const state = {
     paused: false,
     revoked: false,
@@ -350,6 +356,8 @@ function standInPlatform(live: () => Parameters<typeof storedLiveBasis>[0]) {
     orderReadsOffered: 0,
     windowsRefused: 0,
     settled: [] as { kinds: readonly LoopKind[]; outcomes: readonly string[]; body: string }[],
+    /** Work reported as never sent, which goes back to waiting under the same operations. */
+    returned: [] as { kinds: readonly LoopKind[]; outcomes: readonly string[] }[],
     binds: 0,
     moves: 0,
     ingests: [] as string[],
@@ -391,6 +399,37 @@ function standInPlatform(live: () => Parameters<typeof storedLiveBasis>[0]) {
       revision: "b".repeat(64),
     },
   });
+  function changeWindow(
+    change: Readonly<{ phase: "begin" | "complete"; nonce: string; reservationId: string; cooldownMs?: number }>,
+  ) {
+    const { nonce, reservationId } = change;
+    const now = Date.now();
+    if (change.phase === "complete") {
+      if (!sending.open || sending.nonce !== nonce || sending.reservationId !== reservationId || now >= sending.until)
+        return false;
+      sending = { nonce, reservationId, open: false, until: now + Math.max(10_000, change.cooldownMs ?? 0) };
+      return true;
+    }
+    const lease = Date.parse(
+      queue.find(({ claim }) => claim?.reservationId === reservationId)?.claim?.leaseExpiresAt ?? "",
+    );
+    if (!(lease > now) || now < sending.until || sending.nonce === nonce) return false;
+    sending = { nonce, reservationId, open: true, until: lease + 60_000 };
+    return true;
+  }
+  /** Work offered again keeps its operations; only the attempt is new. */
+  async function offer({ work: offered, last }: Queued): Promise<Claim> {
+    const claim = await offered.reserve();
+    if (!last || offered.kinds.includes("ready-to-ship-canary")) return claim;
+    return {
+      ...claim,
+      operations: last.operations.map((operation) => ({
+        ...operation,
+        attemptId: next("attempt"),
+        claimGeneration: operation.claimGeneration + 1,
+      })),
+    };
+  }
   async function answer(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/channel-connector/oauth/token") {
@@ -445,7 +484,7 @@ function standInPlatform(live: () => Parameters<typeof storedLiveBasis>[0]) {
       assertConnectorClaim(body);
       if (body.providerWindow) {
         if (body.providerWindow.phase === "begin") state.beforeWindow?.();
-        if (state.paused) {
+        if (state.paused || !changeWindow(body.providerWindow)) {
           state.windowsRefused += 1;
           return json(nothing, 200, stamped);
         }
@@ -457,15 +496,19 @@ function standInPlatform(live: () => Parameters<typeof storedLiveBasis>[0]) {
         ...(body.capabilities ?? []),
         ...(body.readyToShipCanary ? (["ready-to-ship-canary"] as const) : []),
       ]);
-      // Like the server, leased work is not offered again until its lease has run out.
+      // Like the server, leased work is not offered again until its lease has run out, and an order update
+      // whose lease ran out never is: it may have reached the buyer.
+      for (const queued of [...queue]) {
+        if (!queued.claim || Date.parse(queued.claim.leaseExpiresAt) > Date.now()) continue;
+        if (queued.work.kinds.some((kind) => orderUpdates.includes(kind))) queue.splice(queue.indexOf(queued), 1);
+        else Object.assign(queued, { last: queued.claim, claim: undefined });
+      }
       const offered = state.paused
         ? undefined
-        : queue.find(
-            ({ work, claim }) =>
-              work.kinds.every((kind) => advertised.has(kind)) &&
-              (!claim || Date.parse(claim.leaseExpiresAt) <= Date.now()),
-          );
-      if (offered) offered.claim = await offered.work.reserve();
+        : body.maxOperations === 0
+          ? undefined
+          : queue.find((queued) => !queued.claim && queued.work.kinds.every((kind) => advertised.has(kind)));
+      if (offered) offered.claim = await offer(offered);
       return json({ ...nothing, reservation: offered?.claim ?? null }, 200, { ...stamped, ...active });
     }
     if (url.pathname === `${connectionPath}/ingest`) {
@@ -486,12 +529,18 @@ function standInPlatform(live: () => Parameters<typeof storedLiveBasis>[0]) {
       else if ("liveMove" in body) state.moves += 1;
       else {
         assertConnectorReport(body);
+        const outcomes = body.outcomes.map(({ outcome }) => outcome.kind);
+        queue.splice(queue.indexOf(queued), 1);
+        if (outcomes.every((outcome) => nothingSent.includes(outcome))) {
+          state.returned.push({ kinds: queued.work.kinds, outcomes });
+          queue.push({ work: queued.work, last: queued.claim });
+          return json({}, 200, stamped);
+        }
         state.settled.push({
           kinds: queued.work.kinds,
-          outcomes: body.outcomes.map(({ outcome }) => outcome.kind),
+          outcomes,
           body: canonical(body),
         });
-        queue.splice(queue.indexOf(queued), 1);
       }
       return json({}, 200, stamped);
     }
@@ -517,7 +566,7 @@ function standInTcgplayer() {
   Object.assign(provider.state, {
     rows: [],
     live: [
-      row("101", "synthetic", 3, "1.15"),
+      row("101", privateSentinel, 3, "1.15"),
       row("102", "synthetic", 1, "1.00"),
       row("103", "synthetic", 2, "2.00"),
       row("104", "synthetic", 5, "3.00"),
@@ -699,7 +748,10 @@ export async function startConnectorLoop(artifact: string) {
     releasedAt = titles;
   });
 
-  type Worker = { background: { boot(): Promise<{ state: string }>; status(): Promise<{ state: string }> }; boot: Promise<unknown> };
+  type Worker = {
+    background: { boot(): Promise<{ state: string }>; status(): Promise<{ state: string }> };
+    boot: Promise<unknown>;
+  };
   let worker: Worker;
   async function settle<T>(promise: Promise<T>, label: string): Promise<T> {
     let done = false;
@@ -789,7 +841,6 @@ export async function startConnectorLoop(artifact: string) {
       await tcgplayer.stop();
       connect.mockRestore();
       vi.unstubAllGlobals();
-      vi.doUnmock("../src/adapters/chrome-listener");
     },
   };
   await load();
