@@ -1,0 +1,16 @@
+{
+  "dir": "bounded-contexts/ordering/features/orders/integrations/offer-acceptance/offer-acceptance-runner",
+  "holds": "Binds the Ordering offer acceptance reaction to the shared runner, which records accepted offers, claims seller capacity and appends the orders' events.",
+  "manifest": "d8d3912c4f08bde9fd2090cbc8573978335158d843772ab9c05ca7ab2062f682",
+  "consumers": {
+    "examples/ordering_offer_acceptance_runner_parity.rs": "810081f080ad37a05909c651dcb40a3c2fd576e78777ee3894bba459b4bee255",
+    "src/address.rs": "f070a5a683e44f1d8b69edb898211508580e1e756b12cf1d585bf1a6213e096f",
+    "src/lib.rs": "6ba8337ee03f592e91f1dc3ddb43d35b7f247c163447b4e5c5372c1ae096fea9",
+    "src/money.rs": "deef492a2388de040381ac96c48d25bfcbbd1c108726ff04cfd2d6829c7a0f7b",
+    "src/order.rs": "cd3dbe531eec55a7e9c972386a1332200ce22398534277975da947657c04786e",
+    "src/plan.rs": "8948f190279a3e801ecd513add32aae397b1c9a8c3912e6f737e1fa70d34fd8c",
+    "src/postgres.rs": "cc21f24469788fe70b61281e8b4b5db4ec139af21b6d11a9fddc537d63f2960e",
+    "src/rates.rs": "5a875770e3e2c722a7052ba2b20941084acd0b010329341d3f3e844467a44112",
+    "src/tests.rs": "4cd68c0c38f77c6563903a0d4d5551a1252681adaf5df22e461d8f6b0ebb0c06"
+  }
+}

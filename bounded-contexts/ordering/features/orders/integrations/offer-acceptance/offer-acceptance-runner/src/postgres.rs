@@ -1,0 +1,470 @@
+use crate::{
+    AMOUNTS, CREATED, INPUT_WAIT_MS, Next, REPLAY, SOURCE_TYPE, Stop, Supply, accept,
+    order::{Group, Ids, Terms, events, groups},
+    plan::{Listing, Offer, Usage, price, trimmed},
+    present,
+    rates::{self, Rates},
+    text,
+};
+use chase_sets_ordering_order_page_runner::{
+    COUNT_CLAIMS_SQL, LOCK_CAPACITY_SQL, SEED_CAPACITY_SQL, Statement,
+    postgres::{reconcile_capacity, run},
+};
+pub use chase_sets_projection_runner::postgres::{
+    Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
+    Recovered, Recovery, Request, Retried, STREAM_ID_LIMIT, StillBlocked,
+};
+use chase_sets_projection_runner::{
+    Fact, Replay,
+    package_plan::Policy,
+    postgres::{
+        self, Handler, Projection,
+        append::{self, Decided},
+    },
+    recovery::Reset,
+    time::{self, Parsed},
+};
+use serde_json::{Map, Value};
+use tokio_postgres::{Row, types::FromSql};
+
+/// `hasOrderForSource`
+const ORDERED_SQL: &str = "SELECT EXISTS (SELECT FROM ordering_order_pages
+     WHERE source_type = $1 AND source_reference_id = $2)";
+
+/// `listAcceptedOfferBatchInputs`, each row under the fact's member names.
+const BATCH_SQL: &str = "SELECT jsonb_build_object(
+       'buyerAccountId', buyer_account_id,
+       'sellerAccountId', seller_account_id,
+       'listingId', listing_id,
+       'inventoryItemId', inventory_item_id,
+       'inventoryItemVersion', inventory_item_version,
+       'catalogItemId', catalog_catalog_item_id,
+       'productId', product_id,
+       'selectedOptions', selected_options,
+       'priceAmount', price_amount::text,
+       'marketplaceSalesFeePercentageBps', marketplace_sales_fee_percentage_bps,
+       'marketplaceSalesFeeFixedAmount', marketplace_sales_fee_fixed_amount::text,
+       'marketplaceSalesFeeCapAmount', marketplace_sales_fee_cap_amount::text,
+       'marketplaceSalesFeeUnitAmount', marketplace_sales_fee_unit_amount::text,
+       'sellerNetUnitAmount', seller_net_unit_amount::text,
+       'shippingAllowancePercentageBps', shipping_allowance_percentage_bps,
+       'shippingDestinationSnapshot', shipping_destination_snapshot,
+       'termsScheduleId', terms_schedule_id,
+       'termsAgreementId', terms_agreement_id,
+       'termsResolvedAt', terms_resolved_at::text,
+       'listingEvidenceSnapshot', listing_evidence_snapshot,
+       'quantityRequested', quantity_requested,
+       'recordedMs', floor(extract(epoch FROM updated_at) * 1000)::bigint
+     )
+     FROM ordering_offer_acceptance_inputs
+     WHERE acceptance_batch_id = $1
+       AND price_currency_code = 'USD'
+       AND offer_stream_version > 0
+     ORDER BY buyer_account_id ASC, offer_id ASC";
+
+/// `hasAcceptedOfferSupplyInputs`. A later item event can advance its version
+/// while the hold stream is blocked.
+const SUPPLY_SQL: &str =
+    "SELECT EXISTS (SELECT 1 FROM ordering_market_listing_inputs WHERE listing_id = $1)
+        AND EXISTS (
+          SELECT 1 FROM ordering_inventory_item_inputs
+          WHERE item_id = $2 AND ($3::bigint IS NULL OR last_stream_version >= $3::bigint)
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM ordering_inventory_pending_hold_claims WHERE item_id = $2
+        ) AS ready";
+
+/// `getOrderingSupplyCandidateByListingId` with `allowCommitted`: the columns
+/// an order reads. No row for a seller at their Order Capacity.
+const LISTING_SQL: &str = "SELECT jsonb_build_object(
+       'sellerAccountId', listing.seller_account_id,
+       'inventoryItemId', listing.inventory_item_id,
+       'catalogItemId', listing.catalog_catalog_item_id,
+       'productId', listing.product_id,
+       'itemTitle', listing.item_title,
+       'itemSubtitle', listing.item_subtitle,
+       'selectedOptions', listing.selected_options,
+       'productSummary', listing.product_summary,
+       'productMeasureSnapshot', listing.product_measure_snapshot,
+       'gradedCard', listing.graded_card,
+       'shipFromAddress', listing.ship_from_address,
+       'shippingAllowancePercentageBps', listing.shipping_allowance_percentage_bps,
+       'maxUnitsPerOrder', listing.max_units_per_order,
+       'maxUnitsPerDay', listing.max_units_per_day,
+       'maxUnitsPerCustomerAccount', listing.max_units_per_customer_account,
+       'availableQuantity', LEAST(
+         listing.quantity_cap,
+         GREATEST(
+           item.total_quantity - COALESCE((
+             SELECT SUM(hold.quantity)::integer
+             FROM ordering_inventory_hold_inputs AS hold
+             WHERE hold.item_id = item.item_id AND hold.status = 'active'
+           ), 0),
+           0
+         )
+       )
+     )
+     FROM ordering_market_listing_inputs AS listing
+     INNER JOIN ordering_inventory_item_inputs AS item
+       ON item.item_id = listing.inventory_item_id
+     WHERE listing.listing_id = $1
+       AND listing.terms_resolved_at IS NOT NULL
+       AND listing.price_currency_code = 'USD'
+       AND listing.listing_stream_version > 0
+       AND NOT EXISTS (
+         SELECT FROM ordering_seller_order_capacity_inputs AS capacity
+         WHERE capacity.seller_account_id = listing.seller_account_id
+           AND capacity.max_open_orders <= (
+             SELECT count(*)
+             FROM ordering_seller_open_order_claims AS claim
+             WHERE claim.seller_account_id = listing.seller_account_id
+               AND claim.status = 'claimed'
+           )
+       )";
+
+/// `loadPurchaseLimitUsage`
+pub(crate) const USAGE_SQL: &str = "WITH order_usage AS (
+       SELECT
+         COALESCE(SUM(line.quantity) FILTER (WHERE page.created_at >= $3::timestamptz), 0)::integer AS day_quantity,
+         COALESCE(SUM(line.quantity), 0)::integer AS customer_account_quantity
+       FROM ordering_order_pages AS page
+       JOIN ordering_order_line_pages AS line ON line.order_id = page.order_id
+       WHERE page.buyer_account_id = $1
+         AND line.listing_id = $2
+         AND page.status <> 'cancelled'
+     ),
+     active_claim_usage AS (
+       SELECT
+         COALESCE(SUM(claim.quantity) FILTER (WHERE claim.claimed_at >= $3::timestamptz), 0)::integer AS day_quantity,
+         COALESCE(SUM(claim.quantity), 0)::integer AS customer_account_quantity
+       FROM ordering_listing_purchase_limit_claims AS claim
+       WHERE claim.buyer_account_id = $1
+         AND claim.listing_id = $2
+         AND claim.status = 'claimed'
+         AND NOT (claim.source_type = $4 AND claim.source_reference_id = $5)
+         AND NOT EXISTS (
+           SELECT 1
+           FROM ordering_order_pages AS page
+           WHERE page.source_type = claim.source_type
+             AND page.source_reference_id = claim.source_reference_id
+             AND page.buyer_account_id = claim.buyer_account_id
+             AND page.status <> 'cancelled'
+         )
+     )
+     SELECT
+       COALESCE(order_usage.day_quantity, 0) + COALESCE(active_claim_usage.day_quantity, 0) AS day_quantity,
+       COALESCE(order_usage.customer_account_quantity, 0) + COALESCE(active_claim_usage.customer_account_quantity, 0) AS customer_account_quantity
+     FROM order_usage, active_claim_usage";
+
+/// `getActivePostagePolicy`
+const POLICY_SQL: &str = "SELECT payload
+     FROM ordering_postage_policy_pages
+     WHERE status = 'active'
+       AND effective_from <= clock_timestamp()
+       AND (effective_until IS NULL OR effective_until > clock_timestamp())
+     ORDER BY activated_at DESC NULLS LAST, updated_at DESC
+     LIMIT 1";
+
+/// `loadSellerOrderCapacityCap`
+const CAP_SQL: &str = "SELECT max_open_orders
+     FROM ordering_seller_order_capacity_inputs
+     WHERE seller_account_id = $1";
+
+pub(crate) const CLAIM_SQL: &str = "INSERT INTO ordering_seller_open_order_claims (order_id, seller_account_id, status, claimed_at)
+     VALUES ($1, $2, 'claimed', now())
+     ON CONFLICT (order_id) DO NOTHING";
+
+pub async fn run_once(endpoints: Endpoints<'_>, owner: &str) -> Result<Receipt, Error> {
+    postgres::run_once(OfferAcceptance, endpoints, owner).await
+}
+
+/// None means contention. The receipt is returned only once the drain and the
+/// lease release are confirmed (see the shared runner's `run_fenced`).
+pub async fn run_fenced(endpoints: Endpoints<'_>, owner: &str) -> Result<Option<Applied>, Error> {
+    postgres::run_fenced(OfferAcceptance, endpoints, owner).await
+}
+
+/// One leased step of the group's replay-only reset and replay (see the
+/// shared runner's `recover_fenced`).
+pub async fn recover_fenced(
+    endpoints: Endpoints<'_>,
+    owner: &str,
+    request: Request,
+) -> Result<Option<Recovered>, Error> {
+    postgres::recover_fenced(OfferAcceptance, endpoints, owner, request).await
+}
+
+/// An operator's retry of one blocked stream (see the shared runner's `retry_fenced`).
+pub async fn retry_fenced(
+    endpoints: Endpoints<'_>,
+    owner: &str,
+    stream: &str,
+) -> Result<Option<Retried>, Error> {
+    postgres::retry_fenced(OfferAcceptance, endpoints, owner, stream).await
+}
+
+fn stopped(stop: Stop) -> Error {
+    match stop {
+        Stop::Poison => Error::Handler,
+        Stop::Data | Stop::Shape => Error::State,
+    }
+}
+
+/// Public so the host's registry reads that this group is a reaction.
+pub struct OfferAcceptance;
+impl Projection for OfferAcceptance {
+    const REPLAY: Replay = REPLAY;
+    // context.json: replay-only. A replay finds each offer's row at its own
+    // version, so it writes nothing and orders nothing again.
+    const RESET: Option<Reset> = Some(Reset::ReplayOnly);
+    const REACTION: bool = true;
+    async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
+        let Some((upsert, next)) = accept(row).map_err(stopped)? else {
+            return Ok(());
+        };
+        if run(handler, &upsert).await?.is_empty() {
+            return Ok(());
+        }
+        let (source, offers) = match next {
+            Next::Kept => return Ok(()),
+            Next::Offer {
+                id,
+                recorded_ms,
+                supply,
+            } => {
+                if ordered(handler, &id).await? {
+                    return Ok(());
+                }
+                if !ready(handler, &supply).await? {
+                    return Err(missing(recorded_ms)?);
+                }
+                let data = row.payload.as_object().ok_or(Error::State)?;
+                (id, vec![Offer::read(data).map_err(stopped)?])
+            }
+            Next::Batch { id, size } => match batch(handler, &id, size).await? {
+                Some(offers) => (id, offers),
+                None => return Ok(()),
+            },
+        };
+        create(handler, source, &offers).await
+    }
+}
+
+fn statement(sql: &'static str, values: &[&str]) -> Statement {
+    let values = values.iter().map(|value| Some((*value).to_owned()));
+    Statement {
+        sql,
+        values: values.collect(),
+    }
+}
+
+/// The first row's only column, `None` for no row or NULL.
+fn first<T: for<'a> FromSql<'a>>(rows: &[Row]) -> Result<Option<T>, Error> {
+    rows.first()
+        .map_or(Ok(None), |row| row.try_get(0).map_err(|_| Error::State))
+}
+
+/// The objects a statement built, one per row.
+fn objects(rows: &[Row]) -> Result<Vec<Map<String, Value>>, Error> {
+    rows.iter()
+        .map(|row| match row.try_get(0) {
+            Ok(Value::Object(object)) => Ok(object),
+            _ => Err(Error::State),
+        })
+        .collect()
+}
+
+async fn ordered(handler: &mut Handler<'_>, source: &str) -> Result<bool, Error> {
+    let rows = run(handler, &statement(ORDERED_SQL, &[SOURCE_TYPE, source])).await?;
+    first(&rows)?.ok_or(Error::State)
+}
+
+async fn ready(handler: &mut Handler<'_>, supply: &Supply) -> Result<bool, Error> {
+    let mut read = statement(SUPPLY_SQL, &[&supply.listing, &supply.item]);
+    read.values
+        .push(supply.version.map(|version| version.to_string()));
+    first(&run(handler, &read).await?)?.ok_or(Error::State)
+}
+
+/// What missing supply inputs are to an offer recorded then: still on their
+/// way, so the group tries the fact again, or a failure.
+fn missing(recorded_ms: i64) -> Result<Error, Error> {
+    match time::parse(&append::now()?) {
+        Parsed::Ms(now) if now - recorded_ms <= INPUT_WAIT_MS => Ok(Error::Source),
+        Parsed::Ms(_) => Ok(Error::Handler),
+        _ => Err(Error::State),
+    }
+}
+
+/// The batch's offers once all of them are here and none is ordered.
+async fn batch(
+    handler: &mut Handler<'_>,
+    id: &str,
+    size: Option<f64>,
+) -> Result<Option<Vec<Offer>>, Error> {
+    let rows = objects(&run(handler, &statement(BATCH_SQL, &[id])).await?)?;
+    for row in &rows {
+        trimmed(row.get("selectedOptions").unwrap_or(&Value::Null)).map_err(stopped)?;
+    }
+    if size.is_some_and(|size| (rows.len() as f64) < size) || ordered(handler, id).await? {
+        return Ok(None);
+    }
+    // One offer whose inputs will not come fails the batch at once. One whose
+    // inputs may still come makes it wait, after every other was checked.
+    let mut waiting = None;
+    for row in &rows {
+        let number = |name: &str| present(row.get(name)).and_then(Value::as_i64);
+        let supply = Supply {
+            listing: text(row, "listingId").map_err(stopped)?,
+            item: text(row, "inventoryItemId").map_err(stopped)?,
+            version: number("inventoryItemVersion"),
+        };
+        if !ready(handler, &supply).await? {
+            match missing(number("recordedMs").ok_or(Error::State)?)? {
+                Error::Source => waiting = Some(Error::Source),
+                failed => return Err(failed),
+            }
+        }
+    }
+    if let Some(waiting) = waiting {
+        return Err(waiting);
+    }
+    let offers = rows.iter().map(Offer::read).collect::<Result<_, _>>();
+    offers.map(Some).map_err(stopped)
+}
+
+/// Every offer is planned before anything is claimed, then each buyer's orders
+/// are claimed and created together.
+async fn create(handler: &mut Handler<'_>, source: String, offers: &[Offer]) -> Result<(), Error> {
+    let now = append::now()?;
+    let rates = run(handler, &statement(rates::ACTIVE_SQL, &[rates::POLICY_KEY])).await?;
+    let policy = run(handler, &statement(POLICY_SQL, &[])).await?;
+    let policy = first::<Value>(&policy)?.filter(|policy| !policy.is_null());
+    let terms = Terms {
+        policy: Policy::stored(policy.as_ref()).map_err(|stop| stopped(stop.into()))?,
+        rates: Rates::stored(first(&rates)?).map_err(stopped)?,
+        source,
+        now,
+    };
+    let mut priced = Vec::with_capacity(offers.len());
+    for offer in offers {
+        let rows = objects(&run(handler, &statement(LISTING_SQL, &[&offer.listing])).await?)?;
+        let listing = Listing::read(rows.first().ok_or(Error::Handler)?).map_err(stopped)?;
+        let usage = if listing.limited() {
+            usage(handler, offer, &terms).await?
+        } else {
+            Usage::default()
+        };
+        priced.push(price(offer, &listing, usage).map_err(stopped)?);
+    }
+    let context = handler.source_context().await?;
+    for group in groups(priced) {
+        let mut minted = Vec::with_capacity(group.drafts.len());
+        for draft in &group.drafts {
+            let order = handler.mint("ord").await?;
+            let mut parts = Vec::with_capacity(draft.lines.len());
+            for _ in &draft.lines {
+                parts.push((handler.mint("oli").await?, handler.mint("rsv").await?));
+            }
+            minted.push(Ids { order, parts });
+        }
+        claim(handler, &group, &minted).await?;
+        for (draft, ids) in group.drafts.iter().zip(&minted) {
+            let [created, amounts] = events(&group, draft, ids, &terms).map_err(stopped)?;
+            let events = [(CREATED, created), (AMOUNTS, amounts)]
+                .map(|(kind, payload)| Decided { kind, payload });
+            let stream = format!("ordering.order-{}", ids.order);
+            handler.append(&context, &stream, 0, &events).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn usage(handler: &mut Handler<'_>, offer: &Offer, terms: &Terms) -> Result<Usage, Error> {
+    // `marketplaceDayStart`: midnight UTC.
+    let day = format!("{}T00:00:00.000Z", terms.now.get(..10).ok_or(Error::State)?);
+    let read = statement(
+        USAGE_SQL,
+        &[
+            &offer.buyer,
+            &offer.listing,
+            &day,
+            SOURCE_TYPE,
+            &terms.source,
+        ],
+    );
+    let rows = run(handler, &read).await?;
+    let row = rows.first().ok_or(Error::State)?;
+    let count = |at| row.try_get::<_, i32>(at).map(i64::from);
+    Ok(Usage {
+        day: count(0).map_err(|_| Error::State)?,
+        customer: count(1).map_err(|_| Error::State)?,
+    })
+}
+
+/// `claimSellerOrderCapacity`: every seller's orders in the group, all of them
+/// or a failure. A seller with no cap is recorded without a lock or a signal.
+async fn claim(handler: &mut Handler<'_>, group: &Group, minted: &[Ids]) -> Result<(), Error> {
+    let mut sellers: Vec<(&str, Vec<&str>)> = Vec::new();
+    for (draft, ids) in group.drafts.iter().zip(minted) {
+        match sellers
+            .iter_mut()
+            .find(|(seller, _)| *seller == draft.seller)
+        {
+            Some((_, orders)) => orders.push(&ids.order),
+            None => sellers.push((&draft.seller, vec![&ids.order])),
+        }
+    }
+    for (seller, orders) in sellers {
+        let cap: Option<i32> = first(&run(handler, &statement(CAP_SQL, &[seller])).await?)?;
+        if cap.is_some() {
+            run(handler, &statement(SEED_CAPACITY_SQL, &[seller])).await?;
+            let locked = run(handler, &statement(LOCK_CAPACITY_SQL, &[seller])).await?;
+            if let Some(cap) = first::<i32>(&locked)? {
+                let open = run(handler, &statement(COUNT_CLAIMS_SQL, &[seller])).await?;
+                let open = first::<i32>(&open)?.ok_or(Error::State)?;
+                if i64::from(open) + orders.len() as i64 > i64::from(cap) {
+                    return Err(Error::Handler);
+                }
+            }
+        }
+        for order in orders {
+            run(handler, &statement(CLAIM_SQL, &[order, seller])).await?;
+        }
+        if cap.is_some() {
+            reconcile_capacity(handler, seller).await?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_throw_quarantines() {
+        assert!(matches!(stopped(Stop::Poison), Error::Handler));
+        for stall in [Stop::Data, Stop::Shape] {
+            assert!(matches!(stopped(stall), Error::State));
+        }
+        const { assert!(OfferAcceptance::REACTION) }
+    }
+
+    #[test]
+    fn missing_inputs_wait_a_quarter_of_an_hour() {
+        let Parsed::Ms(now) = time::parse(&append::now().unwrap()) else {
+            panic!("the clock renders a time");
+        };
+        let slack = 60_000;
+        for (recorded, waits) in [
+            (now, true),
+            (now - INPUT_WAIT_MS + slack, true),
+            (now - INPUT_WAIT_MS - slack, false),
+        ] {
+            let error = missing(recorded).unwrap();
+            assert_eq!(matches!(error, Error::Source), waits);
+            assert_eq!(matches!(error, Error::Handler), !waits);
+        }
+    }
+}

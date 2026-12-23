@@ -317,6 +317,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "payments",
     reaction: true,
   }),
+  // A reaction: an accepted offer, or a batch of them, becomes the orders its commands decide.
+  "offer-accept": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-marketplace-offer-acceptance",
+    sourceContextName: "marketplace",
+    reaction: true,
+  }),
   "offer-work": Object.freeze({
     targetContextName: "marketplace",
     projectionName: "marketplace-managed-offer-reaction",

@@ -123,9 +123,9 @@ describe("MTGJSON coordinate compatibility and refusal", () => {
     const expectedKey =
       unitKey === MTGJSON_MTG_SET_REFERENCE_DATA_UNIT_KEY ? "mtgjson:set:TSP" : "mtgjson:cards:set:TSP";
     const executionPayloads = await collectPayloads(fixtureAdapter.fetchPayloads(executionPlan));
-    expect(executionPayloads).toHaveLength(1);
-    expect(executionPayloads[0]?.payload.kind).toBe(
-      unitKey === MTGJSON_MTG_SET_REFERENCE_DATA_UNIT_KEY ? "set-reference" : "single-card",
+    // The fixture card is printed nonfoil and foil, and each finish is its own record.
+    expect(executionPayloads.map(({ payload }) => payload.kind)).toEqual(
+      unitKey === MTGJSON_MTG_SET_REFERENCE_DATA_UNIT_KEY ? ["set-reference"] : ["single-card", "single-card"],
     );
 
     const coordinateInputs: Readonly<Record<string, string>>[] = [
@@ -787,6 +787,7 @@ describe("ProviderAdapterRegistry", () => {
           contentHash: expect.stringMatching(/^sha256:/),
         }),
       }),
+      expect.objectContaining({ externalKey: "card:13fd9d47-9aa7-5f7c-8f47-fury-sliver:foil" }),
     ]);
     expect(dryRun).toMatchObject({
       unitKey: MTGJSON_MTG_SINGLE_CARD_REFERENCE_DATA_UNIT_KEY,
@@ -804,6 +805,7 @@ describe("ProviderAdapterRegistry", () => {
             scryfallId: "0000579f-7b35-4ed3-b44c-db2a538066fe",
           },
         },
+        { externalKey: "card:13fd9d47-9aa7-5f7c-8f47-fury-sliver:foil" },
       ],
       diagnostics: [],
     });
@@ -1121,6 +1123,7 @@ describe("ProviderAdapterRegistry", () => {
           imageUris: expect.objectContaining({ normal: expect.stringContaining("cards.scryfall.io/normal") }),
         }),
       }),
+      expect.objectContaining({ externalKey: "image:0000579f-7b35-4ed3-b44c-db2a538066fe:foil" }),
     ]);
     expect(dryRun).toMatchObject({
       unitKey: SCRYFALL_MTG_SINGLE_CARD_REFERENCE_DATA_UNIT_KEY,
@@ -1139,6 +1142,7 @@ describe("ProviderAdapterRegistry", () => {
             imageStatus: "highres_scan",
           },
         },
+        { externalKey: "card:0000579f-7b35-4ed3-b44c-db2a538066fe:foil" },
       ],
       diagnostics: [],
     });

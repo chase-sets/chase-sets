@@ -1151,7 +1151,6 @@ dependencies = [
  "base64",
  "chase-sets-fulfillment-channel-record-runner",
  "chase-sets-projection-runner",
- "ryu-js",
  "serde_json",
  "sha2 0.11.3",
  "tokio",
@@ -1873,6 +1872,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-ordering-offer-acceptance-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-ordering-order-page-runner",
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-ordering-order-email-runner"
 version = "0.1.0"
 dependencies = [
@@ -2226,6 +2238,7 @@ dependencies = [
  "chase-sets-ordering-inventory-supply-runner",
  "chase-sets-ordering-marketplace-supply-runner",
  "chase-sets-ordering-money-timeline-runner",
+ "chase-sets-ordering-offer-acceptance-runner",
  "chase-sets-ordering-order-email-runner",
  "chase-sets-ordering-order-outcome-runner",
  "chase-sets-ordering-order-page-runner",

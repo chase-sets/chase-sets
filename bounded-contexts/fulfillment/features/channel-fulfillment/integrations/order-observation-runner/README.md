@@ -39,7 +39,7 @@ reaction. The group therefore signals (`Projection::SIGNALS`) and its ledger
 records no output position.
 
 The decision is `decide`, `record` and `creation` in `src/lib.rs`, and the
-plan is `src/package_plan.rs`; the append is the shared runner's
+plan is the shared runner's `package_plan`; the append is the shared runner's
 `postgres::append`.
 
 ## Further contexts
