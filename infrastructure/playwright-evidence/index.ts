@@ -149,6 +149,8 @@ export async function captureResponsiveEvidence(input: {
   claimId: string;
   /** Optional exact route when a fixture selects a generated query value. */
   routePath?: string;
+  /** Declared by the caller. `ready` is the default because every claim requires a populated target. */
+  state?: "loading" | "ready" | "empty" | "error";
 }): Promise<void> {
   const claim = findClaim(input.claimId);
   const expectedRoute = input.routePath ?? claim.route.path;
@@ -177,6 +179,29 @@ export async function captureResponsiveEvidence(input: {
     }
 
     const artifactPaths = responsiveEvidenceArtifactPaths(input.testInfo, claim.id);
+    // The computed color scheme is what was painted. An attribute that disagrees with it (a
+    // stylesheet that did not load) fails the claim before anything is written. Forced colors
+    // replace the page's scheme with the system's, so there the attribute has no say.
+    const visualState = await input.page.evaluate(() => {
+      const root = document.documentElement;
+      const schemes = getComputedStyle(root).colorScheme.split(/\s+/);
+      const [light, dark] = [schemes.includes("light"), schemes.includes("dark")];
+      const prefersDark = matchMedia("(prefers-color-scheme: dark)").matches;
+      const theme = dark && (!light || prefersDark) ? "dark" : "light";
+      const attribute = root.getAttribute("data-theme");
+      const forced = matchMedia("(forced-colors: active)").matches;
+      return {
+        theme,
+        conflict: !forced && attribute !== null && attribute !== theme ? attribute : null,
+        motion: matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduce" : "no-preference",
+        forcedColors: forced ? "active" : "none",
+      };
+    });
+    if (visualState.conflict !== null) {
+      throw new Error(
+        `Responsive evidence claim '${claim.id}' declares data-theme '${visualState.conflict}' but rendered ${visualState.theme}.`,
+      );
+    }
     await mkdir(path.dirname(artifactPaths.screenshot), { recursive: true });
     await input.page.screenshot({ path: artifactPaths.screenshot, fullPage: true });
     const screenshotSha256 = await fileSha256(artifactPaths.screenshot);
@@ -193,6 +218,12 @@ export async function captureResponsiveEvidence(input: {
       },
       fixture: claim.fixture,
       viewport: claim.viewport,
+      visual: {
+        theme: visualState.theme,
+        motion: visualState.motion,
+        forcedColors: visualState.forcedColors,
+        state: input.state ?? "ready",
+      },
       target: {
         identity: claim.target.identity,
         selector: claim.target.selector,

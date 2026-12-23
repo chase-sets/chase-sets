@@ -49,6 +49,8 @@ export type YgoprodeckProviderPayload =
       kind: "single-card";
       card: YgoprodeckCard;
       selectedPrint: YgoprodeckCardSetPrint | null;
+      /** The print's picture, when the provider's pictures leave no doubt which one it is. */
+      imageUrls?: readonly string[];
       sourceUrl: string;
     }>
   | Readonly<{
@@ -253,7 +255,7 @@ function createYgoprodeckAdapter(
             yield ygoprodeckEnvelope({
               unitKey: plan.unitKey,
               externalKey: ygoprodeckCardExternalKey(card, selectedPrint),
-              payload: { kind: "single-card", card, selectedPrint, sourceUrl },
+              payload: { kind: "single-card", card, selectedPrint, ...ygoprodeckPrintPicture(card), sourceUrl },
               sourceUrl,
               fetchedAt,
             });
@@ -280,7 +282,13 @@ function createYgoprodeckAdapter(
         yield ygoprodeckEnvelope({
           unitKey: plan.unitKey,
           externalKey: ygoprodeckCardExternalKey(sanitizedCard, selectedPrint),
-          payload: { kind: "single-card", card: sanitizedCard, selectedPrint, sourceUrl },
+          payload: {
+            kind: "single-card",
+            card: sanitizedCard,
+            selectedPrint,
+            ...ygoprodeckPrintPicture(sanitizedCard),
+            sourceUrl,
+          },
           sourceUrl,
           fetchedAt,
         });
@@ -673,6 +681,16 @@ function sanitizeYgoprodeckCard(card: YgoprodeckCard): YgoprodeckCard {
     ...cardWithoutPrices,
     card_sets: card_sets?.map(({ set_price: _setPrice, ...print }) => print),
   };
+}
+
+/**
+ * YGOPRODeck lists a card's pictures without saying which print shows which art, so a card with
+ * alternate art gets no picture instead of possibly another print's.
+ */
+function ygoprodeckPrintPicture(card: YgoprodeckCard): Readonly<{ imageUrls?: readonly string[] }> {
+  const pictures = card.card_images ?? [];
+  const url = pictures.length === 1 ? stringValue(pictures[0]?.image_url) : null;
+  return url ? { imageUrls: [url] } : {};
 }
 
 function ygoprodeckEnvelope(input: {
