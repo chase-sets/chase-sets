@@ -244,7 +244,7 @@ describe("connector-transport-origin-allowlist", () => {
     await request(new Request(`${portalOrigin}/portal/mutate`, { redirect: "error" }));
     expect(network).toHaveBeenCalledOnce();
     network.mockClear();
-    for (const url of ["https://tcgplayer.com", "http://127.0.0.1:46176", "http://127.0.0.1.invalid:46175"])
+    for (const url of ["https://tcgplayer.com", "http://127.0.0.1:26176", "http://127.0.0.1.invalid:26175"])
       await expect(request(new Request(url, { redirect: "error" }))).rejects.toThrow(
         "connector-transport-origin-refused",
       );
@@ -283,8 +283,8 @@ describe("connector-transport-origin-allowlist", () => {
     for (const origin of [
       "https://tcgplayer.com",
       "https://synthetic.invalid",
-      "http://localhost:46175",
-      "http://127.0.0.1:46176",
+      "http://localhost:26175",
+      "http://127.0.0.1:26176",
     ])
       expect(() => assertHarnessOrigins(platformOrigin, [{ origin }])).toThrow("connector-harness-origin-refused");
     vi.stubEnv("VITE_PLATFORM_API_URL", "https://tcgplayer.com");

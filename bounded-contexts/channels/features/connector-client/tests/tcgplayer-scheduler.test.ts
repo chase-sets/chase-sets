@@ -187,16 +187,16 @@ describe("extension-wide TCGplayer scheduler", () => {
       indexedDB: f.indexedDB,
       now: f.now,
       wait: f.wait,
-      storeStandIn: "http://127.0.0.1:46175",
+      storeStandIn: "http://127.0.0.1:26175",
       request: f.request,
     });
     expect(retryAfterSeconds("Tue, 15 Dec 2026 12:05:00 GMT", Date.parse("Tue, 15 Dec 2026 12:00:00 GMT"))).toBe(300);
     await scheduler.run("seller", "orders", "store", signal, (forward) =>
-      forward(new Request("http://127.0.0.1:46175/export")),
+      forward(new Request("http://127.0.0.1:26175/export")),
     );
     await expect(
       scheduler.run("seller", "orders", "store", signal, (forward) =>
-        forward(new Request("http://127.0.0.1:46174/export")),
+        forward(new Request("http://127.0.0.1:26174/export")),
       ),
     ).rejects.toThrow("provider-origin-refused");
     expect(f.starts).toEqual(["127.0.0.1"]);

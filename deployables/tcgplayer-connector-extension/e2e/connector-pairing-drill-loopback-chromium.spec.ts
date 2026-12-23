@@ -35,7 +35,7 @@ const redirectPath = "/drill/redirect";
 const redirectTarget = "/drill/redirect-target";
 const headersPath = "/drill/headers";
 const receiptMarkers = ["access_token", "refresh_token", "code_verifier", "Bearer ", "cc_at_", "cc_rt_"];
-const harnessPorts = [46174, 46175];
+const harnessPorts = [26174, 26175];
 const restored = new Map<string, string | undefined>();
 let dist: string;
 let port: number;

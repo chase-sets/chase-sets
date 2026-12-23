@@ -25,7 +25,7 @@ describe("extension-mv3-manifest-contract", () => {
   });
 
   it("admits external messages from exactly the platform origin of each build", () => {
-    for (const platformOrigin of ["https://marketplace.example", "http://127.0.0.1:46174", "http://localhost:6182"])
+    for (const platformOrigin of ["https://marketplace.example", "http://127.0.0.1:26174", "http://localhost:6182"])
       expect(buildConnectorManifest({ ...input, platformOrigin }).externally_connectable).toEqual({
         matches: [`${platformOrigin}/*`],
       });

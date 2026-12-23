@@ -93,7 +93,7 @@ describe("tcgplayer-live-export-completeness", () => {
     ["CSV served without CSV MIME", { body: liveExportCsv(3), contentType: "text/html" }, "download-unproven"],
     ["missing content type", { body: liveExportCsv(3), contentType: null }, "download-unproven"],
     ["empty", { body: "" }, "download-unproven"],
-    ["foreign final host", { body: liveExportCsv(3), url: "http://127.0.0.1:46176/x" }, "download-unproven"],
+    ["foreign final host", { body: liveExportCsv(3), url: "http://127.0.0.1:26176/x" }, "download-unproven"],
     ["network rejection", { reject: true }, "download-unproven"],
     ["truncated mid-record", { body: liveExportCsv(3).slice(0, -25) }, "parse-refused"],
     ["header drift", { body: liveExportCsv(3).replace("TCG Market Price", "TCG Market Price (USD)") }, "parse-refused"],
@@ -152,7 +152,7 @@ describe("tcgplayer-live-export-completeness", () => {
         ? { body: liveExportCsv(3) }
         : { status: 302, body: null, location: `${providerOrigin}/signin` };
     expect((await run(credentialed)).outcome?.kind).toBe("live-export-complete");
-    const unregistered = await liveExportFixture({ executorOrigin: "http://127.0.0.1:46176" });
+    const unregistered = await liveExportFixture({ executorOrigin: "http://127.0.0.1:26176" });
     expect(await run(unregistered)).toEqual({ ...refused("download-unproven"), fetches: 0 });
   });
   it("an admission that is not exactly 202 {} stays ambiguous and keeps the dispatched handoff", async () => {
