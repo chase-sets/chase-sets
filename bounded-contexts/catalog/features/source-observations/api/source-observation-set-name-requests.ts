@@ -80,6 +80,8 @@ export function createSetNameRequestRuntime(deps: {
     db: PgQueryable,
     job: SourceObservationIntegrationDurableJobRecord,
   ) => Promise<boolean | ProviderScopeMappingRow>;
+  // The rollout control that also pauses the worker's own turns.
+  mayAdvance: () => boolean;
 }) {
   // pg clients also expose other methods at runtime. Supply a query-only adapter
   // so the durable job store participates in, rather than starts, this transaction.
@@ -247,6 +249,9 @@ export function createSetNameRequestRuntime(deps: {
   const current: CatalogObservationRequestSource = ({ grant, environment }) =>
     transaction(deps.pool, async (db) => {
       await assertLiveGrant(db, grant.grantId);
+      // One long import can hold the worker's only lane, so an extension that asks for work moves the
+      // queue itself: it closes an expired request, then opens the next.
+      if (deps.mayAdvance()) while (await advanceOnce(db));
       const row = (
         await db.query<RequestRow>(
           `SELECT * FROM catalog_set_name_requests WHERE closed_at IS NULL AND deadline IS NOT NULL
@@ -400,6 +405,46 @@ export function createSetNameRequestRuntime(deps: {
     return receipt;
   }
 
+  /** Closes the open request once it has expired, or opens the next one. Returns how many it changed. */
+  async function advanceOnce(db: PgQueryable): Promise<0 | 1> {
+    const lock = await db.query<{ locked: boolean }>("SELECT pg_try_advisory_xact_lock(84518452) AS locked");
+    if (!lock.rows[0]?.locked) return 0;
+    const active = (
+      await db.query<RequestRow>(
+        "SELECT * FROM catalog_set_name_requests WHERE closed_at IS NULL AND deadline IS NOT NULL",
+      )
+    ).rows[0];
+    if (active) {
+      const expired = (
+        await db.query<RequestRow>(
+          `SELECT * FROM catalog_set_name_requests WHERE job_id = $1 AND generation = $2
+            AND closed_at IS NULL
+            AND (deadline <= clock_timestamp() OR (attempt_until <= clock_timestamp() AND
+              (attempts = 2 OR EXISTS (SELECT 1 FROM catalog_sealed_request_parts WHERE request_id = catalog_set_name_requests.request_id))))
+            FOR UPDATE SKIP LOCKED`,
+          [active.job_id, active.generation],
+        )
+      ).rows[0];
+      if (!expired) return 0;
+      await close(db, expired, "extension-unavailable", "deadline-expired");
+      return 1;
+    }
+    const next = (
+      await db.query<RequestRow>(
+        `SELECT * FROM catalog_set_name_requests WHERE closed_at IS NULL AND deadline IS NULL
+          ORDER BY created_at, job_id LIMIT 1 FOR UPDATE SKIP LOCKED`,
+      )
+    ).rows[0];
+    if (!next) return 0;
+    await db.query(
+      `UPDATE catalog_set_name_requests SET deadline = clock_timestamp() + interval '15 minutes'
+          WHERE job_id = $1 AND generation = $2`,
+      [next.job_id, next.generation],
+    );
+    await transition(db, next.job_id, "running", null);
+    return 1;
+  }
+
   return {
     current,
     answer,
@@ -461,45 +506,7 @@ export function createSetNameRequestRuntime(deps: {
         ]);
         return toSourceObservationIntegrationJob(job);
       }),
-    advance: () =>
-      transaction(deps.pool, async (db) => {
-        const lock = await db.query<{ locked: boolean }>("SELECT pg_try_advisory_xact_lock(84518452) AS locked");
-        if (!lock.rows[0]?.locked) return 0;
-        const active = (
-          await db.query<RequestRow>(
-            "SELECT * FROM catalog_set_name_requests WHERE closed_at IS NULL AND deadline IS NOT NULL",
-          )
-        ).rows[0];
-        if (active) {
-          const expired = (
-            await db.query<RequestRow>(
-              `SELECT * FROM catalog_set_name_requests WHERE job_id = $1 AND generation = $2
-            AND closed_at IS NULL
-            AND (deadline <= clock_timestamp() OR (attempt_until <= clock_timestamp() AND
-              (attempts = 2 OR EXISTS (SELECT 1 FROM catalog_sealed_request_parts WHERE request_id = catalog_set_name_requests.request_id))))
-            FOR UPDATE SKIP LOCKED`,
-              [active.job_id, active.generation],
-            )
-          ).rows[0];
-          if (!expired) return 0;
-          await close(db, expired, "extension-unavailable", "deadline-expired");
-          return 1;
-        }
-        const next = (
-          await db.query<RequestRow>(
-            `SELECT * FROM catalog_set_name_requests WHERE closed_at IS NULL AND deadline IS NULL
-          ORDER BY created_at, job_id LIMIT 1 FOR UPDATE SKIP LOCKED`,
-          )
-        ).rows[0];
-        if (!next) return 0;
-        await db.query(
-          `UPDATE catalog_set_name_requests SET deadline = clock_timestamp() + interval '15 minutes'
-          WHERE job_id = $1 AND generation = $2`,
-          [next.job_id, next.generation],
-        );
-        await transition(db, next.job_id, "running", null);
-        return 1;
-      }),
+    advance: () => transaction(deps.pool, advanceOnce),
     cancel: (jobId: string) =>
       transaction(deps.pool, async (db) => {
         const row = await currentRequestForJob(db, jobId);

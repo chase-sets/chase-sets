@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createOperatorBackground, type OperatorAdapters } from "../domain/extension/background";
 import { emptyOperatorRecord, operatorRecordKey, type OperatorRecord } from "../domain/extension/record";
 import { operatorOrigins } from "../domain/extension/protocol";
@@ -50,13 +50,14 @@ function harness(initial: OperatorRecord = { ...emptyOperatorRecord("staging"), 
       held.delete(hold);
     };
   });
-  const start = () =>
+  const start = (adapters: Partial<OperatorAdapters> = {}) =>
     createOperatorBackground({
       fetch,
       dispatchObservationRequest: dispatch,
       storage: { restrictToTrustedContexts: async () => {}, read: async (key) => stored.get(key), write },
       badge,
       keepAlive,
+      ...adapters,
     });
   return { start, fetch, dispatch, write, badge, stored, keepAlive, held };
 }
@@ -139,6 +140,66 @@ it("releases the worker when a dispatch fails", async () => {
   expect(h.keepAlive).toHaveBeenCalled();
   expect(h.held.size).toBe(0);
 });
+
+describe("answering waiting requests on one alarm", () => {
+  const isPoll = (call: Parameters<typeof globalThis.fetch>) => String(call[0]).includes("/observation-requests/");
+  function queue(
+    polls: readonly (() => Response)[],
+    result: SetNamesRequestResult = qualified,
+    providerReadsArePaced = true,
+  ) {
+    const h = harness();
+    const waiting = [...polls];
+    h.fetch.mockImplementation(async (...call) =>
+      isPoll(call) ? (waiting.shift()?.() ?? envelope(null)) : Response.json({ observationCount: 1 }),
+    );
+    const collect = vi.fn(async (_line: string): Promise<SetNamesRequestResult> => {
+      expect(h.held.size).toBe(1);
+      return result;
+    });
+    const dispatch = createSetNamesObservationDispatcher(collect);
+    h.dispatch.mockImplementation((_environment, request, post) => dispatch(request, post));
+    return {
+      ...h,
+      collect,
+      polls: () => h.fetch.mock.calls.filter(isPoll).length,
+      worker: h.start({ providerReadsArePaced }),
+    };
+  }
+  const first = () => envelope(setNames);
+  const second = () => envelope({ ...setNames, requestId: "00000000-0000-4000-8000-000000000002" });
+
+  it("works through every request the server has, then rests", async () => {
+    const h = queue([first, second]);
+    await h.worker.pollObservations();
+    expect(h.collect).toHaveBeenCalledTimes(2);
+    expect(h.polls()).toBe(3);
+    expect(h.held.size).toBe(0);
+  });
+
+  it("answers one request per alarm where nothing paces the provider reads", async () => {
+    const h = queue([first, second], qualified, false);
+    await h.worker.pollObservations();
+    expect(h.collect).toHaveBeenCalledOnce();
+    expect(h.polls()).toBe(1);
+  });
+
+  it("leaves the next request for the next alarm when the provider refuses", async () => {
+    const h = queue([first, second], { ...qualified, ok: false, status: 403 });
+    await h.worker.pollObservations();
+    expect(h.collect).toHaveBeenCalledOnce();
+    expect(h.polls()).toBe(1);
+  });
+
+  it("stops when the grant is refused between requests", async () => {
+    const h = queue([first, () => Response.json({ code: "grant-invalid" }, { status: 401 }), second]);
+    await h.worker.pollObservations();
+    expect(h.collect).toHaveBeenCalledOnce();
+    expect(h.polls()).toBe(2);
+    expect(h.stored.get(key)).toMatchObject({ grant: null, state: "re-pair-required" });
+  });
+});
+
 it("does not upload collected bytes after re-pair", async () => {
   const h = setNamesWorker();
   const entered = deferred<void>();

@@ -12,10 +12,12 @@ import type { ConnectorTransportServices } from "../../connector-feed/api/transp
 import type { AdmittedConnectorInboundEvent } from "../../connector-feed/read-model/inbound";
 import { resolveTcgplayerOrderSaleTarget } from "../../reconciliation/read-model/sale-target";
 import { tcgplayerSaleKey } from "../../tcgplayer-orders/domain/contracts";
-import { readSellerOrderAnswer } from "../../tcgplayer-orders/read-model/orders-to-check";
+import { readSellerOrderAnswer, readSkuNames } from "../../tcgplayer-orders/read-model/orders-to-check";
+import { describeUnlinkedLine } from "../domain/unlinked-line";
 import { acceptedReadyToShipSql } from "../read-model/pick-sales";
 import { readKeptShipTo } from "../read-model/ship-to";
 import { readUnfinishedFulfillment } from "../read-model/unfinished";
+import { readUnmatchedOrders, type UnmatchedOrder } from "../read-model/unmatched";
 import { hashChannelDesiredState } from "../../listing-composition/domain/canonical";
 import { reconcileOrderAttention } from "../../connection-attention/read-model/order-contributions";
 import { publishOrderFulfillment } from "./publish";
@@ -23,6 +25,7 @@ import {
   assertFulfillmentObservation,
   assertAcceptedReadyToShipQuery,
   composeChannelOrderFulfillmentInbound,
+  finishedOrderStatuses,
   fulfillmentObservationDigest,
   fulfillmentObservationKind,
   needsChannelLabel,
@@ -52,6 +55,7 @@ type Order = {
   accepted_at: Date | string | null;
   revision: string;
 };
+type FullObservation = Extract<ChannelOrderFulfillmentObservation, { variant: "full" }>;
 type State = "awaiting-sale" | "sale-absent" | "accepted" | "refused" | "expired";
 
 export type FulfillmentObservationServices = ReturnType<typeof createFulfillmentObservationRuntime>;
@@ -67,6 +71,11 @@ export async function readAcceptedReadyToShipMembership(db: PgQueryable, input: 
   );
   return result.rows.map((row) => row.order_reference);
 }
+
+/** How long an order's cards may still be matched to stock before it is packed without. */
+const unmatchedWaitMs = 30 * 60_000;
+/** How long an order waits for the seller's TCGplayer inventory to say what its cards are called. */
+const unnamedWaitMs = 86_400_000;
 
 export function createFulfillmentObservationRuntime(deps: Dependencies) {
   let afterConnection = "";
@@ -142,10 +151,145 @@ export function createFulfillmentObservationRuntime(deps: Dependencies) {
       // Restarting begins the scan again; interpretation and page recovery remain durable.
       afterConnection = due.rows.length === 20 ? due.rows.at(-1)!.connection_id : "";
       let changed = 0;
-      for (const row of due.rows) changed += await interpretConnection(row.connection_id);
+      for (const row of due.rows) {
+        changed += await interpretConnection(row.connection_id);
+        changed += await acceptUnmatched(deps, row.connection_id);
+      }
       return changed;
     },
   };
+}
+
+/**
+ * Hands over orders whose cards could not be matched to a recorded sale, so the seller can pack them.
+ * No stock is taken here: a card matched later still records its sale by itself, once.
+ */
+async function acceptUnmatched(deps: Pick<Dependencies, "db" | "eventStore">, connectionId: string) {
+  return withPgTransaction(deps.db, async (db) => {
+    await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`channels.fulfillment:${connectionId}`]);
+    const connection = await db.query<{ account_id: string; location_id: string | null; now: string }>(
+      `SELECT account_id,bindings->0->>'storageLocationId' AS location_id,clock_timestamp()::text AS now
+      FROM channel_connections WHERE connection_id=$1 AND provider_key='tcgplayer'`,
+      [connectionId],
+    );
+    const seller = connection.rows[0];
+    // A connection without a location has nowhere to ship from yet.
+    if (!seller?.location_id) return 0;
+    const now = new Date(seller.now);
+    const orders = await readUnmatchedOrders(db, {
+      connectionId,
+      readBefore: new Date(now.getTime() - unmatchedWaitMs).toISOString(),
+      finishedStatuses: finishedOrderStatuses,
+    });
+    let accepted = 0;
+    for (const order of orders)
+      if (
+        await acceptUnmatchedOrder(db, deps.eventStore, order, {
+          accountId: seller.account_id,
+          connectionId,
+          locationId: seller.location_id,
+          now,
+        })
+      )
+        accepted += 1;
+    return accepted;
+  });
+}
+
+async function acceptUnmatchedOrder(
+  db: PgQueryable,
+  store: PostgresEventStore,
+  order: UnmatchedOrder,
+  seller: Readonly<{ accountId: string; connectionId: string; locationId: string; now: Date }>,
+) {
+  const { accountId, connectionId } = seller;
+  let observation: ChannelOrderFulfillmentObservation;
+  try {
+    assertFulfillmentObservation(order.record);
+    observation = order.record;
+  } catch {
+    return false;
+  }
+  if (observation.variant !== "full") return false;
+  const names = await readSkuNames(
+    db,
+    connectionId,
+    observation.lines.map((line) => line.skuId),
+  );
+  const mayBeNamed = seller.now.getTime() - Date.parse(order.firstReadAt) < unnamedWaitMs;
+  const lines: ChannelOrderFulfillmentAcceptedPayload["lines"][number][] = [];
+  const unlinked: number[] = [];
+  for (const line of observation.lines) {
+    const saleKey = tcgplayerSaleKey(accountId, connectionId, observation.externalOrderReference, line);
+    if (saleKey.orderLineIdentity !== line.providerOrderLineIdentity) return false;
+    const resolved = await resolveLines(db, accountId, connectionId, { ...observation, lines: [line] });
+    if (resolved.kind === "refused") return false;
+    if (resolved.kind === "resolved") {
+      lines.push(...resolved.lines);
+      continue;
+    }
+    const sold = { saleKey, quantity: line.quantity, unitPriceAmount: line.unitPriceAmount };
+    const stocked = await readStockedLine(db, accountId, connectionId, line.skuId, observation.orderedAt);
+    if (stocked) {
+      lines.push({ ...sold, ...stocked, inventoryItemId: null });
+      continue;
+    }
+    const name = names.get(line.skuId);
+    if (!name?.title && mayBeNamed) return false;
+    unlinked.push(lines.length);
+    lines.push({
+      ...sold,
+      storageLocationId: seller.locationId,
+      inventoryItemId: null,
+      catalogItemId: null,
+      productId: null,
+      ...(name?.title
+        ? describeUnlinkedLine(name)
+        : { itemTitle: `TCGplayer ${line.productId}`, listing: { condition: null, singleCard: false } }),
+    });
+  }
+  // One package ships from one place, so an unlinked card is packed where the rest of its order is.
+  const shelf = lines.find((_, index) => !unlinked.includes(index))?.storageLocationId;
+  if (shelf) for (const index of unlinked) lines[index] = { ...lines[index]!, storageLocationId: shelf };
+  const now = seller.now.toISOString();
+  await acceptOrder(db, store, {
+    accountId,
+    connectionId,
+    observation: { ...observation, providerOrderStatus: order.providerOrderStatus },
+    lines,
+    sequence: order.sequence,
+    revision: order.revision,
+    now,
+  });
+  await db.query(
+    `UPDATE channel_fulfillment_observations SET state='accepted',reason=NULL,changed_at=$2,revision=revision+1
+    WHERE provider_event_id=$1`,
+    [order.providerEventId, now],
+  );
+  await stopWaiting(db, connectionId, observation.externalOrderReference, order.sequence, now);
+  await reconcileOrderAttention(db, accountId, connectionId, observation.externalOrderReference, now);
+  return true;
+}
+
+/** The seller's own stock of a sold card whose sale was never recorded, or null when it is not linked. */
+async function readStockedLine(
+  db: PgQueryable,
+  accountId: string,
+  connectionId: string,
+  skuId: string,
+  soldAt: string,
+) {
+  const target = await resolveTcgplayerOrderSaleTarget(db, { accountId, connectionId, skuId, soldAt });
+  if (target.kind === "unmappable") return null;
+  const fact = await readListedItem(db, target.listingId, accountId);
+  return fact?.item_title
+    ? {
+        storageLocationId: target.storageLocationId,
+        catalogItemId: fact.catalog_item_id,
+        productId: fact.product_id,
+        itemTitle: fact.item_title,
+      }
+    : null;
 }
 
 async function interpret(
@@ -281,8 +425,40 @@ async function interpret(
       resolved.reason,
     );
   }
+  await acceptOrder(db, store, {
+    accountId,
+    connectionId: event.connectionId,
+    observation,
+    lines: resolved.lines,
+    sequence: event.sequence,
+    revision: order?.revision ?? null,
+    now,
+  });
+  await stopWaiting(db, event.connectionId, observation.externalOrderReference, event.sequence, now);
+  return save("accepted", null);
+}
+
+/** Records an order as accepted and hands it to Fulfillment, in the caller's transaction. */
+async function acceptOrder(
+  db: PgQueryable,
+  store: PostgresEventStore,
+  input: Readonly<{
+    accountId: string;
+    connectionId: string;
+    observation: FullObservation;
+    lines: ChannelOrderFulfillmentAcceptedPayload["lines"];
+    sequence: string;
+    revision: string | null;
+    now: string;
+  }>,
+) {
+  const { accountId, connectionId, observation, now } = input;
+  const status = translateOrderStatus(observation.providerOrderStatus);
   const payload: ChannelOrderFulfillmentAcceptedPayload = {
-    ...identity,
+    accountId,
+    connectionId,
+    providerKey: observation.providerKey,
+    externalOrderReference: observation.externalOrderReference,
     status,
     orderedAt: observation.orderedAt,
     acceptedAt: now,
@@ -290,7 +466,7 @@ async function interpret(
     // The buyer's address stays with the connector's read, which expires; an event would keep it for good.
     shipTo: null,
     ...(needsChannelLabel(observation) ? { label: "channel" } : {}),
-    lines: resolved.lines,
+    lines: input.lines,
     productAmount: observation.productAmount,
     shippingAmount: observation.shippingAmount,
     currencyCode: observation.currency.code,
@@ -305,15 +481,15 @@ async function interpret(
       AND channel_fulfillment_orders.revision=$9
     RETURNING order_reference`,
     [
-      event.connectionId,
+      connectionId,
       observation.externalOrderReference,
       accountId,
       status,
       await fullContentDigest(observation),
-      event.sequence,
+      input.sequence,
       now,
       JSON.stringify(observation.providerOrderStatus),
-      order?.revision ?? null,
+      input.revision,
     ],
   );
   if (accepted.rows.length !== 1) throw new Error("Fulfillment acceptance concurrency conflict");
@@ -321,24 +497,22 @@ async function interpret(
     eventType: "channels.order-fulfillment-observation.accepted",
     payload,
   });
+}
+
+/** An accepted order leaves nothing for its earlier reads to wait for. */
+async function stopWaiting(db: PgQueryable, connectionId: string, orderReference: string, before: string, now: string) {
   await db.query(
     `UPDATE channel_fulfillment_observations SET state='refused',reason='superseded',changed_at=$3,revision=revision+1
     WHERE connection_id=$1 AND order_reference=$2 AND state IN ('awaiting-sale','sale-absent') AND sequence<$4`,
-    [event.connectionId, observation.externalOrderReference, now, event.sequence],
+    [connectionId, orderReference, now, before],
   );
-  return save("accepted", null);
 }
 
 /** What an accepted order must keep saying. Its status moves on, and its address may be corrected. */
-async function fullContentDigest(observation: Extract<ChannelOrderFulfillmentObservation, { variant: "full" }>) {
+async function fullContentDigest(observation: FullObservation) {
   return hashChannelDesiredState({ ...observation, providerOrderStatus: null, shipTo: null });
 }
-async function resolveLines(
-  db: PgQueryable,
-  accountId: string,
-  connectionId: string,
-  observation: Extract<ChannelOrderFulfillmentObservation, { variant: "full" }>,
-) {
+async function resolveLines(db: PgQueryable, accountId: string, connectionId: string, observation: FullObservation) {
   const lines: ChannelOrderFulfillmentAcceptedPayload["lines"][number][] = [];
   for (const line of observation.lines) {
     const expectedIdentity = tcgplayerSaleKey(
@@ -383,13 +557,7 @@ async function resolveLines(
       candidate.facts_fingerprint !== fingerprint
     )
       return { kind: "refused", reason: "sale-facts-mismatch" } as const;
-    const listing = await db.query<{ catalog_item_id: string; product_id: string; item_title: string | null }>(
-      `SELECT listing.catalog_item_id,item.product_id,listing.item_title FROM channels_listing_publication_facts listing
-        JOIN channel_fulfillment_item_facts item ON item.item_id=listing.inventory_item_id AND item.account_id=listing.account_id
-        WHERE listing_id=$1 AND listing.account_id=$2`,
-      [target.listingId, accountId],
-    );
-    const fact = listing.rows[0];
+    const fact = await readListedItem(db, target.listingId, accountId);
     if (!fact?.item_title) return { kind: "waiting", reason: "unmapped" } as const;
     lines.push({
       saleKey: sale.saleKey,
@@ -403,4 +571,15 @@ async function resolveLines(
     });
   }
   return { kind: "resolved", lines } as const;
+}
+
+/** The Product a listing sells and what it calls it. */
+async function readListedItem(db: PgQueryable, listingId: string, accountId: string) {
+  const listing = await db.query<{ catalog_item_id: string; product_id: string; item_title: string | null }>(
+    `SELECT listing.catalog_item_id,item.product_id,listing.item_title FROM channels_listing_publication_facts listing
+      JOIN channel_fulfillment_item_facts item ON item.item_id=listing.inventory_item_id AND item.account_id=listing.account_id
+      WHERE listing_id=$1 AND listing.account_id=$2`,
+    [listingId, accountId],
+  );
+  return listing.rows[0];
 }

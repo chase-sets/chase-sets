@@ -105,29 +105,41 @@ describe("platform-catalog-poll", () => {
   });
 
   it("reads TCGplayer without the grant and answers the request on the admin host", async () => {
+    let waiting = true;
     const { sent, poll } = await loadPlatform((request) => {
       const url = new URL(request.url);
       if (url.origin === "https://mpapi.tcgplayer.com") return Response.json(setNames);
-      return url.pathname.endsWith("/observation-requests/current")
-        ? Response.json({
-            contractVersion: 2,
-            request: {
+      if (!url.pathname.endsWith("/observation-requests/current")) {
+        waiting = false;
+        return Response.json({ outcome: "recorded" });
+      }
+      return Response.json({
+        contractVersion: 2,
+        request: waiting
+          ? {
               kind: "set-names",
               requestId: "synthetic_request",
               expiresAt: new Date(Date.now() + 300_000).toISOString(),
               productLineId: 71,
-            },
-          })
-        : Response.json({ outcome: "recorded" });
+            }
+          : null,
+      });
     });
     await poll();
-    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    await vi.waitFor(() => expect(sent).toHaveLength(4));
     expect(sent.map(({ url }) => url)).toEqual([
       `${adminOrigin}${operatorPath}/observation-requests/current?version=2`,
       "https://mpapi.tcgplayer.com/v2/Catalog/SetNames?categoryId=71",
       `${adminOrigin}${operatorPath}/scope-observations/tcgplayer-set-names`,
+      // It asks again at once, so several waiting sets do not each wait for the next alarm.
+      `${adminOrigin}${operatorPath}/observation-requests/current?version=2`,
     ]);
-    expect(sent.map(({ authorization }) => authorization)).toEqual([`Bearer ${grant}`, null, `Bearer ${grant}`]);
+    expect(sent.map(({ authorization }) => authorization)).toEqual([
+      `Bearer ${grant}`,
+      null,
+      `Bearer ${grant}`,
+      `Bearer ${grant}`,
+    ]);
     expect(JSON.parse(sent[2]!.body)).toMatchObject({ productLineId: 71, sets: [{ setNameId: 1 }] });
   });
 

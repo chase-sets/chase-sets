@@ -384,13 +384,13 @@ describe("staging aggregate direct backend envelope", () => {
   it("counts an admitted host pass by the widest shared group each worker hands the host", () => {
     const input = loadStagingConnectionEnvelopeInputs();
     // Read from the rendered worker values: staging lists single-source groups of nine contexts
-    // and production Inventory's alone, so each pass still opens one source plus target and control.
+    // and production those of Inventory, Identity and Catalog, so each pass still opens one source plus target and control.
     expect(input.nativeProjectionGroups).toBe(
       "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics",
     );
     expect(nativeHostPassSessions(input.nativeProjectionGroups, true)).toBe(3);
     expect(input.productionNativeProjectionGroups).toBe(
-      "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround",
+      "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row",
     );
     expect(nativeHostPassSessions(input.productionNativeProjectionGroups, true)).toBe(3);
     // Category, search, picker and a single-source group: a source, the target and control.

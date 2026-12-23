@@ -2,32 +2,72 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
+/**
+ * Runs in the page. The computed color scheme is what was painted, so an attribute that
+ * disagrees with it (a stylesheet that did not load) is reported as a conflict. Forced colors
+ * replace the page's scheme with the system's, so there the attribute has no say.
+ */
+function renderedVisualState() {
+  const root = document.documentElement;
+  const schemes = getComputedStyle(root).colorScheme.split(/\s+/);
+  const [light, dark] = [schemes.includes("light"), schemes.includes("dark")];
+  const prefersDark = matchMedia("(prefers-color-scheme: dark)").matches;
+  const theme = dark && (!light || prefersDark) ? "dark" : "light";
+  const attribute = root.getAttribute("data-theme");
+  const forced = matchMedia("(forced-colors: active)").matches;
+  return {
+    theme,
+    conflict: !forced && attribute !== null && attribute !== theme ? attribute : null,
+    motion: matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduce" : "no-preference",
+    forcedColors: forced ? "active" : "none",
+  };
+}
+
 export function createVisualEvidenceRecorder({ output, producer, commit = process.env.GITHUB_SHA ?? "local" }) {
   const entries = [];
 
   async function capture(page, screenshot, metadata = {}) {
+    if (!metadata.theme || !["light", "dark"].includes(metadata.theme)) {
+      throw new Error("visual evidence requires an explicit light or dark theme");
+    }
+    if (!metadata.state || !["loading", "ready", "empty", "error"].includes(metadata.state)) {
+      throw new Error("visual evidence requires an explicit loading, ready, empty, or error state");
+    }
+    const file = String(screenshot).replaceAll("\\", "/");
+    if (entries.some((entry) => entry.screenshot === file)) {
+      throw new Error(`visual evidence already holds a capture at ${file}`);
+    }
+    const rendered = await page.evaluate(renderedVisualState);
+    if (rendered.conflict !== null) {
+      throw new Error(
+        `visual evidence data-theme (${rendered.conflict}) does not match rendered theme (${rendered.theme})`,
+      );
+    }
+    if (rendered.theme !== metadata.theme) {
+      throw new Error(
+        `visual evidence theme metadata (${metadata.theme}) does not match rendered theme (${rendered.theme})`,
+      );
+    }
+    // Written only once the capture is accepted, so a refusal never replaces an earlier picture.
     await page.screenshot({ path: screenshot, animations: "disabled", fullPage: metadata.fullPage ?? false });
     const bytes = await readFile(screenshot);
-    const browserState = await page.evaluate(() => ({
-      motion: matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduce" : "no-preference",
-      forcedColors: matchMedia("(forced-colors: active)").matches ? "active" : "none",
-    }));
-    const viewport = page.viewportSize();
     entries.push({
       route: new URL(page.url()).pathname,
-      viewport,
-      theme: metadata.theme ?? "unknown",
-      motion: browserState.motion,
-      forcedColors: browserState.forcedColors,
-      state: metadata.state ?? "ready",
-      screenshot: String(screenshot).replaceAll("\\", "/"),
+      viewport: page.viewportSize(),
+      visual: {
+        theme: rendered.theme,
+        motion: rendered.motion,
+        forcedColors: rendered.forcedColors,
+        state: metadata.state,
+      },
+      screenshot: file,
       sha256: createHash("sha256").update(bytes).digest("hex"),
     });
   }
 
   async function write() {
     await mkdir(dirname(output), { recursive: true });
-    await writeFile(output, `${JSON.stringify({ schemaVersion: 1, producer, commit, entries }, null, 2)}\n`);
+    await writeFile(output, `${JSON.stringify({ schemaVersion: 2, producer, commit, entries }, null, 2)}\n`);
   }
 
   return { capture, write, entries };

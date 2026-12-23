@@ -281,6 +281,10 @@ describe("a native job's runner", () => {
     waiting.mockResolvedValue({ rows: [{}] });
     await expect(runner.runOnce()).resolves.toMatchObject({ processed: 1 });
     expect([pass.mock.calls.length, runs]).toEqual([1, 1]);
+    // A pool that cannot answer never keeps the job from running.
+    waiting.mockRejectedValue(new Error("canceling statement due to statement timeout"));
+    await expect(runner.runOnce()).resolves.toMatchObject({ processed: 1 });
+    expect([pass.mock.calls.length, runs]).toEqual([2, 2]);
     // A job without such a question never asks its context's pool.
     const target = vi.fn();
     const other = createNativeJobDispatch(RESTORES, {
@@ -292,7 +296,7 @@ describe("a native job's runner", () => {
     });
     await other.runner.runOnce();
     expect(target).not.toHaveBeenCalled();
-    expect(runs).toBe(2);
+    expect(runs).toBe(3);
   });
 
   it("asks nothing of the host while the job is not due or the host is not admitted", async () => {

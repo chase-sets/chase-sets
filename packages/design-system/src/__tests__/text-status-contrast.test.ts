@@ -63,11 +63,13 @@ describe("actual stylesheet text and status contrast", () => {
       ["--trust", "--trust-soft", 4.5],
       ["--deal", "--deal-soft", 4.5],
       ["--rating", "--rating-soft", 4.5],
-      ...["--card", "--background", "--surface-2", "--surface-3", "--elevated"].flatMap(
+      ...["--card", "--background", "--surface-2", "--surface-3", "--elevated", "--muted"].flatMap(
         (surface): [string, string, number][] => [
           ["--text-primary", surface, 4.5],
           ["--text-secondary", surface, 4.5],
-          ["--text-muted", surface, 3],
+          // Muted text is still text people read (hints, captions, unselected choices), not decoration.
+          ["--text-muted", surface, 4.5],
+          ["--muted-foreground", surface, 4.5],
         ],
       ),
       ...["success", "warning", "danger", "info"].flatMap((status): [string, string, number][] => [

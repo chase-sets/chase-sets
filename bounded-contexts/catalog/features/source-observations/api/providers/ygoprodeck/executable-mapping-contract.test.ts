@@ -14,6 +14,7 @@ import {
   requireCatalogProviderSourceObservation,
   type CatalogProviderSourceObservationInput,
 } from "../../promotion/provider-source-observation-normalizer";
+import { approvedPromotionImageUrls } from "../../seeding/product-asset-normalization";
 import { YGOPRODECK_YUGIOH_SINGLE_CARD_REFERENCE_DATA_UNIT_KEY } from "./adapter";
 import {
   ygoprodeckCentralTypeAdditions,
@@ -93,7 +94,7 @@ describe("YGOPRODeck executable mapping contract", () => {
     });
   });
 
-  it("keeps price fields and provider image URLs out of normalized facts and hash material", () => {
+  it("keeps price fields and the provider's unmatched pictures out of normalized facts and hash material", () => {
     const mappedCatalogMaterial = JSON.stringify([
       ygoprodeckYugiohCardReferenceSourceObservationMappingContract.normalizedObservation,
       ygoprodeckYugiohSetReferenceSourceObservationMappingContract.normalizedObservation,
@@ -101,7 +102,25 @@ describe("YGOPRODeck executable mapping contract", () => {
 
     expect(mappedCatalogMaterial).not.toMatch(/card_prices|set_price|tcgplayer_price|cardmarket_price/i);
     expect(mappedCatalogMaterial).not.toMatch(/image_url|image_url_small|image_url_cropped/i);
-    expect(mappedCatalogMaterial).toMatch(/imageEvidenceCount/);
+  });
+
+  it("records the print's picture, and counts a new picture as a change", () => {
+    const card = {
+      id: 46986414,
+      name: "Dark Magician",
+      prints: [{ set_name: "Starter Deck: Yugi", set_code: "SDY-006", set_rarity: "Ultra Rare" }],
+    };
+    const imageUrls = ["https://images.ygoprodeck.com/images/cards/46986414.jpg"];
+    const pictured = normalizeCard({ ...card, imageUrls });
+    const plain = normalizeCard(card);
+
+    expect(pictured.normalized).toMatchObject({ imageUrls });
+    expect(plain.normalized).toMatchObject({ imageUrls: [] });
+    expect(pictured.observationId).toBe(plain.observationId);
+    expect(pictured.sourceRecordHash).not.toBe(plain.sourceRecordHash);
+    expect(approvedPromotionImageUrls({ normalized: pictured.normalized, providerKey: "ygoprodeck" })).toEqual(
+      imageUrls,
+    );
   });
 
   it("resolves every Yu-Gi-Oh product-line rule to the seeded canonical record", () => {
@@ -326,6 +345,7 @@ function normalizeCard(input: {
   name: string;
   prints: readonly CardPrint[];
   desc?: string;
+  imageUrls?: readonly string[];
 }): CatalogProviderSourceObservationInput {
   return requireCatalogProviderSourceObservation({
     contract: ygoprodeckYugiohCardReferenceSourceObservationMappingContract,
@@ -334,7 +354,13 @@ function normalizeCard(input: {
   });
 }
 
-function cardPayload(input: { id: number; name: string; prints: readonly CardPrint[]; desc?: string }): JsonValue {
+function cardPayload(input: {
+  id: number;
+  name: string;
+  prints: readonly CardPrint[];
+  desc?: string;
+  imageUrls?: readonly string[];
+}): JsonValue {
   const selectedPrint = input.prints[0]!;
   return {
     kind: "single-card",
@@ -350,6 +376,7 @@ function cardPayload(input: { id: number; name: string; prints: readonly CardPri
       card_images: [{ id: input.id, image_url: `https://images.ygoprodeck.com/images/cards/${input.id}.jpg` }],
     },
     selectedPrint,
+    ...(input.imageUrls ? { imageUrls: input.imageUrls } : {}),
     sourceUrl: `https://db.ygoprodeck.com/api/v7/cardinfo.php?cardset=${encodeURIComponent(selectedPrint.set_name)}`,
   } satisfies JsonValue;
 }

@@ -142,6 +142,9 @@ pub struct Row {
     pub location_code: String,
     pub bin: String,
     pub item_title: String,
+    /// The card is not linked to any stock here, so its words come from its channel listing.
+    #[serde(default)]
+    pub unlinked: bool,
     pub image_url: Option<String>,
     pub sku: String,
     pub condition: String,

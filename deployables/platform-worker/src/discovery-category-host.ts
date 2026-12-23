@@ -1213,7 +1213,8 @@ export type NativeJobDispatch = Readonly<{ name: NativeJobName; fingerprint: str
  *
  * A job that is due every second also names what it waits for. This worker's own
  * pool is asked for that first, so an idle second takes no admission; the host does
- * not run then, and the schedule row stays due.
+ * not run then, and the schedule row stays due. If the pool cannot answer, the host
+ * is asked: this question only saves idle passes, it never decides against one.
  */
 export function createNativeJobDispatch(
   name: NativeJobName,
@@ -1240,7 +1241,8 @@ export function createNativeJobDispatch(
   const job = NATIVE_JOBS[name];
   const pendingSql = "pendingSql" in job ? job.pendingSql : undefined;
   const { target } = input;
-  const waiting = async () => pendingSql === undefined || !target || (await findsRow(target, pendingSql));
+  const waiting = async () =>
+    pendingSql === undefined || !target || (await findsRow(target, pendingSql).catch(() => true));
   const result = (processed: number) => ({ processed, lastGlobalPosition: "0" as never });
   return {
     name,

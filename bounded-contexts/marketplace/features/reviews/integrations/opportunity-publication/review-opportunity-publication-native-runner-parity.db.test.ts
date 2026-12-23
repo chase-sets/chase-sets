@@ -143,7 +143,6 @@ function incumbent(job: Job, target: PgTransactionalPool, control: PgTransaction
   const runners = createMarketplaceReviewOpportunityPublicationRunners({
     services: { marketplace: marketplaceModule.createServices(createProjectionAwarePool(target), {}) },
     controlPlane: createPostgresPlatformControlPlane(control),
-    logger: { info: () => {}, warn: () => {}, error: () => {} },
   });
   expect(runners.map(({ name, kind, leaseName }) => ({ name, kind, leaseName }))).toEqual(
     Object.values(jobs).map(({ name }) => ({ name, kind: "job", leaseName: undefined })),

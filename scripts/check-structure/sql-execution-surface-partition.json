@@ -168,6 +168,7 @@
     "bounded-contexts/channels/features/order-fulfillment-observations/read-model/pick-sales.ts",
     "bounded-contexts/channels/features/order-fulfillment-observations/read-model/ship-to.ts",
     "bounded-contexts/channels/features/order-fulfillment-observations/read-model/unfinished.ts",
+    "bounded-contexts/channels/features/order-fulfillment-observations/read-model/unmatched.ts",
     "bounded-contexts/channels/features/outbound-sync/api/live-export.ts",
     "bounded-contexts/channels/features/outbound-sync/api/order-pull-progress.ts",
     "bounded-contexts/channels/features/outbound-sync/api/order-pull.ts",

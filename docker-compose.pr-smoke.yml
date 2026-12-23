@@ -129,7 +129,8 @@ services:
   platform-worker:
     image: ${CHASE_SETS_COMPOSE_SMOKE_IMAGE:?CHASE_SETS_COMPOSE_SMOKE_IMAGE is required}
     env_file: ${CHASE_SETS_COMPOSE_SMOKE_ENV_DIR:-artifacts/compose-smoke/env}/platform-worker.env
-    command: ["pnpm", "--filter", "@chase-sets/app-platform-worker", "run", "start:production"]
+    # The chart's own command, shell included (platform-compose-smoke.test.mjs pins them equal).
+    command: ["sh", "-lc", "cd deployables/platform-worker && exec node --enable-source-maps dist/main.js"]
     # Where the chart mounts a preview release's Postgres CA into its worker.
     volumes:
       - preview-postgres-ca:/var/run/secrets/chase-sets/preview-postgres:ro

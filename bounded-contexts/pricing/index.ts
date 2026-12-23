@@ -1,6 +1,7 @@
 import {
   createPricingEvaluatedDecisionRecoveryRunners,
   createPricingMarketRollupsCloserRunners,
+  createPricingMaintenanceRunners,
   createPricingJobRunners,
   createBulkRepriceIngestionJobRunners,
 } from "./support/runtime-support/worker-jobs";
@@ -133,6 +134,7 @@ export const module = {
   realtime: { store: pricingRealtimeManifest, wakeAndMaintenance: false } satisfies RealtimeContextOwner,
   workerJobFactories: {
     createPricingMarketRollupsCloserRunners,
+    createPricingMaintenanceRunners,
     createPricingEvaluatedDecisionRecoveryRunners,
     createPricingJobRunners,
     createBulkRepriceIngestionJobRunners,

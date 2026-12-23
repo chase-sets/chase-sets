@@ -18,7 +18,12 @@ import {
   validateStagingAdvisorySummary,
   validateStagingDeployment,
 } from "./release-health-github-metadata.mjs";
-import { parseCircuitMarker, thresholdForObservations } from "./release-health-merge-group-failure-signatures.mjs";
+import {
+  ACTIVE_CIRCUIT_STATES,
+  DELIVERY_LANES,
+  parseCircuitMarker,
+  thresholdForObservations,
+} from "./release-health-merge-group-failure-signatures.mjs";
 import {
   evaluateMergeQualificationPolicy,
   inventoryMergeQualificationAttempts,
@@ -190,8 +195,10 @@ export async function collectDeliveryHealth(options, dependencies = {}) {
       result.issueUpdates = await publishSliIssues({ client, repository: options.repository, record: result.record });
       if (deadlineSignal?.aborted) return build("publication");
     } catch (error) {
-      if (!deadlineSignal?.aborted) throw error;
-      return build("publication");
+      if (deadlineSignal?.aborted) return build("publication");
+      if (!(error instanceof CanonicalSliLookupError)) throw error;
+      result.record.publication.issueUpdates = { status: "blocked", reason: error.message };
+      result.markdown += `\n\nCanonical issue publication blocked: ${error.message}. No issue changes made.`;
     }
   }
   return result;
@@ -202,35 +209,53 @@ async function collectSourceData({ options, policy, client, queryStart }) {
   const window = { start: queryStart, end: options.checkedAt, limit: policy.windows.lastN };
   const sourceFailures = [];
   const running = () => !options.deadlineSignal?.aborted;
-  const safely = async (source, collect) => {
-    if (!running()) return [];
+  const safely = async (source, collect, fallback = []) => {
+    if (!running()) return fallback;
     try {
       return await collect();
     } catch (error) {
       sourceFailures.push({ source, error: boundedError(error) });
-      return [];
+      return fallback;
     }
   };
-  const [pulls, platformPrHistory, dispatchRuns, deployRuns, ephemeralRuns, circuitIssues] = await Promise.all([
-    safely("pull-requests", () =>
-      fetchPullRequests(client, options.repository, window, policy.collection.maxPages, policy.collection.concurrency),
-    ),
-    safely("platform-pr-runs", () =>
-      fetchWorkflowRunHistory(client, workflows.platformPr, window.end, policy.collection.maxPages),
-    ),
-    safely("release-dispatch-runs", () =>
-      fetchWorkflowRuns(client, workflows.releaseDispatch, window, policy.collection.maxPages),
-    ),
-    safely("platform-deploy-runs", () =>
-      fetchPlatformDeployRuns(client, workflows.platformDeploy, window, policy.collection.maxPages),
-    ),
-    safely("ephemeral-verification-runs", () =>
-      fetchWorkflowRuns(client, workflows.ephemeralVerification, window, policy.collection.maxPages),
-    ),
-    safely("delivery-failure-signatures", () =>
-      fetchCircuitIssues(client, options.repository, policy.collection.maxPages),
-    ),
-  ]);
+  const [pullHistory, platformPrHistory, dispatchRuns, deployRuns, ephemeralRuns, circuitIssues, openCircuitIssues] =
+    await Promise.all([
+      safely(
+        "pull-requests",
+        () =>
+          fetchPullRequests(
+            client,
+            options.repository,
+            window,
+            policy.collection.maxPages,
+            policy.collection.concurrency,
+          ),
+        null,
+      ),
+      safely("platform-pr-runs", () =>
+        fetchWorkflowRunHistory(client, workflows.platformPr, window.end, policy.collection.maxPages),
+      ),
+      safely("release-dispatch-runs", () =>
+        fetchWorkflowRuns(client, workflows.releaseDispatch, window, policy.collection.maxPages),
+      ),
+      safely("platform-deploy-runs", () =>
+        fetchPlatformDeployRuns(client, workflows.platformDeploy, window, policy.collection.maxPages),
+      ),
+      safely("ephemeral-verification-runs", () =>
+        fetchWorkflowRuns(client, workflows.ephemeralVerification, window, policy.collection.maxPages),
+      ),
+      safely(
+        "delivery-failure-signatures",
+        () => fetchCircuitIssues(client, options.repository, policy.collection.maxPages),
+        null,
+      ),
+      safely(
+        "open-delivery-circuit-titles",
+        () => fetchOpenCircuitTitles(client, options.repository, policy.collection.maxPages),
+        null,
+      ),
+    ]);
+  const { pulls = [], mergeTime = null } = pullHistory ?? {};
 
   const platformPrRuns = selectWorkflowActivity(platformPrHistory, window);
   const attemptCache = new Map();
@@ -351,6 +376,7 @@ async function collectSourceData({ options, policy, client, queryStart }) {
 
   return {
     pulls,
+    mergeTime,
     platformPrTiming,
     platformPrRuns: platformPrRuns.map((run) => ({ ...run, jobs: jobsByRun.get(String(run.id)) ?? [] })),
     dispatchRuns,
@@ -366,7 +392,8 @@ async function collectSourceData({ options, policy, client, queryStart }) {
       artifactCollectionStatus: ephemeralArtifactStatusByRun.get(String(run.id)) ?? "omitted",
     })),
     collection: { ephemeralArtifacts: true, firstAttemptCollectionComplete },
-    circuits: circuitIssues.map((issue) => normalizeCircuitIssue(issue)).filter(Boolean),
+    circuits: (circuitIssues ?? []).map((issue) => normalizeCircuitIssue(issue)).filter(Boolean),
+    mutationCircuitReasons: assessMutationCircuitEvidence(circuitIssues, openCircuitIssues),
     artifactFailures,
     sourceFailures,
     qualification,
@@ -943,7 +970,14 @@ export function buildDeliveryHealth(input) {
   const summaries = Object.fromEntries(
     Object.entries(windows).map(([name, window]) => [name, summarizeWindow(normalized, window, input.policy)]),
   );
-  const completeness = buildCompleteness(normalized, input.apiStatus);
+  const mergeTime = normalized.mergeTime;
+  const matchingMergeWindow = mergeTime?.start === windows.rolling7d.start && mergeTime?.end === windows.rolling7d.end;
+  if (matchingMergeWindow && mergeTime.timing) summaries.rolling7d.prs.creationToMergeSeconds = mergeTime.timing;
+  const completeness = buildCompleteness(normalized, input.apiStatus, {
+    mergeTime: matchingMergeWindow ? mergeTime : null,
+    lastN: windows.lastN,
+    workflows: input.policy.collection.workflowSources,
+  });
   const record = {
     schemaVersion: DELIVERY_HEALTH_VERSION,
     generatedAt,
@@ -1040,6 +1074,7 @@ function normalizeSource(source = {}, repository) {
   const combinedDeployRuns = Array.isArray(source.deployRuns) ? source.deployRuns : [];
   return {
     pulls: Array.isArray(source.pulls) ? source.pulls : [],
+    mergeTime: source.mergeTime,
     platformPrRuns: Array.isArray(source.platformPrRuns) ? source.platformPrRuns : [],
     platformPrTiming: source.platformPrTiming ?? { historyComplete: false, runs: [] },
     dispatchRuns: Array.isArray(source.dispatchRuns)
@@ -1048,6 +1083,7 @@ function normalizeSource(source = {}, repository) {
     deployRuns: combinedDeployRuns.filter((run) => run.event !== "push"),
     ephemeralRuns: Array.isArray(source.ephemeralRuns) ? source.ephemeralRuns : [],
     circuits: Array.isArray(source.circuits) ? source.circuits : [],
+    mutationCircuitReasons: source.mutationCircuitReasons,
     artifactFailures: Array.isArray(source.artifactFailures) ? source.artifactFailures : [],
     sourceFailures: Array.isArray(source.sourceFailures) ? source.sourceFailures : [],
     qualification: normalizeQualificationEvidence(source.qualification, repository),
@@ -1960,7 +1996,8 @@ export function evaluateSlis(record, policy) {
     const window = record.windows[target.window];
     const value = getPath(window, target.metric);
     const sample = getPath(window, target.sampleMetric);
-    const complete = record.completeness.status === "complete";
+    const mutationCircuitTarget = id === "open-mutation-circuit";
+    const complete = completenessForSli(record, id)?.status === "complete";
     const sufficient = complete && Number.isFinite(sample) && sample >= target.minimumSample && Number.isFinite(value);
     const passes = sufficient ? compare(value, target.operator, target.value) : null;
     let severity = target.severity;
@@ -1970,7 +2007,7 @@ export function evaluateSlis(record, policy) {
       id,
       window: target.window,
       metric: target.metric,
-      value: Number.isFinite(value) ? value : null,
+      value: Number.isFinite(value) && (!mutationCircuitTarget || complete) ? value : null,
       sample: Number.isFinite(sample) ? sample : 0,
       target: { operator: target.operator, value: target.value, minimumSample: target.minimumSample },
       status: !sufficient ? "insufficient-data" : passes ? "passing" : "breaching",
@@ -1980,7 +2017,45 @@ export function evaluateSlis(record, policy) {
   return evaluations;
 }
 
-function buildCompleteness(source, apiStatus = {}) {
+// The evidence each target reads. A target not listed here still needs the whole report.
+const SLI_EVIDENCE = {
+  "pull-request-ci-success": "platformPr",
+  "merge-group-success": "platformPr",
+  "pr-ci-p90": "platformPr",
+  "actual-release-success": "actualReleases",
+  "creation-to-merge-p90": "mergeTime",
+  "open-mutation-circuit": "mutationCircuits",
+};
+
+function completenessForSli(record, id) {
+  return Object.hasOwn(SLI_EVIDENCE, id) ? record.completeness[SLI_EVIDENCE[id]] : record.completeness;
+}
+
+function evidenceStatus(reasons) {
+  return { status: reasons.length === 0 ? "complete" : "partial", reasons };
+}
+
+// Gaps that can change which releases fill the last-N window, or how one of them ended.
+// Once the window is full, a run older than its oldest release can do neither.
+function lastNReleaseGaps(source, lastN, gapsByRun) {
+  const releases = selectMetricSeries(
+    source.deployRuns.filter((run) => platformDeployRunScope(run) === "full" && isActualReleaseRun(run)),
+    lastN,
+    deployAttemptTimestamp,
+  );
+  const oldest = releases.length === lastN.limit ? Date.parse(deployAttemptTimestamp(releases.at(-1))) : null;
+  const older = new Set(
+    source.deployRuns
+      .filter((run) => oldest !== null && Date.parse(deployAttemptTimestamp(run) ?? "") < oldest)
+      .map((run) => String(run.id)),
+  );
+  const deployRunIds = new Set(source.deployRuns.map((run) => String(run.id)));
+  return gapsByRun
+    .filter(([runId]) => deployRunIds.has(String(runId)) && !older.has(String(runId)))
+    .map(([, reason]) => reason);
+}
+
+function buildCompleteness(source, apiStatus = {}, { mergeTime, lastN, workflows }) {
   const truncated = Array.isArray(apiStatus.truncated) ? apiStatus.truncated : [];
   const errors = Array.isArray(apiStatus.errors) ? apiStatus.errors : [];
   const missingReleaseArtifacts = source.deployRuns
@@ -2021,9 +2096,43 @@ function buildCompleteness(source, apiStatus = {}) {
     ...(source.pulls.some((pull) => pull.nestedDataTruncated) ? ["truncated:pull-request-nested-data"] : []),
     ...source.qualification.reasons,
   ];
+  const failedSources = source.sourceFailures.map((entry) => entry.source);
+  const deadlineReasons = failedSources
+    .filter((entry) => ["collection-deadline", "publication-deadline"].includes(entry))
+    .map((entry) => `source:${entry}`);
+  const workflowReasons = (sourceName, workflow) => [
+    ...truncated.filter((entry) => entry === `workflow:${workflow}`).map((entry) => `truncated:${entry}`),
+    ...failedSources.filter((entry) => entry === sourceName).map((entry) => `source:${entry}`),
+    ...deadlineReasons,
+  ];
+  const jobGaps = (entries, kind) =>
+    entries.filter((entry) => entry.startsWith("jobs:")).map((entry) => [entry.slice(5), `${kind}:${entry}`]);
+  const actualReleaseReasons = [
+    ...workflowReasons("platform-deploy-runs", workflows.platformDeploy),
+    ...lastNReleaseGaps(source, lastN, [
+      ...source.artifactFailures.map((entry) => [entry.runId, `artifact:${entry.runId}`]),
+      ...jobGaps(truncated, "truncated"),
+      ...jobGaps(failedSources, "source"),
+      ...missingReleaseArtifacts.map((runId) => [runId, `missing-release-health:${runId}`]),
+      ...unresolvedReleaseScope.map((runId) => [runId, `unresolved-release-scope:${runId}`]),
+    ]),
+  ];
+  const mutationCircuitReasons = [
+    ...(Array.isArray(source.mutationCircuitReasons) ? source.mutationCircuitReasons : ["circuit-snapshot-missing"]),
+    ...truncated.filter(isMutationCircuitSource).map((entry) => `truncated:${entry}`),
+    ...failedSources.filter(isMutationCircuitSource).map((entry) => `source:${entry}`),
+    ...deadlineReasons,
+  ];
+  const mergeTimeReasons = [
+    ...(!mergeTime ? ["pull-request-history-missing"] : !mergeTime.timing ? ["invalid-pr-merge-timestamps"] : []),
+    ...deadlineReasons,
+  ];
   return {
-    status: reasons.length === 0 ? "complete" : "partial",
-    reasons,
+    ...evidenceStatus(reasons),
+    platformPr: evidenceStatus(workflowReasons("platform-pr-runs", workflows.platformPr)),
+    actualReleases: evidenceStatus(actualReleaseReasons),
+    mutationCircuits: evidenceStatus(mutationCircuitReasons),
+    mergeTime: evidenceStatus(mergeTimeReasons),
     api: {
       truncated,
       rateLimited: Boolean(apiStatus.rateLimited),
@@ -2176,8 +2285,16 @@ export function renderDeliveryHealthMarkdown(record) {
   if (record.completeness.reasons.length > 0) {
     lines.push(
       "",
-      `Incomplete evidence: ${record.completeness.reasons.join(", ")}. Alerts are suppressed until complete.`,
+      `Incomplete report evidence: ${record.completeness.reasons.join(", ")}. Suppression is shown per SLI above.`,
     );
+  }
+  for (const [label, evidence] of [
+    ["PR workflow", record.completeness.platformPr],
+    ["last-N release", record.completeness.actualReleases],
+    ["merge-time", record.completeness.mergeTime],
+    ["mutation-circuit", record.completeness.mutationCircuits],
+  ]) {
+    if (evidence?.reasons.length > 0) lines.push("", `Incomplete ${label} evidence: ${evidence.reasons.join(", ")}.`);
   }
   return lines.join("\n");
 }
@@ -2192,7 +2309,7 @@ export function renderSliIssue(record, sli) {
     `- Observed: ${formatMetric(sli.value)} from ${sli.sample} samples`,
     `- Target: ${sli.target.operator} ${formatMetric(sli.target.value)} after ${sli.target.minimumSample} samples`,
     `- Generated: ${record.generatedAt}`,
-    `- Completeness: ${record.completeness.status}`,
+    `- Completeness: ${completenessForSli(record, sli.id)?.status ?? "unknown"}`,
     "",
     sli.status === "breaching"
       ? "Recover the affected delivery lane using the release-process runbook, then let a later complete collection close this canonical signal."
@@ -2219,17 +2336,73 @@ export function parseSliMarker(body) {
   }
 }
 
-export async function publishSliIssues({ client, repository, record }) {
-  const query = encodeURIComponent(`repo:${repository} is:issue "${DELIVERY_HEALTH_SLI_MARKER_VERSION}" in:body`);
-  const existing = await client.paginate(
-    `${API_BASE_URL}/search/issues?q=${query}&per_page=100`,
-    (payload) => payload?.items,
-    {
-      source: "delivery-health-sli-issues",
-      maxPages: 5,
-    },
+class CanonicalSliLookupError extends Error {}
+
+async function loadCanonicalSliIssues(client, repository, configuredSlis) {
+  const search = (terms) =>
+    client.paginate(
+      `${API_BASE_URL}/search/issues?q=${encodeURIComponent(`repo:${repository} is:issue ${terms}`)}&per_page=100`,
+      (payload) => (payload?.incomplete_results === false ? payload.items : undefined),
+      { source: "delivery-health-sli-issues", maxPages: 5, requireTotal: true, identity: (issue) => issue?.number },
+    );
+  let issues;
+  let titled;
+  try {
+    issues = await search(`"${DELIVERY_HEALTH_SLI_MARKER_VERSION}" in:body`);
+    titled = await search('"[Delivery health]" in:title');
+  } catch {
+    throw new CanonicalSliLookupError("canonical-search-incomplete");
+  }
+  const bySli = new Map();
+  for (const issue of issues) {
+    const title = String(issue?.title ?? "");
+    const body = String(issue?.body ?? "");
+    const prefixes = [...body.matchAll(/<!--\s*delivery-health-sli\/v1\b/gu)];
+    if (!title.startsWith("[Delivery health] ") && prefixes.length === 0) continue;
+    const marker = prefixes.length === 1 ? parseSliMarker(body) : null;
+    if (!marker || !configuredSlis.has(marker.sli)) throw new CanonicalSliLookupError("canonical-marker-malformed");
+    if (
+      !Number.isSafeInteger(issue.number) ||
+      issue.number < 1 ||
+      issue.repository_url !== `${API_BASE_URL}/repos/${repository}` ||
+      issue.pull_request ||
+      !["open", "closed"].includes(issue.state) ||
+      !["P0", "P1"].some((severity) => title === `[Delivery health] ${severity} ${marker.sli}`) ||
+      !(
+        (issue.user?.login === "github-actions[bot]" && issue.user.type === "Bot") ||
+        ["OWNER", "MEMBER"].includes(issue.author_association)
+      )
+    ) {
+      throw new CanonicalSliLookupError("canonical-issue-untrusted");
+    }
+    if (bySli.has(marker.sli)) throw new CanonicalSliLookupError("canonical-marker-duplicate");
+    bySli.set(marker.sli, issue);
+  }
+  const byNumber = new Map(
+    titled
+      .filter((issue) => String(issue?.title ?? "").startsWith("[Delivery health] "))
+      .map((issue) => [issue.number, issue]),
   );
-  const bySli = new Map(existing.map((issue) => [parseSliMarker(issue.body)?.sli, issue]).filter(([id]) => id));
+  if (
+    byNumber.size !== bySli.size ||
+    [...bySli.values()].some((issue) => {
+      const match = byNumber.get(issue.number);
+      return (
+        !match ||
+        !Number.isFinite(Date.parse(issue.updated_at)) ||
+        ["id", "title", "state", "body", "updated_at", "repository_url"].some((field) => issue[field] !== match[field])
+      );
+    })
+  ) {
+    throw new CanonicalSliLookupError("canonical-issue-snapshot-mismatch");
+  }
+  return bySli;
+}
+
+export async function publishSliIssues({ client, repository, record }) {
+  const configuredSlis = new Set(Object.keys(record.policy?.targets ?? {}));
+  for (const sli of record.slis) configuredSlis.add(sli.id);
+  const bySli = await loadCanonicalSliIssues(client, repository, configuredSlis);
   const updates = [];
   for (const sli of record.slis) {
     const issue = bySli.get(sli.id);
@@ -2240,6 +2413,7 @@ export async function publishSliIssues({ client, repository, record }) {
         ? await client.json(`/issues/${issue.number}`, { method: "PATCH", body: { title, body, state: "open" } })
         : await client.json("/issues", {
             method: "POST",
+            retry: false,
             body: { title, body, type: "Bug", labels: ["kind:ops", "area:infrastructure", `priority:${sli.severity}`] },
           });
       if (!issue && (saved?.type?.name !== "Bug" || saved.type.is_enabled !== true)) {
@@ -2610,7 +2784,26 @@ async function fetchPullRequests(client, repository, window, maxPages, concurren
     [pulls, (pull) => pull.createdAt],
     [pulls.filter((pull) => pull.mergedAt), (pull) => pull.mergedAt],
   ]);
-  return enrichPullRequestWindow(client, selected, maxPages, concurrency);
+  return {
+    mergeTime: { start: window.start, end: window.end, timing: summarizeMergedHistory(pulls, window) },
+    pulls: await enrichPullRequestWindow(client, selected, maxPages, concurrency),
+  };
+}
+
+function summarizeMergedHistory(pulls, window) {
+  // Use the reconciled core rows before the updated-at filter and file/review enrichment.
+  const durations = [];
+  for (const pull of pulls) {
+    if (pull.state === "OPEN" || pull.state === "CLOSED") {
+      if (pull.mergedAt !== null) return null;
+      continue;
+    }
+    if (pull.state !== "MERGED") return null;
+    const seconds = durationSeconds(pull.createdAt, pull.mergedAt);
+    if (seconds === null) return null;
+    if (inBounds(pull.mergedAt, window)) durations.push(seconds);
+  }
+  return percentileSummary(durations);
 }
 
 async function fetchPullRequestPage(client, query, cursor) {
@@ -2880,6 +3073,94 @@ async function fetchCircuitIssues(client, repository, maxPages) {
     requireTotal: true,
     providerCap: 1000,
   });
+}
+
+function isMutationCircuitSource(source) {
+  return [
+    "delivery-failure-signatures",
+    "open-delivery-circuit-titles",
+    "open-platform-deploy-incident-titles",
+  ].includes(source);
+}
+
+async function fetchOpenCircuitTitles(client, repository, maxPages) {
+  const sources = [
+    ["[Delivery circuit]", "[Delivery circuit]", "open-delivery-circuit-titles"],
+    ["Incident: Platform Deploy", "Incident: Platform Deploy ", "open-platform-deploy-incident-titles"],
+  ];
+  const results = await Promise.all(
+    sources.map(async ([title, prefix, source]) => {
+      const query = encodeURIComponent(`repo:${repository} is:issue is:open "${title}" in:title`);
+      const issues = await client.paginate(
+        `${API_BASE_URL}/search/issues?q=${query}&per_page=100`,
+        (payload) => payload?.items,
+        {
+          source,
+          maxPages,
+          requireTotal: true,
+          providerCap: 1000,
+        },
+      );
+      return issues.filter((issue) => typeof issue?.title !== "string" || issue.title.startsWith(prefix));
+    }),
+  );
+  return results.flat();
+}
+
+function assessMutationCircuitEvidence(issues, openCandidates) {
+  if (!Array.isArray(issues) || !Array.isArray(openCandidates)) return ["circuit-snapshot-missing"];
+  const byNumber = new Map(issues.map((issue) => [issue?.number, issue]));
+  const openNumbers = new Set(openCandidates.map((issue) => issue?.number));
+  const reasons = [];
+  if (byNumber.size !== issues.length) reasons.push("circuit-snapshot-duplicate");
+  for (const issue of openCandidates) {
+    const match = byNumber.get(issue?.number);
+    if (
+      !Number.isSafeInteger(issue?.number) ||
+      issue.number <= 0 ||
+      typeof issue.title !== "string" ||
+      issue.state !== "open" ||
+      match?.state !== "open" ||
+      !Number.isFinite(Date.parse(issue.updated_at)) ||
+      match.updated_at !== issue.updated_at ||
+      match.title !== issue.title ||
+      match.body !== issue.body
+    ) {
+      reasons.push(`open-circuit-snapshot-mismatch:${Number.isSafeInteger(issue?.number) ? issue.number : "unknown"}`);
+    }
+  }
+
+  for (const issue of issues) {
+    const marker = parseCircuitMarker(issue?.body);
+    const title = typeof issue?.title === "string" ? issue.title : "";
+    const titled = title.startsWith("[Delivery circuit]") || title.startsWith("Incident: Platform Deploy ");
+    const circuitTitle = /^\[Delivery circuit\] ([a-z-]+): .+ \[[a-f0-9]{12}\]$/u.exec(title);
+    const markers = [...String(issue?.body ?? "").matchAll(/<!--\s*delivery-failure-signature\/v1\b/gu)];
+    if (!marker && !titled && markers.length === 0) continue;
+    const number = Number.isSafeInteger(issue?.number) && issue.number > 0 ? issue.number : "unknown";
+    if (titled && issue.state === "open" && !openNumbers.has(number)) {
+      reasons.push(`open-circuit-snapshot-mismatch:${number}`);
+    }
+    // Closed, known non-mutation history cannot affect the present mutation count.
+    if (
+      !marker &&
+      issue.state === "closed" &&
+      ["merge-group", "release-dispatch", "ephemeral-verification"].includes(circuitTitle?.[1])
+    )
+      continue;
+    if (
+      number === "unknown" ||
+      !["open", "closed"].includes(issue.state) ||
+      !marker ||
+      markers.length !== 1 ||
+      !DELIVERY_LANES.includes(marker.lane) ||
+      ![...ACTIVE_CIRCUIT_STATES, "recovered"].includes(marker.state) ||
+      (circuitTitle && circuitTitle[1] !== marker.lane)
+    ) {
+      reasons.push(`circuit-evidence-invalid:${number}`);
+    }
+  }
+  return reasons;
 }
 
 async function fetchReleaseHealthArtifacts(client, runId) {
@@ -3338,6 +3619,8 @@ function compare(value, operator, target) {
 }
 
 function updateRateLimit(status, headers) {
+  // Search and GraphQL have separate quotas. This status budgets later core requests.
+  if ((headers?.get?.("x-ratelimit-resource") ?? "core") !== "core") return;
   const remaining = readRateLimitNumber(headers, "x-ratelimit-remaining");
   if (remaining !== null) {
     status.rateLimitRemaining =
@@ -3476,6 +3759,10 @@ export async function runDeliveryHealthCommand(argv, env = process.env, dependen
     if (!options.githubSummaryPath) console.log(result.markdown);
     if (result.deadlinePhase) {
       console.error(`Delivery Health exceeded its ${result.deadlinePhase} deadline; incomplete record retained.`);
+      return 2;
+    }
+    if (result.record.publication.issueUpdates?.status === "blocked") {
+      console.error(`Delivery Health did not publish issues: ${result.record.publication.issueUpdates.reason}.`);
       return 2;
     }
     return 0;

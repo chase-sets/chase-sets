@@ -96,6 +96,8 @@ export function needsChannelLabel(
   return order.shipTo?.country !== "US" || (surface === "detail" && !/^(?:Standard|Expedited)\b/.test(value));
 }
 const shippedStatuses = ["Shipped - In Transit", "Shipped - Delivered", "Completed - Paid"];
+/** The statuses of an order with nothing left to pack. */
+export const finishedOrderStatuses: readonly string[] = ["Canceled", ...shippedStatuses];
 export function translateOrderStatus(input: CapturedOrderValue): ChannelOrderFulfillmentStatus {
   if (input.value === "Canceled") return "cancelled";
   if (input.value === "Ready to Ship" || shippedStatuses.includes(input.value)) return "active";
@@ -104,7 +106,7 @@ export function translateOrderStatus(input: CapturedOrderValue): ChannelOrderFul
 }
 /** Nothing is left to pack for this order. */
 export function orderFinished({ value }: CapturedOrderValue): boolean {
-  return value === "Canceled" || shippedStatuses.includes(value);
+  return finishedOrderStatuses.includes(value);
 }
 
 export function assertFulfillmentObservation(value: unknown): asserts value is ChannelOrderFulfillmentObservation {

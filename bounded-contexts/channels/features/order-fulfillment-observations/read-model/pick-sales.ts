@@ -78,25 +78,31 @@ export async function readReadyChannelPickSales(db: PgQueryable, seller: string,
   if (!lines.length) return sales;
   const result = await db.query<{ position: number; refused: number; applied: number }>(
     `SELECT (request.ordinality - 1)::int AS position,
-       sale.committed_sale->'refusedQuantity' AS refused, sale.committed_sale->'appliedQuantity' AS applied
+       sale.refused, sale.applied
      FROM jsonb_array_elements($2::jsonb) WITH ORDINALITY AS request(line, ordinality)
      JOIN channel_fulfillment_orders orders ON orders.connection_id = line->>'connectionId'
        AND orders.order_reference = line->>'externalOrderReference'
      CROSS JOIN LATERAL (
-       SELECT recorded.committed_sale FROM channel_order_lines recorded
-       WHERE recorded.connection_id = orders.connection_id
-         AND recorded.committed_sale->'saleKey'->>'providerKey' = line->'saleKey'->>'providerKey'
-         AND recorded.committed_sale->'saleKey'->>'orderLineIdentity' = line->'saleKey'->>'orderLineIdentity'
+       SELECT committed_sale->'refusedQuantity' AS refused, committed_sale->'appliedQuantity' AS applied
+       FROM (
+         SELECT recorded.committed_sale FROM channel_order_lines recorded
+         WHERE recorded.connection_id = orders.connection_id
+           AND recorded.committed_sale->'saleKey'->>'providerKey' = line->'saleKey'->>'providerKey'
+           AND recorded.committed_sale->'saleKey'->>'orderLineIdentity' = line->'saleKey'->>'orderLineIdentity'
+         UNION ALL
+         SELECT recorded.committed_sale FROM channels_ebay_order_lines recorded
+         WHERE recorded.connection_id = orders.connection_id AND recorded.committed_sale IS NOT NULL
+           AND recorded.committed_sale->'saleKey'->>'orderLineIdentity' = line->'saleKey'->>'orderLineIdentity'
+       ) stocked
+       WHERE committed_sale->>'accountId' = $1 AND committed_sale->'saleKey' = line->'saleKey'
+         AND committed_sale->>'inventoryItemId' = line->>'inventoryItemId'
+         AND committed_sale->>'storageLocationId' = line->>'storageLocationId'
+         AND committed_sale->'requestedQuantity' = line->'quantity'
        UNION ALL
-       SELECT recorded.committed_sale FROM channels_ebay_order_lines recorded
-       WHERE recorded.connection_id = orders.connection_id AND recorded.committed_sale IS NOT NULL
-         AND recorded.committed_sale->'saleKey'->>'orderLineIdentity' = line->'saleKey'->>'orderLineIdentity'
+       -- A line that took no stock here had none refused.
+       SELECT '0'::jsonb, line->'quantity' WHERE line->>'inventoryItemId' IS NULL
      ) sale
-     WHERE orders.account_id = $1 AND orders.status = 'active' AND ${acceptedReadyToShipSql}
-       AND sale.committed_sale->>'accountId' = $1 AND sale.committed_sale->'saleKey' = line->'saleKey'
-       AND sale.committed_sale->>'inventoryItemId' = line->>'inventoryItemId'
-       AND sale.committed_sale->>'storageLocationId' = line->>'storageLocationId'
-       AND sale.committed_sale->'requestedQuantity' = line->'quantity'`,
+     WHERE orders.account_id = $1 AND orders.status = 'active' AND ${acceptedReadyToShipSql}`,
     [seller, JSON.stringify(lines)],
   );
   const seen = new Set<number>();
