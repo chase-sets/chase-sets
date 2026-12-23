@@ -597,4 +597,22 @@ it.skipIf(!config)(
 );
 
 // What the native job read as due, ran and appended; what the incumbent counted; the digests the native one requested.
-const RECEIPTS: string[] = [];
+const RECEIPTS: string[] = [
+  "a-contended=contended",
+  "a-first=ran 0 0 0 | processed 0 | ",
+  "a-again=not due | processed 0 | ",
+  "a-shorter=not due",
+  "b-queue=ran 5 5 5 | processed 5 | operator:usr_Z to usr_Z: b_owned_first; operator:usr_a to usr_a: b case/\u00e9?&; operator:usr_b to usr_b: b_owned_too b_owned; team:support to usr_team_a: b_urgent b_high_sooner b_high_tied_1 b_high_tied_2 b_high_later b_high_undated_1 b_high_undated_2 b_no_one b_low b_reopened; team:support to usr_team_b: b_urgent b_high_sooner b_high_tied_1 b_high_tied_2 b_high_later b_high_undated_1 b_high_undated_2 b_no_one b_low b_reopened",
+  "b-same=ran 5 5 0 | processed 0 | ",
+  "b-late=ran 6 6 1 | processed 1 | operator:usr_c to usr_c: b_new_owner",
+  "c-breached=ran 1 1 1 | processed 1 | team:support to usr_team: c_overdue c_past_end c_resolved_before c_past_high c_past_normal c_past_low",
+  "d-many=ran 4 4 4 | processed 4 | operator:usr_full to usr_full: d_full_001 to d_full_025, 25 cases; operator:usr_last to usr_last: d_last; operator:usr_over to usr_over: d_over_001 to d_over_025, 25 cases capped; team:support to null: d_rest_001 to d_rest_025, 25 cases capped",
+  "e-raced=database refused | processed 0 | another run to null: ",
+  "e-again=ran 1 1 0 | processed 0 | ",
+  "f-woke=ran 1 1 1",
+  "g-native=ran 1 1 1",
+  "g-incumbent-waits=processed 0",
+  "g-incumbent=processed 0",
+  "g-native-waits=not due",
+  "g-news=team:support to usr_team: g",
+];

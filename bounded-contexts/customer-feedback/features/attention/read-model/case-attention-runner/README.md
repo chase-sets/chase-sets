@@ -126,10 +126,20 @@ The host is told the team's user ids with the job's other settings
 (`address_team`), once and before its first pass. A pass without them fails
 instead of recording a digest for nobody.
 
-It differs from the incumbent in one way: when another run requests a digest
-between this one's read and its append, the pass ends there and the next one
-serves the rest. The incumbent counts the digest as requested and goes on. The
-job's lease keeps two runs apart, so this takes a run that outlived its lease.
+It differs from the incumbent in three ways:
+
+- When another run requests a digest between this one's read and its append,
+  the pass fails there. The incumbent counts the digest as requested and goes
+  on. The job's lease keeps two runs apart, so this takes a run that outlived
+  its lease.
+- A pass starts no further digest once half of its 60 seconds have gone. The
+  incumbent has no such limit.
+- A due date in the year 9999 or later sorts before a case without one, and
+  ids sort by code point instead of UTF-16 code unit. Neither changes who is
+  told, only the order and so which 25 cases a longer digest lists.
+
+The digests a pass leaves out in the first two are not requested for that
+window. The next window's digests list every case that still needs attention.
 
 `attention-digest-native-runner-parity.db.test.ts` compares the appended
 events, stream heads, row counts and schedules with the worker's own runner
