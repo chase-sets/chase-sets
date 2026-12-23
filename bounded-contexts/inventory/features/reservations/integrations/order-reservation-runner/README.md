@@ -64,7 +64,8 @@ fact. `src/tests.rs` pins the incumbent rules by the hash of their text.
   rolls back, nothing is quarantined, and the same pass decides again over what
   the stream holds by then. The incumbent quarantines a created order on the
   first such race. For a cancelled one it also tries again, when the hold's
-  status changed or the reservation is no longer confirmed.
+  status changed or the reservation is no longer confirmed, but it quarantines
+  the order when the race is on the restock decision of a consumed hold.
 - A request that holds an item's stock but has no terminal in Marketplace leaves
   the fact unapplied. The incumbent quarantines the order at once. This runner
   tries again for a minute and then quarantines it. Either way the order needs an
@@ -119,8 +120,12 @@ decided over today's stock, on both sides. A missing generation row starts a
 replay, so confirm the group's generation is `active` before cutover, and that no
 stream is blocked.
 
-A census into an empty target proves nothing about stock, because the items, the
-holds and the reservations the commands read are missing there.
+A census that names `item` and `hold` before this group copies the reservation,
+item, hold and restock decision streams the commands read. It copies neither
+`inventory_mutation_attempts` nor the owner keys' rows, so it replays each
+request the way a lost recovery marker without stored receipts does: a request
+its reservation already resolved reserves nothing, and it shows nothing about
+the receipts themselves.
 
 Before cutover, time the `CANDIDATES` read against the tenant with the most stored
 hold events. It scans every hold event of the tenant, as the incumbent's does, but
