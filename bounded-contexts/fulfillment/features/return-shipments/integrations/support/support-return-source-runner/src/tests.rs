@@ -105,8 +105,18 @@ fn the_rules_are_the_incumbent_text() {
             "      },\n",
             0xd53a_0346_e664_96b1,
         ),
-        (PROJECTION_TS, "function eventContext(", "\n  };\n}\n", 0x20f1_16ee_7db4_39d3),
-        (POLICY_TS, "function typedSuffix(", "\n}\n", 0x6774_9e2b_111c_2a9a),
+        (
+            PROJECTION_TS,
+            "function eventContext(",
+            "\n  };\n}\n",
+            0x20f1_16ee_7db4_39d3,
+        ),
+        (
+            POLICY_TS,
+            "function typedSuffix(",
+            "\n}\n",
+            0x6774_9e2b_111c_2a9a,
+        ),
         (
             POLICY_TS,
             "export function returnLabelRemedyIdForSupportRequest(",
