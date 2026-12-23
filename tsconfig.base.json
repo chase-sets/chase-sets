@@ -102,6 +102,9 @@
       "@chase-sets/channels/client": [
         "./bounded-contexts/channels/client.ts"
       ],
+      "@chase-sets/channels/connector-test-support": [
+        "./bounded-contexts/channels/features/connector-client/tests/connector-loop-test-support.ts"
+      ],
       "@chase-sets/channels/context": [
         "./bounded-contexts/channels/context.json"
       ],
