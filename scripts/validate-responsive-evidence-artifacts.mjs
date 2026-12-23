@@ -312,7 +312,9 @@ export async function prepareHostedResponsiveEvidenceArtifact({
     ? []
     : await Promise.all(reportPaths.map(async (file) => JSON.parse(await readFile(file, "utf8"))));
   const skippedClaimIds = excuseReportedSkips
-    ? source.claims.filter((claim) => claim.kind === "claim" && didNotRunOnTarget(producerReports, claim)).map(({ id }) => id)
+    ? source.claims
+        .filter((claim) => claim.kind === "claim" && didNotRunOnTarget(producerReports, claim))
+        .map(({ id }) => id)
     : [];
   const validation = await validateResponsiveEvidenceArtifacts({
     repoRoot,
