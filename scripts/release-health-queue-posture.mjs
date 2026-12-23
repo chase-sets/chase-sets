@@ -162,10 +162,14 @@ export async function enforceMergeQueuePostureRecord(path) {
   try {
     record = JSON.parse(await readFile(path, "utf8"));
   } catch (error) {
-    throw new Error(`Merge queue posture artifact is missing or invalid: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(
+      `Merge queue posture artifact is missing or invalid: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
   if (record?.result !== "success") {
-    throw new Error(`Merge queue posture drifted in ${Array.isArray(record?.drift) ? record.drift.length : 0} setting(s).`);
+    throw new Error(
+      `Merge queue posture drifted in ${Array.isArray(record?.drift) ? record.drift.length : 0} setting(s).`,
+    );
   }
   return record;
 }
