@@ -481,6 +481,20 @@ function resolveScopeRecord(
   };
 }
 
+/**
+ * Set discovery keeps the option a provider lists a set by in `set_name`. These
+ * providers list sets by code or id, not by name, so a mapping without a
+ * `set_id` holds that code or id there.
+ */
+export const providerSetOptionCoordinates: Readonly<Record<string, "setCode" | "setId">> = {
+  lorcanajson: "setCode",
+  lorcast: "setCode",
+  mtgjson: "setCode",
+  scrydex: "setId",
+  scryfall: "setCode",
+  ygojson: "setId",
+};
+
 function providerScopeMappingMatchesObservation(
   mapping: ProviderScopeMappingRow,
   row: SourceObservationListRow,
@@ -490,6 +504,9 @@ function providerScopeMappingMatchesObservation(
     row.provider_key.toLowerCase() === "scryfall"
       ? textValues(valueAt(normalized, "setCode"))
       : textValues(valueAt(normalized, "setId"), valueAt(normalized, "expansionId"));
+  const setOptionCoordinate = stringFact(mapping.set_id)
+    ? undefined
+    : providerSetOptionCoordinates[row.provider_key.toLowerCase()];
   const coordinateChecks: readonly Readonly<{ expected: string | null; observed: readonly string[] }>[] = [
     {
       expected: mapping.set_id,
@@ -497,7 +514,12 @@ function providerScopeMappingMatchesObservation(
     },
     {
       expected: mapping.set_name,
-      observed: textValues(normalized.setName, normalized.expansionName, normalized.mergeIdentity?.setName),
+      observed: textValues(
+        normalized.setName,
+        normalized.expansionName,
+        normalized.mergeIdentity?.setName,
+        setOptionCoordinate ? valueAt(normalized, setOptionCoordinate) : null,
+      ),
     },
     {
       expected: mapping.series_id,
