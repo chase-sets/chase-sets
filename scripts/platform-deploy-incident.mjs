@@ -405,7 +405,7 @@ export function classifyDeploymentRootCause(input = {}) {
   const stagingDatabaseWritabilityPattern =
     /Staging PostgreSQL writability is not verified|read-only-transaction|database-recovery|database-create-privilege|database-not-ready/i;
   const stagingWorkerCapacityPattern =
-    /(?:platform-worker|worker)[^\n]{0,240}\b(?:Evicted|ContainerStatusUnknown|OOMKilled)\b|\b(?:Evicted|ContainerStatusUnknown|OOMKilled)\b[^\n]{0,240}(?:platform-worker|worker)/i;
+    /(?:\bplatform-worker\b|\bworker\b)[^\n]{0,240}\b(?:Evicted|ContainerStatusUnknown|OOMKilled)\b|\b(?:Evicted|ContainerStatusUnknown|OOMKilled)\b[^\n]{0,240}(?:\bplatform-worker\b|\bworker\b)/i;
   const terraformPattern =
     /Error acquiring the state lock|Failed to (?:load|save|persist) state|errored\.tfstate|terraform provider|Provider produced inconsistent|Backend initialization required/i;
   const doksBootstrapPattern =
@@ -459,7 +459,10 @@ export function classifyDeploymentRootCause(input = {}) {
         (phaseHint === "staging-database-writability" ? "staging-postgres-writability-preflight-failed" : ""),
     });
   }
-  if (/staging-worker-capacity/.test(phaseHint) || stagingWorkerCapacityPattern.test(allText)) {
+  if (
+    /^staging(?:-|$)/.test(phaseHint) &&
+    (/staging-worker-capacity/.test(phaseHint) || stagingWorkerCapacityPattern.test(allText))
+  ) {
     return rootCauseRecord(
       "staging-worker-capacity-or-eviction",
       input,

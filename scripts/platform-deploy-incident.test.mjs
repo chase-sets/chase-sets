@@ -283,6 +283,15 @@ describe("deployment root-cause taxonomy", () => {
     ).toMatchObject({ rootCauseCode: "unknown" });
   });
 
+  it("does not classify production worker eviction as staging capacity", () => {
+    expect(
+      classifyDeploymentRootCause({
+        phase: "production-verification",
+        diagnostics: ["platform-worker-abc 0/1 OOMKilled on runtime-3wv4mi"],
+      }),
+    ).toMatchObject({ rootCauseCode: "production-verification" });
+  });
+
   it("classifies the bounded rollback-target failure receipt without needing raw logs", () => {
     const result = classifyDeploymentRootCause({
       phase: "production-deploy",
