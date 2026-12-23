@@ -761,4 +761,35 @@ it.skipIf(!config)(
 );
 
 // What the native sweep read as due, ran and changed; what the incumbent's changed; what the native one appended or filed.
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "a-contended=contended",
+  "a-first-window=ran 0 0 0 | processed 0 | ",
+  "a-again-window=not due | processed 0 | ",
+  "a-first-reminder=ran 0 0 0 | processed 0 | ",
+  "a-again-reminder=not due | processed 0 | ",
+  "a-shorter=not due",
+  "b-pairs=ran 4 4 3 | processed 3 | pair-withdrawn-seller counterpart-submitted; pair-released-buyer counterpart-submitted; pair-released-seller counterpart-submitted; pair-buyer counterpart-submitted; pair-seller counterpart-submitted",
+  "b-stale-rows=ran 4 4 0 | processed 0 | ",
+  "c-expired=ran 8 8 3 | processed 3 | alone-buyer-buyer window-expired; alone-seller-seller window-expired; half-held-seller window-expired",
+  "c-hundred=ran 100 100 0 | processed 0 | ",
+  "d-refused=item refused | failed | d-first-buyer window-expired",
+  "d-waits=not due | processed 0 | ",
+  "d-mended=ran 1 1 1 | processed 1 | d-last-buyer window-expired",
+  "e-refused=item refused | failed | ",
+  "e-mended=ran 1 1 1 | processed 1 | e-buyer counterpart-submitted; e-seller counterpart-submitted",
+  "g-raced=database refused | failed | ",
+  "g-again=ran 1 1 0 | processed 0 | ",
+  "r-reminded=ran 4 4 4 | processed 4 | r-named:acc_s web; r-named:acc_b email; r-named:acc_b web; r-blank:acc_b web; ord_01JABCDEFGHJKMNPQRSTVWXYZ0:acc_b web",
+  "r-again=ran 0 0 0 | processed 0 | ",
+  "r-lost-mark=ran 2 2 2 | processed 2 | ",
+  "s-link-refused=item refused | failed | s-first:acc_b web",
+  "s-role-refused=item refused | failed | ",
+  "s-mended=ran 1 1 1 | processed 1 | s-last:acc_s web",
+  "t-refused=item refused | failed | ",
+  "t-mended=ran 1 1 1 | processed 1 | t:acc_b web",
+  "h-woke=ran 1 1 1",
+  "i-native=ran 1 1 1",
+  "i-incumbent-waits=processed 0",
+  "i-incumbent=processed 0",
+  "i-native-waits=not due",
+];
