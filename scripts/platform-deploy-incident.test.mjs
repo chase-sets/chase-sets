@@ -687,9 +687,7 @@ describe("incident named by the failed step", () => {
 
     it("watches every job that files an incident except the Corten image jobs", () => {
       const names = notifier.needs.flatMap((id) =>
-        ["staging", "production"].map((environment) =>
-          jobs[id].name.replace("${{ matrix.environment }}", environment),
-        ),
+        ["staging", "production"].map((environment) => jobs[id].name.replace("${{ matrix.environment }}", environment)),
       );
       expect([...new Set(names)].filter((name) => !name.includes("Corten")).sort()).toEqual(
         [...DEPLOY_INCIDENT_JOBS].sort(),
