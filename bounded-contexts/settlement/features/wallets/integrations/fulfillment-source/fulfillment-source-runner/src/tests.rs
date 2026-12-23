@@ -1,4 +1,4 @@
-use super::wallet::{Wallet, amount, signed_cents};
+use super::wallet::{Capture, Proceeds, Wallet, amount, signed_cents};
 use super::*;
 use serde_json::json;
 
@@ -138,13 +138,18 @@ fn posting(at: &Value) -> Posting<'_> {
     Posting {
         account: "acc_s".into(),
         entry: "led_1".into(),
+        kind: "platform-purchase",
         credit: false,
         cents: 512,
-        order: "ord_1".into(),
+        pending: false,
+        order: Some("ord_1".into()),
+        payment: None,
         description: "Postage ".into(),
+        overdraw: true,
         at: Some(at),
     }
 }
+
 #[test]
 fn the_replay_matches_the_worker_graph_contract_and_the_context() {
     let contract: Value = serde_json::from_str(CONTRACT).unwrap();
@@ -226,8 +231,8 @@ fn the_rules_are_the_incumbent_text() {
         (
             RUNTIME,
             "  async function ensureWallet(",
-            "  async function releaseSpendHoldImpl(",
-            0xd8d7_29b9_0f7f_5e15,
+            "  async function commitSpendHoldChange(",
+            0x34e3_1785_f347_faff,
         ),
         (
             RUNTIME,
@@ -237,9 +242,9 @@ fn the_rules_are_the_incumbent_text() {
         ),
         (
             RUNTIME,
-            "    async postEntry(params, context) {",
+            "    async creditSellerCapture(params, context) {",
             "Wallet ledger entry posting did not converge.",
-            0x665c_ce31_dd95_ca24,
+            0xaa39_9e59_4a12_8ec1,
         ),
         (
             DOMAIN,
@@ -256,14 +261,20 @@ fn the_rules_are_the_incumbent_text() {
         (
             DOMAIN,
             "    case \"OpenWallet\":",
-            "    case \"CreditSellerCapture\": {",
-            0x4349_0732_ae2f_9357,
+            "    case \"PostLedgerEntry\":",
+            0xda90_ddc1_d4a1_efd7,
         ),
         (
             DOMAIN,
             "    case \"PostLedgerEntry\":",
             "    case \"MarkLedgerEntryAvailable\": {",
             0x74e7_1790_feee_0ae2,
+        ),
+        (
+            DOMAIN,
+            "    case \"ReleaseSpendHold\": {",
+            "    case \"RetireSpendHold\": {",
+            0x878b_2a9a_fb43_cafa,
         ),
         (
             DOMAIN,
@@ -575,7 +586,7 @@ fn an_attached_label_is_recorded_with_its_outcome() {
             "acc_s".into(),
             entry,
             false,
-            "ord_1".into(),
+            s("ord_1"),
             "Marketplace label postage for shipment shp_1".into()
         ))
     );
@@ -637,7 +648,10 @@ fn a_refund_is_credited_once_and_linked() {
         assert_eq!(posting.account, "acc_s");
         assert_eq!(posting.entry, entry);
         assert!(posting.credit);
-        assert_eq!((posting.cents, posting.order.as_str()), (512, "ord_1"));
+        assert_eq!(
+            (posting.cents, posting.order.as_deref()),
+            (512, Some("ord_1"))
+        );
         assert_eq!(
             posting.description,
             format!(
@@ -760,14 +774,16 @@ fn a_posting_opens_the_wallet_and_moves_its_standing() {
     let mut wallet = fold(&[]).unwrap();
     assert_eq!(wallet.currency(), "usd");
     assert_eq!(wallet.post(&posting), Err(Stop::Poison));
+    let opening = wallet.open("acc_s", posting.at).unwrap().unwrap();
     assert_eq!(
-        wallet.open(&posting),
-        Ok(Some((
+        opening,
+        (
             wallet::OPENED,
             json!({ "accountId": "acc_s", "currencyCode": "usd", "openedAt": at })
-        )))
+        )
     );
-    assert_eq!(wallet.open(&posting), Ok(None));
+    wallet.record(&[opening]).unwrap();
+    assert_eq!(wallet.open("acc_s", posting.at), Ok(None));
     let posted = json!({
         "accountId": "acc_s", "ledgerEntryId": "led_1", "kind": "platform-purchase",
         "direction": "debit", "amount": "5.12", "currencyCode": "usd",
@@ -805,7 +821,7 @@ fn a_posting_opens_the_wallet_and_moves_its_standing() {
     }
     // Posted already, it is left alone if it is the same entry.
     let same = fold(&[opened("usd"), (wallet::POSTED, posted.clone())]).unwrap();
-    assert_eq!(same.post(&posting), Ok(vec![]));
+    assert_eq!(same.post_exactly_once(&posting), Ok(vec![]));
     for other in [
         json!({ "kind": "sale" }),
         json!({ "direction": "credit" }),
@@ -816,7 +832,9 @@ fn a_posting_opens_the_wallet_and_moves_its_standing() {
         json!({ "orderId": null }),
     ] {
         let held = [opened("usd"), (wallet::POSTED, with(posted.clone(), other))];
-        assert_eq!(fold(&held).unwrap().post(&posting), Err(Stop::Poison));
+        let held = fold(&held).unwrap();
+        assert_eq!(held.post_exactly_once(&posting), Err(Stop::Poison));
+        assert_eq!(held.post(&posting), Ok(vec![]));
     }
     // Another currency, a total past the largest amount and a time that is none.
     let eur = fold(&[opened("eur")]).unwrap();
@@ -833,7 +851,7 @@ fn a_posting_opens_the_wallet_and_moves_its_standing() {
     ] {
         let posting = self::posting(&at);
         assert_eq!(covered.post(&posting), Err(stop));
-        assert_eq!(fold(&[]).unwrap().open(&posting), Err(stop));
+        assert_eq!(fold(&[]).unwrap().open("acc_s", posting.at), Err(stop));
     }
 }
 
@@ -913,4 +931,170 @@ fn a_wallet_is_its_whole_history() {
         let history = [opened("usd"), credit, event];
         assert_eq!(fold(&history).err(), Some(stop), "{kind}");
     }
+}
+
+fn proceeds(at: &Value, proceeds: Proceeds, cents: i64) -> Capture<'_> {
+    Capture {
+        proceeds,
+        cents,
+        order: "ord_1",
+        payment: "pay_1",
+        at: Some(at),
+    }
+}
+
+const SALE: &str = "led_sale_pay_1_ord_1";
+const SALE_PENDING: &str = "led_sale_pay_1_ord_1_pending";
+
+/// One leg of a captured sale, as its wallet records it.
+fn leg(id: &str, amount: &str, funds: &str, extra: Value) -> (&'static str, Value) {
+    let data = json!({
+        "fundsStatus": funds, "orderId": "ord_1", "paymentId": "pay_1",
+        "description": "Item sale proceeds for order ord_1",
+    });
+    entry(id, "credit", amount, with(data, extra))
+}
+
+/// The leg that offsets what the wallet owed.
+fn offset(id: &str, amount: &str, kind: &str, from: &str) -> (&'static str, Value) {
+    let description = format!("Negative balance offset from {from} for order ord_1");
+    let extra = json!({ "kind": kind, "description": description });
+    leg(id, amount, "available", extra)
+}
+
+/// An 88.00 sale captured by a wallet that owed 20.00.
+fn split() -> Vec<(&'static str, Value)> {
+    vec![
+        leg(SALE_PENDING, "68.00", "pending", json!({})),
+        offset(SALE, "20.00", "sale", "item sale proceeds"),
+        (
+            wallet::RECOVERED,
+            json!({ "accountId": "acc_s", "balanceAmount": "0.00", "recoveredAt": AT }),
+        ),
+    ]
+}
+
+#[test]
+fn a_capture_is_pending_once_what_the_wallet_owes_is_offset() {
+    let at = json!(AT);
+    let sale = proceeds(&at, Proceeds::Sale, 8800);
+    let empty = fold(&[opened("usd")]).unwrap();
+    let whole = leg(SALE, "88.00", "pending", json!({}));
+    assert_eq!(empty.capture(&sale), Ok(vec![whole]));
+    let owing = |amount: &str| {
+        let debit = entry("led_0", "debit", amount, json!({}));
+        fold(&[opened("usd"), debit, (wallet::ENTERED, json!({}))]).unwrap()
+    };
+    assert_eq!(owing("20.00").capture(&sale), Ok(split()));
+    // A wallet that owes more takes all of it.
+    let rebate = "led_shipping_allowance_pay_1_ord_1";
+    assert_eq!(
+        owing("100.00").capture(&proceeds(&at, Proceeds::Rebate, 500)),
+        Ok(vec![offset(rebate, "5.00", "rebate", "shipping allowance")])
+    );
+    let none = proceeds(&at, Proceeds::Sale, 0);
+    assert_eq!(empty.capture(&none), Ok(vec![]));
+    let refused = |wallet: &Wallet, capture: Capture<'_>| wallet.capture(&capture).unwrap_err();
+    assert_eq!(refused(&fold(&[]).unwrap(), sale), Stop::Poison);
+    let eur = fold(&[opened("eur")]).unwrap();
+    assert_eq!(refused(&eur, sale), Stop::Poison);
+    assert_eq!(refused(&empty, Capture { cents: -1, ..sale }), Stop::Poison);
+    // A time is read even when there is nothing to post.
+    assert_eq!(refused(&empty, Capture { at: None, ..none }), Stop::Poison);
+}
+
+#[test]
+fn a_capture_already_credited_has_to_be_the_whole_of_it() {
+    let at = json!(AT);
+    let after = |legs: Vec<(&'static str, Value)>, cents: i64| {
+        let history = [vec![opened("usd")], legs].concat();
+        let sale = proceeds(&at, Proceeds::Sale, cents);
+        fold(&history).unwrap().capture(&sale)
+    };
+    let available = |at: Value| {
+        let data = json!({ "ledgerEntryId": SALE_PENDING, "amount": "68.00", "availableAt": at });
+        (wallet::AVAILABLE, data)
+    };
+    let whole = |extra: Value| vec![leg(SALE, "88.00", "pending", extra)];
+    for legs in [
+        whole(json!({})),
+        vec![leg(SALE, "88.00", "available", json!({}))],
+        split(),
+        [split(), vec![available(json!(AT))]].concat(),
+    ] {
+        assert_eq!(after(legs, 8800), Ok(vec![]));
+    }
+    // What is there has to match even when there is nothing to credit.
+    assert_eq!(after(whole(json!({})), 0), Err(Stop::Poison));
+    let [rest, taken] = [0, 1].map(|index| split()[index].clone());
+    for legs in [
+        vec![rest.clone()],
+        vec![taken.clone()],
+        [split(), vec![available(json!(null))]].concat(),
+        vec![rest.clone(), leg(SALE, "20.00", "pending", json!({}))],
+        vec![rest.clone(), rest, taken],
+        vec![leg(SALE, "87.99", "pending", json!({}))],
+        whole(json!({ "kind": "rebate" })),
+        whole(json!({ "orderId": "ord_2" })),
+        whole(json!({ "paymentId": null })),
+        whole(json!({ "payoutId": "po_1" })),
+        whole(json!({ "direction": "debit" })),
+        whole(json!({ "currencyCode": "eur" })),
+    ] {
+        assert_eq!(after(legs.clone(), 8800), Err(Stop::Poison), "{legs:?}");
+    }
+}
+
+#[test]
+fn a_debit_that_may_not_overdraw_needs_the_funds() {
+    let at = json!(AT);
+    let spend = Posting {
+        overdraw: false,
+        payment: Some("pay_1".into()),
+        order: None,
+        ..posting(&at)
+    };
+    let holding = |amount: &str| {
+        let credit = entry("led_0", "credit", amount, json!({}));
+        fold(&[opened("usd"), credit]).unwrap()
+    };
+    assert_eq!(holding("5.11").post(&spend), Err(Stop::Poison));
+    let events = holding("5.12").post(&spend).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].1["paymentId"], "pay_1");
+    assert_eq!(events[0].1["orderId"], Value::Null);
+}
+
+#[test]
+fn a_hold_is_released_once() {
+    let at = json!(AT);
+    let hold = |id: &str| json!({ "accountId": "acc_s", "holdId": id, "paymentId": "pay_1", "amount": "20.00" });
+    let placed = |id: &str| (wallet::HOLD_PLACED, hold(id));
+    let release = |history: &[(&str, Value)]| {
+        let wallet = fold(history)?;
+        wallet.release("hold_1", "payment-captured", Some(&at))
+    };
+    let said = json!({ "reason": "payment-captured", "releasedAt": AT });
+    let released = (wallet::HOLD_RELEASED, with(hold("hold_1"), said));
+    let mut history = vec![opened("usd"), placed("hold_2"), placed("hold_1")];
+    assert_eq!(release(&history), Ok(Some(released.clone())));
+    history.push(released);
+    assert_eq!(release(&history), Ok(None));
+    // One nobody placed, and one retired before it was.
+    assert_eq!(release(&[opened("usd")]), Ok(None));
+    let retired = (wallet::HOLD_RETIRED, hold("hold_1"));
+    assert_eq!(release(&[opened("usd"), retired]), Ok(None));
+    assert_eq!(release(&[]), Err(Stop::Poison));
+    // One placed without its payment is released without it.
+    let paid_by = |payment: Value| with(hold("hold_1"), json!({ "paymentId": payment }));
+    let placed_by = |payment: Value| (wallet::HOLD_PLACED, paid_by(payment));
+    let nameless = release(&[opened("usd"), placed_by(Value::Null)]).unwrap();
+    assert_eq!(nameless.unwrap().1["paymentId"], Value::Null);
+    assert_eq!(
+        release(&[opened("usd"), placed_by(json!(7))]),
+        Err(Stop::Data)
+    );
+    let held = fold(&[opened("usd"), placed("hold_1")]).unwrap();
+    let never = held.release("hold_1", "payment-failed", None);
+    assert_eq!(never, Err(Stop::Poison));
 }

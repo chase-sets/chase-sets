@@ -1,0 +1,129 @@
+# Settlement payment source projection runner
+
+The opt-in `native-postgres` feature runs one leased pass of
+`settlement-payment-input-projection` (source Payments, target Settlement,
+subscription `settlement.payment-input-projection` version 3, revision 1,
+checkpoint `settlement-payment-input-projection:payments:v3`), its leased
+replay-only recovery and the operator's blocked-stream retry. Its settings are
+checked against Settlement's worker-graph contract and `context.json`, and its
+rules against the incumbent's text. This crate has no worker selection, grant,
+readiness, session or serving change.
+
+The shared runner owns the sessions, lease, transaction, application ledger and
+quarantine. Each fact runs the statements of the incumbent's
+`buildSettlementPaymentInputProjectionHandlers` over its four owned tables, and a
+new payment also records its orders' trust signals and refreshes its sellers'
+countable reviews. Some facts move money:
+
+- A capture spends the wallet credit the buyer held, credits each seller their
+  proceeds and their shipping, credits the authenticity fee to the platform, and
+  records each order's contribution to the protection reserve.
+- A failure or a cancellation releases the buyer's held credit.
+- A refund debits its sellers. One with an authorization is paid as it says: the
+  sellers' part from their wallets and the platform's from its reservation in the
+  protection reserve. One whose evidence disagrees with its authorization moves
+  nothing and is kept as `quarantined` with its reason, for an operator.
+- A dispute debits its sellers, and a dispute that is won credits them back.
+
+`src/liability.rs` decides a refund's allocation. The wallet comes from the label
+postage runner and the reserve's settlement from the coverage command runner, so
+each rule has one native copy. A wallet nobody opened is opened by an append of its
+own before a posting or a capture, and a release does not open one.
+
+The appends commit with the fact's rows, its ledger row and the checkpoint. Its
+ledger row records no output position, because the incumbent registers a projection
+and not a reaction. The commit wakes are sent only when the host names Settlement.
+
+## Grants
+
+- Payments source: SELECT on the event store and its position sequence.
+- Settlement target: SELECT, INSERT and UPDATE on `settlement_payment_sources`,
+  `settlement_refund_sources`, `settlement_protection_reserve_facts`,
+  `settlement_refund_liability_allocations`, `settlement_order_trust_signal_sources`
+  and `settlement_account_risk_sources`; SELECT on `settlement_account_review_sources`
+  and `settlement_protection_coverage`; SELECT and INSERT on `event_store_events`;
+  SELECT, INSERT and UPDATE on `event_store_streams`; USAGE on
+  `event_store_events_global_position_seq`; and the group's lease, checkpoint,
+  ledger, cascade progress, quarantine, generation, revision and marker tables.
+
+## Differences from the incumbent
+
+Each of these stalls the group at its fact, so it needs a handback to pass:
+
+- a payload that is not an object, which the incumbent's page read refuses itself
+- a `paymentId` or an account id that is not text where one is needed
+- an array or object where the incumbent binds a scalar
+- order amounts or caps that are not a list
+- a missing time on a fact that posts or releases money. A capture without its time that
+  credits a seller is refused by both sides instead.
+- a time outside the ISO forms `toISOString` writes, where the incumbent gives it to
+  `Date.parse`
+- a member of a stored wallet or reserve fact in a shape Settlement never writes
+
+Payments and Settlement write none of them.
+
+One race ends better here. When another command moves a wallet's or the reserve's
+stream between the read and the append, this runner rolls the page back and decides
+the fact again in the same pass, up to the shared runner's limit.
+
+A staging proof credit's receipt in a wallet's history is not checked here, as the
+label postage runner's README says.
+
+## What an operator sees
+
+These throws quarantine the payment on both sides, and roll back everything the fact
+wrote or appended:
+
+- payouts that do not add up, fee lines that do not give the fee, or an amount that is
+  not text
+- a posting in another currency than US dollars. A fact that posts nothing is not
+  refused for its currency.
+- an order's contribution that is already recorded with other evidence
+- a release from a wallet nobody opened
+- a reservation the protection reserve does not know
+- a value a column cannot hold, such as a payment without its buyer
+
+The next three behave the same on both sides:
+
+- A payment told twice with different payouts keeps the later ones, and a refund that
+  names no payouts reads them from that row. A replay over the kept rows then shares
+  the refund by the later payouts, and can post a debit to a seller the first pass did
+  not debit.
+- An entry's id includes the version of its fact. A second `payment-refunded` for the
+  same authorized refund therefore debits the seller again, while the reserve settles
+  that refund only once.
+- A refund that is kept as `quarantined` still reverses its orders' contributions to
+  the protection reserve.
+
+## Replay
+
+The group's reset is replay-only, as `context.json` declares. A replay re-applies
+every payment and refund fact over the kept rows and, apart from the first case above,
+posts nothing again. The rows end with the values they had, except that the
+`revision` of a seller's risk row goes up.
+
+Most of these tables are UNLOGGED, so a server crash empties them. A replay rebuilds
+them, finds each entry in its wallet and posts nothing.
+
+## Evidence and cutover
+
+`payment-source-native-runner-parity.db.test.ts` runs the crate's example binary
+against the incumbent's own subscription on separate schemas of one disposable
+database. It compares every column of the owned and shared tables, the appended wallet
+and reserve events, stream heads, ledger, quarantine and the row count of every table
+through:
+
+- captures, refunds, disputes, failures and cancellations
+- refunds paid as they were authorized, and each reason one is quarantined
+- handback in both directions with increasing fencing tokens, and the commit wakes
+- a replay with the rows kept and with the rows lost, and an operator's rebuild
+- a wallet that moves under its posting, and a failure after the appends
+- the stalls above, the throws and their retries
+- a replay with blocked streams
+
+Cutover still needs the runbook's readiness fingerprint and handback rehearsal, a
+census of stored payment and refund facts and of wallet and reserve events for the
+stalling shapes above, and a check that no stream is blocked and that the group's
+generation is `active`. The census has no protection coverage rows unless the
+projection that owns them is named before this group, so without it a refund the
+platform pays for is kept there as `quarantined`.

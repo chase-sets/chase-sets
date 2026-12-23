@@ -2318,6 +2318,7 @@ dependencies = [
  "chase-sets-settlement-account-risk-runner",
  "chase-sets-settlement-coverage-command-runner",
  "chase-sets-settlement-fulfillment-source-runner",
+ "chase-sets-settlement-payment-source-runner",
  "chase-sets-settlement-payout-email-runner",
  "chase-sets-settlement-payout-hold-migration-runner",
  "chase-sets-settlement-payout-readiness-runner",
@@ -2664,6 +2665,19 @@ dependencies = [
  "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-settlement-payment-source-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-account-risk-runner",
+ "chase-sets-settlement-coverage-command-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "serde_json",
+ "tokio",
  "url",
 ]
 
