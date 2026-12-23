@@ -714,8 +714,21 @@ it.skipIf(!config)(
         note("h-woke", await probe("window", { wakes: true }));
         const nativeWakes = await drainWakes();
         await ts("window");
-        const strip = (all: unknown[]) => all.map((wake) => ({ ...(wake as object), correlationId: "own" }));
-        expect(strip(nativeWakes)).toEqual(strip(await drainWakes()));
+        // Each names its own database's position: a refused pair took two of
+        // the native sweep's and one of the incumbent's.
+        const placed = async (db: PgQueryable, heard: unknown[]) => {
+          const [event] = await all(
+            db,
+            "SELECT global_position::text AS n FROM event_store_events WHERE stream_id='marketplace.review-h-buyer' AND event_type='marketplace.review.revealed'",
+          );
+          return heard.map((wake) => {
+            const { payload, ...rest } = wake as { payload: Record<string, unknown> };
+            const { firstGlobalPosition, lastGlobalPosition, ...named } = payload;
+            expect([firstGlobalPosition, lastGlobalPosition]).toEqual([event?.n, event?.n]);
+            return { ...rest, payload: named, correlationId: "own" };
+          });
+        };
+        expect(await placed(native, nativeWakes)).toEqual(await placed(inc, await drainWakes()));
         expect(nativeWakes).toHaveLength(1);
         await news();
         await parity();
