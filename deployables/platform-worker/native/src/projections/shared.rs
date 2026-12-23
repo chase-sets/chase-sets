@@ -324,6 +324,9 @@ groups! {
     "balance-pause" => chase_sets_marketplace_collections_pause_runner,
         signals: CollectionsPause,
         streams: &[];
+    "inventory-supply" => chase_sets_marketplace_inventory_supply_runner,
+        signals: InventorySupply,
+        streams: &[];
     "payout-hold" => chase_sets_settlement_payout_hold_migration_runner,
         signals: PayoutHoldMigration,
         streams: &[];

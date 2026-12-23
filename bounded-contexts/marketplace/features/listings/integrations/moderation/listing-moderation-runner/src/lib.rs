@@ -110,13 +110,13 @@ fn refuse(refused: bool) -> Result<(), Stop> {
 }
 
 /// The parts of `MarketplaceListingState` a removal reads.
-struct Listing {
+pub struct Listing {
     /// `state.listingId !== null`. A creation stored without the member leaves
     /// it undefined, which is not null.
-    created: bool,
+    pub created: bool,
     /// `state.accountId` as stored, `None` where that is undefined.
-    account: Option<Value>,
-    active: bool,
+    pub account: Option<Value>,
+    pub active: bool,
     /// `appliedListingEnforcements`: each removal's source action and own id.
     applied: Vec<(String, String)>,
 }
@@ -322,8 +322,10 @@ impl Listing {
 }
 
 /// `evolveMarketplaceListing` over the listing's stream, with every check it
-/// throws on.
-fn fold(history: &[Fact]) -> Result<Listing, Stop> {
+/// throws on. The incumbent's stream read throws first on a payload that is not
+/// an object, whatever its type.
+pub fn fold(history: &[Fact]) -> Result<Listing, Stop> {
+    refuse(!history.iter().all(|event| event.payload.is_object()))?;
     let mut listing = Listing {
         created: false,
         account: Some(Value::Null),
@@ -380,9 +382,6 @@ fn fold(history: &[Fact]) -> Result<Listing, Stop> {
 /// followed, even if the listing was published again since, or a listing that
 /// is not on sale.
 pub fn decide(history: &[Fact], command: &Command, id: &str) -> Result<Option<Decision>, Stop> {
-    // The incumbent's stream read throws on a payload that is not an object,
-    // whatever its type, before it folds anything.
-    refuse(!history.iter().all(|event| event.payload.is_object()))?;
     let listing = fold(history)?;
     refuse(!listing.created)?;
     let account = text(listing.account.as_ref().ok_or(Stop::Poison)?)?;

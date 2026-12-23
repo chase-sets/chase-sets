@@ -362,6 +362,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "settlement",
     signals: true,
   }),
+  // Signals: an item without enough stock takes its listings off sale, and enough puts them back.
+  "inventory-supply": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-inventory-supply-projection",
+    sourceContextName: "inventory",
+    signals: true,
+  }),
   // Signals: a changed payout review badge appends a fact that places or releases the account's hold.
   "payout-hold": Object.freeze({
     targetContextName: "settlement",
