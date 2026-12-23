@@ -35,7 +35,7 @@
     ],
     "scriptRequirements": {
       "deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs": [
-          "visualEvidence.capture",
+        "visualEvidence.capture",
         "forcedColors",
         "reducedMotion",
         "/search",
@@ -44,14 +44,14 @@
         "/checkout/"
       ],
       "deployables/corten-pilot/scripts/smoke-seller-workbench.mjs": [
-          "visualEvidence.capture",
+        "visualEvidence.capture",
         "forcedColors",
         "reducedMotion",
         "/account/inventory",
         "/account/listings"
       ],
       "deployables/corten-pilot/scripts/smoke-market-support.mjs": [
-          "visualEvidence.capture",
+        "visualEvidence.capture",
         "forcedColors",
         "reducedMotion",
         "/account/support/"
