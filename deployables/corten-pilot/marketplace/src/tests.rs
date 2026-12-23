@@ -6104,7 +6104,10 @@ async fn an_unknown_item_is_not_found_and_a_failed_read_a_bad_gateway() {
     assert_eq!((status, &headers["x-robots-tag"]), (StatusCode::NOT_FOUND, &"noindex".parse().unwrap()));
     assert!(html.starts_with(r#"<!DOCTYPE html><html lang="en" data-theme="dark" data-color-mode="dark">"#), "{html}");
     let main = main_content_of(&html);
-    assert!(main.starts_with(r#"<div class="recovery-state__recovery-state" data-state="error"><h1>Page not found</h1>"#), "{html}");
+    assert!(
+        main.starts_with(r#"<div class="recovery-state__recovery-state" data-state="error"><h1>Page not found</h1>"#),
+        "{html}"
+    );
     let mut light = get("/items/nope", None);
     light.headers_mut().insert(header::COOKIE, "chase_sets_color_mode=light".parse().unwrap());
     let (status, _, html) = pilot.send(light).await;
