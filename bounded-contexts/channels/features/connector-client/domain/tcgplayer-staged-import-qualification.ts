@@ -510,7 +510,7 @@ export const recordedTcgplayerStagedImportQualification: unknown = deepFreeze({
   },
 });
 
-function deepFreeze<T>(value: T): T {
+export function deepFreeze<T>(value: T): T {
   if (value && typeof value === "object") {
     for (const item of Object.values(value)) deepFreeze(item);
     Object.freeze(value);

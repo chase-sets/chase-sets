@@ -351,15 +351,32 @@ jobs:
       newOrRegressed: [expect.objectContaining({ outPath: "artifacts/unbaselined/new-debt.json" })],
     });
 
-    const warning = current.findings.find(
+    // The repository baseline is now debt-free, so exercise severity ratcheting
+    // with a synthetic warning that is still keyed to the committed baseline.
+    const warning = committedBaseline.findings.find(
       (finding) => finding.kind === "missing-file-behavior" && finding.observed === "warn",
-    );
+    ) ?? {
+      workflowFile: ".github/workflows/synthetic.yml",
+      outPath: "artifacts/synthetic.json",
+      uploadPath: "artifacts/synthetic",
+      kind: "missing-file-behavior",
+      observed: "warn",
+    };
+    const warningCurrent = {
+      ...current,
+      findings: [warning],
+    };
     expect(warning).toBeDefined();
     const worsenedFinding = {
-      ...current,
-      findings: current.findings.map((finding) => (finding === warning ? { ...finding, observed: "ignore" } : finding)),
+      ...warningCurrent,
+      findings: [{ ...warning, observed: "ignore" }],
     };
-    expect(evaluateWorkflowCanonicalArtifactRatchet(worsenedFinding, baseline)).toMatchObject({
+    expect(
+      evaluateWorkflowCanonicalArtifactRatchet(worsenedFinding, {
+        ...baseline,
+        findings: [warning],
+      }),
+    ).toMatchObject({
       passed: false,
       newOrRegressed: [expect.objectContaining({ observed: "ignore" })],
     });

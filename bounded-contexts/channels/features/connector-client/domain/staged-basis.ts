@@ -364,12 +364,9 @@ type StagedListing = Readonly<{
  * neither Live's (from a fresh stored Live export) nor the price Chase Sets itself last proved for the listing.
  * Without a fresh Live export such a price cannot be told apart from a foreign edit, so the member waits for one.
  *
- * After a Move to Live a moved row either leaves Staged (the member is then absent, and its Live basis waits for an
- * export captured after the move) or stays with nothing pending at the moved price, which is Chase Sets' own proven
- * price. Both are accepted here.
- * TODO: accept only the behavior the Move to Live qualification records in `stagedAfterMove`
- * (`TcgplayerMoveToLiveQualification`, added by https://github.com/chase-sets/chase-sets/pull/13219) once this
- * composition reads that qualification.
+ * After a Move to Live the moved row leaves Staged, as the recorded qualification's `stagedAfterMove` states, so
+ * the member is absent and its Live basis waits for an export captured after the move. Chase Sets' own proven price
+ * still has to be accepted for a row whose upload was proven in Staged and then not moved.
  * Issue: https://github.com/chase-sets/chase-sets/issues/12495
  */
 function foreignPending(

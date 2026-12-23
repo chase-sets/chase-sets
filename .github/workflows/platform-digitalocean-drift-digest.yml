@@ -83,13 +83,27 @@ jobs:
           }
           NODE
 
+      - name: Validate canonical drift digest artifact
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          record="artifacts/release-health/digitalocean-drift-digest.json"
+          test -s "$record" || { echo "Canonical DigitalOcean drift digest is missing: $record" >&2; exit 1; }
+          node - "$record" <<'NODE'
+          const fs = require("node:fs");
+          const record = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          if (!record || typeof record !== "object" || Array.isArray(record) || typeof record.result !== "string") {
+            throw new Error("Canonical DigitalOcean drift digest has an invalid shape.");
+          }
+          NODE
+
       - name: Upload drift digest artifact
         if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: platform-digitalocean-drift-digest-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/release-health/digitalocean-drift-digest.json
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 30
 
       - name: Classify drift digest alert

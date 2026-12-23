@@ -18,6 +18,7 @@ import * as handoff from "../domain/order-pull-handoff";
 import * as execution from "../domain/order-pull-execution";
 import * as liveExportExecution from "../domain/live-export-execution";
 import * as stagedImport from "../domain/staged-import-dispatch";
+import * as stagedImportFit from "../domain/staged-import-fit";
 import * as stagedImportPolicy from "../../connector-feed/domain/staged-import-dispatch-policy";
 import * as pullCodec from "../../outbound-sync/domain/order-pull-codec";
 import * as canary from "../../outbound-sync/domain/ready-to-ship-canary";
@@ -104,6 +105,7 @@ describe("connector-coordinator discriminating controls", () => {
           "./order-pull-execution": execution,
           "./live-export-execution": liveExportExecution,
           "./staged-import-dispatch": stagedImport,
+          "./staged-import-fit": stagedImportFit,
           "../../connector-feed/domain/staged-import-dispatch-policy": stagedImportPolicy,
           "../../outbound-sync/domain/order-pull-codec": pullCodec,
           "../../outbound-sync/domain/ready-to-ship-canary": canary,
