@@ -1591,6 +1591,23 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     expect(fixture.putObject).not.toHaveBeenCalled();
   });
 
+  it("logs why a picture is missing without its source URL", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const fixture = await arrange([member("scryfall", "magic-card-print")]);
+    fixture.fetcher.mockResolvedValueOnce(new Response("generic_user_agent", { status: 400 }));
+    await fixture.apply();
+    expect(warn.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+      {
+        operation: "catalog.promotion-picture.failed",
+        catalogItemId: fixture.item().id,
+        providerKey: "scryfall",
+        errorName: "BoundedHttpObjectError",
+        code: "response-invalid",
+        httpStatus: 400,
+      },
+    ]);
+  });
+
   it("does not count a failed picture retry as another Catalog Item promotion", async () => {
     const fixture = await arrange([member("scryfall", "magic-card-print")]);
     fixture.fetcher.mockRejectedValue(new Error("synthetic transport failure"));

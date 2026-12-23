@@ -26,6 +26,7 @@ import {
   type SourceObservationYugiohCardPrintNormalized,
   type SourceObservationPromotionProfileEvidence,
 } from "../domain/domain";
+import { BoundedHttpObjectError } from "./providers/bounded-http-object";
 import { ProviderSendStoppedError } from "./providers/provider-send-admission";
 import { normalizeTcgdexImageAsset } from "./providers/tcgdex-client";
 import {
@@ -563,10 +564,28 @@ export async function normalizePromotionProductAssetSet(
     ) {
       throw error;
     }
+    logPictureFailure(input, error);
     throw new CatalogAssetStorageError(error instanceof Error ? error.message : "Catalog asset processing failed.", {
       cause: error,
     });
   }
+}
+
+// A promotion without its picture still counts as promoted, so this line is the only record of why.
+// Identifiers and codes only: messages can carry a source URL.
+function logPictureFailure(
+  { catalogItemId, providerKey }: Parameters<typeof storePromotionProductAssetSet>[0],
+  error: unknown,
+) {
+  console.warn(
+    JSON.stringify({
+      operation: "catalog.promotion-picture.failed",
+      catalogItemId,
+      providerKey,
+      errorName: error instanceof Error ? error.name : null,
+      ...(error instanceof BoundedHttpObjectError ? { code: error.code, httpStatus: error.httpStatus } : {}),
+    }),
+  );
 }
 
 async function storePromotionProductAssetSet(input: {
