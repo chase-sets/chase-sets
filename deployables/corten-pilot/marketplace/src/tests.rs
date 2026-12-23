@@ -19035,10 +19035,7 @@ async fn a_payment_waiting_for_the_buyer_mounts_stripe_and_watches_its_status() 
     assert!(elsewhere.contains("trusted-types corten;") || elsewhere.ends_with("trusted-types corten"), "{elsewhere}");
     assert!(headers["permissions-policy"].to_str().unwrap().contains("payment=()"), "elsewhere payment is denied");
     let page = text(&html);
-    assert!(
-        page.contains("Secure Checkout Complete your payment Your order is waiting for payment. Payment pay_1"),
-        "{page}"
-    );
+    assert!(page.contains("Secure Checkout Complete your payment Your order is waiting for payment. Payment pay_1"), "{page}");
     assert!(page.contains("Pay by ") && page.contains(" to keep this order."), "the order's deadline: {page}");
     // The total and the fee in it, then how it is paid.
     assert!(
@@ -19196,10 +19193,7 @@ async fn starting_a_payment_shows_the_orders_quote_and_wallet_and_continue_start
         "{html}"
     );
     // Every method's quote.
-    assert!(
-        page.contains("Bank account $6.20 Marketplace Checkout Fee $12.63 less than card Total: $626.20"),
-        "{page}"
-    );
+    assert!(page.contains("Bank account $6.20 Marketplace Checkout Fee $12.63 less than card Total: $626.20"), "{page}");
     assert!(page.contains("Card $18.83 Marketplace Checkout Fee Total: $638.83"), "{page}");
     // Payments quotes the wallet alone too, which a buyer it cannot pay for is not shown.
     assert!(!page.contains("Wallet balance only $0.00"), "{page}");
@@ -19465,7 +19459,10 @@ async fn a_wallet_request_payments_withholds_for_another_reason_starts_nothing_u
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{form}: {html}");
         let page = text(&html);
         assert!(page.contains("Wallet credit is on hold while a review completes."), "{form}: {page}");
-        assert!(page.contains("You can continue without your wallet and pay the full amount by card or bank account."), "{form}: {page}");
+        assert!(
+            page.contains("You can continue without your wallet and pay the full amount by card or bank account."),
+            "{form}: {page}"
+        );
         assert!(page.contains("Wallet credit applied $0.00") && page.contains("Card charge $638.83"), "{form}: {page}");
         assert!(!page.contains("Accept the current Terms of Service"), "{form}: {page}");
         assert_eq!(wallet_choices(&html), (true, true, true, true), "{form}: {html}");

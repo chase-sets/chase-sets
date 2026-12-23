@@ -507,11 +507,7 @@ mod tests {
     use crate::api::PaymentOrder;
 
     fn order(total: &str, tax: Option<&str>) -> PaymentOrder {
-        PaymentOrder {
-            total_amount: total.to_owned(),
-            sales_tax_amount: tax.map(str::to_owned),
-            ..PaymentOrder::default()
-        }
+        PaymentOrder { total_amount: total.to_owned(), sales_tax_amount: tax.map(str::to_owned), ..PaymentOrder::default() }
     }
 
     #[test]

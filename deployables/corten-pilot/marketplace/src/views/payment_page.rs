@@ -72,9 +72,7 @@ fn some(amount: &str) -> bool {
 /// cancelled has no sentence here: its notice says why and what to do.
 fn heading(t: PaymentMsg, screen: &PaymentScreen) -> (&'static str, Option<&'static str>) {
     match screen.payment.status.as_str() {
-        "pending-confirmation" if !screen.awaits_buyer() => {
-            (t.payment_in_progress(), Some(t.the_payment_is_being_updated_by()))
-        }
+        "pending-confirmation" if !screen.awaits_buyer() => (t.payment_in_progress(), Some(t.the_payment_is_being_updated_by())),
         "pending-confirmation" => (t.complete_your_payment(), Some(t.your_checkout_is_ready_confirm_payment())),
         "captured" => (t.payment_complete(), Some(t.payment_is_complete_and_the_covered())),
         "failed" => (t.payment_did_not_go_through(), None),
@@ -96,9 +94,12 @@ fn history(t: PaymentMsg, screen: &PaymentScreen) -> Vec<(String, &'static str, 
     .find_map(|(at, kind, says, tone)| at.as_deref().map(|at| (at, kind, says, tone)));
     let told = last.and_then(|(_, kind, ..)| payment.provider_events.iter().rposition(|e| e.event_kind == kind));
     let started = (t.payment_created().to_owned(), "success", Some(date_time(t, Some(&payment.created_at))));
-    let events = payment.provider_events.iter().enumerate().filter(|(n, _)| Some(*n) != told).map(|(_, event)| {
-        (provider_event(t, &event.event_kind), "accent", Some(date_time(t, Some(&event.received_at))))
-    });
+    let events = payment
+        .provider_events
+        .iter()
+        .enumerate()
+        .filter(|(n, _)| Some(*n) != told)
+        .map(|(_, event)| (provider_event(t, &event.event_kind), "accent", Some(date_time(t, Some(&event.received_at)))));
     let stands = match last {
         Some((at, _, says, tone)) => (says.to_owned(), tone, Some(date_time(t, Some(at)))),
         None if screen.awaits_buyer() => (t.ready_for_payment().to_owned(), "accent", None),
@@ -245,7 +246,13 @@ pub fn PaymentContent<'a>(t: PaymentMsg, orders: OrdersMsg, screen: &'a PaymentS
                         <h2 id="payment-purchases-title" class={PartTitle}>{t.purchases()}</h2>
                         <ul class={Rows}>
                             for order in &screen.orders {
-                                <Purchase t={t} orders={orders} order={order} currency={&payment.currency_code} guest={screen.guest} />
+                                <Purchase
+                                    t={t}
+                                    orders={orders}
+                                    order={order}
+                                    currency={&payment.currency_code}
+                                    guest={screen.guest}
+                                />
                             }
                         </ul>
                     </section>
@@ -292,7 +299,9 @@ fn Summary<'a>(t: PaymentMsg, payment: &'a AccountPayment) -> impl Render {
                 }
                 if some(&payment.processor_amount) {
                     <div>
-                        <dt>{if payment.payment_method_category.as_deref() == Some("bank-account") { t.bank_account() } else { t.card() }}</dt>
+                        <dt>
+                            {if payment.payment_method_category.as_deref() == Some("bank-account") { t.bank_account() } else { t.card() }}
+                        </dt>
                         <dd>{money(t, &payment.processor_amount, currency)}</dd>
                     </div>
                 }
