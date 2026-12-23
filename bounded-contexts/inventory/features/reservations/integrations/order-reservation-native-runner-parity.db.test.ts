@@ -814,6 +814,7 @@ it.skipIf(!config)(
         // A cancelled order releases its holds and reservations. A hold that
         // was consumed has left, so its stock is a decision for the seller, and
         // a request without a hold, or one never confirmed, asks for nothing.
+        // What the order's own snapshot says of a request decides nothing.
         // This host was given no Marketplace, which no reservation needs here.
         await stocked("c", 9);
         const c = [asked("c1", "c", 1), asked("c2", "c", 2), asked("c3", "c", 3)];
@@ -823,13 +824,15 @@ it.skipIf(!config)(
         await consumed("c3", "c");
         await caughtUp();
         const open = await size();
-        await cancelled("c", [...c, asked("a3", "a1", 4), asked("never", "c")], {}, { trace });
+        const misread = { ...c[2]!, quantity: 9, inventoryItemId: "itm_a1", holdId: "hld_other" };
+        const recorded = [c[0]!, c[1]!, misread, asked("a3", "a1", 4), asked("never", "c")];
+        await cancelled("c", recorded, {}, { trace });
         await cancelled("late", [asked("c4", "c", 1)], { reason: "payment-deadline" });
         await cancelled("free", [], {
           reservationRequests: [
-            asked("a1", "a1", 2),
-            asked("a1", "a1", 2, { status: "confirmed" }),
-            asked("a1", "a1", 2, { status: "confirmed", holdId: "" }),
+            asked("a3", "a1", 4),
+            asked("never", "c", 1, { status: "confirmed" }),
+            asked("never", "c", 1, { status: "confirmed", holdId: "" }),
           ],
         });
         await both("c", { unbound: true });
@@ -873,10 +876,11 @@ it.skipIf(!config)(
         console.info("c: a cancellation releases, or asks about stock that has left");
 
         // An order cancelled as soon as it was created gives its stock back to
-        // the next one, though no read model has its hold.
+        // the next one, though it never recorded the confirmation and no read
+        // model has its hold.
         await stocked("l", 1);
         await created("l1", [asked("l1", "l")]);
-        await cancelled("l1", [asked("l1", "l")]);
+        await cancelled("l1", [], { reservationRequests: [asked("l1", "l")] });
         await created("l2", [asked("l2", "l")]);
         const returned = await size();
         await both("l");
@@ -891,7 +895,8 @@ it.skipIf(!config)(
           "reservation.confirmed rsv_l2",
         ]);
         // A hold that already ended, or that another seller placed, keeps none
-        // of this order's stock: only the reservation is released.
+        // of this reservation's stock: only the reservation is released. The
+        // seller an order names is not asked.
         await stored("inventory.hold-" + derived("l2"), "inventory.hold.released", {
           holdId: derived("l2"),
           releasedAt: day(4),
@@ -900,11 +905,24 @@ it.skipIf(!config)(
         await stocked("y", 1);
         await created("y1", [asked("y1", "y")]);
         await both("l-order");
+        await stored("inventory.reservation-rsv_y2", "inventory.reservation.confirmed", {
+          ...ref("y2", "y2"),
+          sellerAccountId: "acc_other",
+          inventoryItemId: "itm_y",
+          quantity: 1,
+          holdId: derived("y1"),
+        });
         const ended = await size();
         await cancelled("l2", [asked("l2", "l")]);
-        await cancelled("y1", [asked("y1", "y", 1, { holdId: derived("y1"), sellerAccountId: "acc_other" })]);
+        await cancelled("y2", [asked("y2", "y")]);
+        await cancelled("y1", [asked("y1", "y", 1, { sellerAccountId: "acc_other" })]);
         await both("l-ended");
-        expect(await told(ended)).toEqual(["reservation.released rsv_l2", "reservation.released rsv_y1"]);
+        expect(await told(ended)).toEqual([
+          "reservation.released rsv_l2",
+          "reservation.released rsv_y2",
+          "hold.released " + derived("y1"),
+          "reservation.released rsv_y1",
+        ]);
         console.info("l: a cancellation decides from the hold's own stream");
 
         // Lost recovery markers replay every fact. Each request finds its
@@ -979,40 +997,54 @@ it.skipIf(!config)(
         await stocked("m", 1);
         await created("m", [asked("m1", "m", 1)]);
         await created("m2", [asked("m2", "m", 2)]);
-        const move = (db: PgQueryable) =>
+        const move = (db: PgQueryable, stream: string, eventType: string, data: object) =>
           db.query(
-            `WITH moved AS (UPDATE event_store_streams SET current_version=2,updated_at='2026-12-05T00:00:00Z' WHERE stream_id='inventory.item-itm_m' RETURNING current_version)
+            `WITH moved AS (UPDATE event_store_streams SET current_version=2,updated_at='2026-12-05T00:00:00Z' WHERE stream_id=$1 RETURNING current_version)
               INSERT INTO event_store_events (event_id,stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,payload,occurred_at,recorded_at,performed_by_user_id,for_account_id)
-              SELECT 'evt_01ARYZ6S410000000000000000','inventory.item-itm_m',current_version,'tnt_order_reservation_fixture','inventory','inventory.item','inventory.item.adjusted',
-                '{"itemId":"itm_m","quantityDelta":4,"reason":"recount"}'::jsonb,now(),now(),'usr_other','acc_other' FROM moved`,
+              SELECT 'evt_01ARYZ6S4'||upper(left(md5($1),17)),$1,current_version,'tnt_order_reservation_fixture','inventory',split_part($1,'-',1),$2,
+                $3::text::jsonb,now(),now(),'usr_other','acc_other' FROM moved`,
+            [stream, eventType, JSON.stringify(data)],
           );
-        const moving = await size();
-        const rival = await native.connect();
-        let raced: Promise<string>;
-        try {
-          await rival.query("BEGIN");
-          await move(rival);
-          raced = probe();
-          for (let waited = 0; ; waited++) {
-            const { rows } = await pools.admin.query(
-              "SELECT 1 FROM pg_stat_activity WHERE usename=$1 AND wait_event_type='Lock'",
-              [roles[1]],
-            );
-            if (rows.length > 0) break;
-            if (waited > 400) throw new Error("the native append never waited for the item's stream");
-            await new Promise((resolve) => setTimeout(resolve, 10));
+        // The native pass, while a rival's open transaction makes it wait and
+        // then changes a stream it has read.
+        const against = async (change: (rival: PgQueryable) => Promise<unknown>, before?: string) => {
+          const rival = await native.connect();
+          let raced: Promise<string>;
+          try {
+            await rival.query("BEGIN");
+            if (before) await rival.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [before]);
+            else await change(rival);
+            raced = probe();
+            for (let waited = 0; ; waited++) {
+              const { rows } = await pools.admin.query(
+                "SELECT 1 FROM pg_stat_activity WHERE usename=$1 AND wait_event_type='Lock'",
+                [roles[1]],
+              );
+              if (rows.length > 0) break;
+              if (waited > 400) throw new Error("the native pass never waited for the rival");
+              await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+            if (before) await change(rival);
+            await rival.query("COMMIT");
+          } catch (error) {
+            await rival.query("ROLLBACK");
+            throw error;
+          } finally {
+            rival.release();
           }
-          await rival.query("COMMIT");
-        } catch (error) {
-          await rival.query("ROLLBACK");
-          throw error;
-        } finally {
-          rival.release();
-        }
-        note("m-raced", await raced);
+          return await raced;
+        };
+        const recounted = (db: PgQueryable) =>
+          move(db, "inventory.item-itm_m", "inventory.item.adjusted", {
+            itemId: "itm_m",
+            quantityDelta: 4,
+            reason: "recount",
+          });
+        const moving = await size();
+        note("m-raced", await against(recounted));
         await unblocked();
         note("m-again", await probe());
-        await move(inc);
+        await recounted(inc);
         await ts();
         await parity();
         expect(await told(moving)).toEqual([
@@ -1023,7 +1055,26 @@ it.skipIf(!config)(
             "reservation.confirmed rsv_" + id,
           ]),
         ]);
-        console.info("m: an item that moved is decided again");
+        // The hold ends after a cancellation read it as active and before the
+        // command loads it. The same pass then releases only the reservation.
+        await created("m3", [asked("m3", "m", 1)]);
+        await both("m-order");
+        await cancelled("m3", [asked("m3", "m", 1)]);
+        const ending = await size();
+        const lapsed = (db: PgQueryable) =>
+          move(db, "inventory.hold-" + derived("m3"), "inventory.hold.released", {
+            holdId: derived("m3"),
+            releasedAt: day(4),
+            releaseReason: "superseded",
+          });
+        const target = `inventory-target:tnt_order_reservation_fixture:acc_seller:hold-release:${derived("m3")}`;
+        note("m-ended", await against(lapsed, target));
+        await unblocked();
+        await lapsed(inc);
+        await ts();
+        await parity();
+        expect(await told(ending)).toEqual(["hold.released " + derived("m3"), "reservation.released rsv_m3"]);
+        console.info("m: an item or a hold that moved is decided again");
 
         // The ledger write after the appends fails: the facts, the heads, the
         // receipts and the checkpoint all roll back with it.
@@ -1209,39 +1260,42 @@ it.skipIf(!config)(
         "l-incumbent=3",
         "l-order=applied 19 1",
         "l-order-incumbent=1",
-        "l-ended=applied 21 2",
-        "l-ended-incumbent=2",
+        "l-ended=applied 22 3",
+        "l-ended-incumbent=3",
         "f-steps=reset,completed",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
-        "f-after=applied 22 1",
+        "f-after=applied 23 1",
         "f-after-incumbent=1",
         "g-steps=reset,completed",
-        "g-after=applied 22 0",
+        "g-after=applied 23 0",
         "g-after-incumbent=0",
         "t-unbound=page refused",
-        "t=applied 25 3",
+        "t=applied 26 3",
         "t-incumbent=3",
         "t-pending=page refused",
-        "t-settled=applied 26 1",
+        "t-settled=applied 27 1",
         "t-settled-incumbent=1",
-        "m-raced=applied 28 2",
-        "m-again=applied 28 0",
+        "m-raced=applied 29 2",
+        "m-again=applied 29 0",
+        "m-order=applied 30 1",
+        "m-order-incumbent=1",
+        "m-ended=applied 31 1",
         "j-refused=page refused",
-        "j=applied 29 1",
+        "j=applied 32 1",
         "j-incumbent=1",
         "s=source refused",
         "s-incumbent=stalled",
-        "s-mended=applied 30 1",
+        "s-mended=applied 33 1",
         "s-mended-incumbent=1",
         "s-unread=page refused",
         "s-taken=1",
-        "s-after=applied 31 0",
+        "s-after=applied 34 0",
         "s-after-incumbent=0",
-        "d-orders=applied 33 2",
+        "d-orders=applied 36 2",
         "d-orders-incumbent=2",
-        "d=applied 44 11",
+        "d=applied 47 11",
         "d-incumbent=11",
         'd-blocked=[["d1",1],["d2",0],["d3",0],["d4",0],["d5",0],["d6",0],["d7",0],["d8",0]]',
         "d-retry=still blocked",

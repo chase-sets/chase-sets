@@ -15,7 +15,9 @@ registers the group as `order-reserve`, off unless a worker selects it.
   `hld_order_reservation_<request>`. Either confirms the reservation. Too little
   stock, or an item the seller does not have, rejects it.
 - A cancelled order (`ordering.order.cancelled`) releases the hold and the
-  reservation of each request that was confirmed. A hold that was already
+  reservation of each request whose reservation Inventory confirmed. The seller,
+  item, quantity and hold are the reservation's: an order can be cancelled before
+  it records a confirmation, so its own snapshot of a request is not read. A hold that was already
   released, has expired or was never placed keeps no stock, so only its
   reservation is released. Stock whose hold was consumed
   has left, so the cancellation opens a restock decision
@@ -60,8 +62,9 @@ fact. `src/tests.rs` pins the incumbent rules by the hash of their text.
 
 - A stream that moves between the read and the append is transient: the page
   rolls back, nothing is quarantined, and the same pass decides again over what
-  the stream holds by then. The incumbent quarantines the order on the first such
-  race.
+  the stream holds by then. The incumbent quarantines a created order on the
+  first such race. For a cancelled one it also tries again, when the hold's
+  status changed or the reservation is no longer confirmed.
 - A request that holds an item's stock but has no terminal in Marketplace leaves
   the fact unapplied. The incumbent quarantines the order at once. This runner
   tries again for a minute and then quarantines it. Either way the order needs an
@@ -96,13 +99,14 @@ through:
 - the same requests asked twice, and an order that asks for nothing
 - handback in both directions, and the commit notifications each side sends
 - cancellations of held, consumed, rejected and unknown reservations, one for a
-  missed payment, one told twice, and ones whose hold had already been released
-  or belongs to another seller, all with no row in `inventory_holds`
+  missed payment, one told twice, ones the order recorded no confirmation for or
+  recorded wrongly, and ones whose hold had already been released or belongs to
+  another seller, all with no row in `inventory_holds`
 - a lost recovery marker, with and without the stored receipts, and an operator's
   rebuild
 - repricing requests that are open, committed or without an outcome, on each kind
   of owner key, and a host that was given no Marketplace
-- an item that moves under the command, and a ledger write that fails after the
+- an item or a hold that moves under the command, and a ledger write that fails after the
   appends and rolls them back
 - a fact that is no object, a hold time this port does not read, and their repair
 - the rejections, a retry that is still blocked, and ones that decide once the
