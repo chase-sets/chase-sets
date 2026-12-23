@@ -18,7 +18,6 @@ import {
 } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { module as pricingModule } from "../../../index";
-import { createPricingMarketRollupsCloserRunners } from "../../../server";
 
 const name = "pricing_market_rollups_runner_parity";
 const job = "pricing.market-rollups-closer";
@@ -136,7 +135,7 @@ function incumbent(target: PgTransactionalPool, control: PgTransactionalPool) {
     commercialTermsResolver: createNoopCommercialTermsResolver(),
     channelConnectionIdentityReader: { resolve: async () => null },
   });
-  const runners = createPricingMarketRollupsCloserRunners({
+  const runners = pricingModule.workerJobFactories.createPricingMarketRollupsCloserRunners({
     // New services each time, so no pass reads a policy an earlier one cached.
     services: { pricing },
     config: { marketRollupsCloserIntervalMs: intervalMs },
