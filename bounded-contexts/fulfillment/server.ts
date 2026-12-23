@@ -75,4 +75,5 @@ export {
   createFulfillmentPostageLabelVoidReconciliationRunners,
   createFulfillmentReturnShipmentDeadlineSweepRunners,
   createFulfillmentReturnLabelPurchaseReconciliationRunners,
+  createFulfillmentSupportReturnLabelRunners,
 } from "./support/runtime-support/worker-jobs";
