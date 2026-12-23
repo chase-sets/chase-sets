@@ -503,10 +503,12 @@ function providerScopeMappingMatchesObservation(
   const setIdCoordinates =
     row.provider_key.toLowerCase() === "scryfall"
       ? textValues(valueAt(normalized, "setCode"))
-      : textValues(valueAt(normalized, "setId"), valueAt(normalized, "expansionId"));
-  const setOptionCoordinate = stringFact(mapping.set_id)
+      : textValues(valueAt(normalized, "setId"), valueAt(normalized, "expansionId"), onlyBoxedSetId(normalized));
+  const setOption = stringFact(mapping.set_id)
     ? undefined
     : providerSetOptionCoordinates[row.provider_key.toLowerCase()];
+  const setOptionCoordinates =
+    setOption === "setCode" ? textValues(valueAt(normalized, "setCode")) : setOption ? setIdCoordinates : [];
   const coordinateChecks: readonly Readonly<{ expected: string | null; observed: readonly string[] }>[] = [
     {
       expected: mapping.set_id,
@@ -518,7 +520,7 @@ function providerScopeMappingMatchesObservation(
         normalized.setName,
         normalized.expansionName,
         normalized.mergeIdentity?.setName,
-        setOptionCoordinate ? valueAt(normalized, setOptionCoordinate) : null,
+        ...setOptionCoordinates,
       ),
     },
     {
@@ -544,6 +546,13 @@ function providerScopeMappingMatchesObservation(
 
   const mappingLanguageCode = languageCodeFromMapping(mapping.language_coordinates);
   return !mappingLanguageCode || canonicalText(mappingLanguageCode) === canonicalText(row.language_code);
+}
+
+/** A boxed product names its set only by the sets it boxes; more than one is no single set. */
+function onlyBoxedSetId(normalized: SourceObservationNormalized): string | null {
+  const boxed = valueAt(normalized, "boxOfSetEvidence");
+  const setIds = Array.isArray(boxed) ? textValues(...boxed) : [];
+  return setIds.length === 1 ? setIds[0]! : null;
 }
 
 function languageCodeFromMapping(value: unknown): string | null {

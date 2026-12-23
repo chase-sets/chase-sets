@@ -415,7 +415,7 @@ describe("Catalog Merge Candidate matcher", () => {
     const matchDiscovered = (
       providerKey: string,
       setName: string | null,
-      coordinates: Readonly<{ setId: string | null; setCode: string | null }>,
+      coordinates: Readonly<{ setId: string | null; setCode: string | null; boxOfSetEvidence?: readonly string[] }>,
       mapping: Partial<ProviderScopeMappingRow> = {},
     ) => {
       const observation = magicCardObservationRow(`obs_${providerKey}`, providerKey, "card:1", {
@@ -463,6 +463,18 @@ describe("Catalog Merge Candidate matcher", () => {
       for (const [providerKey, optionValue, coordinates] of cases) {
         expect(matchDiscovered(providerKey, optionValue, coordinates).candidates, providerKey).toEqual([]);
       }
+    });
+
+    it("places a boxed Yu-Gi-Oh! product by the one set it boxes, and refuses several", () => {
+      const boxed = (boxOfSetEvidence: readonly string[], mapping?: Partial<ProviderScopeMappingRow>) =>
+        matchDiscovered("ygojson", mapping ? null : "set-a", { setId: null, setCode: null, boxOfSetEvidence }, mapping)
+          .candidates;
+
+      expect(boxed(["set-a"])).toHaveLength(1);
+      expect(boxed(["set-a"], { set_id: "set-a" })).toHaveLength(1);
+      expect(boxed(["set-b"])).toEqual([]);
+      expect(boxed(["set-a", "set-b"])).toEqual([]);
+      expect(boxed([])).toEqual([]);
     });
 
     it("still requires the set name to agree when the mapping also names a set id", () => {
