@@ -216,7 +216,7 @@ const projectionRunner = {
   manifest: "2d6fe26210c32731faf9e21c71e41153eeb8ba097ee5675b7c1d4b80fd448f8b",
   statements: {
     "src/recovery.rs": "fb670ff5d30a85ec06214a5a127c42873c5969af40b2f21313e1a1048f8fd784",
-    "src/lib.rs": "84a51f464c59c8b8e3e95f1797075356f070eb0d70367a047379583b6bfe8e29",
+    "src/lib.rs": "d66bee71720c8a90d6b29b8604f1f0e276bd56189931b41dc92ee87370e513c3",
     // Product Measure Publication checks, assembly and digest.
     "src/measures.rs": "590593e69b16eb3efbbf0e78d0334cf12dfc7ecc17d2c5d34222a6c69f1e13c0",
     // Decides stored realtime payload text and topic normalization.
@@ -315,17 +315,17 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "03afb3c81dc8d771c466ded26b0c742c071f4efd893c9254b1027e5281034bfe",
+  manifest: "2861a039d593ce3e3c29f4327350b490d7798a2eab6a90fefedcef0b6e6d41b6",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "ef4e8ff9f5e96217a61051ef8f09bc10504a1f355612648671076e806f098c81",
     "src/bin/discovery-projections.rs": "cb823327a24597292e0e9393ed77eb07246f09feb6c281702b9ede30c6971978",
     "src/projections/config.rs": "f78aad430eee99a45ac2eb5b77264dc3f96a231fc57a1ec38bdbdda3120d2b98",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "0c3c41b9937057ebe3283bec8a4355ff5e8ac73c74de395cfff4b0c17953a52c",
-    "src/projections/tests.rs": "056fcd00a3cf11b05175aedb63952a6550145cc06a8044b3455b006e21251eb9",
+    "src/projections/shared.rs": "ad41808a3e6b2af8ab930d82a330b2250ba5539de397d07fc0583fc649c94d52",
+    "src/projections/tests.rs": "3b338377cb48f472da9fd8573e68a72fae3e80914c3ab70cbbf124f5cb07e6ab",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
-    "src/bin/native-group-census.rs": "d8d482182d290dc8e70a49bc1c4183811f389851c3d7515f60cd225f166739d8",
+    "src/bin/native-group-census.rs": "8ac160b3024417d0e64ad9f8a3697cbdcd2a92587f0ed4eaec2355d3f2b90e13",
   },
 };
 const searchWriter = {

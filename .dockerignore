@@ -437,6 +437,9 @@ infrastructure/**/target
 !bounded-contexts/ordering/features/orders/integrations/order-outcomes/order-outcome-runner/**/*.rs
 !bounded-contexts/ordering/features/orders/integrations/order-outcomes/order-outcome-runner/**/Cargo.toml
 !bounded-contexts/ordering/features/orders/integrations/order-outcomes/order-outcome-runner/**/Cargo.lock
+!bounded-contexts/ordering/features/orders/integrations/offer-acceptance/offer-acceptance-runner/**/*.rs
+!bounded-contexts/ordering/features/orders/integrations/offer-acceptance/offer-acceptance-runner/**/Cargo.toml
+!bounded-contexts/ordering/features/orders/integrations/offer-acceptance/offer-acceptance-runner/**/Cargo.lock
 !bounded-contexts/ordering/features/orders/integrations/support-cancellation/support-cancellation-runner/**/*.rs
 !bounded-contexts/ordering/features/orders/integrations/support-cancellation/support-cancellation-runner/**/Cargo.toml
 !bounded-contexts/ordering/features/orders/integrations/support-cancellation/support-cancellation-runner/**/Cargo.lock
@@ -772,6 +775,7 @@ bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-r
 bounded-contexts/ordering/features/orders/integrations/supply/marketplace-supply-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/transactional-email/order-email-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/order-outcomes/order-outcome-runner/**/target
+bounded-contexts/ordering/features/orders/integrations/offer-acceptance/offer-acceptance-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/support-cancellation/support-cancellation-runner/**/target
 bounded-contexts/ordering/features/orders/read-model/order-page-runner/**/target
 bounded-contexts/ordering/features/postage-policies/read-model/postage-policy-runner/**/target

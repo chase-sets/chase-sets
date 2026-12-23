@@ -1219,6 +1219,7 @@ describe("Discovery category host configuration", () => {
       "case-delivery",
       "reserve-outcome",
       "payment-capture",
+      "offer-accept",
       "offer-work",
       "collision-case",
       "measure-publish",

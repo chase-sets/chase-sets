@@ -1,0 +1,108 @@
+# Ordering offer acceptance reaction runner
+
+The opt-in `native-postgres` feature runs one leased pass, one leased recovery
+step or an operator's blocked-stream retry of the
+`ordering-marketplace-offer-acceptance` reaction group (Marketplace into
+Ordering, revision 1) under the group lease
+`projection-group:ordering.ordering-marketplace-offer-acceptance` and the
+checkpoint `ordering-marketplace-offer-acceptance:marketplace:v4`, on the shared
+runner's `run_fenced`, `recover_fenced` and `retry_fenced`. The native host
+registers it as `offer-accept`, off unless a worker selects it.
+
+A `marketplace.offer.accepted` fact is kept in
+`ordering_offer_acceptance_inputs`, only over an older version of the offer. An
+offer in dollars then becomes the orders the incumbent's
+`createOrdersFromAcceptedOffer` and `createOrdersFromAcceptedOfferBatch` create:
+
+- An offer outside a batch is ordered at once. A batch is ordered by the fact
+  that completes its size, and one without a size by every fact that arrives.
+  An offer or batch the order pages already show is not ordered again.
+- The listing, its item at the version the seller accepted against and that
+  item's holds have to be here first. While they are not, a fact less than
+  fifteen minutes old holds the whole group, as it does the incumbent's, and an
+  older one quarantines its offer. In a batch one overdue offer fails at once.
+- Every offer is checked and priced before anything is claimed: the committed
+  listing, its supply, the buyer's purchase limits, and the fee the seller
+  accepted, which has to be the one its terms give.
+- Offers then group by buyer and address, and each group by seller and origin.
+  Each order claims a place under its seller's Order Capacity. One seller
+  without room fails the whole fact.
+- Each order appends `ordering.order.created` and
+  `ordering.order.line-item-amounts-published` at the start of its own stream,
+  with the fact's tenant, audit and trace. A claim that reaches a seller's cap
+  appends their `ordering.seller-capacity.reached`.
+
+The row, the claims, every event and head, the ledger row and the checkpoint
+commit together or not at all. The plan is `src/plan.rs`, `src/order.rs`,
+`src/address.rs`, `src/rates.rs` and `src/money.rs`; the package plan is the
+shared runner's, and the capacity statements are Ordering's order page runner's.
+
+Purchase limits are read and not claimed, and no order carries an Evidence
+Window check or sales tax: the incumbent does neither here. The worker mounts
+the zero-tax quote, which
+[#13447 Do not create untaxed orders from accepted offers once production requires sales tax](https://github.com/chase-sets/chase-sets/issues/13447)
+tracks. Whatever changes it there has to change here.
+
+## Differences from the incumbent
+
+- The postage policy and the shipping rates are read in the fact's transaction.
+  The incumbent keeps the rates in a cache, so for as long as an entry lives an
+  order of its may still carry rates an operator has replaced.
+- A wait for inputs is reported as a failed pass, `page refused` in the fixture.
+  It reads like any other stall until the inputs arrive or the fact is fifteen
+  minutes old.
+- Options under more than one dimension are sorted as `localeCompare` sorts
+  letters, digits, `-` and `_`. A dimension id with any other character stalls
+  the group rather than order an event's options another way.
+- An id that is not text, or a stored value the plan does not read as
+  JavaScript would, stalls the group. No source writes one.
+- A batch reads its terms' time back from its row as PostgreSQL renders it,
+  which depends on the session's time zone. The host's sessions and the
+  worker's both use the server's. Compare them before cutover.
+- The commit notification for the wake relay is sent only when the worker says
+  its own Ordering event store would send one, as `NATIVE_HOST_OFFER_ACCEPT_WAKES`.
+  It is not attested: it changes when a consumer hears of an event, never what
+  is stored.
+
+## Evidence and cutover
+
+`offer-acceptance-native-runner-parity.db.test.ts` runs the example binary
+against the incumbent's own subscription runner and commands on separate schemas
+of one disposable database. It compares the accepted rows, the events and stream
+heads, the claims, the caps, the row count of every Ordering table, the ledger
+with its output positions, the checkpoints and the quarantine. An id either side
+mints stands for its place in order of appearance, and a time read from the
+clock for the word now. It covers:
+
+- single offers with a trace, in another currency, with every optional member
+  left out, by parcel under a capped fee, already ordered, and accepted twice
+- batches over buyers, addresses, sellers and origins, and without a size
+- handback in both directions, commit notifications, and a lost recovery marker
+  and an operator's rebuild, which order nothing again
+- each input a fact waits for, and the overdue ones, alone and in a batch
+- purchase limits from pages and claims, and a seller at their cap
+- each refusal, a deferred fact, and retries that stay blocked and that order
+- a ledger write that fails after the appends and rolls everything back
+- generated offers and batches under a stored postage policy and stored rates
+
+A census can show only that the stored facts decode and that each has an order:
+run `order-page` before it in the same report, because an offer the pages do not
+show is refused for its missing supply. Compare what it refuses with the offers
+the deployed group has quarantined.
+
+A replay finds each offer's row at its own version and orders nothing again. It
+is safe only while those rows are kept: never clear
+`ordering_offer_acceptance_inputs` to repair the group.
+
+Beside the grants every group needs, the target role needs:
+
+- SELECT and INSERT on `event_store_events`, SELECT, INSERT and UPDATE on
+  `event_store_streams`, and USAGE on the events' position sequence
+- SELECT, INSERT and UPDATE on `ordering_offer_acceptance_inputs` and
+  `ordering_seller_order_capacity_inputs`, and SELECT and INSERT on
+  `ordering_seller_open_order_claims`
+- SELECT on `ordering_market_listing_inputs`, `ordering_inventory_item_inputs`,
+  `ordering_inventory_hold_inputs`, `ordering_inventory_pending_hold_claims`,
+  `ordering_order_pages`, `ordering_order_line_pages`,
+  `ordering_listing_purchase_limit_claims`, `ordering_postage_policy_pages` and
+  `platform_policy_documents`

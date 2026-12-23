@@ -1627,6 +1627,7 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
             "case-delivery",
             "reserve-outcome",
             "payment-capture",
+            "offer-accept",
             "offer-work",
             "collision-case",
             "measure-publish"
@@ -1703,6 +1704,7 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
     use chase_sets_marketplace_managed_offer_request_runner as offers;
     use chase_sets_marketplace_review_moderation_runner as moderation;
     use chase_sets_marketplace_review_support_runner as runner;
+    use chase_sets_ordering_offer_acceptance_runner as accepted;
     use chase_sets_ordering_order_outcome_runner as orders;
     use chase_sets_support_hold_collision_runner as collisions;
     const OPERATIONS: &str = "PLATFORM_OPERATIONS";
@@ -1774,6 +1776,7 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
             "ordering",
             &orders::PAYMENT_REPLAY,
         ),
+        ("offer-accept", "MARKETPLACE", "ordering", &accepted::REPLAY),
         ("offer-work", "PRICING", "marketplace", &offers::REPLAY),
         (
             "collision-case",
