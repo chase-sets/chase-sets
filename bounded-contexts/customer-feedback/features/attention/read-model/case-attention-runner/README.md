@@ -14,6 +14,9 @@ statements to the incumbent's text and its triage times to
 file. This crate has no worker selection, grant, readiness, wake, session or
 serving change.
 
+It also runs `customer-feedback.attention-digest`, the leased job described
+under [The attention digest](#the-attention-digest).
+
 The shared runner owns the sessions, lease, transaction, application ledger
 and quarantine. The group reads the nineteen `customer-feedback.case.*` facts
 and the two `customer-feedback.attention.*` digest facts. Each becomes the
@@ -103,3 +106,39 @@ these tables, so a native stall or handback lag delays them. While a reset
 truncates and replays, the tables are partial, so the queue and digest health
 show only the attention rows replayed so far; the incumbent's reset has the
 same window.
+
+## The attention digest
+
+`postgres::digest::run_digest` is one leased pass of
+`customer-feedback.attention-digest`, claimed at the interval the worker
+configures. It reads the attention queue as it stood at the end of the last
+whole window (the interval in minutes, at least one, aligned to the epoch): at
+most five hundred cases, those with active attention of their own and those
+past a deadline. It then appends one `digest-requested` fact for each owner's
+cases, and one for each member of the team for the cases without an owner. The
+`case-attention` group projects those facts, and Notifications delivers them.
+
+A digest lists at most 25 cases, by priority, due date and case id. Its stream
+is named by a hash of its window, group and recipient, so a digest that was
+requested already is left alone, whichever runtime requested it.
+
+The host is told the team's user ids with the job's other settings
+(`address_team`), once and before its first pass. A pass without them fails
+instead of recording a digest for nobody.
+
+It differs from the incumbent in one way: when another run requests a digest
+between this one's read and its append, the pass ends there and the next one
+serves the rest. The incumbent counts the digest as requested and goes on. The
+job's lease keeps two runs apart, so this takes a run that outlived its lease.
+
+`attention-digest-native-runner-parity.db.test.ts` compares the appended
+events, stream heads, row counts and schedules with the worker's own runner
+over the same rows.
+
+The target role needs SELECT on `customer_feedback_feedback_cases` and
+`customer_feedback_case_attention`, SELECT and INSERT on
+`event_store_events`, SELECT, INSERT and UPDATE on `event_store_streams` and
+the events sequence. The control role needs the lease tables and
+`platform_scheduled_runners`.
+
+Before a cutover, time the queue against the job's 15 second statement limit.

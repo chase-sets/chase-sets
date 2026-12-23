@@ -71,12 +71,14 @@ pub struct Multi {
 
 /// A registered scheduled job the worker configured: its private socket, its
 /// interval and whether its appends notify the wake relay. All three come
-/// together, with the binding of the context it works on.
+/// together, with the binding of the context it works on. So do the recipients
+/// of the job that addresses people; any other has none.
 pub struct Scheduled {
     pub job: &'static HostedJob,
     pub socket: String,
     pub interval_ms: i32,
     pub wakes: bool,
+    pub recipients: Option<Vec<String>>,
 }
 
 pub struct Config {
@@ -287,9 +289,13 @@ impl Config {
         let mut jobs: Vec<Scheduled> = Vec::new();
         for job in JOBS {
             let setting = |setting: &str| get(&jobs::variable(job.name(), setting));
+            let recipients = setting("RECIPIENTS");
             match (setting("SOCKET"), setting("INTERVAL_MS"), setting("WAKES")) {
-                (None, None, None) => {}
-                (Some(socket), Some(interval), Some(wakes)) => jobs.push(Scheduled {
+                (None, None, None) if recipients.is_none() => {}
+                (Some(socket), Some(interval), Some(wakes))
+                    if recipients.is_some() == (job.name() == jobs::ADDRESSED) =>
+                {
+                    jobs.push(Scheduled {
                     job,
                     socket,
                     interval_ms: jobs::interval(&interval)?,
@@ -298,7 +304,12 @@ impl Config {
                         "off" => false,
                         _ => return None,
                     },
-                }),
+                    recipients: match recipients {
+                        Some(text) => Some(jobs::recipients(&text)?),
+                        None => None,
+                    },
+                })
+                }
                 _ => return None,
             }
         }

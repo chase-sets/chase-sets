@@ -189,7 +189,10 @@ mod tests {
     fn the_list_is_the_incumbent_s_without_filters() {
         let queries = include_str!("../../../queries.ts").replace("\r\n", "\n");
         let deadline_text = deadline("${columns.openedAt}", "${columns.priority}")
-            .replace("60 minutes'\n    WHEN 'high'", "${minutes.urgent} minutes'\n    WHEN 'high'")
+            .replace(
+                "60 minutes'\n    WHEN 'high'",
+                "${minutes.urgent} minutes'\n    WHEN 'high'",
+            )
             .replace("240 minutes", "${minutes.high} minutes")
             .replace("1440 minutes", "${minutes.normal} minutes")
             .replace("2880 minutes", "${minutes.low} minutes");

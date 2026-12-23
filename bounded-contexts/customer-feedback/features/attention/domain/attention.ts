@@ -146,9 +146,7 @@ export function buildFeedbackAttentionDigest(
       const sorted = grouped.sort((left, right) => {
         const priority = priorityWeight(right.priority) - priorityWeight(left.priority);
         return (
-          priority ||
-          compareText(left.dueAt ?? "9999", right.dueAt ?? "9999") ||
-          compareText(left.caseId, right.caseId)
+          priority || compareText(left.dueAt ?? "9999", right.dueAt ?? "9999") || compareText(left.caseId, right.caseId)
         );
       });
       const selected = sorted.slice(0, maxItems);

@@ -60,8 +60,15 @@ pub fn requests(cases: &[Case], window: &Window, team: &[String]) -> Vec<Request
     let mut groups: BTreeMap<String, (Option<&str>, Vec<&Case>)> = BTreeMap::new();
     for case in cases.iter().filter(|case| seen.insert(&case.attention)) {
         let owner = case.owner.as_deref().filter(|owner| !owner.is_empty());
-        let key = owner.map_or_else(|| format!("team:{TEAM}"), |owner| format!("operator:{owner}"));
-        groups.entry(key).or_insert((owner, Vec::new())).1.push(case);
+        let key = owner.map_or_else(
+            || format!("team:{TEAM}"),
+            |owner| format!("operator:{owner}"),
+        );
+        groups
+            .entry(key)
+            .or_insert((owner, Vec::new()))
+            .1
+            .push(case);
     }
     let team = members(team);
     let mut requests = Vec::new();
@@ -177,21 +184,37 @@ mod tests {
 
     fn listed(request: &Request) -> Vec<&str> {
         let items = request.payload["items"].as_array().unwrap();
-        items.iter().map(|i| i["caseId"].as_str().unwrap()).collect()
+        items
+            .iter()
+            .map(|i| i["caseId"].as_str().unwrap())
+            .collect()
     }
 
     #[test]
     fn a_window_is_the_last_whole_one_of_the_interval_s_minutes() {
-        let at = |now, interval| Window::before(now, interval).map(|w| (w.start, w.end)).unwrap();
+        let at = |now, interval| {
+            Window::before(now, interval)
+                .map(|w| (w.start, w.end))
+                .unwrap()
+        };
         let both = |start: &str, end: &str| (start.to_owned(), end.to_owned());
         // 2026-07-14T12:07:00.000Z
         let now = 1_784_030_820_000;
-        assert_eq!(at(now, 900_000), both("2026-07-14T11:45:00.000Z", "2026-07-14T12:00:00.000Z"));
+        assert_eq!(
+            at(now, 900_000),
+            both("2026-07-14T11:45:00.000Z", "2026-07-14T12:00:00.000Z")
+        );
         // Part of a minute does not count, and an interval below one is one.
         assert_eq!(at(now, 959_999), at(now, 900_000));
-        assert_eq!(at(now + 1, 1), both("2026-07-14T12:06:00.000Z", "2026-07-14T12:07:00.000Z"));
+        assert_eq!(
+            at(now + 1, 1),
+            both("2026-07-14T12:06:00.000Z", "2026-07-14T12:07:00.000Z")
+        );
         // A window that ends now has ended.
-        assert_eq!(at(now, 60_000), both("2026-07-14T12:06:00.000Z", "2026-07-14T12:07:00.000Z"));
+        assert_eq!(
+            at(now, 60_000),
+            both("2026-07-14T12:06:00.000Z", "2026-07-14T12:07:00.000Z")
+        );
     }
 
     #[test]
@@ -208,7 +231,14 @@ mod tests {
         ];
         let requests = requests(&cases, &window(), &[]);
         let [request] = &requests[..] else { panic!() };
-        let order = ["fbcase_01", "fbcase_06", "fbcase_02", "fbcase_03", "fbcase_04", "fbcase_05"];
+        let order = [
+            "fbcase_01",
+            "fbcase_06",
+            "fbcase_02",
+            "fbcase_03",
+            "fbcase_04",
+            "fbcase_05",
+        ];
         assert_eq!(listed(request), order);
         assert_eq!(request.payload["recipientUserId"], Value::Null);
         assert_eq!(request.payload["capped"], false);
@@ -224,7 +254,13 @@ mod tests {
         ];
         let sent: Vec<_> = requests(&cases, &window(), &team)
             .into_iter()
-            .map(|r| (r.payload["groupKey"].clone(), r.payload["recipientUserId"].clone(), listed(&r).len()))
+            .map(|r| {
+                (
+                    r.payload["groupKey"].clone(),
+                    r.payload["recipientUserId"].clone(),
+                    listed(&r).len(),
+                )
+            })
             .collect();
         let told = |group: &str, to: &str, count| (json!(group), json!(to), count);
         assert_eq!(
@@ -251,10 +287,15 @@ mod tests {
     fn a_request_is_the_incumbent_s_event_on_the_digest_s_own_stream() {
         let mut odd = case(1, Some("usr_a"), "urgent", None);
         odd.case = "fb case/é".into();
-        let [request] = &requests(&[odd], &window(), &[])[..] else { panic!() };
+        let [request] = &requests(&[odd], &window(), &[])[..] else {
+            panic!()
+        };
         // node: createHash("sha256") over the window, the group and the recipient.
         let id = "47608696c459d4707193e53e7edda5ad9bd70a8724ab2ebf01351bdf3c1dbe59";
-        assert_eq!(request.stream, format!("customer-feedback.attention-digest-{id}"));
+        assert_eq!(
+            request.stream,
+            format!("customer-feedback.attention-digest-{id}")
+        );
         assert_eq!(request.at, "2026-07-14T12:00:00.000Z");
         assert_eq!(
             request.payload,
@@ -286,7 +327,7 @@ mod tests {
             "if (!unique.has(item.attentionId)) unique.set(item.attentionId, item);",
             "item.ownerId ? `operator:${item.ownerId}` : `team:${item.teamKey}`",
             ".sort(([left], [right]) => compareText(left, right))",
-            "compareText(left.dueAt ?? \"9999\", right.dueAt ?? \"9999\") ||\n          compareText(left.caseId, right.caseId)",
+            "compareText(left.dueAt ?? \"9999\", right.dueAt ?? \"9999\") || compareText(left.caseId, right.caseId)",
             "return left < right ? -1 : left > right ? 1 : 0;",
             "return priority === \"urgent\" ? 4 : priority === \"high\" ? 3 : priority === \"normal\" ? 2 : 1;",
         ] {

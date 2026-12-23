@@ -132,7 +132,10 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
 function incumbent(target: PgTransactionalPool, control: PgTransactionalPool, interval: number, team: string[]) {
   const runners = customerFeedback.workerJobFactories.createCustomerFeedbackAttentionDigestRunners({
     services: { "customer-feedback": customerFeedback.createServices(createProjectionAwarePool(target), {}) },
-    config: { customerFeedbackAttentionDigestIntervalMs: interval, customerFeedbackAttentionTeamRecipientUserIds: team },
+    config: {
+      customerFeedbackAttentionDigestIntervalMs: interval,
+      customerFeedbackAttentionTeamRecipientUserIds: team,
+    },
     controlPlane: createPostgresPlatformControlPlane(control),
     logger: { info: () => {}, warn: () => {}, error: () => {} },
   });
@@ -242,7 +245,9 @@ async function withProbe(
           proc.once("close", (code) => resolve(code === 0));
         });
         proc.stdin.on("error", () => proc.kill());
-        proc.stdin.end(JSON.stringify({ target, control, marker: config.marker, interval: intervalMs, team: [], ...input }));
+        proc.stdin.end(
+          JSON.stringify({ target, control, marker: config.marker, interval: intervalMs, team: [], ...input }),
+        );
         if (!(await done)) throw new Error("customer feedback attention digest runner exited without receipt");
         const receipt: unknown = JSON.parse(result);
         if (typeof receipt !== "string" || receipt.length > 48) throw new Error("invalid runner receipt");
@@ -342,7 +347,8 @@ it.skipIf(!config)(
             [id, attention, reason, priority, opened, triaged, due, owner],
           );
       };
-      const gone = () => onBoth("DELETE FROM customer_feedback_case_attention; DELETE FROM customer_feedback_feedback_cases");
+      const gone = () =>
+        onBoth("DELETE FROM customer_feedback_case_attention; DELETE FROM customer_feedback_feedback_cases");
 
       type Pass = { interval?: number; team?: string[] };
       const ts = async ({ interval = intervalMs, team = [] }: Pass = {}, db = inc, c = otherControl) => {
@@ -428,7 +434,9 @@ it.skipIf(!config)(
         await open("b_owned_too", { owner: "usr_b", priority: "urgent" });
         await open("b case/\u00e9?&", { owner: "usr_a" });
         await open("b_resolved", { attention: "resolved", triaged: "2026-07-14T12:00:00Z" });
-        await onBoth("INSERT INTO customer_feedback_case_attention (attention_id,case_id,state,reason,rule_version,rating,priority,opened_at,triage_due_at) VALUES ('fca_no_case','b_no_case','active','low-score','v1',1,'urgent',now(),now())");
+        await onBoth(
+          "INSERT INTO customer_feedback_case_attention (attention_id,case_id,state,reason,rule_version,rating,priority,opened_at,triage_due_at) VALUES ('fca_no_case','b_no_case','active','low-score','v1',1,'urgent',now(),now())",
+        );
         await again("b-queue", { team });
         // The same window again: every digest was requested already.
         await again("b-same", { team });
@@ -445,7 +453,11 @@ it.skipIf(!config)(
         const missed = { attention: null, priority: "urgent" } as const;
         await open("c_at_end", { ...missed, opened: at(end - hour) });
         await open("c_past_end", { ...missed, opened: at(end - hour - 1) });
-        for (const [priority, hours] of [["high", 4], ["normal", 24], ["low", 48]] as const) {
+        for (const [priority, hours] of [
+          ["high", 4],
+          ["normal", 24],
+          ["low", 48],
+        ] as const) {
           await open("c_at_" + priority, { ...missed, priority, opened: at(end - hours * hour) });
           await open("c_past_" + priority, { ...missed, priority, opened: at(end - hours * hour - 1) });
         }
@@ -523,26 +535,34 @@ it.skipIf(!config)(
         await gone();
         console.info("e: a digest requested meanwhile");
 
-        // A host given Customer Feedback as a wake context notifies as the
-        // incumbent does.
+        // The incumbent notifies nobody, since the wake registry has not enabled
+        // Customer Feedback; a host given it as a wake context names the commit.
         await open("f", { owner: "usr_f" });
         await comeDue();
         await drainWakes();
         note("f-woke", await probe({ interval: days(17), wakes: true }));
-        const nativeWakes = await drainWakes();
+        const [last] = await all(native, "SELECT max(global_position)::text AS n FROM event_store_events");
+        const woken = await drainWakes();
+        expect(woken).toEqual([
+          {
+            schemaVersion: 1,
+            payloadVersion: 1,
+            source: "event-core-postgres",
+            kind: "event-store.commit",
+            correlationId: expect.any(String),
+            emitted: "string",
+            payload: {
+              sourceContextName: "customer-feedback",
+              streamCategory: "customer-feedback.attention-digest",
+              eventTypes: ["customer-feedback.attention.digest-requested"],
+              eventCount: 1,
+              firstGlobalPosition: last?.n,
+              lastGlobalPosition: last?.n,
+            },
+          },
+        ]);
         await ts({ interval: days(17) });
-        // Each names its own database's position.
-        const positioned = async (db: PgQueryable, heard: unknown[]) => {
-          const [event] = await all(db, "SELECT max(global_position)::text AS n FROM event_store_events");
-          return heard.map((wake) => {
-            const { payload, ...rest } = wake as { payload: Record<string, unknown> };
-            const { firstGlobalPosition, lastGlobalPosition, ...named } = payload;
-            expect([firstGlobalPosition, lastGlobalPosition]).toEqual([event?.n, event?.n]);
-            return { ...rest, payload: named, correlationId: "own" };
-          });
-        };
-        expect(await positioned(native, nativeWakes)).toEqual(await positioned(inc, await drainWakes()));
-        expect(nativeWakes).toHaveLength(1);
+        expect(await drainWakes()).toEqual([]);
         await news();
         await parity();
         await gone();
