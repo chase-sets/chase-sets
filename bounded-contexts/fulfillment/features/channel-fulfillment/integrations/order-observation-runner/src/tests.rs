@@ -168,7 +168,7 @@ fn the_rules_are_the_incumbent_text() {
             include_str!("../../observations.ts"),
             "",
             "",
-            0x2926_277b_44fd_0e49,
+            0xc77f_60c7_5c2b_1917,
         ),
         (
             include_str!("../../snapshot.ts"),
@@ -180,7 +180,7 @@ fn the_rules_are_the_incumbent_text() {
             include_str!("../../../domain/record.ts"),
             "",
             "",
-            0x773d_0751_5388_6165,
+            0x750a_2ce3_d01a_d0ec,
         ),
         (
             include_str!("../../../../../../../contracts/product-measures/index.ts"),
@@ -494,10 +494,59 @@ fn what_the_plan_misses_is_an_exception_and_a_known_flag_still_signs() {
     assert_eq!(planned(&data, &reads), Err(Stop::Waiting));
 }
 
+/// A line of a card that is not linked to a product.
+fn unlinked_card(single: bool) -> Value {
+    json!({
+        "saleKey": { "providerKey": "tcgplayer", "orderLineIdentity": "line_2" },
+        "inventoryItemId": null, "storageLocationId": "loc_1", "catalogItemId": null,
+        "productId": null, "quantity": 1,
+        "listing": { "condition": "Near Mint", "singleCard": single },
+    })
+}
+
+#[test]
+fn a_card_not_linked_to_a_product_is_packed_as_a_single_card() {
+    let linked = accepted()["lines"][0].clone();
+    let order = |lines: Value| with(accepted(), json!({ "lines": lines }));
+    // Two linked cards at 0.07 oz, one unlinked at 0.064 and the 0.4 oz envelope, rounded up.
+    for (lines, weight) in [
+        (json!([linked, unlinked_card(true)]), 0.61),
+        (json!([unlinked_card(true)]), 0.47),
+    ] {
+        let record = planned(&order(lines), &reads()).unwrap();
+        assert_eq!(record["exceptions"], json!([]));
+        assert_eq!(record["packagePlan"]["missingProductIds"], json!([]));
+        let package = &record["packagePlan"]["packages"][0];
+        assert_eq!(package["mailpieceClass"], "letter");
+        assert_eq!(package["weightOunces"], weight);
+    }
+    let record = planned(&order(json!([linked, unlinked_card(false)])), &reads()).unwrap();
+    assert_eq!(record["exceptions"], json!(["missing-product-measures"]));
+    assert_eq!(
+        record["packagePlan"]["missingProductIds"],
+        json!(["line_2"])
+    );
+    assert_eq!(record["packagePlan"]["packages"], json!([]));
+    // The incumbent's plan throws over one with no listing, and retries it.
+    let bare = with(unlinked_card(true), json!({ "listing": null }));
+    assert_eq!(planned(&order(json!([bare])), &reads()), Err(Stop::Waiting));
+    // A line that says nothing of its product is not one without a product.
+    let silent = with(linked.clone(), json!({ "productId": null }));
+    let silent = planned(&order(json!([silent])), &reads());
+    assert_eq!(silent, Err(Stop::Coercion("productId")));
+    let both = order(json!([unlinked_card(true), linked]));
+    assert_eq!(products(both.as_object().unwrap()), Ok(vec!["prod_1"]));
+}
+
 #[test]
 fn each_name_is_asked_for_once_in_the_lines_order() {
     let data = json!({ "lines": [{ "a": "x" }, { "a": "y" }, { "a": "x" }] });
     let data = data.as_object().unwrap();
     assert_eq!(distinct(data, "a"), Ok(vec!["x", "y"]));
     assert_eq!(distinct(data, "b"), Err(Stop::Coercion("b")));
+    let homeless = json!({ "lines": [{ "storageLocationId": null }] });
+    assert_eq!(
+        distinct(homeless.as_object().unwrap(), "storageLocationId"),
+        Err(Stop::Coercion("storageLocationId"))
+    );
 }
