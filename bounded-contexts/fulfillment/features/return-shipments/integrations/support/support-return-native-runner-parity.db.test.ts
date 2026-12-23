@@ -585,7 +585,27 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        "a=applied 11 10",
+        "b-incumbent=1",
+        "b-native=applied 13 1",
+        "f-steps=reset,completed",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 13 0",
+        "g-steps=reset,completed",
+        "g-after=applied 13 0",
+        "d=applied 20 7",
+        'd-blocked=[["support.support-request-sup_",0],["support.support-request-sup_q1",1],["support.support-request-sup_q2",0],["support.support-request-sup_q3",0],["support.support-request-sup_q4",0]]',
+        "d-retry=still blocked",
+        "d-retry-none=already resolved",
+        "d-retry-incumbent=still-blocked",
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'fulfillment.fulfillment-support-return-source-projection' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
