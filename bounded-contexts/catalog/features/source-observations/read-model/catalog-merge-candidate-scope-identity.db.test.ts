@@ -39,7 +39,7 @@ describeDb("Catalog Merge Candidate canonical scope identity migration", () => {
     await closeMultiContextTestPools(pools);
   });
 
-  it("creates canonical scope identity on a fresh schema", async () => {
+  it("creates canonical scope identity through the July identity migration", async () => {
     await pools.catalog.query(catalogModule.schemaSql);
     await applyIdentityMigration(pools.catalog);
 
