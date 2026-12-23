@@ -353,17 +353,7 @@ fn a_created_order_replaces_its_row_and_lines() {
             // A member of a scalar is undefined.
             (
                 LINE_SQL,
-                vec![
-                    s("ord_1"),
-                    None,
-                    s("1"),
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None
-                ]
+                vec![s("ord_1"), None, s("1"), None, None, None, None, None, None]
             ),
         ]
     );

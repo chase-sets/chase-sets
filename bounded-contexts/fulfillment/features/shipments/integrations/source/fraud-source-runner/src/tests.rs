@@ -117,13 +117,13 @@ fn the_rules_are_the_incumbent_text() {
             INDEX,
             "        \"payments.fulfillment-payment-fraud-source-projection\": () =>",
             "        \"platform-operations.fulfillment-support-return-source-projection\"",
-            0x0,
+            0x2a08_5261_8872_2e6b,
         ),
         (
             PROJECTION_TS,
             "    \"payments.payment-fraud-warning-received\": async",
             "    \"ordering.order.ready-for-fulfillment-recorded\"",
-            0x0,
+            0xdd7b_80bf_ff9e_5024,
         ),
     ];
     let changed: Vec<_> = pins
