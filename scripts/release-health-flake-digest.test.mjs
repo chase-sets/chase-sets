@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { crc32, deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import {
   buildDigestWindows,
@@ -15,6 +16,7 @@ import {
   summarizeWorkflowRuns,
   writeReleaseHealthFlakeDigest,
 } from "./release-health-flake-digest.mjs";
+import { PLAYWRIGHT_FLAKE_LANES } from "./lib/playwright-flake-report.mjs";
 import { renderCircuitMarker } from "./release-health-merge-group-failure-signatures.mjs";
 
 const REPOSITORY = "chase-sets/chase-sets";
@@ -45,13 +47,94 @@ const LEGACY = [
 ];
 
 describe("release health flake digest", () => {
-  it("publishes Playwright JSON reports and uploads them from every E2E matrix job", async () => {
-    const config = await readFile(new URL("../playwright.config.ts", import.meta.url), "utf8");
-    const workflow = await readFile(new URL("../.github/workflows/platform-pr.yml", import.meta.url), "utf8");
-    expect(config).toContain("retryTelemetryReporterPath");
-    expect(workflow).toContain("name: Upload Playwright flake report");
-    expect(workflow).toContain("always() && !cancelled() && steps.e2e-producer.outcome != 'skipped'");
-    expect(workflow).toContain("path: artifacts/playwright-flake/report.json");
+  it("reads only reports with findings, by exact artifact name, and splits them by window", async () => {
+    const flaky = flakeReport("admin.spec.ts", "saves settings", [
+      { status: "failed", retry: 0 },
+      { status: "passed", retry: 1 },
+    ]);
+    const requests = [];
+    const digest = await collectReleaseHealthFlakeDigest(
+      collectorOptions(
+        playwrightFetch(requests, {
+          "playwright-flake-corten-admin-1-findings": [
+            flakeArtifact(1, "2026-07-07T00:00:00.000Z", flaky),
+            flakeArtifact(2, "2026-06-28T00:00:00.000Z", flaky),
+            flakeArtifact(3, "2026-06-01T00:00:00.000Z", flaky),
+          ],
+          "playwright-flake-corten-admin-1-clean": [flakeArtifact(4, "2026-07-07T00:00:00.000Z")],
+        }),
+      ),
+    );
+    expect(digest.topFlakySpecs).toEqual([
+      {
+        name: "admin.spec.ts saves settings",
+        passedOnRetryCount: 1,
+        failedJobCount: 0,
+        previousPassedOnRetryCount: 1,
+        previousFailedJobCount: 0,
+      },
+    ]);
+    expect(digest.playwrightSpecTelemetry).toMatchObject({
+      status: "complete",
+      current: { readReports: 1, skippedReports: 0, invalidReports: 0 },
+      previous: { readReports: 1 },
+      retained: { findings: 3, clean: 1, empty: 0 },
+    });
+    expect(digest.playwrightSpecTelemetry.silentLanes).toContain("corten-public");
+    expect(digest.playwrightSpecTelemetry.silentLanes).not.toContain("corten-admin-1");
+    expect(digest.markdown).toContain("| admin.spec.ts saves settings | 1 | 0 |");
+    expect(requests.filter((path) => path.endsWith("/zip"))).toHaveLength(2);
+    // One listing per lane and outcome, and no request that grows with the number of workflow runs.
+    expect(requests.filter((path) => path.endsWith("/actions/artifacts"))).toHaveLength(
+      PLAYWRIGHT_FLAKE_LANES.length * 3,
+    );
+    expect(requests.some((path) => /\/actions\/runs\/\d+/u.test(path))).toBe(false);
+  });
+
+  it("caps report downloads per window and says so", async () => {
+    const flaky = flakeReport("a.spec.ts", "a", [{ status: "failed", retry: 0 }]);
+    const requests = [];
+    const digest = await collectReleaseHealthFlakeDigest(
+      collectorOptions(
+        playwrightFetch(requests, {
+          "playwright-flake-corten-public-findings": Array.from({ length: 250 }, (_, index) =>
+            flakeArtifact(index + 1, "2026-07-07T00:00:00.000Z", flaky),
+          ),
+        }),
+      ),
+    );
+    expect(requests.filter((path) => path.endsWith("/zip"))).toHaveLength(200);
+    expect(digest.playwrightSpecTelemetry).toMatchObject({
+      status: "partial",
+      reasons: ["current-download-cap"],
+      current: { readReports: 200, skippedReports: 50 },
+    });
+    expect(digest.markdown).toContain("Spec telemetry gaps: current-download-cap.");
+  });
+
+  it("keeps the retry digest complete when spec telemetry cannot be read", async () => {
+    const flaky = flakeReport("a.spec.ts", "a", [{ status: "failed", retry: 0 }]);
+    const base = playwrightFetch([], {
+      "playwright-flake-e2e-0-findings": [flakeArtifact(1, "2026-07-07T00:00:00.000Z", flaky)],
+    });
+    const digest = await collectReleaseHealthFlakeDigest(
+      collectorOptions(async (input) => {
+        const url = new URL(input);
+        if (url.pathname.endsWith("/zip")) return { ok: false, status: 410 };
+        if (url.searchParams.get("name") === "playwright-flake-corten-public-clean")
+          return jsonResponse({}, { status: 503 });
+        return base(input);
+      }),
+    );
+    expect(digest.collection.status, JSON.stringify(digest.collection)).toBe("complete");
+    expect(digest.classification).toBe("clear");
+    expect(digest.playwrightSpecTelemetry).toMatchObject({
+      status: "partial",
+      reasons: ["corten-public-clean:github-503", "current-reports-unreadable"],
+      current: { readReports: 0, invalidReports: 1 },
+    });
+    // An unread lane is a gap, not proof that the lane is silent.
+    expect(digest.playwrightSpecTelemetry.silentLanes).not.toContain("corten-public");
   });
 
   it("summarizes passed-on-retry and failed Playwright specs from nested JSON suites", () => {
@@ -718,6 +801,66 @@ function completeCollectorFetch(options = {}) {
     const rateRemaining = current ? options.currentRateRemaining : options.previousRateRemaining;
     return jsonResponse({ total_count: reportedTotal, workflow_runs: runs }, { status, link, rateRemaining });
   };
+}
+
+function flakeReport(file, title, results) {
+  return { schemaVersion: "playwright-flake/v1", truncated: false, tests: [{ file, titlePath: [title], results }] };
+}
+
+function flakeArtifact(id, createdAt, report) {
+  return { id, created_at: createdAt, expired: false, size_in_bytes: 100, report };
+}
+
+function playwrightFetch(requests, artifactsByName) {
+  const base = completeCollectorFetch();
+  return async (input) => {
+    const url = new URL(input);
+    requests.push(url.pathname);
+    const archive = /\/actions\/artifacts\/(\d+)\/zip$/u.exec(url.pathname);
+    if (archive) {
+      const artifact = Object.values(artifactsByName)
+        .flat()
+        .find(({ id }) => id === Number(archive[1]));
+      return { ok: true, status: 200, arrayBuffer: async () => zipReport(artifact.report) };
+    }
+    if (!url.pathname.endsWith("/actions/artifacts")) return base(input);
+    const name = url.searchParams.get("name");
+    const values = (artifactsByName[name] ?? []).map(({ report: _report, ...artifact }) => ({ ...artifact, name }));
+    const size = Number(url.searchParams.get("per_page"));
+    const start = (Number(url.searchParams.get("page")) - 1) * size;
+    return jsonResponse({ total_count: values.length, artifacts: values.slice(start, start + size) });
+  };
+}
+
+function zipReport(report) {
+  const name = Buffer.from("report.json");
+  const contents = Buffer.from(JSON.stringify(report));
+  const compressed = deflateRawSync(contents);
+  const sizes = Buffer.alloc(12);
+  sizes.writeUInt32LE(crc32(contents), 0);
+  sizes.writeUInt32LE(compressed.length, 4);
+  sizes.writeUInt32LE(contents.length, 8);
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt16LE(8, 8);
+  sizes.copy(local, 14);
+  local.writeUInt16LE(name.length, 26);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(20, 4);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt16LE(8, 10);
+  sizes.copy(central, 16);
+  central.writeUInt16LE(name.length, 28);
+  const directoryOffset = local.length + name.length + compressed.length;
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(1, 8);
+  end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(central.length + name.length, 12);
+  end.writeUInt32LE(directoryOffset, 16);
+  return Buffer.concat([local, name, compressed, central, name, end]);
 }
 
 function pagedRuns(url, runs) {
