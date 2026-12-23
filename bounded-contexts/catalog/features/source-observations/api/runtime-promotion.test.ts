@@ -1734,7 +1734,7 @@ describe("source observation runtime: promotion and reapply", () => {
       expect.objectContaining({
         command: expect.objectContaining({
           type: "AssignCatalogItemToCategory",
-          categoryId: "cat_magic-booster-packs",
+          categoryId: "cat_magic-sealed-products",
         }),
       }),
     );

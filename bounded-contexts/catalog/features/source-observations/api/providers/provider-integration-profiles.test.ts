@@ -142,7 +142,7 @@ describe("catalog provider integration profiles", () => {
       normalizedObservationMapping: { kind: "magic-sealed-product" },
       catalogFieldMapping: {
         blueprintKey: "magic-sealed-product",
-        categoryKey: "magic-booster-packs",
+        categoryKey: "magic-sealed-products",
         fieldKeys: expect.objectContaining({ packCount: "pack-count", set: "set" }),
       },
     });
@@ -754,7 +754,7 @@ describe("catalog provider integration profiles", () => {
       },
       profile: {
         normalizedObservationMapping: { kind: "magic-sealed-product" },
-        catalogFieldMapping: { blueprintKey: "magic-sealed-product", categoryKey: "magic-booster-packs" },
+        catalogFieldMapping: { blueprintKey: "magic-sealed-product", categoryKey: "magic-sealed-products" },
       },
     });
     expect(pokemon).toMatchObject({

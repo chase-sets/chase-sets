@@ -126,7 +126,7 @@ export async function runDailyRollupCloser(
 
   const productTuples = dedupeProductTuples([
     ...queuedRollupTuples,
-    ...(await listActiveOrTradedProductTuples(db, { limit })),
+    ...(await listActiveOrTradedProductTuples(db, { day: today, limit })),
   ]);
   for (const tuple of productTuples) {
     await recomputeMarketStateSnapshot(db, { ...tuple, day: today });
@@ -231,21 +231,31 @@ async function listRecentTradeDayTuples(
   }));
 }
 
+/**
+ * The products a pass refreshes, those without a snapshot of the day first and
+ * then the longest unrefreshed, so successive passes reach every product even
+ * when there are more than one pass serves.
+ */
 async function listActiveOrTradedProductTuples(
   db: PgQueryable,
-  params: Readonly<{ limit: number }>,
+  params: Readonly<{ day: string; limit: number }>,
 ): Promise<readonly ProductTuple[]> {
   const result = await db.query<{ catalog_catalog_item_id: string; product_id: string }>(
-    `SELECT catalog_catalog_item_id, product_id
+    `SELECT product.catalog_catalog_item_id, product.product_id
      FROM (
        SELECT catalog_catalog_item_id, product_id FROM pricing_market_listing_inputs WHERE status = 'active'
        UNION
        SELECT catalog_catalog_item_id, product_id FROM pricing_buyer_offer_inputs WHERE status = 'submitted'
        UNION
        SELECT catalog_catalog_item_id, product_id FROM pricing_market_trades
-     ) AS active_or_traded_products
-     LIMIT $1`,
-    [params.limit],
+     ) AS product
+     LEFT JOIN pricing_market_state_snapshots AS state
+       ON state.catalog_catalog_item_id = product.catalog_catalog_item_id
+      AND state.product_id = product.product_id
+      AND state.day = $1
+     ORDER BY state.updated_at NULLS FIRST, product.catalog_catalog_item_id, product.product_id
+     LIMIT $2`,
+    [params.day, params.limit],
   );
   return result.rows.map((row) => ({ catalogItemId: row.catalog_catalog_item_id, productId: row.product_id }));
 }
